@@ -11,6 +11,7 @@ portal reads (host, state, has_info, active).
 from __future__ import annotations
 
 import functools
+import math
 import pathlib
 import sys
 import threading
@@ -24,18 +25,22 @@ import castctl
 from cast_connect_retry import CONNECT_FAILED_MARK
 from cast_receiver_audio import CastReceiverAudioMixin
 from cast_receiver_external import CastReceiverExternalMixin
+from cast_receiver_subtitles import CastReceiverSubtitlesMixin, captions_suspected
 from cast_receiver_youtube import CastReceiverYouTubeMixin
 import config_defaults
 import error_log
+import growing_http
 import headless_pace
 import headless_position
 import reliability_metrics
+import session_meter
 import low_end_policy
 import native_youtube
 import paths
 import media_worker_reservation
 import playback_state
 import streamer
+import withdrawn_stop
 import settings
 from pychromecast_backend import PyChromecastBackend
 
@@ -60,6 +65,14 @@ def hls_window_contains(encoded: float, stream: float, *, finished: bool = False
     """Whether stream second ``stream`` is safely inside the retained window that ends at
     ``encoded`` stream seconds (FFmpeg's ``out_time``). A finished encode deletes nothing
     more and its tail is complete, so only the segments already deleted are out of reach."""
+    if (type(finished) is not bool
+            or type(encoded) not in (int, float) or type(stream) not in (int, float)):
+        return False
+    try:
+        if not math.isfinite(encoded) or not math.isfinite(stream) or encoded <= 0 or stream < 0:
+            return False
+    except OverflowError:
+        return False
     retained = streamer.HLS_SEGMENT_SECONDS * streamer.HLS_PLAYLIST_SEGMENTS
     oldest = max(0.0, encoded - retained)
     if finished:
@@ -75,6 +88,14 @@ def _log_load_unreachable(port: CastReceiverPort) -> None:
                   code="cast.load_unreachable")
 
 
+def _log_load_failure(cancel) -> None:
+    """A probe or start that raised. A superseded or stopped LOAD is a cancel, not a fault."""
+    if cancel is not None and cancel.is_set():
+        error_log.log("Headless receiver load cancelled")
+    else:
+        error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
+
+
 def _is_connection_failure(exc: BaseException) -> bool:
     """No status at all, or the helper never connected. A refusal is neither."""
     code = getattr(exc, "code", None)
@@ -82,7 +103,8 @@ def _is_connection_failure(exc: BaseException) -> bool:
         code == "cast.command_failed" and CONNECT_FAILED_MARK in str(exc))
 
 
-class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastReceiverYouTubeMixin):
+class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastReceiverSubtitlesMixin,
+                       CastReceiverYouTubeMixin):
     # The mixins read these through the module so a patched module value still applies.
     def _settle_timeout(self) -> float: return LOAD_SETTLE_TIMEOUT  # noqa: E704
     def _transport_timeout(self) -> float: return TRANSPORT_TIMEOUT  # noqa: E704
@@ -117,6 +139,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._passive = False  # attached for observation only: never installed process-wide routing
         self._attach_retry_at = 0.0  # passive observation backs off after a failed connect
         self._session: Any = None
+        self._retired: tuple[Any, str] | None = None  # replaced stream the TV may still play
+        self._load_superseded = False  # the owner refused this LOAD's URL: a newer one has the TV
+        self._load_offered = False  # this attempt's URL reached the LOAD step; the watch holds it
         self._mesh_source = None  # exact source owned by the active LOAD
         self._mesh_resolver = None  # trusted worker-side admission, never a browser URL
         self._mesh_cache_ready = None  # exact verified cache, not arbitrary path existence
@@ -124,13 +149,19 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._youtube_item: str | None = None
         self._youtube_session: tuple[str, str, str] | None = None
         self._native_unconfirmed = False
+        self._youtube_captions = False
         self.clock = headless_position.StreamClock()  # source position of the current stream
+        self._meter = session_meter.SessionMeter()  # output levels of that stream, for the page
         self.load_unreachable = False  # the latest LOAD never reached the TV
         self._lock = threading.RLock()
         self._loaded = threading.Event()  # clear while an accepted play is still loading
         self._loaded.set()
         self._load_cancel = threading.Event()
         self._cancelled_load_stopped = False
+        self._offered: list[tuple[Any, str]] = []  # LOADs sent or about to be, not yet confirmed
+        self._late = withdrawn_stop.LateWatch()
+        self.stop_cutoff: Callable[[], float | None] = lambda: None  # the owner's, for withdrawn_stop
+        self.stop_unconfirmed: Callable[[], None] = lambda: None  # the owner's, for a late refusal
         self._audio: dict = {"volume": None, "muted": None}  # last acknowledged or observed
         self.pace = headless_pace.PaceWatch()  # #5549: an encode slower than playback
         self.on_encoder_death: Callable[[str], None] | None = None  # the owner's (#8904)
@@ -226,6 +257,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         """The owner accepted a play whose LOAD runs on a worker: hold transport commands
         until it settles, so an immediate pause is ordered after the LOAD, not refused."""
         self._load_cancel.clear()
+        self._youtube_buffering = None
         self._cancelled_load_stopped = False
         self._loaded.clear()
 
@@ -249,7 +281,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
     def _load_entry(self, media, start, *, guarded=False, guard=None) -> bool:
         source = None
         attempt = None
-        accepted = self.load_unreachable = False
+        accepted = self.load_unreachable = self._load_superseded = False
         try:
             if self._reservation is not None and (guarded or native_youtube.video_id(media) is not None):
                 return False  # these paths need separate scoped-worker qualification
@@ -276,7 +308,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                             return False  # a replacement must own a fresh generation
                     source = candidate
             if attempt is None:
-                return self._load(media, start)
+                accepted = self._load(media, start)
+                return accepted
             recovery_kw = {"recovery_guard": guard} if guarded else {}
             accepted = self._load(media, start, mesh_source=source, attempt=attempt, **recovery_kw)
             return accepted
@@ -284,6 +317,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             error_log.log("Receiver source admission failed", exc_info=True, code="cast.backend_failure")
             return False
         finally:
+            interrupted = not self._loaded.is_set() and self._load_cancel.is_set()
+            if not (accepted or interrupted or self._load_superseded):
+                self._stop_retired()
             with self._lock:
                 adopted = source is not None and source is self._mesh_source
             if source is not None and not adopted:
@@ -294,7 +330,6 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 # A refused preparation must not finish the previous stream's
                 # record, or count an already adopted attempt a second time.
                 if not active_attempt:
-                    interrupted = not self._loaded.is_set() and self._load_cancel.is_set()
                     self._finish_metrics(attempt, "interrupted" if interrupted else "failed")
             self._loaded.set()
 
@@ -342,6 +377,27 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         """Supply the current owner generation's pre-LOAD identity observer."""
         self._hls_identity = observer
 
+    def _observe_hls(self, observer: Callable[[str], bool] | None, url: str) -> bool:
+        self._load_offered = True
+        accepted = observer is None or observer(url)
+        self._load_superseded = not accepted
+        if accepted:
+            self._late.cancel()  # about to be sent: no late STOP may follow into it
+        return accepted
+
+    def _stop_retired(self) -> None:
+        """A failed LOAD left no session: STOP the replaced stream (#3251), only if the
+        TV still reports that exact URL."""
+        if self._session is not None or self._retired is None:
+            return
+        session, url = self._retired
+        try:
+            self._require_reserved_target()
+        except Exception:  # noqa: BLE001 - unknown target identity never authorises transport
+            return
+        if session.stop_owned_hls(self._device, url):
+            self._retired = None
+
     def bind_audio_settings(self, provider):
         """Read host-owned audio settings on each new encoder, not on every meter tick."""
         self._audio_settings = provider
@@ -368,7 +424,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             if cancel is not None and cancel.is_set():
                 return False  # preserve any previous stream for ordered shutdown
         except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
-            error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
+            _log_load_failure(cancel)
             return False
         try:
             device = self._connect()
@@ -390,10 +446,18 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             previous_source, self._mesh_source = self._mesh_source, None
             replaced, self._metrics = self._metrics, None
             self._loaded_media = None
+            if self._youtube_session is not None:  # a refused LOAD leaves it playing: end_youtube needs it
+                self._left_youtube, self._left_for_file = self._youtube_session, True
             self._youtube_item = self._youtube_session = None
             self._native_unconfirmed = False
+            self._youtube_buffering = None
             self.clock.clear()
         self._finish_metrics(replaced, "replaced")
+        # Read before stop() clears it. A cancelled LOAD leaves it for the next one.
+        state: Any = getattr(previous, "state", None)
+        url = getattr(state, "stream_url", "")
+        if url and state.mode == "transcode" and state.device == device:
+            self._retired = (previous, url)
         try:
             if previous is not None:
                 self._stop_session(previous, send_stop=False)
@@ -402,28 +466,34 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         if cancel is not None and cancel.is_set():
             return False
         session = None
+        retry = self._load_offered = False
+        self._subtitle_loaded = None  # only this LOAD's captions may be blamed for its failure
         try:
             session = self._session_factory()
             if recovery_guard is not None:
                 from headless_cast_helper import recovery_command
                 session._receiver_load_command = recovery_command(self.name, device, recovery_guard)
-            if self._hls_identity is not None:
-                session.on_receiver_load = self._hls_identity
+            session.on_receiver_load = functools.partial(self._observe_hls, self._hls_identity)
+            if cancel is not None:
+                withdrawn_stop.track(session, self._offered)
             if self.on_encoder_death is not None:
                 session.on_encoder_death = functools.partial(self.on_encoder_death, media)
             quality = self.pace.quality(media, low_end_policy.starting_quality(cfg, info))  # lighter once stepped down
+            self._remember_sound(media, info, cfg)
             session.start_transcode(
                 info, start, device=device, quality=quality, audio_profile=cfg["audio"],
-                subs_file=None, burn_subs=False,
+                **self._subtitle_args(media, info, cfg),
                 title=str(getattr(info, "title", "") or "").strip() or pathlib.Path(media).stem,
                 device_ip=self.host, audio_gain_db=audio.gain, audio_loudness=audio.loudness,
                 music_autogain=audio.music_autogain, master_strip=audio, **cancel_kw)
         except Exception as exc:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
-            if _is_connection_failure(exc):
+            if _is_connection_failure(exc) and not (cancel is not None and cancel.is_set()):
                 _log_load_unreachable(self)
             else:
-                error_log.log("Headless receiver load failed", exc_info=True,
-                              code="cast.backend_failure")
+                _log_load_failure(cancel)
+                # Never a second URL once one was offered: the watch binds one per LOAD.
+                retry = (not self._load_offered and recovery_guard is None and captions_suspected(exc)
+                         and not (cancel is not None and cancel.is_set()))
             # Startup may have created an encoder, HLS server or helper before
             # raising. Retire that candidate while this LOAD still owns cleanup;
             # no remote STOP when the receiver's ownership is uncertain.
@@ -432,14 +502,25 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                     self._cancelled_load_stopped = (
                         getattr(session, "cancelled_load_stopped", False) is True)
                 self._stop_session(session, send_stop=False)
+            if retry:  # same position, no captions; the choice is then off, so only once
+                return self._load_without_captions(media, cancel, functools.partial(
+                    self._load, media, start, mesh_source=mesh_source, attempt=attempt))
             return False  # the LOAD entry point records the failed attempt
         state = getattr(session, "state", None)
         offset, speed = getattr(state, "offset", None), getattr(state, "speed", None)
         duration = getattr(info, "duration", None)
         attempt.mode = "transcode"
         attempt.encoder = "software" if getattr(session, "used_software_fallback", False) is True else "hardware"
+        path = getattr(info, "path", None)
+        if getattr(info, "browser_source", None) is not None:
+            self._meter.start_output(session)  # never a second pull through the relay
+        elif isinstance(path, pathlib.Path) and path.is_absolute():
+            # An arriving upload is read through the same loopback URL as its encoder.
+            self._meter.start(growing_http.input_for(path), session)  # before publication, so any retire stops it
         with self._lock:
-            self._session = session
+            self._session, self._retired = session, None
+            self._left_youtube = None
+            self._offered.clear()
             self._mesh_source = mesh_source
             self._metrics = attempt
             self._loaded_media = info
@@ -479,6 +560,13 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             info = self._own_backend("info")(self._device, timeout=2)
             if native_youtube.session(info) != self._youtube_session:
                 return False  # never control a replacement video or unrelated app
+        if not self._routing_bound and args[0] in {"volume", "volumemute"}:
+            # #9539: before the first cast the process-wide route does not know this
+            # receiver. Level and mute go to our own connection, taking no routing.
+            try:
+                return bool(self._own_backend("command")(self._device, *args, timeout=TRANSPORT_TIMEOUT)[0])
+            except Exception:  # noqa: BLE001 - a refused command, never a daemon crash
+                return False
         return bool(castctl.command(self._device, *args, timeout=TRANSPORT_TIMEOUT)[0])
 
     def control_external(self, command: str, value: object = None) -> bool:
@@ -528,7 +616,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             return False  # a direct cast is one seekable file
         try:
             progress = session.progress()
-            encoded, finished = float(progress.out_time), bool(progress.done)
+            encoded, finished = progress.out_time, progress.done
         except Exception:  # noqa: BLE001 - unreadable progress is unknown, never "seekable"
             return True
         return not hls_window_contains(encoded, stream, finished=finished)
@@ -536,6 +624,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
     def observe(self, info: dict | None, active: bool) -> None:
         """A status sample of the current stream (from ``receiver_watch``)."""
         self.clock.observe(info, active)
+        if active:
+            self._follow_youtube(info)
         self._note_audio(info)
         metrics = self._metrics
         if active and metrics is not None:
@@ -567,6 +657,29 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                     or state.file != str(pathlib.Path(media))):
                 return None
             return self.clock.display()
+
+    def playback_levels(self, media: str) -> dict | None:
+        """Measured output levels of the matching loaded stream; no receiver I/O."""
+        with self._lock:
+            session = self._session if self._loaded.is_set() else None
+        if getattr(getattr(session, "state", None), "file", None) != str(pathlib.Path(media)):
+            return None
+        position, _rate, state = self.clock.display()
+        return self._meter.view(session, position, paused=state == "PAUSED")
+
+    def levels_note(self, media: str) -> str | None:
+        """Why the matching loaded source cannot be metered; None when it can be."""
+        with self._lock:
+            if not self._loaded.is_set():
+                return None
+            youtube, info, session = self._youtube_item, self._loaded_media, self._session
+        if youtube == media:
+            return session_meter.YOUTUBE_NOTE
+        if (getattr(info, "browser_source", None) is not None
+                and str(getattr(info, "path", None)) == str(pathlib.Path(media))
+                and not self._meter.metering(session)):
+            return session_meter.RELAY_NOTE
+        return None
 
     def pace_view(self, media: str) -> dict | None:
         """The loaded stream's encode pace for the room status (cached; no I/O)."""
@@ -637,14 +750,19 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             # A cancelled LOAD may have reached the receiver before its
             # confirmation failed. The engine attempts exact-URL cleanup.
             # Reuse only the actual owned STOP acknowledgement from this
-            # cancelled generation. Never send another blind STOP.
+            # cancelled generation, else watch for our exact URLs: the TV
+            # keeps playing the old one until the new one lands. Never blind.
             accepted = self._cancelled_load_stopped
             self._cancelled_load_stopped = False
-            return accepted
+            offered, self._offered = self._offered, []
+            return accepted or withdrawn_stop.stop(self._device, self._retired, offered, self.stop_cutoff,
+                                                  self._late, self._require_reserved_target,
+                                                  self.stop_unconfirmed)
         return self._command("stop")
 
     def _stop_session(self, session, *, send_stop: bool) -> bool:
         self.pace.stop(session)
+        self._meter.stop(session)
         try:
             return bool(session.stop(self._device, send_stop=send_stop))
         except Exception:  # noqa: BLE001 - cleanup must not mask the operation result
@@ -688,6 +806,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
 
     def close_idle(self) -> None:
         """Release an idle target without STOPping another sender's media."""
+        self._late.cancel()
         self.retire()
         backend, self._backend = self._backend, None
         if backend is not None:

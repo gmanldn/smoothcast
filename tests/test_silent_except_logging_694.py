@@ -86,6 +86,7 @@ def test_peer_discovery_close_logs_cleanup_failures(monkeypatch):
     pd = object.__new__(peer_discovery.PeerDirectory)
     import threading
     pd._lock, pd._closed, pd._peers = threading.Lock(), False, {}
+    pd._announce = threading.Lock()
     pd._browser, pd._zc, pd._service, pd._owns_zeroconf = _Boom(), _Boom(), object(), True
     pd.close()
     assert [c for _, c, _ in logged] == ["discovery.cleanup_failed"] * 3

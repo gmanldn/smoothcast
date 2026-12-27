@@ -292,6 +292,13 @@ const fetch=(path,options)=>{fetches.push(String(path));return new Promise(()=>{
   assert.match(eventText,/A mesh computer rejoined/);
   assert.doesNotMatch(eventText,/guest-id|opaque-transfer|opaque-job|Private Film|Private node name|Private remote name/,
     "timeline omits node identifiers, titles and remote names");
+  const changed=()=>(elements.netNodeEvents.textContent.match(/reported status changed/g)||[]).length;
+  const update=(sections,cursor)=>window.scRenderMeshEvents({type:"delta",changes:[{kind:"updated",node_id:"remote",sections,node:{node_id:"remote"}}]},cursor);
+  const before=changed();
+  update(["edges"],"links-1");update(["edges","sources"],"links-2");
+  assert.equal(changed(),before,"changes this page is never shown do not fill the timeline");
+  update(["edges","targets"],"targets-1");update(undefined,"unknown-1");
+  assert.equal(changed(),before+2,"visible or unspecified changes are still reported");
   window.scRenderNetwork({...firstState,room_transfers:[],mesh_link_activity:firstState.mesh_link_activity});
   assert.match(elements.netNodeEvents.textContent,/No longer reported; outcome unknown/);
   for(let index=0;index<30;index++)window.scRenderMeshEvents({type:"delta",changes:[{kind:"added",node_id:"bounded-"+index,node:{node_id:"bounded-"+index}}]},"bounded-cursor-"+index);

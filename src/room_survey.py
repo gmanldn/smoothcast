@@ -285,5 +285,7 @@ def redact(snapshot: dict, *, host: bool) -> dict:
                          "note": SCAN_NOTE}} if host else {}),
             "count": len(rows), "notices": reasons, "ttl_s": snapshot["ttl_s"],
             "refresh_s": int(MIN_REBUILD_S) * 3,
-            "empty_note": ("Nothing was reported in the last scan. That does not mean no devices "
-                           "exist: Wi-Fi isolation or blocked multicast can hide them.")}
+            # Shown under one empty group while other groups list devices: never
+            # claim the whole scan came back empty.
+            "empty_note": ("That does not mean there are none: Wi-Fi isolation or blocked "
+                           "multicast can hide them.")}

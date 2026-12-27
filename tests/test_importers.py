@@ -72,6 +72,21 @@ def test_matching_accuracy_on_clean_names_is_at_least_95_percent(tmp_path):
     assert correct / len(records) >= 0.95
 
 
+def test_titles_containing_a_year_like_number_match_their_own_film(tmp_path):
+    """#9270: "Blade Runner 2049" must not be read as "Blade Runner" released in 2049."""
+    names = ["Blade Runner (1982).mkv", "Blade.Runner.2049.2017.1080p.BluRay.x264.mkv",
+             "2001.A.Space.Odyssey.1968.mkv", "Wonder Woman 1984 (2020).mkv", "1917 (2019).mkv",
+             "Heat.mkv"]
+    lib = importers.Library(importers.scan([library(tmp_path, names)]))
+    wanted = {("Blade Runner", 1982): names[0], ("Blade Runner 2049", 2017): names[1],
+              ("2001: A Space Odyssey", 1968): names[2], ("Wonder Woman 1984", 2020): names[3],
+              ("1917", 2019): names[4], ("Heat", 1995): names[5]}
+    for (title, year), name in wanted.items():
+        hits, how = lib.match(importers.Record(title=title, year=year, watched=True))
+        assert [Path(hit).name for hit in hits] == [name], title
+        assert how == "title"
+
+
 def test_duplicate_candidates_are_reported_ambiguous_not_guessed(tmp_path):
     lib = importers.Library(importers.scan([library(tmp_path, ["a/Heat (1995).mkv", "b/Heat (1995).mp4"])]))
     report = importers.match_all([importers.Record(title="Heat", year=1995, watched=True)], lib)

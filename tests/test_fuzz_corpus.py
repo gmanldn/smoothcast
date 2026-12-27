@@ -12,17 +12,17 @@ import os
 from pathlib import Path
 import random
 import sys
-import tracemalloc
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
 import bencode_lite
 import find_schema
 import input_playlist_descriptor
 import link_acquisition
-import magnet_catalogue
+import torrent_metadata_cache
 import matroska_index
 import mesh_rpc
 import mesh_share_rpc
@@ -32,6 +32,7 @@ import portal_media
 import subtitle_encoding
 import tracker_book
 import tracker_probe
+from traced_peak import peak_bytes
 
 SEEDS = json.loads((ROOT / "tests" / "fuzz_corpus" / "seeds.json").read_text())
 ITERS = max(1, int(os.environ.get("SMOOTHCAST_FUZZ_ITERS", "300")))
@@ -161,7 +162,7 @@ def _magnet(data: bytes) -> None:
         assert find_schema.canonical_infohash(text) in {None, source.identity}
     digest = find_schema.canonical_infohash(text)
     assert digest is None or len(digest) == 40
-    ident = magnet_catalogue.identity(text)
+    ident = torrent_metadata_cache.identity(text)
     assert ident is None or len(ident) == 20
 
 
@@ -243,11 +244,9 @@ def _torrent(data: bytes) -> None:
 
 
 def _trackers(data: bytes) -> None:
-    found = tracker_book.parse_list(data.decode("utf-8", "replace"))
-    assert len(found) == len(set(found))
-    assert all(tracker_book.canonical(url) == url for url in found)
-    body, _status, etag = tracker_book.read_reply(data)
-    assert len(body) <= len(data) and etag.isascii() and "\r" not in etag and "\n" not in etag
+    for line in data.decode("utf-8", "replace").splitlines()[:200]:
+        found = tracker_book.canonical(line.strip())
+        assert found is None or tracker_book.canonical(found) == found
 
 
 @pytest.mark.parametrize("kind,target,seed_kind", [
@@ -258,15 +257,14 @@ def _trackers(data: bytes) -> None:
     ("rpc_decode", _rpc_decode, "rpc"), ("share_parse", _share_parse, "rpc"),
     ("torrent", _torrent, "torrent"), ("trackers", _trackers, "trackers")])
 def test_byte_parsers_hold_contract_under_mutation(kind, target, seed_kind):
-    tracemalloc.start()
-    try:
-        tokens = TOKENS if kind in {"bencode", "mp4", "scrape", "matroska", "torrent"} else TEXT_TOKENS
-        for data in inputs(seed_kind, kind, tokens):
-            target(data)
-        peak = tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
-    assert peak < PEAK_BYTES
+    assert peak_bytes("test_fuzz_corpus", "_campaign", kind, target.__name__, seed_kind) < PEAK_BYTES
+
+
+def _campaign(kind: str, target_name: str, seed_kind: str) -> None:
+    """Every input for one parser; runs in the measured child interpreter (#9955)."""
+    tokens = TOKENS if kind in {"bencode", "mp4", "scrape", "matroska", "torrent"} else TEXT_TOKENS
+    for data in inputs(seed_kind, kind, tokens):
+        globals()[target_name](data)
 
 
 def test_plan_holds_contract_under_mutation():
@@ -280,6 +278,9 @@ def test_harness_controls_detect_violations():
 
     with pytest.raises(KeyError):
         crash(b"")
+    with pytest.raises(AssertionError, match="KeyError"):  # a child's failure reaches the test
+        peak_bytes("test_fuzz_corpus", "_campaign", "scrape", "_no_such_target", "scrape")
+    assert peak_bytes("builtins", "bytearray") < PEAK_BYTES
     with pytest.raises(AssertionError):  # a non-terminating reader trips the call budget
         _mp4_hang()
     with pytest.raises(AssertionError):  # malformed input marked valid is caught

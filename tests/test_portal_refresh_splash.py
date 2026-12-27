@@ -538,8 +538,7 @@ def test_invite_reserves_qr_footprint_at_all_breakpoints():
     for expected in (
         "width:144px;height:144px;min-width:0",
         ".invite-qr{width:112px;height:112px}",
-        "#homeInviteSlot .invite-qr{width:88px;height:88px}",
-        "#homeInviteSlot .invite-qr,#homeInviteSlot .invite-qr img{width:80px;height:80px}",
+        "#homeInviteSlot #inviteQrZoom{grid-area:qr;width:64px;height:64px}",
     ):
         assert expected in css
 

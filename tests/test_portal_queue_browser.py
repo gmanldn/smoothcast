@@ -766,6 +766,17 @@ def test_active_queue_details_expand_and_accepted_rows_are_compact(width):
                 details = accepted.locator(".queue-row-inspect")
                 expect(details).to_be_hidden()
                 compact = accepted.bounding_box()["height"]
+                if width == 1440:
+                    assert compact <= 76, compact
+                # YouTube links create a second inspector child. A collapsed
+                # inspector must not leave an implicit grid track for that child.
+                page.evaluate("""() => {
+                    const detail = document.querySelector('#queue [data-queue-id="accepted"] .queue-row-inspect');
+                    const extra = document.createElement('div'); extra.id = 'inspection-probe';
+                    extra.style.height = '100px'; detail.append(extra);
+                }""")
+                assert abs(accepted.bounding_box()["height"] - compact) <= 1
+                page.locator("#inspection-probe").evaluate("el => el.remove()")
                 neighbour = page.locator('#queue [data-queue-id="neighbour"]')
                 neighbour_details = neighbour.locator(".queue-row-inspect")
                 expect(neighbour_details).to_be_hidden()
@@ -816,12 +827,23 @@ def test_active_queue_details_expand_and_accepted_rows_are_compact(width):
                     renderRoomTransfers({room_transfers:[{id:'transfer', title:'Incoming clip', stage:'receiving', received:5000000, committed:4000000, size:10000000, media_kind:'video', intent:'queue'}]});
                     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
                     const e = document.querySelector('#queue [data-incoming-id="stransfer"]');
-                    return e && {expanded: e.dataset.expanded, text: e.textContent,
-                                 inspect: !!e.querySelector('.queue-row-inspect'),
-                                 progress: e.querySelector('progress') && e.querySelector('progress').value};
+                    if(!e)return null;
+                    const inspect=e.querySelector('.queue-row-inspect');
+                    const compact=e.getBoundingClientRect().height;
+                    const closed=getComputedStyle(inspect).display==='none';
+                    e.focus({preventScroll:true});
+                    const open=getComputedStyle(inspect).display==='grid';
+                    const expandedHeight=e.getBoundingClientRect().height;
+                    document.getElementById('queueHeading').focus({preventScroll:true});
+                    return {expanded: e.dataset.expanded, text: e.textContent,
+                            closed, open, compact, expandedHeight,
+                            restored:e.getBoundingClientRect().height,
+                            progress: e.querySelector('progress') && e.querySelector('progress').value};
                 }""")
                 assert row, "the injected transfer row did not render"
-                assert row["expanded"] == "true" and row["inspect"], row
+                assert row["expanded"] == "false" and row["closed"] and row["open"], row
+                assert row["expandedHeight"] > row["compact"], row
+                assert abs(row["restored"] - row["compact"]) <= 1, row
                 for part in ("50%", "Durable bytes", "Time left"):
                     assert part in row["text"], (part, row["text"])
                 assert row["progress"] == 5000000, row
@@ -1082,12 +1104,16 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                         const a=lum(rgb(foreground,background)), b=lum(rgb(background));
                         return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
                       }
-                      return els.map(row => {
+                      return els.map((row, index) => {
                         const bounds = row.getBoundingClientRect();
                         const style = getComputedStyle(row);
                         const rail = row.querySelector('.queue-actions');
                         const probe = document.createElement('span');
-                        probe.style.backgroundColor = 'color-mix(in srgb,var(--info) 34%,var(--input))';
+                        const active = row.getAttribute('aria-current') === 'true';
+                        const hasCurrent = !!row.parentElement.querySelector(':scope > .queue-item[aria-current="true"]');
+                        const lead = active || (!hasCurrent && index === 0);
+                        const mix = lead ? 16 : row.dataset.expanded === 'true' ? 38 : 34;
+                        probe.style.backgroundColor = 'color-mix(in srgb,var(--info) '+mix+'%,var(--input))';
                         row.append(probe);
                         const expected = getComputedStyle(probe).backgroundColor;
                         probe.remove();
@@ -1150,7 +1176,26 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                 expect(selection).to_be_checked()
                 expect(rows.nth(1).locator(".queue-row-inspect")).to_be_visible()
                 selected_tint = rows.nth(1).evaluate("row => getComputedStyle(row).backgroundColor")
-                assert selected_tint == rows.first.evaluate("row => getComputedStyle(row).backgroundColor")
+                assert selected_tint == rows.last.evaluate("row => getComputedStyle(row).backgroundColor")
+                # Exercise the final CSS against an explicit idle/current transition
+                # using the same DOM; production identity/order is tested separately.
+                assert rows.evaluate_all("""els => {
+                  const queue=els[0].parentElement;
+                  const pinned=[...queue.querySelectorAll(':scope > .pinned[aria-current="true"]')];
+                  const originals=els.map(el=>el.getAttribute('aria-current'));
+                  const tint=el=>getComputedStyle(el).backgroundColor;
+                  try {
+                    pinned.forEach(el=>el.setAttribute('aria-current','false'));
+                    els.forEach(el=>el.setAttribute('aria-current','false'));
+                    const idle=tint(els[0]), waiting=tint(els[2]);
+                    els[2].setAttribute('aria-current','true');
+                    return idle!==waiting && tint(els[2])===idle && tint(els[0])===waiting;
+                  } finally {
+                    els.forEach((el,i)=>originals[i]===null?el.removeAttribute('aria-current'):
+                      el.setAttribute('aria-current',originals[i]));
+                    pinned.forEach(el=>el.setAttribute('aria-current','true'));
+                  }
+                }""")
             finally:
                 context.close()
                 browser.close()
@@ -1205,10 +1250,38 @@ def test_queue_chooser_groups_and_clear_file_review_without_submitting(width, sc
                         children[0].height>=44 && children[0].bottom<=children[1].top+1;
                     }""")
                 assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                if width >= 1440:
+                    assert dialog.evaluate("""el => {
+                      const box=el.getBoundingClientRect(), groups=el.querySelectorAll('.queue-add-option');
+                      const a=groups[0].getBoundingClientRect(), b=groups[1].getBoundingClientRect();
+                      return box.width>=900 && box.height<box.width/2 &&
+                        Math.abs(a.top-b.top)<=1 && a.right<=b.left;
+                    }""")
                 page.locator("#openLinkAcquisition").click()
                 link = page.locator("#linkInput")
                 expect(link).to_be_visible()
+                assert page.locator("#linkAcquisition").evaluate("""el => {
+                  const box=el.getBoundingClientRect(), parent=el.parentElement.getBoundingClientRect();
+                  const field=el.querySelector('#linkInput').getBoundingClientRect();
+                  const submit=el.querySelector('#linkSubmit').getBoundingClientRect();
+                  return box.width>=parent.width*.94 && box.right<=innerWidth+1 &&
+                    field.height>=44 && submit.height>=44 && el.scrollWidth<=el.clientWidth+1 &&
+                    (innerWidth>=1440 ? Math.abs(field.top-submit.top)<=1 && field.right<=submit.left :
+                      field.bottom<=submit.top+1);
+                }""")
                 link.fill("https://youtu.be/abcdefghijk")
+                dismiss = page.locator("#linkDismiss")
+                expect(dismiss).to_be_visible()
+                assert dismiss.bounding_box()["height"] >= 44
+                dismiss.click()
+                expect(page.locator("#linkAcquisition")).to_be_hidden()
+                expect(opener).to_be_focused()
+                assert page.evaluate("location.hash") == "#queuePanel"
+                expect(page.locator("#openLinkAcquisition")).to_have_attribute("aria-expanded", "false")
+                opener.click()
+                page.locator("#openLinkAcquisition").click()
+                expect(link).to_be_visible()
+                expect(link).to_have_value("https://youtu.be/abcdefghijk")
                 picker = page.locator("#videoFile")
                 picker.set_input_files({"name": "draft.mp4", "mimeType": "video/mp4",
                                         "buffer": b"review only"})
@@ -1248,3 +1321,50 @@ def test_queue_chooser_groups_and_clear_file_review_without_submitting(width, sc
                 browser.close()
     finally:
         rig.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_whole_bar_drags_and_clicking_across_rows_does_not_miss():
+    from playwright.sync_api import sync_playwright
+
+    rig = _RealQueueRig([f"/private/song{i}.mp3" for i in range(5)])
+    rig.host_obj.now_playing = "/private/current-film.mkv"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 800}, service_workers="block")
+            page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
+            page.locator("#name").fill("Sam")
+            page.locator("#loginForm button").click()
+            page.locator('nav a[href="#queuePanel"]').click()
+            rows = page.locator("#queue [data-queue-id]")
+            rows.nth(4).wait_for()
+
+            def order():
+                return rows.locator("strong").all_text_contents()
+
+            # An action on row 1, then one on row 4: the second click must land.
+            first = order()
+            rows.nth(0).locator('[data-queue-action="move-later"]').click()
+            page.wait_for_function("name => document.querySelectorAll('#queue [data-queue-id] strong')[1].textContent === name", arg=first[0])
+            before = order()
+            rows.nth(3).locator('[data-queue-action="move-earlier"]').click(timeout=5000)
+            page.wait_for_function("name => document.querySelectorAll('#queue [data-queue-id] strong')[2].textContent === name", arg=before[3])
+
+            # Drag from an empty part of the bar (not the title or the grip), hover-expanded.
+            before = order()
+            # A real pointer: rest on the bar until it has opened, press there, and drag.
+            box = rows.nth(3).bounding_box()
+            title = rows.nth(3).locator("strong").bounding_box()
+            x, y = title["x"] + title["width"] + 60, box["y"] + box["height"] / 2
+            page.mouse.move(x, y)
+            rows.nth(3).locator(".queue-row-inspect").wait_for(state="visible")
+            assert page.evaluate("([x,y])=>{const e=document.elementFromPoint(x,y);return !e.closest('strong,button,input,.queue-position')&&e.closest('[data-queue-id] strong,[data-queue-id]').querySelector('strong').textContent}", [x, y]) == before[3]
+            page.mouse.down()
+            page.mouse.move(x, y - 12, steps=4)
+            target = rows.nth(1).bounding_box()
+            page.mouse.move(x, target["y"] + target["height"] / 2, steps=10)
+            page.mouse.up()
+            page.wait_for_function("name => document.querySelectorAll('#queue [data-queue-id] strong')[1].textContent === name", arg=before[3])
+        finally:
+            browser.close()

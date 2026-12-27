@@ -156,7 +156,7 @@ def test_season_variant_browser_order_and_legacy_fallback():
     harness = r"""
 const assert=require("node:assert/strict");
 class Element {
-  constructor(){this.children=[];this.parent=null;this.open=false;this.textContent=""}
+  constructor(){this.children=[];this.parent=null;this.open=false;this.textContent="";this.dataset={}}
   setAttribute(){} addEventListener(){}
   remove(){if(this.parent){this.parent.children=this.parent.children.filter(e=>e!==this);this.parent=null}}
   append(...items){for(const e of items){e.remove();this.children.push(e);e.parent=this}}

@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import threading
 
-import delivery_path
 import guest_messages
 import portal_local_progressive
 import portal_media
@@ -147,6 +146,7 @@ def _delivery(hit):
 
     A lease that cannot say how its output was produced is reported as Unknown.
     """
+    import delivery_path
     summary = delivery_path.summarize_delivery({"mode": getattr(hit, "mode", None)})
     return {"chip": summary.chip, "reason": summary.reason}
 

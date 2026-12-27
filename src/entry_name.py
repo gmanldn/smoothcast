@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 import error_log
 import lan_guard
+import superquiz_name
 
 SERVICE_TYPE = "_http._tcp.local."
 MAX_ALTERNATES = 5
@@ -31,12 +32,15 @@ class EntryName:
     def __init__(self, bind_ip: str, port: int, *,
                  zeroconf_factory: Callable[[str], object] | None = None,
                  info_factory: Callable[..., object] | None = None,
-                 redirect_factory: Callable[..., object] | None = None) -> None:
+                 redirect_factory: Callable[..., object] | None = None,
+                 superquiz: superquiz_name.SuperQuizName | None = None) -> None:
         self.bind_ip, self.port = bind_ip, port
         self._zc_factory = zeroconf_factory
         self._info_factory = info_factory
         self._redirect_factory = redirect_factory
         self._redirect: Any = None
+        self._superquiz = superquiz
+        self._make_info: Callable[..., object] | None = None
         self._retry_scope: Any = None
         self._primary = False
         self._claim_failure: str | None = None
@@ -130,6 +134,9 @@ class EntryName:
             from zeroconf import ServiceInfo, Zeroconf
         except ImportError:
             return None
+        # Only the real network path looks names up: injected fakes never do.
+        if self._superquiz is None:
+            self._superquiz = superquiz_name.SuperQuizName(self.bind_ip, self.port)
         return (lambda ip: Zeroconf(interfaces=[ip]), ServiceInfo)
 
     def _report_claim_failure(self, reason: str, message: str) -> None:
@@ -162,6 +169,7 @@ class EntryName:
             except Exception:  # noqa: BLE001 - name taken or refused: try the next candidate
                 continue                                    # taken or refused: try the next name
             self._zc, self._info, self.name = zeroconf, info, name
+            self._make_info = make_info
             self._claim_failure = None
             self._try_redirect()
             return
@@ -195,10 +203,20 @@ class EntryName:
         except (OSError, RuntimeError, ValueError):
             self._redirect = None  # explicit room port remains usable
 
+    def _claim_superquiz(self) -> None:
+        """Called under the name lock. Off the start-up path: the lookup waits on the LAN."""
+        if self._primary and self._zc is not None and self._superquiz is not None:
+            self._superquiz.claim(self._zc, self._make_info)    # type: ignore[arg-type]
+
+    def _retry_finished(self) -> bool:
+        """A port-80 portal needs no redirect, only its names."""
+        return (self.name is not None and self.port == 80
+                and (self._superquiz is None or self._superquiz.claimed))
+
     def _start_redirect_retry(self) -> None:
         if not self._primary or self._retry_scope is not None:
             return
-        if self.name is not None and self.port == 80:
+        if self._retry_finished():
             return
         import task_runtime
         runtime = task_runtime.shared()
@@ -218,7 +236,8 @@ class EntryName:
                         self._claim()
                     else:
                         self._try_redirect()
-                    if self.name is not None and self.port == 80:
+                    self._claim_superquiz()
+                    if self._retry_finished():
                         self._retry_scope = None
                         return
                     healthy = bool(self.name and getattr(self._redirect, "active", False))
@@ -245,6 +264,8 @@ class EntryName:
         self._zc = self._info = None
         self.name = None
         self._claim_failure = None
+        if self._superquiz is not None:
+            self._superquiz.withdraw(zeroconf)
         try:
             if zeroconf is not None and info is not None:
                 zeroconf.unregister_service(info)           # type: ignore[attr-defined]

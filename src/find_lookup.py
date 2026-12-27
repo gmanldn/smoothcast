@@ -143,9 +143,9 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
             found = live(name, stopped, deadline)
             if cancelled():
                 return []
-            if isinstance(found, list) and not stopped():
+            if isinstance(found, list) and (not stopped() or isinstance(found, MetadataMatches)):
                 harvest = getattr(cached, "harvest", None)
-                if callable(harvest):
+                if callable(harvest) and not stopped():
                     harvest(name, found, stopped)
                 if cancelled():
                     return []
@@ -161,7 +161,7 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
 
 # Bound queued plus running work, including after a caller's deadline. A
 # stalled DNS or provider must not create an unbounded backlog.
-_KIND_SLOTS = {kind: threading.BoundedSemaphore(2) for kind in (*_FIND_KINDS, "film_exact")}
+_KIND_SLOTS = {kind: threading.BoundedSemaphore(2) for kind in (*_FIND_KINDS, "film_exact", "film_tmdb")}
 
 
 def _exact_film(name, fetch, cancelled):
@@ -176,7 +176,7 @@ def _exact_film(name, fetch, cancelled):
     return [row] if row is not None and not cancelled() else []
 
 
-def _merge_film_observations(primary, exact):
+def _merge_film_observations(primary, exact, *, prefer_exact=True):
     """Never substitute anonymous fallback facts for an identified edition."""
     rows, status = primary
     other, other_status = exact
@@ -186,7 +186,11 @@ def _merge_film_observations(primary, exact):
                  and (external_identify._normal(row.get("title")), row.get("year")) not in seen]
     # Keep the independent exact observation within the bounded film budget,
     # even if a broad title query filled the entire primary result list.
-    merged = [*additions, *rows][:20]
+    if prefer_exact:
+        merged = [*additions, *rows][:20]
+    else:
+        # Neither broad catalogue may crowd the other out of the display budget.
+        merged = rows[:max(10, 20 - len(additions))] + additions[:max(10, 20 - len(rows))]
     if other_status == "not_searched":
         return merged, status
     if status == "not_searched":
@@ -244,7 +248,7 @@ def publish_early(lookup, classify, publish, enrich=None):
     return once, finish
 
 
-def live_candidates(name, fetch, cancelled, deadline):
+def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
     """Fan out independent metadata lanes; only publish completed observations."""
     runtime = task_runtime.shared()
     scope = runtime.scope(deadline=max(0.0, deadline - time.monotonic()))
@@ -261,6 +265,12 @@ def live_candidates(name, fetch, cancelled, deadline):
 
             if stopped():
                 return [], "not_searched"
+            if kind == "film_tmdb":
+                try:
+                    found = extra_films(name, stopped, deadline)
+                except Exception:  # noqa: BLE001 - an optional provider must not erase other results
+                    found = None
+                return (found, "searched") if isinstance(found, list) and not stopped() else ([], "unavailable")
             succeeded = failed = False
 
             def observed_fetch(url):
@@ -294,7 +304,8 @@ def live_candidates(name, fetch, cancelled, deadline):
             # A blocked storefront must not occupy the independent exact
             # identity slot. Both pools have bounded admission and the same
             # absolute request deadline.
-            future = runtime.submit("catalogue" if kind == "film_exact" else "find_metadata", scope, work)
+            future = runtime.submit({"film_exact": "catalogue", "film_tmdb": "network"}.get(
+                kind, "find_metadata"), scope, work)
             if future is not None:
                 future.add_done_callback(lambda _: slot.release())
             return future
@@ -303,7 +314,8 @@ def live_candidates(name, fetch, cancelled, deadline):
                 slot.release()
 
     try:
-        for kind in _FIND_KINDS:
+        kinds = _FIND_KINDS if fetch is not None or extra_films is None else ()
+        for kind in kinds:
             future = submit(kind)
             if future is not None:
                 futures[kind] = future
@@ -313,6 +325,10 @@ def live_candidates(name, fetch, cancelled, deadline):
                 future = submit("film_exact")
                 if future is not None:
                     futures["film_exact"] = future
+        if callable(extra_films):
+            future = submit("film_tmdb")
+            if future is not None:
+                futures["film_tmdb"] = future
         # Reserve a small return margin within the caller's absolute budget.
         done, _ = wait(futures.values(), timeout=max(0.0, deadline - time.monotonic() - 0.1))
         if cancelled():
@@ -335,6 +351,8 @@ def live_candidates(name, fetch, cancelled, deadline):
             found, status = observation(kind)
             if kind == "film":
                 found, status = _merge_film_observations((found, status), observation("film_exact"))
+                found, status = _merge_film_observations((found, status), observation("film_tmdb"),
+                                                        prefer_exact=False)
             coverage[kind] = status
             rows.extend(found[:20])
         return MetadataMatches(rows, coverage)

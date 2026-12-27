@@ -213,3 +213,42 @@ def test_a_long_page_hold_does_not_recheck_the_update_server_fast(monkeypatch, b
     assert ask() == "backoff"
     clock.now += 1
     assert ask() == "scheduled"
+
+
+def _press_during_check(runner, inner):
+    """The check holds the operation lock, so a press inside it is a press during a check."""
+    replies = []
+    inner.check = lambda: replies.append(runner.apply())
+    runner.check()
+    inner.check = lambda: None
+    return replies[0]
+
+
+def test_a_press_during_a_check_restarts_after_it_despite_the_page():
+    runner, inner, quits = _runner(Clock(), lambda: True)
+    runner.check()
+    reply = _press_during_check(runner, inner)
+    assert reply["armed"] is True and reply["restarted"] is False
+    assert quits == [TIP]
+
+
+def test_a_press_during_a_check_never_restarts_over_a_cast():
+    casting = [False]
+    runner, inner, quits = _runner(Clock(), lambda: True, busy=lambda: casting[0])
+    runner.check()
+    casting[0] = True
+    assert _press_during_check(runner, inner)["armed"] is True
+    assert quits == []
+    casting[0] = False
+    runner.check()
+    assert quits == [TIP]
+
+
+def test_a_press_during_a_check_with_nothing_waiting_does_not_arm():
+    runner, inner, quits = _runner(Clock(), lambda: True)
+    inner.snapshot = lambda: {"state": "current"}
+    reply = _press_during_check(runner, inner)
+    assert "armed" not in reply and reply["restarted"] is False
+    inner.snapshot = lambda: {"state": "available"}
+    runner.check()
+    assert quits == []  # the page hold still applies to a later candidate

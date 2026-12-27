@@ -9,6 +9,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import js_slice
 import library_folders as lf
 import portal
 import queue_duplicate
@@ -193,8 +194,9 @@ const tick=()=>new Promise(r=>setImmediate(r));
 
 
 def _find_row_script() -> str:
-    html = portal._HTML
-    return html[html.index("  function item(it,type){"):html.index("  function render(d,settled=false){\n    out.replaceChildren();")]
+    # Only the row builder: a cut that ran on to ``render`` also took every feature
+    # later written between the two (the playlist opener reads the page at load).
+    return js_slice.function(portal._HTML, "item", "it,type")
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")

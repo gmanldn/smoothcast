@@ -238,6 +238,12 @@ class PersistentStageRunner:
     def apply(self, *, confirmed=False):
         """A click asks for the same gated bounce now; it never overrides a live cast (#3987, #3989)."""
         if not self._advance_lock.acquire(blocking=False):
+            # The running check reads the armed press when it reaches the bounce (#9095).
+            shown = self.snapshot()
+            if shown.get("state") == "deferred" and shown.get("needs_restart") is True:
+                self._armed = True
+                return {"ok": True, "restarted": False, "armed": True,
+                        "message": "Restart requested. It follows the update check."}
             return {"ok": True, "restarted": False, "message": "Update check already in progress."}
         try:
             ready = self.enabled() and self.runner.snapshot().get("state") == "available"

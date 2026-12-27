@@ -15,7 +15,7 @@ from portal_errors import PortalRequestError
 import portal_commands
 import portal_host_ops
 import portal_join
-from settings import RoomSettings
+from settings import PlaybackSettings, RoomSettings
 from ui_async import Async
 
 
@@ -114,11 +114,19 @@ def publish_status(host) -> None:
         measured = reader.get(paths.cache_dir, Async.run)
         if measured is not None:
             state["stream_health"] = measured
-        chapters = getattr(getattr(host, "media", None), "chapters", ()) or ()
-        if chapters and not host.external:
+        media = getattr(host, "media", None)
+        if not host.external:
+            import skip_segments
+
             # Same chapters the desktop menu shows, so the web room can jump to them (#39).
-            state["chapters"] = [{"start": round(float(c.start), 2), "title": str(c.title)[:80]}
-                                 for c in chapters[:128]]
+            fields = skip_segments.room_fields(
+                getattr(media, "chapters", ()), getattr(media, "duration", 0),
+                PlaybackSettings.from_config(host.cfg).skip_intro_auto)
+            if "chapters" in fields:
+                state["chapters"] = fields["chapters"]
+            if "skip_marks" in fields:
+                state["skip_marks"] = fields["skip_marks"]
+                state["skip_auto"] = fields["skip_auto"]
         if host.external:
             from playback_state import external_details, external_media_labels, external_runtime
             from castctl import fmt_time

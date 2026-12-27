@@ -27,7 +27,7 @@ def test_every_stage_appears_in_the_documented_order_with_the_limiter_last():
     assert kinds[0] == "pan"
     delay_at = next(i for i, p in enumerate(chain) if "adelay" in p or "atrim" in p or "asetpts" in p)
     night_at = next(i for i, p in enumerate(chain) if p.startswith("acompressor=") and "makeup=" in p)
-    eq_at = kinds.index("volume")                      # EQ headroom preamp opens the EQ stage
+    eq_at = kinds.index("equalizer")                   # no preamp since #9382
     comp_at = len(chain) - 1 - kinds[::-1].index("acompressor")
     assert 0 < delay_at < night_at < eq_at < comp_at < len(chain) - 1
 
@@ -48,7 +48,7 @@ def test_speech_stage_sits_between_eq_and_compressor_and_is_neutral_by_default()
     assert chain[-1] == audio_chain.LIMITER
     eq = audio_chain.from_settings(eq_name="custom", deess=0.6,
                                    eq_custom=[parametric_eq.band("peak", 1000, 6)] + [parametric_eq.band("peak", 3000, 0)] * 5)
-    assert [p.split("=")[0] for p in eq].index("volume") < [p.split("=")[0] for p in eq].index("deesser")
+    assert [p.split("=")[0] for p in eq].index("equalizer") < [p.split("=")[0] for p in eq].index("deesser")
 
 
 def test_full_chain_runs_in_real_ffmpeg_keeps_length_and_bounds_peak():
@@ -62,7 +62,7 @@ def test_full_chain_runs_in_real_ffmpeg_keeps_length_and_bounds_peak():
                                       compressor={"threshold_db": -24, "ratio": 3})
     cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=2",
            "-af", ",".join(["volume=8"] + chain), "-f", "s16le", "-ac", "1", "-"]
-    data = subprocess.run(cmd, capture_output=True, check=True).stdout
+    data = subprocess.run(cmd, capture_output=True, check=True, timeout=60).stdout
     samples = struct.unpack(f"<{len(data) // 2}h", data)
     assert abs(len(samples) - 96000) <= 1024              # no dropped or added audio
     assert max(abs(v) for v in samples) / 32768.0 <= 0.99  # limiter holds the ceiling
@@ -88,7 +88,7 @@ def _peak(chain, boost_db):
 def _hot_settings():
     boost = [parametric_eq.band("peak", 300, 9, 1.0)] + [parametric_eq.band("peak", 3000, 0)] * 5
     return dict(eq_name="custom", eq_custom=boost, deess=0.5, normalise_peak=0.0,
-                compressor={"threshold_db": -30, "ratio": 2, "makeup_db": 12})
+                compressor={"threshold_db": -30, "ratio": 2, "makeup_db": 24})
 
 
 def test_limiter_ceiling_holds_with_every_gain_stage_ahead_of_it():
@@ -113,10 +113,8 @@ def test_loudness_target_after_the_limiter_cannot_raise_the_peak_over_the_ceilin
 def test_speech_chain_finishes_in_bounded_time_with_finite_output_at_realistic_gain():
     """Hot sine through de-esser + speechnorm + compressor + limiter.
 
-    Investigation (#6228): feeding ``deesser`` a signal ~+24 dB over full scale makes it emit
-    NaN/inf, and ``speechnorm`` after it then never finishes (ffmpeg 7.1).  Up to +18 dB of
-    pre-gain (far beyond what the downmix/night/EQ stages add; EQ headroom is applied first)
-    the chain is finite and fast, which is what this guards with a hard timeout.
+    Without a clamp ``deesser`` emits NaN on a signal far over full scale and ``speechnorm``
+    after it never finishes (ffmpeg 7.1, #6228, #9558); +24 and +30 dB guard that.
     """
     import shutil
     import subprocess
@@ -127,7 +125,7 @@ def test_speech_chain_finishes_in_bounded_time_with_finite_output_at_realistic_g
     chain = audio_chain.from_settings(deess=0.5, normalise_peak=0.9, max_gain_db=24,
                                       compressor={"threshold_db": -30, "ratio": 2, "makeup_db": 12})
     assert any(f.startswith("speechnorm") for f in chain) and any(f.startswith("deesser") for f in chain)
-    for boost in (0, 12, 18):
+    for boost in (0, 12, 18, 24, 30):
         cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=3",
                "-af", ",".join([f"volume={boost}dB"] + chain), "-f", "f32le", "-ac", "1", "-"]
         out = np.frombuffer(subprocess.run(cmd, capture_output=True, check=True, timeout=30).stdout, dtype="<f4")

@@ -25,7 +25,7 @@ import stuck_prs
 import promotion_boundary
 import visual_approval
 import hold_ledger
-from check_pr_identity import InvalidTestSource, TestRemoval, validate
+from check_pr_identity import InvalidTestSource, RETIREMENT_ENV, TestRemoval, validate
 from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
 from temp_base import configured_temp
@@ -666,10 +666,11 @@ def _holds_path():
     return state.with_name(hold_ledger.HOLDS_NAME) if state else None
 
 
-def note_hold(number, reason, *, head=None, hosted=None):
+def note_hold(number, reason, *, head=None, hosted=None, retirements=None):
     """File an author-only refusal (#8387); tell the PR owner once it keeps repeating."""
     head, path = head or _heads.get(number), _holds_path()
-    entry = (hold_ledger.record(path, number, head, reason, time.time(), hosted=hosted)
+    entry = (hold_ledger.record(path, number, head, reason, time.time(), hosted=hosted,
+                                retirements=retirements)
              if head else None)
     if not hold_ledger.needs_owner(entry):
         return
@@ -684,6 +685,8 @@ def hold_lifted(held, head):
     """True once something other than a push can change a held verdict; retry now."""
     if "approvals" in held:  # the owner reconfigured visual approval and restarted us (#9014)
         return held["approvals"] != os.environ.get(visual_approval.APPROVAL_ENV, "")
+    if "retirements" in held:  # likewise an approved test retirement (#8387)
+        return held["retirements"] != os.environ.get(RETIREMENT_ENV, "")
     # A hosted hold lifts at once when someone reruns the red check.
     return "hosted" in held and hosted_identity_state(head) != "fail"
 
@@ -726,17 +729,17 @@ def post_conflict_notice(number, branch, head, entry):
 
 
 def visual_approval_notice(number, head, reason, *, path=None):
-    """Best-effort durable, exact-head notice; never grants approval."""
+    """Best-effort durable, exact-head notice; never grants approval. True when newly posted."""
     if path is None:
         state = _conflicts_path()
         if state is None:
-            return
+            return False
         path = state.with_name("sc-integration-visual-approval-notices.json")
     memo = conflicts_load(path)
     key = str(number)
     notice = {"head": head, "reason": reason}
     if memo.get(key) == notice:
-        return
+        return False
     body = (
         f"Integration paused for source head `{head}`: {reason}.\n\n"
         "The protected visual acceptance oracle cannot be changed by ordinary "
@@ -752,6 +755,31 @@ def visual_approval_notice(number, head, reason, *, path=None):
         conflicts_store(dict(list(memo.items())[-256:]), path)
     except (Refused, OSError, subprocess.SubprocessError) as exc:
         print(f"PR #{number}: visual approval notice not recorded ({exc})", flush=True)
+        return False
+    return True
+
+
+def tell_owner_approval_needed(number, head):
+    """Raise a new approval wait at once, where the owner looks (#10026); best effort, once per head.
+
+    The PR notice above is written with the owner's own token, so GitHub never notifies them of
+    it, and the desktop notice used to wait two hours. Neither message grants approval.
+    """
+    command = f"python3 scripts/approve_visual.py {number}"
+    try:
+        stuck_prs.notify(f"SmoothCast PR #{number} needs your visual approval", command)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"PR #{number}: approval desktop notice not shown ({exc})", flush=True)
+    ticket = re.match(r"sc/issue-([1-9][0-9]*)-", _branches.get(number, ""))
+    if not ticket:
+        return
+    try:
+        gh("issue", "comment", ticket[1], "--body",
+           f"PR #{number} at `{head}` is waiting for the owner's visual approval, not for an agent: "
+           f"it changes the protected visual acceptance files. Owner: `{command}`. "
+           "Agents: do not adopt or redo this ticket for that reason alone.")
+    except (Refused, OSError, subprocess.SubprocessError) as exc:
+        print(f"PR #{number}: ticket approval notice not posted ({exc})", flush=True)
 
 
 def retry_conflict_notice(number, branch, head):
@@ -882,8 +910,9 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
                   flush=True)
         raise
     except VisualApprovalRequired as exc:
+        if apply and visual_approval_notice(number, head, str(exc)):
+            tell_owner_approval_needed(number, head)
         if apply:
-            visual_approval_notice(number, head, str(exc))
             # Back off only: that notice is the one comment, so never note_hold.
             hold_ledger.record(_holds_path(), number, head, str(exc), time.time(),
                                approvals=os.environ.get(visual_approval.APPROVAL_ENV, ""))
@@ -1549,7 +1578,9 @@ def sweep(apply, limit, holder=None, rows=None, *, wait=0.0, boundary=None):
         except (Refused, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             print(f"PR #{number}: preserved; {exc}", flush=True)
             if apply and isinstance(exc, VersionHistoryError):
-                note_hold(number, str(exc))  # test removal, unregistered suite: only the author can fix
+                # Unregistered suite: only the author can fix. Test removal: the owner may also approve.
+                note_hold(number, str(exc), retirements=os.environ.get(RETIREMENT_ENV, "")
+                          if isinstance(exc, TestRemoval) else None)
             attempted += 1
         else:
             attempted += 1

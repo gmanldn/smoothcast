@@ -22,7 +22,11 @@ def _num(value, low, high, default) -> float:
 def deesser_args(intensity=0.0) -> list[str]:
     """De-esser at ``intensity`` 0..1; 0 (or junk) emits nothing."""
     level = _num(intensity, 0.0, 1.0, 0.0)
-    return [f"deesser=i={level:.2f}:m=0.5:f=0.5"] if level >= 0.05 else []
+    if level < 0.05:
+        return []
+    # Far over full scale ``deesser`` emits NaN and a following ``speechnorm`` never returns,
+    # ignoring SIGTERM (#9558), so its input is held to full scale first (no added latency).
+    return ["asoftclip=type=hard", f"deesser=i={level:.2f}:m=0.5:f=0.5"]
 
 
 def speechnorm_args(peak=0.0, max_gain_db=12.0) -> list[str]:

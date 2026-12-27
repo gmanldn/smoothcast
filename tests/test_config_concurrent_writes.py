@@ -23,7 +23,7 @@ for i in range(200):
     # (PermissionError); that is not a partial read, so retry it, never invalid JSON.
     for attempt in range(200):
         try:
-            text = path.read_text()
+            text = config_control.read_settled_text(path)
             break
         except PermissionError:
             if attempt == 199:

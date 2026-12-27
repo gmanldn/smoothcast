@@ -52,7 +52,9 @@ def page():
 
 
 @pytest.mark.parametrize("name", ["flat", "speech", "bass_boost", "bright", "night"])
-def test_response_matches_host_eq_model(page, name):
+def test_response_matches_host_eq_model(page, monkeypatch, name):
+    # The portal chain keeps full headroom; the device preamp lets the boost through on purpose.
+    monkeypatch.setattr(parametric_eq, "DRIVE_DB", 0.0)
     got = page.evaluate(MEASURE, [name, FREQS, 0, 0, False])
     want = parametric_eq.response_db(FREQS, name)
     for (left, right), expect, freq in zip(got, want, FREQS):

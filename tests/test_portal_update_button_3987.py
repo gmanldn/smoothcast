@@ -212,7 +212,11 @@ def test_glow_uses_warn_token_and_honours_motion_and_contrast():
     css = portal_page_css.CSS
     assert "scUpdateGlow" not in css
     assert '#appBar #updateBtn[data-status-tone="warn"]::after' in css
-    assert "width:11.25rem;max-width:100%;height:48px;min-width:44px;min-height:44px" in css
+    assert "width:11.25rem;max-width:100%;min-width:44px" in css
+    assert "#appBar{--masthead-action-h:48px}" in css
+    assert ("#appBar :is(#homeButton,#projectHeaderEdit,#projectHeaderSelect,#updateBtn)"
+            "{box-sizing:border-box;height:var(--masthead-action-h);min-height:var(--masthead-action-h);"
+            "max-height:var(--masthead-action-h)}") in css
     assert "#appBar #updateBtn:focus-visible{outline:3px solid var(--button-focus)" in css
     assert "#appBar #updateBtn::before{content:attr(data-build)}" in css
     assert "#appBar #updateBtn::after{content:attr(data-status-detail)}" in css
@@ -844,4 +848,33 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
 """
     result = subprocess.run(["node", "-"], input=prefix + _block() + script,
                             text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node is needed for the update client contract")
+def test_pending_page_refresh_owns_header_and_never_posts_an_update():
+    """A compatible or stale page's manual refresh is not a host install command."""
+    harness = HARNESS.replace("BLOCK", _block()).split("(async()=>{")[0] + r"""
+(async()=>{
+  await tick({state:"current",display_identity:{label:"2.8.1 - Old"}});
+  const identity=btn.dataset.build;
+  let reloadRequests=0;
+  window.scRequestPageReload=()=>reloadRequests++;
+  btn.dataset.pageRollPending="1";btn.textContent="Refresh pending";
+  btn.dataset.statusDetail="When ready";btn.hidden=false;btn.disabled=false;
+  await tick({state:"available",can_update:true,display_identity:{label:"2.8.2 - New"}});
+  assert.equal(btn.textContent,"Refresh pending");
+  assert.equal(btn.dataset.build,identity);
+  assert.equal(btn.dataset.statusDetail,"When ready");
+  await btn.click();
+  assert.equal(reloadRequests,1);assert.deepEqual(sent,[]);
+  stalePage=true;
+  await btn.click();
+  assert.equal(reloadRequests,2);assert.deepEqual(sent,[]);
+  btn.disabled=true;
+  await btn.click();
+  assert.equal(reloadRequests,2);assert.deepEqual(sent,[]);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=harness, text=True, capture_output=True, timeout=30)
     assert result.returncode == 0, result.stderr

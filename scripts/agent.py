@@ -24,8 +24,10 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -2172,13 +2174,12 @@ def wait_for_ship_leases(task: dict, files) -> bool:
         return agent_leases.ship_conflicts(paths, others, me, number, lease_paths, now=utcnow())
 
     queue = ship_queue()
-    ok = agent_leases.wait_for_leases(blockers, budget=budget, files=paths, agent=me,
-                                      issue=number, queue=queue,
-                                      max_poll=agent_leases.SHIP_WAIT_POLL_MAX)
     if queue is not None:
         import atexit
         atexit.register(queue.leave, me)  # a refused or crashed ship never holds its place
-    return ok
+    return agent_leases.wait_for_leases(blockers, budget=budget, files=paths, agent=me,
+                                        issue=number, queue=queue, slot=ship_slots.current(),
+                                        max_poll=agent_leases.SHIP_WAIT_POLL_MAX)
 
 
 _SHIP_LEASE: "agent_leases.ShipLease | None" = None
@@ -2608,6 +2609,7 @@ RATCHET_SECONDS = 300  # one process plus, only when red, the same files at the 
 # Owner, #9010: the pytest ratchets alone wait this long for a test permit, on top of their run
 # budget. The ship lease's own beat thread keeps the lease live meanwhile.
 RATCHET_PERMIT_WAIT = 180.0
+_BASE_RED = "already red on develop, not holding: "
 
 
 def debt_ratchets(base: str) -> tuple[str, set[str], str]:
@@ -2618,7 +2620,7 @@ def debt_ratchets(base: str) -> tuple[str, set[str], str]:
     listing = ROOT / "tests" / "static_ratchets.txt"
     if not (listing.is_file() and (ROOT / "scripts/ci/pr_ratchets.py").is_file()):
         return "absent", set(), ""
-    said, unproven, proven = [], [], True
+    said, unproven, base_red = [], [], None
     head = git("rev-parse", "HEAD").strip()  # the weak-test delta takes full SHAs only
     # The delta goes first and on its own: it is light, so a busy permit never hides a weak test.
     for script, extra in (("weak_test_delta.py", ["--head", head]), ("pr_ratchets.py", [])):
@@ -2632,7 +2634,9 @@ def debt_ratchets(base: str) -> tuple[str, set[str], str]:
             if res.returncode and "NEW ratchet hit" not in res.stdout:
                 unproven.append(res.stdout.strip()[-240:])
                 continue
-            proven = "already red on develop" not in res.stdout
+            if "already red on develop" in res.stdout:
+                base_red = {line[len(_BASE_RED):].split("::")[0]
+                            for line in res.stdout.splitlines() if line.startswith(_BASE_RED)}
         elif res.returncode not in (0, 1):
             unproven.append(res.stdout.strip()[-240:])
             continue
@@ -2642,10 +2646,13 @@ def debt_ratchets(base: str) -> tuple[str, set[str], str]:
         return "red", set(), "".join(said)
     if unproven:
         return "unverified", set(), "; ".join(unproven)
-    if not proven:
-        return "baseline", set(), ""
     lines = listing.read_text(encoding="utf-8").splitlines()
-    return "ok", {s for line in lines if (s := line.strip()) and not s.startswith("#")}, ""
+    listed = {s for line in lines if (s := line.strip()) and not s.startswith("#")}
+    if base_red is None:
+        return "ok", listed, ""
+    # The comparison completed, so every other listed file passed. A red that cannot
+    # be matched to a listed file credits nothing.
+    return "baseline", listed - base_red if base_red and base_red <= listed else set(), ""
 
 
 def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = (),
@@ -2656,6 +2663,8 @@ def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()
     if py:
         steps.append(("compile", [sys.executable, "-m", "compileall", "-q", *py]))
         steps.append(("ruff", ["ruff", "check", *py]))
+        # No pytest permit needed, so a busy host cannot queue a PR the hosted ratchet will hold (#8387).
+        steps.append(("ruff held rules", [sys.executable, str(ROOT / "scripts/ci/ruff_baseline.py"), "--check", *py]))
     if any(f.startswith("tests/") for f in changed):
         steps.append(("test-retention", [sys.executable, str(ROOT / "scripts/ci/ship_retention.py")]))
     gated = mypy_gated()
@@ -2846,18 +2855,25 @@ def run_headless_check(cmd: list[str], timeout: int = 0
     workers = pytest_workers(len(files))
     outcomes: dict[str, tuple[subprocess.CompletedProcess | None, str]] = {}
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
-    # Files arrive most-relevant first, so a short budget drops the least relevant importers.
-    pending = {pool.submit(run, [*base, name], timeout): name for name in files}
-    done, waiting = concurrent.futures.wait(pending, timeout=timeout)
-    priority = {name for name in files[:PRIORITY_FILES]}
-    if any(pending[f] in priority for f in waiting):
-        # The tests nearest the change are never allowed to fall off the budget silently.
-        more, waiting = concurrent.futures.wait(waiting, timeout=timeout)
-        done |= more
-    done = _finish_ring1(pending, done, waiting)
-    for future in done:
-        outcomes[pending[future]] = future.result()
-    pool.shutdown(wait=False, cancel_futures=True)
+    try:
+        # Files arrive most-relevant first, so a short budget drops the least relevant importers.
+        pending = {pool.submit(run, [*base, name], timeout): name for name in files}
+        done, waiting = concurrent.futures.wait(pending, timeout=timeout)
+        priority = {name for name in files[:PRIORITY_FILES]}
+        if any(pending[f] in priority for f in waiting):
+            # The tests nearest the change are never allowed to fall off the budget silently.
+            more, waiting = concurrent.futures.wait(waiting, timeout=timeout)
+            done |= more
+        done = _finish_ring1(pending, done, waiting)
+        for future in done:
+            outcomes[pending[future]] = future.result()
+    except (KeyboardInterrupt, SystemExit):
+        # Children run in their own sessions and never see our signal; exit would
+        # also join the pool threads that are still waiting on them.
+        process_budget.stop_all()
+        raise
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     failed = [name for name in files
               if outcomes.get(name, (None, ""))[0] is not None
               and outcomes[name][0].returncode]
@@ -3097,6 +3113,8 @@ def commit_private_slice(a: argparse.Namespace) -> int:
     message = a.message.strip()
     if not message:
         print("--message must be nonempty")
+        return 2
+    if closing_text_refused({"--message": message}, commits=False):
         return 2
     if not re.search(rf"(?<!\d)#{number}(?!\d)", message):
         message += f" (Refs #{number})"
@@ -3631,6 +3649,12 @@ def resume_queued_shipment(task: dict) -> int:
                     return 7
                 number = rows[0].get("number")
             else:
+                title = git("log", "-1", "--format=%s", source).strip()[:240]
+                body = (f"Refs #{task['issue']}\n\nQueued source SHA: {source}\n"
+                        f"Source checks: {receipt.get('verification', 'not run (unverified)')}\n"
+                        "Serial coordinator owns PATCH allocation; integrated tree unverified.")
+                if closing_text_refused({"PR title": title, "PR body": body}):
+                    return 2
                 expected = receipt.get("remote_sha")
                 if not isinstance(expected, str) or (expected and not re.fullmatch(r"[0-9a-f]{40}", expected)):
                     return 7
@@ -3648,12 +3672,8 @@ def resume_queued_shipment(task: dict) -> int:
                          "origin", f"{source}:refs/heads/{branch}"], cwd=ROOT)
                     if push.returncode:
                         return 7
-                title = git("log", "-1", "--format=%s", source).strip()[:240]
                 created = gh_cli("pr", "create", "--repo", REPO, "--head", branch, "--base", "develop",
-                                 "--title", title, "--label", QUEUE_LABEL, "--body",
-                                 f"Refs #{task['issue']}\n\nQueued source SHA: {source}\n"
-                                 f"Source checks: {receipt.get('verification', 'not run (unverified)')}\n"
-                                 "Serial coordinator owns PATCH allocation; integrated tree unverified.")
+                                 "--title", title, "--label", QUEUE_LABEL, "--body", body)
                 if created.returncode:
                     return 7
                 suffix = created.stdout.strip().rsplit("/", 1)[-1]
@@ -3667,7 +3687,7 @@ def resume_queued_shipment(task: dict) -> int:
             return 7
         row = queue_json("pr", "view", str(number), "--json",
                          "number,headRefName,headRefOid,baseRefName,isCrossRepository,"
-                         "isDraft,state,labels,autoMergeRequest,mergeCommit")
+                         "isDraft,state,labels,autoMergeRequest,mergeCommit,title,body")
         if (not isinstance(row, dict) or row.get("number") != number
                 or row.get("headRefName") != branch or row.get("baseRefName") != "develop"
                 or row.get("isCrossRepository") is not False or row.get("isDraft") is not False):
@@ -3689,6 +3709,8 @@ def resume_queued_shipment(task: dict) -> int:
             if (local_head == source != pr_head and receipt.get("remote_sha") == pr_head
                     and _ancestor(pr_head, source)):
                 # Our checked follow-up on top of the PR head: a plain push, never forced.
+                if closing_text_refused({"PR title": row.get("title"), "PR body": row.get("body")}):
+                    return 2
                 if not ensure_live_task_claim(task, branch_diff()):
                     return 7
                 push = agent_network.remote_command(
@@ -3942,8 +3964,25 @@ def warn_own_stash(branch: str | None) -> None:
               "refs/stash, so restore them as a commit now and never stash (#3562)")
 
 
+def exit_on_sigterm() -> None:
+    """Turn a SIGTERM into SystemExit so ship's cleanup runs, child groups included.
+
+    Without a handler (nothing leased yet) the default action would kill ship and
+    orphan its checks. A repeat TERM is ignored so it cannot cut the cleanup short.
+    """
+    if (threading.current_thread() is not threading.main_thread()
+            or signal.getsignal(signal.SIGTERM) != signal.SIG_DFL):
+        return
+
+    def on_term(signum, _frame):
+        signal.signal(signum, signal.SIG_IGN)
+        raise SystemExit(128 + signum)
+    signal.signal(signal.SIGTERM, on_term)
+
+
 def cmd_ship(a: argparse.Namespace) -> int:
     """Run one ship under a host-wide slot (default 3, FIFO, --urgent jumps); --dry-run takes none."""
+    exit_on_sigterm()
     if getattr(a, "dry_run", False) or os.environ.get(ship_slots.HELD_ENV):  # nested retry: slot already held
         return _cmd_ship(a)
     try:
@@ -4112,6 +4151,8 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                       "git merge origin/develop (keep develop's src/version.py) and agent.py ship.")
             return 6
         ship_telemetry.mark("guards")
+        if closing_text_refused():
+            return 2
         rebased = git("rev-parse", "HEAD").strip() != before
         # Mandatory even with --skip-checks: a concurrent agent must never
         # regress, skip or silently overwrite a canonical version increment.
@@ -4311,8 +4352,28 @@ def foreign_lane_commits(number: int, rng: str) -> set[str]:
 def closing_commits(number: int, rng: str) -> set[str]:
     """Commits in *rng* whose message closes #N (Closes/Fixes/Resolves): always the ticket's own."""
     expression = f"(close[sd]?|fix(e[sd])?|resolve[sd]?):? *#{number}([^0-9]|$)"
-    return set(git("log", "-i", "--extended-regexp", f"--grep={expression}",
-                   "--format=%H", rng, check=False).split())
+    raw = git("log", "-i", "--extended-regexp", f"--grep={expression}",
+              "--format=%H%x1f%B%x1e", rng, check=False)
+    pattern = re.compile(expression, re.IGNORECASE | re.MULTILINE)
+    records = (r.strip().partition("\x1f") for r in raw.split("\x1e"))
+    return {sha for sha, _, body in records if agent_dispatch.closing_matches(pattern, body)}
+
+
+def closing_text_refused(extra: dict[str, str] | None = None, commits: bool = True) -> bool:
+    """Refuse text GitHub would act on to close a ticket, before it is published (#9357)."""
+    texts = dict(extra or {})
+    if commits:
+        raw = git("log", "--format=%h%x1f%B%x1e", "origin/develop..HEAD", check=False)
+        for record in raw.split("\x1e"):
+            sha, found, body = record.strip().partition("\x1f")
+            if found:
+                texts[f"commit {sha}"] = body
+    hits = agent_dispatch.closing_text_hits(texts)
+    if hits:
+        print("CLOSING KEYWORD; refusing to ship. GitHub closes the ticket even in a negated sentence.\n  "
+              + "\n  ".join(hits[:8])
+              + "\n  Write 'Refs #N' (finish/reconcile own closure); reword an unpublished commit first.")
+    return bool(hits)
 
 
 def latest_ticket_commits(numbers: list[int], revision: str) -> dict[int, str]:
@@ -4686,6 +4747,69 @@ def snapshot_run(sha: str, run_id: int) -> str | None:
     return None
 
 
+def all_green_run(sha: str) -> int | None:
+    """Id of the finished, entirely green qualification the plain sweep may review.
+
+    The newest run at *sha* that ran a suite decides (#9313). The sweep then
+    reviews it exactly as the workflow's ``--run-id`` form does, so the advisory
+    macOS job name alone proves nothing: its receipt and JUnit still must.
+    Attempt 1 only, as in the workflow. Any red job refuses the run, which is
+    why no new failing test can be left to hold a ticket back.
+    """
+    payload = gh(f"repos/{REPO}/actions/workflows/{QUALIFY_WORKFLOW}/runs"
+                 f"?head_sha={sha}&status=completed&per_page=20")
+    runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+    for run in sorted((r for r in runs or [] if isinstance(r, dict) and type(r.get("id")) is int),
+                      key=lambda r: r["id"], reverse=True):
+        if (run.get("head_sha") != sha
+                or not closure_evidence.qualification_branch(run.get("head_branch"), sha)
+                or run.get("event") not in ("push", "schedule", "workflow_dispatch")):
+            continue
+        jobs = gh(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")
+        rows = jobs.get("jobs") if isinstance(jobs, dict) else None
+        if not isinstance(rows, list) or len(rows) >= 100:
+            return None
+        results = {str(j.get("name")): j.get("conclusion") for j in rows if isinstance(j, dict)}
+        linux, native, windows = (results.get(f"Regressions / Regression suite ({runner})")
+                                  for runner in closure_evidence.PLATFORMS.values())
+        advisory = results.get("Regressions / Native macOS advisory (2.7.0)")
+        if all(state in (None, "skipped") for state in (linux, native, windows, advisory)):
+            continue  # plan-only run: it says nothing about this commit
+        macos = advisory if native is None else native if advisory is None else None
+        green = (run.get("conclusion") == "success" and run.get("run_attempt") == 1
+                 and (linux, macos, windows) == ("success",) * 3
+                 and results.get(QUALIFY_PROMOTE_JOB) == "success"
+                 and not any(result in ("failure", "cancelled", "timed_out")
+                             for name, result in results.items()
+                             if name != "Close verified tickets (advisory)"))
+        return run["id"] if green else None
+    return None
+
+
+def plain_sweep_run(tip: str, *, pinned: bool) -> tuple[str, int] | None:
+    """(sha, run id) for ``--close-tested`` without ``--run-id``; *pinned* keeps *tip*."""
+    def candidates():
+        yield tip
+        if pinned:
+            return
+        git("fetch", "-q", "origin", "test", check=False)
+        yield git("rev-parse", "--verify", "-q", "origin/test", check=False).strip()
+        payload = gh(f"repos/{REPO}/actions/workflows/{QUALIFY_WORKFLOW}/runs"
+                     "?status=success&per_page=20")
+        for row in (payload.get("workflow_runs") if isinstance(payload, dict) else None) or []:
+            if isinstance(row, dict):
+                yield str(row.get("head_sha") or "")
+
+    seen: set[str] = set()
+    for sha in candidates():
+        if sha in seen or not _SHA40.fullmatch(sha) or not _ancestor(sha, "origin/develop"):
+            continue
+        seen.add(sha)
+        if run_id := all_green_run(sha):
+            return sha, run_id
+    return None
+
+
 def snapshot_attempt_matches(sha: str, run_id: int, attempt: int) -> bool:
     """A run URL survives reruns; recheck the attempt before recording closure."""
     if type(attempt) is not int or attempt <= 0:
@@ -4800,7 +4924,10 @@ SNAPSHOT_SCAN_LIMIT = 300
 
 
 def deferred_queue(*, snapshot: bool = False) -> list[int]:
-    """Page the labelled queue before mutation; avoid an invisible 100-ticket ceiling."""
+    """Page the labelled queue before mutation; avoid an invisible 100-ticket ceiling.
+
+    *snapshot* is set by every closing sweep; other reviews read one page.
+    """
     numbers: list[int] = []
     endpoint = (f"repos/{ISSUE_REPO}/issues?state=open&labels=awaiting-verification"
                 "&per_page=100&sort=updated&direction=asc")
@@ -4856,12 +4983,18 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
     if not _SHA40.fullmatch(tested) or not _ancestor(tested, "origin/develop"):
         print("tested SHA must be a full integrated develop commit")
         return 2
+    # The plain sweep borrows the workflow form's reader, receipt and rechecks
+    # whenever a finished all-green qualification exists (#9313).
+    plain = (plain_sweep_run(tested, pinned=bool(a.tested_sha))
+             if close_tested and not run_id else None)
+    if plain:
+        tested, run_id = plain
 
     def evidence_run() -> str | None:
         return snapshot_run(tested, run_id) if run_id else regression_run(tested)
     numbers = list(dict.fromkeys(a.numbers))
     if not numbers:
-        numbers = deferred_queue(snapshot=bool(run_id and close_tested))
+        numbers = deferred_queue(snapshot=close_tested)
     if not numbers:
         print("No deferred closure requests found; specify issue numbers for older unlabelled receipts.")
         return 0
@@ -4870,7 +5003,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
     # identity-only success on a busy develop.
     run = (snapshot_run(tested, run_id) if run_id else
            qualification_run(tested) if close_tested and not a.tested_sha else regression_run(tested))
-    if not run and not a.tested_sha:
+    if not run and not a.tested_sha and not plain:
         # A busy trunk advances faster than CI. A green ancestor is valid
         # for closure only if it includes the latest implementation of that
         # ticket. Never use this as a deployment verdict for a newer head.
@@ -4880,7 +5013,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         if (_SHA40.fullmatch(promoted) and _ancestor(promoted, "origin/develop")
                 and (url := qualification_run(promoted))):
             tested, run = promoted, url
-    if not run and not a.tested_sha:
+    if not run and not a.tested_sha and not plain:
         payload = gh(f"repos/{REPO}/actions/workflows/develop-regressions.yml/runs"
                      "?branch=develop&event=push&status=success&per_page=10")
         recent = payload.get("workflow_runs") if isinstance(payload, dict) else None
@@ -4898,8 +5031,10 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
     # entire closure allowance on held/stale/claimed candidates at the queue head.
     # Keep an independent hard scan bound and retain the normal interactive limit.
     snapshot_sweep = bool(run_id and close_tested and run)
+    # Every closing sweep scans the whole queue; the limit counts closures, not rows.
+    sweep = bool(close_tested and run)
     limit = max(1, min(a.limit, SNAPSHOT_CLOSURE_LIMIT if snapshot_sweep else 30))
-    batch = numbers[:SNAPSHOT_SCAN_LIMIT if snapshot_sweep else limit]
+    batch = numbers[:SNAPSHOT_SCAN_LIMIT if sweep else limit]
     latest_refs = None
     eligible = [number for number in batch if number not in held]
     if run and not a.close and len(eligible) > 1:
@@ -4907,7 +5042,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         latest_refs = latest_ticket_commits(eligible, snapshot)
     scanned = 0
     for number in batch:
-        if snapshot_sweep and len(closed) >= limit:
+        if sweep and len(closed) >= limit:
             break
         scanned += 1
         if number in held:
@@ -4938,6 +5073,10 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                         reader = (closure_evidence.fetch_snapshot_reports if snapshot_sweep
                                   else closure_evidence.fetch_reports)
                         reports = reader(REPO, tested, int(run.rsplit("/", 1)[-1]))
+                        if plain and (lost := sorted(set(closure_evidence.PLATFORMS) - set(reports))):
+                            reports = None
+                            raise closure_evidence.EvidenceError(
+                                "run is not provably all-green: no passing evidence for " + ", ".join(lost))
                     except closure_evidence.EvidenceError as exc:
                         report_error = str(exc)
                         raise
@@ -4997,7 +5136,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         if a.close:
             return 0
     if close_tested:
-        if snapshot_sweep:
+        if sweep:
             print(f"qualification closure: scanned {scanned}/{len(numbers)} candidates; "
                   f"closed {len(closed)}/{limit} (scan cap {SNAPSHOT_SCAN_LIMIT})")
         print(f"closed {len(closed)} finished and tested ticket(s)"

@@ -4,6 +4,7 @@ import shutil
 import subprocess
 
 import pytest
+import js_slice
 import portal
 from test_portal_pane_contract import PANES
 from test_portal_pane_navigation import _hidden_by_css
@@ -94,8 +95,8 @@ def test_destination_and_link_controls_without_receiver_or_provider():
     html = portal._HTML
     # Only the destination renderer is exercised; stop before the transport rollback
     # helpers (they call playhead/toggle helpers this harness never defines).
-    target = html[html.index("function playbackFeedback("):
-                  html.index("let networkActivityKey")]
+    target = js_slice.functions(html, "playbackFeedback", "quickCastDestinationCopy", "roomTimelineCopy", "renderQueueDestination")
+    origin = js_slice.functions(html, "sourceResumeStart")
     links = html[html.index("function updateLinkControls("):
                  html.index("function renderLinkJobs(")]
     harness = """
@@ -131,7 +132,7 @@ updateLinkControls();
 assert.equal($("linkInput").disabled,true);
 assert.equal($("linkSubmit").disabled,true);
 """
-    subprocess.run(["node", "-"], input=harness + target + links + checks,
+    subprocess.run(["node", "-"], input=harness + "const clock=String;\n" + origin + target + links + checks,
                    text=True, check=True, timeout=30)
 
 
@@ -301,3 +302,23 @@ def test_queue_rows_have_lighter_masthead_blue_in_both_states():
     assert ('#queuePanel #queue>.queue-item[data-expanded="true"]{border-left:3px solid var(--info);'
             'background:color-mix(in srgb,var(--info) 30%,var(--input))}') in html
     assert '#queuePanel #queue>.queue-item.now{border-left:3px solid var(--accent)}' in html
+
+
+def test_current_queue_tint_and_link_layout_follow_visible_state():
+    from portal_page_queue_finish_css import CSS
+
+    # Final fragment, not an obsolete details[open] rule or a hard-coded colour.
+    current = '#queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)[aria-current="true"]'
+    pinned = '#queuePanel #queue>.queue-item.pinned[aria-current="true"]'
+    lead = ('#queuePanel #queue:not(:has(>.queue-item[aria-current="true"]))>'
+            '.queue-item[data-queue-id]:not(.pinned):nth-child(1 of .queue-item[data-queue-id]:not(.pinned))')
+    assert current + ",\n" + pinned + ",\n" + lead + "{\n" in CSS
+    assert 'background:color-mix(in srgb,var(--info) 16%,var(--input));' in CSS
+    assert 'background:color-mix(in srgb,var(--info) 34%,var(--input));' in CSS
+    assert '#queuePanel #linkAcquisition[hidden]{display:none}' in CSS
+    assert '#queuePanel #queueContribution>#linkAcquisition:not([hidden]){\n  grid-column:1/-1;' in CSS
+    assert '#queuePanel #linkAcquisition #linkForm{grid-template-columns:auto minmax(0,1fr) auto}' in CSS
+    assert '#queueAddDialog{width:min(94vw,64rem);' in CSS
+    assert '#queueAddDialog .queue-add-options{grid-template-columns:repeat(2,minmax(0,1fr))}' in CSS
+    assert portal._HTML.index(current + ",\n") > portal._HTML.index(
+        'background:color-mix(in srgb,var(--info) 34%,var(--input));')

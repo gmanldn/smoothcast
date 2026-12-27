@@ -93,7 +93,9 @@ def test_guest_sees_every_video_control_disabled_with_a_plain_reason():
             page.wait_for_function(
                 "() => /Open this page on the SmoothCast computer/.test(document.getElementById('videoSettingsStatus').textContent)")
             enabled = page.evaluate(
-                "() => [...document.querySelectorAll('#videoPanel input,#videoPanel select,#videoPanel button:not([data-video-look])')]"
+                # The group jump/fold buttons and the control filter only move around the page.
+                "() => [...document.querySelectorAll('#videoPanel input:not(#videoFilter),#videoPanel select,'"
+                "+ '#videoPanel button:not([data-video-look],[data-video-jump],[data-video-fold])')]"
                 ".filter(e => !e.disabled && !e.closest('details')).map(e => e.id)")
             assert enabled == [], enabled
             assert "Start Play Locally" in page.locator("#videoLocalStats").text_content()

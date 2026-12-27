@@ -4,6 +4,7 @@ from __future__ import annotations
 import command_trace
 
 from concurrent.futures import Future
+import inspect
 import json
 import pathlib
 import re
@@ -659,8 +660,12 @@ class _StatusMirror:
             # proves the socket is live and refreshes the running-app fields.
             answered = threading.Event()
             try:
-                client.receiver_controller.update_status(
-                    callback_function=lambda *_args: answered.set())
+                update = client.receiver_controller.update_status
+                # PyChromecast 13 names the callback callback_function_param (#9814).
+                callback = ("callback_function_param"
+                            if "callback_function_param" in inspect.signature(update).parameters
+                            else "callback_function")
+                update(**{callback: lambda *_args: answered.set()})
             except Exception:  # noqa: BLE001 - a connection that cannot send is stale
                 return None
             if not answered.wait(max(0.1, min(1.5, deadline - time.monotonic()))):

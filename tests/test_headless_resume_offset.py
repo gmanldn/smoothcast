@@ -10,20 +10,36 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import cast_receiver_port  # noqa: E402
-import headless_owner as ho  # noqa: E402
-import receiver_watch as rw  # noqa: E402
+import cast_receiver_port
+import headless_owner as ho
+import receiver_watch as rw
+import streamer
+
+
+def session_state(info, offset, speed):
+    """The real record, so a field the port starts reading cannot go missing here."""
+    return streamer.SessionState(file=str(info.path), mode="transcode", offset=offset,
+                                 duration=info.duration, device="tv", title=info.path.name,
+                                 speed=speed)
 
 
 class Session:
+    speed = 1.0
+
     def __init__(self, log):
         self.log, self.state = log, None
 
     def start_transcode(self, info, offset, **_kwargs):
         self.log.append(("start", offset))
-        self.state = SimpleNamespace(offset=offset, speed=1.0)
+        self.state = session_state(info, offset, self.speed)
+
+    def progress(self):
+        # The encoder is 10 s past source second 800, so that target sits in the live window.
+        return SimpleNamespace(out_time=46.0 / self.speed + 10.0, done=False)
 
     def stop(self, device, *, send_stop=True):
         self.log.append(("stop", send_stop))
@@ -35,7 +51,7 @@ def make_port(monkeypatch, duration=3600.0):
     monkeypatch.setattr(port, "_connect", lambda: "dev")
     monkeypatch.setattr(port, "_device", "dev")
     monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe",
-                        lambda path: SimpleNamespace(duration=duration))
+                        lambda path: SimpleNamespace(path=path, duration=duration))
     monkeypatch.setattr(cast_receiver_port.castctl, "command",
                         lambda device, *args, **_kw: commands.append(args) or (True, ""))
     return port, log, commands
@@ -89,12 +105,26 @@ def test_seek_is_source_time_on_a_resumed_stream(monkeypatch):
     port, log, commands = make_port(monkeypatch)
     owner = ho.HeadlessOwner(port=port)
     assert owner._play(port, "a.mkv", start=754.0)["accepted"]
+    assert port.playback_display("a.mkv") is not None  # the fake session is this item's
     assert owner.handle("seek", {"position": 800.0})["accepted"]
     assert commands[-1] == ("seek", "46.0")  # inside the stream
     assert owner.handle("seek", {"position": 100.0})["accepted"]
     assert log[-1] == ("start", 100.0)  # before it: a new LOAD under the same owner
     assert owner.handle("seek", {"position": 130.0})["accepted"]
     assert commands[-1] == ("seek", "30.0")
+
+
+@pytest.mark.parametrize("speed", [0.5, 2.0])
+def test_seek_and_position_map_between_stream_and_source_seconds_at_any_rate(monkeypatch, speed):
+    monkeypatch.setattr(Session, "speed", speed)
+    port, _log, commands = make_port(monkeypatch)
+    owner = ho.HeadlessOwner(port=port)
+    assert owner._play(port, "a.mkv", start=754.0)["accepted"]
+    assert owner.handle("seek", {"position": 800.0})["accepted"]
+    assert commands[-1] == ("seek", str(46.0 / speed))
+    assert port.position() == 800.0  # the acknowledged target, before any sample
+    port.observe(playing(100.0), True)
+    assert port.position() == 754.0 + 100.0 * speed
 
 
 def test_stop_and_retire_drop_the_position(monkeypatch):

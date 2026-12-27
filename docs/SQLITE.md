@@ -38,7 +38,6 @@ Rules for new or changed connections:
 | `src/sqlite_maintenance.py` | passive WAL checkpoint, optimize | 0.15 s (`connect_bounded` interactive) | deferred under playback pressure, lock reported not raised |
 | `src/sqlite_housekeeping.py` | sole caller of maintenance/backup; run by `LibraryIndexer._run` after each scan (#5766) | inherits callee budgets | no connection of its own; deferred while `busy()`; backs up only if newest backup is over `BACKUP_INTERVAL` (24 h) old, keeping `BACKUP_KEEP` (3); backups in `<db dir>/backups`. Also covers `install_store` and `replica_store` (`default_targets()`, wired by `portal_library_attach`); `media_catalogue` is per upload root and not yet covered |
 | `src/transfer_journal.py` | resumable transfer committed offsets (wired into `transfer_session.Transfers`) | 5 s (`connect_bounded` background) | WAL, synchronous=FULL; only confirmed-durable offsets |
-| `src/magnet_catalogue.py` | durable local public magnet observations (infohash, provider, title, CC licence, size, first/last seen); no network or playback authority | 2 s (`sqlite3.connect` timeout; private directory, symlink refused) | `WITHOUT ROWID` table; schema created on connect; closed on any setup error |
 | `src/replica_freshness.py` | read-only replica freshness probe (`mode=ro`, `query_only`) | 0.05 s | any `sqlite3.Error` reports unknown; symlinked or non-regular files are never opened |
 
 Follow-up slices: classify `importers`, `diagnostics` budgets;

@@ -23,6 +23,21 @@ def _asked(response) -> bool:
             and '"store_notice"' in (request.post_data or ""))
 
 
+def _reload_and_ask(page):
+    """Reload and return the new document's answer. The old document may still have an ask in
+    flight, and a reply to that one has no readable body after the navigation (#9291)."""
+    fresh = []
+
+    def navigated(frame):
+        if frame == page.main_frame:
+            page.on("request", lambda request: fresh.append(request))
+
+    page.once("framenavigated", navigated)
+    with page.expect_response(lambda r: r.request in fresh and _asked(r), timeout=15000) as answer:
+        page.reload(wait_until="domcontentloaded")
+    return answer.value
+
+
 def test_host_sees_the_set_aside_banner_and_dismissal_holds_on_reload():
     import store
     room = Room([])
@@ -58,9 +73,7 @@ def test_no_banner_when_nothing_was_set_aside():
         with mock.patch.object(store, "QUARANTINED", []), \
                 mock.patch.object(store, "FUTURE_SET_ASIDE", []), chromium() as browser:
             host = Guest(browser, room, "Host", (1280, 900))
-            with host.page.expect_response(_asked, timeout=15000) as answer:
-                host.page.reload(wait_until="domcontentloaded")
-            assert answer.value.json() == {"ok": True, "notice": None}
+            assert _reload_and_ask(host.page).json() == {"ok": True, "notice": None}
             host.page.wait_for_timeout(300)
             assert host.page.locator("#hostStoreNotice").is_hidden()
             host.assert_clean()

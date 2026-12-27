@@ -147,7 +147,7 @@ def offer(root: Path, *, interactive=None, ask=None, retry_declined=False) -> No
         except (OSError, ValueError):
             return
     ask = input if ask is None else ask
-    print("SmoothCast: enable http://smoothcast.local/ without typing a port? "
+    print("SmoothCast: enable http://smoothcast.local/ and http://superquiz.local/ without typing a port? "
           "Linux requires administrator permission for a small fixed-function listener (TCP 80 and 666–675). "
           "The application stays unprivileged. Other users on this LAN can open the room.",
           file=sys.stderr, flush=True)

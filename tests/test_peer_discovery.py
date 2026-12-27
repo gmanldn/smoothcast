@@ -37,7 +37,16 @@ def test_service_record_exposes_only_validated_local_endpoint_and_known_capabili
         "compatible": True,
         "capabilities": ["remote-cast", "room", "video-upload"],
         "url": "http://192.168.1.25:8765/",
+        "playing": False,
     }
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("1", True), ("1.0a1b2c3d", True), ("0.0a1b2c3d", False), ("1.x", False), ("0", False), ("", False), ("true", False), ("1 ", False), ("1\n", False),
+    ("<b>Some Film</b>", False), (True, False), (1, False),
+])
+def test_only_the_exact_flag_marks_a_peer_as_playing(value, expected):
+    assert parse(playing=value).public()["playing"] is expected
 
 
 @pytest.mark.parametrize("overrides", [
@@ -128,6 +137,7 @@ def test_directory_keeps_idle_peers_until_dns_removal(monkeypatch):
     assert service.kwargs["properties"] == {
         "id": "b" * 32, "name": "smoothcast-host", "version": "1",
         "capabilities": ",".join(peer_discovery.LOCAL_CAPABILITIES),
+        "playing": "0",
     }
     assert directory.snapshot() == []
 
@@ -187,3 +197,34 @@ def test_directory_reuses_and_does_not_close_the_portal_zeroconf(monkeypatch):
     directory.close()
     assert zc.closed is False
     assert len(zc.removed) == 1
+
+
+def test_playing_flag_is_re_announced_only_on_change_and_never_after_close(monkeypatch):
+    zc = _FakeZeroconf()
+    updated = []
+    zc.update_service = updated.append
+    monkeypatch.setattr(peer_discovery, "Zeroconf", lambda **_kwargs: zc)
+    monkeypatch.setattr(peer_discovery, "ServiceInfo", _FakeService)
+    monkeypatch.setattr(peer_discovery, "ServiceBrowser", _FakeBrowser)
+    directory = peer_discovery.PeerDirectory("192.168.1.10", "smoothcast-host", 8765)
+    for flag in (False, True, True, False):
+        directory.set_playing(flag)
+    values = [s.kwargs["properties"]["playing"] for s in updated]
+    assert [value.split(".")[0] for value in values] == ["1", "0"]
+    directory.set_playing(True)
+    assert updated[-1].kwargs["properties"]["playing"] not in values, "peers cache old values"
+    directory.set_playing(False)
+    del updated[2:]
+    assert set(updated[0].kwargs["properties"]) == {"id", "name", "version", "capabilities", "playing"}
+    assert updated[0].args == zc.registered[0].args, "same record, not a second service"
+
+    def broken(_service):
+        raise OSError("network down")
+    zc.update_service = broken
+    directory.set_playing(True)
+    zc.update_service = updated.append
+    directory.set_playing(True)
+    assert len(updated) == 3, "a failed announcement is retried"
+    directory.close()
+    directory.set_playing(False)
+    assert len(updated) == 3 and zc.removed == [updated[-1]]

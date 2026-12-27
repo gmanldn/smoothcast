@@ -20,7 +20,7 @@ def _fetcher(provider, cancelled, deadline):
 
     import catalogue_https
     verified = getattr(provider, "_read_only_verified", None)
-    curl = getattr(provider, "archive_curl", None)
+    curl = getattr(provider, "search_curl", None)
     isolated = bool(callable(verified) and verified("curl", curl))
 
     def fetch(url):
@@ -29,11 +29,11 @@ def _fetcher(provider, cancelled, deadline):
         if cancelled() or time.monotonic() >= end:
             return None
         if isolated:
-            from link_acquisition import _archive_fetch
+            from link_acquisition import _https_fetch
             # Wikimedia refuses anonymous clients.
             options = ({"user_agent": catalogue_https.USER_AGENT}
                        if url.startswith("https://www.wikidata.org/") else {})
-            return json.loads(_archive_fetch(provider.launcher, curl, url,
+            return json.loads(_https_fetch(provider.launcher, curl, url,
                                              catalogue_https.MAX_BYTES, cancelled, end, **options))
         return catalogue_https.shared_json(url, cancelled, end)
     return fetch

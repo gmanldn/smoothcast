@@ -215,7 +215,8 @@ def test_route_tailors_the_next_step_to_who_may_install(monkeypatch):
 # -- page ------------------------------------------------------------------------------
 def test_page_ships_the_panel_script_and_styles_once():
     assert portal._HTML.count(page.JS.strip()) == 1
-    assert portal._HTML.count(page.CSS.strip()) == 1
+    import ui_scale
+    assert portal._HTML.count(ui_scale.snap_css(page.CSS.strip())) == 1  # served on the one page scale (#9854)
     import portal_page_js
     import portal_page_update_js
     # The panel must be listening before the update control reads its first status.

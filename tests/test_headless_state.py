@@ -236,6 +236,9 @@ class _Receiver:
     def stop(self):
         return True
 
+    def external_info(self):
+        return {"app_id": "", "player_state": "UNKNOWN"}  # on no app: free to resume
+
 
 def _guest_playing(tmp_path, port=None):
     item = _media(tmp_path, "guest.mp4")[0]

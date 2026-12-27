@@ -18,6 +18,7 @@ import threading
 import zlib
 from pathlib import Path
 
+import room_checkpoint
 import room_store
 import store
 
@@ -25,6 +26,7 @@ SCHEMA = 1
 MAX_RECORD_BYTES = 4096
 MAX_RECOVERY_RECORDS = 100_000
 MAX_JOURNAL_BYTES = 64 * 1024 * 1024
+JOURNAL_NAME = "room-journal.log"
 COMMIT_SUFFIX = ".commit"
 COMMIT_SCHEMA = 1
 MAX_COMMIT_BYTES = 256
@@ -334,6 +336,45 @@ class RoomJournal:
         except OSError:
             return False
 
+    def rewrite(self, records) -> bool:
+        """Atomically replace the whole history with ``records``; False leaves it unchanged
+        or, if publication is uncertain, fences this writer.
+
+        The old commit mark is removed first: a crash then leaves the old journal
+        unmarked or the new one unmarked, and both are complete histories.
+        """
+        lines = [encode(event, key) for event, key in records]
+        data = _HEADER + b"".join(lines)
+        if (len(records) > MAX_RECOVERY_RECORDS or len(data) > MAX_JOURNAL_BYTES
+                or any(len(line) > MAX_RECORD_BYTES for line in lines)):
+            return False
+        try:
+            with self._lock, self._file_lock._advisory_lock():
+                if self._write_uncertain or self._quarantined():
+                    return False
+                self._commit_path().unlink(missing_ok=True)
+                self._sync_parent()
+                before = self._inode()
+                try:
+                    store.replace_bytes(self.path, data, durable=True)
+                    self._sync_parent()
+                    if records:
+                        self._write_commit(records[-1][0].seq, len(data))
+                except OSError:
+                    if self._inode() != before:  # the new segment may be what a restart reads
+                        self.recovery_error = "journal_commit_uncertain"
+                        self._write_uncertain = True
+                    return False
+            return True
+        except OSError:
+            return False
+
+    def _inode(self) -> int | None:
+        try:
+            return self.path.lstat().st_ino
+        except FileNotFoundError:
+            return None
+
     def recover_records(self) -> list[tuple[room_store.Event, str]]:
         """The longest valid committed prefix as (event, key) pairs.
 
@@ -499,7 +540,7 @@ def open_store(path) -> room_store.RoomStore:
         raise JournalRecoveryError(journal.recovery_error)
     events = [event for event, _key in records]
     notice = None
-    keep = _replayable_prefix(events)
+    keep, queue, ids = _replayable_fold(events)
     if keep < len(events):
         # Owner decision (#2817): keep the replayable prefix, preserve the bad
         # tail aside and start with a visible notice. Repaired once; later
@@ -513,15 +554,81 @@ def open_store(path) -> room_store.RoomStore:
         records, events = records[:keep], events[:keep]
     room = room_store.RoomStore(events=events, journal=journal)
     room.restore_keys(records)
+    room.seed_fold(queue, ids)
     room.recovery_notice = notice
     return room
 
 
-def _replayable_prefix(events: list[room_store.Event]) -> int:
-    queue: list[tuple[str, str]] = []
-    for index, event in enumerate(events):
+def recovered_items(path) -> tuple[list[str] | None, str | None]:
+    """``(items, notice)`` for a restart; items is ``None`` when there is no usable journal.
+
+    A journal that cannot be trusted is preserved aside (#2817), never read in part and
+    never left blocking edits: the caller falls back to its checkpoint and says so.
+    """
+    journal = RoomJournal(path)
+    if not os.path.lexists(journal.path) and not os.path.lexists(journal._commit_path()):
+        return None, None
+    try:
+        room = open_store(path)
+    except JournalRecoveryError as exc:
+        damaged = journal.path.with_name(journal.path.name + ".corrupt")
+        if os.path.lexists(damaged):
+            store.quarantine(damaged, ".saved")
+        journal.quarantine_tail([], 0)
+        return None, (f"Up Next history was damaged ({exc}). It was saved aside and the "
+                      "queue was restored from the last saved copy.")
+    return [item for item, _title in room.queue], room.recovery_notice
+
+
+def queue_for(checkpoint: Path, log) -> list[str] | None:
+    """The journal's queue beside ``checkpoint``, reporting any recovery notice to ``log``."""
+    items, notice = recovered_items(Path(checkpoint).with_name(JOURNAL_NAME))
+    if notice:
+        log(notice)
+    return items
+
+
+def follow(room, checkpoint: Path, saved, complete: bool, log) -> None:
+    """Start ``room``'s fresh segment and mark the loaded ``checkpoint`` as following it.
+
+    An incomplete restore is not marked, so the next start still reads every saved
+    item (a drive may be back by then).
+    """
+    room.start_journal(Path(checkpoint).with_name(JOURNAL_NAME))
+    if saved is None:
+        return
+    try:
+        room_checkpoint.set_journaled(Path(checkpoint), saved.payload, complete and room.journaled)
+    except OSError as exc:
+        log(f"Room queue checkpoint was not updated: {exc}")
+
+
+def _replayable_fold(events: list[room_store.Event]) -> tuple[int, list[tuple[str, str]], set]:
+    """``(length, queue, ids)`` of the replayable prefix, folded in place.
+
+    ``room_store.apply`` copies the queue per event, far too slow for a restart (#9374).
+    """
+    order: list[str] = []
+    titles: dict[str, str] = {}
+    ids: set = set()
+    keep = 0
+    for event in events:
         try:
-            queue = room_store.apply(queue, event)
+            room_store._validate([], event, ids)
         except ValueError:
-            return index
-    return len(events)
+            break
+        if event.kind == room_store.CLEAR:
+            order.clear()
+            ids.clear()
+        elif event.kind == room_store.ADD:
+            order.insert(len(order) if event.index < 0 else event.index, event.item)
+            titles[event.item] = event.title
+            ids.add(event.item)
+        else:
+            order.remove(event.item)
+            if event.kind == room_store.REMOVE:
+                ids.discard(event.item)
+            else:
+                order.insert(max(0, event.index), event.item)
+        keep += 1
+    return keep, [(item, titles[item]) for item in order], ids

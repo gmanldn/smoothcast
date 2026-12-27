@@ -35,6 +35,7 @@ def page(browser):
       for(const id of ['localPreview','localPreviewControls','localPicture'])
         document.getElementById(id).hidden=false;
       document.getElementById('localDialogueReplay').disabled=false;
+      document.getElementById('localPreview').open=true;  // closed until the guest opens it (#9388)
     }""")
     yield page
     context.close()

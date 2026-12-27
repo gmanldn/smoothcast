@@ -129,7 +129,10 @@ def test_next_item_follows_the_desktop_finish_plan():
     assert rw.next_item("http://host/c.mp4", q, {"autonext": True}) is None
     assert rw.next_item("http://host/c.mp4", q, {"autonext": True, "loop_all": True}) == "a"
     assert rw.next_item("a", q, {"autonext": False, "loop": True}) == "a"
-    assert rw.next_item("a", q, {}) is None  # desktop default: autonext off
+    assert rw.next_item("a", q, {}) == "b"  # default: advance
+    assert rw.next_item("a", q, {"autonext": False}) is None
+    assert rw.next_item(q[-1], q, {}) is None
+    assert rw.next_item("a", q, {"loop": True}) == "a"
 
 
 def test_without_push_the_feed_polls_while_armed(monkeypatch):

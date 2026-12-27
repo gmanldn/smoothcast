@@ -1,0 +1,6 @@
+renderer: gmediarender
+version: "0.1 (Ubuntu 24.04 package), 0.3 (Debian 13 package)"
+protocol: dlna
+os: "Debian 13 host"
+date: "2026-12-26"
+passed: "set URI, play, position, pause, seek, stop (H.264 1080p30 + AAC MP4, direct)"

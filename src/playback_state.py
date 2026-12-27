@@ -29,13 +29,18 @@ def absolute_encoded_position(
     The stream starts at source offset `-ss` but its clock restarts at zero.
     For playback at 2×, ten seconds of HLS represents twenty seconds of source.
     """
-    if elapsed is None or not math.isfinite(elapsed):
+    try:
+        if elapsed is None or not math.isfinite(elapsed):
+            return None
+        if not math.isfinite(speed) or speed <= 0:
+            return None
+        offset = offset if math.isfinite(offset) else 0.0
+        duration = duration if math.isfinite(duration) else 0.0
+        position = max(0.0, offset) + max(0.0, elapsed) * speed
+        if not math.isfinite(position):
+            return None
+    except OverflowError:
         return None
-    if not math.isfinite(speed) or speed <= 0:
-        return None
-    offset = offset if math.isfinite(offset) else 0.0
-    duration = duration if math.isfinite(duration) else 0.0
-    position = max(0.0, offset) + max(0.0, elapsed) * speed
     return min(position, duration) if duration > 0 else position
 
 
