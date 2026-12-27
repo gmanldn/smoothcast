@@ -127,9 +127,12 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 @media(max-width:560px){#appBar .donate-btn{padding:0;min-height:44px}#appBar .donate-label{display:none}#appBar .donate-heart{display:inline}}
 /* A wrapped masthead keeps Donate on the logo row, so no third row appears. */
 @media(min-width:561px) and (max-width:960px){#appBar:has(#donateButton):has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand{flex-basis:calc(100% - 7.5rem)}}
-@media(min-width:561px) and (max-width:760px){#appBar:has(#donateButton):has(#barNow:not([hidden])) .brand{flex-basis:calc(100% - 7.5rem)}}
+@media(max-width:760px){#appBar:has(#donateButton):has(#barNow:not([hidden])):not(:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]))) .brand{flex-basis:calc(100% - 10.5rem)}}
 /* A crowded narrow desktop masthead has no room for the word either (issue 10075). */
 @media(min-width:961px) and (max-width:1024px){#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .donate-btn{padding:0}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .donate-label{display:none}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .donate-heart{display:inline}}
+/* Heart-only alone leaves the narrowest phones about 14px short (issue 10075): tighten the bar and
+   let the tagline sit a little narrower, keeping Donate, the mark and the wordmark at full size. */
+@media(max-width:359px){#appBar:has(#donateButton){gap:2px;padding-inline:4px}#appBar:has(#donateButton) .brand{--masthead-brand-gap:3px}#appBar:has(#donateButton) .site-tagline{flex-basis:5em;min-width:5em}}
 @media(forced-colors:active){#appBar .donate-btn{border:2px solid ButtonText}}
 """
 
