@@ -501,7 +501,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             raise portal_commands.CommandError(exc.status, exc.message) from exc
         except Exception as exc:  # noqa: BLE001 - any dispatch failure becomes a 503 command error
             raise portal_commands.CommandError(
-                503, "SmoothCast could not accept that command") from exc
+                503, "SmoothCast could not accept that command. Retry the action.",
+                code="internal.unexpected") from exc
         session_id, revision, _owner = self.fence.rotate()
         if self.after_command is not None:
             try:
@@ -1035,7 +1036,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 except PortalRequestError as exc:
                     status, result = exc.status, exc.message
                 except Exception:  # noqa: BLE001 - any queue edit failure becomes a 503
-                    status, result = 503, "SmoothCast could not accept that queue edit"
+                    status, result = 503, "SmoothCast could not accept that queue edit. Retry the action."
                 if status >= 400:
                     command_trace.stage("rejected", code=status)
             self.room.record(participant_id, "action", {
@@ -2875,7 +2876,8 @@ class _Handler(BaseHTTPRequestHandler):
                             self.server.room.record(participant_id, "action", {
                                 "action": action, "outcome": "uncertain", "reason": "error",
                             })
-                            return self._error(503, "SmoothCast could not accept that command")
+                            return self._error(503, "SmoothCast could not accept that command. Retry the action.",
+                                               code="internal.unexpected")
                         if result != room_activity.IGNORED_PRESS:  # it moved nothing (#9832)
                             self.server.room.record(participant_id, "action", {
                                 "action": action, "id": body.get("id"), "outcome": "accepted"})
