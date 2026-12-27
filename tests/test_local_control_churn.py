@@ -27,6 +27,7 @@ def page(browser):
     page.set_content('''<video></video><div id="controls">
       <button id="back"></button><button id="forward"></button><button id="replay"></button>
       <button id="framePrev"></button><button id="frameNext"></button>
+      <p id="queueTitle" hidden></p><div id="queueAudioCard" hidden></div>
       <details id="picture"></details><button id="previous"></button><button id="nextItem"></button>
       <select id="picker"><option value="a">A</option><option value="b">B</option></select>
       <select id="rate"><option value="1">1</option><option value="1.5">1.5</option></select>
@@ -48,6 +49,9 @@ const controls=document.getElementById('controls'),back=document.getElementById(
  rate=document.getElementById('rate'),volume=document.getElementById('volume'),
  volumeText=document.getElementById('volumeText'),mute=document.getElementById('mute'),
  audioRow=document.getElementById('audioRow'),audioPick=document.getElementById('audioPick');
+const root=controls.parentElement.appendChild(document.createElement('details')),
+ queueTitle=document.getElementById('queueTitle'),queueAudioCard=document.getElementById('queueAudioCard');
+controls.append(root);
 let running=true,metadataReady=true,session='auth',source={id:'a',kind:'video'};
 let playlist=[{id:'a'},{id:'b'}];const rates=new Set([1,1.5]);
 let audioTracks=[],audioChoice=null;
