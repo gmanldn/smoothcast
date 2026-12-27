@@ -640,12 +640,7 @@ def test_queue_add_dialog_releases_update_recovery_focus_without_losing_selectio
             # Exercise the real header click handler, not just the rollover hook.
             # A cancelled confirmation must preserve the selected file and must
             # never fall through to the host's install/check endpoint.
-            confirmations = []
             update_posts = []
-
-            def cancel_reload(dialog):
-                confirmations.append((dialog.type, dialog.message))
-                dialog.dismiss()
 
             def fence_update(route):
                 if route.request.method == "POST":
@@ -655,11 +650,15 @@ def test_queue_add_dialog_releases_update_recovery_focus_without_losing_selectio
                     route.continue_()
 
             page.route(room.origin + "/api/update", fence_update)
-            page.once("dialog", cancel_reload)
+            # The Guest already dismisses any confirmation it was not told to
+            # accept and records it; a second dialog handler would dismiss twice.
+            seen = len(guest.confirmations)
             page.locator("#updateBtn").click()
+            wait_until(lambda: len(guest.confirmations) > seen, "the reload confirmation", pump=page)
+            confirmations = guest.confirmations[seen:]
             assert len(confirmations) == 1, confirmations
-            assert confirmations[0][0] == "confirm"
-            assert "discard selected files" in confirmations[0][1]
+            assert "discard selected files" in confirmations[0]
+            guest.errors.remove(f"unexpected dialog: {confirmations[0]}")
             expect(page.locator("#updateBtn")).to_have_attribute("data-page-roll-pending", "1")
             expect(page.locator("#updateNotice")).to_be_hidden()
             expect(page.locator("#uploadSelectionSummary")).to_contain_text("retained.mp4")
