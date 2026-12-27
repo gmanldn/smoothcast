@@ -95,7 +95,7 @@ Everyone can add music and films, vote, play now, play next, move items earlier 
 
 #### What plays next
 
-- When a YouTube video from the queue ends, the next queued item follows even if **Play next film automatically** is off. Other films and music follow only when it is on. With nothing left, the YouTube app is closed so that it does not pick its own.
+- When a YouTube video from the queue ends, the next queued item follows even if **Autoplay next queue item** is off. Other films and music follow when it is on (the default). Existing saved choices are retained. With nothing left, the YouTube app is closed so that it does not pick its own.
 - After a YouTube video loads, SmoothCast asks the TV's YouTube app to switch its own autoplay off. The request is best-effort and the TV sends no receipt. SmoothCast never switches it back on, so it may stay off when you next use YouTube on that TV.
 - Items added to play next keep the order in which they were added.
 - If the queue's own next item is refused, it is skipped and the one after is tried, giving up after three failures in a row. Something you played yourself is reported, not skipped.

@@ -53,7 +53,6 @@ def _remote(handler, query: str) -> list[dict]:
         return []
     server = handler.server
     key = server._session_key(handler._cookie_token() or "")
-    deadline = time.monotonic() + SECONDS
 
     def fetch_for(superseded):
         override = getattr(server, "find_suggest_fetch", None)  # tests supply a catalogue
@@ -61,7 +60,8 @@ def _remote(handler, query: str) -> list[dict]:
             return override
         return portal_external_art._fetcher(
             getattr(server, "link_readiness_provider", None),
-            lambda: superseded() or not server.session_key_active(key), deadline)
+            lambda: superseded() or not server.session_key_active(key),
+            time.monotonic() + SECONDS)  # per read: a wait for budget does not eat it
 
     return _lookups(server).search(key, url, fetch_for, query)
 
