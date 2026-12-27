@@ -16,6 +16,7 @@ verdict only -- staging, the UI and activation wire it in elsewhere.
 from __future__ import annotations
 
 import ast
+import hashlib
 import re
 from dataclasses import dataclass
 from typing import Callable, Mapping
@@ -156,6 +157,13 @@ def _validated(entries: object) -> dict[str, tuple[int, str]] | None:
     return {name: (size, digest) for name, size, digest in planned}
 
 
+def _version_matches(raw: object, entry: tuple[int, str]) -> bool:
+    """Bound version bytes to the exact validated manifest entry."""
+    return (isinstance(raw, bytes) and len(raw) == entry[0]
+            and len(raw) <= MAX_VERSION_BYTES
+            and hashlib.sha256(raw).hexdigest() == entry[1])
+
+
 def _non_loaded(path: str) -> bool:
     """True only for the conservative non-loaded allowlist (case-sensitive)."""
     if path == "LICENSE" or ("/" not in path and path.endswith(".md")):
@@ -207,6 +215,10 @@ def classify(old: Mapping, new: Mapping, *, read_old: ReadBytes,
             if old_source is None or new_source is None:
                 # Missing evidence is not proof of a necessary restart.
                 return _verdict(SCOPE_CORE, "unreadable_version", total,
+                                [change.path], [c.path for c in changes])
+            if (not _version_matches(old_source, old_map[change.path])
+                    or not _version_matches(new_source, new_map[change.path])):
+                return _verdict(SCOPE_CORE, "version_bytes_mismatch", total,
                                 [change.path], [c.path for c in changes])
             if not version_identity_only(old_source, new_source):
                 core.append(change.path)
