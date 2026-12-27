@@ -216,10 +216,12 @@ def test_repeated_stalls_move_to_another_peer():
     for _ in range(2):
         with pytest.raises(Stalled):
             source.read(BLOCK_BYTES, 1)
-    with pytest.raises(Stalled):
-        source.read(BLOCK_BYTES, 1)  # third stall triggers failover
+    # The third stall adopts a verified replacement and finishes the same read.
     assert source.read(BLOCK_BYTES, 1) == b"x"
     assert swarm.reads[-1][0] == "b"
+    reads = list(swarm.reads)
+    assert source.read(BLOCK_BYTES, 1) == b"x"
+    assert swarm.reads == reads  # the successful block is already cached
 
 
 def test_changed_generation_on_origin_fails_over_when_replacement_matches():
@@ -419,3 +421,47 @@ def test_retiring_mesh_source_revokes_relay_even_if_cache_cancel_fails(monkeypat
         source.read(0, 1)
     source.close()
     assert revoked == [relay]
+
+
+def test_stall_failover_refuses_mismatched_replacement():
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    assert source.read(0, 1) == b"x"
+    swarm.busy.add("a")
+    swarm.byte["b"] = b"y"
+    for _ in range(3):
+        with pytest.raises(Stalled):
+            source.read(BLOCK_BYTES, 1)
+    assert source._origin == "a"
+    assert not any(name == "b" and not head and start == BLOCK_BYTES
+                   for name, head, start, end in swarm.reads)
+
+
+def test_stall_failover_does_not_extend_read_deadline(monkeypatch):
+    import mesh_playback_source
+
+    now = [100.0]
+    monkeypatch.setattr(mesh_playback_source.time, "monotonic", lambda: now[0])
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    assert source.read(0, 1) == b"x"
+    swarm.busy.add("a")
+    for _ in range(2):
+        with pytest.raises(Stalled):
+            source.read(BLOCK_BYTES, 1)
+    original = swarm._open
+
+    def slow(url, key, header, head, *, timeout):
+        conn, reply = original(url, key, header, head, timeout=timeout)
+        if url == swarm.peers["b"] and not head:
+            now[0] += timeout
+        return conn, reply
+
+    monkeypatch.setattr(swarm, "_open", slow)
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1, wait=1.0)
+    assert not any(name == "b" and not head and start == BLOCK_BYTES
+                   for name, head, start, end in swarm.reads)
+    monkeypatch.setattr(swarm, "_open", original)
+    swarm.busy.clear()
+    assert source.read(BLOCK_BYTES, 1) == b"x"
