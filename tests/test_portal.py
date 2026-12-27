@@ -284,10 +284,10 @@ let textWrites=0,attributeWrites=0,replacements=0;
 class Element {
   get textContent(){return this._text||""}
   set textContent(value){textWrites++;this._text=value}
-  constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.listeners={};this.parentElement=null;this.className="";this.textContent="";this.classList={add:name=>{this.className+=(this.className?" ":"")+name}}}
+  constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.listeners={};this.parentElement=null;this.className="";this.textContent="";this.classList={add:name=>{this.className+=(this.className?" ":"")+name},contains:name=>this.className.split(" ").includes(name)}}
   append(...items){for(const item of items){if(item.parentElement){const siblings=item.parentElement.children;const i=siblings.indexOf(item);if(i>=0)siblings.splice(i,1)}item.parentElement=this;this.children.push(item)}}
   replaceChildren(...items){replacements++;this.children=[];this.append(...items)}
-  addEventListener(name,handler){this.listeners[name]=handler}
+  addEventListener(name,handler){const earlier=this.listeners[name];this.listeners[name]=earlier?event=>{earlier(event);handler(event)}:handler} // like the DOM, keep every listener
   setAttribute(name,value){attributeWrites++;this.attributes[name]=String(value)}
   getAttribute(name){return this.attributes[name]??null}
   closest(selector){const field=selector==="[data-queue-id]"?"queueId":selector==="[data-queue-action]"?"queueAction":null;if(!field)return null;for(let node=this;node;node=node.parentElement)if(node.dataset[field])return node;return null}
