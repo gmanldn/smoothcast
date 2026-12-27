@@ -361,7 +361,7 @@ def test_torrent_adapter_authenticates_metadata_before_downloading_and_probes(mo
     calls = []
     stages = []
 
-    def fake_run(tool, args, directory, cancelled, progress, deadline, watch=None):
+    def fake_run(tool, args, directory, cancelled, progress, deadline, watch=None, needed=0):
         calls.append((tool, args))
         if "--bt-metadata-only=true" in args:
             assert args[-1] == source.url
@@ -649,20 +649,23 @@ def test_corrupt_journal_is_preserved_and_blocks_new_downloads(tmp_path):
         jobs.close()
 
 
-def test_retained_cache_budget_preserves_previous_media(monkeypatch, tmp_path):
+def test_retained_cache_budget_preserves_previous_media(tmp_path):
     existing = tmp_path / ("a" * 24)
     existing.mkdir()
     media = existing / "queued.mp4"
     media.write_bytes(b"existing")
-    monkeypatch.setattr(acquisition, "MAX_CACHE_BYTES", acquisition.MAX_BYTES)
+    with media.open("r+b") as handle:
+        handle.truncate(20 * 1024**3)   # sparse: well past the old 8 GiB cache limit
     provider = FakeProvider()
+    provider.resume.set()
     jobs = acquisition.LinkJobs(tmp_path, provider, lambda *args: None, lambda owner: True)
     try:
         jobs.submit("owner", YOUTUBE, "request")
-        _wait_for(lambda: jobs.snapshot()[0]["stage"] == "failed")
-        assert "cache is full" in jobs.snapshot()[0]["error"]
-        assert provider.calls == []
-        assert media.read_bytes() == b"existing"
+        _wait_for(lambda: jobs.snapshot()[0]["stage"] == "ready")
+        assert provider.calls
+        assert media.stat().st_size == 20 * 1024**3
+        with media.open("rb") as handle:
+            assert handle.read(8) == b"existing"
     finally:
         jobs.close()
 

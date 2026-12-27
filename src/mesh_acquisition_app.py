@@ -34,7 +34,7 @@ import mesh_membership as membership
 import mesh_upload_cache
 
 POLL_SECONDS = 0.5
-MAX_WAIT_SECONDS = links.MAX_SECONDS + 600
+MAX_WAIT_SECONDS = links.MAX_JOB_SECONDS + 600
 _STAGE = {"resolving": "resolving", "metadata": "resolving", "downloading": "downloading",
           "verifying": "verifying", "transfer": "verifying"}
 

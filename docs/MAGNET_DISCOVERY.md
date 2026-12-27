@@ -32,4 +32,4 @@ Magnet settings have four parts: Addons, My trackers (with the measured order of
 
 ## Not done
 
-Direct (`url`) streams are not offered. A show's episode list is not browsed: name the episode in the search. The 2 GiB download limit is unchanged and many addon results exceed it.
+Direct (`url`) streams are not offered. A show's episode list is not browsed: name the episode in the search. Free disk space on the SmoothCast computer is the only download size limit.
