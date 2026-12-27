@@ -240,7 +240,9 @@ def test_queue_workspace_consolidates_controls_without_losing_routes():
     assert ids.index("queueManagement") < ids.index("queueMeshLink") < ids.index("queueFeedback")
     assert ids.index("queueHeading") < ids.index("queueAddToolbar") < ids.index("openUploadEntry") < ids.index("queue")
     assert ids.index("queueContribution") < ids.index("uploadCard")
-    assert ids.index("uploadCard") < ids.index("linkAcquisition") < ids.index("queueTransferSummary") < ids.index("queueHelp") < ids.index("queue")
+    assert ids.index("openFindEntry") < ids.index("queueShareFolder") < ids.index("queueHelp") < ids.index("queueContribution")
+    assert ids.index("uploadCard") < ids.index("linkAcquisition") < ids.index("queueTransferSummary") < ids.index("queue")
+    assert 'aria-label="Queue help">Help</summary>' in html
     assert "open" not in page.ids["queueHelp"]
     assert "How uploads and Play now work" not in html
     assert 'class="upload-view-queue"' not in html
