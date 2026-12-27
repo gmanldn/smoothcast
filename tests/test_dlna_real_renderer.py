@@ -55,6 +55,18 @@ def _wait(renderer, ready, what: str, timeout: float = 15.0) -> dict:
         time.sleep(0.2)
 
 
+def _positions_over(renderer, seconds: float) -> list[float]:
+    """Every position read across *seconds*, the last one at or after the end."""
+    end = time.monotonic() + seconds
+    positions = []
+    while True:
+        last = time.monotonic() >= end
+        positions.append(_status(renderer)["current_time"])
+        if last:
+            return positions
+        time.sleep(0.2)
+
+
 def test_play_pause_seek_stop(renderer, tmp_path):
     entry, = corpus.corpus_maker.generate(tmp_path, only={FILE_A})["files"]
     assert entry["generated"], entry
@@ -65,15 +77,13 @@ def test_play_pause_seek_stop(renderer, tmp_path):
         dlna.play(renderer)
         first = _wait(renderer, lambda s: s["player_state"] == "PLAYING"
                       and s["current_time"] >= 1, "started playing")["current_time"]
-        time.sleep(2)
-        second = _status(renderer)["current_time"]
+        second = _positions_over(renderer, 2)[-1]
         # RelTime is whole seconds.
         assert 1 <= second - first <= 3, (first, second)
 
         dlna.pause(renderer)
         held = _wait(renderer, lambda s: s["player_state"] == "PAUSED", "paused")["current_time"]
-        time.sleep(2)
-        assert _status(renderer)["current_time"] == held
+        assert set(_positions_over(renderer, 2)) == {held}
 
         dlna.seek(renderer, 5)
         # Paused, so the position stays where the seek put it.
