@@ -214,6 +214,38 @@ jobs:
       windows_only: false
       qualification: true
 
+  # A renderer the project did not write (#9204). Loopback-isolated namespace only.
+  dlna-software-renderer:
+    name: DLNA software renderer (gmediarender)
+    needs: classify
+    # Advisory until its first green hosted run: an unproven job must not hold qualification.
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install gmediarender, its GStreamer decoders and FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gmediarender ffmpeg curl iproute2 \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+          # The package's own service would advertise on the runner network.
+          sudo systemctl disable --now gmediarender || true
+          python -m pip install 'setuptools>=77' 'pytest>=8,<10' 'pytest-timeout>=2.3,<3' -e '.[dev]'
+      - name: Drive gmediarender with SmoothCast's DLNA client
+        timeout-minutes: 5
+        run: |
+          sudo env "PATH=$PATH" CI=true GITHUB_ACTIONS=true SMOOTHCAST_TEST_CONTEXT=1 SMOOTHCAST_GMEDIARENDER_REQUIRED=1 \
+            scripts/ci/run_gmediarender.sh "$(command -v python)" -m pytest -q tests/test_dlna_real_renderer.py -p no:cacheprovider
+
   verdict:
     # A PATCH-class push passes by owner policy (29 Nov 2026) without running any
     # suite; its name says so, and head_verdict/reconcile treat it as untested (#3555).

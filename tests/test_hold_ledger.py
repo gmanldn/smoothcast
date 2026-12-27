@@ -117,9 +117,15 @@ def test_a_hosted_hold_is_told_once_with_commands_and_backs_off_at_once(tmp_path
     h.carry(p, 7, HEAD, OTHER)  # the coordinator merged develop into the same author head
     again = h.record(p, 7, OTHER, "a different list", 500.0, hosted=hosted)
     assert not h.needs_owner(again) and again["head"] == OTHER
+    waits = [h.delay(again)]
     for _ in range(9):
         again = h.record(p, 7, OTHER, "a different list", 500.0, hosted=hosted)
-    assert h.delay(again) == h.HOSTED_CAP
+        waits.append(h.delay(again))
+    # Young holds retry within the hour; once the same source has failed the same way
+    # HOSTED_SETTLED times the coordinator stops republishing it hourly (#10026).
+    assert waits[:h.HOSTED_SETTLED - 1] == [300, 600, 1200] and max(waits[:h.HOSTED_SETTLED - 1]) <= h.HOSTED_CAP
+    assert set(waits[h.HOSTED_SETTLED - 1:]) == {h.BACKOFF_CAP}
+    assert h.suppressed(p, 7, OTHER, 500.0 + h.BACKOFF_CAP - 1) and not h.suppressed(p, 7, OTHER, 500.0 + h.BACKOFF_CAP)
     assert h.suppressed(p, 7, HEAD, 501.0) is None  # an author push is retried at once
 
 
@@ -134,8 +140,9 @@ def test_weak_test_findings_are_all_listed_with_their_own_check():
 
 def _oracle_refusal(tmp_path, monkeypatch):
     """A coordinator that refuses PR 42 for its visual delta, with fake GitHub, Git and clock."""
-    sim = SimpleNamespace(now=1000.0, head=HEAD, prepared=0, comments=[],
+    sim = SimpleNamespace(now=1000.0, head=HEAD, prepared=0, comments=[], told=[],
                           ledger=tmp_path / h.HOLDS_NAME)
+    sim.notices = lambda kind: [c for c in sim.comments if c[:2] == (kind, "comment")]
     memo = tmp_path / "sc-integration-conflicts.json"
 
     def prepare(*_args):
@@ -153,6 +160,7 @@ def _oracle_refusal(tmp_path, monkeypatch):
     monkeypatch.setattr(iq, "refresh_ticket", lambda *args: OTHER)
     monkeypatch.setattr(iq, "prepare", prepare)
     monkeypatch.setattr(iq, "gh", lambda *args: sim.comments.append(args))
+    monkeypatch.setattr(iq.stuck_prs, "notify", lambda *args: sim.told.append(args))
     monkeypatch.setattr(iq, "git", lambda *args, **kwargs: pytest.fail("unexpected Git mutation"))
 
     def attempt(apply=True):
@@ -173,11 +181,16 @@ def test_a_visual_oracle_refusal_backs_off_and_comments_once_per_head(tmp_path, 
         assert sim.attempt() is iq.Unchanged
         sim.now += 1
         assert sim.attempt() is iq.VisualApprovalRequired
-    assert sim.prepared == h.THRESHOLD + 2 and len(sim.comments) == 1
-    assert "does not grant approval" in sim.comments[0][-1]
+    assert sim.prepared == h.THRESHOLD + 2 and len(sim.notices("pr")) == 1
+    assert "does not grant approval" in sim.notices("pr")[0][-1]
+    # The owner is told at once, once per head: on the desktop and on the ticket (#10026).
+    assert sim.told == [("SmoothCast PR #42 needs your visual approval", "python3 scripts/approve_visual.py 42")]
+    ticket = sim.notices("issue")
+    assert len(ticket) == 1 and ticket[0][2] == "42" and "approve_visual.py 42" in ticket[0][-1]
+    assert "do not adopt" in ticket[0][-1] and len(sim.comments) == 2
     sim.head = "c" * 40  # a push is retried at once and gets its own notice
     assert sim.attempt() is iq.VisualApprovalRequired
-    assert len(sim.comments) == 2
+    assert len(sim.notices("pr")) == 2 and len(sim.told) == 2
 
 
 def test_new_approval_configuration_retries_at_once_but_admits_nothing(tmp_path, monkeypatch):
@@ -188,7 +201,7 @@ def test_new_approval_configuration_retries_at_once_but_admits_nothing(tmp_path,
     monkeypatch.setenv(iq.visual_approval.APPROVAL_ENV, "e" * 64)  # not this delta's digest
     assert sim.attempt() is iq.VisualApprovalRequired  # the real check ran and still refused
     assert sim.attempt() is iq.Unchanged
-    assert len(sim.comments) == 1
+    assert len(sim.notices("pr")) == 1 and len(sim.told) == 1
 
 
 def test_approving_a_test_retirement_lifts_its_hold_at_once(tmp_path, monkeypatch):
@@ -212,7 +225,46 @@ def test_approving_a_test_retirement_lifts_its_hold_at_once(tmp_path, monkeypatc
 def test_publishing_drops_the_visual_hold_and_a_dry_run_records_none(tmp_path, monkeypatch):
     sim = _oracle_refusal(tmp_path, monkeypatch)
     sim.attempt(apply=False)
-    assert not sim.ledger.exists() and not sim.comments
+    assert not sim.ledger.exists() and not sim.comments and not sim.told
     sim.attempt()
     h.carry(sim.ledger, 42, HEAD, "c" * 40)  # only reached once prepare() admits the head
     assert h.load(sim.ledger) == {}
+
+
+def test_a_failed_pr_notice_tells_nobody_and_a_failed_desktop_notice_still_reaches_the_ticket(tmp_path, monkeypatch):
+    sim = _oracle_refusal(tmp_path, monkeypatch)
+
+    def refuse(*_args):
+        raise iq.Refused("gh down")
+    monkeypatch.setattr(iq, "gh", refuse)
+    assert sim.attempt() is iq.VisualApprovalRequired
+    assert not sim.told  # nothing durable was posted, so the next sweep tries the whole notice again
+
+    def no_desktop(*_args):
+        raise OSError("no notifier")
+    monkeypatch.setattr(iq, "gh", lambda *args: sim.comments.append(args))
+    monkeypatch.setattr(iq.stuck_prs, "notify", no_desktop)
+    sim.head = "c" * 40
+    assert sim.attempt() is iq.VisualApprovalRequired
+    assert len(sim.notices("pr")) == 1 and len(sim.notices("issue")) == 1
+
+
+def test_queue_report_names_the_prs_waiting_on_the_owner(tmp_path):
+    now = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+    memo = tmp_path / "sc-integration-conflicts.json"
+    memo.write_text("{}")
+    ledger = tmp_path / h.HOLDS_NAME
+    h.record(ledger, 9, HEAD, "visual acceptance oracle changed", now.timestamp() - 1200, approvals="")
+    for _ in range(h.THRESHOLD):
+        h.record(ledger, 11, HEAD, REASON, now.timestamp() - 600)
+    h.record(ledger, 12, OTHER, "visual acceptance oracle changed", now.timestamp(), approvals="")  # an older push
+
+    def pr(number):
+        return {"number": number, "created_at": "2026-12-19T00:00:00Z", "draft": False,
+                "labels": [{"name": "sc-integration-ready"}],
+                "head": {"ref": f"sc/issue-{number}-x", "sha": HEAD, "repo": {"full_name": "gmanldn/smoothcast"}},
+                "base": {"ref": "develop", "sha": OTHER}}
+    out, _, _ = q._recovery_snapshot(lambda path: [pr(9), pr(11), pr(12)] if "page=1" in path else [], now, memo)
+    assert "waiting on owner for 20 min: visual acceptance oracle changed" in out[1]
+    assert "needs owner fix x3" in out[2] and "waiting on owner" not in out[2]
+    assert out[-1] == "  needs the owner: #9 (python3 scripts/approve_visual.py <number>)"
