@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from http.client import HTTPConnection, HTTPException
 import errno
+import hashlib
 import os
 import stat
 from pathlib import Path
@@ -27,10 +28,18 @@ TIMEOUT = 10.0
 MIN_FREE_BYTES = 1024 * 1024 * 1024
 _RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+)")
 _SAFE_SUFFIX = re.compile(r"\.[A-Za-z0-9]{1,5}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+DIGEST_TIMEOUT = 120.0        # the holder hashes the whole film once before it answers
+_MARK = ".sha256"             # beside a .part: publish only after the full hash matches
 
 
 class FetchError(Exception):
     """A user-presentable reason the file could not be fetched."""
+
+
+class Interrupted(FetchError):
+    """The other computer went away or is busy: the partial copy is kept for later."""
+
 
 
 def cache_path(dest_dir: Path, key: str, suffix: str) -> Path:
@@ -83,11 +92,53 @@ def _complete_partial(part: Path, key: str) -> bool:
         return False
 
 
+def _marker(part: Path) -> Path:
+    return part.with_name(part.name + _MARK)
+
+
+def _discard(part: Path) -> None:
+    part.unlink(missing_ok=True)
+    _marker(part).unlink(missing_ok=True)
+
+
+def _verify_whole(url: str, key: str, part: Path, connect) -> None:
+    """Compare every byte with the holder's SHA-256 (#9318).
+
+    The content key samples three windows, so a large copy damaged between them
+    still matches it.
+    """
+    conn = None
+    try:
+        target = egress.check_url(url, schemes=("http",), allow_lan=True, allow_loopback=True,
+                                  allow_public=False)
+        conn = connect(target.host, target.port, timeout=DIGEST_TIMEOUT)
+        host = f"[{target.host}]" if ":" in target.host else target.host
+        conn.request("HEAD", f"/mesh/file/{key}", headers={
+            "Host": f"{host}:{target.port}", "X-SmoothCast-Hop": "1", "X-SmoothCast-Want-Digest": "sha256"})
+        reply = conn.getresponse()
+        expected = reply.getheader("X-SmoothCast-SHA256") or ""
+        if reply.status != 200 or not _SHA256.fullmatch(expected):
+            raise Interrupted("The other computer could not confirm the copy yet.")
+        hasher = hashlib.sha256()
+        with open(part, "rb") as handle:
+            while chunk := handle.read(CHUNK):
+                hasher.update(chunk)
+    except (OSError, ValueError, HTTPException) as exc:
+        raise Interrupted("The copy could not be confirmed with the other computer.") from exc
+    finally:
+        if conn is not None:
+            conn.close()
+    if hasher.hexdigest() != expected:
+        _discard(part)
+        raise FetchError("The copy arrived damaged and was discarded; try again.")
+
+
 def _publish_verified(part: Path, final: Path, cancelled: Callable[[], bool]) -> Path:
     if cancelled():
         raise FetchError("Cancelled.")
     try:
         store.promote_file(part, final, keep_source=True)
+        _marker(part).unlink(missing_ok=True)
     except OSError as exc:
         raise FetchError("The copied file could not be saved.") from exc
     return final
@@ -119,6 +170,8 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
     # A shutdown after the last byte (or failed atomic rename) leaves a
     # complete partial. Recover it without an EOF Range request or re-copy.
     if _complete_partial(part, key):
+        if _marker(part).exists():
+            _verify_whole(url, key, part, connect)
         return _publish_verified(part, final, cancelled)
     try:
         target = egress.check_url(url, schemes=("http",), allow_lan=True, allow_loopback=True,
@@ -139,17 +192,23 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
             conn.request("GET", f"/mesh/file/{key}", headers=headers)
             reply = conn.getresponse()
             if reply.status == 416 and have:       # stale/oversized partial: start over
-                part.unlink(missing_ok=True)
+                _discard(part)
                 have = 0
                 continue
+            if reply.status in (429, 503):
+                raise Interrupted("The other computer is busy; the copy will carry on shortly.")
             if reply.status not in (200, 206):
                 raise FetchError("The other computer no longer has that file.")
             if reply.status == 200 and have:        # server ignored Range: restart cleanly
-                part.unlink(missing_ok=True)
+                _discard(part)
                 have = 0
             total = _response_total(reply, have)
             if shutil.disk_usage(dest_dir).free < total - have + min_free:
                 raise FetchError("There isn't enough free disk space to copy that file.")
+            if reply.getheader("X-SmoothCast-Digest") == "sha256":
+                _marker(part).touch()
+            else:
+                _marker(part).unlink(missing_ok=True)
             with open(part, "ab") as out:
                 while have < total:
                     if cancelled():
@@ -176,10 +235,10 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
             break
         except (OSError, ValueError, HTTPException) as exc:
             if getattr(exc, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
-                part.unlink(missing_ok=True)  # retrying cannot help, and the partial holds the space
+                _discard(part)  # retrying cannot help, and the partial holds the space
                 raise FetchError("There isn't enough free disk space to copy that file.") from exc
             if attempt == 3:
-                raise FetchError("The copy was interrupted; try again when the other "
+                raise Interrupted("The copy was interrupted; try again when the other "
                                  "computer is reachable.") from exc
             have = part.stat().st_size if part.exists() else 0
             time.sleep(0)
@@ -190,10 +249,12 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
         raise FetchError("Cancelled.")
     try:
         if fingerprint.quick_hash(part) != key:
-            part.unlink(missing_ok=True)
+            _discard(part)
             raise FetchError("The file changed on the other computer; search again.")
     except OSError as exc:
         raise FetchError("The copied file could not be read.") from exc
+    if _marker(part).exists():
+        _verify_whole(url, key, part, connect)
     return _publish_verified(part, final, cancelled)
 
 
@@ -206,7 +267,7 @@ def evict(dest_dir: Path, budget_bytes: int, keep: set[str] | None = None) -> li
     except OSError:
         return []
     for path in listing:
-        if path.name.endswith(".part") or pending_copies.owns_file(path.name):
+        if path.name.endswith((".part", ".part" + _MARK)) or pending_copies.owns_file(path.name):
             continue
         try:
             info = path.lstat()      # a link is never a cache file: do not count or follow its target

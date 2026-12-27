@@ -47,6 +47,7 @@ from config_persistence import configure, flush_config, load_config, save_config
 import headless_discovery
 import headless_external
 import state_labels
+import task_runtime
 from headless_owner import HeadlessOwner
 from headless_portal_ops import TRANSPORT_OPERATIONS, HeadlessOpsMixin  # noqa: F401
 from headless_portal_preview import HeadlessPreviewMixin
@@ -155,6 +156,24 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
 
     def _device_host(self, _device: str) -> str:
         return str(self.owner.receiver_view()["host"] or "")
+
+    def _portal_run_async(self, work, done, failed) -> None:
+        """Run a peer copy off the request; the daemon has no ``ui_async`` owner loop (#9318)."""
+        def job(_scope) -> None:
+            self._publish_portal_status()       # the page shows the copy while it runs
+            try:
+                result = work()
+            except Exception as exc:  # noqa: BLE001 - reported to the copy's receipt
+                with self._lock:
+                    failed(exc)
+            else:
+                with self._lock:
+                    done(result)
+            self._publish_portal_status()       # and its outcome: nothing else would
+
+        runtime = task_runtime.shared()
+        if runtime.spawn_daemon("portal-copy", runtime.scope(), job) is None:
+            raise PortalRequestError(503, "The room is shutting down; the copy did not start.")
 
     # -- queue, backed by the shared RoomService ----------------------------
     @property

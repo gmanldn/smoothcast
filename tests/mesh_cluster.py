@@ -225,6 +225,17 @@ class Cluster:
                         rows[origin["id"], item["title"]] = [item.get("duration"), item.get("size")]
         return rows
 
+    def shared_items(self, node: int) -> list[tuple[str, str, str]]:
+        """``(origin id, title, content key)`` of every other computer's file node lists."""
+        rows = []
+        for origin in self.library(node)["origins"]:
+            for folder in origin["folders"] if origin["id"] != "local" else ():
+                path = f"/api/libraries/{origin['id']}/{quote(folder['label'])}"
+                status, data, _ = self.nodes[node].client.request("GET", path)
+                if status == 200:
+                    rows += [(origin["id"], item["title"], item["id"]) for item in data["items"]]
+        return rows
+
     def replica_facts(self, node: int) -> list[tuple]:
         """``(title, duration, size)`` of every replicated row the node holds."""
         db, = self.nodes[node].sandbox.root.glob("cache/*/replicas.sqlite3")

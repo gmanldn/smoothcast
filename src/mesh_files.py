@@ -8,9 +8,12 @@ to one nearby node. Bounded buffers, bounded concurrency, resume on hiccups.
 from __future__ import annotations
 
 from http.client import HTTPConnection, HTTPException
+from functools import lru_cache
+import hashlib
 import mimetypes
 import re
 from pathlib import Path
+import threading
 from typing import Callable
 from urllib.parse import urlsplit
 
@@ -36,6 +39,30 @@ def _safe_peer_content_type(value: str | None) -> str:
 
 
 _GENERATION = re.compile(r"[0-9A-Za-z._-]{1,128}")
+
+
+_HASHING = threading.Lock()      # one whole-file hash at a time: a peer can ask for many
+
+
+@lru_cache(maxsize=64)
+def _sha256(path: str, size: int, mtime_ns: int) -> str:
+    hasher = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while chunk := handle.read(CHUNK):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def _with_digest(local: Path, handler, head: bool, write_headers):
+    """Offer the whole-file SHA-256 a peer checks its finished copy against (#9318)."""
+    def write(status: int, headers: dict) -> None:
+        headers = {**headers, "X-SmoothCast-Digest": "sha256"}
+        if head and status == 200 and handler.headers.get("X-SmoothCast-Want-Digest") == "sha256":
+            info = local.stat()
+            with _HASHING:
+                headers["X-SmoothCast-SHA256"] = _sha256(str(local), info.st_size, info.st_mtime_ns)
+        write_headers(status, headers)
+    return write
 
 
 def key_from_path(path: str) -> str | None:
@@ -69,7 +96,8 @@ class MeshFiles:
             with portal_media.stream_slot():
                 portal_media.serve_direct(handler, local, mime, head=head,
                                           mesh_generation=True,
-                                          write_headers=write_headers)
+                                          write_headers=_with_digest(local, handler, head,
+                                                                     write_headers))
             return
         if proxied:  # a proxied request is never proxied again (no loops)
             raise portal_media.MediaError(404, "That media is not available right now")

@@ -14,6 +14,8 @@ import os
 import pathlib
 import secrets
 import stat
+import threading
+import time
 
 import settings
 from portal_errors import PortalRequestError, QUEUE_NOT_SAVED
@@ -404,7 +406,8 @@ class PortalQueueController:
     def _portal_fetch_remote(self, key: object, contributor: str | None = None,
                              session_key: object = None, *, placement: str = "append",
                              cast_target: str | None = None,
-                             reserved_path: str | None = None) -> str:
+                             reserved_path: str | None = None,
+                             waiting_since: float | None = None) -> str:
         """Copy a file, then apply the accepted queue placement intent."""
         w = self.w
         mesh = getattr(w, "_mesh_library", None)
@@ -544,7 +547,16 @@ class PortalQueueController:
                 w.toast("Library copy finished but queue acceptance could not be confirmed.", error=True)
 
         def failed(error):
+            import house_fetch
             pending.discard(key)
+            since = time.monotonic() if waiting_since is None else waiting_since
+            if (isinstance(error, house_fetch.Interrupted) and not cancelled()
+                    and time.monotonic() - since < pending_copies.MAX_AGE_S):
+                receipt.update(stage="waiting", note="Waiting for the other computer")
+                # A recovered copy never replays an old Cast Now (as resume does).
+                self._wait_for_peer(ident, since, (key, contributor, session_key),
+                                    "next" if placement == "now" else placement, reserved_path)
+                return
             forget()
             receipt["stage"] = "cancelled" if cancelled() else "failed"
             if receipt["stage"] == "failed":
@@ -887,6 +899,29 @@ class PortalQueueController:
 
     RESUME_RETRIES = 6
     RESUME_RETRY_SECONDS = 20.0
+    COPY_RETRY_SECONDS = 5.0
+
+    def _wait_for_peer(self, ident: str, since: float, who: tuple, placement: str,
+                       reserved_path: str | None) -> None:
+        """Try an interrupted copy again until the holder is back; the partial is kept (#9318)."""
+        def again() -> None:
+            w = self.w
+            if getattr(w, "_closing", False):
+                return                      # the journal resumes it after the restart
+            receipts = getattr(w, "_portal_copy_receipts", {})
+            waiting = receipts.pop(ident, None)
+            try:
+                self._portal_fetch_remote(*who, placement=placement, reserved_path=reserved_path,
+                                          waiting_since=since)
+            except PortalRequestError:      # not listed yet
+                if time.monotonic() - since < pending_copies.MAX_AGE_S:
+                    if waiting is not None:
+                        receipts[ident] = waiting
+                    self._wait_for_peer(ident, since, who, placement, reserved_path)
+
+        timer = threading.Timer(self.COPY_RETRY_SECONDS, again)
+        timer.daemon = True
+        timer.start()
 
     def resume_pending_copies(self, *, attempt: int = 0, schedule=None) -> int:
         """Restart the copies an update interrupted; their rows rejoin the queue when ready (#7903).
