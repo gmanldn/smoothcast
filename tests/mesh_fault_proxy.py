@@ -46,6 +46,7 @@ class FaultProxy:
         self.rng = random.Random(seed)
         self.links = {(a, b): Faults() for a in range(nodes) for b in range(nodes) if a != b}
         self.forwarded = {link: 0 for link in self.links}
+        self.cut_rooms: set[tuple[int, int]] = set()   # (viewer, peer) room polls a partition refused
         self._udp: dict[tuple[int, int], _Udp] = {}
         self._tcp: dict[tuple[int, int, int], asyncio.AbstractServer] = {}
         self._held: dict[tuple[int, int], bytes] = {}
@@ -168,6 +169,8 @@ class FaultProxy:
         out = None
         try:
             faults = self.links[src, dst]
+            if host and faults.partitioned:
+                self.cut_rooms.add((src, dst))
             if (faults.partitioned or self.rng.random() < faults.drop
                     or writer.get_extra_info("peername") is None):
                 return
