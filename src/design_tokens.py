@@ -133,7 +133,7 @@ _ENTRY_ACTION = {"entry_fill": "#24E3ED", "entry_fill_end": "#50ADFF",
                  "button_glass_to": "#153F66", "button_glass_text": "#FFFFFF",
                  "button_glow": "#2685F3", "button_disabled": "#285D8C",
                  "button_disabled_text": "#F4F7FB"}
-# Queue votes are the owner-approved green exception to ordinary blue controls.
+# Mint Pulse (owner approval #10084): queue voting only, not generic buttons.
 _QUEUE_VOTE = {"queue_vote": "#B9F1CA", "queue_vote_on": "#6FE08F",
                "queue_vote_text": "#102D1B", "queue_vote_on_text": "#102D1B",
                "queue_vote_line": "#317746"}
@@ -212,6 +212,18 @@ _TOKEN_GROUPS = {
     "entry": tuple(_ENTRY_ACTION) + ("button_focus",),
     "scene": tuple(_CINEMATIC),
     "queue_vote": tuple(_QUEUE_VOTE),
+}
+
+
+# Named button styles and their foreground/background contrast pairs. This
+# inventory is shared by the collective regression contract; tokens remain
+# the single source of truth for the actual colours.
+BUTTON_STYLES = {
+    "Signature Sweep": (("entry_text", "entry_fill"), ("entry_text", "entry_fill_end")),
+    "Electric Glass": (("button_glass_text", "button_glass_from"),
+                       ("button_glass_text", "button_glass_to")),
+    "Mint Pulse": (("queue_vote_text", "queue_vote"),
+                   ("queue_vote_on_text", "queue_vote_on")),
 }
 
 

@@ -174,6 +174,27 @@ def test_token_registry_classifies_every_palette_token_once():
     assert registry["muted"]["high_contrast"] == "text"
 
 
+def test_named_button_style_inventory():
+    assert dt.BUTTON_STYLES == {
+        "Signature Sweep": (("entry_text", "entry_fill"), ("entry_text", "entry_fill_end")),
+        "Electric Glass": (("button_glass_text", "button_glass_from"),
+                           ("button_glass_text", "button_glass_to")),
+        "Mint Pulse": (("queue_vote_text", "queue_vote"),
+                       ("queue_vote_on_text", "queue_vote_on")),
+    }
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+@pytest.mark.parametrize("style", tuple(dt.BUTTON_STYLES))
+def test_collective_button_style_contrast(scheme, style):
+    colours = dt.SCHEMES[scheme]
+    registry = dt.token_registry()
+    for foreground, background in dt.BUTTON_STYLES[style]:
+        assert dt.contrast_ratio(colours[foreground], colours[background]) >= 7
+        assert registry[foreground]["scope"] == registry[background]["scope"] == "fixed"
+        assert foreground in dt.FORCED and background in dt.FORCED
+
+
 @pytest.mark.parametrize("scheme", ["dark", "light"])
 def test_signature_sweep_and_electric_glass_button_contrast(scheme):
     c = dt.SCHEMES[scheme]
