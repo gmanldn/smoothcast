@@ -3,7 +3,8 @@
 Every ordered pair of nodes has its own loopback address: node *i* knows peer *j*
 only as ``alias(i, j)``. A datagram *i* sends there leaves ``alias(j, i)`` for *j*'s
 real address, so each side sees one stable peer address for both beacons and RPCs.
-The mesh HTTP port is learned from the beacons passing through.
+The mesh HTTP port is learned from the beacons passing through; each node's web
+room port, which carries library replication, is relayed once ``expose`` names it.
 
 ``duplicate`` and ``reorder`` apply to datagrams only: TCP is a byte stream, so
 for it ``drop`` refuses a whole connection and ``delay`` holds each chunk.
@@ -99,6 +100,17 @@ class FaultProxy:
                 lambda s=src, d=dst: _Udp(self, s, d), local_addr=(self.alias(src, dst), self.port))
             self._udp[src, dst] = protocol
 
+    def expose(self, node: int, port: int) -> None:
+        """Relay *node*'s TCP *port* on the alias every other node knows it by."""
+        async def serve() -> None:
+            for viewer in range(self.nodes):
+                if viewer != node:
+                    self._tcp[viewer, node, port] = await asyncio.start_server(
+                        lambda r, w, s=viewer: self._pipe(s, node, port, r, w, host=True),
+                        self.alias(viewer, node), port)
+
+        asyncio.run_coroutine_threadsafe(serve(), self._loop).result(10)
+
     def close(self) -> None:
         if not self._thread.is_alive():
             return
@@ -146,8 +158,12 @@ class FaultProxy:
             self._udp[dst, src].transport.sendto(payload, (self.real(dst), self.port))
             self.forwarded[src, dst] += 1
 
-    async def _pipe(self, src: int, dst: int, port: int, reader, writer) -> None:
-        """One RPC connection from *src* to *dst*'s mesh server."""
+    async def _pipe(self, src: int, dst: int, port: int, reader, writer, *, host: bool = False) -> None:
+        """One connection from *src* to *dst*'s mesh server, or (*host*) its web room.
+
+        The room refuses a ``Host`` that is not its own address, so there the
+        request's alias is put back, as a peer on a real LAN would send it.
+        """
         self._tasks.add(asyncio.current_task())
         out = None
         try:
@@ -165,6 +181,9 @@ class FaultProxy:
                         break
                     if faults.delay_ms:
                         await asyncio.sleep(faults.delay_ms / 1000)
+                    if host and a == src:
+                        data = data.replace(f"Host: {self.alias(a, b)}:{port}".encode(),
+                                            f"Host: {self.real(b)}:{port}".encode())
                     sink.write(data)
                     await sink.drain()
                 sink.close()

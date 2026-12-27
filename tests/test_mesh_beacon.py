@@ -229,6 +229,18 @@ def test_a_cloned_node_id_is_reported_as_a_duplicate_identity():
     assert len(first.node.duplicates) == 1     # reported once, not per datagram
 
 
+def test_a_clone_learns_of_the_clash_without_multicast():
+    w = ms.SimWorld(9, BeaconNode)
+    w.set_multicast(False)
+    first = w.add("orig")
+    w._node_kwargs = {"seeds": (first.address,)}
+    clone = w.add("clone")
+    clone.node.node_id = clone.node.local.node_id = first.node_id
+    w.run(10)
+    assert clone.node.duplicates and clone.node.duplicates[0].own
+    assert len(clone.node.duplicates) == 1 and len(first.node.duplicates) == 1   # no echo storm
+
+
 def test_a_stale_older_boot_does_not_overwrite_and_a_clash_is_reported_once():
     w = world(10)
     a, b = w.join(2)

@@ -12,7 +12,7 @@ promises:
     status: partial
     tests:
       - tests/test_mesh_service.py::test_two_services_find_each_other_sync_targets_and_see_departures
-    gap: Two real daemons over real multicast, timed. The service test uses stand-in peers in one process.
+    gap: Real multicast, timed. Seeded daemons on loopback are timed within 3 s by tests/test_mesh_end_to_end.py (Linux only).
   - id: library
     name: One library
     promise: A file added on one computer is listed on the others.
@@ -21,7 +21,7 @@ promises:
     status: partial
     tests:
       - tests/test_federated_search.py::test_two_real_nodes_search_each_others_libraries
-    gap: A file added while two daemons run, seen in the other's library, timed.
+    gap: A listed proof. tests/test_mesh_end_to_end.py covers it on Linux loopback; it skips elsewhere, so it is not listed as proof.
   - id: play
     name: Play anywhere
     promise: A file held only on computer B starts on a TV chosen from computer A.
@@ -67,7 +67,7 @@ promises:
       - tests/test_mesh_membership.py::test_a_clean_goodbye_removes_the_node_within_half_a_second
       - tests/test_mesh_membership.py::test_a_silent_crash_is_declared_dead_everywhere_within_budget
       - tests/test_mesh_membership.py::test_sleeping_node_is_marked_down_by_others_and_rejoins_without_duplicates
-    gap: The same stop, kill and restart with real daemons. These tests run the membership layer in the simulator.
+    gap: A listed proof of the stop, kill and restart with real daemons. tests/test_mesh_end_to_end.py covers it on Linux loopback; it skips elsewhere, so it is not listed as proof.
   - id: undisturbed
     name: Never interrupts
     promise: Mesh sync and copying never stall a cast that is already playing.
