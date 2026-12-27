@@ -138,8 +138,8 @@ _QUEUE_VOTE = {"queue_vote": "#B9F1CA", "queue_vote_on": "#6FE08F",
                "queue_vote_text": "#102D1B", "queue_vote_on_text": "#102D1B",
                "queue_vote_line": "#317746"}
 # Ember Glow: explicit negative/destructive actions, not routine navigation.
-_EMBER_GLOW = {"negative_fill": "#FFC58A", "negative_fill_end": "#FF9D50",
-               "negative_text": "#381B0B", "negative_line": "#91430E"}
+_EMBER_GLOW = {"negative_fill": "#F0A55C", "negative_fill_end": "#E39342",
+               "negative_text": "#2B1408", "negative_line": "#7A3508"}
 for _palette in (DARK, LIGHT):
     _palette.update(_EMBER_GLOW)
     _palette.update(_QUEUE_VOTE)
