@@ -99,10 +99,11 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 #appBar .brand .site-mark svg{width:51px;height:51px}
 /* Issue 9017 (owner, 24 Dec): desktop keeps the tall 92px masthead and the 75px mark. Do not slim it. */
 @media(max-width:560px){#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
-/* Narrow phones (#8122): the logo steps down so the tagline clears the wordmark. */
-@media(max-width:379px){#appBar .brand{--masthead-brand-gap:4px}#appBar .brand h1{font-size:1.15rem}}
+/* Narrow phones (#8122): the logo steps down so the tagline clears the wordmark.
+   The vw cap stops an enlarged wordmark running under Donate (issue 10075). */
+@media(max-width:379px){#appBar .brand{--masthead-brand-gap:4px}#appBar .brand h1{font-size:min(1.15rem,8.5vw)}}
 @media(max-width:399px){#appBar .brand .site-mark{width:44px;height:44px}#appBar .brand .site-mark svg{width:34px;height:34px}}
-@media(max-width:359px){#appBar .brand h1{font-size:1.125rem}}
+@media(max-width:359px){#appBar .brand h1{font-size:min(1.125rem,8.5vw)}}
 /* A wrapped second row (now playing, Update, Transfers) leaves no room for the 75px logo (#8122). */
 @media(min-width:561px) and (max-width:760px){#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
 @media(min-width:761px) and (max-width:960px){#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark{width:57px;height:57px}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark svg{width:42px;height:42px}}

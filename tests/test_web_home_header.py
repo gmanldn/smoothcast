@@ -514,6 +514,49 @@ def test_masthead_tagline_has_equal_dash_gaps_and_optical_alignment(server, sche
             browser.close()
 
 
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_enlarged_text_keeps_the_stacked_wordmark_clear_of_donate(server, scheme):
+    """Issue 10075: at 200% text the wordmark must not run under Donate on narrow phones."""
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(color_scheme=scheme, java_script_enabled=False,
+                                    service_workers="block", reduced_motion="reduce")
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                document.getElementById("dashboard").hidden = false;
+                document.documentElement.style.fontSize = "200%";
+            }""")
+            for width in (320, 360):
+                page.set_viewport_size({"width": width, "height": 900})
+                result = page.locator("#appBar").evaluate("""bar => {
+                    const box = s => bar.querySelector(s).getBoundingClientRect();
+                    const title = document.createRange();
+                    title.selectNodeContents(bar.querySelector("h1"));
+                    return {titleRight: title.getBoundingClientRect().right,
+                            taglineRight: box(".site-tagline").right,
+                            donateLeft: box("#donateButton").left,
+                            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+                }""")
+                case = (scheme, width, result)
+                assert result["titleRight"] <= result["donateLeft"] + 1, case
+                assert result["taglineRight"] <= result["donateLeft"] + 1, case
+                assert result["overflow"] <= 1, case
+                words = page.locator("#appBar .site-tagline").evaluate(_WORD_LINES)
+                assert words == [1, 1], (case, words)
+        finally:
+            browser.close()
+
+
 def test_room_home_uses_shared_electric_glass_without_repainting_status():
     from portal_page_finish_css import CSS
 

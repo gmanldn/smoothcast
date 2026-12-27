@@ -167,6 +167,22 @@ def test_find_has_explicit_sources_and_recovery_controls():
     assert 'No currently available matches. Turn off Available now' in html
 
 
+def test_shared_library_commands_explicitly_use_canonical_primary_style():
+    html = page()
+    for markup in (
+        'id="findBrowse" data-entry-action="true"',
+        'href="#uploadCard" data-entry-action="true"',
+        'href="#linkAcquisition" data-entry-action="true"',
+        'id="findPlaylistOpen" type="button" data-entry-action="true"',
+    ):
+        assert markup in html
+    renderer = html.split("  function item(it,type){", 1)[1].split("  // Open a playlist file", 1)[0]
+    for command in ("play", "add", "go", "all"):
+        assert f'{command}.dataset.entryAction="true"' in renderer
+    assert renderer.count('go.dataset.entryAction="true"') == 2
+    assert 'choice.className="tiny secondary"' in renderer
+
+
 def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
     html = page()
     for ident in ("magnetSearch", "magnetResultsPanel"):

@@ -82,6 +82,18 @@ def test_empty_find_page_lists_recent_media_with_working_rows(room, size):
         expect(rows.nth(1)).to_contain_text("added yesterday")
         expect(rows.nth(2)).to_contain_text("added 9 days ago")
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        # Both navigation links and dynamically rendered media commands must
+        # inherit the same paint as the canonical primary action, not just a blue fill.
+        controls = page.locator("#findEmpty .quick-links :is(a,button), #findRecentList .queue-actions button")
+        expect(controls).to_have_count(10)
+        assert controls.evaluate_all("""elements => {
+            const ref = getComputedStyle(document.getElementById("findPlaylistOpen"));
+            const keys = ["backgroundImage", "color", "borderTopColor",
+                          "borderTopWidth", "boxShadow", "fontWeight", "borderTopLeftRadius"];
+            return ref.backgroundImage.includes("linear-gradient") && ref.boxShadow !== "none" &&
+                elements.every(el => el.dataset.entryAction === "true" &&
+                    keys.every(key => getComputedStyle(el)[key] === ref[key]));
+        }""")
         add = rows.nth(1).get_by_role("button", name="Add New Film to Up Next")
         assert add.bounding_box()["height"] >= 44
         add.click()
