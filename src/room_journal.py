@@ -6,7 +6,14 @@ valid prefix and repairs a bounded incomplete EOF tail. Complete corrupt
 records are preserved for explicit recovery, never silently discarded.
 A sidecar durable commit mark records the highest acknowledged commit, so a
 torn *acknowledged* record fails closed instead of being repaired away as an
-uncommitted tail. Pure and GTK-free; callers serialize writes.
+uncommitted tail. Pure and GTK-free.
+
+Group commit (#9375): ``stage`` writes a record and returns a ticket; ``wait``
+returns once an fsync and commit mark cover it, so edits arriving within
+``GROUP_WINDOW`` share them. Nothing may be acknowledged before ``wait``. The
+file lock is held while any record is pending. A failed commit drops every
+pending record and refuses new ones until the owner of the in-memory state
+calls ``rolled_back``. ``append`` is the one-record form of both steps.
 """
 from __future__ import annotations
 
@@ -15,6 +22,7 @@ import os
 import re
 import stat
 import threading
+import time
 import zlib
 from pathlib import Path
 
@@ -30,6 +38,7 @@ JOURNAL_NAME = "room-journal.log"
 COMMIT_SUFFIX = ".commit"
 COMMIT_SCHEMA = 1
 MAX_COMMIT_BYTES = 256
+GROUP_WINDOW = 0.002  # seconds a commit waits for other edits to join it (#9375)
 _FIELDS = ("seq", "kind", "item", "title", "index", "key")
 _KINDS = frozenset((room_store.ADD, room_store.REMOVE, room_store.MOVE, room_store.CLEAR))
 _HEADER = b"# smoothcast room journal schema 1\n"
@@ -52,6 +61,10 @@ def _unique_object(pairs):
     return obj
 
 
+# Reused: building a decoder per line was a fifth of a 10,000-record recovery.
+_JSON = json.JSONDecoder(object_pairs_hook=_unique_object)
+
+
 def _decode(line: bytes) -> tuple[room_store.Event, str] | None:
     if not line or len(line) > MAX_RECORD_BYTES:
         return None
@@ -65,7 +78,7 @@ def _decode(line: bytes) -> tuple[room_store.Event, str] | None:
     if zlib.crc32(payload) != crc:
         return None
     try:
-        fields = json.loads(payload, object_pairs_hook=_unique_object)
+        fields = _JSON.decode(payload.decode("utf-8"))
     except (ValueError, RecursionError):
         return None
     if not isinstance(fields, dict) or set(fields) != set(_FIELDS):
@@ -99,6 +112,19 @@ class RoomJournal:
         self._file_lock = store.Store(self.path)
         self._write_uncertain = False
         self.recovery_error: str | None = None
+        self.commits = 0  # successful group commits, for the benchmark
+        # Group commit state, guarded by _lock. _fd is open exactly while records
+        # are pending, and then the advisory file lock is held too.
+        self._cond = threading.Condition(self._lock)
+        self._fd: int | None = None
+        self._held = None
+        self._new_file = False
+        self._syncing = False
+        self._staged = self._durable = 0          # tickets
+        self._end = self._durable_end = 0         # byte offsets
+        self._end_seq = self._durable_seq = 0     # record sequence numbers
+        self._failures: list[tuple[int, int, str]] = []
+        self.rollback_seq: int | None = None      # set by a failed commit
 
     def _quarantined(self) -> bool:
         # The quarantined original is a persistent recovery fence, including
@@ -259,82 +285,214 @@ class RoomJournal:
         return parsed[0].seq + 1
 
     def append(self, event: room_store.Event, key: str) -> bool:
-        """Durably append one committed event and its idempotency key; False on failure.
+        """Durably append one committed event and its idempotency key; False on failure."""
+        ticket = self.stage(event, key)
+        if ticket is None:
+            return False
+        if self.wait(ticket):
+            self.rolled_back()  # this caller holds no state ahead of the journal
+            return False
+        return True
+
+    def stage(self, event: room_store.Event, key: str) -> int | None:
+        """Write one record without syncing it; the ticket to ``wait`` on, or ``None``.
 
         Refuses to write when the file carries a different schema, so a newer
         journal is never corrupted by an older writer.
         """
         line = encode(event, key)
-        if len(line) > MAX_RECORD_BYTES:
-            return False
+        if len(line) > MAX_RECORD_BYTES or type(event.seq) is not int:
+            return None
+        with self._lock:
+            if self._write_uncertain or self.rollback_seq is not None:
+                return None
+            try:
+                if self._fd is None and not self._open_group():
+                    return None
+                return self._write_record(event.seq, line)
+            except OSError:
+                return None
+            finally:
+                if self._fd is not None and self._staged == self._durable:
+                    self._close_group()  # nothing pending: the record was refused
+
+    def _open_group(self) -> bool:
+        """Lock and verify the journal before the first pending record. Holds _lock."""
+        held = self._file_lock._advisory_lock()
+        held.__enter__()
+        fd = None
         try:
-            with self._lock, self._file_lock._advisory_lock():
-                if self._write_uncertain or self._quarantined():
-                    return False
-                try:
-                    mark = self._read_commit()
-                except _CommitMarkUnreadable:
-                    self.recovery_error = "journal_commit_unreadable"
-                    self._write_uncertain = True
-                    return False
-                # A surviving commit mark is evidence of an existing journal;
-                # do not recreate a missing file or replace a higher watermark.
-                try:
-                    fd = self._open_regular(os.O_RDWR | os.O_APPEND |
-                                            (os.O_CREAT if mark is None else 0))
-                except FileNotFoundError:
-                    self.recovery_error = "journal_commit_regression"
-                    self._write_uncertain = True
-                    return False
-                try:
-                    size = os.fstat(fd).st_size
-                    if mark is not None and not self._mark_matches_file(fd, size, mark):
-                        self.recovery_error = "journal_commit_regression"
-                        self._write_uncertain = True
-                        return False
-                    if size + len(line) + (len(_HEADER) if not size else 0) > MAX_JOURNAL_BYTES:
-                        return False
-                    if size and os.read(fd, len(_HEADER)) != _HEADER:
-                        return False
-                    if (type(event.seq) is not int or event.seq > MAX_RECOVERY_RECORDS
-                            or event.seq != self._next_sequence(fd, size)):
-                        return False
-                    try:
-                        pending = memoryview((_HEADER if not size else b"") + line)
-                        while pending:
-                            written = os.write(fd, pending)
-                            if written <= 0:
-                                raise OSError("journal write made no progress")
-                            pending = pending[written:]
-                        os.fsync(fd)
-                        if not size:
-                            self._sync_parent()
-                    except OSError:
-                        # Do not let a failed append poison subsequent sequence
-                        # numbers or masquerade as a committed event on restart.
-                        try:
-                            os.ftruncate(fd, size)
-                            os.fsync(fd)
-                        except OSError:
-                            # Outcome unknown: stop this writer until explicit
-                            # recovery; a later append must not hide the fault.
-                            self.recovery_error = "journal_commit_uncertain"
-                            self._write_uncertain = True
-                        return False
-                    # The record itself is durable, but the acknowledgement
-                    # also depends on durable watermark publication. Preserve
-                    # the record if publication is ambiguous; fence this writer.
-                    try:
-                        self._write_commit(event.seq, size + (len(_HEADER) if not size else 0) + len(line))
-                    except OSError:
-                        self.recovery_error = "journal_commit_uncertain"
-                        self._write_uncertain = True
-                        return False
-                finally:
-                    os.close(fd)
+            if self._quarantined():
+                return False
+            try:
+                mark = self._read_commit()
+            except _CommitMarkUnreadable:
+                self.recovery_error = "journal_commit_unreadable"
+                self._write_uncertain = True
+                return False
+            # A surviving commit mark is evidence of an existing journal;
+            # do not recreate a missing file or replace a higher watermark.
+            try:
+                fd = self._open_regular(os.O_RDWR | os.O_APPEND |
+                                        (os.O_CREAT if mark is None else 0))
+            except FileNotFoundError:
+                self.recovery_error = "journal_commit_regression"
+                self._write_uncertain = True
+                return False
+            size = os.fstat(fd).st_size
+            if mark is not None and not self._mark_matches_file(fd, size, mark):
+                self.recovery_error = "journal_commit_regression"
+                self._write_uncertain = True
+                return False
+            if size and os.read(fd, len(_HEADER)) != _HEADER:
+                return False
+            following = self._next_sequence(fd, size)
+            if following is None:
+                return False
+            self._end = self._durable_end = size
+            self._end_seq = self._durable_seq = following - 1
+            self._new_file = not size
+            self._fd, self._held, fd = fd, held, None
             return True
+        finally:
+            if self._fd is None:
+                if fd is not None:
+                    os.close(fd)
+                held.__exit__(None, None, None)
+
+    def _write_record(self, seq: int, line: bytes) -> int | None:
+        fd, size = self._fd, self._end
+        data = (_HEADER if not size else b"") + line
+        if (seq > MAX_RECOVERY_RECORDS or seq != self._end_seq + 1
+                or size + len(data) > MAX_JOURNAL_BYTES or os.fstat(fd).st_size != size):
+            return None
+        try:
+            pending = memoryview(data)
+            while pending:
+                written = os.write(fd, pending)
+                if written <= 0:
+                    raise OSError("journal write made no progress")
+                pending = pending[written:]
         except OSError:
-            return False
+            # Do not let a failed write poison subsequent sequence numbers
+            # or masquerade as a committed event on restart.
+            try:
+                os.ftruncate(fd, size)
+                if self._staged == self._durable:
+                    os.fsync(fd)
+            except OSError:
+                # Outcome unknown: stop this writer until explicit
+                # recovery; a later append must not hide the fault.
+                self.recovery_error = "journal_commit_uncertain"
+                self._write_uncertain = True
+            return None
+        self._end, self._end_seq = size + len(data), seq
+        self._staged += 1
+        return self._staged
+
+    def _close_group(self) -> None:
+        fd, held = self._fd, self._held
+        self._fd = self._held = None
+        try:
+            os.close(fd)
+        finally:
+            held.__exit__(None, None, None)
+
+    def pending_ticket(self) -> int:
+        """The ticket covering everything staged but not yet durable; 0 when idle."""
+        with self._lock:
+            return self._staged if self._fd is not None else 0
+
+    def wait(self, ticket: int) -> str:
+        """Block until ``ticket`` is durable: ``""``, or why it was dropped.
+
+        The first waiter commits for the group; call without any lock that a
+        writer needs, or nobody can join.
+        """
+        while True:
+            with self._cond:
+                while True:
+                    for low, high, reason in self._failures:
+                        if low < ticket <= high:
+                            return reason
+                    if ticket <= self._durable:
+                        return ""
+                    if not self._syncing:
+                        break
+                    self._cond.wait()
+                self._syncing = True
+            self._commit_group()
+
+    def drain(self) -> str:
+        """Commit whatever is pending."""
+        ticket = self.pending_ticket()
+        return self.wait(ticket) if ticket else ""
+
+    def rolled_back(self) -> None:
+        """The owner dropped its state beyond ``rollback_seq``; accept records again."""
+        with self._lock:
+            self.rollback_seq = None
+
+    def _commit_group(self) -> None:
+        """Sync what is written, publish the mark over it, and wake the group."""
+        finished = False
+        try:
+            time.sleep(GROUP_WINDOW)
+            with self._lock:
+                ticket, end, seq = self._staged, self._end, self._end_seq
+                fd, new_file = self._fd, self._new_file
+            try:
+                os.fsync(fd)
+                if new_file:
+                    self._sync_parent()
+            except OSError:
+                self._fail_group(discard=True)
+                finished = True
+                return
+            # The records are durable, but the acknowledgement also depends on
+            # durable watermark publication. Preserve them if that is ambiguous.
+            try:
+                self._write_commit(seq, end)
+            except OSError:
+                self._fail_group(discard=False)
+                finished = True
+                return
+            with self._lock:
+                self._durable, self._durable_end, self._durable_seq = ticket, end, seq
+                self._new_file = False
+                self.commits += 1
+                if self._staged == ticket:
+                    self._close_group()
+            finished = True
+        finally:
+            try:
+                if not finished:
+                    self._fail_group(discard=False)
+            finally:
+                with self._cond:
+                    self._syncing = False
+                    self._cond.notify_all()
+
+    def _fail_group(self, *, discard: bool) -> None:
+        """Refuse every pending record; ``discard`` also cuts them from the file."""
+        with self._lock:
+            if self._fd is None:
+                return
+            reason = "journal_uncertain"
+            if discard:
+                try:
+                    os.ftruncate(self._fd, self._durable_end)
+                    os.fsync(self._fd)
+                    reason = "journal_unavailable"
+                except OSError:
+                    pass
+            if reason == "journal_uncertain":
+                self.recovery_error = "journal_commit_uncertain"
+                self._write_uncertain = True
+            self._failures.append((self._durable, self._staged, reason))
+            self.rollback_seq = self._durable_seq
+            self._durable = self._staged
+            self._close_group()
 
     def rewrite(self, records) -> bool:
         """Atomically replace the whole history with ``records``; False leaves it unchanged
@@ -348,9 +506,10 @@ class RoomJournal:
         if (len(records) > MAX_RECOVERY_RECORDS or len(data) > MAX_JOURNAL_BYTES
                 or any(len(line) > MAX_RECORD_BYTES for line in lines)):
             return False
+        self.drain()
         try:
             with self._lock, self._file_lock._advisory_lock():
-                if self._write_uncertain or self._quarantined():
+                if self._write_uncertain or self.rollback_seq is not None or self._quarantined():
                     return False
                 self._commit_path().unlink(missing_ok=True)
                 self._sync_parent()
@@ -382,6 +541,7 @@ class RoomJournal:
         records and unsupported schemas are preserved and fence the writer;
         an unrecognised header is quarantined rather than silently reset.
         """
+        self.drain()
         try:
             with self._lock, self._file_lock._advisory_lock():
                 if self._quarantined():
@@ -427,7 +587,12 @@ class RoomJournal:
                         invalid_header = False
                         records = []
                         seen_keys: set[str] = set()
+                        torn = False
                         consumed = handle.tell()
+                        try:
+                            mark = self._read_commit()
+                        except _CommitMarkUnreadable:
+                            mark = None  # judged again below, which fails closed
                         while consumed < size:
                             if len(records) >= MAX_RECOVERY_RECORDS:
                                 # Capacity exhaustion is not corruption. Never
@@ -442,6 +607,12 @@ class RoomJournal:
                                 return records
                             if not line.endswith(b"\n"):
                                 break  # bounded incomplete EOF tail only
+                            if b"\0" in line and mark is not None and consumed >= mark[1]:
+                                # No record holds NUL bytes, and beyond the mark
+                                # none was acknowledged: a group torn by power loss.
+                                size = consumed
+                                torn = True
+                                break
                             parsed = _decode(line[:-1])
                             if (parsed is None or parsed[0].seq != len(records) + 1
                                     or parsed[1] in seen_keys):
@@ -453,7 +624,7 @@ class RoomJournal:
                                 return records
                             seen_keys.add(parsed[1])
                             records.append(parsed)
-                            consumed = handle.tell()
+                            consumed += len(line)
                     if not invalid_header:
                         # Even a clean EOF can have lost whole acknowledged
                         # records. Never accept or repair below the watermark.
@@ -461,7 +632,7 @@ class RoomJournal:
                                                             handle.fileno()):
                             self._write_uncertain = True
                             return records
-                        if consumed != size:
+                        if consumed != size or torn:
                             self._truncate(handle, consumed)
                         # A complete record may survive an ambiguous watermark
                         # write. Before exposing recovered receipts, make the
