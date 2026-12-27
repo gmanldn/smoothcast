@@ -6,6 +6,13 @@ import threading
 import headless_portal
 
 
+def test_the_first_copy_is_journaled_before_its_cache_folder_exists(tmp_path):
+    import pending_copies
+    folder = tmp_path / "cache" / "house"
+    pending_copies.add(folder, "qh:" + "a" * 32, "append", None)
+    assert [row["placement"] for row in pending_copies.load(folder)] == ["append"]
+
+
 def test_the_daemon_room_publishes_its_copy_receipts():
     import headless_owner
     host = headless_portal.HeadlessPortalHost(headless_owner.HeadlessOwner(), cfg={},

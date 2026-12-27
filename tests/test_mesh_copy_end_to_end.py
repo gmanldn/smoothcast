@@ -174,7 +174,9 @@ def test_a_full_cache_never_evicts_the_unfinished_copy_or_its_journal(cluster):
     held_at(cluster, 0.5)
     copy(cluster, "Bravo Film")                  # completes and trims the cache to nothing
     stage_is(cluster, "Bravo Film", "ready")
-    assert files(cluster, "*.part") and (house(cluster) / "pending-copies.json").exists()
+    assert files(cluster, "*.part")
+    wanted = json.loads((house(cluster) / "pending-copies.json").read_text())
+    assert len(wanted) == 1, f"the unfinished copy left the journal: {wanted}"
     assert not [p for p in files(cluster, "*.mp4") if p.stat().st_size == SIZE]
     cluster.proxy.release(LINK)
     finished(cluster, "Alpha Film", digest)
