@@ -64,6 +64,11 @@ STATE = r"""() => {
 }"""
 
 
+def _resting_glow(shadow: str) -> bool:
+    """One soft 9px halo with no offset or spread: the glow a greyed-out button keeps (#9978, #10162)."""
+    return shadow != "none" and shadow.count("px") == 4 and shadow.endswith(" 0px 0px 9px 0px")
+
+
 @pytest.fixture(scope="module")
 def media(tmp_path_factory) -> dict[str, Path]:
     ffmpeg = shutil.which("ffmpeg")
@@ -502,10 +507,11 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                 assert all(style == first for style in result["styles"]), result
                 assert "linear-gradient" in first[0] and first[3] == "2px" and first[5] != "none"
                 assert all(height >= 44 for height in result["heights"])
-                assert result["wasDisabled"] and result["disabledAppearance"] == ["none", "1", "rgb(40, 93, 140)", "none"]
+                assert result["wasDisabled"] and result["disabledAppearance"][1:] == ["1", "rgb(40, 93, 140)", "none"]
+                assert _resting_glow(result["disabledAppearance"][0]), result  # #9978
                 assert "rgb(36, 227, 237)" in first[0] and "rgb(80, 173, 255)" in first[0]
                 assert first[1] == "rgb(7, 27, 45)"
-                disabled_blue = ["none", "rgb(40, 93, 140)", "rgb(244, 247, 251)", "none", "1", "12px"]
+                disabled_blue = ["none", "rgb(40, 93, 140)", "rgb(244, 247, 251)", "1", "12px"]
                 assert len(result["category"]) == 14
                 for control in result["category"]:
                     assert control["count"] == 1 and control["hook"] == "true", control
@@ -519,14 +525,17 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                     if control["disabled"] is not None:
                         # Independent transport inventory: these four retain
                         # primary paint even when playback is unavailable.
-                        expected_disabled = paint if ".np-transport " in control["selector"] else disabled_blue
-                        assert control["disabled"] == expected_disabled, control
+                        if ".np-transport " in control["selector"]:
+                            assert control["disabled"] == paint, control
+                        else:  # flat fill, and the shared resting glow instead of no shadow (#9978)
+                            assert control["disabled"][:3] + control["disabled"][4:] == disabled_blue, control
+                            assert _resting_glow(control["disabled"][3]), control
                     assert control["restored"] == paint, control
             page.emulate_media(forced_colors="active")
             assert page.locator("#openLocalNow").evaluate("(el) => getComputedStyle(el).boxShadow") == "none"
             page.emulate_media(forced_colors="none")
-            assert page.locator("#openLocalNow").evaluate(
-                "(el) => {el.disabled=true;return getComputedStyle(el).boxShadow}") == "none"
+            assert _resting_glow(page.locator("#openLocalNow").evaluate(
+                "(el) => {el.disabled=true;return getComputedStyle(el).boxShadow}"))
             page.locator("#openLocalNow").evaluate("(el) => {el.disabled=false}")
             page.locator("#uploadCastNow").focus()
             page.keyboard.press("Tab")
@@ -569,7 +578,7 @@ def test_queue_and_smart_upload_share_live_entry_style(viewport):
                           entry:style(start)[0]};
                 }""")
                 assert result["same"], result
-                assert result["disabledGlow"] == "none"
+                assert _resting_glow(result["disabledGlow"]), result  # #9978
                 assert result["hiddenDisplay"] == "none"
                 assert result["neutral"] != result["entry"]
         finally:
