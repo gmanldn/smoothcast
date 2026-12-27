@@ -1,4 +1,5 @@
 """Decoded-media contract for the browser-screen conversion path."""
+# pytest-lane: heavy
 import hashlib
 import json
 import shutil

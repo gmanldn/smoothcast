@@ -258,6 +258,11 @@ def test_dynamics_and_output_never_survive_source_or_chain_change():
     assert "dynamics" not in levels.resting(now=2)
     assert levels.start("b.mkv", [])
     assert levels.payload(1, now=2.1) is None
+    levels._sampler.monitor.sample = sample
+    assert levels.payload(1, now=3) is not None
+    assert levels.start("c.mkv", [])
+    # Paused right after the change, before any new window: no invented silence.
+    assert levels.resting(now=3.1) is None
 
 
 def test_held_peak_does_not_refresh_clip_latch_on_quiet_windows():
