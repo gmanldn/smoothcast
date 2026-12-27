@@ -271,10 +271,10 @@ def test_queue_vote_green_is_scoped_to_queue_buttons():
 @pytest.mark.parametrize("scheme", ["dark", "light"])
 def test_ember_glow_exact_palette_and_outline(scheme):
     colours = dt.SCHEMES[scheme]
-    assert colours["negative_fill"] == "#FFC58A"
-    assert colours["negative_fill_end"] == "#FF9D50"
-    assert colours["negative_text"] == "#381B0B"
-    assert colours["negative_line"] == "#91430E"
+    assert colours["negative_fill"] == "#F0A55C"
+    assert colours["negative_fill_end"] == "#E39342"
+    assert colours["negative_text"] == "#2B1408"
+    assert colours["negative_line"] == "#7A3508"
     for fill in ("negative_fill", "negative_fill_end"):
         assert dt.contrast_ratio(colours["negative_text"], colours[fill]) >= 7
         assert dt.contrast_ratio(colours["negative_line"], colours[fill]) >= 3
