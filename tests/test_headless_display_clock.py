@@ -82,3 +82,27 @@ def test_fresh_stationary_capture_corrects_projection_without_replaying_cached_s
     assert clock.display() == (anchor + 5 * rate, rate, "PAUSED")
     clock.observe({**fresh, "status_stamp": 3.0}, True)
     assert clock.display() == (anchor, rate, "PLAYING")
+
+
+@pytest.mark.parametrize("rate", [0.5, 1.0, 2.0])
+def test_exhausted_encoder_buffer_is_zero_not_missing(monkeypatch, rate):
+    now = [100.0]
+    monkeypatch.setattr(headless_position.time, "monotonic", lambda: now[0])
+    clock = headless_position.StreamClock()
+    clock.start(1800.0, 7200.0, rate)
+    clock.observe({"current_time": 60.0, "player_state": "PLAYING"}, True)
+    assert clock.buffer_ahead(70.0) == pytest.approx(10 * rate)
+    assert clock.buffer_ahead(60.0) == 0.0
+    now[0] += 5.0
+    assert clock.buffer_ahead(60.0) == 0.0
+    assert clock.buffer_ahead(70.0) == pytest.approx(5 * rate)
+    clock.transport("PAUSED")
+    assert clock.buffer_ahead(70.0) is None
+
+
+def test_buffer_ahead_rejects_nonfinite_arithmetic(monkeypatch):
+    monkeypatch.setattr(headless_position.time, "monotonic", lambda: 100.0)
+    clock = headless_position.StreamClock()
+    clock.start(0.0, 0.0, 2.0)
+    for bad in (None, True, -1.0, float("inf"), float("nan"), 10 ** 400, 1e308):
+        assert clock.buffer_ahead(bad) is None
