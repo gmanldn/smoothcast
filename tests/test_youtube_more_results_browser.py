@@ -138,7 +138,7 @@ def test_an_all_live_batch_keeps_more_until_videos_appear():
 @pytest.mark.parametrize("size", [(360, 740), (1280, 800)])
 def test_video_rows_stay_one_compact_line_on_phone_and_desktop(size, monkeypatch):
     room, provider = _room(), Provider()
-    provider.launcher, provider.archive_curl = "fixture", "fixture"
+    provider.launcher, provider.search_curl = "fixture", "fixture"
     pixel = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
     monkeypatch.setattr(portal_cover_external, "fetch_external",
                         lambda *_a: portal_cover_external.Art(pixel, "image/png"))

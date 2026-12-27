@@ -217,7 +217,7 @@ def test_peer_setup_preflight_preserves_existing_isolation(monkeypatch, tmp_path
     if "aria2c" in missing:
         provider.tools["magnet"] = None
     if "curl" in missing:
-        provider.archive_curl = None
+        provider.search_curl = None
     if "ffprobe" in missing:
         provider.probe = None
     monkeypatch.setattr(links, "CommandProvider", lambda *a, **kw: provider)
