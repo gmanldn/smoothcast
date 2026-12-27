@@ -941,7 +941,7 @@ def test_invite_and_home_logo_are_outside_login_and_dashboard():
         assert "login" not in page.ancestors[element]
         assert "dashboard" not in page.ancestors[element]
     assert "roomInvite" in page.ancestors["roomLinkText"]
-    assert "homePanel" in page.ancestors["homeInviteSlot"]
+    assert {"homePanel", "playback"} <= set(page.ancestors["homeInviteSlot"])
     assert html.index('id="homeHeading"') < html.index('id="homeInviteSlot"')
     logo = page.attrs["homeLogo"]
     assert logo["href"] == "#roomTop" and logo["aria-label"] == "SmoothCast home"
