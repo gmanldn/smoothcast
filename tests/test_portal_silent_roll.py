@@ -137,7 +137,7 @@ assert.equal(reloads,1);assert.equal(flag,"sc_silent_roll=1");
 """)
 
 
-def test_blocked_silent_roll_shows_only_header_state_without_freezing_controls():
+def test_blocked_silent_roll_shows_a_reload_prompt_without_freezing_controls():
     _run_checked(r"""
 blade="audioPanel";
 // Audio pane markup unchanged (only scripts changed) while a cast is running.
