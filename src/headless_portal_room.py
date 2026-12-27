@@ -26,7 +26,10 @@ def _serve(srv: Any, _scope: object) -> None:
 def start(hosted, uploads_root) -> None:
     """Attach links, library, serve thread, presence and mesh to *hosted* (a ``HostedPortal``)."""
     host, server = hosted.host, hosted.server
-    hosted.links = headless_links.DaemonLinks(server, uploads_root, host.cfg)
+    owner = host.owner
+    hosted.links = headless_links.DaemonLinks(
+        server, uploads_root, host.cfg,  # downloads yield to our own cast only (#10113)
+        playback=lambda: owner.bound_port() if owner.own_playback() else None)
     hosted.links.attach()
     hosted.library = headless_library.DaemonLibrary(host)
     hosted.library.attach()

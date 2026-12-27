@@ -212,6 +212,17 @@ class StreamClock:
             return (self._position <= self._offset + 1 or self._display_state == "BUFFERING"
                     or encoded - played < STARVE_LEAD)
 
+    def buffer_ahead(self, encoded: object) -> float | None:
+        """Source seconds the ``encoded`` stream seconds lead the projected playhead,
+        or None unless it is playing or buffering (#10113)."""
+        with self._lock:
+            end = _valid_source_seconds(encoded)
+            position = self._project(time.monotonic())
+            if end is None or position is None or self._display_state not in ("PLAYING", "BUFFERING"):
+                return None
+            ahead = self._offset + end * self._speed - position
+            return ahead if ahead >= 0 else None
+
     def value(self) -> float | None:
         with self._lock:
             return self._position
