@@ -637,6 +637,37 @@ def test_queue_add_dialog_releases_update_recovery_focus_without_losing_selectio
             assert room.app.queue == original
             assert "cast_upload" not in room.app.actions
             assert "queue_add" not in room.app.actions
+            # Exercise the real header click handler, not just the rollover hook.
+            # A cancelled confirmation must preserve the selected file and must
+            # never fall through to the host's install/check endpoint.
+            confirmations = []
+            update_posts = []
+
+            def cancel_reload(dialog):
+                confirmations.append((dialog.type, dialog.message))
+                dialog.dismiss()
+
+            def fence_update(route):
+                if route.request.method == "POST":
+                    update_posts.append(route.request.url)
+                    route.abort()
+                else:
+                    route.continue_()
+
+            page.route(room.origin + "/api/update", fence_update)
+            page.once("dialog", cancel_reload)
+            page.locator("#updateBtn").click()
+            assert len(confirmations) == 1, confirmations
+            assert confirmations[0][0] == "confirm"
+            assert "discard selected files" in confirmations[0][1]
+            expect(page.locator("#updateBtn")).to_have_attribute("data-page-roll-pending", "1")
+            expect(page.locator("#updateNotice")).to_be_hidden()
+            expect(page.locator("#uploadSelectionSummary")).to_contain_text("retained.mp4")
+            assert page.locator("#videoFile").evaluate("el => el.files[0].name") == "retained.mp4"
+            assert update_posts == [], "page reload must not request a host update"
+            assert room.app.queue == original
+            assert "cast_upload" not in room.app.actions
+            assert "queue_add" not in room.app.actions
             guest.assert_clean()
     finally:
         room.close()
