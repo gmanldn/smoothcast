@@ -1248,6 +1248,8 @@ class CommandProvider:
         del found[limit:]
         # An incomplete answer is never replayed for a query; submit still needs the listed title and size.
         _MAGNET_CACHE.put(key if complete else ("rows", *key), found)
+        if complete and not found:   # "nothing" is an answer too: stop replaying the older one
+            _MAGNET_CACHE.discard(key)
         return found
 
     def _addon_lane(self, text: str, addons: list[dict], cancelled, on_source, cap: int):
