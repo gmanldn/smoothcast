@@ -4632,6 +4632,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const current=()=>generation===searchGeneration&&csrf===session;
     if(!session)return;
     if(reset)reset.hidden=!kind&&!availableOnly;
+    syncClear();
     if(empty)empty.hidden=Boolean(typed||kind);
     if(!typed&&!kind){out.replaceChildren();status.textContent=availableOnly?"Choose a media type or enter a search term to filter available media.":"";return}
     const q=(typed+(kind?" kind:"+kind:"")).trim();
@@ -4691,6 +4692,21 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function resetFilters(){kind="";availableOnly=false;for(const chip of document.querySelectorAll("#findChips button"))chip.setAttribute("aria-pressed","false");announceKind()}
   if(reset)reset.addEventListener("click",()=>{resetFilters();run()});
   if(clear)clear.addEventListener("click",()=>{resetFilters();input.value="";input.dispatchEvent(new Event("input"));run();input.focus()});
+  // The clear control lives inside the search field and shows only when there is something to clear (#10131).
+  function syncClear(){const control=$("findClear");if(control)control.hidden=!(input.value||kind||availableOnly)}
+  const info=$("findInfo"),hint=$("smartFindHint");
+  const setInfo=open=>{if(!info||!hint)return;hint.hidden=!open;info.setAttribute("aria-expanded",String(open))};
+  if(info&&hint){
+    info.addEventListener("click",()=>setInfo(hint.hidden));
+    document.addEventListener("click",event=>{if(!hint.hidden&&!hint.contains(event.target)&&!info.contains(event.target))setInfo(false)});
+    document.addEventListener("keydown",event=>{if(event.key==="Escape"&&!hint.hidden){setInfo(false);info.focus()}});
+  }
+  // Escape clears the query and filters, after an open suggestion list or the info popover has taken it.
+  input.addEventListener("keydown",event=>{
+    if(event.key!=="Escape"||event.defaultPrevented||input.getAttribute("aria-expanded")==="true")return;
+    if(hint&&!hint.hidden)return;
+    if(clear&&(input.value||kind||availableOnly)){event.preventDefault();clear.click()}
+  });
   // Every link to the folder browser opens it (Find's own and Media's, #3584). Focus moves to it
   // after the room router has shown Find, because a link in another pane is hidden by then.
   for(const link of document.querySelectorAll('a[href="#libraries"]'))link.addEventListener("click",()=>{lib.open=true});
@@ -4766,7 +4782,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   if(libRefresh)libRefresh.addEventListener("click",showAll);
   window.addEventListener("sc-rejoined",()=>{if(lib.open&&!libLoaded)showAll()});
   lib.addEventListener("toggle",()=>{if(lib.open&&!libLoaded)showAll()});
-  input.addEventListener("input",()=>{clearTimeout(timer);stop();out.replaceChildren();if(empty)empty.hidden=Boolean(input.value.trim()||kind);status.textContent="";timer=setTimeout(run,120)});
+  input.addEventListener("input",()=>{clearTimeout(timer);stop();out.replaceChildren();if(empty)empty.hidden=Boolean(input.value.trim()||kind);status.textContent="";syncClear();timer=setTimeout(run,120)});
   // Recently added: shown with the empty Find page, loaded the first time that page is on screen.
   const recentBox=$("findRecent"),recentList=$("findRecentList");
   let recentLoaded=false,recentLoading=false,recentGeneration=0;
