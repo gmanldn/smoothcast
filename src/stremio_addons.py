@@ -122,8 +122,12 @@ def _searchable(catalog: object) -> list[str] | None:
     if not (isinstance(kind, str) and _TYPE.fullmatch(kind) and isinstance(ident, str) and _ID.fullmatch(ident)):
         return None
     extra = [e for e in catalog.get("extra") or [] if isinstance(e, dict)] if isinstance(catalog.get("extra"), list) else []
-    supported = {e.get("name") for e in extra} | set(_strings(catalog.get("extraSupported")))
-    required = {e.get("name") for e in extra if e.get("isRequired") is True} | set(_strings(catalog.get("extraRequired")))
+    # A malformed name must not crash manifest parsing or accidentally admit a
+    # catalogue with unknown required parameters.
+    if any(not isinstance(e.get("name"), str) for e in extra):
+        return None
+    supported = {e["name"] for e in extra} | set(_strings(catalog.get("extraSupported")))
+    required = {e["name"] for e in extra if e.get("isRequired") is True} | set(_strings(catalog.get("extraRequired")))
     return [kind, ident] if "search" in supported and required <= {"search"} else None
 
 
@@ -281,8 +285,10 @@ def parse_titles(raw: bytes, kind: str) -> list[Title]:
         metas = json.loads(raw.decode("utf-8")).get("metas")
     except (ValueError, AttributeError, RecursionError):
         raise ValueError("The addon's title answer could not be read.") from None
+    if not isinstance(metas, list):
+        raise ValueError("The addon's title answer could not be read.")
     found = []
-    for meta in metas[:50] if isinstance(metas, list) else []:
+    for meta in metas[:50]:
         if not isinstance(meta, dict):
             continue
         ident, name = meta.get("id"), _label(meta.get("name"), 200)
@@ -331,7 +337,9 @@ def parse_streams(raw: bytes, title: Title, addon: str) -> list[tuple[dict, dict
         streams = json.loads(raw.decode("utf-8")).get("streams")
     except (ValueError, AttributeError, RecursionError):
         raise ValueError("The addon's stream answer could not be read.") from None
-    rows = map(lambda stream: _stream_row(stream, title, addon), streams[:500] if isinstance(streams, list) else [])
+    if not isinstance(streams, list):
+        raise ValueError("The addon's stream answer could not be read.")
+    rows = map(lambda stream: _stream_row(stream, title, addon), streams[:500])
     return [row for row in rows if row is not None]
 
 
