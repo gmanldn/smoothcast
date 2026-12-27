@@ -40,18 +40,22 @@ def _safe_peer_content_type(value: str | None) -> str:
 _GENERATION = re.compile(r"[0-9A-Za-z._-]{1,128}")
 
 
+DIGEST_MAX_BYTES = 64 * 1024**3   # 900 s reads this much at 80 MB/s; larger is not offered
 _HASHING = threading.Lock()      # one whole-file hash at a time: a peer can ask for many
 
 
 @lru_cache(maxsize=64)
 def _sha256(path: str, generation: str) -> str:
     import portal_local_rendition    # the hardened, bounded full digest; no second opener here
-    return portal_local_rendition.verified_digest(Path(path), generation)
+    return portal_local_rendition.verified_digest(Path(path), generation, max_bytes=DIGEST_MAX_BYTES,
+                                                  timeout=portal_local_rendition.MAX_SECONDS)
 
 
 def _with_digest(local: Path, handler, head: bool, write_headers):
     """Offer the whole-file SHA-256 a peer checks its finished copy against (#9318)."""
     def write(status: int, headers: dict) -> None:
+        if local.stat().st_size > DIGEST_MAX_BYTES:    # never promise what cannot be delivered
+            return write_headers(status, headers)
         headers = {**headers, "X-SmoothCast-Digest": "sha256"}
         if head and status == 200 and handler.headers.get("X-SmoothCast-Want-Digest") == "sha256":
             with _HASHING:

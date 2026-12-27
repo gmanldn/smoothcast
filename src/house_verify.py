@@ -15,7 +15,7 @@ import re
 import egress
 
 CHUNK = 1024 * 1024
-DIGEST_TIMEOUT = 120.0        # the holder hashes the whole film once before it answers
+DIGEST_TIMEOUT = 900.0        # the holder hashes the whole film first: its own limit, mesh_files
 MARK = ".sha256"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 

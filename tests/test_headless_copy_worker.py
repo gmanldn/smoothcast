@@ -6,6 +6,30 @@ import threading
 import headless_portal
 
 
+def test_a_large_film_gets_the_long_digest_limit_and_an_oversized_one_is_not_offered(
+        tmp_path, monkeypatch):
+    import house_verify
+    import mesh_files
+    import portal_local_rendition
+    asked = {}
+    monkeypatch.setattr(portal_local_rendition, "verified_digest",
+                        lambda path, generation, **limits: asked.update(limits) or "0" * 64)
+    mesh_files._sha256.cache_clear()
+    mesh_files._sha256(str(tmp_path / "film.mkv"), "g")
+    mesh_files._sha256.cache_clear()
+    assert asked == {"max_bytes": mesh_files.DIGEST_MAX_BYTES, "timeout": portal_local_rendition.MAX_SECONDS}
+    assert house_verify.DIGEST_TIMEOUT >= portal_local_rendition.MAX_SECONDS
+
+    film = tmp_path / "film.mkv"
+    film.write_bytes(b"x" * 8)
+    sent = []
+    write = mesh_files._with_digest(film, None, False, lambda status, headers: sent.append(headers))
+    write(200, {})
+    monkeypatch.setattr(mesh_files, "DIGEST_MAX_BYTES", 4)
+    write(200, {})
+    assert ["X-SmoothCast-Digest" in headers for headers in sent] == [True, False]
+
+
 def test_the_first_copy_is_journaled_before_its_cache_folder_exists(tmp_path):
     import pending_copies
     folder = tmp_path / "cache" / "house"
