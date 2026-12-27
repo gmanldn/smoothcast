@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import unreached_modules  # noqa: E402
+import unreached_modules
 
 
 def test_the_unreached_list_does_not_grow():
