@@ -137,7 +137,11 @@ _ENTRY_ACTION = {"entry_fill": "#24E3ED", "entry_fill_end": "#50ADFF",
 _QUEUE_VOTE = {"queue_vote": "#B9F1CA", "queue_vote_on": "#6FE08F",
                "queue_vote_text": "#102D1B", "queue_vote_on_text": "#102D1B",
                "queue_vote_line": "#317746"}
+# Ember Glow: explicit negative/destructive actions, not routine navigation.
+_EMBER_GLOW = {"negative_fill": "#FFC58A", "negative_fill_end": "#FF9D50",
+               "negative_text": "#381B0B", "negative_line": "#91430E"}
 for _palette in (DARK, LIGHT):
+    _palette.update(_EMBER_GLOW)
     _palette.update(_QUEUE_VOTE)
     _palette.update(_ENTRY_ACTION)
     _palette["button_focus"] = "#67DFFF" if _palette is DARK else "#1469BC"
@@ -194,6 +198,8 @@ FORCED = {
     "queue_vote": "ButtonFace", "queue_vote_text": "ButtonText",
     "queue_vote_on": "Highlight", "queue_vote_on_text": "HighlightText",
     "queue_vote_line": "ButtonBorder",
+    "negative_fill": "ButtonFace", "negative_fill_end": "ButtonFace",
+    "negative_text": "ButtonText", "negative_line": "ButtonBorder",
 }
 
 
@@ -212,6 +218,7 @@ _TOKEN_GROUPS = {
     "entry": tuple(_ENTRY_ACTION) + ("button_focus",),
     "scene": tuple(_CINEMATIC),
     "queue_vote": tuple(_QUEUE_VOTE),
+    "negative": tuple(_EMBER_GLOW),
 }
 
 
@@ -224,6 +231,8 @@ BUTTON_STYLES = {
                        ("button_glass_text", "button_glass_to")),
     "Mint Pulse": (("queue_vote_text", "queue_vote"),
                    ("queue_vote_on_text", "queue_vote_on")),
+    "Ember Glow": (("negative_text", "negative_fill"),
+                   ("negative_text", "negative_fill_end")),
 }
 
 
