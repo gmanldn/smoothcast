@@ -220,13 +220,12 @@ CSS += r"""
 #queuePanel #queue>.queue-item.pinned>:is(progress,.queue-row-inspect){grid-column:1/-1}
 """
 
-# Owner 27 Dec (#7791): clean blocks, and narrow panes rest as thin as wide ones.
+# Owner 27 Dec (#7791): evenly spaced blocks, and phone bars rest as thin as wide ones.
 # A row opens on hover, keyboard focus or a tap (data-open), never from the
 # focus a press leaves behind, so the row under a finger does not move mid-tap.
 CSS += r"""
 #queuePanel #queue{gap:var(--sc-space-xs)}
-#queuePanel #queue>.queue-item,#queuePanel #queue>.queue-item:first-child,#queuePanel #queue>.queue-item:last-child{margin:0;border-width:0 0 0 3px;border-radius:var(--sc-radius-sm)}
-@media(forced-colors:active){#queuePanel #queue>.queue-item,#queuePanel #queue>.queue-item:first-child,#queuePanel #queue>.queue-item:last-child{border-width:1px 1px 1px 3px}}
+#queuePanel #queue>.queue-item{margin:0;border-radius:var(--sc-radius-sm)}
 #queuePanel #queue:not([data-dragging="true"])>.queue-item[data-open]>.queue-row-inspect{display:grid;grid-template-rows:1fr;opacity:1;visibility:visible}
 #queuePanel #queue>.queue-item[data-open]>div:first-child>:is(strong,.muted){white-space:normal;overflow-wrap:anywhere;overflow:visible}
 @media(hover:none){
