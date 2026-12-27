@@ -621,6 +621,15 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             return True
         return not hls_window_contains(encoded, stream, finished=finished)
 
+    def fresh_buffer_ahead(self, now: float) -> float | None:
+        """Read now for ``PlaybackFeed`` (#10113): an unfinished local transcode only."""
+        with self._lock:
+            session = self._session if self._loaded.is_set() else None
+        if getattr(getattr(session, "state", None), "mode", None) != "transcode":
+            return None
+        progress = session.progress()
+        return None if progress.done else self.clock.buffer_ahead(progress.out_time)
+
     def observe(self, info: dict | None, active: bool) -> None:
         """A status sample of the current stream (from ``receiver_watch``)."""
         self.clock.observe(info, active)
