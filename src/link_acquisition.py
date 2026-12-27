@@ -1186,14 +1186,17 @@ class CommandProvider:
         text = _search_text(value)
         if not self.magnet_search_available():
             raise LinkError(503, "Magnet discovery is unavailable in this room. Try again later.")
-        policy = magnet_sources.Policy().read()
-        addons = stremio_addons.Registry().active()
+        def current():
+            policy = magnet_sources.Policy().read()
+            addons = stremio_addons.Registry().active()
+            return policy, addons, (" ".join(re.findall(r"[^\W_]+", text.casefold())),
+                                    json.dumps(policy, sort_keys=True), stremio_addons.signature(addons))
+
+        policy, addons, key = current()
         if not any(addon["manifest"]["stream"] for addon in addons):
             raise LinkError(503, NO_STREAM_ADDON)
         self._refresh_trackers()
         limit = policy["result_limit"]
-        key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True),
-               stremio_addons.signature(addons))
         cached = _MAGNET_CACHE.get(key)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
@@ -1202,7 +1205,25 @@ class CommandProvider:
                 return MagnetSearchResults(cached)
             # An explicit streamed Find is a refresh: show what is held, then ask again.
             on_source("retained", cached[:limit])
-        _take_search_slot()
+
+        def held():
+            """What a failed refresh may still show: unexpired, same policy and addons, marked incomplete."""
+            rows = _MAGNET_CACHE.get(key) if cached and current()[2] == key else None
+            if cancelled():
+                raise LinkError(403, guest_messages.ACCESS_REMOVED)
+            if rows is None:
+                return None
+            kept = MagnetSearchResults(rows[:limit])
+            kept.complete = False
+            return kept
+
+        try:
+            _take_search_slot()
+        except LinkError:
+            kept = held()
+            if kept is None:
+                raise
+            return kept
         try:
             rows, complete = self._addon_lane(text, addons, cancelled, on_source, limit)()
         finally:
@@ -1210,8 +1231,9 @@ class CommandProvider:
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if not rows and not complete:
-            if cached:   # the refresh failed: what was held is still the best answer
-                return MagnetSearchResults(cached[:limit])
+            kept = held()
+            if kept is not None:
+                return kept
             raise LinkError(502, "Your addons did not answer. Try again shortly.")
         found = MagnetSearchResults(rows)
         found.complete = complete
