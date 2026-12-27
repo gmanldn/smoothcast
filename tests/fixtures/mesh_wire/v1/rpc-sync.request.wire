@@ -1,0 +1,2 @@
+sync
+{"digest":{"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb":["dddddddddddddddddddddddddddddddd",1]},"hash":"0000000000000000000000000000000000000000000000000000000000000000","hello":{"app_version":"1.2.0","caps":["mesh.records.v1"],"min_proto":1,"proto":1}}
