@@ -198,6 +198,9 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
     seasons = season_groups(results)
     if seasons:
         payload["seasons"] = seasons
+    guide = stremio_addons.guide_for(query) if isinstance(query, str) else None
+    if guide:
+        payload["episode_guide"] = guide
     if getattr(results, "complete", True) is False:
         payload["incomplete"] = True   # an addon did not answer; the rows shown are from the others
     return payload

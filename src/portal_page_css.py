@@ -449,6 +449,11 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .tracker-heading{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sc-space-sm)}
 #magnetSettingsPanel #addonStatus[data-ok="true"]{color:var(--ok)}
 #magnetSettingsPanel #addonStatus[data-ok="false"]{color:var(--danger)}
+#magnetEpisodes{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}
+#magnetEpisodes[hidden]{display:none}
+#magnetEpisodes label{display:flex;align-items:center;gap:6px;min-width:0;margin:0;font-size:.85rem}
+#magnetEpisodes select{width:auto;min-width:0;max-width:min(22rem,60vw);min-height:44px;margin:0}
+#magnetEpisodes button{width:auto;margin:0}
 #magnetAddonHint{display:inline-block;margin:var(--sc-space-xs) 0;min-height:44px;align-content:center}
 .tracker-manager textarea{box-sizing:border-box;width:100%;min-width:0;resize:vertical}
 .tracker-manager .tracker-row{display:flex;align-items:center;justify-content:space-between;gap:var(--sc-space-sm);flex-wrap:wrap;padding:var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-md)}

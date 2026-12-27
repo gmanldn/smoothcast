@@ -4812,7 +4812,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     // Keep its controls (including acquisition request IDs) until fresh
     // results arrive. Never reuse results across a session change.
     if(event?.type==="sc-find-submit"&&csrf&&csrf===shownSession&&input.value.trim()===shownQuery)return;
-    panel.hidden=true;forget();
+    panel.hidden=true;forget();paintEpisodes(null);
   }
   function request(){
     const q=input.value.trim(),session=csrf;
@@ -4871,6 +4871,36 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const show=typeof lastRoom!=="undefined"&&lastRoom?.can_rename===true&&String(message||"").startsWith("No addon that lists torrents is installed");
     if(!link&&show){link=document.createElement("a");link.id="magnetAddonHint";link.href="#addonSection";link.textContent="Open Addons settings";$("magnetLiveSummary")?.after(link)}
     if(link)link.hidden=!show;
+  }
+  // A show's seasons and episodes, from the catalogue addon that named it (#9462).
+  let episodeBox=null,episodeGuide=null;
+  function paintEpisodes(guide){
+    episodeGuide=guide&&typeof guide.title==="string"&&Array.isArray(guide.seasons)&&guide.seasons.length?guide:null;
+    if(!episodeGuide){if(episodeBox)episodeBox.box.hidden=true;return}
+    const option=(value,text)=>{const o=document.createElement("option");o.value=String(value);o.textContent=text;return o};
+    if(!episodeBox){
+      const field=(text,id)=>{const label=document.createElement("label"),select=document.createElement("select");select.id=id;label.append(text+" ",select);return [label,select]};
+      const box=document.createElement("div"),go=document.createElement("button"),name=document.createElement("strong");
+      const [seasonLabel,season]=field("Season","magnetSeason"),[episodeLabel,episode]=field("Episode","magnetEpisode");
+      box.id="magnetEpisodes";box.setAttribute("role","group");box.setAttribute("aria-label","Choose an episode");
+      go.type="button";go.id="magnetEpisodeFind";go.dataset.entryAction="true";go.textContent="Find episode";
+      const fill=wanted=>{
+        const rows=episodeGuide?.seasons.find(s=>String(s.season)===season.value)?.episodes||[];
+        episode.replaceChildren(...rows.map(([n,title])=>option(n,title?n+". "+title:String(n))));
+        if(rows.some(([n])=>n===wanted))episode.value=String(wanted);
+      };
+      season.addEventListener("change",()=>fill(1));
+      go.addEventListener("click",()=>{
+        if(!episodeGuide||!season.value||!episode.value)return;
+        const two=n=>String(n).padStart(2,"0");
+        input.value=episodeGuide.title+" S"+two(season.value)+"E"+two(episode.value);request();
+      });
+      box.append(name,seasonLabel,episodeLabel,go);$("magnetLiveSummary")?.after(box);episodeBox={box,name,season,fill};
+    }
+    episodeBox.name.textContent=episodeGuide.title;
+    episodeBox.season.replaceChildren(...episodeGuide.seasons.map(s=>option(s.season,s.season?String(s.season):"Specials")));
+    if(episodeGuide.seasons.some(s=>s.season===guide.season))episodeBox.season.value=String(guide.season);
+    episodeBox.fill(guide.episode);episodeBox.box.hidden=false;
   }
   function paintMagnetSummary(text){const line=$("magnetLiveSummary");if(line){line.textContent=text;line.title=status.textContent||""}}
   function visibleProgressCount(){
@@ -5419,7 +5449,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       // request() already reset for a first answer: forgetting again would wipe its search links (#9731).
       if(shownQuery&&(job.q!==shownQuery||job.session!==shownSession))forget();
       shownQuery=job.q;shownSession=job.session;
-      showKind(response.classification);
+      showKind(response.classification);paintEpisodes(response.episode_guide);
       showWorks(response.works,response.metadata_coverage||{});
       // Keep the original per-query placement decision; never move results again at completion.
       placeWorks(response.works);

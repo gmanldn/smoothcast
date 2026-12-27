@@ -222,10 +222,12 @@ def test_a_show_is_asked_for_the_named_episode_or_its_first(tmp_path):
 
     addons = installed(tmp_path).active()
     rows, _ = sa.search("breaking bad s02e05", addons, fetch)
-    assert rows[0]["kind"] == "show" and asked[-1].endswith("/stream/series/tt0903747%3A2%3A5.json")
+    streamed = lambda: [url for url in asked if "/stream/" in url]  # noqa: E731
+    assert rows[0]["kind"] == "show" and streamed()[-1].endswith("/stream/series/tt0903747%3A2%3A5.json")
+    assert asked[-1].endswith("/meta/series/tt0903747.json")    # the episode list, for the picker
     assert not any("/catalog/movie/" in url for url in asked)   # an episode is never a film
     sa.search("breaking bad", addons, fetch)
-    assert asked[-1].endswith("/stream/series/tt0903747%3A1%3A1.json")
+    assert streamed()[-1].endswith("/stream/series/tt0903747%3A1%3A1.json")
 
 
 def test_an_imdb_id_skips_the_catalogue(tmp_path):

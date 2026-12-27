@@ -239,7 +239,7 @@ A magnet search asks each installed addon once. The page shows at most 50 result
 
 #### Where magnet results come from
 
-Magnet results come from **addons**, the same ones Stremio uses. SmoothCast ships no torrent source of its own. One kind of addon names the film or show; Cinemeta, Stremio's own, is installed from the start. The other kind lists the torrents for that title, and Find needs at least one of those before a magnet search returns anything. SmoothCast does not choose or check what an addon lists, so make sure you may use anything you pick. A search that names an episode, such as `Show name S02E05`, asks for that episode; a show with no episode named is asked for its first episode, which is also where season packs are listed. Nothing is downloaded until you add a result to the queue.
+Magnet results come from **addons**, the same ones Stremio uses. SmoothCast ships no torrent source of its own. One kind of addon names the film or show; Cinemeta, Stremio's own, is installed from the start. The other kind lists the torrents for that title, and Find needs at least one of those before a magnet search returns anything. SmoothCast does not choose or check what an addon lists, so make sure you may use anything you pick. A search that names an episode, such as `Show name S02E05`, asks for that episode; a show with no episode named is asked for its first episode, which is also where season packs are listed. Nothing is downloaded until you add a result to the queue. When a search names a show, choose a season and episode above the results and press **Find episode**.
 
 #### Copying and pasting magnets
 
