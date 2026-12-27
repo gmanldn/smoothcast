@@ -219,3 +219,22 @@ CSS += r"""
 #queuePanel #queue>.queue-item.pinned>.queue-actions{grid-column:2;grid-row:1;align-self:center;margin:0}
 #queuePanel #queue>.queue-item.pinned>:is(progress,.queue-row-inspect){grid-column:1/-1}
 """
+
+# Owner 27 Dec (#7791): evenly spaced blocks, and phone bars rest as thin as wide ones.
+# A row opens on hover, keyboard focus or a tap (data-open), never from the
+# focus a press leaves behind, so the row under a finger does not move mid-tap.
+CSS += r"""
+#queuePanel #queue{gap:var(--sc-space-xs)}
+#queuePanel #queue>.queue-item{margin:0;border-radius:var(--sc-radius-sm)}
+#queuePanel #queue:not([data-dragging="true"])>.queue-item[data-open]>.queue-row-inspect{display:grid;grid-template-rows:1fr;opacity:1;visibility:visible}
+#queuePanel #queue>.queue-item[data-open]>div:first-child>:is(strong,.muted){white-space:normal;overflow-wrap:anywhere;overflow:visible}
+@media(hover:none){
+  #queuePanel #queue>.queue-item:hover:not([data-open],[data-expanded="true"],:focus-within:not([data-pointer]))>.queue-row-inspect{display:none}
+  #queuePanel #queue>.queue-item:hover:not([data-open],[data-expanded="true"],:focus-within:not([data-pointer]))>div:first-child>:is(strong,.muted){white-space:nowrap;overflow:hidden}
+}
+/* Touch screens have no hover, so a narrow pane keeps the buttons until a bar is tapped. */
+@media(hover:none){@container queue-pane (max-width:649px){
+  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>.queue-actions{display:none}
+  #queuePanel #queue:not([data-dragging="true"])>.queue-item[data-queue-id]:not(.pinned):is([data-open],[data-expanded="true"],:focus-within:not([data-pointer]))>.queue-actions{display:flex}
+}}
+"""

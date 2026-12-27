@@ -928,6 +928,17 @@ queueElement.addEventListener("pointerdown",event=>{
   const pointed=event.target?.closest?.(".queue-item");if(pointed)pointed.dataset.pointer="1";
   if(event.target?.closest?.("[data-queue-action]"))queuePressed=true;
 });
+// A finger has no hover: tapping a bar opens it and closes the others (#7791).
+let queueTouched=false;
+queueElement.addEventListener("pointerdown",event=>{queueTouched=event.pointerType==="touch"||event.pointerType==="pen"});
+queueElement.addEventListener("click",event=>{
+  const row=event.target?.closest?.(".queue-item[data-queue-id]");
+  if(!queueTouched||!row||event.target.closest("button,a,input,select,textarea,label,summary,.queue-position,.queue-row-inspect"))return;
+  const open=!row.hasAttribute("data-open"),top=row.getBoundingClientRect().top;
+  for(const other of queueElement.querySelectorAll("[data-open]"))other.removeAttribute("data-open");
+  if(open)row.setAttribute("data-open","");
+  window.scrollBy(0,row.getBoundingClientRect().top-top); // a row closing above must not move this one
+});
 function releaseQueuePointer(){
   if(!queuePressed)return;
   queuePressed=false;
@@ -1161,7 +1172,7 @@ function renderQueue(items,revision=queueRevision){
       button.className="secondary";
       button.dataset.queueMore="1";
       button.title="Show the next 100 accepted items without changing queue order.";
-      button.addEventListener("click",()=>{
+      button.addEventListener("click",event=>{
       queueLimit+=100;
       queueRenderKey=null;
       renderQueue(queueState,queueRevision);
@@ -1171,7 +1182,10 @@ function renderQueue(items,revision=queueRevision){
       const waiting=total-(queueState.some(item=>String(item.id)===queuePlayingId)?1:0);
       const countText=queueState.length?(shown<total?`${shown} of ${total} shown`:waiting?`${waiting} waiting`:"Nothing waiting"):"";
       $("queueCount").textContent=countText;
-      queueElement.querySelectorAll("[data-queue-id]")[queueLimit-100]?.querySelector("button")?.focus();
+      const next=queueElement.querySelectorAll("[data-queue-id]")[queueLimit-100];
+      // A pointer press must not leave that row held open: it would collapse under the next click (#7791).
+      if(next&&event?.detail)next.dataset.pointer="1";
+      next?.querySelector("button")?.focus();
       $("queueFeedback").textContent="Showing "+Math.min(queueLimit,queueState.length)+" of "+queueState.length+" Up Next items.";
       });
       more.append(button);
