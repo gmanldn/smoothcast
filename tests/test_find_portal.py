@@ -268,7 +268,8 @@ async function postMagnetStream(body,signal,onSource){
   calls.push(["/api/search/magnets",body.q]);
   onSource({results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Fixture Streams"}]});
   return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Fixture Streams"}],
-          ...(mode==="error"?{incomplete:true}:{})};
+          ...(mode==="error"?{incomplete:true}:{}),
+          ...(mode==="held"?{incomplete:true,discovery_error:"Magnet search is busy. Try again shortly."}:{})};
 }
 const input=$("findInput"),tick=()=>new Promise(resolve=>setImmediate(resolve));
 const copiedMagnets=[];async function copyField(field){copiedMagnets.push(field.value);return true}
@@ -280,6 +281,8 @@ const event=type=>input.dispatchEvent(new Event(type));
   event("sc-find-submit");event("sc-find-external");await tick();
   assert.deepEqual(calls.map(c=>c[0]),["/api/search/youtube","/api/search/magnets"]);
   assert.equal($("magnetResults").querySelectorAll(".queue-item").length,1);
+  mode="held";event("sc-find-submit");event("sc-find-external");await tick();
+  assert.match($("magnetSearchStatus").textContent,/^1 magnet result\. .*Incomplete search: Magnet search is busy/);
   for(const next of ["hit","error","unavailable"]){
     calls=[];mode=next;linkCapabilities.youtube_search=next!=="unavailable";
     event("sc-find-submit");event("sc-find-external");await tick();
@@ -631,4 +634,4 @@ for(const reason of ["Magnet search is busy. Try again shortly.","Your addons di
 """
     subprocess.run(["node", "-"], input=retain + coverage + checks,
                    text=True, check=True, timeout=30)
-    assert 'response.discovery_error?"No fresh results."' in html
+    assert 'response.discovery_error&&!results.length?"No fresh results."' in html
