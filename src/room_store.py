@@ -20,6 +20,7 @@ The store knows nothing about playback: "playing is not in Up Next" is a view ru
 from __future__ import annotations
 
 import secrets
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 
 ADD, REMOVE, MOVE, CLEAR = "add", "remove", "move", "clear"
@@ -64,6 +65,7 @@ class Result:
     reason: str = ""
     event: Event | None = None
     duplicate: bool = False
+    ticket: int = field(default=0, compare=False)  # pending journal commit; 0 = already durable
 
 
 @dataclass(frozen=True)
@@ -146,6 +148,8 @@ class RoomStore:
     _folded: tuple | None = field(default=None, init=False, repr=False, compare=False)
     journal_base: int = field(default=0, init=False)  # revision minus the segment's last seq
     _segment_pending: bool = field(default=False, init=False, repr=False, compare=False)
+    # No edit since the last rewrite: a queue longer than a segment must not rewrite twice.
+    _fresh_segment: bool = field(default=False, init=False, repr=False, compare=False)
     # Only journal-backed committed receipts; bounded by the journal's record
     # limit. Values reference existing events, not copies of their payloads.
     _durable_seen: dict[str, Event] = field(default_factory=dict, init=False, repr=False, compare=False)
@@ -178,6 +182,7 @@ class RoomStore:
             return False
         self.journal_base = (self.revision if revision is None else revision) - len(records)
         self._segment_pending = False
+        self._fresh_segment = True
         self._seen.update(self._durable_seen)
         self._durable_seen.clear()  # keys dropped from disk are still answered from memory
         self._trim_seen()
@@ -235,9 +240,63 @@ class RoomStore:
         while len(self._seen) > MAX_SEEN_KEYS:
             del self._seen[next(iter(self._seen))]
 
-    def submit(self, cmd: Command) -> Result:
+    def submit(self, cmd: Command, *, wait: bool = True) -> Result:
+        """Apply one command. With ``wait=False`` a journaled edit is visible but
+        not yet acknowledged: pass the result to ``settle`` outside any lock (#9375)."""
+        self.reconcile()
+        result = self._submit(cmd)
+        return self.settle(result) if wait else result
+
+    def settle(self, result: Result, lock=nullcontext()) -> Result:
+        """The answer once the edit is on disk; ``lock`` guards dropping a failed one."""
+        if not result.ticket:
+            return result
+        reason = self.journal.wait(result.ticket)
+        if not reason:
+            return result
+        with lock:
+            self.reconcile()
+        return Result(False, reason)
+
+    def reconcile(self) -> None:
+        """Drop edits a failed group commit refused, so memory matches disk again."""
+        keep = getattr(self.journal, "rollback_seq", None)
+        if keep is None:
+            return
+        del self.events[self.journal_base + keep:]
+        for key in [k for k, e in self._durable_seen.items() if e.seq > len(self.events)]:
+            del self._durable_seen[key]
+        self._folded = None
+        self._fold()
+        self.journal.rolled_back()
+
+    def drain(self, lock=nullcontext()) -> None:
+        """Commit pending edits without holding ``lock`` during the sync."""
+        drain = getattr(self.journal, "drain", None)
+        if drain is not None:
+            drain()
+            with lock:
+                self.reconcile()
+
+    def _compaction_due(self) -> bool:
+        return (self.journal is not None and not self._fresh_segment
+                and self.revision - self.journal_base >= COMPACT_RECORDS)
+
+    def prepare(self, lock=nullcontext()) -> None:
+        """Do any segment rewrite the next edit needs before ``lock`` is taken.
+
+        The caller keeps other writers out; readers may carry on.
+        """
+        if self._segment_pending or self._compaction_due():
+            self.drain(lock)
+            self.compact()
+
+    def _submit(self, cmd: Command) -> Result:
         if cmd.key in self._durable_seen:
-            return Result(True, "duplicate", self._durable_seen[cmd.key], duplicate=True)
+            # The first attempt may still be waiting for its sync; so must the retry.
+            pending = getattr(self.journal, "pending_ticket", None)
+            return Result(True, "duplicate", self._durable_seen[cmd.key], duplicate=True,
+                          ticket=pending() if pending else 0)
         if cmd.key in self._seen:                      # retry: same answer, no second effect
             first = self._seen[cmd.key]
             if isinstance(first, Result):              # a rejection stays rejected; use a new key to try again
@@ -250,13 +309,16 @@ class RoomStore:
         return result
 
     def submit_batch(self, key: str, kind: str, paths: list[str], direction: str = "",
-                     *, expected_revision: int | None = None) -> tuple[Event, ...]:
+                     *, expected_revision: int | None = None,
+                     publish=nullcontext()) -> tuple[Event, ...]:
         """Plan the complete selection before publishing one in-memory transaction.
 
-        RoomService holds its lock for the whole operation. Use ordinary replay
+        RoomService keeps other writers out for the whole operation and passes
+        its room lock as ``publish``, taken only to apply the result. Use ordinary replay
         events, so replicas/checkpoints need no new wire format. A journal-backed
         store must not split a batch into separately durable writes.
         """
+        self.reconcile()
         if (key in self._seen or key in self._durable_seen
                 or (expected_revision is not None and expected_revision != self.revision)):
             return ()
@@ -297,9 +359,11 @@ class RoomStore:
                 queue = apply(queue, item_event)
             if not self.compact(queue, self.revision + len(planned)):
                 raise JournalWriteError("journal_unavailable")
-        self.events.extend(planned)
-        self._seen[key] = planned[-1]
-        self._trim_seen()
+        with publish:
+            self.events.extend(planned)
+            self._seen[key] = planned[-1]
+            self._trim_seen()
+            self._fold()
         return tuple(planned)
 
     def _spend_key(self, key: str, reason: str) -> tuple:
@@ -329,22 +393,32 @@ class RoomStore:
         # failed write never diverges the in-memory queue from the log (#1231).
         if self._segment_pending and not self.compact():
             return Result(False, "journal_unavailable")
-        if self.journal is not None and self.revision - self.journal_base >= COMPACT_RECORDS:
+        if self._compaction_due():
             self.compact()  # failure leaves the longer segment, which is still valid
-        if self.journal is not None and not self.journal.append(
-                replace(event, seq=event.seq - self.journal_base), cmd.key):
+        ticket = 0
+        stored = True
+        if self.journal is not None:
+            record = replace(event, seq=event.seq - self.journal_base)
+            stage = getattr(self.journal, "stage", None)
+            if stage is None:
+                stored = self.journal.append(record, cmd.key)
+            else:
+                ticket = stage(record, cmd.key)
+                stored = ticket is not None
+        if not stored:
             # An fsynced record with uncertain watermark publication is not
             # a confirmed rejection. Recover before retrying with a new key.
             if getattr(self.journal, "recovery_error", None) == "journal_commit_uncertain":
                 return Result(False, "journal_uncertain")
             return Result(False, "journal_unavailable")
+        self._fresh_segment = False
         self.events.append(event)
         if self.journal is not None:
             self._durable_seen[cmd.key] = event
         else:
             self._seen[cmd.key] = event
             self._trim_seen()
-        return Result(True, event=event)
+        return Result(True, event=event, ticket=ticket)
 
 
 @dataclass

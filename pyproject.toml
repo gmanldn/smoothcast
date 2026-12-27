@@ -706,6 +706,7 @@ py-modules = [
     "room_event_replay",
     "room_events",
     "room_journal",
+    "room_journal_codec",
     "room_layout",
     "room_playback",
     "room_policy",
