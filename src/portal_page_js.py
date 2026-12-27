@@ -1172,7 +1172,7 @@ function renderQueue(items,revision=queueRevision){
       button.className="secondary";
       button.dataset.queueMore="1";
       button.title="Show the next 100 accepted items without changing queue order.";
-      button.addEventListener("click",()=>{
+      button.addEventListener("click",event=>{
       queueLimit+=100;
       queueRenderKey=null;
       renderQueue(queueState,queueRevision);
@@ -1182,7 +1182,10 @@ function renderQueue(items,revision=queueRevision){
       const waiting=total-(queueState.some(item=>String(item.id)===queuePlayingId)?1:0);
       const countText=queueState.length?(shown<total?`${shown} of ${total} shown`:waiting?`${waiting} waiting`:"Nothing waiting"):"";
       $("queueCount").textContent=countText;
-      queueElement.querySelectorAll("[data-queue-id]")[queueLimit-100]?.querySelector("button")?.focus();
+      const next=queueElement.querySelectorAll("[data-queue-id]")[queueLimit-100];
+      // A pointer press must not leave that row held open: it would collapse under the next click (#7791).
+      if(next&&event?.detail)next.dataset.pointer="1";
+      next?.querySelector("button")?.focus();
       $("queueFeedback").textContent="Showing "+Math.min(queueLimit,queueState.length)+" of "+queueState.length+" Up Next items.";
       });
       more.append(button);
