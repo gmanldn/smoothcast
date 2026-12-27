@@ -94,7 +94,7 @@ def _send(rig, method, path, body, cookie=None, csrf=None) -> tuple[int, bytes]:
 
 def _cases(rig, route, action=None):
     """``(name, request kwargs, raw body, failing dependency)`` for one route or action."""
-    token, csrf, _ = rig.server.create_session("Host", is_host=True)
+    token, csrf, rig.sweep_host = rig.server.create_session("Host", is_host=True)
     host = {"cookie": f"sc_portal_session={token}", "csrf": csrf}
     gone, gone_csrf, participant = rig.server.create_session("Guest", is_host=False)
     rig.server.revoke_participant(participant.id)
@@ -161,6 +161,7 @@ def _sweep(route, action=None, rig=None) -> set[str]:
             gaps.update(f"{key}: {problem}" for problem in _problems(status, raw, must_refuse=refuse))
         rig.server.dispatch, rig.server.room.vote = working, working_vote
         assert rig.request("GET", "/api/config")[0] == 200, f"daemon unhealthy after {route.path}"
+        rig.server.revoke_participant(rig.sweep_host.id)  # a shared daemon's room holds only so many
     finally:
         if own_rig:
             rig.close()
