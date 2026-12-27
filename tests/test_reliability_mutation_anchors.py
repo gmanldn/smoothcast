@@ -8,7 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import reliability_mutations as rm  # noqa: E402
+import reliability_mutations as rm
 
 
 def test_every_mutation_anchor_matches_current_source():
