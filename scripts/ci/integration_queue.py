@@ -25,7 +25,7 @@ import stuck_prs
 import promotion_boundary
 import visual_approval
 import hold_ledger
-from check_pr_identity import InvalidTestSource, TestRemoval, validate
+from check_pr_identity import InvalidTestSource, RETIREMENT_ENV, TestRemoval, validate
 from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
 from temp_base import configured_temp
@@ -666,10 +666,11 @@ def _holds_path():
     return state.with_name(hold_ledger.HOLDS_NAME) if state else None
 
 
-def note_hold(number, reason, *, head=None, hosted=None):
+def note_hold(number, reason, *, head=None, hosted=None, retirements=None):
     """File an author-only refusal (#8387); tell the PR owner once it keeps repeating."""
     head, path = head or _heads.get(number), _holds_path()
-    entry = (hold_ledger.record(path, number, head, reason, time.time(), hosted=hosted)
+    entry = (hold_ledger.record(path, number, head, reason, time.time(), hosted=hosted,
+                                retirements=retirements)
              if head else None)
     if not hold_ledger.needs_owner(entry):
         return
@@ -684,6 +685,8 @@ def hold_lifted(held, head):
     """True once something other than a push can change a held verdict; retry now."""
     if "approvals" in held:  # the owner reconfigured visual approval and restarted us (#9014)
         return held["approvals"] != os.environ.get(visual_approval.APPROVAL_ENV, "")
+    if "retirements" in held:  # likewise an approved test retirement (#8387)
+        return held["retirements"] != os.environ.get(RETIREMENT_ENV, "")
     # A hosted hold lifts at once when someone reruns the red check.
     return "hosted" in held and hosted_identity_state(head) != "fail"
 
@@ -1575,7 +1578,9 @@ def sweep(apply, limit, holder=None, rows=None, *, wait=0.0, boundary=None):
         except (Refused, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             print(f"PR #{number}: preserved; {exc}", flush=True)
             if apply and isinstance(exc, VersionHistoryError):
-                note_hold(number, str(exc))  # test removal, unregistered suite: only the author can fix
+                # Unregistered suite: only the author can fix. Test removal: the owner may also approve.
+                note_hold(number, str(exc), retirements=os.environ.get(RETIREMENT_ENV, "")
+                          if isinstance(exc, TestRemoval) else None)
             attempted += 1
         else:
             attempted += 1
