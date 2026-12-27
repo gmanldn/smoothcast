@@ -8,9 +8,11 @@ to one nearby node. Bounded buffers, bounded concurrency, resume on hiccups.
 from __future__ import annotations
 
 from http.client import HTTPConnection, HTTPException
+from functools import lru_cache
 import mimetypes
 import re
 from pathlib import Path
+import threading
 from typing import Callable
 from urllib.parse import urlsplit
 
@@ -36,6 +38,31 @@ def _safe_peer_content_type(value: str | None) -> str:
 
 
 _GENERATION = re.compile(r"[0-9A-Za-z._-]{1,128}")
+
+
+DIGEST_MAX_BYTES = 64 * 1024**3   # 900 s reads this much at 80 MB/s; larger is not offered
+_HASHING = threading.Lock()      # one whole-file hash at a time: a peer can ask for many
+
+
+@lru_cache(maxsize=64)
+def _sha256(path: str, generation: str) -> str:
+    import portal_local_rendition    # the hardened, bounded full digest; no second opener here
+    return portal_local_rendition.verified_digest(Path(path), generation, max_bytes=DIGEST_MAX_BYTES,
+                                                  timeout=portal_local_rendition.MAX_SECONDS)
+
+
+def _with_digest(local: Path, handler, head: bool, write_headers):
+    """Offer the whole-file SHA-256 a peer checks its finished copy against (#9318)."""
+    def write(status: int, headers: dict) -> None:
+        if local.stat().st_size > DIGEST_MAX_BYTES:    # never promise what cannot be delivered
+            return write_headers(status, headers)
+        headers = {**headers, "X-SmoothCast-Digest": "sha256"}
+        if head and status == 200 and handler.headers.get("X-SmoothCast-Want-Digest") == "sha256":
+            with _HASHING:
+                headers["X-SmoothCast-SHA256"] = _sha256(str(local),
+                                                         portal_media.file_generation(local.stat()))
+        write_headers(status, headers)
+    return write
 
 
 def key_from_path(path: str) -> str | None:
@@ -69,7 +96,8 @@ class MeshFiles:
             with portal_media.stream_slot():
                 portal_media.serve_direct(handler, local, mime, head=head,
                                           mesh_generation=True,
-                                          write_headers=write_headers)
+                                          write_headers=_with_digest(local, handler, head,
+                                                                     write_headers))
             return
         if proxied:  # a proxied request is never proxied again (no loops)
             raise portal_media.MediaError(404, "That media is not available right now")

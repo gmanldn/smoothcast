@@ -44,7 +44,7 @@ A copied file is byte-identical, and an interrupted copy resumes without startin
 - Source: proposed
 - Test: `tests/test_mesh_range_resume.py::test_full_get_resumes_byte_identically_at_any_offset`
 - Test: `tests/test_mesh_share_transfer.py::test_peer_receive_resumes_from_last_fsynced_chunk`
-- Still to prove: A copy between two daemons interrupted on the network, then finished and compared.
+- Still to prove: A listed proof. tests/test_mesh_copy_end_to_end.py cuts, restarts and corrupts real daemon copies on Linux loopback; it skips elsewhere, so it is not listed as proof.
 
 ## 5. Loss is survivable (partial)
 

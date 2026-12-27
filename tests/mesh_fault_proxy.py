@@ -47,6 +47,10 @@ class FaultProxy:
         self.links = {(a, b): Faults() for a in range(nodes) for b in range(nodes) if a != b}
         self.forwarded = {link: 0 for link in self.links}
         self.cut_rooms: set[tuple[int, int]] = set()   # (viewer, peer) room polls a partition refused
+        self.sent = {link: 0 for link in self.links}   # room bytes each (viewer, peer) received
+        self.corrupted = 0
+        self._stall: dict[tuple[int, int], int] = {}
+        self._corrupt: dict[tuple[int, int], int] = {}
         self._udp: dict[tuple[int, int], _Udp] = {}
         self._tcp: dict[tuple[int, int, int], asyncio.AbstractServer] = {}
         self._held: dict[tuple[int, int], bytes] = {}
@@ -85,6 +89,17 @@ class FaultProxy:
 
     def partition(self, a: int, b: int) -> None:
         self._set("partitioned", True, a, b)
+
+    def stall(self, link: tuple[int, int], at: int) -> None:
+        """Hold any one room answer on *link* (viewer, peer) once it has carried *at* bytes."""
+        self._stall[link] = at
+
+    def release(self, link: tuple[int, int]) -> None:
+        self._stall.pop(link, None)
+
+    def corrupt(self, link: tuple[int, int], at: int) -> None:
+        """Flip one bit of the byte *at* in the next room answer on *link* that reaches it."""
+        self._corrupt[link] = at
 
     def heal(self) -> None:
         for link in self.links:
@@ -178,7 +193,20 @@ class FaultProxy:
                 self.real(dst), port, local_addr=(self.alias(dst, src), 0))
 
             async def copy(source, sink, a: int, b: int) -> None:
+                carried = 0
                 while data := await source.read(65536):
+                    if host and a == dst:       # the room's answer to the viewer
+                        link = (src, dst)
+                        at = self._corrupt.get(link)
+                        if at is not None and carried <= at < carried + len(data):
+                            del self._corrupt[link]
+                            spot = at - carried
+                            data = data[:spot] + bytes([data[spot] ^ 1]) + data[spot + 1:]
+                            self.corrupted += 1
+                        while (carried >= self._stall.get(link, carried + 1)
+                               and not self.links[a, b].partitioned):
+                            await asyncio.sleep(0.05)
+                        carried += len(data)
                     faults = self.links[a, b]
                     if faults.partitioned:
                         break
@@ -189,6 +217,8 @@ class FaultProxy:
                                             f"Host: {self.real(b)}:{port}".encode())
                     sink.write(data)
                     await sink.drain()
+                    if host and a == dst:
+                        self.sent[src, dst] += len(data)
                 sink.close()
 
             await asyncio.gather(copy(reader, out, src, dst), copy(upstream, writer, dst, src))
