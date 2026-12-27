@@ -42,6 +42,7 @@ from portal_errors import PortalError as PortalError, PortalRequestError as Port
 import command_trace
 import demo_mode
 import design_tokens
+import donate
 import ui_tokens
 import smoothcast_assets
 import error_log
@@ -1243,7 +1244,8 @@ class _Handler(BaseHTTPRequestHandler):
         return
 
     def _send(self, status: int, payload: dict | bytes, *, content_type="application/json",
-              cookie: str | None = None, extra_headers: dict[str, str] | None = None) -> None:
+              cookie: str | None = None, extra_headers: dict[str, str] | None = None,
+              csp: str | None = None) -> None:
         data = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -1253,7 +1255,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
-                         "default-src 'self'; style-src 'unsafe-inline'; "
+                         csp or "default-src 'self'; style-src 'unsafe-inline'; "
                          "script-src 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self'; "
                          # A file opened on this device plays from an object URL (#5586): media only.
                          "media-src 'self' blob:; "
@@ -1887,6 +1889,8 @@ class _Handler(BaseHTTPRequestHandler):
     _PUBLIC_GET = {
         "page": _public_page,
         "nodes_page": lambda self: self._nodes_page(),
+        "donate_page": lambda self: self._send(200, donate.holding_page(), content_type="text/html; charset=utf-8",
+                                              csp=donate.PAGE_CSP),
         "openapi": lambda self: self._send(200, api_spec.spec()),
         "silence": lambda self: self._send(200, SILENT_WAV, content_type="audio/wav"),
         "config": _public_config,
@@ -3320,7 +3324,7 @@ __SC_PAGE_CSS__
     splash.hidden=false;
     reload.hidden=false;
   });
-})();</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar">__SC_HEADER_SCENE__<a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1></div><span class="site-tagline">__SC_TAGLINE__</span><!--SC_DEMO--></div><div id="projectHeaderControl" class="project-header-control" hidden><label for="projectHeaderSelect" class="sr-only">Project</label><select id="projectHeaderSelect" aria-label="Switch saved project" title="Open a saved project" disabled hidden><option value="">No saved projects</option></select><a id="projectHeaderEdit" href="#projectsPanel" title="Open project controls"><span class="project-header-edit-full">Projects</span><span class="project-header-edit-compact">Projects</span></a><span id="projectHeaderStatus" role="status" aria-live="polite"></span></div><a id="barTransfers" href="#queuePanel" class="bar-transfers" hidden aria-label="File transfers"><span id="barTransferCount"></span><span id="barTransferProgress"></span></a><button type="button" class="update-btn" id="updateBtn" data-build="__SC_VERSION__" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
+})();</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar">__SC_HEADER_SCENE__<a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1></div><span class="site-tagline">__SC_TAGLINE__</span><!--SC_DEMO--></div><a id="donateButton" class="donate-btn" href="/donate" target="_blank" rel="noopener" title="Support SmoothCast" aria-label="Donate"><span class="donate-label">Donate…</span><span class="donate-heart" aria-hidden="true">♥</span></a><div id="projectHeaderControl" class="project-header-control" hidden><label for="projectHeaderSelect" class="sr-only">Project</label><select id="projectHeaderSelect" aria-label="Switch saved project" title="Open a saved project" disabled hidden><option value="">No saved projects</option></select><a id="projectHeaderEdit" href="#projectsPanel" title="Open project controls"><span class="project-header-edit-full">Projects</span><span class="project-header-edit-compact">Projects</span></a><span id="projectHeaderStatus" role="status" aria-live="polite"></span></div><a id="barTransfers" href="#queuePanel" class="bar-transfers" hidden aria-label="File transfers"><span id="barTransferCount"></span><span id="barTransferProgress"></span></a><button type="button" class="update-btn" id="updateBtn" data-build="__SC_VERSION__" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
 <div id="updateNotice" role="alert" hidden><strong>SmoothCast was updated</strong><p>This page reloads by itself once your upload or unsaved changes are finished.</p><button id="reloadNow" type="button">Reload page</button></div>
 <section id="login" aria-labelledby="joinTitle"><p class="eyebrow">Welcome to the shared room</p><h2 id="joinTitle">Join the house</h2>
 <p>Use your phone or computer as a remote, add your own music or films, and help choose what's next. No app, account or cloud connection needed.</p>
