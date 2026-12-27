@@ -623,8 +623,9 @@ def test_queue_add_dialog_releases_update_recovery_focus_without_losing_selectio
             expect(page.locator("#queueAddDialog")).to_be_visible()
             page.evaluate("window.scReloadAfterUpdate()")
             expect(page.locator("#queueAddDialog")).to_be_hidden()
-            expect(page.locator("#updateNotice")).to_be_visible()
-            expect(page.locator("#reloadNow")).to_be_focused()
+            expect(page.locator("#updateNotice")).to_be_hidden()
+            expect(page.locator("#updateBtn")).to_be_focused()
+            expect(page.locator("#updateBtn")).to_have_attribute("data-page-roll-pending", "1")
             expect(opener).to_be_disabled()
             expect(page.locator("#uploadSelectionSummary")).to_contain_text("retained.mp4")
             assert page.locator("#videoFile").evaluate("el => el.files[0].name") == "retained.mp4"
