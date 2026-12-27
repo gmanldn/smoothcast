@@ -19,6 +19,11 @@ THRESHOLD = 3          # identical refusals before the owner is notified and bac
 BACKOFF_BASE = 300     # seconds; doubles per refusal past THRESHOLD
 BACKOFF_CAP = 6 * 3600  # a develop change may fix a hold, so never stop retrying entirely
 HOSTED_CAP = 3600      # hosted check holds: a develop fix or a rerun is retried within the hour
+HOSTED_SETTLED = 4     # identical red runs of one source before a hosted hold counts as settled
+# Each retry of a hosted hold publishes a fresh merge and PATCH on the PR and reruns its checks,
+# so an hourly retry put 51 coordinator commits on one held PR in a day (#10026). Once the same
+# source has failed the same way HOSTED_SETTLED times, retry at the slow cap used for other
+# author-only refusals. A push, or a rerun that is no longer red, is still retried at once.
 MAX_ENTRIES = 256
 _SHA = re.compile(r"[0-9a-f]{40}")
 _NEW_HIT = re.compile(r"NEW ratchet hit, holding the PR: (\S+)")
@@ -94,7 +99,10 @@ def carry(path: Path | None, number: int, old: str, new: str) -> None:
 def delay(entry: dict) -> float:
     """Seconds to wait after the last refusal before the next attempt."""
     if "hosted" in entry:  # a red check will not turn green by asking again every minute
-        return min(BACKOFF_BASE * 2 ** min(max(int(entry.get("count", 1)) - 1, 0), 20), HOSTED_CAP)
+        count = int(entry.get("count", 1))
+        if count >= HOSTED_SETTLED:
+            return float(BACKOFF_CAP)
+        return min(BACKOFF_BASE * 2 ** min(max(count - 1, 0), 20), HOSTED_CAP)
     extra = int(entry.get("count", 0)) - THRESHOLD
     return 0.0 if extra < 0 else min(BACKOFF_BASE * 2 ** min(extra, 20), BACKOFF_CAP)
 
@@ -190,8 +198,15 @@ def hosted_failure(gh, repo: str, candidate: str) -> dict:
     return out
 
 
+def awaits_owner(entry: object) -> bool:
+    """A hold only the owner's visual approval can lift (never an author fix)."""
+    return isinstance(entry, dict) and "approvals" in entry
+
+
 def describe(entry: dict, now: float) -> str:
     """One line for the queue report."""
     mins = max(0, int((now - entry.get("since", now)) // 60))
+    if awaits_owner(entry):
+        return f"waiting on owner for {mins} min: {entry.get('reason', '')}"
     state = "needs owner fix" if entry.get("count", 0) >= THRESHOLD else "held"
     return f"{state} x{entry.get('count', 0)} for {mins} min: {entry.get('reason', '')}"

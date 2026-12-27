@@ -4,6 +4,11 @@ Any open PR to develop older than two hours raises one desktop notification per 
 reason. One that has conflicted with develop for two hours is closed, so any
 agent can redo the ticket on a fresh branch. Its branch is kept; nothing is
 force-pushed. A PR waiting for the owner's visual approval is never closed.
+
+One the coordinator has held for two hours on a fix only its author can make is
+handed back (#10026): its ticket is told once, per head, that any agent may adopt
+it, with the reason and the command. The PR stays open and queued; a push is
+retried at once.
 """
 from __future__ import annotations
 
@@ -36,6 +41,23 @@ def reason_for(number: int, head: str, conflicts: dict, approvals: dict, holds: 
     return "still queued"
 
 
+def handed_back(number: int, head: str, held: object, approvals: dict, now: float) -> bool:
+    """True when this exact head has sat on an author-only hold for two hours."""
+    notice = approvals.get(str(number))
+    return (isinstance(held, dict) and held.get("head") == head and "approvals" not in held
+            and not (isinstance(notice, dict) and notice.get("head") == head)
+            and isinstance(held.get("since"), (int, float)) and not isinstance(held.get("since"), bool)
+            and now - held["since"] >= STUCK_AFTER)
+
+
+def hand_back_comment(number: int, head: str, held: dict, ticket: str, now: float) -> str:
+    hours = int((now - held["since"]) // 3600)
+    return (f"PR #{number} has been held for {hours}h at `{head}` on a fix only its author can make: "
+            f"{str(held.get('reason', ''))[:600]}\n\n"
+            "Handed back: any agent may adopt it. The PR stays open and queued, and a push is retried at once.\n"
+            f"```sh\npython3 scripts/agent.py adopt {ticket} --why \"held {hours}h: <what you will fix>\"\n```")
+
+
 def check(*, gh, repo: str, label: str, conflicts: dict, approvals: dict, seen: dict,
           now: float, holds: dict | None = None, tell=notify, log=print) -> dict:
     """Notify and release stuck PRs; return the updated once-only memo."""
@@ -64,6 +86,14 @@ def check(*, gh, repo: str, label: str, conflicts: dict, approvals: dict, seen: 
             log(f"PR #{number}: closed after two hours of conflicts; branch kept")
             tell(f"SmoothCast PR #{number} released", "Conflicted for 2h; ticket is free again.")
             continue
+        ticket = _TICKET.match(row["headRefName"])
+        back = f"{number}:{head}:handed-back"
+        if ticket and handed_back(number, head, (holds or {}).get(str(number)), approvals, now):
+            if back not in seen:
+                gh("issue", "comment", ticket[1], "--repo", repo, "--body",
+                   hand_back_comment(number, head, holds[str(number)], ticket[1], now))
+                log(f"PR #{number}: held two hours on an author fix; handed back on #{ticket[1]}")
+            kept[back] = True
         key = f"{number}:{head}:{reason}"
         if key not in seen:
             tell(f"SmoothCast PR #{number} is stuck", reason)

@@ -729,17 +729,17 @@ def post_conflict_notice(number, branch, head, entry):
 
 
 def visual_approval_notice(number, head, reason, *, path=None):
-    """Best-effort durable, exact-head notice; never grants approval."""
+    """Best-effort durable, exact-head notice; never grants approval. True when newly posted."""
     if path is None:
         state = _conflicts_path()
         if state is None:
-            return
+            return False
         path = state.with_name("sc-integration-visual-approval-notices.json")
     memo = conflicts_load(path)
     key = str(number)
     notice = {"head": head, "reason": reason}
     if memo.get(key) == notice:
-        return
+        return False
     body = (
         f"Integration paused for source head `{head}`: {reason}.\n\n"
         "The protected visual acceptance oracle cannot be changed by ordinary "
@@ -755,6 +755,31 @@ def visual_approval_notice(number, head, reason, *, path=None):
         conflicts_store(dict(list(memo.items())[-256:]), path)
     except (Refused, OSError, subprocess.SubprocessError) as exc:
         print(f"PR #{number}: visual approval notice not recorded ({exc})", flush=True)
+        return False
+    return True
+
+
+def tell_owner_approval_needed(number, head):
+    """Raise a new approval wait at once, where the owner looks (#10026); best effort, once per head.
+
+    The PR notice above is written with the owner's own token, so GitHub never notifies them of
+    it, and the desktop notice used to wait two hours. Neither message grants approval.
+    """
+    command = f"python3 scripts/approve_visual.py {number}"
+    try:
+        stuck_prs.notify(f"SmoothCast PR #{number} needs your visual approval", command)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"PR #{number}: approval desktop notice not shown ({exc})", flush=True)
+    ticket = re.match(r"sc/issue-([1-9][0-9]*)-", _branches.get(number, ""))
+    if not ticket:
+        return
+    try:
+        gh("issue", "comment", ticket[1], "--body",
+           f"PR #{number} at `{head}` is waiting for the owner's visual approval, not for an agent: "
+           f"it changes the protected visual acceptance files. Owner: `{command}`. "
+           "Agents: do not adopt or redo this ticket for that reason alone.")
+    except (Refused, OSError, subprocess.SubprocessError) as exc:
+        print(f"PR #{number}: ticket approval notice not posted ({exc})", flush=True)
 
 
 def retry_conflict_notice(number, branch, head):
@@ -885,8 +910,9 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
                   flush=True)
         raise
     except VisualApprovalRequired as exc:
+        if apply and visual_approval_notice(number, head, str(exc)):
+            tell_owner_approval_needed(number, head)
         if apply:
-            visual_approval_notice(number, head, str(exc))
             # Back off only: that notice is the one comment, so never note_hold.
             hold_ledger.record(_holds_path(), number, head, str(exc), time.time(),
                                approvals=os.environ.get(visual_approval.APPROVAL_ENV, ""))
