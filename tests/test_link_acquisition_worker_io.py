@@ -34,7 +34,7 @@ def _provider():
 
 @pytest.mark.skipif(os.name != "posix", reason="process group semantics")
 def test_run_keeps_draining_when_progress_callback_raises(tmp_path, monkeypatch):
-    # _run refuses to start unless FREE_RESERVE + MAX_BYTES (2.5 GiB) is free; that check is
+    # _run refuses to start unless more than START_RESERVE (2 GiB) is free; that check is
     # product behaviour with its own tests. Fake the probe so this drain test never depends
     # on how full the host's temp filesystem is (#3492).
     roomy = SimpleNamespace(total=64 * 1024**3, used=0, free=64 * 1024**3)
@@ -57,6 +57,63 @@ def test_run_keeps_draining_when_progress_callback_raises(tmp_path, monkeypatch)
     _provider()._run(script, [], workdir, lambda: False, progress, time.monotonic() + 20)
     assert time.monotonic() - started < 15
     assert len(seen) > 1
+
+
+def _worker(tmp_path, monkeypatch, free, body="pass"):
+    monkeypatch.setattr(la.shutil, "disk_usage", lambda _path: SimpleNamespace(free=free()))
+    script = tmp_path / "worker.py"
+    script.write_text(body)
+    workdir = tmp_path / "w"
+    workdir.mkdir()
+    return lambda seconds=20.0, **kw: _provider()._run(
+        script, [], workdir, lambda: False, lambda *_: None, time.monotonic() + seconds, **kw)
+
+
+def test_a_download_of_any_size_starts_when_it_fits_the_free_space(tmp_path, monkeypatch):
+    gib = 1024**3
+    run = _worker(tmp_path, monkeypatch, lambda: 42 * gib)
+    run(needed=40 * gib)   # far over the old 2 GiB limit, and exactly 2 GiB is left
+    with pytest.raises(la.LinkError, match=r"not enough space .*\(42\.9 GB\)") as refused:
+        run(needed=40 * gib + 1)
+    assert refused.value.status == 507
+
+
+def test_no_download_starts_on_a_nearly_full_disk(tmp_path, monkeypatch):
+    run = _worker(tmp_path, monkeypatch, lambda: la.START_RESERVE)
+    with pytest.raises(la.LinkError, match="not enough space"):
+        run()
+
+
+def test_a_running_download_stops_when_the_disk_fills(tmp_path, monkeypatch):
+    readings = iter([64 * 1024**3])
+    run = _worker(tmp_path, monkeypatch, lambda: next(readings, la.FREE_RESERVE - 1), "import time; time.sleep(30)")
+    started = time.monotonic()
+    with pytest.raises(la.LinkError, match="ran out of space"):
+        run()
+    assert time.monotonic() - started < 15
+
+
+def test_a_large_file_earns_time_from_the_size_the_worker_reports(tmp_path, monkeypatch):
+    assert la.job_seconds(1) == la.job_seconds(la.SIZED_BYTES) == la.MAX_SECONDS
+    assert la.job_seconds(10 * la.SIZED_BYTES) == 10 * la.MAX_SECONDS
+    assert la.job_seconds(la.MAX_BYTES) == la.MAX_JOB_SECONDS
+    talk = "import time; print('SC_PROGRESS 1 %d', flush=True); time.sleep(3)"
+    run = _worker(tmp_path, monkeypatch, lambda: 64 * 1024**3, talk % (20 * 1024**3))
+    run(1.5)   # outlives its first allowance because 20 GiB is on its way
+    silent = tmp_path / "silent"
+    silent.mkdir()
+    run = _worker(silent, monkeypatch, lambda: 64 * 1024**3, "import time; time.sleep(30)")
+    with pytest.raises(la.LinkError, match="took too long"):
+        run(1.5)
+
+
+@pytest.mark.parametrize("launcher", ["link_sandbox_bwrap.py", "link_sandbox_peer.py"])
+def test_the_sandbox_never_stops_a_job_the_supervisor_would_allow(launcher):
+    import re
+    source = (Path(la.__file__).parents[1] / "scripts" / launcher).read_text(encoding="utf-8")
+    size, cpu = (re.search(rf"RLIMIT_{name}, \(([^,]+), ([^)]+)\)", source).groups() for name in ("FSIZE", "CPU"))
+    assert size == ("1 << 40",) * 2 and la.MAX_BYTES == 1 << 40
+    assert cpu == ("43200",) * 2 and la.MAX_JOB_SECONDS == 43200
 
 
 def test_failed_queue_delivery_is_logged_with_a_code(tmp_path, monkeypatch):

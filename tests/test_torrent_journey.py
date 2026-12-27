@@ -48,7 +48,8 @@ def _torrent(name, files=None, *, size=None):
                            for p in parts], **(extra[0] if extra else {})}
                           for parts, data, *extra in files]
         total = sum(len(item[1]) for item in files)
-    piece = 1024 * 1024  # keeps an over-limit torrent's hash list under the metadata cap
+    # Large torrents use large pieces: the hash list must stay under the metadata cap.
+    piece = 1024 * 1024 if total < 1 << 36 else 16 * 1024 * 1024
     info[b"piece length"], info[b"pieces"] = piece, b"x" * (20 * ((total + piece - 1) // piece))
     raw = _bencode(info)
     magnet = "magnet:?xt=urn:btih:" + hashlib.sha1(raw).hexdigest()
@@ -65,6 +66,7 @@ class Swarm:
     def __init__(self):
         self.torrents = {}
         self.commands = []
+        self.needed = []
         self.selected = []
         self.hold = threading.Event()      # set to stall the payload download
         self.stalled = threading.Event()
@@ -74,7 +76,8 @@ class Swarm:
         self.torrents[magnet] = (raw, info, name, files)
         return magnet
 
-    def run(self, tool, args, directory, cancelled, progress, deadline, watch=None):
+    def run(self, tool, args, directory, cancelled, progress, deadline, watch=None, needed=0):
+        self.needed.append(needed)
         if "--bt-metadata-only=true" in args:
             self.commands.append("metadata")
             raw = self.torrents[args[-1]][0]
@@ -255,7 +258,7 @@ def test_hostile_name_on_a_single_file_torrent_downloads_nothing(room, name):
 
 
 @pytest.mark.parametrize("name, files, kwargs, reason", [
-    (BUNNY, None, {"size": acquisition.MAX_BYTES + 1}, "2 GiB"),
+    (BUNNY, None, {"size": acquisition.MAX_BYTES + 1}, "larger than SmoothCast can handle"),
     ("Sintel", [([f"{n}.mp4"], b"x") for n in range(acquisition.MAX_FILES + 1)], {}, "metadata is invalid"),
     ("Sintel", [(["readme.txt"], b"text"), (["setup.exe"], b"binary")], {}, "no supported audio or video"),
 ], ids=["over-size", "over-file-count", "no-media"])
@@ -263,6 +266,16 @@ def test_over_limit_or_unplayable_torrent_is_refused_from_metadata(room, name, f
     magnet = room.swarm.add(name, files, **kwargs)
     jobs = room.open()
     assert reason in _refused(room, jobs, jobs.submit(OWNER, magnet, "limit"))["error"]
+
+
+def test_a_torrent_far_over_the_old_limit_is_downloaded_and_asks_for_its_own_space(room):
+    size = 40 * 1024**3
+    magnet = room.swarm.add(BUNNY, size=size)
+    jobs = room.open()
+    row = _finish(jobs, jobs.submit(OWNER, magnet, "large"))
+    # The fake worker writes a tiny file, so only the final size check stops it.
+    assert "size does not match" in row["error"]
+    assert room.swarm.commands == ["metadata", "payload"] and room.swarm.needed == [0, size]
 
 
 def test_speculative_prefetch_over_its_byte_cap_downloads_no_payload(room):
