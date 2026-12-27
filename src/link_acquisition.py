@@ -1541,20 +1541,31 @@ class CommandProvider:
 
         aria2 resumes from its ``control`` file; rehashing is skipped then, so a restart costs a
         struggling cast no disk reads."""
-        if self.playback_state:
-            extra.update(retune=live.due, started=time.monotonic())
-        while True:
+
+        def command():
             # Read at each launch: the buffer may have changed while the metadata resolved.
             resumable = control.is_file()
-            args = [f"--check-integrity={'false' if resumable else 'true'}"
+            return [f"--check-integrity={'false' if resumable else 'true'}"
                     if arg.startswith("--check-integrity=") else
                     "--max-overall-download-limit=" + live.launch()
                     if arg.startswith("--max-overall-download-limit=") else arg for arg in args]
+
+        return self._run_at_live_limit(tool, command, live, directory, cancelled, progress,
+                                       deadline, needed, **extra)
+
+    def _run_at_live_limit(self, tool, command, live, directory, cancelled, progress,
+                           deadline, needed=0, **extra):
+        """``_run`` ``command()``, rebuilt and restarted each time ``live`` is due (#10113)."""
+        if self.playback_state:
+            extra.update(retune=live.due, started=time.monotonic())
+        if needed:
+            extra["needed"] = needed
+        while True:
             try:
-                return self._run(tool, args, directory, cancelled, progress, deadline,
-                                 needed=needed, **extra)
+                return self._run(tool, command(), directory, cancelled, progress, deadline, **extra)
             except _Relaunch as relaunch:
-                deadline, needed = relaunch.until, 0  # the space check ran; partial bytes are ours
+                deadline = relaunch.until
+                extra.pop("needed", None)  # the space check ran; partial bytes are ours
 
     supports_frontier = True
     supports_early_metadata = True
@@ -1570,7 +1581,9 @@ class CommandProvider:
         if source.kind == "youtube":
             limit = max(1, min(limit, _spare_bytes(directory)))  # yt-dlp refuses a larger file itself
             stage("downloading")
-            self._run(tool, [
+            # Unlimited unless the cast buffer is thin; yt-dlp resumes its .part file (#10137).
+            live = torrent_bandwidth.LiveLimit(self.playback_state, default="")
+            args = [
                 "--ignore-config", "--no-cache-dir", "--no-playlist", "--no-cookies",
                 "--no-cookies-from-browser", "--match-filter", "!is_live",
                 "--max-filesize", str(limit), "--socket-timeout", "20",
@@ -1579,7 +1592,13 @@ class CommandProvider:
                 "--newline", "--progress", "--progress-template",
                 "download:SC_PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s",
                 "--", source.url,
-            ], directory, cancelled, progress, deadline)
+            ]
+
+            def command():
+                rate = live.launch()
+                return ["--limit-rate", rate, *args] if rate else args
+
+            self._run_at_live_limit(tool, command, live, directory, cancelled, progress, deadline)
             candidates = [p for p in directory.iterdir() if p.suffix.lower() in MEDIA_SUFFIXES]
             if len(candidates) != 1:
                 raise LinkError(422, "The source did not produce exactly one media file.")
