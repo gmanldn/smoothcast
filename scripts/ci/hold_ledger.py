@@ -45,7 +45,8 @@ def store(data: dict, path: Path | None) -> None:
 
 def record(path: Path | None, number: int, head: str, reason: str, now: float, *,
            hosted: dict | None = None,
-           approvals: str | None = None) -> dict | None:
+           approvals: str | None = None,
+           retirements: str | None = None) -> dict | None:
     """Count one refusal of (*number*, *head*) for *reason*; returns the stored entry."""
     if path is None or not _SHA.fullmatch(head) or type(number) is not int or number < 1:
         return None
@@ -63,6 +64,8 @@ def record(path: Path | None, number: int, head: str, reason: str, now: float, *
                            "url": str(hosted.get("url") or "")}
     if approvals is not None:  # the owner's approval configuration this verdict saw (#9014)
         entry["approvals"] = approvals
+    if retirements is not None:  # likewise the approved test retirements (#8387)
+        entry["retirements"] = retirements
     data[str(number)] = entry
     store(data, path)
     return entry
@@ -82,7 +85,8 @@ def carry(path: Path | None, number: int, old: str, new: str) -> None:
     entry = data.get(str(number))
     if isinstance(entry, dict) and entry.get("head") == old and _SHA.fullmatch(new):
         entry["head"] = new
-        if entry.pop("approvals", None) is not None:  # publishing means the oracle check passed
+        # Publishing means the owner-approval check passed.
+        if any(entry.pop(key, None) is not None for key in ("approvals", "retirements")):
             del data[str(number)]
         store(data, path)
 
