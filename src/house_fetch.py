@@ -44,11 +44,19 @@ def cached(dest_dir: Path, key: str, suffix: str) -> Path | None:
     if not path.is_file():
         return None
     try:
-        if fingerprint.quick_hash(path) == key:
-            os.utime(path)                       # recently used survives eviction longest
-            return path
+        verified = fingerprint.quick_hash(path) == key
     except OSError:
-        pass
+        verified = False
+    if verified:
+        # LRU maintenance is advisory: a failed timestamp update does not
+        # invalidate verified bytes or justify another peer transfer.
+        try:
+            os.utime(path)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            pass
+        return path
     path.unlink(missing_ok=True)
     return None
 
