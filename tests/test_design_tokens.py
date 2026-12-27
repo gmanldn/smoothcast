@@ -220,3 +220,26 @@ def test_native_file_picker_uses_shared_secondary_palette():
     assert 'input[type="file"]:disabled::file-selector-button{background:var(--button-disabled);color:var(--button-disabled-text)' in CSS
     assert 'input[type="file"]::file-selector-button{background:var(--button-glass-from);filter:none}' in CSS
     assert '#queuePanel #uploadCard #videoFile::file-selector-button{display:none}' in CSS
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_queue_vote_green_palette_is_fixed_and_readable(scheme):
+    colours = dt.SCHEMES[scheme]
+    assert colours["queue_vote"] == "#B9F1CA"
+    assert colours["queue_vote_on"] == "#6FE08F"
+    for fg, bg in (("queue_vote_text", "queue_vote"),
+                   ("queue_vote_on_text", "queue_vote_on")):
+        assert dt.contrast_ratio(colours[fg], colours[bg]) >= 7
+    assert dt.contrast_ratio(colours["queue_vote_line"], colours["queue_vote"]) >= 3
+    assert dt.FORCED["queue_vote"] == "ButtonFace"
+    assert dt.FORCED["queue_vote_text"] == "ButtonText"
+    assert dt.FORCED["queue_vote_on"] == "Highlight"
+    assert dt.FORCED["queue_vote_on_text"] == "HighlightText"
+
+
+def test_queue_vote_green_is_scoped_to_queue_buttons():
+    from portal_page_css import CSS
+
+    assert re.search(r'#queuePanel \.queue-actions button\.vote\{background:var\(--queue-vote\);border:1px solid var\(--queue-vote-line\);color:var\(--queue-vote-text\)\}', CSS)
+    assert re.search(r'#queuePanel \.queue-actions button\.vote\.on\{background:var\(--queue-vote-on\);color:var\(--queue-vote-on-text\)\}', CSS)
+    assert ".vote{background:var(--vote);" in CSS
