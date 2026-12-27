@@ -380,7 +380,26 @@ def test_queue_has_visible_order_and_compact_header(room, size):
             assert len(g.page.locator("#" + ident).get_attribute("title")) > 25
         assert rows.nth(1).locator('[data-queue-action="play"]').is_visible()
         assert rows.nth(1).locator('[data-queue-action="next"]').is_visible()
-        assert rows.nth(1).locator('[data-queue-action="remove"]').is_visible()
+        remove = rows.nth(1).locator('[data-queue-action="remove"]')
+        assert remove.is_visible()
         assert rows.nth(1).locator(".queue-select").is_visible()
+        # Check rendered colours, not just presence of a rule: later CSS must
+        # never repaint the semantic removal controls with the blue palette.
+        paint = """e => {
+            const c = getComputedStyle(e);
+            return [c.backgroundImage, c.color, c.borderTopColor];
+        }"""
+        for scheme in ("dark", "light"):
+            g.page.emulate_media(color_scheme=scheme)
+            for negative in (remove, g.page.locator("#clearQueue")):
+                expect(negative).to_be_enabled()
+                gradient, ink, outline = negative.evaluate(paint)
+                assert "rgb(240, 165, 92)" in gradient
+                assert "rgb(227, 147, 66)" in gradient
+                assert ink == "rgb(43, 20, 8)"
+                assert outline == "rgb(122, 53, 8)"
+            for action in ("play", "next", "move-earlier"):
+                assert "rgb(227, 147, 66)" not in rows.nth(1).locator(
+                    f'[data-queue-action="{action}"]').evaluate(paint)[0]
         assert g.page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
         g.assert_clean()
