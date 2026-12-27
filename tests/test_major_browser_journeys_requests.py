@@ -169,6 +169,9 @@ def test_room_lock_first_load_backs_off_and_waits_while_hidden():
             answered: list[int] = []
             page.on("response", lambda r: answered.append(r.status) if r.url.endswith("/api/room/access") else None)
             page.route(room.origin + "/api/room/access", unavailable)
+            # Guest() returns once static markup exists, with /api/login maybe still in flight; a
+            # reload then cancels the join and the lock poller never runs at all (#9972).
+            page.locator("#login").wait_for(state="hidden")
             page.reload(wait_until="domcontentloaded")
             page.locator("#playbackHeading").wait_for(state="attached")
             rec = Recorder(page, room.origin)
