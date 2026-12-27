@@ -1168,8 +1168,16 @@ def _guarded(method):
         self._started = False
         try:
             return method(self)
-        except (ConnectionError, TimeoutError):
-            self.close_connection = True  # the peer went away; nobody to answer
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError, TimeoutError):
+            # The caller went away, or a dependency dropped or timed out (#9436): a
+            # listener still waiting is told so, a gone one makes the write fail quietly.
+            self.close_connection = True
+            if not self._started:
+                try:
+                    self._error(503, "SmoothCast lost a connection it needed. Retry the action.",
+                                code="internal.unexpected")
+                except OSError:
+                    pass
             return None
         except PortalRequestError as exc:
             if not self._started:

@@ -200,7 +200,10 @@ def route(handler, method: str, path: str) -> bool:
         return False
     match = _SHARE_PATH.fullmatch(path)
     if match is None:
-        return False
+        if not path.startswith("/share/"):
+            return False
+        handler._error(404, "This share link is no longer available.")  # never no reply (#9436)
+        return True
     if not lan_guard.is_lan_address(handler.client_address[0]):
         handler._error(403, "Share links are available on the home network only.")
         return True
