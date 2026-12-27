@@ -8,7 +8,7 @@ import time
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import mesh_cluster  # noqa: E402
+import mesh_cluster
 
 pytestmark = [pytest.mark.integration,
               pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux loopback aliases")]

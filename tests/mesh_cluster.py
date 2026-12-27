@@ -23,11 +23,11 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts"), str(ROOT / "src"), str(ROOT / "tests")]
-import headless_e2e as e2e  # noqa: E402
-import local_api_transport  # noqa: E402
-from daemon_isolation import guarded  # noqa: E402
-from fakecast.receiver import FakeCastReceiver  # noqa: E402
-from mesh_fault_proxy import FaultProxy  # noqa: E402
+import headless_e2e as e2e
+import local_api_transport
+from daemon_isolation import guarded
+from fakecast.receiver import FakeCastReceiver
+from mesh_fault_proxy import FaultProxy
 
 DRIVER = textwrap.dedent('''
     import json, sys
