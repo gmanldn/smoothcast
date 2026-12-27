@@ -73,6 +73,18 @@ def server():
     srv.server_close()
 
 
+# Line boxes per tagline word; anything above one is a mid-word break.
+_WORD_LINES = """tag => {
+    const node = tag.firstChild;
+    return [...node.textContent.matchAll(/\\S+/g)].map(word => {
+        const range = document.createRange();
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        return range.getClientRects().length;
+    });
+}"""
+
+
 def _get(server, path: str) -> tuple[int, str]:
     port = server.server_address[1]
     conn = HTTPConnection("127.0.0.1", port, timeout=5)
@@ -225,7 +237,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                         };
                         const mark = bar.querySelector(".site-mark");
                         const title = bar.querySelector("h1");
-                        const visible = [...bar.querySelectorAll(".site-mark,h1,#scVersion,.site-tagline,#homeButton,#updateBtn,#barTransfers,#barNow")]
+                        const visible = [...bar.querySelectorAll(".site-mark,h1,#scVersion,.site-tagline,#donateButton,#homeButton,#updateBtn,#barTransfers,#barNow")]
                             .filter(n => !n.hidden && getComputedStyle(n).display !== "none");
                         const tagline = bar.querySelector(".site-tagline");
                         const text = document.createRange();
@@ -233,6 +245,9 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                         return {bar:rect(bar), mark:rect(mark), title:rect(title),
                                 taglineText:tagline.textContent,
                                 home:rect(bar.querySelector("#homeButton")),
+                                donate:rect(bar.querySelector("#donateButton")),
+                                donateLabel:getComputedStyle(bar.querySelector(".donate-label")).display,
+                                donateHeart:getComputedStyle(bar.querySelector(".donate-heart")).display,
                                 now:rect(bar.querySelector("#barNow")),
                                 taglineLines:[...text.getClientRects()].map(r=>({
                                     left:r.left,right:r.right,top:r.top,bottom:r.bottom})),
@@ -270,7 +285,18 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                     assert abs(result["bar"]["height"] - expected_height) <= 1, (case, result["bar"])
                     assert result["token"] == expected_height, case
                     assert result["taglineFont"] < result["font"]
-                    assert result["tagline"]["left"] >= result["title"]["right"] - 1, (case, result["tagline"], result["title"])
+                    assert "donateButton" in result["visible"], case
+                    if width <= 560:  # heart only, still a full touch target
+                        assert result["donateLabel"] == "none" and result["donateHeart"] != "none", case
+                        assert result["donate"]["width"] >= 44 and result["donate"]["height"] >= 44, case
+                    if width <= 360:
+                        # Owner, 27 Dec (issue 10075): the tagline sits under the wordmark, words whole.
+                        assert result["tagline"]["top"] >= result["title"]["bottom"] - 1, (case, result["tagline"], result["title"])
+                        assert result["tagline"]["left"] >= result["mark"]["right"] - 1, case
+                        words = page.locator("#appBar .site-tagline").evaluate(_WORD_LINES)
+                        assert words == [1, 1], (case, words)
+                    else:
+                        assert result["tagline"]["left"] >= result["title"]["right"] - 1, (case, result["tagline"], result["title"])
                     assert result["tagline"]["width"] > 0
                     assert result["tagline"]["top"] >= result["bar"]["top"] - 1
                     assert result["tagline"]["bottom"] <= result["bar"]["bottom"] + 1
@@ -459,7 +485,7 @@ def test_masthead_tagline_has_equal_dash_gaps_and_optical_alignment(server, sche
                     tag.style.top="0px";
                     const neutral=tag.getBoundingClientRect(), neutralBar=bar.getBoundingClientRect();
                     tag.style.top=original;
-                    return {beforeGap,afterGap,gap:parseFloat(getComputedStyle(brand).columnGap),
+                    return {beforeGap,afterGap,under:r.top-t.bottom,indent:r.left-t.left,gap:parseFloat(getComputedStyle(brand).columnGap),
                             offset:r.top-neutral.top,font:parseFloat(style.fontSize),
                             content:dash.content,text:tag.textContent,
                             height:h.height,neutralHeight:neutralBar.height,
@@ -467,11 +493,19 @@ def test_masthead_tagline_has_equal_dash_gaps_and_optical_alignment(server, sche
                             overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth};
                 }""")
                 case = (scheme, width, result)
-                assert result["content"] == '"-"' and result["text"] == "Media, Automatically", case
+                assert result["text"] == "Media, Automatically", case
                 assert result["gap"] > 0, case
-                assert abs(result["beforeGap"] - result["gap"]) <= 1, case
-                assert abs(result["afterGap"] - result["gap"]) <= 1, case
-                assert abs(result["beforeGap"] - result["afterGap"]) <= 1, case
+                if width <= 360:
+                    # Stacked under the wordmark: aligned with it, no leading dash, words whole.
+                    assert result["content"] == "none", case
+                    assert result["under"] >= -1 and abs(result["indent"]) <= 1, case
+                    words = page.locator("#appBar .site-tagline").evaluate(_WORD_LINES)
+                    assert words == [1, 1], (case, words)
+                else:
+                    assert result["content"] == '"-"', case
+                    assert abs(result["beforeGap"] - result["gap"]) <= 1, case
+                    assert abs(result["afterGap"] - result["gap"]) <= 1, case
+                    assert abs(result["beforeGap"] - result["afterGap"]) <= 1, case
                 expected_offset = .2 * result["font"] if width > 760 else 0
                 assert abs(result["offset"] - expected_offset) <= .5, case
                 assert result["height"] == result["neutralHeight"], case
