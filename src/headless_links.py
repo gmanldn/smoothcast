@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 import mesh_upload_cache
 import settings
+import link_playback_feed
 import task_runtime
 from config_defaults import DEFAULTS
 
@@ -38,7 +39,8 @@ class DaemonLinks:
                  provider_factory: Callable | None = None,
                  prepare: Callable | None = None,
                  spawn: Callable[[str, Callable[[], None]], None] = _start_thread,
-                 log: Callable[[str], object] = print) -> None:
+                 log: Callable[[str], object] = print,
+                 playback: Callable[[], object] = lambda: None) -> None:
         self.server = server
         self.root = Path(uploads_root) / "link-acquisitions"
         self.cfg = cfg
@@ -51,13 +53,20 @@ class DaemonLinks:
         self._catalogue_scope: task_runtime.Scope | None = None
         self._deferred_scope: task_runtime.Scope | None = None
         self.provider: Any = None
+        # One feed for every provider: it holds the throttle hysteresis (#10113).
+        self._playback = link_playback_feed.PlaybackFeed(playback)
+
+    def _new_provider(self, factory: Callable, kinds) -> Any:
+        provider = factory(kinds)
+        provider.playback_state = self._playback
+        return provider
 
     def attach(self) -> None:
         """Publish the provider, jobs when a worker is ready, then qualify search off-thread."""
         try:
             import link_acquisition
             factory = self._factory or link_acquisition.CommandProvider
-            provider = self.provider = factory(link_kinds(self.cfg))
+            provider = self.provider = self._new_provider(factory, link_kinds(self.cfg))
             self.server.link_readiness_provider = provider
             self.server.refresh_link_readiness = self.refresh_readiness
             if any(provider.capabilities().values()):
@@ -185,7 +194,7 @@ class DaemonLinks:
                     self._clear_deferred_locked()
                     return "owner_off"
                 live = jobs.capabilities()
-                candidate = None if all(live.get(k) for k in kinds) else factory(kinds)
+                candidate = None if all(live.get(k) for k in kinds) else self._new_provider(factory, kinds)
                 fresh = candidate.capabilities() if candidate is not None else {}
                 rebind = getattr(jobs, "rebind_idle_provider", None)
                 if candidate is not None and callable(rebind) and rebind(candidate):
@@ -205,7 +214,7 @@ class DaemonLinks:
             # Re-read executable paths and the newly qualified wrapper. Retain
             # the permissions of this room, not the setup utility's permissions.
             self._clear_deferred_locked()
-            provider = factory(kinds)
+            provider = self._new_provider(factory, kinds)
             self.provider = self.server.link_readiness_provider = provider
         self._publish()
         if not provider.kinds:
