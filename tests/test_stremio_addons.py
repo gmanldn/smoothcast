@@ -222,10 +222,12 @@ def test_a_show_is_asked_for_the_named_episode_or_its_first(tmp_path):
 
     addons = installed(tmp_path).active()
     rows, _ = sa.search("breaking bad s02e05", addons, fetch)
-    assert rows[0]["kind"] == "show" and asked[-1].endswith("/stream/series/tt0903747%3A2%3A5.json")
+    streamed = lambda: [url for url in asked if "/stream/" in url]  # noqa: E731
+    assert rows[0]["kind"] == "show" and streamed()[-1].endswith("/stream/series/tt0903747%3A2%3A5.json")
+    assert asked[-1].endswith("/meta/series/tt0903747.json")    # the episode list, for the picker
     assert not any("/catalog/movie/" in url for url in asked)   # an episode is never a film
     sa.search("breaking bad", addons, fetch)
-    assert asked[-1].endswith("/stream/series/tt0903747%3A1%3A1.json")
+    assert streamed()[-1].endswith("/stream/series/tt0903747%3A1%3A1.json")
 
 
 def test_an_imdb_id_skips_the_catalogue(tmp_path):
@@ -308,3 +310,53 @@ def test_testing_an_addon_reports_plainly_and_refreshes_what_is_kept(tmp_path):
     assert next(a for a in reg.read() if a["url"] == STREAMS)["manifest"]["version"] == "2.0.0"   # a bad answer changes nothing
     with pytest.raises(ValueError, match="not installed"):
         sa.change({"action": "test", "url": "https://other.example.org/manifest.json"}, lambda url: grown, reg)
+
+
+@pytest.mark.parametrize("value", [None, {}, 3, False, "not an array"])
+def test_non_array_addon_envelopes_are_not_successful_empty_answers(value):
+    title = sa.Title("tt1254207", "movie", "Synthetic")
+    with pytest.raises(ValueError):
+        sa.parse_titles(json.dumps({"metas": value}).encode(), "movie")
+    with pytest.raises(ValueError):
+        sa.parse_streams(json.dumps({"streams": value}).encode(), title, "fixture")
+
+
+def test_missing_envelope_is_not_success_but_empty_array_is():
+    title = sa.Title("tt1254207", "movie", "Synthetic")
+    with pytest.raises(ValueError):
+        sa.parse_titles(b"{}", "movie")
+    with pytest.raises(ValueError):
+        sa.parse_streams(b"{}", title, "fixture")
+    assert sa.parse_titles(b'{"metas":[]}', "movie") == []
+    assert sa.parse_streams(b'{"streams":[]}', title, "fixture") == []
+
+
+@pytest.mark.parametrize("bad_name", [[], {}, None, 7])
+def test_malformed_catalogue_extra_name_does_not_crash_or_admit_it(bad_name):
+    doc = json.loads(STREAM_MANIFEST)
+    doc["catalogs"] = [
+        {"type": "movie", "id": "bad", "extra": [
+            {"name": "search"}, {"name": bad_name, "isRequired": True}]},
+        {"type": "movie", "id": "good", "extra": [{"name": "search"}]},
+    ]
+    manifest = sa.parse_manifest(json.dumps(doc).encode())
+    assert manifest["search"] == [["movie", "good"]]
+    assert manifest["stream"] is not None
+
+
+def test_malformed_catalogue_and_stream_envelopes_preserve_healthy_siblings(tmp_path):
+    reg = installed(tmp_path)
+    malformed = "https://broken.example.org/manifest.json"
+    manifest = json.loads(STREAM_MANIFEST)
+    manifest["catalogs"] = [{"type": "movie", "id": "top", "extraSupported": ["search"]}]
+    reg.install(malformed, sa.parse_manifest(json.dumps(manifest).encode()))
+
+    def fetch(url, limit):
+        if "broken.example.org" in url:
+            return b'{"error":"temporarily unavailable"}'
+        if "/catalog/" in url:
+            return metas(("tt1254207", "movie", "Big Buck Bunny", "2008")) if "/movie/" in url else metas()
+        return streams({"infoHash": A, "title": "Synthetic"})
+
+    rows, complete = sa.search("big buck bunny", reg.active(), fetch)
+    assert [row["id"] for row in rows] == [A] and complete is False

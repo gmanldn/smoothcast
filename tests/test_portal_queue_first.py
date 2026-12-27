@@ -4,6 +4,7 @@ import shutil
 import subprocess
 
 import pytest
+import js_slice
 import portal
 from test_portal_pane_contract import PANES
 from test_portal_pane_navigation import _hidden_by_css
@@ -94,9 +95,8 @@ def test_destination_and_link_controls_without_receiver_or_provider():
     html = portal._HTML
     # Only the destination renderer is exercised; stop before the transport rollback
     # helpers (they call playhead/toggle helpers this harness never defines).
-    target = html[html.index("function playbackFeedback("):
-                  html.index("let networkActivityKey")]
-    origin = html[html.index("function sourceResumeStart(s)"):html.index("function renderTimelineStart(")]
+    target = js_slice.functions(html, "playbackFeedback", "quickCastDestinationCopy", "roomTimelineCopy", "renderQueueDestination")
+    origin = js_slice.functions(html, "sourceResumeStart")
     links = html[html.index("function updateLinkControls("):
                  html.index("function renderLinkJobs(")]
     harness = """
@@ -240,7 +240,9 @@ def test_queue_workspace_consolidates_controls_without_losing_routes():
     assert ids.index("queueManagement") < ids.index("queueMeshLink") < ids.index("queueFeedback")
     assert ids.index("queueHeading") < ids.index("queueAddToolbar") < ids.index("openUploadEntry") < ids.index("queue")
     assert ids.index("queueContribution") < ids.index("uploadCard")
-    assert ids.index("uploadCard") < ids.index("linkAcquisition") < ids.index("queueTransferSummary") < ids.index("queueHelp") < ids.index("queue")
+    assert ids.index("openFindEntry") < ids.index("queueShareFolder") < ids.index("queueHelp") < ids.index("queueContribution")
+    assert ids.index("uploadCard") < ids.index("linkAcquisition") < ids.index("queueTransferSummary") < ids.index("queue")
+    assert 'aria-label="Queue help">Help</summary>' in html
     assert "open" not in page.ids["queueHelp"]
     assert "How uploads and Play now work" not in html
     assert 'class="upload-view-queue"' not in html

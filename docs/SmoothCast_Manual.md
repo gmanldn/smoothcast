@@ -73,7 +73,7 @@ Choose **Open media**, preview the film, pick a receiver from the menu above **C
 
 #### Invite the room
 
-Open the **Room** pane for the address and QR code. Anyone on the same Wi-Fi scans it, enters a name and joins. The terminal also prints the room address at launch. Where the computer allows it, the short address `http://smoothcast.local/` works with no port number; otherwise the numeric address always does (see *A private address that is easy to say*).
+The invitation is the last row of **Now Playing** in the **Live** pane: the address, **Copy link** and a small QR code. Press the code to enlarge it for the room. Anyone on the same Wi-Fi scans it, enters a name and joins. The terminal also prints the room address at launch. Where the computer allows it, the short address `http://smoothcast.local/` works with no port number; otherwise the numeric address always does (see *A private address that is easy to say*).
 
 > **Status today.** Linux is the working reference platform for managed updates. Windows and macOS have native setup and packaging paths, but their full managed-update lifecycle and physical receiver interoperability are not established. Evidence is specific to the tested version, OS and scenario.
 
@@ -95,7 +95,7 @@ Everyone can add music and films, vote, play now, play next, move items earlier 
 
 #### What plays next
 
-- When a YouTube video from the queue ends, the next queued item follows even if **Play next film automatically** is off. Other films and music follow only when it is on. With nothing left, the YouTube app is closed so that it does not pick its own.
+- When a YouTube video from the queue ends, the next queued item follows even if **Autoplay next queue item** is off. Other films and music follow when it is on (the default). Existing saved choices are retained. With nothing left, the YouTube app is closed so that it does not pick its own.
 - After a YouTube video loads, SmoothCast asks the TV's YouTube app to switch its own autoplay off. The request is best-effort and the TV sends no receipt. SmoothCast never switches it back on, so it may stay off when you next use YouTube on that TV.
 - Items added to play next keep the order in which they were added.
 - If the queue's own next item is refused, it is skipped and the one after is tried, giving up after three failures in a row. Something you played yourself is reported, not skipped.
@@ -239,7 +239,7 @@ A magnet search asks each installed addon once. The page shows at most 50 result
 
 #### Where magnet results come from
 
-Magnet results come from **addons**, the same ones Stremio uses. SmoothCast ships no torrent source of its own. One kind of addon names the film or show; Cinemeta, Stremio's own, is installed from the start. The other kind lists the torrents for that title, and Find needs at least one of those before a magnet search returns anything. SmoothCast does not choose or check what an addon lists, so make sure you may use anything you pick. A search that names an episode, such as `Show name S02E05`, asks for that episode; a show with no episode named is asked for its first episode, which is also where season packs are listed. Nothing is downloaded until you add a result to the queue.
+Magnet results come from **addons**, the same ones Stremio uses. SmoothCast ships no torrent source of its own. One kind of addon names the film or show; Cinemeta, Stremio's own, is installed from the start. The other kind lists the torrents for that title, and Find needs at least one of those before a magnet search returns anything. SmoothCast does not choose or check what an addon lists, so make sure you may use anything you pick. A search that names an episode, such as `Show name S02E05`, asks for that episode; a show with no episode named is asked for its first episode, which is also where season packs are listed. Nothing is downloaded until you add a result to the queue. When a search names a show, choose a season and episode above the results and press **Find episode**.
 
 #### Copying and pasting magnets
 
@@ -302,6 +302,8 @@ The seek bar always shows the film's own time, through pauses, seeks, conversion
 Chapters appear with their titles. Bookmarks save named positions and survive a renamed or moved file, because they are tied to the film's content rather than its path. Films resume where you left them, and an explicit jump to the start always wins.
 
 #### Queue, playlists and sleep
+
+Guests share playback speed, the sleep timer, bookmarks and queue shuffle from **Playback for everyone** in their settings. Clearing bookmarks, opening recent files and loading or saving playlist files on the computer stay with the host; a guest opens their own playlist file on the Find page instead.
 
 Search the queue with **Ctrl+F**, reorder by drag or arrow buttons, loop one title, and save or load the order as an M3U playlist. A sleep timer (15 to 60 minutes) fades a Google Cast receiver's volume down before it stops, then restores it.
 
@@ -823,7 +825,7 @@ Sources: docs/LIBRARY_INDEX.md; docs/MESH_PROTOCOL.md; docs/MESH_SEARCH.md; src/
 
 #### Job contract
 
-A guest confirms acquisition authority with each request. The room host executes: one active worker and at most four outstanding jobs per room, with the same canonical source coalesced. Stages are pending, resolving, downloading, verifying, queueing and ready, or a failure or cancellation. A job is limited to 2 GiB and 30 minutes with a 512 MiB disk reserve; the retained cache is 8 GiB. The feed never publishes a source URL, tracker, infohash, host path or peer address.
+A guest confirms acquisition authority with each request. The room host executes: one active worker and at most four outstanding jobs per room, with the same canonical source coalesced. Stages are pending, resolving, downloading, verifying, queueing and ready, or a failure or cancellation. Free disk space is the only size limit: a download starts when the file fits with 2 GiB to spare and stops if free space falls below 512 MiB. It may take 30 minutes, or longer for files over 2 GiB, up to 12 hours. The feed never publishes a source URL, tracker, infohash, host path or peer address.
 
 #### Sources
 

@@ -268,11 +268,11 @@ CSS += r"""
 #queuePanel #uploadCard>.toggle{grid-column:1;margin:0;min-width:0}
 #queuePanel #uploadCard>.actions{grid-column:2;margin:0;display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);justify-content:flex-end;min-width:0}
 #queuePanel #uploadCard>.actions>button{flex:0 1 auto;min-height:44px;width:auto;max-width:100%;white-space:normal}
-#queuePanel #queueTransferDiagnostics,#queuePanel #queueContribution>#linkAcquisition,#queuePanel #queueContribution>#queueHelp{margin:0;padding:0;min-width:0;border:0;background:transparent;box-shadow:none}
+#queuePanel #queueTransferDiagnostics,#queuePanel #queueContribution>#linkAcquisition,#queuePanel #queueAddToolbar #queueHelp{margin:0;padding:0;min-width:0;border:0;background:transparent;box-shadow:none}
 #queuePanel #queueTransferDiagnostics>summary,#queuePanel #queueContribution>details>summary{min-height:44px;align-content:center;font-size:.85rem;color:var(--muted)}
 #queuePanel #queueContribution details summary{min-height:44px;align-content:center;overflow-wrap:anywhere}
 #queuePanel #queueContribution :is(p,dd,li,summary,button){min-width:0;overflow-wrap:anywhere}
-#queuePanel #queueContribution #musicFolderPick{min-height:44px;max-width:100%;white-space:normal}
+#queuePanel #queueHelp #musicFolderPick{min-height:44px;max-width:100%;white-space:normal}
 #queuePanel #queueContribution #transferEvents{max-width:100%;overflow:auto}
 #queuePanel #queueContribution>details[open],#queuePanel #queueContribution>.queue-transfer-summary{grid-column:1/-1}
 @media(max-width:640px){
@@ -301,6 +301,13 @@ CSS += r"""
 #queuePanel #linkForm>.toggle{margin:0;min-width:0}
 #queuePanel #linkForm>#linkSubmit{width:auto;min-height:44px;margin:0}
 #queuePanel #queueHelp #musicFolderImport{margin:var(--sc-space-xs) 0;min-width:0}
+/* Queue help takes one compact action slot until the user expands it. */
+#queuePanel #queueAddToolbar #queueHelp{flex:0 0 auto;max-width:100%;box-sizing:border-box}
+#queuePanel #queueAddToolbar #queueHelp>summary{display:flex;justify-content:center;width:max-content;min-width:44px;min-height:44px;box-sizing:border-box;padding:0 var(--sc-space-sm);border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--card);font-size:.8rem;line-height:1.25;color:var(--text)}
+#queuePanel #queueAddToolbar #queueHelp>summary:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+#queuePanel #queueAddToolbar #queueHelp[open]{flex-basis:100%}
+#queuePanel #queueAddToolbar #queueHelp>.help-body{max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+#queuePanel #queueContribution:not(:has(>#uploadCard:not([hidden]),>#linkAcquisition:not([hidden]))){margin:0;padding:0;border:0}
 @media(max-width:640px){
  #queuePanel #queueContribution{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
  #queuePanel #queueContribution>#uploadCard[data-review="active"]{grid-template-columns:minmax(0,1fr)}
@@ -753,6 +760,23 @@ CSS += r"""
 #playback #masterLevels .np-levels-text{
  flex:0 1 auto;min-width:0;overflow-wrap:anywhere;line-height:1.35;
  font-variant-numeric:tabular-nums
+}
+"""
+
+# Settings: shared visual hierarchy, compact navigation and readable group guidance.
+CSS += r"""
+#advancedPanel :is(.preference-map>h4,#hostSettingsControls>section>h4){font-size:1rem;font-weight:700;letter-spacing:normal;text-transform:none;color:var(--text);line-height:1.3;margin:0 0 var(--sc-space-sm)}
+#advancedPanel #hostSettingsControls .settings-group{padding:var(--sc-space-xs) var(--sc-space-sm);margin:var(--sc-space-sm) 0;border:var(--hair);border-radius:var(--sc-radius-sm);min-width:0}
+#advancedPanel #hostSettingsControls .settings-group>h5{font-size:.88rem;letter-spacing:normal;text-transform:none;font-weight:700;line-height:1.3;margin:var(--sc-space-xs) 0}
+#advancedPanel .settings-group-description{font-size:.78rem;line-height:1.4;color:var(--muted);margin:0 0 var(--sc-space-sm);overflow-wrap:anywhere}
+#advancedPanel .settings-group>.host-setting-grid{margin:0}
+#advancedPanel .settings-jump-links{gap:2px}
+#advancedPanel .settings-jump-links a{border-color:transparent;background:transparent;border-radius:var(--sc-radius-sm);border-inline-start:3px solid transparent}
+#advancedPanel .settings-jump-links a[aria-current="true"]{background:var(--card);border-color:var(--line);border-inline-start-color:var(--accent)}
+#advancedPanel .settings-jump-links a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#advancedPanel .settings-jump #settingsFilterStatus:empty{display:none}
+@media(max-width:480px){
+ #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting:has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) auto}
 }
 """
 

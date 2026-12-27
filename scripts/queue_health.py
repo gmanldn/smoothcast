@@ -267,6 +267,11 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
         for age, n, sha, reason in sorted(found, key=lambda item: (-(item[0] if item[0] is not None else -1), item[1])):
             age_text = f"{age} min" if age is not None else "age unknown"
             out.append(f"  #{n} {sha[:12]} {age_text}: {reason}")
+        owner = sorted(n for _age, n, sha, _reason in found
+                       if hold_ledger.awaits_owner(holds.get(str(n))) and holds[str(n)].get("head") == sha)
+        if owner:  # last, so the per-PR rows keep their positions (#10026)
+            out.append("  needs the owner: " + " ".join(f"#{n}" for n in owner)
+                       + " (python3 scripts/approve_visual.py <number>)")
         return out, _format_conflicts(now, memo, current_conflicts), blocked_age_lines(found)
     except Exception as exc:  # diagnostics must not interrupt dispatch
         return [f"PR recovery inventory: unavailable ({type(exc).__name__})"], [], []

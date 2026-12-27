@@ -6,6 +6,7 @@ implementation; the same category contract applies to YouTube and BitTorrent.
 """
 from __future__ import annotations
 
+import js_slice
 import json
 import shutil
 import subprocess
@@ -84,8 +85,7 @@ def _seed(jobs, url, stage, owner, interrupted=False):
 
 def _client_program():
     # renderLinkJobs calls the readiness helpers defined just above it; run the real ones.
-    start = JS.index("function hostLinkReadiness(")
-    render = JS[start:JS.index("if(linkForm&&", start)]
+    render = js_slice.functions(JS, "hostLinkReadiness", "renderHostLinkReadiness", "renderLinkJobs")
     return DOM + _script() + """
 let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkSignature="";
 const updateLinkControls=()=>{};
@@ -440,8 +440,7 @@ def test_acquisition_action_family_times_out_and_releases_real_queue_controls():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js unavailable; transport UI contract is unverified")
-    start = JS.index("async function post(path,body){")
-    transport = JS[start:JS.index("\nconst keepScreenOn=", start)]
+    transport = js_slice.functions(JS, "post", "postWhenAllowed", "postMagnetStream")
     fake_post = "async function post(path,body){posts.push([path,body]);return postImpl(path,body)}"
     program = _client_program()
     assert program.count(fake_post) == 1
@@ -654,8 +653,7 @@ def test_clear_queue_file_draft_is_local_and_never_clears_a_transfer():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js unavailable; draft review behaviour is unverified")
-    start = UPLOAD_JS.index("function updateUploadControls(){")
-    controls = UPLOAD_JS[start:UPLOAD_JS.index("let batchCastTarget=", start)]
+    controls = js_slice.functions(UPLOAD_JS, "updateUploadControls")
     start = UPLOAD_JS.index("function clearUploadSelection(){")
     clear = UPLOAD_JS[start:UPLOAD_JS.index("function announceBatch(", start)]
     harness = r"""
@@ -669,7 +667,7 @@ const elements={videoFile:picker,uploadQueue:{checked:false},uploadButton:{},
   uploadSelectionSummary:{},transferDestination:{},uploadCard:{dataset:{}},
   pauseUpload:{},cancelUpload:{},queueFeedback:{},linkInput:linkDraft,
   openUploadEntry:{disabled:false,focus(){focused="opener"}},
-  reloadNow:{focus(){focused="reload"}}};
+  updateBtn:{focus(){focused="reload"}}};
 const $=id=>elements[id],endQuickCastFlow=()=>ended++,
   setLocalUploads=files=>{assert.deepEqual(files,[]);localClears++},
   transferView=(...args)=>views.push(args),showError=(id,msg)=>{assert.equal(id,"uploadStatus");assert.equal(msg,"");feedbacks++};
@@ -712,8 +710,7 @@ def test_accepted_queue_classic_actions_survive_state_updates():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js unavailable; accepted queue contract is unverified")
-    start = JS.index("function renderQueue(")
-    render = JS[start:JS.index("let statusRequest=", start)]
+    render = js_slice.functions(JS, "renderQueue")
     harness = r"""
 let queuePressed=false,deferredQueue=null,queueRevision=0,queueState=[];
 let queuePlayingId=null,queueLimit=100,queueRenderKey=null,queueBulkRemoving=false;
@@ -908,7 +905,7 @@ const dialog={open:true,close(){assert(this.open);this.open=false;closes++}};
 const files={files:[]},opener={disabled:false};
 const elements={queueAddDialog:dialog,videoFile:files,openUploadEntry:opener,
   updateNotice:{hidden:true,querySelector(){return null}},login:{hidden:false},
-  reloadNow:{addEventListener(){},focus(){if(!dialog.open)focuses++}},
+  reloadNow:{addEventListener(){}},updateBtn:{dataset:{},focus(){if(!dialog.open)focuses++}},
   dashboard:{getAttribute(){return "queuePanel"}}};
 const document={getElementById:id=>elements[id]},location={reload(){reloads++}},
   sessionStorage={setItem(){}},window={scHasDrafts:()=>drafts},roomEvents={stop(){}};
@@ -925,7 +922,8 @@ timers[0]();assert(elements.updateNotice.hidden);
 dialog.open=true;const selection=[{name:"draft.mp4"}];files.files=selection;
 uploading=true;drafts=true;showUpdateNotice();
 assert.equal(closes,2);assert(!dialog.open);assert(opener.disabled);
-assert.equal(focuses,1);assert(!elements.updateNotice.hidden);
+assert.equal(focuses,1);assert(elements.updateNotice.hidden);
+assert.equal(elements.updateBtn.dataset.pageRollPending,"1");
 assert.equal(reloads,1);assert.equal(files.files,selection);
 assert.equal(watches.length,2);showUpdateNotice();assert.equal(watches.length,2);
 uploading=false;watches[1]();assert.equal(reloads,1);
@@ -1015,10 +1013,8 @@ def test_upload_recovery_does_not_clear_room_announcements():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js unavailable; upload recovery contract is unverified")
-    restore = upload[upload.index("async function restoreUpload()"):
-                     upload.index("function updateUploadControls()")]
-    finish = upload[upload.index("function finishUpload("):
-                    upload.index("async function discardUpload()")]
+    restore = js_slice.functions(upload, "restoreUpload")
+    finish = js_slice.functions(upload, "finishUpload")
     harness = r"""
 const assert=require("node:assert/strict");
 let csrf="session",uploading=false,pendingUpload=null,batchFiles=null,cancelUpload=false;
@@ -1172,8 +1168,7 @@ def test_quick_cast_admission_does_not_wait_for_optional_duration_and_bounds_pro
         pytest.skip("Node.js unavailable; fast cast admission unverified")
     probe = upload[upload.index("const SC_PROBE_BUDGET_MS="):
                    upload.index("// Redeem through the authorised")]
-    start = upload.index("async function prepareUploadAdmission(")
-    prepare = upload[start:upload.index("async function matchesPendingFile(", start)]
+    prepare = js_slice.functions(upload, "prepareUploadAdmission")
     harness = r"""
 const assert=require("node:assert/strict"),KEY="qh:"+"a".repeat(32);
 let now=0,csrf="token",cancelUpload=false,clientHeaders={},fetches=[],hashes=[],timers=[];
@@ -1235,8 +1230,7 @@ def test_quick_cast_warms_local_identity_before_confirmation_and_reuses_only_mat
         pytest.skip("Node.js unavailable; quick cast warm path unverified")
     probe = upload[upload.index("const SC_PROBE_BUDGET_MS="):
                    upload.index("// Redeem through the authorised")]
-    start = upload.index("function warmQuickCastIdentity(")
-    prepare = upload[start:upload.index("async function matchesPendingFile(", start)]
+    prepare = js_slice.functions(upload, "warmQuickCastIdentity", "walkMp4Boxes", "startMp4Boxes", "mp4BoxesWithin", "prepareUploadAdmission")
     start = upload.index('const queueIntent=pendingUpload?.queueOnly??$("uploadQueue").checked;')
     target = upload[start:upload.index("batchFiles=selected;", start)]
     harness = r"""
@@ -1705,8 +1699,7 @@ def test_mesh_search_terminal_feedback_distinguishes_incomplete_from_empty():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js unavailable; Find terminal feedback unverified")
-    start = JS.index("  function renderMeshStatus(d,n,settled=false){")
-    source = JS[start:JS.index("  function stop(){searchGeneration++", start)]
+    source = js_slice.functions(JS, "renderMeshStatus")
     harness = r"""
 const assert=require("node:assert/strict");
 const status={textContent:""},input={value:"film"};

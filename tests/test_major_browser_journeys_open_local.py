@@ -600,13 +600,16 @@ def test_open_file_scrub_and_room_cast_are_independent_in_both_directions(viewpo
             assert room.app.position == 120
             journey.finish()  # no local commands or uploads escaped to the room
 
+            page.locator("#openLocalViewSwitch").click()
             page.locator('[data-action="play_pause"]').first.click()
             page.wait_for_function("() => document.getElementById('state').textContent.includes('Paused')")
             assert room.app.state == "PAUSED"
             assert journey.state()["src"] == local_src and journey.state()["paused"]
             assert abs(journey.state()["time"] - 20) < 0.5
+            page.locator("#openLocalViewSwitch").click()
             page.locator("#openLocalToggle").click()
             journey.wait("!s.paused && s.time>20.2", "local playback did not resume")
+            page.locator("#openLocalViewSwitch").click()
             page.locator('[data-action="stop"]').first.click()
             page.wait_for_function("() => document.getElementById('title').textContent === 'Nothing playing'")
             assert room.app.now_playing is None
@@ -618,6 +621,7 @@ def test_open_file_scrub_and_room_cast_are_independent_in_both_directions(viewpo
             page.wait_for_function("() => document.getElementById('title').textContent.includes('Queued')")
             journey.before = (room.app.now_playing, room.app.state, len(room.app.queue))
             journey.sent.clear()
+            page.locator("#openLocalViewSwitch").click()
             page.locator("#openLocalClose").click()
             journey.wait("!s.open && !s.src", "local close failed")
             assert room.app.position == 30
@@ -744,6 +748,45 @@ def test_private_file_remains_accessible_during_room_reconnection(viewport, medi
             page.locator("#localFileRecovery").wait_for(state="hidden")
             assert not page.evaluate("retainedLocalFile()")
             assert room.app.position == 120
+            journey.finish()
+        finally:
+            journey.close()
+
+
+@VIEWPORTS
+@pytest.mark.parametrize("media_key", ["song", "film"])
+def test_local_file_occupies_the_only_visible_live_playback_surface(viewport, media, media_key):
+    """Local selection replaces the room presentation without touching its state."""
+    with chromium() as browser:
+        journey = Journey(browser, viewport)
+        try:
+            page = journey.page
+            journey.choose(media[media_key])
+            state = journey.wait("s.open && s.duration > 0", "local file never became ready")
+            if not state["paused"]:
+                page.locator("#openLocalToggle").click()
+                journey.wait("s.paused", "local pause failed")
+            source = state["src"]
+            assert page.locator("#openLocalControls").is_visible()
+            assert page.locator("#openLocalAudioPreview").is_visible() == (media_key == "song")
+            for selector in ("#playback .np-overview", "#playback .np-timeline",
+                             "#playback .np-control-deck", "#livePlaybackExtras"):
+                assert not page.locator(selector).is_visible(), selector
+            page.evaluate("refresh()")
+            assert page.locator("#openLocalControls").is_visible()
+            assert not page.locator("#playback .np-overview").is_visible()
+            page.locator("#openLocalViewSwitch").click()
+            assert not page.locator("#openLocalControls").is_visible()
+            assert page.locator("#playback .np-overview").is_visible()
+            assert page.locator("#playback .np-control-deck").is_visible()
+            assert page.evaluate("retainedLocalFile() && reloadBlocked()")
+            page.locator("#openLocalViewSwitch").click()
+            assert page.locator("#openLocalControls").is_visible()
+            assert journey.state()["src"] == source and journey.state()["paused"]
+            page.locator("#openLocalClose").click()
+            assert not page.locator("#openLocalViewSwitch").is_visible()
+            assert page.locator("#playback .np-overview").is_visible()
+            assert page.locator("#playback .np-control-deck").is_visible()
             journey.finish()
         finally:
             journey.close()

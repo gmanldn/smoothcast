@@ -35,7 +35,7 @@ def _main() -> int:
         return demo_launch.run(sys.argv[1:])
     import win_console
     win_console.install()  # no-op off Windows or with a console (#265)
-    from frozen_runtime import dispatch_frozen_helper, is_frozen
+    from frozen_runtime import build_commit, dispatch_frozen_helper, is_frozen
     child = dispatch_frozen_helper(sys.argv[1:])
     if child is not None:
         return child
@@ -71,18 +71,18 @@ def _main() -> int:
         return 0 if result["ok"] else 1
     if sys.argv[1:] == ["--build-id"]:
         # Read the checkout revision once at command invocation. A packaged
-        # build without .git reports only the embedded semantic baseline.
+        # build reports the commit baked into it, never a neighbouring .git.
         from pathlib import Path
         from version import build_label, read_checkout_revision
         source_root = Path(__file__).resolve().parents[1]
         # An installed build is not a checkout: a .git planted beside the
         # payload must never name the running code (#533).
-        revision = None if is_frozen() else read_checkout_revision(source_root)
+        revision = build_commit() if is_frozen() else read_checkout_revision(source_root)
         print(f"SmoothCast {build_label(revision)}")
         return 0
     if sys.argv[1:] in (["--version"], ["-V"]):
-        from version import label
-        print(f"SmoothCast {label()}")
+        from version import build_label
+        print(f"SmoothCast {build_label(build_commit())}")  # commit only in a bundle
         return 0
     if sys.argv[1:2] == ["--diagnostics"]:
         # Bounded, redacted support bundle; never needs GTK or a display.

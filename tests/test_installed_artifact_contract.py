@@ -113,6 +113,19 @@ def test_ci_clean_environment_removes_checkout_and_display_inheritance():
     assert clean["PATH"] == dirty["PATH"]
 
 
+def test_installed_code_gets_a_private_home(tmp_path):
+    module = _check_module()
+    base = {"HOME": "/owner", "XDG_CONFIG_HOME": "/owner/.config", "PATH": "/bin"}
+    private = module.installed_environment(base, tmp_path)
+    for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME",
+                "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"):
+        assert tmp_path in (Path(private[key]), *Path(private[key]).parents), key
+    assert private["PATH"] == "/bin"
+    assert base["HOME"] == "/owner"
+    source = Path(module.__file__).read_text(encoding="utf-8")
+    assert source.count("env=private") == 2  # the import check and every entry point
+
+
 def test_installed_gui_launcher_is_not_invoked_during_source_tests():
     # CI only invokes --version; GTK launch remains explicitly prohibited.
     source = (ROOT / "scripts" / "ci" /

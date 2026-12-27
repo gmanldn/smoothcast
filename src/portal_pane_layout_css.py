@@ -115,6 +115,20 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
  #appBar #updateBtn.update-btn::after{display:none}
  #appBar #receiverChip{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:21px;font-size:.72rem;padding-block:0;padding-inline:var(--sc-space-xs)}
 }
+/* Masthead Donate control (issue 9314): the room's button role, the height of its neighbours. */
+#appBar .donate-btn{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;box-sizing:border-box;min-height:48px;min-width:44px;padding:0 var(--sc-space-md);
+  border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);text-decoration:none;font-size:.88rem;font-weight:650;white-space:nowrap;
+  background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);
+  box-shadow:0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent)}
+#appBar .donate-btn:hover{filter:brightness(1.07)}
+#appBar .donate-btn:focus-visible{outline:3px solid var(--button-focus);outline-offset:2px}
+.donate-heart{display:none}
+/* Phones have no room for the word on either masthead row: a heart, still announced as Donate. */
+@media(max-width:560px){#appBar .donate-btn{padding:0;min-height:44px}#appBar .donate-label{display:none}#appBar .donate-heart{display:inline}}
+/* A wrapped masthead keeps Donate on the logo row, so no third row appears. */
+@media(min-width:561px) and (max-width:960px){#appBar:has(#donateButton):has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand{flex-basis:calc(100% - 7.5rem)}}
+@media(min-width:561px) and (max-width:760px){#appBar:has(#donateButton):has(#barNow:not([hidden])) .brand{flex-basis:calc(100% - 7.5rem)}}
+@media(forced-colors:active){#appBar .donate-btn{border:2px solid ButtonText}}
 """
 
 import portal_receiver_chip

@@ -362,3 +362,39 @@ def test_the_film_only_pair_waits_for_two_free_slots():
         lookups._slots.release()
     finally:
         lookups._slots.release()
+
+
+def test_slow_film_only_reads_leave_the_main_search_its_slots():
+    """#9346: another session's film-only pair held both slots, so a main lookup got nothing."""
+    lookups = find_suggest.Lookups()
+    assert lookups._slots.acquire(blocking=False) and lookups._slots.acquire(blocking=False)
+    try:
+        found = lookups.search("s", find_suggest.wikidata_url("alien"), lambda _: Catalogue(), "alien")
+        assert found
+    finally:
+        lookups._slots.release()
+        lookups._slots.release()
+
+
+def test_each_read_gets_its_own_deadline_after_waiting_for_budget(monkeypatch):
+    """#9346: one deadline for both reads left the film-only read too little time."""
+    import types
+    import portal_external_art
+    import portal_find_suggest
+
+    now, deadlines = [0.0], []
+    monkeypatch.setattr(portal_find_suggest.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(portal_external_art, "_fetcher",
+                        lambda _provider, _cancelled, deadline: deadlines.append(deadline))
+
+    class Waited:
+        def search(self, _key, _url, fetch_for, _query):
+            fetch_for(lambda: False)
+            now[0] = 2.0  # the wait for the film-only budget
+            fetch_for(lambda: False)
+            return []
+
+    server = types.SimpleNamespace(_session_key=lambda _token: "s", find_suggest_lookups=Waited())
+    handler = types.SimpleNamespace(server=server, _cookie_token=lambda: "t")
+    portal_find_suggest._remote(handler, "alien")
+    assert deadlines == [3.0, 5.0]

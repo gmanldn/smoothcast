@@ -797,7 +797,7 @@ let stalePage=false,uploading=false,casting=false,reloads=0,resets=0,watching=fa
 const watches=[],setInterval=fn=>watches.push(fn),clearInterval=id=>{watches[id-1]=null};
 const elements=new Map();
 const document={getElementById(id){
-  if(!elements.has(id))elements.set(id,{hidden:false,files:[],focus(){},addEventListener(){}});
+  if(!elements.has(id))elements.set(id,{hidden:false,dataset:{},files:[],focus(){},addEventListener(){}});
   return elements.get(id);
 }};
 const location={reload(){reloads++}};
@@ -815,7 +815,8 @@ watching=true;
 assert.equal(reloadForChangedBuild({build:"new",client_schema:1}),true);
 assert.equal(resets,0,"the film on this phone was stopped by an update");
 assert.equal(reloads,0,"the page reloaded under somebody watching");
-assert.equal(document.getElementById("updateNotice").hidden,false);
+assert.equal(document.getElementById("updateNotice").hidden,true);
+assert.equal(document.getElementById("updateBtn").dataset.pageRollPending,"1");
 for(let i=0;i<120;i++)watches[0]();           // two minutes of film, paused or playing
 assert.equal(reloads,0);assert.equal(resets,0);
 watching=false;                               // the film ended, or they pressed Stop
@@ -870,7 +871,7 @@ let stalePage=false,uploading=false,casting=false,reloads=0,resets=0,watching=tr
 const watches=[],setInterval=fn=>watches.push(fn),clearInterval=id=>{watches[id-1]=null};
 const elements=new Map(),clicks={};
 const document={getElementById(id){
-  if(!elements.has(id))elements.set(id,{hidden:false,files:[],focus(){},
+  if(!elements.has(id))elements.set(id,{hidden:false,dataset:{},files:[],focus(){},
     addEventListener(type,fn){clicks[id]=fn}});
   return elements.get(id);
 }};
@@ -885,7 +886,8 @@ async function syncRemoteWakeLock(){}
 assert.equal(reloadForChangedBuild({build:"new",client_schema:1}),true);
 assert.equal(resets,0,"the film the guest is watching was reset");
 assert.equal(reloads,0,"the page reloaded under the guest's film");
-assert.equal(document.getElementById("updateNotice").hidden,false);
+assert.equal(document.getElementById("updateNotice").hidden,true);
+assert.equal(document.getElementById("updateBtn").dataset.pageRollPending,"1");
 assert.equal(watches.length,1);
 for(let tick=0;tick<600;tick++)watches[0]();           // ten minutes of film
 assert.equal(reloads,0);assert.equal(resets,0);

@@ -191,3 +191,13 @@ def test_health_check_passes_only_while_something_answers_with_the_room_page():
         server.shutdown()
         server.server_close()
     assert entry.healthy(env, timeout=1.0) is False                      # nothing listening any more
+
+
+def test_ci_job_builds_and_fetches_the_room_page_without_publishing():
+    yaml = pytest.importorskip("yaml")
+    flow = REPO / ".github" / "workflows" / "advisory-lanes.yml"
+    job = yaml.safe_load(flow.read_text(encoding="utf-8"))["jobs"]["container-image"]
+    script = "\n".join(step.get("run", "") for step in job["steps"])
+    assert "docker build -f packaging/container/Containerfile" in script
+    assert "--network host" in script and "-lt 10" in script and "curl" in script
+    assert not re.search(r"\b(push|login)\b", script)                # publishing is an owner action

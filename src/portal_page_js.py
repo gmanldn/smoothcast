@@ -14,7 +14,8 @@ function showUpdateNotice(){
   // The native chooser occupies the top layer; recovery controls outside it
   // cannot be focused until it closes. Preserve all file/link drafts.
   const queueChooser=document.getElementById("queueAddDialog");
-  if(queueChooser?.open)queueChooser.close();
+  const chooserWasOpen=!!queueChooser?.open;
+  if(chooserWasOpen)queueChooser.close();
   const queueEntry=document.getElementById("openUploadEntry");
   if(queueEntry)queueEntry.disabled=true;
   // #5600: a guest watching on this device keeps their film; the page moves on when it ends.
@@ -23,16 +24,15 @@ function showUpdateNotice(){
   stopPlayhead();
   roomEvents.stop();
   void syncRemoteWakeLock();
-  document.getElementById("updateNotice").hidden=false;
-  if(retainedLocalFile()){
-    const line=document.getElementById("updateNotice").querySelector?.("p");
-    if(line)line.textContent="This page is out of date. Your local file can keep playing. Close it to allow the automatic reload, or reload now.";
-  }
+  // Ordinary rollover is never a pop-up, including when a private file holds it.
+  const notice=document.getElementById("updateNotice");
+  if(notice)notice.hidden=true;
   document.getElementById("login").hidden=true;
   // A new build cannot recreate File objects or safely replay draft writes.
   // Keep the old page available for copying input and explicit recovery.
   if(flipForward())return;
-  document.getElementById("reloadNow").focus?.({preventScroll:true});
+  showReloadPrompt();
+  if(chooserWasOpen)document.getElementById("updateBtn")?.focus?.({preventScroll:true});
   if(window.scBootReady)window.scBootReady();
   // #5512: flip forward unprompted as soon as nothing unsaved is in the way.
   const watch=setInterval(()=>{if(flipForward())clearInterval(watch)},1000);
@@ -57,11 +57,12 @@ function flipForward(){
   reloadWithGrace();return true;
 }
 window.scReloadAfterUpdate=showUpdateNotice;
-document.getElementById("reloadNow").addEventListener("click",()=>{
+window.scRequestPageReload=()=>{
   if(reloadBlocked()&&
       !window.confirm("Reloading may discard selected files or unsaved changes. Reload anyway?"))return;
   reloadWithGrace();
-});
+};
+document.getElementById("reloadNow")?.addEventListener("click",window.scRequestPageReload);
 @@PANE_FINGERPRINT_JS@@
 let silentRoll=false;
 function rollSilently(){
@@ -76,19 +77,24 @@ function rollSilently(){
   };
   if(!tryRoll()){
     const watch=setInterval(()=>{if(tryRoll())clearInterval(watch)},1000);
-    // A roll held up by casting, an upload or drafts must never leave an out-of-date tab
-    // unsignalled: the fingerprints ignore scripts and styles, so most audio-pane changes
-    // arrive here. Offer the reload without freezing the controls (not ``stalePage``).
+    // Only the existing version control reflects a prolonged wait. The
+    // compatible page keeps working; no popup, focus theft or forced reload.
     setTimeout(()=>{if(!rolled&&!stalePage)showReloadPrompt()},SILENT_ROLL_PROMPT_MS);
   }
 }
 const SILENT_ROLL_PROMPT_MS=10000;
 function showReloadPrompt(){
   const notice=document.getElementById("updateNotice");
-  if(!notice)return;
-  const line=notice.querySelector?.("p");
-  if(line)line.textContent="This page is out of date. It reloads by itself when playback and uploads finish, local files are closed and edits are saved. Or reload now."
-  notice.hidden=false;
+  if(notice)notice.hidden=true;
+  const btn=document.getElementById("updateBtn");
+  if(!btn?.dataset)return;
+  btn.hidden=false;btn.disabled=false;btn.dataset.pageRollPending="1";
+  btn.textContent="Refresh pending";btn.dataset.statusDetail="When ready";
+  delete btn.dataset.updateReady;delete btn.dataset.updateAction;delete btn.dataset.updateHint;
+  delete btn.dataset.statusTone;delete btn.dataset.stash;
+  btn.title=retainedLocalFile()?"Close your local file to allow the automatic reload. Press to reload now.":
+    "Refreshes automatically when playback, transfers and unsaved edits are finished. Press to reload now.";
+  btn.setAttribute?.("aria-label",btn.textContent+". "+btn.title);
 }
 @@PAGE_BUILD_JS@@
 function matchingBuild(data){
@@ -1482,9 +1488,13 @@ async function sendLink(url){
 const liveLinkForm=$("liveLinkForm");
 if(liveLinkForm&&typeof liveLinkForm.addEventListener==="function"){
   const input=$("liveLinkInput"),status=$("liveLinkStatus");
-  const say=(text,bad)=>{
+  // Keep the normal status short. Host troubleshooting remains accessible on demand.
+  const feedback=$("liveLinkFeedback"),details=$("liveLinkDetails"),explanation=$("liveLinkExplanation");
+  const say=(text,bad,detail="",invalid=bad)=>{
     status.textContent=text;status.hidden=!text;status.dataset.tone=bad?"error":"";
-    input.setAttribute("aria-invalid",bad?"true":"false");
+    details.open=false;details.hidden=!detail;explanation.textContent=detail;
+    feedback.hidden=!text;
+    input.setAttribute("aria-invalid",invalid?"true":"false");
   };
   input.addEventListener("input",()=>say(""));
   liveLinkForm.addEventListener("submit",async event=>{
@@ -1494,7 +1504,15 @@ if(liveLinkForm&&typeof liveLinkForm.addEventListener==="function"){
     if(url.length>1500)url=magnetFromText(url)||url;
     const intent=classifyLink(url);
     const problem=intent.kind?linkRefusal(intent.kind):intent.message||"Paste a YouTube video or magnet link first.";
-    if(problem){say(problem,true);input.focus();return}
+    if(problem){
+      const unavailable=intent.kind?linkSourceName(intent.kind)+" unavailable in this room.":"";
+      if(unavailable&&problem.startsWith(unavailable+" ")){
+        say(unavailable,true,problem.slice(unavailable.length+1),false);
+      }else if(intent.kind&&problem===LINK_STORAGE_BUSY){
+        say("Download storage unavailable.",true,problem,false);
+      }else say(problem,true);
+      input.focus();return;
+    }
     say("Sending to the SmoothCast computer…");
     try{const message=await sendLink(url);input.value="";say(message)}
     catch(error){say(error.message,true)}
@@ -4849,6 +4867,36 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(!link&&show){link=document.createElement("a");link.id="magnetAddonHint";link.href="#addonSection";link.textContent="Open Addons settings";$("magnetLiveSummary")?.after(link)}
     if(link)link.hidden=!show;
   }
+  // A show's seasons and episodes, from the catalogue addon that named it (#9462).
+  let episodeBox=null,episodeGuide=null;
+  function paintEpisodes(guide){
+    episodeGuide=guide&&typeof guide.title==="string"&&Array.isArray(guide.seasons)&&guide.seasons.length?guide:null;
+    if(!episodeGuide){if(episodeBox)episodeBox.box.hidden=true;return}
+    const option=(value,text)=>{const o=document.createElement("option");o.value=String(value);o.textContent=text;return o};
+    if(!episodeBox){
+      const field=(text,id)=>{const label=document.createElement("label"),select=document.createElement("select");select.id=id;label.append(text+" ",select);return [label,select]};
+      const box=document.createElement("div"),go=document.createElement("button"),name=document.createElement("strong");
+      const [seasonLabel,season]=field("Season","magnetSeason"),[episodeLabel,episode]=field("Episode","magnetEpisode");
+      box.id="magnetEpisodes";box.setAttribute("role","group");box.setAttribute("aria-label","Choose an episode");
+      go.type="button";go.id="magnetEpisodeFind";go.dataset.entryAction="true";go.textContent="Find episode";
+      const fill=wanted=>{
+        const rows=episodeGuide?.seasons.find(s=>String(s.season)===season.value)?.episodes||[];
+        episode.replaceChildren(...rows.map(([n,title])=>option(n,title?n+". "+title:String(n))));
+        if(rows.some(([n])=>n===wanted))episode.value=String(wanted);
+      };
+      season.addEventListener("change",()=>fill(1));
+      go.addEventListener("click",()=>{
+        if(!episodeGuide||!season.value||!episode.value)return;
+        const two=n=>String(n).padStart(2,"0");
+        input.value=episodeGuide.title+" S"+two(season.value)+"E"+two(episode.value);request();
+      });
+      box.append(name,seasonLabel,episodeLabel,go);$("magnetLiveSummary")?.after(box);episodeBox={box,name,season,fill};
+    }
+    episodeBox.name.textContent=episodeGuide.title;
+    episodeBox.season.replaceChildren(...episodeGuide.seasons.map(s=>option(s.season,s.season?String(s.season):"Specials")));
+    if(episodeGuide.seasons.some(s=>s.season===guide.season))episodeBox.season.value=String(guide.season);
+    episodeBox.fill(guide.episode);episodeBox.box.hidden=false;
+  }
   function paintMagnetSummary(text){const line=$("magnetLiveSummary");if(line){line.textContent=text;line.title=status.textContent||""}}
   function visibleProgressCount(){
     let shown=0;
@@ -5396,7 +5444,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       // request() already reset for a first answer: forgetting again would wipe its search links (#9731).
       if(shownQuery&&(job.q!==shownQuery||job.session!==shownSession))forget();
       shownQuery=job.q;shownSession=job.session;
-      showKind(response.classification);
+      showKind(response.classification);paintEpisodes(response.episode_guide);
       showWorks(response.works,response.metadata_coverage||{});
       // Keep the original per-query placement decision; never move results again at completion.
       placeWorks(response.works);
@@ -5473,6 +5521,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     finally{activeMagnetController=null;busy=false;if(pending)void drain()}
   }
   input.addEventListener("input",invalidate);
+  input.addEventListener("input",()=>paintEpisodes(null));
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-find-external",request);
   button.addEventListener("click",()=>request());
@@ -5578,14 +5627,22 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const img=$("inviteQr"),fallback=$("inviteQrFallback"),link=$("roomLinkText"),copy=$("roomLinkCopy"),hint=$("roomLinkHint");
   if(!img||!fallback||!link||!copy||!hint||!img.addEventListener)return;
   let requested="",loading=false,confirmedUrl="";
+  // The code is small beside the player; pressing it makes it scannable across a room.
+  const zoom=$("inviteQrZoom");
+  function setZoom(open=false){
+    if(!zoom)return;
+    zoom.disabled=img.hidden;zoom.setAttribute("aria-expanded",String(open&&!img.hidden));
+    zoom.setAttribute("aria-label",open&&!img.hidden?"Shrink the QR code":"Enlarge the QR code");
+  }
+  zoom?.addEventListener?.("click",()=>setZoom(zoom.getAttribute("aria-expanded")!=="true"));
   function setHint(message){if(hint.textContent!==message)hint.textContent=message}
   function clearInvite(message){
-    requested="";confirmedUrl="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false;
+    requested="";confirmedUrl="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false;setZoom();
     if(link.value!=="")link.value="";
     copy.disabled=true;setHint(message);
   }
-  img.addEventListener("load",()=>{if(requested){img.hidden=false;fallback.hidden=true}});
-  img.addEventListener("error",()=>{requested="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false});
+  img.addEventListener("load",()=>{if(requested){img.hidden=false;fallback.hidden=true}setZoom()});
+  img.addEventListener("error",()=>{requested="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false;setZoom()});
   async function refreshInvite(){
     if(loading||document.hidden)return;
     loading=true;

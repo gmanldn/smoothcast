@@ -249,7 +249,7 @@ class _MagnetFindProvider(_PastedLinkProvider):
     def magnet_search_available(self):
         return True
 
-    def search_magnets(self, query, cancelled):
+    def search_magnets(self, query, cancelled, on_source=None):
         assert not cancelled()
         self.queries.append(query)
         return [{"id": "a" * 40, "title": "Open fixture film", "kind": "film",
