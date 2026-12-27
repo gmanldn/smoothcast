@@ -22,21 +22,26 @@ const timeline={hidden:false,writes:0};
 const tracked=new Proxy(timeline,{set(t,k,v){if(k==="hidden")t.writes++;t[k]=v;return true}});
 const document={querySelector:()=>tracked};
 let running=false;
+const root={dataset:{view:"local"}},queueViewSwitch=null;
 %s
 const out=[];
 const step=(r,busy)=>{running=r;roomBusy=busy;syncRoomTimeline();out.push(timeline.hidden)};
 step(false,false);step(true,false);step(true,false);step(true,true);step(true,false);step(false,false);
+step(true,false);selectQueueView("room");out.push(timeline.hidden);
+selectQueueView("local");out.push(timeline.hidden);
 console.log(JSON.stringify({out,writes:timeline.writes}));
 """ % _function()
     result = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True,
                                        check=True, timeout=30).stdout)
-    assert result["out"] == [False, True, True, False, True, False]
-    assert result["writes"] == 4  # only real changes touch the page
+    # The last three: playing locally, then viewing the TV, then back to the local file.
+    assert result["out"] == [False, True, True, False, True, False, True, False, True]
+    assert result["writes"] == 7  # only real changes touch the page
 
 
 def test_every_playback_transition_resyncs_the_timeline():
-    assert "running=true;play.hidden=true;stop.hidden=false;syncControls();syncRoomTimeline();" in SOURCE
-    assert "play.disabled=false;syncControls();syncRoomTimeline();" in SOURCE
+    assert "running=true;play.hidden=true;stop.hidden=false;syncControls();selectQueueView(view);" in SOURCE
+    assert 'play.disabled=false;syncControls();selectQueueView("room");' in SOURCE
+    assert "syncRoomTimeline();\n}" in SOURCE.split("function selectQueueView(view){", 1)[1].split("function clear(){", 1)[0]
     assert "roomBusy=!!(s&&(s.active||s.preparing));" in SOURCE
     assert "reset(){roomBusy=false;clear();" in SOURCE
     assert "#playback .np-timeline[hidden]{display:none}" in portal_local_preview.CSS

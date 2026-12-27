@@ -4,9 +4,19 @@ from __future__ import annotations
 import portal_local_audio
 
 CSS = """
+/* Local queue selection changes presentation, not room or receiver authority. */
+#localPreviewViewSwitch{justify-self:start;min-height:44px}
+#localPreviewViewSwitch[hidden],#localPreview[data-view=room],#localPreviewTitle[hidden],#localPreviewAudioCard[hidden]{display:none!important}
+#playback:has(#localPreview[data-view=local]:not([hidden]))>:is(.np-overview,.np-timeline,.np-control-deck,#liveToneStrip,#transcriptLine){display:none!important}
+#playback:has(#localPreview[data-view=local]:not([hidden]))>.room-heading>:not(h2){display:none!important}
+#playback:has(#localPreview[data-view=local]:not([hidden])) #livePlaybackExtras>:is(#npFine,#nowMore){display:none!important}
+#localPreviewTitle{margin:0;overflow-wrap:anywhere}
+#localPreviewAudioCard{display:grid;place-content:center;justify-items:center;gap:var(--sc-space-sm);min-height:clamp(100px,24vw,240px);background:var(--media-surface);color:var(--text);border-radius:var(--sc-radius-sm);text-align:center}
+#localPreviewAudioCard strong{font-size:1.15rem}
+#localPreview[data-kind=audio] #localPreviewVideo{aspect-ratio:auto;height:72px}
 #localPreview{grid-column:1/-1;min-width:0;display:grid;gap:8px}
 #localPreview[hidden],#localPreviewVideo[hidden],#localPreviewStop[hidden],#localPreviewPlay[hidden]{display:none}
-#localPreview:not([open])>.local-preview-status,#localPreview:not([open])>#localPreviewControls,#localPreview:not([open])>#localPreviewVideo{display:none}
+#localPreview:not([open])>:is(.local-preview-status,#localPreviewControls,#localPreviewVideo,#localPreviewTitle,#localPreviewAudioCard){display:none}
 #localPreview>summary{display:list-item;cursor:pointer;font-weight:650;padding:var(--sc-space-xs) 0;min-height:44px;align-content:center;list-style:revert}
 #localPreview:not([open]){gap:0}
 #localPreview>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -64,8 +74,6 @@ CSS = """
 #localPreviewPath{flex:0 0 auto;padding:2px var(--sc-space-sm);border:1px solid var(--border);border-radius:var(--sc-radius-pill);font-size:.8rem;font-weight:650;white-space:nowrap}
 #localPreviewPath[hidden]{display:none}
 #localPreviewVideo{display:block;width:100%;max-height:min(55vh,480px);aspect-ratio:16/9;background:var(--media-surface);border-radius:var(--sc-radius-sm);object-fit:contain}
-#dashboard #homePanel #playback:has(#localPreviewVideo:not([hidden])) .np-overview{grid-template-columns:minmax(0,1fr)}
-#dashboard #homePanel #playback:has(#localPreviewVideo:not([hidden])) .np-overview #livePoster{display:none}
 #dashboard #homePanel #playback #localPreview{margin:var(--sc-space-xs) 0 var(--sc-space-sm)}
 #dashboard #homePanel #playback #localPreview .local-preview-status button{width:auto;min-height:44px}
 #dashboard #homePanel #playback .np-timeline{padding:var(--sc-space-sm);gap:var(--sc-space-xs)}
@@ -75,7 +83,6 @@ CSS = """
 #dashboard #homePanel #playback .np-description #title.big{margin:0;font-size:clamp(1.15rem,1.8vw,1.5rem);line-height:1.18}
 #dashboard #homePanel #playback .np-description p{margin-block:2px}
 #dashboard #homePanel #playback .np-description #nowFilename{font-size:.7rem}
-#dashboard #homePanel #playback:has(#localPreviewVideo:not([hidden])) .np-overview{grid-template-columns:minmax(0,1fr)}
 @media(forced-colors:none){
  #dashboard #homePanel #playback #seek::-webkit-slider-runnable-track{height:6px;border-radius:3px}
  #dashboard #homePanel #playback #seek::-webkit-slider-thumb{width:16px;height:16px;margin-top:-5px}
@@ -85,8 +92,11 @@ CSS = """
 """
 
 HTML = """
+<button id="localPreviewViewSwitch" type="button" class="secondary" aria-controls="localPreview" title="Switch visible controls without stopping either device" hidden>Show TV / speaker</button>
 <details id="localPreview" hidden aria-label="Independent queued media playback">
 <summary id="localPreviewDisclosure" aria-haspopup="dialog" aria-controls="localPreviewChooser" title="Choose queued media to play here or on a device">Queued media…</summary>
+<p id="localPreviewTitle" class="big" hidden></p>
+<div id="localPreviewAudioCard" role="img" aria-label="SmoothCast local audio preview" hidden><strong>SmoothCast</strong><span>Local audio · this device</span></div>
 <video id="localPreviewVideo" controls playsinline disableremoteplayback preload="none" tabindex="0" aria-label="Local media player, not the television" hidden></video>
 <div class="local-preview-status">
 <button id="localPreviewStop" data-entry-action="true" type="button" class="secondary" title="Stop only the local browser player" hidden>Stop local</button>
@@ -202,9 +212,14 @@ for(const field of pictureFields)field.input.addEventListener("input",applyPictu
 fit.addEventListener("change",applyPicture);aspect.addEventListener("change",applyPicture);
 pictureReset.addEventListener("click",resetPicture);
 function localReady(){return running&&video.hasAttribute("src")&&!video.hidden}
+const queueViewSwitch=document.getElementById("localPreviewViewSwitch"),
+      queueTitle=document.getElementById("localPreviewTitle"),queueAudioCard=document.getElementById("localPreviewAudioCard");
 function syncControls(){
   const set=(element,property,value)=>{if(element[property]!==value)element[property]=value};
   const active=localReady(),seekable=active&&metadataReady&&Number.isFinite(video.duration)&&video.duration>0;
+  if(queueTitle){set(queueTitle,"hidden",!running);set(queueTitle,"textContent",running?source?.title||"Queued media":"")}
+  if(queueAudioCard)set(queueAudioCard,"hidden",!running||source?.kind!=="audio");
+  if(running&&source){if(root.dataset.kind!==source.kind)root.dataset.kind=source.kind}else delete root.dataset.kind;
   set(controls,"hidden",!active);set(back,"disabled",!seekable);set(forward,"disabled",!seekable);
   syncPreviewSubtitleEntry(active);
   const stepable=seekable&&source?.kind==="video"&&video.videoWidth>0&&!video.error&&Number.isFinite(video.currentTime);
@@ -306,10 +321,10 @@ function chooseLocal(id){
   const item=playlist.find(row=>row.id===id);
   if(!session||!item||running&&(!localReady()||item.id===source?.id))return;
   chosenLocal=item.id;
-  const wasRunning=running;
+  const wasRunning=running,view=root.dataset.view==="room"?"room":"local";
   if(wasRunning)clear();
   source={...item,key:JSON.stringify([item.id,"local"]),position:0};removed=false;
-  if(wasRunning)void begin();
+  if(wasRunning)void begin(view);
   else{play.disabled=false;ready();syncControls()}
 
 }
@@ -394,9 +409,15 @@ audioPick.addEventListener("change",()=>chooseAudio(audioPick.value));
 let roomBusy=false;
 function syncRoomTimeline(){
   const timeline=document.querySelector?.("#playback .np-timeline");
-  const own=running&&!roomBusy;
+  const own=running&&!roomBusy&&root.dataset.view==="local";
   if(timeline&&timeline.hidden!==own)timeline.hidden=own;
 }
+function selectQueueView(view){
+  if(running)root.dataset.view=view==="room"?"room":"local";else delete root.dataset.view;
+  if(queueViewSwitch){queueViewSwitch.hidden=!running;queueViewSwitch.textContent=root.dataset.view==="room"?"Show queued local media":"Show TV / speaker"}
+  syncRoomTimeline();
+}
+queueViewSwitch?.addEventListener("click",()=>{if(running)selectQueueView(root.dataset.view==="local"?"room":"local")});
 function clear(){
   endDialogue();epoch++;clearPreviewSubtitles();if(request)request.abort();request=null;cancelTrackDiscovery();
   wantsPlayback=false;metadataReady=false;
@@ -404,7 +425,7 @@ function clear(){
   audioChoice=null;playingAudio=null;audioLoadedFor="";updateAudio([]);audioRow.hidden=true;audioPick.disabled=true;
   pathPending=null;showPath(null);
   if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
-  video.hidden=true;stop.hidden=true;play.hidden=false;play.disabled=false;syncControls();syncRoomTimeline();
+  video.hidden=true;stop.hidden=true;play.hidden=false;play.disabled=false;syncControls();selectQueueView("room");
   if(was)changed();
 }
 // Delivery path chip (#5153): what this device actually plays, never a plan.
@@ -546,12 +567,12 @@ async function prepareLocal(generation,position,audio=null,switchTrack=false){
   }
   finally{if(request===controller)request=null}
 }
-async function begin(){
+async function begin(view="local"){
   if(!source||!session||running)return;
   root.open=true;
   removed=false;preparedAttempted=false;nativeGeneration=null;wantsPlayback=true;metadataReady=false;
   const selected=source,token=++epoch,controller=new AbortController();
-  request=controller;running=true;play.hidden=true;stop.hidden=false;syncControls();syncRoomTimeline();changed();
+  request=controller;running=true;play.hidden=true;stop.hidden=false;syncControls();selectQueueView(view);changed();
   note("Opening local preview…");
   const url="/api/media/"+selected.id+"?preview=1";
   try{
