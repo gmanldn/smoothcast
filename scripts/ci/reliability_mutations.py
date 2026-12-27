@@ -7,6 +7,7 @@ This is a bounded diagnostic, not a substitute for exact-SHA qualification.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -14,6 +15,9 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+
+import process_budget
+import pytest_permit
 
 
 @dataclass(frozen=True)
@@ -446,6 +450,18 @@ def verdict(baseline_code, baseline, mutant_code, mutant):
     return "invalid"
 
 
+@contextmanager
+def _host_permit(tree, test):
+    """Queue for the host test permit here, so queueing never spends a case's run timeout."""
+    if pytest_permit.skip_reason() is not None:
+        yield {}
+        return
+    slots = process_budget.default_slots()
+    weight = 1 + (pytest_permit.daemon_extra() if pytest_permit.daemon_files([test], tree) else 0)
+    with process_budget.acquire(slots, pytest_permit.wait_seconds(), weight=min(weight, slots)):
+        yield {pytest_permit.HELD: "1"}
+
+
 def _pytest(tree, test, report):
     env = os.environ.copy()
     for key in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH"):
@@ -464,9 +480,10 @@ def _pytest(tree, test, report):
     env.update(SMOOTHCAST_TEST_CONTEXT="1", PYTHONDONTWRITEBYTECODE="1",
                PYTHONPATH=os.pathsep.join(python_path))
     # Avoid inherited xdist/last-failed options and cached bytecode.
-    proc = subprocess.run(
-        [sys.executable, "-m", "scripts.ci.mutation_pytest", "-o", "addopts=", "-q", test,
-         "--junitxml", str(report)], cwd=tree, env=env, timeout=180, check=False)
+    with _host_permit(tree, test) as held:
+        proc = subprocess.run(
+            [sys.executable, "-m", "scripts.ci.mutation_pytest", "-o", "addopts=", "-q", test,
+             "--junitxml", str(report)], cwd=tree, env={**env, **held}, timeout=180, check=False)
     return proc.returncode, evidence(report, test)
 
 
@@ -496,7 +513,8 @@ def run(root: Path, mutations=MUTATIONS) -> int:
                     path.write_bytes(source.encode("utf-8"))
                     mutant_code, mutant = _pytest(tree, mutation.test, scratch / "mutant.xml")
                     results[mutation.name] = verdict(baseline_code, baseline, mutant_code, mutant)
-                except (OSError, ValueError, KeyError, ET.ParseError, SyntaxError, subprocess.SubprocessError) as exc:
+                except (OSError, ValueError, KeyError, ET.ParseError, SyntaxError, subprocess.SubprocessError,
+                        process_budget.BudgetWaitExceeded) as exc:
                     print(f"{mutation.name}: invalid evidence: {exc}", flush=True)
                     results[mutation.name] = "invalid"
                 finally:
