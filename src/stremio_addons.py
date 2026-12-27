@@ -207,12 +207,29 @@ class Registry:
         return self._save([{**addon, "on": on} if addon["url"] == url else addon for addon in self.read()])
 
 
-def change(body: object, fetch_manifest, registry: Registry | None = None) -> None:
-    """Apply one host action: install, remove or switch. ``fetch_manifest(url) -> bytes``."""
+def test(url: str, fetch_manifest, registry: Registry) -> dict:
+    """Ask an installed addon for its manifest again; a good answer refreshes what is kept."""
+    name = next((a["manifest"]["name"] for a in registry.read() if a["url"] == url), None)
+    if name is None:
+        raise ValueError("That addon is not installed.")
+    try:
+        manifest = parse_manifest(fetch_manifest(url))
+    except (OSError, ValueError) as exc:
+        return {"url": url, "ok": False, "message": f"{name} did not answer: {exc}"}
+    registry._save([{**a, "manifest": manifest} if a["url"] == url else a for a in registry.read()])
+    does = " and ".join(filter(None, ("names titles" if manifest["search"] else "",
+                                      "lists torrents" if manifest["stream"] is not None else "")))
+    return {"url": url, "ok": True, "message": f"{manifest['name']} answered. It {does}."}
+
+
+def change(body: object, fetch_manifest, registry: Registry | None = None) -> dict | None:
+    """Apply one host action: install, remove, switch or test. ``fetch_manifest(url) -> bytes``."""
     registry = registry or Registry()
-    if not isinstance(body, dict) or body.get("action") not in ("install", "remove", "switch"):
-        raise ValueError("Choose to install, remove or switch an addon.")
+    if not isinstance(body, dict) or body.get("action") not in ("install", "remove", "switch", "test"):
+        raise ValueError("Choose to install, remove, switch or test an addon.")
     url = transport(body.get("url"))
+    if body["action"] == "test":
+        return test(url, fetch_manifest, registry)
     if body["action"] == "install":
         registry.install(url, parse_manifest(fetch_manifest(url)))
     elif body["action"] == "remove":
@@ -293,9 +310,10 @@ def _stream_row(stream: object, title: Title, addon: str) -> tuple[dict, dict] |
     row = {"id": digest, "title": release, "kind": _KINDS.get(title.type, find_schema.UNKNOWN_KIND),
            "work": title.label, "source": addon, "addon": True, "size": size,
            "format": suffix.upper() if suffix.isalnum() and 2 <= len(suffix) <= 4 else None,
-           # Seed honesty (find_schema): a count the addon reports is not a measured one, so it
-           # only orders the rows. The number shown is the one this computer measures itself.
-           "seeders": None, "seed_provenance": "provider" if seeds else "unknown"}
+           # Seed honesty (find_schema): a count the addon reports is not a measured one, so it is
+           # never ``seeders``. It orders the rows and is shown apart, labelled as the addon's own.
+           "seeders": None, "seed_provenance": "provider" if seeds else "unknown",
+           **({"reported_seeders": int(seeds.group(1))} if seeds else {})}
     return row, {"trackers": tuple(trackers), "reported": int(seeds.group(1)) if seeds else 0,
                  "file": index if type(index) is int and 0 <= index < 100000 else None}
 

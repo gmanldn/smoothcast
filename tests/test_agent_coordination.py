@@ -716,6 +716,14 @@ def test_scope_keeps_path_with_unpublished_edits(monkeypatch):
     assert task["files"] == ["src/keep.py", "src/dirty.py"]
 
 
+def test_plan_checks_holds_ruff_ratchets_without_a_pytest_permit():
+    steps = dict(agent.plan_checks(["scripts/agent.py", "README.md"], {}))
+    held = steps["ruff held rules"]
+    assert held[1].endswith("ruff_baseline.py") and held[2:] == ["--check", "scripts/agent.py"]
+    assert "pytest" not in held                    # nothing here waits for a permit
+    assert "ruff held rules" not in dict(agent.plan_checks(["README.md"], {}))
+
+
 def test_plan_checks_runs_mypy_only_for_gated_modules(monkeypatch):
     monkeypatch.setattr(agent, "mypy_gated", lambda: {"src/gated.py"})
     (agent.ROOT / "src").mkdir(exist_ok=True)
