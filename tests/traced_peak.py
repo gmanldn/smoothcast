@@ -15,9 +15,10 @@ import sys
 _CHILD = """
 import importlib, json, sys, tracemalloc
 # The parent's path: tests may repoint HOME, which hides user site-packages from a child.
-sys.path[:0] = json.loads(sys.argv[1])
-target = getattr(importlib.import_module(sys.argv[2]), sys.argv[3])
-args = json.loads(sys.argv[4])
+# It arrives on stdin: too long for a command line on Windows (WinError 206, #10112).
+sys.path[:0] = json.load(sys.stdin)
+target = getattr(importlib.import_module(sys.argv[1]), sys.argv[2])
+args = json.loads(sys.argv[3])
 tracemalloc.start()
 target(*args)
 print(tracemalloc.get_traced_memory()[1])
@@ -27,8 +28,9 @@ print(tracemalloc.get_traced_memory()[1])
 def peak_bytes(module: str, function: str, *args: str) -> int:
     """Run ``module.function(*args)`` from tests/ traced; its failure fails the caller."""
     done = subprocess.run(
-        [sys.executable, "-c", _CHILD, json.dumps([str(Path(__file__).resolve().parent), *sys.path]),
-         module, function, json.dumps(args)], capture_output=True, text=True, errors="replace", timeout=120)
+        [sys.executable, "-c", _CHILD, module, function, json.dumps(args)],
+        input=json.dumps([str(Path(__file__).resolve().parent), *sys.path]),
+        capture_output=True, text=True, errors="replace", timeout=120)
     if done.returncode:
         raise AssertionError(f"{function}{args} exited {done.returncode}:\n{done.stderr}")
     return int(done.stdout.split()[-1])
