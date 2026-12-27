@@ -48,6 +48,25 @@ def test_pending_probe_fences_work_and_competing_reservations(busy):
     assert work() == "ran"
 
 
+class _ArrivalAfterRelease:
+    """Deterministic interleaving: admit a new transfer after each mutex release."""
+
+    def __init__(self, mutex, arrive, results):
+        self.mutex, self.arrive, self.results, self.arriving = mutex, arrive, results, False
+
+    def __enter__(self):
+        self.mutex.acquire()
+
+    def __exit__(self, *exc):
+        self.mutex.release()
+        if not self.arriving:
+            self.arriving = True
+            try:
+                self.results.append(self.arrive())
+            finally:
+                self.arriving = False
+
+
 def test_one_completed_transfer_does_not_hide_another_active_transfer():
     gate = Admission()
     entered = [threading.Event(), threading.Event()]
@@ -66,7 +85,15 @@ def test_one_completed_transfer_does_not_hide_another_active_transfer():
             assert not gate.reserve(lambda: False)
             finish[0].set()
             assert first.result(timeout=5) == 0
-            assert not gate.reserve(lambda: False)
+            # Refusal must not fence, even briefly: a transfer arriving whenever
+            # the admission mutex is free is still admitted.
+            mutex, arrivals = gate._lock, []
+            gate._lock = _ArrivalAfterRelease(mutex, gate.wrap(lambda: "fenced")(lambda: "ran"), arrivals)
+            try:
+                assert not gate.reserve(lambda: False)
+            finally:
+                gate._lock = mutex
+            assert arrivals and set(arrivals) == {"ran"}
         finally:
             for event in finish:
                 event.set()
