@@ -59,6 +59,9 @@ def _position(payload: dict) -> float | None:
 class RoomService:
     def __init__(self, *, queue_store: QueuePort | None = None) -> None:
         self._lock = threading.Lock()
+        # Keeps queue writers apart while a segment is rewritten without _lock
+        # (#9375). Taken before _lock, and never held while waiting for a commit.
+        self._writers = threading.Lock()
         # The desktop injects its live-list QueueStore so GTK and portal
         # commands share the same queue events and revision. Standalone users
         # retain the pure RoomStore backend for model-level tests and tools.
@@ -243,22 +246,42 @@ class RoomService:
             return self._reject("bad_payload")
         if kind == "report" and position is None:
             return self._reject("bad_payload")
-        with self._lock:
-            if kind in QUEUE_KINDS:
-                before = self._queue_paths()
-                if self._queue_backend is not None:
-                    result = self._live_queue_command(self._queue_backend, kind, key, item, index, base)
-                else:
-                    result = self.queue.submit(rs.Command(kind, key, item, title, index, base))
-                self.successors.note(before, self._queue_paths())
-                revision = (self._queue_backend.revision if self._queue_backend is not None
-                            else self.queue.revision)
-            elif kind in PLAYBACK_KINDS:
+        if kind in QUEUE_KINDS:
+            result, revision = self._queue_command(rs.Command(kind, key, item, title, index, base))
+        elif kind in PLAYBACK_KINDS:
+            with self._lock:
                 result = self._playback(kind, key, owner, receiver, item, position, base)
                 revision = self.playback.state.revision
-            else:
-                return self._reject("unknown_kind")
+        else:
+            return self._reject("unknown_kind")
         return {"ok": result.ok, "reason": result.reason, "duplicate": result.duplicate, "revision": revision}
+
+    def _queue_command(self, command: rs.Command):
+        backend = self._queue_backend
+        with self._writers:
+            if backend is None:
+                self.queue.prepare(self._lock)
+            with self._lock:
+                before = self._queue_paths()
+                if backend is not None:
+                    result = self._live_queue_command(backend, command.kind, command.key,
+                                                      command.item, command.index,
+                                                      command.base_revision)
+                else:
+                    result = self.queue.submit(command, wait=False)
+                self.successors.note(before, self._queue_paths())
+                revision = backend.revision if backend is not None else self.queue.revision
+        if backend is None and result.ticket:
+            # Acknowledge only after the shared sync, waited for with no lock held.
+            settled = self.queue.settle(result, self._lock)
+            if settled is not result:
+                result, revision = settled, self.queue_revision()
+        return result, revision
+
+    def flush(self) -> None:
+        """Commit edits that are visible but still waiting for their sync."""
+        if self._queue_backend is None:
+            self.queue.drain(self._lock)
 
     def forget_successor(self, item: str) -> None:
         """A new cast of a removed item starts afresh: its old neighbour does not follow."""
@@ -269,18 +292,26 @@ class RoomService:
     def submit_queue(self, command_id: str, kind: str, *args,
                      expected_revision: int | None = None) -> tuple:
         """Submit a queue edit through the authoritative room backend."""
-        with self._lock:
-            before = self._queue_paths()
-            if self._queue_backend is None:
-                if kind not in {"remove_many", "move_many"}:
-                    raise RuntimeError("RoomService has no live desktop queue backend")
-                events = self.queue.submit_batch(
-                    command_id, kind, *args, expected_revision=expected_revision)
-            else:
+        if self._queue_backend is not None:
+            with self._lock:
+                before = self._queue_paths()
                 events = self._queue_backend.submit(
                     command_id, kind, *args, expected_revision=expected_revision)
-            self.successors.note(before, self._queue_paths())
-            return events
+                self.successors.note(before, self._queue_paths())
+                return events
+        if kind not in {"remove_many", "move_many"}:
+            raise RuntimeError("RoomService has no live desktop queue backend")
+        with self._writers:
+            self.queue.prepare(self._lock)
+            self.queue.drain(self._lock)
+            with self._lock:
+                before = self._queue_paths()
+            events = self.queue.submit_batch(command_id, kind, *args,
+                                             expected_revision=expected_revision,
+                                             publish=self._lock)
+            with self._lock:
+                self.successors.note(before, self._queue_paths())
+        return events
 
     def _queue_paths(self) -> list[str]:
         if self._queue_backend is not None:

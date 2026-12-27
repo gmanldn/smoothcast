@@ -58,13 +58,13 @@ a, b, c, d = films(tmp)
 payload = {"add": {"kind": "add", "item": d}, "remove": {"kind": "remove", "item": b},
            "move": {"kind": "move", "item": c, "index": 0}}[kind]
 die = lambda *_: os.kill(os.getpid(), signal.SIGKILL)
-append = room_journal.RoomJournal.append
+wait = room_journal.RoomJournal.wait
 if point == "before_append":
-    room_journal.RoomJournal.append = die
+    room_journal.RoomJournal.stage = die
 elif point == "before_fsync":
     os.fsync = die
-elif point == "before_ack":
-    room_journal.RoomJournal.append = lambda *args: append(*args) and die()
+elif point == "before_ack":  # synced and marked, the writer not yet told
+    room_journal.RoomJournal.wait = lambda *args: wait(*args) or die()
 assert edit(room, payload)["ok"]
 die()  # acknowledged, and killed before any checkpoint save
 """
