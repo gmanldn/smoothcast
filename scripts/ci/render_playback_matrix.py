@@ -140,8 +140,11 @@ def _describe(plan: _Planned | str, media) -> str:
 
 
 @contextlib.contextmanager
-def _private_runtime():
-    """Keep the product's files, settings and hardware choice out of the result."""
+def _private_runtime(launch: bool = False):
+    """Keep the product's files, settings and hardware choice out of the result.
+
+    ``launch`` lets the encoder really start (#9203).
+    """
     with tempfile.TemporaryDirectory(prefix="sc-matrix-") as folder:
         scratch = Path(folder)
         env = {name: str(scratch / name) for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")}
@@ -157,7 +160,8 @@ def _private_runtime():
                     mock.patch.object(cast_path, "CONFIG_DIR", scratch), \
                     mock.patch.object(streamer.Session, "_select_hardware", lambda _self: hw_port.select([])), \
                     mock.patch.object(streamer.Session, "start_direct", _planned_direct), \
-                    mock.patch.object(streamer.Session, "_begin_attempt", _planned_encoder):
+                    (contextlib.nullcontext() if launch else
+                     mock.patch.object(streamer.Session, "_begin_attempt", _planned_encoder)):
                 yield
 
 
