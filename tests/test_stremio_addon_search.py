@@ -381,3 +381,21 @@ def test_malformed_stream_envelope_is_incomplete_and_not_cached_as_success(provi
     calls = len(provider.asked)
     provider.search_magnets("big buck bunny", lambda: False)
     assert len(provider.asked) > calls
+
+
+def test_refreshing_manifest_at_same_url_invalidates_previous_search(provider, monkeypatch):
+    _policy(monkeypatch)
+    reg = sa.Registry()
+    reg.install(STREAMS, sa.parse_manifest(MANIFEST))
+    first = provider.search_magnets("big buck bunny", lambda: False)
+    assert first[0]["source"] == "Example Streams"
+    calls = len(provider.asked)
+    refreshed = json.dumps({**json.loads(MANIFEST), "name": "Updated Streams", "version": "2"}).encode()
+    result = sa.change({"action": "test", "url": STREAMS}, lambda url: refreshed, reg)
+    assert result["ok"]
+    second = provider.search_magnets("big buck bunny", lambda: False)
+    assert len(provider.asked) > calls
+    assert second[0]["source"] == "Updated Streams"
+    calls = len(provider.asked)
+    assert provider.search_magnets("Big Buck Bunny", lambda: False) == second
+    assert len(provider.asked) == calls
