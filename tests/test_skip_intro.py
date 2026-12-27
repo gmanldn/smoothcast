@@ -146,3 +146,34 @@ def test_automatic_skip_is_a_shared_web_setting_that_defaults_off():
     assert control["kind"] == "boolean" and control["default"] is False and control["web_only"] is True
     assert config_defaults.DEFAULTS["skip_intro_auto"] is False
     assert "skip_intro_auto" not in settings_catalog.HOST_ADMIN_KEYS
+
+
+def test_daemon_status_publishes_the_loaded_files_marks_and_one_press_seeks_once(tmp_path):
+    """The web product is served by the daemon, not the legacy cast_host (#9330)."""
+    import headless_owner
+    import headless_portal
+    from test_headless_owner import FakeReceiver
+
+    film = str(tmp_path / "a.mkv")
+    info = types.SimpleNamespace(duration=1500.0, title="", chapters=(
+        types.SimpleNamespace(start=0.0, end=60.0, title="Cold open"),
+        types.SimpleNamespace(start=60.0, end=150.0, title="Intro"),
+        types.SimpleNamespace(start=150.0, end=1500.0, title="Part 1")))
+    receiver = FakeReceiver()
+    loaded = [info]
+    receiver.preview_media = lambda media: loaded[0] if media == film else None
+    host = headless_portal.HeadlessPortalHost(headless_owner.HeadlessOwner(port=receiver),
+                                              cfg={"skip_intro_auto": True}, save=lambda cfg: None)
+    assert "skip_marks" not in host.status() and "chapters" not in host.status()  # idle
+    host._enqueue([film])
+    host._portal_queue_action("queue_play", {"id": host._portal_queue_status()[0]["id"]})
+
+    state = host.status()
+    assert state["skip_marks"] == [{"kind": "intro", "label": "Skip intro", "start": 60.0, "end": 150.0}]
+    assert state["skip_auto"] is True
+    assert [c["title"] for c in state["chapters"]] == ["Cold open", "Intro", "Part 1"]
+    host._portal_handle("seek", {"value": state["skip_marks"][0]["end"]})
+    assert [call for call in receiver.calls if call[0] == "seek"] == [("seek", 150.0)]
+
+    loaded[0] = None  # nothing verified about the loaded file: offer nothing
+    assert not {"chapters", "skip_marks", "skip_auto"} & set(host.status())
