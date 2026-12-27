@@ -165,7 +165,10 @@ def test_painted_videos_do_not_move_under_the_pointer(find):
     page.locator("#magnetSearch").evaluate("el => el.click()")  # the pointer stays on the video
     page.locator(".find-work-group").first.wait_for()
     assert not _leads(page)
-    assert first.bounding_box()["y"] == before
+    # Magnet results now grow above the videos (#10131): the page scrolls by the same amount,
+    # to the nearest whole pixel, and the pointer stays on the same row.
+    assert abs(first.bounding_box()["y"] - before) <= 0.5
+    assert first.evaluate("el => el.matches(':hover')")
 
 
 _HELD_STREAM = """() => {
