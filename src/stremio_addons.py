@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
+import hashlib
 import ipaddress
 import json
 from pathlib import Path
@@ -264,8 +265,9 @@ def snapshot(registry: Registry | None = None) -> dict:
 
 
 def signature(addons: list[dict]) -> str:
-    """Changes whenever the set of addons a search would ask changes."""
-    return "|".join(sorted(addon["url"] for addon in addons))
+    """Cache identity for the ordered active addons and their capabilities."""
+    payload = json.dumps(addons, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)
