@@ -76,6 +76,10 @@ VERSION_IDENTITY_NEW = VERSION_OLD.replace("PATCH = 39", "PATCH = 40").replace(
     '"1c56bf789c853f51dd7bd97589625d9ef8edbf03"', '"' + "c" * 40 + '"')
 
 
+def version_entry(raw: bytes) -> dict:
+    return entry(hashlib.sha256(raw).hexdigest(), len(raw))
+
+
 def test_identical_manifests_need_no_restart():
     files = manifest(**{"src/app.py": DIG_A, "README.md": DIG_A})
     verdict = classify(files, dict(files))
@@ -94,18 +98,20 @@ def test_docs_and_tests_and_root_readme_are_non_loaded():
     added = classify(old, {**old, "tests/test_x.py": entry(DIG_B)})
     assert added.scope == rs.SCOPE_NONE
 
+    before, after = VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode()
     combo = classify(
-        manifest(**{"docs/a.md": DIG_A, "tests/t.py": DIG_A, "src/version.py": DIG_A}),
-        manifest(**{"docs/a.md": DIG_B, "tests/t.py": DIG_B, "src/version.py": DIG_B}),
-        VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode())
+        {**manifest(**{"docs/a.md": DIG_A, "tests/t.py": DIG_A}), VERSION_PATH: version_entry(before)},
+        {**manifest(**{"docs/a.md": DIG_B, "tests/t.py": DIG_B}), VERSION_PATH: version_entry(after)},
+        before, after)
     assert combo.scope == rs.SCOPE_NONE
     assert combo.reason == "non_loaded_only"
 
 
 def test_identity_only_version_bump_is_non_loaded():
-    old = manifest(**{VERSION_PATH: DIG_A})
-    new = manifest(**{VERSION_PATH: DIG_B})
-    verdict = classify(old, new, VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode())
+    before, after = VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode()
+    old = {VERSION_PATH: version_entry(before)}
+    new = {VERSION_PATH: version_entry(after)}
+    verdict = classify(old, new, before, after)
     assert verdict.scope == rs.SCOPE_NONE
     assert verdict.reason == "non_loaded_only"
 
@@ -149,8 +155,9 @@ def test_removed_and_added_version_is_core():
 ])
 def test_non_identity_version_edits_are_core(mutated):
     assert mutated != VERSION_OLD
-    verdict = classify(manifest(**{VERSION_PATH: DIG_A}), manifest(**{VERSION_PATH: DIG_B}),
-                       VERSION_OLD.encode(), mutated.encode())
+    before, after = VERSION_OLD.encode(), mutated.encode()
+    verdict = classify({VERSION_PATH: version_entry(before)}, {VERSION_PATH: version_entry(after)},
+                       before, after)
     assert verdict.scope == rs.SCOPE_CORE
 
 
@@ -507,3 +514,20 @@ def test_mixed_scope_shared_dependency_and_invalid_candidate():
         ss.MixedServicePlan((), ())
     assert ss.plan_loaded(loaded, {}, new_view=None, read_new=lambda _: None) == \
         ss.MixedServicePlan((), ss.SERVICES)
+
+
+@pytest.mark.parametrize("side", ["old", "new"])
+@pytest.mark.parametrize("defect", ["size", "digest"])
+def test_identity_only_restart_requires_exact_version_manifest_bytes(side, defect):
+    before, after = VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode()
+    old = {VERSION_PATH: version_entry(before)}
+    new = {VERSION_PATH: version_entry(after)}
+    suspect = (old if side == "old" else new)[VERSION_PATH]
+    if defect == "size":
+        suspect["size"] += 1
+    else:
+        suspect["sha256"] = DIG_A
+    verdict = classify(old, new, before, after)
+    assert verdict.scope == rs.SCOPE_CORE
+    assert verdict.reason == "version_bytes_mismatch"
+    assert verdict.core_paths == (VERSION_PATH,)
