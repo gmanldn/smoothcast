@@ -953,6 +953,7 @@ document.addEventListener("pointercancel",releaseQueuePointer);
 function clearQueueWatchLinks(){
   for(const row of queueElement.children)row._resetWatchLink?.();
 }
+let queueDeliveryNote="";
 function renderQueue(items,revision=queueRevision){
   const queue=queueElement,rows=Array.isArray(items)?items:[];
   if(queuePressed){deferredQueue={rows,revision};return}
@@ -968,7 +969,7 @@ function renderQueue(items,revision=queueRevision){
   }
   const playingIndex=queuePlayingId===null?-1:rows.findIndex(item=>String(item.id)===queuePlayingId),upNextIndex=playingIndex+1;
   const playbackState=queue.dataset?.playbackState||"";
-  const key=queueLimit+"|"+playingIndex+"|"+playbackState+JSON.stringify(rows.map(item=>[
+  const key=queueLimit+"|"+playingIndex+"|"+playbackState+queueDeliveryNote+JSON.stringify(rows.map(item=>[
     item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,item.transfer_receipt,item.channel,item.thumbnail,
   ]));
   if(key===queueRenderKey){announceQueueMove();return}
@@ -1063,7 +1064,7 @@ function renderQueue(items,revision=queueRevision){
     set(li.children[0].children[1],"textContent",[item.channel,item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
       item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
       item.contributor?"Added by "+item.contributor:"",
-      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player"}[item.source_kind]||""].filter(Boolean).join(" · "));
+      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player"}[item.source_kind]||"",index===playingIndex?queueDeliveryNote:""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
     const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
     if(item.channel)facts.push(["Channel",item.channel]);
@@ -1715,7 +1716,7 @@ function renderRoomTransfers(state){
   if(dismissKey!==dismissedExternalQueueKey)dismissedExternalQueueKey=null;
   nowRow=active&&(!dismissKey||dismissKey!==dismissedExternalQueueKey)?{id:"now",cls:"now",title,
     stage:state.preparing&&!state.active?"IDLE":String(state.state||"PLAYING"),
-    note:[state.external_view?"External · "+(state.external_app||"another app"):"",state.receiver?"Playing on "+state.receiver:""].filter(Boolean).join(" · "),pos:Number(state.position)||0,dur:Number(state.duration)||0,
+    note:[state.external_view?"External · "+(state.external_app||"another app"):"",state.receiver?"Playing on "+state.receiver:"",deliveryNote(state)].filter(Boolean).join(" · "),pos:Number(state.position)||0,dur:Number(state.duration)||0,
     remove:dismissKey?{kind:"external",key:dismissKey}:null}:null;
   paintIncomingSoon();
 }
@@ -2043,7 +2044,14 @@ function renderNetworkActivity(entries){
   });
   while(activityRows.children.length>projected.length)activityRows.lastElementChild.remove();
 }
+// How the confirmed cast is being delivered, when that is not the original file (#8200).
+function deliveryNote(state){
+  const f=state&&state.cast_feedback;
+  return f&&f.state==="confirmed"&&f.receiver===state.receiver&&!state.external_view&&f.rung!=="direct"&&
+    typeof f.rung_reason==="string"?f.rung_reason:"";
+}
 function renderSharedQueue(s){
+  queueDeliveryNote=deliveryNote(s);
   const revision=Number.isSafeInteger(s.queue_revision)?s.queue_revision:0;
   queuePlayingId=typeof s.queue_playing_id==="string"?s.queue_playing_id:null;
   if(queueElement.dataset)queueElement.dataset.playbackState=typeof s.state==="string"?s.state:"";
