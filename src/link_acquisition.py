@@ -137,6 +137,7 @@ class OversizedResponse(LinkError):
 class MagnetSearchResults(list):
     """Magnet rows, and whether every addon that was asked gave an answer."""
     complete: bool = True
+    reason: str = ""   # why nothing fresh came at all; empty when only some addons failed
 
 
 def season_groups(results: list[dict]) -> list[dict]:
@@ -202,7 +203,9 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
     if guide:
         payload["episode_guide"] = guide
     if getattr(results, "complete", True) is False:
-        payload["incomplete"] = True   # an addon did not answer; the rows shown are from the others
+        payload["incomplete"] = True
+        if reason := getattr(results, "reason", ""):
+            payload["discovery_error"] = reason
     return payload
 
 
@@ -1206,7 +1209,7 @@ class CommandProvider:
             # An explicit streamed Find is a refresh: show what is held, then ask again.
             on_source("retained", cached[:limit])
 
-        def held():
+        def held(reason):
             """What a failed refresh may still show: unexpired, same policy and addons, marked incomplete."""
             rows = _MAGNET_CACHE.get(key) if cached and current()[2] == key else None
             if cancelled():
@@ -1214,13 +1217,13 @@ class CommandProvider:
             if rows is None:
                 return None
             kept = MagnetSearchResults(rows[:limit])
-            kept.complete = False
+            kept.complete, kept.reason = False, reason
             return kept
 
         try:
             _take_search_slot()
-        except LinkError:
-            kept = held()
+        except LinkError as exc:
+            kept = held(exc.message)
             if kept is None:
                 raise
             return kept
@@ -1231,10 +1234,11 @@ class CommandProvider:
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if not rows and not complete:
-            kept = held()
+            silent = "Your addons did not answer. Try again shortly."
+            kept = held(silent)
             if kept is not None:
                 return kept
-            raise LinkError(502, "Your addons did not answer. Try again shortly.")
+            raise LinkError(502, silent)
         found = MagnetSearchResults(rows)
         found.complete = complete
         self._measure_seeds(found, policy, cancelled)

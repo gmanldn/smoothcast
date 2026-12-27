@@ -368,7 +368,9 @@ def test_streamed_refresh_that_cannot_run_keeps_held_rows_as_incomplete(monkeypa
         assert la._MAGNET_SEARCH_SLOT.acquire(blocking=False)
     found = warm["search"]()
     assert [r["id"] for r in found] == ["a" * 40] and found.complete is False
-    assert la.magnet_search_response(found)["incomplete"] is True
+    payload = la.magnet_search_response(found)
+    assert payload["incomplete"] is True
+    assert ("busy" if failure == "busy" else "did not answer") in payload["discovery_error"]
 
 
 @pytest.mark.parametrize("change", ["policy", "expiry", "revoked"])
@@ -398,3 +400,12 @@ def test_revoked_or_reconfigured_streamed_search_emits_no_held_rows(monkeypatch,
     with pytest.raises(la.LinkError) as gone:
         warm["search"]()
     assert gone.value.status == 403 and warm["events"] == []
+
+
+def test_a_partial_answer_carries_no_whole_search_failure(monkeypatch, tmp_path):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    warm["answer"] = ([{"id": "b" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}], False)
+    payload = la.magnet_search_response(warm["search"]())
+    assert payload["incomplete"] is True and "discovery_error" not in payload

@@ -623,6 +623,11 @@ assert.equal(groups.film[0],row);
 assert.match(entry.meta.textContent,/Previous result; seed count not refreshed/);
 assert.match(coverageNote(response),/Incomplete search/);
 assert.equal(coverageNote({}),"");
+const partial=coverageNote({incomplete:true});
+assert.match(partial,/one of the addons did not answer. The others may have more results/);
+for(const reason of ["Magnet search is busy. Try again shortly.","Your addons did not answer. Try again shortly."]){
+  assert.equal(coverageNote({incomplete:true,discovery_error:reason}),"Incomplete search: "+reason);
+}
 """
     subprocess.run(["node", "-"], input=retain + coverage + checks,
                    text=True, check=True, timeout=30)
