@@ -205,6 +205,37 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Builds the container (#9942), starts it and asks for the room page. Never pushes an image.
+  container-image:
+    name: Container image serves the room
+    needs: classify
+    # Advisory until its first green hosted run: an unproven job must not hold qualification.
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Build the image locally
+        run: docker build -f packaging/container/Containerfile -t smoothcast:ci .
+      - name: Start it and fetch the room page within 10 seconds
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'docker logs smoothcast-ci; docker rm -f smoothcast-ci >/dev/null' EXIT
+          started=$SECONDS
+          docker run -d --name smoothcast-ci --network host smoothcast:ci
+          until url="$(docker logs smoothcast-ci 2>/dev/null | sed -n 's/^SmoothCast room: //p')" &&
+                [ -n "$url" ] && curl --noproxy '*' -fsS -m 1 -o room.html "$url"; do
+            [ $((SECONDS - started)) -lt 10 ] || { echo "Room page did not answer within 10 s"; exit 1; }
+            sleep 0.5
+          done
+          grep -qi smoothcast room.html
+          echo "Room page answered in $((SECONDS - started)) s" >> "$GITHUB_STEP_SUMMARY"
+
   windows-artifact:
     name: Native artifact qualification (Linux, macOS, Windows and Wine)
     needs: classify
