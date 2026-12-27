@@ -181,8 +181,11 @@ def probe(path: Path) -> dict:
     }
 
 
-def generate(out: Path) -> dict:
-    """Build the corpus in *out*, write ``manifest.json`` there and return it."""
+def generate(out: Path, only: set[str] | None = None) -> dict:
+    """Build the corpus in *out*, write ``manifest.json`` there and return it.
+
+    *only* limits the build to the named files.
+    """
     out.mkdir(parents=True, exist_ok=True)
     listing = _run(["ffmpeg", "-hide_banner", "-encoders"])
     encoders = {line.split()[1] for line in listing.splitlines() if len(line.split()) > 1}
@@ -191,6 +194,8 @@ def generate(out: Path) -> dict:
     with tempfile.TemporaryDirectory() as scratch:
         work = Path(scratch)
         for name, needed, arguments, video_loop in _specs(work, encoders):
+            if only is not None and name not in only:
+                continue
             missing = sorted(set(needed) - encoders)
             if missing:
                 files.append({"name": name, "generated": False,
