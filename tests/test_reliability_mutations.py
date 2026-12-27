@@ -138,3 +138,27 @@ def test_developer_enrollment_mutations_target_install_identity_and_consent(name
     source = (Path(__file__).resolve().parents[1] / mutation.path).read_text(encoding="utf-8")
     assert source.count(mutation.before) == 1
     assert rm.mutated(source, mutation) != source
+
+
+def test_permit_wait_is_spent_before_the_case_timeout_starts(tmp_path, monkeypatch):
+    events = []
+
+    class Permit:
+        def __enter__(self):
+            events.append("acquired")
+
+        def __exit__(self, *_exc):
+            events.append("released")
+
+    def run(*_args, env, **_kwargs):
+        events.append(("run", env.get(rm.pytest_permit.HELD)))
+        return rm.subprocess.CompletedProcess([], 0)
+
+    monkeypatch.setattr(rm.pytest_permit, "skip_reason", lambda: None)
+    monkeypatch.setattr(rm.process_budget, "acquire", lambda *_a, **_k: Permit())
+    monkeypatch.setattr(rm.subprocess, "run", run)
+    monkeypatch.setattr(rm, "evidence", lambda *_a: {})
+
+    rm._pytest(tmp_path, "tests/test_sample.py::test_selected", tmp_path / "junit.xml")
+
+    assert events == ["acquired", ("run", "1"), "released"]
