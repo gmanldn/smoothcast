@@ -1462,7 +1462,7 @@ def test_cancelled_and_swiped_gestures_move_nothing():
             _touch(session, "touchStart", x, y)
             for step in range(1, 12):
                 _touch(session, "touchMove", x, y - step * 20)
-                page.wait_for_timeout(16)
+                page.evaluate("() => new Promise(requestAnimationFrame)")  # one painted frame
             _touch(session, "touchEnd")
             page.wait_for_function("y => scrollY > y", arg=before)
             assert page.locator("#queue").get_attribute("data-dragging") is None
