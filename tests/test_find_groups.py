@@ -1,7 +1,6 @@
 """Magnet results carry a media kind and an honest unknown seed count (#2070)."""
 import json
 
-import link_acquisition as links
 import portal
 
 LICENCE = "https://creativecommons.org/publicdomain/zero/1.0/"
@@ -9,22 +8,6 @@ LICENCE = "https://creativecommons.org/publicdomain/zero/1.0/"
 
 def _raw(*rows):
     return json.dumps({"response": {"docs": list(rows)}}).encode()
-
-
-def test_archive_candidates_map_mediatype_to_kind():
-    raw = _raw({"identifier": "film-a", "title": "Open film", "licenseurl": LICENCE, "mediatype": "movies"},
-               {"identifier": "song-a", "title": "Open film song", "licenseurl": LICENCE, "mediatype": "audio"},
-               {"identifier": "book-a", "title": "Open film book", "licenseurl": LICENCE, "mediatype": "texts"},
-               {"identifier": "odd-a", "title": "Open film odd", "licenseurl": LICENCE, "mediatype": "software"})
-    kinds = {row["archive_id"]: row["kind"] for row in links.archive_candidates(raw, "open film")}
-    assert kinds == {"film-a": "film", "song-a": "music", "book-a": "book", "odd-a": "unknown"}
-
-
-def test_archive_result_never_claims_a_seed_count():
-    candidate = {"archive_id": "film-a", "title": "Open film", "license": LICENCE, "kind": "film"}
-    source = open(links.__file__, encoding="utf-8").read()
-    assert '"seeders": None, "seed_provenance": "unknown"' in source
-    assert candidate["kind"] == "film"
 
 
 def test_room_page_groups_results_by_kind_and_labels_unmeasured_seeds():
@@ -96,7 +79,7 @@ for(const item of available){
   rows.set(item.id,{kind:"film",provider:"archive",freshMeta:"Unknown seeds",
     meta:{textContent:""},row:{remove(){removed++}}});
 }
-assert.equal(retainUnavailableRows(rows,seen,groups,{unavailable_sources:["archive"]}),49);
+assert.equal(retainUnavailableRows(rows,seen,groups,{incomplete:true}),49);
 assert.equal(seen.size,50);
 assert.equal(groups.film.length,49);
 assert.equal(removed,11);
@@ -141,7 +124,7 @@ function advance(ms){clock+=ms;wall+=ms;for(const [id,t] of [...timers])if(timer
 """
     checks = r"""
 const FRESH=%d,counted=" seeds (tracker-reported)";
-const row=(id,seeders,at,server=at,provenance="observed")=>({id,seeders,seeders_observed_at:at,seed_clock:server,seed_provenance:provenance,creator:"9"+counted});
+const row=(id,seeders,at,server=at,provenance="observed")=>({id,seeders,seeders_observed_at:at,seed_clock:server,seed_provenance:provenance,source:"9"+counted});
 assert.ok(seedText(row("zero",0,10000)).startsWith("0 seeds"));
 assert.equal(seedText(row("old",100,10000,10000+FRESH)),"Seeds not measured");
 assert.equal(seedText(row("future",100,10001,10000)),"Seeds not measured");

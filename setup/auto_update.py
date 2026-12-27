@@ -2443,7 +2443,14 @@ def install_idle(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
     if install_update(installed, stage, tip, log=log):
         deferred = defer_managed_switch(installed, tip, log=log)
         if deferred is None or deferred:
-            relaunch_after_update(installed, log=log)
+            # A daemon started during the switch is the old build and the successor
+            # launcher would only attach to it (#9351). The switch stays pending: the
+            # next start adopts it, so there is nothing to launch or roll back now.
+            if launch.gui_instances(all_installations=True):
+                log("SmoothCast update: installed, but SmoothCast started meanwhile on the "
+                    "previous build; restart it to apply the update.")
+            else:
+                relaunch_after_update(installed, log=log)
             return True
         rollback_managed_switch(installed, tip, log=log)
     if previous and snapshot is not None and not launch.gui_instances(all_installations=True):
@@ -2537,7 +2544,7 @@ def relaunch_after_update(installed: Path, *, log=print) -> bool:
         log(f"SmoothCast update: activated, but relaunch failed ({type(exc).__name__}); "
             "start SmoothCast to apply it.")
         return False
-    log("SmoothCast update: activated a new generation and relaunched the installed app.")
+    log("SmoothCast update: activated a new generation and requested a relaunch of the installed app.")
     return True
 
 

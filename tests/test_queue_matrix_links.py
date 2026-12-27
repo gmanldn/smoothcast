@@ -53,7 +53,7 @@ async function post(path,body){calls.push({path,body});if(fail){fail=false;throw
   assert.equal(calls[0].body.url,"https://youtu.be/dQw4w9WgXcQ");
   // #9754/#9788: the Magnet button's description must not promise reviewed-only results.
   linkCapabilities={youtube:true,magnet:true,magnet_search:true};updateLinkControls();
-  assert.match($("magnetAvailability").textContent,/reviewed open catalogues\. A host who turns on unverified indexer results/);
+  assert.match($("magnetAvailability").textContent,/with the addons the host has installed/);
   linkCapabilities={youtube:true,magnet:true};
   assert.match(calls[0].body.request_id,/^link-/);
   assert.equal(input.value,"https://youtu.be/dQw4w9WgXcQ","failed acknowledgement preserves the pasted link");

@@ -75,7 +75,7 @@ YOUTUBE_THUMB = "https://i.ytimg.com/vi/"
 def _thumbnails(server, owner: str, rows: list) -> list:
     """Name each video's thumbnail by receipt: the page never contacts YouTube itself."""
     provider = getattr(server, "link_readiness_provider", None)
-    if not getattr(provider, "launcher", None) or not getattr(provider, "archive_curl", None):
+    if not getattr(provider, "launcher", None) or not getattr(provider, "search_curl", None):
         return rows
     issue = _art_state(server)[0].issue
     return [{**row, "thumb": ART_PATH + issue(owner, f"{YOUTUBE_THUMB}{row['id']}/hqdefault.jpg")}

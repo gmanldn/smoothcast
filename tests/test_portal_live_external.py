@@ -891,7 +891,7 @@ def test_now_playing_poster_leads_centred_and_small_at_phone_tablet_desktop(exte
     # Hold the room still, then select the external or own-cast styling.
     page.evaluate("""external => { window.refresh = async () => {};
         document.querySelector('#livePoster').dataset.external = external; }""", external)
-    for width in (390, 800, 1280):
+    for width in (390, 800, 1280, 1440):  # 1440: the two-column Live layout (issue 9992)
         page.set_viewport_size({"width": width, "height": 900})
         seen = page.evaluate("""() => {
           const p=document.querySelector('#livePoster'), r=p.getBoundingClientRect();
@@ -1127,6 +1127,11 @@ assert.equal(synopsis.hidden,true);
                    text=True, check=True, timeout=10)
 
 
+def _resting_glow(shadow: str) -> bool:
+    """One soft 9px halo with no offset or spread: the glow a greyed-out button keeps (#9978)."""
+    return shadow != "none" and shadow.count("px") == 4 and shadow.endswith(" 0px 0px 9px 0px")
+
+
 @pytest.mark.parametrize("scheme", ["dark", "light"])
 def test_external_id_paint_follows_real_status_reconciliation(external_page, scheme):
     """A server-driven availability change must update capability and paint together."""
@@ -1158,7 +1163,9 @@ def test_external_id_paint_follows_real_status_reconciliation(external_page, sch
                 assert "rgb(36, 227, 237)" in paint[0] and "rgb(80, 173, 255)" in paint[0], paint
                 assert paint[2] == "rgb(7, 27, 45)" and paint[3] != "none", paint
             else:
-                assert paint[:4] == ["none", "rgb(40, 93, 140)", "rgb(244, 247, 251)", "none"], paint
+                # Greyed out keeps the fill flat but still carries the shared resting glow (#9978).
+                assert paint[:3] == ["none", "rgb(40, 93, 140)", "rgb(244, 247, 251)"], paint
+                assert _resting_glow(paint[3]), paint
     assert room.actions == [], "observing status must not control playback"
 
 
@@ -1208,7 +1215,7 @@ def test_live_button_palette_refreshes_across_two_css_only_generations(external_
         assert page.url.endswith("#homePanel")
         assert page.evaluate("PAGE_PANES") == initial_panes
         assert identify.evaluate("el => getComputedStyle(el).backgroundColor") == colour
-        assert identify.evaluate("el => getComputedStyle(el).boxShadow") == "none"
+        assert _resting_glow(identify.evaluate("el => getComputedStyle(el).boxShadow"))
 
     assert identify.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(40, 93, 140)"
     try:
