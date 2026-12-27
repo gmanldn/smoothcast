@@ -73,7 +73,7 @@ Choose **Open media**, preview the film, pick a receiver from the menu above **C
 
 #### Invite the room
 
-Open the **Room** pane for the address and QR code. Anyone on the same Wi-Fi scans it, enters a name and joins. The terminal also prints the room address at launch. Where the computer allows it, the short address `http://smoothcast.local/` works with no port number; otherwise the numeric address always does (see *A private address that is easy to say*).
+The invitation is the last row of **Now Playing** in the **Live** pane: the address, **Copy link** and a small QR code. Press the code to enlarge it for the room. Anyone on the same Wi-Fi scans it, enters a name and joins. The terminal also prints the room address at launch. Where the computer allows it, the short address `http://smoothcast.local/` works with no port number; otherwise the numeric address always does (see *A private address that is easy to say*).
 
 > **Status today.** Linux is the working reference platform for managed updates. Windows and macOS have native setup and packaging paths, but their full managed-update lifecycle and physical receiver interoperability are not established. Evidence is specific to the tested version, OS and scenario.
 

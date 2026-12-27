@@ -384,6 +384,11 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .invite .room-link label{font-weight:600;color:var(--muted);font-size:.88rem}
 .invite-qr{margin:0;display:grid;place-items:center;width:144px;height:144px;min-width:0;overflow-wrap:anywhere}
 .invite-qr img{display:block;width:144px;height:144px;padding:var(--sc-space-sm);border-radius:var(--sc-radius-md);background:white;box-shadow:0 0 0 1px var(--line);image-rendering:pixelated}
+#inviteQrZoom{display:block;width:100%;height:100%;min-width:0;min-height:0;margin:0;padding:0;border:1px dashed var(--line);border-radius:var(--sc-radius-sm);background:transparent;box-shadow:none;cursor:zoom-in}
+#inviteQrZoom[aria-expanded="true"]{cursor:zoom-out}
+#inviteQrZoom:disabled{cursor:default}
+#inviteQrZoom:has(#inviteQr:not([hidden])){border:0}
+#inviteQrZoom #inviteQr{box-sizing:border-box;width:100%;height:100%}
 .invite-qr figcaption{max-width:12rem;font-size:.85rem;color:var(--muted);text-align:center}
 @media(max-width:560px){.invite{gap:var(--sc-space-md);padding:14px}.invite-qr{width:112px;height:112px}.invite-qr img{width:112px;height:112px;padding:6px}.invite #roomLinkHint{display:none}.invite .room-link{grid-template-columns:minmax(0,1fr)}.invite .room-link button{width:100%}}
 @media(max-width:360px){.invite{grid-template-columns:minmax(0,1fr)}.invite-qr{justify-items:start}}
@@ -565,19 +570,24 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #queuePanel .queue-add-links :is(a,button){padding:var(--sc-space-sm);min-height:44px}
 #queuePanel .queue-add-links span{font-size:.75rem}
 #queuePanel .section-desc{margin-bottom:6px}
-/* Joined room: one compact, scan-safe invitation strip beneath its name. */
+/* Joined room: the invitation is the slim last row of Now Playing, not a card of its own.
+   The code keeps its box while it loads, so nothing below moves; pressing it enlarges it. */
 #homeInviteSlot:empty{display:none}
-#homeInviteSlot .invite{max-width:none;margin:0 0 10px;padding:var(--sc-space-sm) var(--sc-space-md);gap:var(--sc-space-md);box-shadow:none;background:var(--input);border-radius:var(--r-md)}
-#homeInviteSlot .invite h2{font-size:.9rem;margin:0 0 3px}
-#homeInviteSlot .invite-how{font-size:.8rem;color:var(--muted);margin:0}
-#homeInviteSlot .room-link{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;margin:var(--sc-space-xs) 0 0}
+#homeInviteSlot{order:9}
+#homeInviteSlot #roomInvite{display:grid;grid-template:"head qr" auto "how qr" 1fr "link link" auto/minmax(0,1fr) auto;gap:0 var(--sc-space-md);align-items:center;max-width:none;margin:var(--sc-space-sm) 0 0;padding:var(--sc-space-sm) 0 0;border:0;border-top:var(--hair);border-radius:0;background:transparent;box-shadow:none}
+#homeInviteSlot :is(.invite-text,.invite-qr){display:contents}
+#homeInviteSlot #inviteHeading{grid-area:head;align-self:end;margin:0;font-size:.9rem}
+#homeInviteSlot :is(.invite-how,figcaption){grid-area:how;align-self:start;max-width:none;margin:0;font-size:.8rem;text-align:left;color:var(--muted)}
+#homeInviteSlot #roomInvite:has(#inviteQrFallback:not([hidden])) .invite-how{display:none}
+#homeInviteSlot .room-link{grid-area:link;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin:var(--sc-space-sm) 0 0}
 #homeInviteSlot .room-link label,#homeInviteSlot #roomLinkHint{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-#homeInviteSlot .room-link input{min-height:44px;font-size:.85rem}
-#homeInviteSlot .room-link button{width:auto;padding-inline:var(--sc-space-md);font-size:.85rem}
-#homeInviteSlot .invite-qr{width:88px;height:88px}
-#homeInviteSlot .invite-qr img{width:88px;height:88px;padding:6px;border-radius:var(--sc-radius-sm)}
-#homeInviteSlot .invite-qr figcaption{max-width:6rem;font-size:.75rem}
-@media(max-width:360px){#homeInviteSlot .invite{grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-sm);padding:var(--sc-space-sm)}#homeInviteSlot .room-link{grid-template-columns:minmax(0,1fr)}#homeInviteSlot .room-link button{width:100%}#homeInviteSlot .invite-qr,#homeInviteSlot .invite-qr img{width:80px;height:80px}}
+#homeInviteSlot .room-link input{min-height:44px;font-size:.85rem;text-overflow:ellipsis}
+#homeInviteSlot .room-link button{width:auto;margin:0;padding-inline:var(--sc-space-md);font-size:.85rem}
+#homeInviteSlot #inviteQrZoom{grid-area:qr;width:64px;height:64px}
+#homeInviteSlot #inviteQr{padding:3px;border-radius:var(--sc-radius-sm)}
+#homeInviteSlot #inviteQrZoom[aria-expanded="true"]{width:min(240px,60vw);height:min(240px,60vw)}
+#homeInviteSlot #inviteQrZoom[aria-expanded="true"] #inviteQr{padding:var(--sc-space-sm)}
+@media(min-width:820px){#homeInviteSlot #roomInvite{grid-template:"head link qr" 1fr "how link qr" 1fr/minmax(0,1fr) minmax(0,28rem) auto}#homeInviteSlot .room-link{margin:0}}
 @media(min-width:820px){#homePanel .glance{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 @media(max-width:360px){#homePanel .home-actions{grid-template-columns:minmax(0,1fr)}}
@@ -682,7 +692,6 @@ input[type="file"]:disabled::file-selector-button{background:var(--button-disabl
 #homePanel .home-grid{margin:0}
 #dashboard #homePanel>details,#dashboard #homePanel .home-card{margin:0;padding:2px var(--sc-space-lg);border:var(--hair);border-radius:var(--r-md);background:var(--card)}
 #dashboard #homePanel>details[open],#dashboard #homePanel .home-card[open]{padding-bottom:14px}
-#homeInviteSlot .invite{margin:0;padding:14px var(--sc-space-lg);border:var(--hair);background:var(--card)}
 /* Queue pane. */
 #queuePanel .contribute{padding:14px var(--sc-space-lg)}
 #queuePanel .queue-add-links :is(a,button){border:var(--hair);border-radius:var(--sc-radius-sm)}
