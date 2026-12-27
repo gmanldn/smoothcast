@@ -69,6 +69,8 @@ def start(window: object, address: str) -> None:
         window._mesh_scan_sig = None                 # type: ignore[attr-defined]
         service = mesh_service.MeshService(config)
         service.state = "starting"
+        # A clone takes a fresh identity by rebuilding: the pane must follow the new feed (#9317).
+        service.on_rebuilt = lambda: _attach_feed(window, service, portal)
         sender = getattr(remote, "server", None)
         if sender is not None:
             sender.set_control_pressure(service.control_pressure)
