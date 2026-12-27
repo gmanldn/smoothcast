@@ -77,6 +77,22 @@ def for_playback(chapters, duration: object) -> list[dict]:
     return out[:4]
 
 
+def room_fields(chapters, duration: object, auto: bool) -> dict:
+    """Room status fields for our own cast's chapters; ``{}`` when the file has none.
+
+    ``chapters`` lists what the room may jump to (#39); ``skip_marks`` and ``skip_auto``
+    appear only when a chapter names an intro or recap (#9330).
+    """
+    if not chapters:
+        return {}
+    fields: dict = {"chapters": [{"start": round(float(c.start), 2), "title": str(c.title)[:80]}
+                                 for c in chapters[:128]]}
+    marks = for_playback(chapters, duration)
+    if marks:
+        fields["skip_marks"], fields["skip_auto"] = marks, auto
+    return fields
+
+
 def common_segment(a: list[int], b: list[int], hop_s: float, min_s: float = MIN_INTRO_S, max_s: float = MAX_INTRO_S) -> dict | None:
     """Longest common run of equal hashes at the SAME offset in both openings (intro starts at similar times).
     Allows a start shift of up to 60 s between episodes (cold open lengths differ)."""
