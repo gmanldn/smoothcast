@@ -360,3 +360,20 @@ def test_malformed_catalogue_and_stream_envelopes_preserve_healthy_siblings(tmp_
 
     rows, complete = sa.search("big buck bunny", reg.active(), fetch)
     assert [row["id"] for row in rows] == [A] and complete is False
+
+
+def test_signature_tracks_capabilities_order_and_hides_manifest_addresses():
+    first = {"url": "https://example.org/private-config/manifest.json", "on": True,
+             "manifest": {"name": "Example", "version": "1", "stream": {"types": ["movie"], "prefixes": ["tt"]}}}
+    second = {"url": "https://other.example.org/manifest.json", "on": True,
+              "manifest": {"name": "Other", "search": [["movie", "top"]]}}
+    key = sa.signature([first, second])
+    assert len(key) == 64 and all(c in "0123456789abcdef" for c in key)
+    assert "private-config" not in key
+    assert sa.signature([dict(reversed(list(first.items()))), second]) == key
+    assert sa.signature([second, first]) != key
+    for changes in ({"version": "2"}, {"name": "Renamed"}, {"search": [["movie", "new"]]},
+                    {"stream": {"types": ["series"], "prefixes": ["tt"]}},
+                    {"stream": {"types": ["movie"], "prefixes": ["other"]}}):
+        modified = {**first, "manifest": {**first["manifest"], **changes}}
+        assert sa.signature([modified, second]) != key
