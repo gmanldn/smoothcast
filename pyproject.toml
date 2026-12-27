@@ -307,6 +307,7 @@ py-modules = [
     "house_history",
     "house_library",
     "house_rules",
+    "house_verify",
     "hover_coalescer",
     "http_listener",
     "hw_encoder_state",
