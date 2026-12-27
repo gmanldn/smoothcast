@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import random
 import sys
+import time
 
 import pytest
 
@@ -43,9 +44,15 @@ def files(cluster, pattern: str = "*.mp4*") -> list[Path]:
 
 def copies(cluster) -> dict[str, str]:
     """Title -> stage of B's copy receipts, as the room publishes them."""
+    time.sleep(0.5)                     # the room rate-limits status polls
     status, data, _ = cluster.nodes[1].client.request("GET", "/api/status")
+    for _attempt in range(10):
+        if status != 429:
+            break
+        time.sleep(1.0)
+        status, data, _ = cluster.nodes[1].client.request("GET", "/api/status")
     assert status == 200, data
-    return {row["title"]: row["stage"] for row in data.get("library_copies", [])}
+    return {row["title"]: row["stage"] for row in data["state"].get("library_copies", [])}
 
 
 def stage_is(cluster, title: str, stage: str, timeout: float = 30.0) -> None:
@@ -64,7 +71,8 @@ def offer(cluster, path_name: str, title: str, size: int = SIZE, seed: int = SEE
 def copy(cluster, title: str) -> None:
     key, = {item for _origin, name, item in cluster.shared_items(1) if name == title}
     room = cluster.nodes[1].client
-    _code, state, _ = room.request("GET", "/api/status")
+    _code, reply, _ = room.request("GET", "/api/status")
+    state = reply.get("state", {})
     status, data, _ = room.request("POST", "/api/action", {
         "action": "queue_add_key", "key": key, "queue_revision": state.get("queue_revision", 0),
         "queue_command_id": f"copy-{key.replace(':', '-')}"})
