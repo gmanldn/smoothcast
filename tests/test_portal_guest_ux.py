@@ -535,13 +535,15 @@ const reply=(status,body)=>({status,ok:status>=200&&status<300,json:async()=>bod
     subprocess.run(["node", "-"], input=harness + restore + scenario, check=True, text=True, timeout=30)
 
 def test_update_notice_focuses_recovery_action():
-    """A stale remote must offer a reachable reload button to keyboard users."""
+    """A stale remote offers recovery in the existing version control, not a popup."""
     text = portal._HTML
     start = text.index("function showUpdateNotice(){")
     end = text.index("function matchingBuild(", start)
     notice = text[start:end]
-    assert 'document.getElementById("updateNotice").hidden=false' in notice
-    assert 'document.getElementById("reloadNow").focus?.({preventScroll:true})' in notice
+    assert 'notice.hidden=true' in notice
+    assert 'btn.dataset.pageRollPending="1"' in notice
+    assert 'if(chooserWasOpen)document.getElementById("updateBtn")?.focus?.({preventScroll:true})' in notice
+    assert 'document.getElementById("updateNotice").hidden=false' not in notice
 
 
 def test_mesh_panel_uses_shared_semantic_theme_instead_of_dark_literals():
