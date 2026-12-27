@@ -117,12 +117,14 @@ CSS += r"""
   border-radius:var(--sc-radius-button,var(--sc-radius-sm));
 }
 #dashboard #queuePanel #queue>[data-queue-id]:not(.pinned) .queue-actions>button[data-queue-action="remove"]:not(:disabled),
+#dashboard #queuePanel #queue>.queue-item.pinned .queue-actions>button.queue-remove-action:not(:disabled),
 #dashboard #queuePanel :is(#removeSelectedQueue,#clearQueue):not(:disabled){
   background:linear-gradient(135deg,var(--negative-fill),var(--negative-fill-end));
   color:var(--negative-text);border:1px solid var(--negative-line);box-shadow:none;
 }
 @media(prefers-contrast:more),(forced-colors:active){
 #dashboard #queuePanel #queue>[data-queue-id]:not(.pinned) .queue-actions>button[data-queue-action="remove"]:not(:disabled),
+#dashboard #queuePanel #queue>.queue-item.pinned .queue-actions>button.queue-remove-action:not(:disabled),
 #dashboard #queuePanel :is(#removeSelectedQueue,#clearQueue):not(:disabled){
   background:var(--negative-fill);color:var(--negative-text);
   border-color:var(--negative-line);box-shadow:none;
