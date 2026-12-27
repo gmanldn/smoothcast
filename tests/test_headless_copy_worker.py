@@ -6,6 +6,14 @@ import threading
 import headless_portal
 
 
+def test_the_daemon_room_publishes_its_copy_receipts():
+    import headless_owner
+    host = headless_portal.HeadlessPortalHost(headless_owner.HeadlessOwner(), cfg={},
+                                              save=lambda cfg: None)
+    host._portal_copy_receipts = {"a": {"id": "a", "title": "Alpha", "stage": "waiting"}}
+    assert [row["stage"] for row in host.status()["library_copies"]] == ["waiting"]
+
+
 def test_a_copy_runs_without_a_desktop_dispatcher_and_reports_back(monkeypatch):
     import ui_async
     monkeypatch.setattr(ui_async, "_dispatcher", None)

@@ -351,6 +351,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 "can_set_captions": self.owner.youtube_captions() is not None,
                 "queue": queue, "queue_total": len(queue),
                 "queue_revision": self._portal_observe_queue(), **self.receivers.view(),
+                "library_copies": self._portal_copy_status(),
                 "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None,
                 "levels": self.owner.playback_levels(item) if active else None,
                 "levels_note": self.owner.levels_note(item) if active else None,
