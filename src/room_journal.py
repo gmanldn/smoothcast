@@ -23,15 +23,15 @@ import re
 import stat
 import threading
 import time
-import zlib
 from pathlib import Path
 
 import room_checkpoint
 import room_store
 import store
+from room_journal_codec import MAX_RECORD_BYTES, encode
+from room_journal_codec import decode as _decode, unique_object as _unique_object
 
 SCHEMA = 1
-MAX_RECORD_BYTES = 4096
 MAX_RECOVERY_RECORDS = 100_000
 MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 JOURNAL_NAME = "room-journal.log"
@@ -39,60 +39,8 @@ COMMIT_SUFFIX = ".commit"
 COMMIT_SCHEMA = 1
 MAX_COMMIT_BYTES = 256
 GROUP_WINDOW = 0.002  # seconds a commit waits for other edits to join it (#9375)
-_FIELDS = ("seq", "kind", "item", "title", "index", "key")
-_KINDS = frozenset((room_store.ADD, room_store.REMOVE, room_store.MOVE, room_store.CLEAR))
 _HEADER = b"# smoothcast room journal schema 1\n"
 _HEADER_RE = re.compile(rb"# smoothcast room journal schema (\d+)\n")
-
-
-def encode(event: room_store.Event, key: str) -> bytes:
-    """One checksummed JSON line for a committed event and its idempotency key."""
-    fields = {name: getattr(event, name) for name in _FIELDS if name != "key"}
-    fields["key"] = key
-    payload = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return b"%08x %s\n" % (zlib.crc32(payload), payload)
-
-
-def _unique_object(pairs):
-    """A valid checksum must not legitimise ambiguous JSON fields."""
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError("duplicate journal JSON key")
-    return obj
-
-
-# Reused: building a decoder per line was a fifth of a 10,000-record recovery.
-_JSON = json.JSONDecoder(object_pairs_hook=_unique_object)
-
-
-def _decode(line: bytes) -> tuple[room_store.Event, str] | None:
-    if not line or len(line) > MAX_RECORD_BYTES:
-        return None
-    crc_hex, _, payload = line.partition(b" ")
-    if not payload:
-        return None
-    try:
-        crc = int(crc_hex, 16)
-    except ValueError:
-        return None
-    if zlib.crc32(payload) != crc:
-        return None
-    try:
-        fields = _JSON.decode(payload.decode("utf-8"))
-    except (ValueError, RecursionError):
-        return None
-    if not isinstance(fields, dict) or set(fields) != set(_FIELDS):
-        return None
-    if not (type(fields["seq"]) is int and type(fields["kind"]) is str
-            and type(fields["item"]) is str and type(fields["title"]) is str
-            and type(fields["index"]) is int and type(fields["key"]) is str):
-        return None
-    kind = fields["kind"]
-    if kind not in _KINDS or (kind != room_store.CLEAR and not fields["item"]):
-        return None  # a checksummed record the store could never have committed
-    event = room_store.Event(fields["seq"], fields["kind"], fields["item"],
-                             fields["title"], fields["index"])
-    return event, fields["key"]
 
 
 class JournalRecoveryError(RuntimeError):
