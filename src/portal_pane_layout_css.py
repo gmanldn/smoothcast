@@ -128,6 +128,8 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 /* A wrapped masthead keeps Donate on the logo row, so no third row appears. */
 @media(min-width:561px) and (max-width:960px){#appBar:has(#donateButton):has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand{flex-basis:calc(100% - 7.5rem)}}
 @media(min-width:561px) and (max-width:760px){#appBar:has(#donateButton):has(#barNow:not([hidden])) .brand{flex-basis:calc(100% - 7.5rem)}}
+/* A crowded narrow desktop masthead has no room for the word either (issue 10075). */
+@media(min-width:961px) and (max-width:1024px){#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .donate-btn{padding:0}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .donate-label{display:none}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .donate-heart{display:inline}}
 @media(forced-colors:active){#appBar .donate-btn{border:2px solid ButtonText}}
 """
 
