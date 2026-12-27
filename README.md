@@ -67,7 +67,7 @@ The web room URL is printed in the terminal when available. If the service fails
 
 Platform-specific setup scripts under `setup/` remain available for explicit installation, dependency repair and Python provisioning. See [setup/README.md](setup/README.md). Native shortcuts open the installed `sc.py`. Version lookup remains side-effect free: `python3 sc.py --version` (Unix), `py -3 sc.py --version` (Windows).
 
-**Cross-platform status:** Linux, macOS and Windows have automated setup and installed-wheel contracts. Native Linux/Windows regression evidence and the temporary macOS advisory exception are documented in [platform status](docs/PLATFORM_STATUS.md). Physical receiver and packaged-install acceptance remain separate.
+**Cross-platform status:** Linux, macOS and Windows have automated setup and installed-wheel contracts. What is measured per system is in [platform status](docs/PLATFORM_STATUS.md). Physical receiver and packaged-install acceptance remain separate.
 
 ### FFmpeg compatibility
 
