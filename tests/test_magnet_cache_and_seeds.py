@@ -1,5 +1,8 @@
 """#8137: measured seeders sort magnet results; repeat searches come from a bounded cache."""
 import hashlib
+import threading
+
+import pytest
 
 import find_schema
 import magnet_cache
@@ -309,3 +312,89 @@ def test_a_batch_the_trackers_barely_know_costs_no_more_than_the_tries():
     trackers = [f"https://{n}.example.org/announce" for n in range(3)]
     assert tracker_probe.seeders_many(fetch, trackers, hashes) == {hashes[0]: 4}
     assert len(asked) == 2
+
+
+def _warm(monkeypatch, la, tmp_path):
+    """A provider whose next streamed search finds one title already held."""
+    held = {"policy": dict(la.magnet_sources.DEFAULT_POLICY, trackers=[]), "cancelled": False,
+            "answer": ([{"id": "a" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}], True),
+            "during": lambda: None, "events": []}
+    now = [0.0]
+    monkeypatch.setattr(la, "_MAGNET_CACHE", magnet_cache.Cache(clock=lambda: now[0]))
+    monkeypatch.setattr(la.stremio_addons.paths, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr(la.CommandProvider, "magnet_search_available", lambda self: True)
+    monkeypatch.setattr(la.CommandProvider, "_refresh_trackers", lambda self: None)
+    monkeypatch.setattr(la.CommandProvider, "_measure_seeds", lambda *args: None)
+    monkeypatch.setattr(la.magnet_sources.Policy, "read", lambda self: dict(held["policy"]))
+    _addon_rows(monkeypatch, la, lambda: [])
+
+    def lane(self, text, addons, cancelled, on_source, cap):
+        def join():
+            held["events"].append(("asked",))
+            held["during"]()
+            return held["answer"]
+        return join
+
+    monkeypatch.setattr(la.CommandProvider, "_addon_lane", lane)
+    provider = object.__new__(la.CommandProvider)
+    provider.launcher, provider.search_curl = "fixture", "fixture"
+    provider.search_magnets("Sintel", lambda: False)
+    held["events"].clear()
+    held["clock"] = now
+    held["search"] = lambda: provider.search_magnets(
+        "Sintel", lambda: held["cancelled"],
+        on_source=lambda source, rows: held["events"].append((source, [r["id"] for r in rows])))
+    return held
+
+
+def test_streamed_refresh_shows_held_rows_first_and_the_new_answer_replaces_them(monkeypatch, tmp_path):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    warm["answer"] = ([{"id": "b" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}], True)
+    found = warm["search"]()
+    assert warm["events"] == [("retained", ["a" * 40]), ("asked",)]
+    assert [r["id"] for r in found] == ["b" * 40] and found.complete is True
+
+
+@pytest.mark.parametrize("failure", ["busy", "silent"])
+def test_streamed_refresh_that_cannot_run_keeps_held_rows_as_incomplete(monkeypatch, tmp_path, failure):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    warm["answer"] = ([], False)
+    if failure == "busy":
+        monkeypatch.setattr(la, "_MAGNET_SEARCH_SLOT", threading.BoundedSemaphore(1))
+        assert la._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+    found = warm["search"]()
+    assert [r["id"] for r in found] == ["a" * 40] and found.complete is False
+    assert la.magnet_search_response(found)["incomplete"] is True
+
+
+@pytest.mark.parametrize("change", ["policy", "expiry", "revoked"])
+def test_streamed_refresh_failure_never_returns_rows_no_longer_allowed(monkeypatch, tmp_path, change):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    warm["answer"] = ([], False)
+    warm["during"] = {
+        "policy": lambda: warm["policy"].update(result_limit=1),
+        "expiry": lambda: warm["clock"].__setitem__(0, magnet_cache.TTL),
+        "revoked": lambda: warm.__setitem__("cancelled", True)}[change]
+    with pytest.raises(la.LinkError) as refused:
+        warm["search"]()
+    assert refused.value.status == (403 if change == "revoked" else 502)
+
+
+def test_revoked_or_reconfigured_streamed_search_emits_no_held_rows(monkeypatch, tmp_path):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    warm["policy"]["result_limit"] = 1
+    warm["search"]()
+    assert warm["events"] == [("asked",)]
+    warm["events"].clear()
+    warm["cancelled"] = True
+    with pytest.raises(la.LinkError) as gone:
+        warm["search"]()
+    assert gone.value.status == 403 and warm["events"] == []
