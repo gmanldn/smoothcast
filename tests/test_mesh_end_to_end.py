@@ -81,6 +81,7 @@ def test_three_daemons_find_each_other(fault):
         for index in range(3):
             mesh_cluster.wait_for(lambda i=index: len(cluster.peers(i)) == 3, f"node {index} never listed 3",
                                   max(0.0, deadline - time.monotonic()))
+        assert cluster.peers(0) == cluster.peers(1) == cluster.peers(2)
 
 
 def test_one_library_gains_and_loses_a_file_on_every_computer(tmp_path):
@@ -114,7 +115,9 @@ def test_a_partitioned_computer_converges_after_healing(tmp_path):
         indexed(cluster, 0, 1)
         indexed(cluster, 1, 1)
         wait_titles(cluster, {2: ["Bravo Film"]}, time.monotonic() + LISTED_WITHIN_S, "same side")
-        time.sleep(12)          # long enough for a poll across the cut to fail
+        cut = {(0, 1), (1, 0), (0, 2), (2, 0)}       # a library poll has failed each way
+        mesh_cluster.wait_for(lambda: cluster.proxy.cut_rooms >= cut,
+                              f"polls refused only on {cluster.proxy.cut_rooms}", 25)
         assert titles(cluster, 0) == [] and titles(cluster, 2) == ["Bravo Film"]
         cluster.proxy.heal()
         deadline = time.monotonic() + LISTED_WITHIN_S
