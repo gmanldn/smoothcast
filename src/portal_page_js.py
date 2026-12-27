@@ -5411,7 +5411,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       missing.length?"Live metadata not checked: "+missing.join(", ")+". Cached matches may still be shown.":"",
       incomplete.length?"Partial live metadata: "+incomplete.join(", ")+". More titles may exist.":"",
       typeof response.discovery_error==="string"&&response.discovery_error?"Incomplete search: "+response.discovery_error:"",
-      response.incomplete===true?"Incomplete search: one of the addons did not answer. The others may have more results.":""].filter(Boolean).join(" ");
+      response.incomplete===true&&!response.discovery_error?"Incomplete search: one of the addons did not answer. The others may have more results.":""].filter(Boolean).join(" ");
   }
   // #8070: identified-kind chip + change menu; the override lives in page memory only (session).
   const kindNames={show:"TV show",film:"Film",music:"Music",book:"Book",unknown:"Not sure"};
