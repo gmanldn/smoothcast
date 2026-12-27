@@ -53,14 +53,18 @@ import task_runtime
 import update_admission
 
 MAX_LINK = 1500
-MAX_BYTES = 2 * 1024**3
-FREE_RESERVE = 512 * 1024**2
+# Free disk space is the only size limit (owner, 26 December 2026). MAX_BYTES just rejects absurd
+# numbers; the sandbox launchers hold the same per-file bound.
+MAX_BYTES = 1 << 40
+FREE_RESERVE = 512 * 1024**2     # a running download stops here
+START_RESERVE = 2 * 1024**3      # left over on top of the file before a download may start
 MAX_FILES = 128
 MAX_PENDING = 4
 MAX_RECORDS = 24
-MAX_CACHE_BYTES = 8 * 1024**3
 MAX_CACHE_DIRECTORIES = 128
 MAX_SECONDS = 1800
+SIZED_BYTES = 2 * 1024**3        # a file up to this size gets MAX_SECONDS; larger ones pro rata
+MAX_JOB_SECONDS = 12 * 3600      # one lane serves the room, so even a huge file ends eventually
 MEDIA_SUFFIXES = frozenset({
     ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".ts",
     ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav",
@@ -375,7 +379,7 @@ def _parse_torrent(data: bytes, identity: str, *, max_files: int = MAX_FILES) ->
         before = total
         total += size
         if total > MAX_BYTES:
-            raise LinkError(413, "That torrent is larger than the 2 GiB download limit.")
+            raise LinkError(413, "That torrent is larger than SmoothCast can handle.")
         entries.append((size, -index, relative, before))
     pieces = info.get(b"pieces")
     if (not isinstance(pieces, bytes) or not total
@@ -489,14 +493,24 @@ def _tree_bytes(root: Path) -> int:
     return total
 
 
-def _reserve_cache_capacity(root: Path) -> None:
-    """Bound retained staging without deleting a possibly queued/playing file.
+def job_seconds(size: int) -> float:
+    """Time allowance for a download of *size* bytes: never slower than 2 GiB in 30 minutes."""
+    return min(float(MAX_JOB_SECONDS), MAX_SECONDS * max(1.0, size / SIZED_BYTES))
 
-    One writer and one active job reserve their full maximum payload size.
-    Count even old, unindexed job directories; eviction of a journal receipt
-    never implies permission to unlink the corresponding media.
+
+def _spare_bytes(directory: Path) -> int:
+    """Bytes a new download may use while leaving the computer room to work."""
+    return max(0, shutil.disk_usage(directory).free - START_RESERVE)
+
+
+def _reserve_cache_capacity(root: Path) -> None:
+    """Bound the number of retained jobs without deleting a possibly queued/playing file.
+
+    Their size is bounded by free disk space alone. Count even old, unindexed
+    job directories; eviction of a journal receipt never implies permission to
+    unlink the corresponding media.
     """
-    total = count = 0
+    count = 0
     for directory in root.iterdir():
         if not JOB_ID.fullmatch(directory.name):
             continue
@@ -504,9 +518,6 @@ def _reserve_cache_capacity(root: Path) -> None:
         metadata = directory.lstat()
         if not stat.S_ISDIR(metadata.st_mode) or count >= MAX_CACHE_DIRECTORIES:
             raise LinkError(507, "Acquisition cache requires owner review before more downloads.")
-        total += _tree_bytes(directory)
-        if total + MAX_BYTES > MAX_CACHE_BYTES:
-            raise LinkError(507, "Acquisition cache is full. Existing media is preserved.")
 
 
 def _safe_media(root: Path, path: Path) -> Path:
@@ -1387,11 +1398,16 @@ class CommandProvider:
         return ("Worker configured; OS isolation is not verified. "
                 + ("Enabled on next room restart." if row["enabled_by_owner"] else "Owner permission is off."))
 
-    def _run(self, executable, args, directory, cancelled, progress, deadline, watch=None):
+    def _run(self, executable, args, directory, cancelled, progress, deadline, watch=None, needed=0):
         if cancelled():
             raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
-        if shutil.disk_usage(directory).free < FREE_RESERVE + MAX_BYTES:
-            raise LinkError(507, "There is not enough space on the SmoothCast computer for that download.")
+        spare = _spare_bytes(directory)
+        if not spare or spare < needed:
+            raise LinkError(507, "There is not enough space on the SmoothCast computer for that download"
+                            + (f" ({needed / 1e9:.1f} GB)." if needed >= 1e8 else "."))
+        started = time.monotonic()
+        # The worker reports the real size as it goes, and a larger file earns more time.
+        until = [deadline]
         command = [self.launcher, str(executable), *args]
         kwargs = {"start_new_session": True} if os.name == "posix" else {}
         try:
@@ -1411,6 +1427,8 @@ class CommandProvider:
                         try:
                             done = int(match[1])
                             total = int(match[2]) if match[2].isdigit() else None
+                            if total:
+                                until[0] = max(until[0], started + job_seconds(total))
                             progress(done, total)
                         except Exception:  # noqa: BLE001 - keep draining or the worker blocks on a full pipe
                             continue
@@ -1418,7 +1436,7 @@ class CommandProvider:
                 return
 
         runtime = task_runtime.shared()
-        reader_scope = runtime.scope(deadline=max(0.0, deadline - time.monotonic()))
+        reader_scope = runtime.scope(deadline=float(MAX_JOB_SECONDS))
 
         def read_progress_task(_scope: task_runtime.Scope) -> None:
             read_progress()
@@ -1435,10 +1453,10 @@ class CommandProvider:
             while process.poll() is None:
                 if cancelled():
                     raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
-                if time.monotonic() >= deadline:
+                if time.monotonic() >= until[0]:
                     raise LinkError(504, "The download took too long and was stopped.")
                 if _tree_bytes(directory) > MAX_BYTES or shutil.disk_usage(directory).free < FREE_RESERVE:
-                    raise LinkError(507, "The SmoothCast computer has reached its download storage limit.")
+                    raise LinkError(507, "The SmoothCast computer ran out of space, so the download was stopped.")
                 if watch is not None and time.monotonic() >= next_watch:
                     next_watch = time.monotonic() + 1.0
                     try:
@@ -1481,6 +1499,7 @@ class CommandProvider:
         deadline = time.monotonic() + MAX_SECONDS
         tool = self.tools[source.kind]
         if source.kind == "youtube":
+            limit = max(1, min(limit, _spare_bytes(directory)))  # yt-dlp refuses a larger file itself
             stage("downloading")
             self._run(tool, [
                 "--ignore-config", "--no-cache-dir", "--no-playlist", "--no-cookies",
@@ -1563,7 +1582,8 @@ class CommandProvider:
                         metadata(seconds)
                         reported = True
             self._run(tool, bt_download_args(common, payload, selected.index, str(clean)),
-                      directory, cancelled, progress, deadline, **({"watch": watch} if watch else {}))
+                      directory, cancelled, progress, deadline, needed=selected.size,
+                      **({"watch": watch} if watch else {}))
             path = _safe_media(payload, payload / selected.relative)
             if path.stat().st_size != selected.size:
                 raise LinkError(422, "Torrent media size does not match verified metadata.")
