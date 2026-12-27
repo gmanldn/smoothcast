@@ -5,8 +5,6 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace as NS
 
-import pytest
-
 import cast_path
 import decoder_fallback
 import portal_page_js
@@ -60,8 +58,7 @@ def test_delivered_step_reports_what_started_not_what_was_predicted():
 
 def test_queue_note_only_for_the_confirmed_non_direct_cast_on_this_receiver():
     node = shutil.which("node")
-    if node is None:
-        pytest.skip("node not installed")
+    assert node, "node is required"
     source = portal_page_js.__file__
     js = Path(source).read_text(encoding="utf-8")
     start = js.index("function deliveryNote(state){")
