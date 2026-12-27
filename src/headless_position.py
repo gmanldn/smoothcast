@@ -221,7 +221,8 @@ class StreamClock:
             if end is None or position is None or self._display_state not in ("PLAYING", "BUFFERING"):
                 return None
             ahead = self._offset + end * self._speed - position
-            return ahead if ahead >= 0 else None
+            # A measured exhausted buffer is zero, not missing telemetry.
+            return max(0.0, ahead) if math.isfinite(ahead) else None
 
     def value(self) -> float | None:
         with self._lock:
