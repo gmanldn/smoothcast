@@ -41,6 +41,10 @@ def note(part: Path, reply) -> None:
     """Remember whether the computer now sending this file can vouch for all of it."""
     if reply.getheader("X-SmoothCast-Digest") == "sha256":
         marker(part).touch()
+    elif reply.status == 206 and marker(part).exists():
+        # A resumed copy inherits the original whole-file verification
+        # requirement. A legacy holder cannot downgrade it.
+        raise Interrupted("The other computer cannot confirm this resumed copy yet.")
     else:
         marker(part).unlink(missing_ok=True)
 
