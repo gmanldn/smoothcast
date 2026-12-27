@@ -1,6 +1,7 @@
 """Magnet results carry a media kind and an honest unknown seed count (#2070)."""
 import json
 
+import js_slice
 import portal
 
 LICENCE = "https://creativecommons.org/publicdomain/zero/1.0/"
@@ -64,9 +65,7 @@ def test_magnet_row_selection_and_retention_respect_expanded_capacity():
     limit = re.search(r"const magnetResultLimit=(\d+);", html)
     assert limit is not None and int(limit.group(1)) == magnet_sources.MAX_RESULTS == 50
     assert 'id="magnetSettingLimit" type="number" min="1" max="50"' in html
-    start = html.index("function boundedMagnetRows(response)")
-    end = html.index("// #8070:", start)
-    helpers = html[start:end]
+    helpers = js_slice.functions(html, "boundedMagnetRows", "retainUnavailableRows")
     assert "boundedMagnetRows(response).map" in html
     checks = r"""
 const assert=require("node:assert/strict");
