@@ -158,10 +158,16 @@ class MeshPlaybackSource:
             data = self._get(url, generation, offset, length, self._remaining(deadline))
         except Stalled:
             self._stalls += 1
-            if self._stalls >= STALLS_BEFORE_FAILOVER:
-                self._stalls = 0
-                self._fail_over(deadline, lost=url)
-            raise
+            if self._stalls < STALLS_BEFORE_FAILOVER:
+                raise
+            self._stalls = 0
+            if not self._fail_over(deadline, lost=url):
+                raise
+            # A verified replacement is ready: finish this read rather than
+            # forcing the decoder to reconnect. Keep the original read budget.
+            with self._origin_lock:
+                url, generation = self._url, self._generation
+            data = self._get(url, generation, offset, length, self._remaining(deadline))
         self._stalls = 0
         # A peer can disappear during GET. Include this completed block in the
         # witness before any transition, so the replacement must match it too.
