@@ -181,6 +181,8 @@ def test_named_button_style_inventory():
                            ("button_glass_text", "button_glass_to")),
         "Mint Pulse": (("queue_vote_text", "queue_vote"),
                        ("queue_vote_on_text", "queue_vote_on")),
+        "Ember Glow": (("negative_text", "negative_fill"),
+                       ("negative_text", "negative_fill_end")),
     }
 
 
@@ -264,3 +266,18 @@ def test_queue_vote_green_is_scoped_to_queue_buttons():
     assert re.search(r'#queuePanel \.queue-actions button\.vote\{background:var\(--queue-vote\);border:1px solid var\(--queue-vote-line\);color:var\(--queue-vote-text\)\}', CSS)
     assert re.search(r'#queuePanel \.queue-actions button\.vote\.on\{background:var\(--queue-vote-on\);color:var\(--queue-vote-on-text\)\}', CSS)
     assert ".vote{background:var(--vote);" in CSS
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_ember_glow_exact_palette_and_outline(scheme):
+    colours = dt.SCHEMES[scheme]
+    assert colours["negative_fill"] == "#FFC58A"
+    assert colours["negative_fill_end"] == "#FF9D50"
+    assert colours["negative_text"] == "#381B0B"
+    assert colours["negative_line"] == "#91430E"
+    for fill in ("negative_fill", "negative_fill_end"):
+        assert dt.contrast_ratio(colours["negative_text"], colours[fill]) >= 7
+        assert dt.contrast_ratio(colours["negative_line"], colours[fill]) >= 3
+        assert dt.FORCED[fill] == "ButtonFace"
+    assert dt.FORCED["negative_text"] == "ButtonText"
+    assert dt.FORCED["negative_line"] == "ButtonBorder"
