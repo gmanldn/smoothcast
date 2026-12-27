@@ -3,11 +3,24 @@
 Pure and GTK-free. Every change is a command that either produces one numbered
 event or is rejected; the queue is always ``replay(events)``. Idempotency keys and
 revision fences are enforced here once, so adapters (window, portal, mesh) need not.
-Not wired into the portal yet.
+The headless core's ``RoomService`` uses this store; the desktop window injects
+``room_events.QueueStore`` instead.
+
+Invariants (SCR-Q3, #9373; each has a test in ``tests/test_room_store_properties.py``):
+
+* STABLE-ID: a queued item keeps its id through every move and edit of others.
+  Ids are chosen by the caller (the daemon uses the media path).
+* UNIQUE: an id appears at most once in Up Next.
+* NO-RESURRECTION: a removed item returns only through a new ADD command with a
+  new key; a retry or a replayed event never brings it back.
+* GAPLESS: event sequence numbers increase by one, starting at 1.
+* VALID-LOG: a command that could not be replayed is rejected, never recorded.
+The store knows nothing about playback: "playing is not in Up Next" is a view rule.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import secrets
+from dataclasses import dataclass, field, replace
 
 ADD, REMOVE, MOVE, CLEAR = "add", "remove", "move", "clear"
 
@@ -19,6 +32,11 @@ ADD, REMOVE, MOVE, CLEAR = "add", "remove", "move", "clear"
 # committed keys instead live as long as their retained journal records: reusing
 # one would create an unrecoverable duplicate key. Rejected keys stay bounded.
 MAX_SEEN_KEYS = 10_000
+COMPACT_RECORDS = 10_000           # journal segment length that starts a new one (#9374)
+
+
+class JournalWriteError(RuntimeError):
+    """A batch could not be made durable, so nothing changed."""
 
 
 @dataclass(frozen=True)
@@ -126,6 +144,8 @@ class RoomStore:
     journal: object | None = None       # optional durable committed-event log (#1231)
     recovery_notice: str | None = None  # user-visible note when a bad journal tail was quarantined (#2817)
     _folded: tuple | None = field(default=None, init=False, repr=False, compare=False)
+    journal_base: int = field(default=0, init=False)  # revision minus the segment's last seq
+    _segment_pending: bool = field(default=False, init=False, repr=False, compare=False)
     # Only journal-backed committed receipts; bounded by the journal's record
     # limit. Values reference existing events, not copies of their payloads.
     _durable_seen: dict[str, Event] = field(default_factory=dict, init=False, repr=False, compare=False)
@@ -133,6 +153,35 @@ class RoomStore:
     @property
     def revision(self) -> int:
         return len(self.events)
+
+    @property
+    def journaled(self) -> bool:
+        """Whether every accepted edit is being made durable."""
+        return self.journal is not None and not self._segment_pending
+
+    def adopt_journal(self, journal) -> bool:
+        """Make ``journal`` hold this queue from now on; a failed start is retried by the next edit."""
+        self.journal = journal
+        self._segment_pending = True
+        return self.compact()
+
+    def compact(self, queue=None, revision: int | None = None) -> bool:
+        """Atomically start a journal segment holding just ``queue`` (default: the current one).
+
+        Also the one-write commit of a batch: ``queue`` and ``revision`` then describe its result.
+        """
+        queue = self.queue if queue is None else queue
+        stamp = secrets.token_hex(6)
+        records = [(Event(n, ADD, item, title), f"compact:{stamp}:{n}")
+                   for n, (item, title) in enumerate(queue, 1)]
+        if not self.journal.rewrite(records):
+            return False
+        self.journal_base = (self.revision if revision is None else revision) - len(records)
+        self._segment_pending = False
+        self._seen.update(self._durable_seen)
+        self._durable_seen.clear()  # keys dropped from disk are still answered from memory
+        self._trim_seen()
+        return True
 
     def _fold(self) -> tuple[list[tuple[str, str]], set]:
         """The replayed queue and its item-id set, folding only new events (#5970, #6029).
@@ -156,6 +205,11 @@ class RoomStore:
         elif not total:
             self._folded = None
         return queue, ids
+
+    def seed_fold(self, queue: list[tuple[str, str]], ids: set) -> None:
+        """Adopt recovery's already-folded view of all current events."""
+        if self.events:
+            self._folded = (self.events, len(self.events), self.events[-1], queue, ids)
 
     @property
     def queue(self) -> list[tuple[str, str]]:
@@ -215,7 +269,7 @@ class RoomStore:
         selected = set(paths)
         ordered = [item for item, _ in self.queue]
         if not selected.issubset(ordered):
-            return ()
+            return self._spend_key(key, "unknown_item")
         planned: list[Event] = []
 
         def event(action: str, item: str, index: int = -1) -> None:
@@ -234,17 +288,33 @@ class RoomStore:
                     event(MOVE, ordered[index], other)
                     ordered[index], ordered[other] = ordered[other], ordered[index]
         if not planned:
-            return ()
+            return self._spend_key(key, "no_change")
         if self.journal is not None:
-            raise RuntimeError("Atomic journal batch commit is unavailable")
+            if not hasattr(self.journal, "rewrite"):
+                raise RuntimeError("Atomic journal batch commit is unavailable")
+            queue = self.queue
+            for item_event in planned:
+                queue = apply(queue, item_event)
+            if not self.compact(queue, self.revision + len(planned)):
+                raise JournalWriteError("journal_unavailable")
         self.events.extend(planned)
         self._seen[key] = planned[-1]
         self._trim_seen()
         return tuple(planned)
 
+    def _spend_key(self, key: str, reason: str) -> tuple:
+        """A batch that did nothing stays that way: a late redelivery must not act (#9373)."""
+        self._seen[key] = Result(False, reason)
+        self._trim_seen()
+        return ()
+
     def _decide(self, cmd: Command) -> Result:
         if cmd.base_revision is not None and cmd.base_revision != self.revision:
             return Result(False, "stale_revision")
+        # VALID-LOG: one malformed field would poison every later replay.
+        if (not isinstance(cmd.item, str) or not isinstance(cmd.title, str)
+                or not _is_int(cmd.index)):
+            return Result(False, "bad_command")
         ids = self._fold()[1]
         if cmd.kind == ADD:
             if not cmd.item or cmd.item in ids:
@@ -257,7 +327,12 @@ class RoomStore:
         event = Event(self.revision + 1, cmd.kind, cmd.item, cmd.title, cmd.index)
         # Commit boundary: an event is committed only once durably journaled, so a
         # failed write never diverges the in-memory queue from the log (#1231).
-        if self.journal is not None and not self.journal.append(event, cmd.key):
+        if self._segment_pending and not self.compact():
+            return Result(False, "journal_unavailable")
+        if self.journal is not None and self.revision - self.journal_base >= COMPACT_RECORDS:
+            self.compact()  # failure leaves the longer segment, which is still valid
+        if self.journal is not None and not self.journal.append(
+                replace(event, seq=event.seq - self.journal_base), cmd.key):
             # An fsynced record with uncertain watermark publication is not
             # a confirmed rejection. Recover before retrying with a new key.
             if getattr(self.journal, "recovery_error", None) == "journal_commit_uncertain":

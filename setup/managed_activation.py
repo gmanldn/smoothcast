@@ -390,7 +390,7 @@ def _finish(root: Path, journal: dict, state: str, hook) -> str:
     return state
 
 
-def _rollback(root: Path, journal: dict, hook) -> str:
+def _rollback(root: Path, journal: dict, hook, outcome: str = "rolled_back") -> str:
     """Idempotent: restore the pre-activation reference, keep every release."""
     active = read_active(root)
     if active["current"] == journal["to"]:
@@ -398,7 +398,7 @@ def _rollback(root: Path, journal: dict, hook) -> str:
                                       "previous": journal["prev_before"],
                                       "seq": active["seq"] + 1,
                                       "runtime": _runtime_record(journal.get("runtime_before"))}, hook)
-    return _finish(root, journal, "rolled_back", hook)
+    return _finish(root, journal, outcome, hook)
 
 
 def _equivalent_release(root: Path, baseline: str, candidate: str) -> bool:
@@ -635,7 +635,10 @@ def recover(root: Path, *, clock: Callable[[], float] = time.time,
 
 def _settle(root: Path, journal: dict, hook) -> str:
     if read_active(root)["current"] == journal["to"]:
-        return _rollback(root, journal, hook)  # switched but never acknowledged
+        # A deferred switch never started, so superseding it is not a failed launch: a
+        # ``rolled_back`` mark would block the automatic retry of that build (#9351).
+        outcome = "aborted" if journal.get("state") == "awaiting_launch" else "rolled_back"
+        return _rollback(root, journal, hook, outcome)  # switched but never acknowledged
     return _finish(root, journal, "aborted", hook)
 
 

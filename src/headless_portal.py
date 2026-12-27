@@ -51,7 +51,7 @@ from headless_portal_ops import TRANSPORT_OPERATIONS, HeadlessOpsMixin  # noqa: 
 from headless_portal_preview import HeadlessPreviewMixin
 from headless_portal_transport import NO_RECEIVER_REASON, HeadlessTransportMixin  # noqa: F401
 from headless_recovery import UNREACHABLE
-from portal_errors import PortalRequestError
+from portal_errors import PortalRequestError, QUEUE_NOT_SAVED
 
 
 
@@ -161,8 +161,10 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         return [row["item"] for row in self.owner.room.snapshot()["queue"]["items"]]
 
     def _queue_command(self, kind: str, **fields) -> bool:
-        ok = bool(self.owner.room.command(
-            {"kind": kind, "key": secrets.token_hex(8), **fields})["ok"])
+        result = self.owner.room.command({"kind": kind, "key": secrets.token_hex(8), **fields})
+        if result.get("reason") in QUEUE_NOT_SAVED:
+            raise PortalRequestError(503, QUEUE_NOT_SAVED[result["reason"]])
+        ok = bool(result["ok"])
         if ok:
             if kind in {"remove", "clear"}:
                 self._forget_removed_mesh_copies()

@@ -227,7 +227,7 @@ def test_thumbnails_are_same_origin_receipts_fetched_without_the_title_switch(mo
     import portal_find_watch
 
     fetched, sent = [], []
-    provider = NS(launcher="/sandbox", archive_curl="/curl")
+    provider = NS(launcher="/sandbox", search_curl="/curl")
     server = NS(link_readiness_provider=provider, session_key_active=lambda _owner: True)
     payload = {"results": [{"id": VIDEO, "title": "Music"}]}
     portal_find_watch.decorate(server, "ann", "search_youtube", payload)

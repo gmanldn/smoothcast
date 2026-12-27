@@ -134,8 +134,11 @@ def describe(f: UpdateFacts) -> UpdateStatus:
         return make("preparing", "Preparing the switch…", "The current version keeps running until it is ready.",
                     "cancel")
     if f.journal_state == "awaiting_launch":
-        return make("awaiting_launch", "Update installed, awaiting launch",
-                    "The selected build has not confirmed startup yet. It is not a verified running update.")
+        detail = "The selected build has not confirmed startup yet. It is not a verified running update."
+        if running_id is not None and journal_target is not None and running_id != journal_target:
+            detail = (f"SmoothCast is still running build {short(running_id)}. "
+                      f"Restart SmoothCast to apply build {short(journal_target)}.")
+        return make("awaiting_launch", "Update installed, awaiting launch", detail)
     if f.journal_state == "switched":
         return make("confirming", "Waiting for the new version to confirm…",
                     "If it does not confirm, SmoothCast returns to the previous version.")

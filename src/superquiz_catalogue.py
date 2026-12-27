@@ -7,6 +7,7 @@ Ported from the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later). D
 from __future__ import annotations
 
 import superquiz_older
+import superquiz_reference
 import superquiz_specialist
 
 QUESTIONS: list[dict[str, object]] = [
@@ -462,3 +463,7 @@ QUESTIONS.extend([
 
 QUESTIONS.extend(superquiz_specialist.QUESTIONS)
 QUESTIONS.extend(superquiz_older.QUESTIONS)
+# Reference decks, after everything authored by hand: a prompt already asked there wins (#9870).
+_AUTHORED = {" ".join(q["question"].casefold().split()) for q in QUESTIONS}
+QUESTIONS.extend(q for q in superquiz_reference.QUESTIONS
+                 if " ".join(q["question"].casefold().split()) not in _AUTHORED)
