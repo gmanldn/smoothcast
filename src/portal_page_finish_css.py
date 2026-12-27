@@ -449,7 +449,23 @@ CSS += r"""
 #dashboard #findPanel .find-source{padding:0;border:0;background:transparent;box-shadow:none;min-width:0}
 #dashboard #findPanel .find-source button{width:100%;min-height:44px;padding-inline:var(--sc-space-xs);white-space:normal;overflow-wrap:anywhere}
 #dashboard #findPanel .find-source p{overflow-wrap:anywhere}
-#dashboard #findPanel #smartFindHint{margin:var(--sc-space-xs) 0 var(--sc-space-sm);font-size:.8rem}
+#dashboard #findPanel .find-field{display:flex;align-items:center;gap:var(--sc-space-xs);position:relative;padding:var(--sc-space-xs);padding-inline-start:var(--sc-space-sm);background:var(--card);border:1px solid var(--entry-outline);border-radius:var(--sc-radius-md)}
+#dashboard #findPanel .find-field:focus-within{border-color:var(--accent)}
+#dashboard #findPanel #findInput{flex:1 1 0;min-width:0;min-height:44px;border:0;background:transparent;box-shadow:none}
+#dashboard #findPanel #findInput::-webkit-search-cancel-button{display:none}
+#dashboard #findPanel .find-icon{flex:none;display:inline-grid;place-items:center;width:44px;min-width:44px;min-height:44px;padding:0;border:0;background:transparent;color:var(--muted);box-shadow:none}
+#dashboard #findPanel .find-icon:hover,#dashboard #findPanel .find-icon[aria-expanded="true"]{color:var(--text)}
+#dashboard #findPanel .find-icon[hidden]{display:none}
+#dashboard #findPanel #findSubmit{flex:none;min-height:44px;padding-inline:var(--sc-space-md)}
+#dashboard #findPanel #smartFindHint{position:absolute;top:100%;right:0;z-index:21;width:min(360px,100%);margin:var(--sc-space-xs) 0 0;padding:var(--sc-space-sm) var(--sc-space-md);background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-sm);box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:.8rem}
+#dashboard #findPanel #smartFindHint[hidden]{display:none}
+#dashboard #findPanel .find-pills{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:var(--sc-space-sm)}
+#dashboard #findPanel #findSourcePills{display:flex;flex-wrap:wrap;gap:6px;padding-inline-end:var(--sc-space-sm);border-inline-end:1px solid var(--line)}
+#dashboard #findPanel #findSourcePills button{min-height:44px;padding:var(--sc-space-sm) 13px;border-radius:var(--sc-radius-pill)}
+#dashboard #findPanel #findChips{display:contents}
+#dashboard #findPanel #findInfo{margin-inline-start:auto}
+@media(max-width:520px){#dashboard #findPanel #findSubmit{padding-inline:var(--sc-space-sm)}}
+@media(max-width:400px){#dashboard #findPanel .find-field{padding-inline-start:var(--sc-space-xs);gap:0}#dashboard #findPanel #findInput{padding-inline:var(--sc-space-xs)}}
 #dashboard #findPanel #findEmpty{padding:0;border:0;background:transparent;box-shadow:none}
 """
 

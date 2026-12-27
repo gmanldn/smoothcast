@@ -160,7 +160,7 @@ def test_find_has_explicit_sources_and_recovery_controls():
         assert html.count(f'id="{ident}"') == 1
     assert 'role="search" aria-label="Search shared libraries"' in html
     assert 'id="youtubeSearch" type="button"' in html
-    assert 'SmartFind searches shared libraries, YouTube and configured torrent catalogues in parallel' in html
+    assert 'SmartFind searches shared libraries, configured torrent catalogues and YouTube in parallel' in html
     assert 'input.dispatchEvent(new Event("input"));run()' in html
     assert 'if(ul.children.length)out.append(h,ul)' in html
     assert 'if(current!==generation||csrf!==session)return;' in html
@@ -177,9 +177,10 @@ def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
     assert 'id="magnetAuto"' not in html
     assert 'sc_magnet_fallback' not in html
     assert 'id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button>' in html
-    assert html.index('id="findInput"') < html.index('id="findSubmit"') < html.index('id="youtubeSearch"') < html.index('id="magnetSearch"')
-    assert 'id="youtubeSearch" type="button" class="secondary" aria-describedby=' in html
-    assert 'id="magnetSearch" type="button" class="secondary" aria-describedby=' in html
+    # Owner order (#10131): library, Magnet, YouTube; the two sources are compact pills.
+    assert html.index('id="findInput"') < html.index('id="findSubmit"') < html.index('id="magnetSearch"') < html.index('id="youtubeSearch"')
+    assert 'id="youtubeSearch" type="button" class="tiny secondary" aria-describedby=' in html
+    assert 'id="magnetSearch" type="button" class="tiny secondary" aria-describedby=' in html
     assert html.count('input.addEventListener("sc-find-external",request)') == 2
     assert 'sc-youtube-miss' not in html and 'sc-local-miss' not in html
     assert 'input.dispatchEvent(new Event("sc-find-external"))' in html
@@ -635,3 +636,25 @@ for(const reason of ["Magnet search is busy. Try again shortly.","Your addons di
     subprocess.run(["node", "-"], input=retain + coverage + checks,
                    text=True, check=True, timeout=30)
     assert 'response.discovery_error&&!results.length?"No fresh results."' in html
+
+
+def test_find_header_is_one_field_with_clear_info_and_smartfind():
+    """#10131: SmartFind and Clear are the only header buttons; the rest fold in."""
+    html = page()
+    start = html.index('<div class="find-field">')
+    field = html[start:html.index("</form>", start)]
+    order = [field.index(f'id="{ident}"') for ident in ("findInput", "findClear", "findSubmit")]
+    assert order == sorted(order) and field.count("<button") == 2
+    assert 'id="findClear" type="button" class="find-icon" aria-label="Clear search and filters" title="Clear (Esc)" hidden>' in field
+    assert '<label for="findInput" class="sr-only">' in html
+    assert "find-sources" not in html[html.index('id="findPanel"'):html.index('id="peoplePanel"')]
+    pills = html[html.index('<div class="find-pills">'):html.index('id="magnetAvailability"')]
+    assert pills.index('id="findSourcePills"') < pills.index('id="magnetSearch"') < pills.index('id="youtubeSearch"') < pills.index('id="findChips"') < pills.index('id="findInfo"')
+    assert 'id="findInfo" type="button" class="find-icon" aria-label="What SmartFind searches and sends" aria-expanded="false" aria-controls="smartFindHint">' in pills
+    assert 'id="smartFindHint" class="field-hint find-popover" hidden>' in pills
+
+
+def test_find_result_sections_run_library_magnet_youtube():
+    html = page()
+    order = [html.index(f'id="{ident}"') for ident in ("findResults", "magnetResultsPanel", "youtubeResultsPanel", "findOnlineOffers")]
+    assert order == sorted(order)
