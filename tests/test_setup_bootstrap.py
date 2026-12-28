@@ -455,7 +455,6 @@ class SetupContractTests(unittest.TestCase):
         with mock.patch.object(bootstrap, "venv_python", return_value=Path(sys.executable)), \
              mock.patch.object(bootstrap, "manager_for_linux", return_value="apt-get"), \
              mock.patch.object(bootstrap, "check_tools", return_value=[]), \
-             mock.patch.object(bootstrap, "gtk_required", return_value=False), \
              mock.patch.object(bootstrap, "venv_supported", return_value=False) as probe, \
              mock.patch.object(bootstrap, "privileged", side_effect=lambda command: command), \
              mock.patch.object(bootstrap, "checked_run") as run:

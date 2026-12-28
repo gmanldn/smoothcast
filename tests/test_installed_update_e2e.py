@@ -355,9 +355,9 @@ def test_6b_gtk_era_install_migrates_to_daemon_only_generation_with_real_probe(w
     world.web.green.add(TIP2)
     monkeypatch.setattr(managed_probe, "default_probe", _REAL_PROBE)
     monkeypatch.setenv("SMOOTHCAST_REQUIRE_GTK", "1")
-    monkeypatch.setattr(bootstrap, "gui_ok", lambda *a, **k: pytest.fail("GTK probed for a daemon-only release"))
     monkeypatch.setattr(bootstrap, "python_ok", lambda *a, **k: True)
-    monkeypatch.setattr(bootstrap, "works", lambda *a, **k: True)
+    monkeypatch.setattr(bootstrap, "works", lambda _python, code, **_: code != bootstrap.GUI_CHECK
+                        or pytest.fail("GTK probed for a daemon-only release"))
     monkeypatch.setattr(bootstrap, "check_tools", lambda *a, **k: [])
     monkeypatch.setattr(managed_probe, "daemon_importable", lambda *a, **k: True)
     logs: list[str] = []

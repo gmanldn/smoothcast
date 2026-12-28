@@ -31,6 +31,7 @@ import install_summary
 
 ROOT = Path(__file__).resolve().parents[1]
 VENV = ROOT / ".venv"
+# Only managed_probe asks this, to judge a GTK-era generation kept for rollback.
 GUI_CHECK = (
     "import gi; gi.require_version('Gtk','4.0'); "
     "gi.require_version('Adw','1'); "
@@ -97,15 +98,6 @@ class SetupError(RuntimeError):
     """Expected installer failure; retain the rollback and CLI error contract."""
 
 
-def gtk_required(env: dict[str, str] | None = None) -> bool:
-    """Compatibility shim for older launch callers; GTK provisioning is retired.
-
-    SMOOTHCAST_REQUIRE_GTK is intentionally ignored for new installations.
-    Historical generation validation lives separately in managed_probe.
-    """
-    return False
-
-
 def windows_packages(env: dict[str, str] | None = None) -> tuple[str, ...]:
     """Native Windows dependencies for the web-only runtime."""
     return WINDOWS_PACKAGES
@@ -114,11 +106,6 @@ def windows_packages(env: dict[str, str] | None = None) -> tuple[str, ...]:
 def macos_packages(env: dict[str, str] | None = None) -> tuple[str, ...]:
     """Native macOS dependencies for the web-only runtime."""
     return _MACOS_CORE
-
-
-def gui_ok(python: Path | str, *, env: dict[str, str] | None = None) -> bool:
-    """Compatibility shim: new installations have no native GUI to probe."""
-    return True
 
 
 def venv_site_flags(env: dict[str, str] | None = None) -> list[str]:
@@ -242,7 +229,7 @@ def venv_supported(python: Path | str) -> bool:
 def pick_runtime(candidates: list[Path | str], *,
                  env: dict[str, str] | None = None) -> Path:
     for candidate in candidates:
-        if python_ok(candidate) and gui_ok(candidate, env=env):
+        if python_ok(candidate):
             return Path(candidate)
     raise SetupError(
         "No usable Python 3.10+ interpreter was found after installing native "
@@ -253,15 +240,14 @@ def pick_runtime(candidates: list[Path | str], *,
 def install_linux(*, check: bool = False) -> tuple[Path, dict[str, str]]:
     candidates = [Path("/usr/bin/python3"), Path(sys.executable)]
     missing = check_tools()
-    ready = next((p for p in candidates
-                  if python_ok(p) and gui_ok(p)), None)
+    ready = next((p for p in candidates if python_ok(p)), None)
     manager = manager_for_linux()
     installed = venv_python()
     # A repair can reuse this runtime. Probe venv creation only if setup may
     # need to build a replacement, since ensurepip is slow on a busy host.
     venv_ready = bool(ready) and (
         manager != "apt-get"
-        or (installed.is_file() and python_ok(installed) and gui_ok(installed))
+        or (installed.is_file() and python_ok(installed))
         or venv_supported(ready)
     )
     if check:
@@ -349,12 +335,11 @@ def install_macos(*, check: bool = False) -> tuple[Path, dict[str, str]]:
                                     str(Path(prefix) / "sbin"), env.get("PATH", "")))
     candidates = [Path(prefix) / "bin" / "python3", Path(sys.executable)]
     missing = check_tools(env)
-    good = next((p for p in candidates
-                 if python_ok(p) and gui_ok(p, env=env)), None)
+    good = next((p for p in candidates if python_ok(p)), None)
     if not check and (good is None or missing):
         checked_run([brew, "install", *macos_packages()], env=env)
     if check and (good is None or missing):
-        raise SetupError(f"macOS prerequisites missing: GTK={not bool(good)}, "
+        raise SetupError(f"macOS prerequisites missing: python={not bool(good)}, "
                          f"tools={', '.join(missing) or 'none'}")
     return pick_runtime(candidates, env=env), env
 
@@ -468,13 +453,13 @@ def install_windows(*, check: bool = False) -> tuple[Path, dict[str, str]]:
     root = msys2_root()
     native_python = root / "ucrt64" / "bin" / "python.exe"
     env = windows_env(root)
-    ready = python_ok(native_python) and gui_ok(native_python, env=env)
+    ready = python_ok(native_python)
     packages_ready = windows_packages_ready(root, env)
     missing = check_tools(env)
     if check:
         if not ready or not packages_ready or missing:
             raise SetupError(f"Windows UCRT64 prerequisites missing: "
-                             f"GTK={not ready}, native packages={not packages_ready}, "
+                             f"python={not ready}, native packages={not packages_ready}, "
                              f"tools={', '.join(missing) or 'none'}")
         return native_python, env
     if not (root / "usr" / "bin" / "bash.exe").is_file():
@@ -611,7 +596,7 @@ INSTALL_STATE_INIT = "import install_store; install_store.initialize(record_star
 def initialize_install_state(python: Path | str, env: dict[str, str] | None = None) -> bool:
     """Headless best-effort install-state init as the setup user (#821).
 
-    Needs no GTK, media target or network. Failure (for example running as
+    Needs no media target or network. Failure (for example running as
     root) only warns: first application launch initializes the store anyway.
     """
     try:
@@ -635,9 +620,8 @@ def ensure_venv(python: Path, env: dict[str, str], *,
                 check: bool = False) -> Path:
     installed = venv_python()
     if check:
-        if not installed.is_file() or not gui_ok(installed, env=env):
-            raise SetupError("SmoothCast virtual environment is missing"
-                             + (" or cannot load GTK (required by SMOOTHCAST_REQUIRE_GTK)." if gtk_required() else "."))
+        if not installed.is_file():
+            raise SetupError("SmoothCast virtual environment is missing.")
         if not works(installed, CAST_DEPENDENCIES_CHECK, env=env) or not works(
                 installed, PROJECT_DEPENDENCIES_CHECK, env=env):
             raise SetupError("SmoothCast runtime packages are missing or invalid "
@@ -658,7 +642,6 @@ def ensure_venv(python: Path, env: dict[str, str], *,
             # Probe with the setup environment: an MSYS2 interpreter cannot even
             # start without its PATH, which must not read as a healthy venv.
             or not works(installed, "import sys", env=env)
-            or not gui_ok(installed, env=env)
         )
     )
     with _DeferredInterrupt() as interrupt:
@@ -674,18 +657,11 @@ def ensure_venv(python: Path, env: dict[str, str], *,
                              str(VENV)], env=env)
                 interrupt.checkpoint()
             installed = venv_python()
-            if not gui_ok(installed, env=env):
-                raise SetupError(
-                    f"{installed} cannot import GTK4/libadwaita after rebuild "
-                    "(required by SMOOTHCAST_REQUIRE_GTK). "
-                    "Review the native Python/PyGObject installation."
-                )
             if (not works(installed, CAST_DEPENDENCIES_CHECK, env=env) or
                     not works(installed, PROJECT_DEPENDENCIES_CHECK, env=env)):
                 # The project declares its dependencies in pyproject.toml. Install
                 # missing runtime packages and the project in editable mode into
-                # the *selected venv* so every launcher resolves the same runtime;
-                # do not download or replace native GTK bindings.
+                # the *selected venv* so every launcher resolves the same runtime.
                 checked_run([str(installed), "-m", "pip", "install",
                              "--disable-pip-version-check", *PIP_PACKAGES,
                              "-e", str(ROOT)], env=env)
