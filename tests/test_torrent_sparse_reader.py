@@ -330,8 +330,8 @@ class Download:
         self.provider.tools["magnet"] = "/trusted/aria2c"
         monkeypatch.setattr(self.provider, "_isolation_verified", lambda kind: True)
         link_worker_stand_in.install(monkeypatch, self.provider, self.run)
-        monkeypatch.setattr(la.subprocess, "run",
-                            lambda *a, **kw: SimpleNamespace(returncode=0, stdout=b"video\n"))
+        monkeypatch.setattr(la.media_probe_runner, "_ffprobe_cancellable",
+                            lambda *a, **kw: SimpleNamespace(returncode=0, stdout='{"streams": [{"codec_type": "video"}]}'))
         self.jobs = self.open()
 
     def open(self):
