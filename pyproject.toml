@@ -609,6 +609,7 @@ py-modules = [
     "portal_route_label",
     "portal_routing",
     "portal_screen_karaoke_js",
+    "portal_screen_lyrics",
     "portal_screen_page",
     "portal_screens",
     "portal_screens_http",
