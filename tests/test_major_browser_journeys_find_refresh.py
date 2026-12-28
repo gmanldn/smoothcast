@@ -15,10 +15,10 @@ import pytest
 
 import link_acquisition as la
 import magnet_cache
-from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
+from browser_journeys import SKIP_UNLESS_BROWSER_SMOKE, Guest, Room, chromium, wait_until
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
-              pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
+              SKIP_UNLESS_BROWSER_SMOKE]
 
 SILENT = "Incomplete search: Your addons did not answer. Try again shortly."
 BUSY = "Incomplete search: Magnet search is busy. Try again shortly."

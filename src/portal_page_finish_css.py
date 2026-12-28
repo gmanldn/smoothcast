@@ -465,7 +465,7 @@ CSS += r"""
 #dashboard #findPanel #findSourceChoices label{display:flex;align-items:center;gap:var(--sc-space-sm);min-height:44px;margin:0;font-size:.9rem;color:var(--text)}
 #dashboard #findPanel #findSourceChoices input{min-height:0;width:20px;height:20px;margin:0;padding:0}
 #dashboard #findPanel .find-pills{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:var(--sc-space-sm)}
-#dashboard #findPanel #findSourcePills{display:flex;flex-wrap:wrap;gap:6px;padding-inline-end:var(--sc-space-sm);border-inline-end:1px solid var(--line)}
+#dashboard #findPanel #findSourcePills{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);padding-inline-end:var(--sc-space-sm);border-inline-end:1px solid var(--line)}
 #dashboard #findPanel #findSourcePills button{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:var(--sc-space-sm) 13px;border-radius:var(--sc-radius-pill)}
 #dashboard #findPanel #findSourcePills button::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent);border:1px solid var(--accent)}
 #dashboard #findPanel #findSourcePills button[aria-pressed="false"]{color:var(--muted);border-style:dashed;background:transparent}

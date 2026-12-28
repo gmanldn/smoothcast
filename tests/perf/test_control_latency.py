@@ -15,9 +15,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import control_latency_benchmark as clb
+from perf.gate import SKIP_UNLESS_PERF
 
-pytestmark = [pytest.mark.perf, pytest.mark.skipif(
-    not os.environ.get("SMOOTHCAST_PERF"), reason="performance gates run with SMOOTHCAST_PERF=1")]
+pytestmark = [pytest.mark.perf, SKIP_UNLESS_PERF]
 SLACK = float(os.environ.get("SMOOTHCAST_PERF_SLACK") or 1.0)
 
 

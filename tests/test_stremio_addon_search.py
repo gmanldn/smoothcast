@@ -2,6 +2,7 @@
 import hashlib
 import json
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -194,6 +195,73 @@ def test_a_second_search_while_one_runs_is_told_to_wait(provider, monkeypatch):
     finally:
         la._MAGNET_SEARCH_SLOT.release()
     assert busy.value.status == 429 and provider.asked == []
+
+
+def _youtube_process(monkeypatch, returncode=0, while_running=lambda: None):
+    """A stand-in yt-dlp that calls *while_running* while its search is still in flight."""
+    def launch(_command, **kwargs):
+        polls = []
+
+        def poll():
+            polls.append(1)
+            if len(polls) == 1:
+                while_running()
+                return None
+            return returncode
+
+        kwargs["stdout"].write(b'{"id":"abcdefghijk","title":"Example"}\n')
+        kwargs["stdout"].flush()
+        return SimpleNamespace(poll=poll, returncode=returncode)
+
+    monkeypatch.setattr(la.subprocess, "Popen", launch)
+
+
+def _youtube():
+    return la._youtube_search_command("/not/run", "/not/run", "example", lambda: False)
+
+
+def test_a_magnet_search_is_accepted_while_a_video_search_runs(provider, monkeypatch):
+    """#7379: one busy source never refuses the other."""
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+    found = []
+
+    def search():
+        with pytest.raises(la.LinkError) as same_source:
+            _youtube()
+        assert same_source.value.status == 429
+        found.extend(provider.search_magnets("big buck bunny", lambda: False))
+
+    _youtube_process(monkeypatch, while_running=search)
+    assert _youtube()[0]["id"] == "abcdefghijk"
+    assert found and found[0]["id"] == A
+
+
+def test_a_video_search_is_accepted_while_a_magnet_search_runs(provider, monkeypatch):
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+    _youtube_process(monkeypatch)
+    answer, found, first = la._https_fetch, [], iter([True])
+
+    def fetch(*args, **kwargs):
+        if next(first, False):      # the addon lanes ask from several threads
+            assert not la._MAGNET_SEARCH_SLOT.acquire(blocking=False), "the magnet search holds its slot"
+            found.extend(_youtube())
+        return answer(*args, **kwargs)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    assert provider.search_magnets("big buck bunny", lambda: False)
+    assert found and found[0]["id"] == "abcdefghijk"
+
+
+def test_a_failed_video_search_gives_its_slot_back(monkeypatch):
+    _youtube_process(monkeypatch, returncode=1)
+    for _attempt in range(2):   # the second would be told 429 if the first kept the slot
+        with pytest.raises(la.LinkError) as failed:
+            _youtube()
+        assert failed.value.status == 502
+    _youtube_process(monkeypatch)
+    assert _youtube()[0]["id"] == "abcdefghijk"
 
 
 def test_a_revoked_guest_gets_no_addon_rows(provider, monkeypatch):
