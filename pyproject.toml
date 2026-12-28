@@ -608,6 +608,7 @@ py-modules = [
     "portal_room_lock",
     "portal_route_label",
     "portal_routing",
+    "portal_screen_karaoke_js",
     "portal_screen_page",
     "portal_screens",
     "portal_screens_http",
