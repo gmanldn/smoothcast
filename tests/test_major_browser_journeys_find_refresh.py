@@ -203,6 +203,21 @@ def test_a_complete_empty_refresh_stops_the_older_answer_being_replayed(addons):
         room.close()
 
 
+def _copies(button) -> int:
+    """Click *button* and count the copies it starts. A live one copies during its own click,
+    so two painted frames later nothing can still come."""
+    return button.evaluate("""button => new Promise(done => {
+        const copy = window.copyField;
+        let copies = 0;
+        window.copyField = field => { copies += 1; return copy(field); };
+        button.click();
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            window.copyField = copy;
+            done(typeof copy === "function" ? copies : "the page no longer copies through copyField");
+        }));
+    })""")
+
+
 def _slot_free() -> bool:
     if not la._MAGNET_SEARCH_SLOT.acquire(blocking=False):
         return False
@@ -269,18 +284,7 @@ def test_a_quick_addon_s_magnet_can_be_copied_while_slower_addons_are_still_aske
             stale = ben.page.locator(".find-progress-results").get_by_role("button", name="Copy magnet").element_handle()
             ben.page.locator("#findInput").fill("Tears of Steel")
             _shows(ben, [])
-            # A live button copies during its own click, so two painted frames later nothing can still come.
-            copies = stale.evaluate("""button => new Promise(done => {
-                const copy = window.copyField;
-                let copies = 0;
-                window.copyField = field => { copies += 1; return copy(field); };
-                button.click();
-                requestAnimationFrame(() => requestAnimationFrame(() => {
-                    window.copyField = copy;
-                    done(typeof copy === "function" ? copies : "the page no longer copies through copyField");
-                }));
-            })""")
-            assert copies == 0
+            assert _copies(stale) == 0
             assert stale.evaluate("button => button.textContent") == "Copy magnet"
             for gate in gates.values():
                 gate.set()
@@ -291,4 +295,48 @@ def test_a_quick_addon_s_magnet_can_be_copied_while_slower_addons_are_still_aske
     finally:
         for gate in gates.values():
             gate.set()
+        room.close()
+
+
+@pytest.mark.parametrize("answered", [True, False], ids=["finished-search", "addons-still-asked"])
+def test_a_copy_button_from_an_earlier_session_is_dead(addons, answered):
+    """#9451: a removed guest's old button copies nothing, before or after joining again."""
+    if not answered:
+        addons.live = [LIVE]
+        addons.release.clear()
+    title = (OLD if answered else LIVE)["title"]
+    room = _room()
+    try:
+        with chromium() as browser:
+            room.server.is_host_client = lambda client: False
+            ann = _ask(browser, room, "Ann")
+            _shows(ann, [title])
+            shown = "#magnetResults" if answered else ".find-progress-results"
+            old = ann.page.locator(shown).get_by_role("button", name="Copy magnet").element_handle()
+            assert _copies(old) == 1, "the button must work in its own session"
+
+            token = next(c["value"] for c in ann.context.cookies() if c["name"] == "sc_portal_session")
+            assert room.server.revoke_participant(room.server.session_participant(token)) == 1
+            ann.page.locator("#error").filter(has_text="Room access expired").wait_for(timeout=15000)
+            assert _copies(old) == 0, "copied after the session ended"
+
+            ann.page.locator("#name").fill("Ann")
+            ann.page.locator("#loginForm button").click()
+            ann.page.locator("#dashboard").wait_for(state="visible", timeout=8000)
+            assert _copies(old) == 0, "copied under the next session"
+
+            # The new session's own search gives buttons that work.
+            addons.release.set()
+            wait_until(_slot_free, "the first search to end", pump=ann.page)
+            ann.open("findPanel")
+            ann.page.locator("#findInput").fill("Sintel")
+            ann.page.locator("#magnetSearch").click()
+            _status(ann, "1 magnet result.")
+            fresh = ann.page.locator("#magnetResults").get_by_role("button", name="Copy magnet").element_handle()
+            assert _copies(fresh) == 1
+            assert ann.http_errors and all(error.endswith("-> 401") for error in ann.http_errors), ann.http_errors
+            ann.http_errors.clear()
+            ann.assert_clean()
+    finally:
+        addons.release.set()
         room.close()
