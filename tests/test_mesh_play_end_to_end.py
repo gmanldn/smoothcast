@@ -1,0 +1,184 @@
+"""Play a file held only on another computer, and lose that computer (#9319).
+
+Real daemons on loopback behind the fault proxy. Node A (0) has the receiver, B (1)
+holds the film. The house copy A makes beside playback is stalled in the proxy, so
+A never owns the file and every byte played came over the link. ``SC_MESH_SEED``
+picks the proxy's pattern.
+"""
+from __future__ import annotations
+
+import http.client
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from urllib.parse import urlsplit
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mesh_cluster
+from media_corpus import corpus_maker
+
+pytestmark = [pytest.mark.integration,
+              pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux loopback aliases")]
+
+SEED = int(os.environ.get("SC_MESH_SEED", "0"))
+FIXTURE = "h264_high40_1080p30_aac.mp4"
+TITLE = "Bravo Film"
+SECONDS = 120
+LOSS_WITHIN_S = 10.0            # data/mesh_basics.yml: loss, after a crash
+SEGMENT_S = 2.0                 # streamer.HLS_SEGMENT_SECONDS
+NS_MEDIA = "urn:x-cast:com.google.cast.media"
+STALL_AT = 1024 * 1024          # above a playback block (256 KiB), so only the whole copy is held
+
+
+@pytest.fixture(scope="module")
+def film(tmp_path_factory) -> Path:
+    """The corpus fixture, repeated without re-encoding to outlast every case."""
+    if not (mesh_cluster.shutil.which("ffmpeg") and mesh_cluster.shutil.which("ffprobe")):
+        pytest.skip("needs ffmpeg to make media")
+    directory = tmp_path_factory.mktemp("film")
+    entry, = corpus_maker.generate(directory, only={FIXTURE})["files"]
+    if not entry["generated"]:
+        pytest.skip(entry["reason"])
+    path = directory / f"{TITLE}.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-stream_loop", "-1", "-i", str(directory / FIXTURE),
+                    "-c", "copy", "-t", str(SECONDS), str(path)], check=True, timeout=60)
+    assert path.stat().st_size > 2 * STALL_AT
+    return path
+
+
+def start(cluster, film: Path, holders=(1,)) -> None:
+    receiver = cluster.nodes[0].receiver
+    receiver.follow_live, receiver.fetch_timeout = True, 10.0
+    cluster.wait_listed(len(cluster.nodes))
+    for holder in holders:
+        cluster.proxy.stall((0, holder), STALL_AT)
+        cluster.add_file(holder, film)
+    mesh_cluster.wait_for(
+        lambda: len({origin for origin, title, _key in cluster.shared_items(0) if title == TITLE}) == len(holders),
+        "A never listed the film on every holder", 40)
+
+
+def state(cluster) -> dict:
+    time.sleep(0.25)            # the room paces reads at four a second
+    return cluster.nodes[0].client.state()
+
+
+def cast(cluster) -> float:
+    """Play the film from A on A's receiver; returns when it was asked."""
+    room = cluster.nodes[0].client
+    key, = {key for _origin, title, key in cluster.shared_items(0) if title == TITLE}
+    target = room.device_target(wait=30)
+    asked = time.monotonic()
+    reply = room.queue_edit("play_key", key=key, cast_target=target)
+    assert "Mesh playback" in str(reply), reply
+    return asked
+
+
+def segments(cluster) -> list[tuple[float, float]]:
+    return list(cluster.nodes[0].receiver.segments_played)
+
+
+def loads(cluster) -> int:
+    return sum(ns == NS_MEDIA and data.get("type") == "LOAD" for ns, data in cluster.nodes[0].receiver.calls)
+
+
+def why(cluster) -> str:
+    node = cluster.nodes[0]
+    return mesh_cluster.e2e.describe_failure(node.sandbox, node.proc, node.receiver)
+
+
+def playing(cluster, asked: float, timeout: float = 60) -> None:
+    mesh_cluster.wait_for(lambda: len(segments(cluster)) >= 2 and state(cluster)["state"] == "PLAYING",
+                          "never reached Playing", timeout)
+    print(f"first segment after {segments(cluster)[0][0] - asked:.2f} s, Playing by {time.monotonic() - asked:.2f} s")
+
+
+def served(cluster, holder: int) -> int:
+    return cluster.proxy.sent[0, holder]
+
+
+def decoder(cluster) -> tuple[int, str]:
+    """The pid of A's film encoder and the private relay URL it reads."""
+    for line in mesh_cluster.e2e.live_processes(cluster.nodes[0].sandbox.root):
+        pid = int(line.split()[0])
+        try:
+            argv = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+        except OSError:
+            continue
+        if "-readrate" in argv:
+            return pid, next(arg for arg in argv if re.fullmatch(r"http://127\.0\.0\.1:\d+/[\w-]{20,}", arg))
+    raise AssertionError(f"no encoder reads the film: {why(cluster)}")
+
+
+def relay_status(url: str) -> int:
+    parts = urlsplit(url)
+    conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=5)
+    try:
+        conn.request("HEAD", parts.path)
+        return conn.getresponse().status
+    finally:
+        conn.close()
+
+
+def released(cluster, reading: tuple[int, str]) -> None:
+    """The encoder has gone, nothing of FFmpeg is left, and the relay refuses its URL."""
+    pid, url = reading
+
+    def ffmpeg() -> list[str]:
+        return [line for line in mesh_cluster.e2e.live_processes(cluster.nodes[0].sandbox.root)
+                if Path(line.split()[1]).name.startswith("ffmpeg")]
+    mesh_cluster.wait_for(lambda: not ffmpeg() and not Path(f"/proc/{pid}").exists(),
+                          f"FFmpeg outlived playback: {ffmpeg()}", 15)
+    assert relay_status(url) == 404, "the relay still serves the film"
+
+
+def stop(cluster, reading: tuple[int, str]) -> None:
+    cluster.nodes[0].client.action("stop")
+    mesh_cluster.wait_for(lambda: state(cluster)["state"] == "IDLE", "Stop left the room playing", 15)
+    released(cluster, reading)
+
+
+def lost(cluster, since: float) -> dict:
+    """Within the budget: idle, in words that name B, with the TV idle too."""
+    said = "smoothcast-computer-b stopped answering, so playback ended. " \
+           "Check that it is on and connected, then try again."
+    room = mesh_cluster.wait_for(lambda: (now := state(cluster))["last_error"] and now,
+                                 "the loss was never reported", LOSS_WITHIN_S)
+    took = time.monotonic() - since
+    assert room["last_error"] == said and took <= LOSS_WITHIN_S, (room["last_error"], took)
+    assert room["state"] == "IDLE" and room["active"] is False
+    mesh_cluster.wait_for(lambda: cluster.nodes[0].receiver._media_state == "IDLE", "the TV kept playing", 10)
+    for _ in range(8):          # and it stays so while the house copy keeps retrying
+        now = state(cluster)
+        assert (now["state"], now["last_error"]) == ("IDLE", said)
+    print(f"loss reported after {took:.2f} s")
+    return now
+
+
+def test_a_film_only_on_another_computer_plays_here(film):
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        playing(cluster, cast(cluster))
+        reading, before, count = decoder(cluster), served(cluster, 1), len(segments(cluster))
+        assert relay_status(reading[1]) in (200, 206)
+        mesh_cluster.wait_for(lambda: len(segments(cluster)) >= count + 3, "segments stopped", 20)
+        assert loads(cluster) == 1
+        assert served(cluster, 1) > before, "playback did not come from B"
+        assert not list(cluster.nodes[0].sandbox.root.glob("cache/*/house/*.mp4")), "A held its own copy"
+        stop(cluster, reading)
+
+
+def test_losing_the_only_holder_stops_with_a_plain_message(film):
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        playing(cluster, cast(cluster))
+        reading = decoder(cluster)
+        cluster.kill(1)
+        lost(cluster, time.monotonic())
+        released(cluster, reading)
+        assert loads(cluster) == 1

@@ -14,6 +14,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 MAX_PLAYLIST_BYTES = 1024 * 1024
 MAX_SEGMENT_BYTES = 64 * 1024 * 1024
 MAX_SEGMENTS = 10000
+FOLLOW_POLL_SECONDS = 0.5
 PLAYLIST_TYPES = {
     "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl",
 }
@@ -60,7 +61,7 @@ class HlsFetcher:
     """Fetch a finite HLS presentation from a loopback HTTP server only."""
 
     def __init__(self, *, timeout: float = 2.0, segment_delay: float = 0.0,
-                 cancelled: threading.Event | None = None) -> None:
+                 cancelled: threading.Event | None = None, follow: bool = False) -> None:
         if not 0.1 <= timeout <= 10:
             raise ValueError("timeout must be between 0.1 and 10 seconds")
         if not 0 <= segment_delay <= 30:
@@ -68,6 +69,7 @@ class HlsFetcher:
         self.timeout = timeout
         self.segment_delay = segment_delay
         self.cancelled = cancelled
+        self.follow = follow
         self.requests: list[dict[str, object]] = []
         self.cors_origins: list[str | None] = []
         self.bytes_received = 0
@@ -252,35 +254,52 @@ class HlsFetcher:
         return (f"phase={self.resource_phase}; successful_requests={len(self.requests)}; "
                 f"bytes={self.bytes_received}; completed_segments={self.segment_count}")
 
+    def _pause(self, seconds: float) -> None:
+        if self.cancelled is None:
+            time.sleep(seconds)
+        elif self.cancelled.wait(seconds):
+            raise MediaFetchError("HLS fetch was cancelled")
+
     def fetch(self, url: str, on_segment=None) -> FetchResult:
-        """Fetch each playlist segment and report buffered playback progress."""
+        """Fetch each playlist segment and report buffered playback progress.
+
+        With ``follow`` a live playlist is re-read for new segments until it ends,
+        as a real player does; otherwise only the first reading is played.
+        """
         segments, ended = self._playlist(url)
-        for segment in segments:
-            if self.cancelled and self.cancelled.is_set():
-                raise MediaFetchError("HLS fetch was cancelled")
-            if self.segment_delay:
-                if self.cancelled:
-                    if self.cancelled.wait(self.segment_delay):
-                        raise MediaFetchError("HLS fetch was cancelled")
-                else:
-                    time.sleep(self.segment_delay)
-            self.resource_phase = "media segment"
-            self._check_url(segment.uri)
-            body, content_type, _cors = self._get(
-                segment.uri, byte_range=segment.byte_range,
-            )
-            path = urlsplit(segment.uri).path.lower()
-            allowed_types = ({"video/mp2t", "application/octet-stream"}
-                             if path.endswith(".ts") else {"video/mp4", "application/octet-stream"})
-            if content_type not in allowed_types:
-                raise MediaFetchError("HLS segment has an unsupported content type")
-            if not body:
-                raise MediaFetchError("HLS segment is empty")
-            self.segment_count += 1
-            self.duration += segment.duration
-            if on_segment is not None:
-                on_segment(self.duration, self.segment_count)
+        played: set[tuple[str, tuple[int, int] | None]] = set()
+        while True:
+            for segment in segments:
+                if (segment.uri, segment.byte_range) not in played:
+                    self._play(segment, on_segment)
+            played.update((segment.uri, segment.byte_range) for segment in segments)
+            if ended or not self.follow:
+                break
+            self._pause(FOLLOW_POLL_SECONDS)
+            segments, ended = self._playlist(url)
         return FetchResult(
             self.duration, self.segment_count, self.bytes_received, ended,
             tuple(self.requests), tuple(self.cors_origins),
         )
+
+    def _play(self, segment: Segment, on_segment) -> None:
+        if self.cancelled and self.cancelled.is_set():
+            raise MediaFetchError("HLS fetch was cancelled")
+        if self.segment_delay:
+            self._pause(self.segment_delay)
+        self.resource_phase = "media segment"
+        self._check_url(segment.uri)
+        body, content_type, _cors = self._get(
+            segment.uri, byte_range=segment.byte_range,
+        )
+        path = urlsplit(segment.uri).path.lower()
+        allowed_types = ({"video/mp2t", "application/octet-stream"}
+                         if path.endswith(".ts") else {"video/mp4", "application/octet-stream"})
+        if content_type not in allowed_types:
+            raise MediaFetchError("HLS segment has an unsupported content type")
+        if not body:
+            raise MediaFetchError("HLS segment is empty")
+        self.segment_count += 1
+        self.duration += segment.duration
+        if on_segment is not None:
+            on_segment(self.duration, self.segment_count)
