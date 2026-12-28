@@ -47,7 +47,10 @@ def recorder(tmp_path, monkeypatch):
     return calls
 
 
-def test_board_stays_inside_its_call_budget(recorder, capsys):
+def test_board_stays_inside_its_call_budget(recorder, capsys, monkeypatch):
+    # Neither goes through the counted seam: a git fetch, and a cached `gh run list` (#10306).
+    monkeypatch.setattr(agent, "hot_files", set)
+    monkeypatch.setattr(agent.pipeline_lag, "board_line", lambda _root: "pipeline: not read")
     agent.cmd_board(None)
     total = sum(recorder.values())
     print("board", total, dict(recorder))
