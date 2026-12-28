@@ -1154,6 +1154,34 @@ def test_finalize_checkpoint_failure_keeps_bytes_and_retries_before_dispatch(
     assert status["committed"] == 6
 
 
+def test_two_films_with_the_same_name_stay_two_films_across_a_restart(tmp_path, monkeypatch):
+    """#1244: a name is only a label; neither film replaces, hides or renames the other."""
+    monkeypatch.setattr("streamer.ffprobe", lambda _: SimpleNamespace(
+        duration=10.0, audio_streams=[], has_video=True))
+    films = {"a" * 43: b"the first film", "b" * 43: b"another film, same name"}
+    manager, ids = portal_uploads.UploadManager(tmp_path), {}
+    try:
+        for owner, data in films.items():
+            ids[owner] = manager.create(owner, "holiday.mkv", len(data))["id"]
+            manager.append(owner, ids[owner], f"bytes 0-{len(data) - 1}/{len(data)}", len(data), BytesIO(data))
+        for owner, data in films.items():
+            path, name, _dispatch = manager.finalize(owner, ids[owner])
+            assert name == "holiday.mkv" and path.read_bytes() == data
+            manager.finish_dispatch(owner, ids[owner], accepted=True)
+    finally:
+        manager.close()
+    again = portal_uploads.UploadManager(tmp_path)
+    try:
+        kept = [path for path in tmp_path.iterdir() if path.suffix == ".mkv"]
+        assert sorted(path.read_bytes() for path in kept) == sorted(films.values())
+        catalogue = MediaCatalogue(tmp_path / ".media-catalogue.sqlite3")
+        for owner, data in films.items():
+            record = catalogue.get(ids[owner])
+            assert record.state == "published" and hashlib.sha256(data).hexdigest() in repr(record)
+    finally:
+        again.close()
+
+
 def test_two_guests_uploading_concurrently_keep_exact_isolated_bytes(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
