@@ -104,6 +104,9 @@ def updated(cluster, node: int, within: float) -> float:
     assert cluster.nodes[node].proc.returncode == 0, cluster.nodes[node].log()
     (cluster.nodes[node].sandbox.root / READY).unlink()
     cluster.start(node)
+    room = cluster.nodes[node].client           # the room answers a moment before its mesh does
+    mesh_cluster.wait_for(lambda: room.request("GET", "/api/mesh")[0] == 200,
+                          f"its mesh never came back: {cluster.nodes[node].log()}", 30)
     return took
 
 
