@@ -1,5 +1,6 @@
 """Portal room layout and truthful target/link state (headless)."""
 from html.parser import HTMLParser
+import re
 import shutil
 import subprocess
 
@@ -345,3 +346,26 @@ def test_current_queue_tint_and_link_layout_follow_visible_state():
     assert '#queueAddDialog .queue-add-options{grid-template-columns:repeat(2,minmax(0,1fr))}' in CSS
     assert portal._HTML.index(current + ",\n") > portal._HTML.index(
         'background:color-mix(in srgb,var(--info) 34%,var(--input));')
+
+def test_closed_queue_help_is_one_button_in_the_row_of_queue_actions():
+    """#10048: closed help never takes a row of its own; only opening it may widen it.
+
+    The painted size at 320, 768 and 1280 px is measured in
+    ``test_empty_up_next_explains_itself_and_disables_bulk_actions``.
+    """
+    html = portal._HTML
+    row = html.split('class="queue-add-links"', 1)[1].split("</details>", 1)[0]
+    assert "</div>" not in row.split('id="queueHelp"', 1)[0], "help left the row of action buttons"
+    css = re.sub(r"/\*.*?\*/", "", "".join(re.findall(r"<style[^>]*>(.*?)</style>", html, re.S)), flags=re.S)
+    closed, summary, opened = {}, {}, {}
+    for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        rules = dict(re.sub(r"\s*!important", "", part).split(":", 1) for part in body.split(";") if ":" in part)
+        for selector in selectors.split(","):
+            for target, found in (("#queueHelp", closed), ("#queueHelp>summary", summary), ("#queueHelp[open]", opened)):
+                if selector.strip().endswith(target):
+                    found.update({name.strip(): value.strip() for name, value in rules.items()})
+    assert closed["flex"] == "0 0 auto", "closed help keeps its own size"
+    assert not {"width", "min-height", "flex-basis", "grid-column", "display"} & set(closed), closed
+    assert closed["min-width"] == closed["margin"] == closed["padding"] == "0"
+    assert summary["width"] == "max-content" and summary["min-width"] == summary["min-height"] == "44px"
+    assert opened["flex-basis"] == "100%", "opened help may use the whole row"
