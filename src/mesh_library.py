@@ -324,6 +324,11 @@ class MeshLibrary:
                               "duration": row[2]})
         return found
 
+    def computer_name(self, origin: str) -> str:
+        """The name a person knows that computer by, or "" when it has none."""
+        with self._lock:
+            return (self.store.origin(origin) or {}).get("name") or ""
+
     def remote_source(self, key: str) -> dict | None:
         sources = self.remote_sources(key)
         return sources[0] if sources else None

@@ -153,6 +153,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self.clock = headless_position.StreamClock()  # source position of the current stream
         self._meter = session_meter.SessionMeter()  # output levels of that stream, for the page
         self.load_unreachable = False  # the latest LOAD never reached the TV
+        self.load_refusal = ""  # why its film could not be opened, in words for the room (#9319)
         self._lock = threading.RLock()
         self._loaded = threading.Event()  # clear while an accepted play is still loading
         self._loaded.set()
@@ -165,6 +166,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._audio: dict = {"volume": None, "muted": None}  # last acknowledged or observed
         self.pace = headless_pace.PaceWatch()  # #5549: an encode slower than playback
         self.on_encoder_death: Callable[[str], None] | None = None  # the owner's (#8904)
+        self.on_source_lost: Callable[[str, str], None] | None = None  # (media, sentence) (#9319)
         self._metrics_clock: Callable[[], float] = time.monotonic
         self._metrics: reliability_metrics.SessionMetrics | None = None  # the loaded stream's record
 
@@ -282,6 +284,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         source = None
         attempt = None
         accepted = self.load_unreachable = self._load_superseded = False
+        self.load_refusal = ""
         try:
             if self._reservation is not None and (guarded or native_youtube.video_id(media) is not None):
                 return False  # these paths need separate scoped-worker qualification
@@ -299,7 +302,11 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             if self._mesh_resolver is not None and attempt is not None:
                 if not self._loaded.is_set() and self._load_cancel.is_set():
                     return False
-                candidate = self._mesh_resolver(media)
+                try:
+                    candidate = self._mesh_resolver(media)
+                except streamer.StreamPreparationError as exc:
+                    self.load_refusal = str(exc)  # the TV was never asked
+                    raise
                 if candidate is not None:
                     if getattr(candidate, "is_mesh_source", False) is not True:
                         return False
@@ -478,6 +485,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 withdrawn_stop.track(session, self._offered)
             if self.on_encoder_death is not None:
                 session.on_encoder_death = functools.partial(self.on_encoder_death, media)
+            if mesh_source is not None and self.on_source_lost is not None:
+                mesh_source.on_lost = functools.partial(self.on_source_lost, media)
             quality = self.pace.quality(media, low_end_policy.starting_quality(cfg, info))  # lighter once stepped down
             self._remember_sound(media, info, cfg)
             session.start_transcode(
