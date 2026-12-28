@@ -25,7 +25,10 @@ def test_magnet_section_owns_only_torrent_rows_and_metadata_is_a_sibling():
     assert 'id="magnetResults"' in html and 'id="magnetLiveSummary"' in html
     for ident in ("magnetManualSearches", "magnetSearchLinks", "findOnlineOffers", "findOnlineWatch"):
         assert f'id="{ident}"' not in html
-    assert 'workBox.setAttribute("aria-label","Recognised media (not magnet results)");panel.after(workBox)' in JS
+    # Still a sibling of the magnet section, never inside it; it now rests after the video results (#10131).
+    assert 'if(typeof homeWorks==="function")homeWorks();else panel.after(workBox);' in JS
+    assert 'anchor=videoPanel&&typeof videoPanel.after==="function"?videoPanel:panel;' in JS
+    assert 'if(workBox&&typeof anchor.after==="function")anchor.after(workBox);' in JS
     assert "out.before(workBox)" not in JS and "out.after(workBox)" not in JS
     assert 'kindBox.append(kindChip,kindMenu);panel.before(kindBox)' in JS
     assert 'summary.textContent=workSummary(response?.work)' in JS

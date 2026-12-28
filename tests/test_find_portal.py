@@ -666,8 +666,11 @@ def test_find_header_is_one_field_with_clear_info_and_smartfind():
     assert "find-sources" not in html[html.index('id="findPanel"'):html.index('id="peoplePanel"')]
     pills = html[html.index('<div class="find-pills">'):html.index('id="magnetAvailability"')]
     assert pills.index('id="findSourcePills"') < pills.index('id="magnetSearch"') < pills.index('id="youtubeSearch"') < pills.index('id="findChips"') < pills.index('id="findInfo"')
-    assert 'id="findInfo" type="button" class="find-icon" aria-label="What SmartFind searches and sends" aria-expanded="false" aria-controls="smartFindHint">' in pills
-    assert 'id="smartFindHint" class="field-hint find-popover" hidden>' in pills
+    assert 'id="findInfo" type="button" class="find-icon" aria-label="Online sources and what SmartFind sends" aria-expanded="false" aria-controls="findInfoPop">' in pills
+    # The popover holds the two source choices and the privacy note (#10133).
+    popover = pills[pills.index('<div id="findInfoPop" class="find-popover" hidden>'):]
+    assert popover.index('id="findUseMagnet" type="checkbox" checked') < popover.index('id="findUseYoutube" type="checkbox" checked') < popover.index('<p id="smartFindHint" class="field-hint">')
+    assert 'aria-pressed="true">Magnet</button>' in pills and 'aria-pressed="true">YouTube</button>' in pills
 
 
 def test_find_result_sections_run_library_magnet_youtube():
