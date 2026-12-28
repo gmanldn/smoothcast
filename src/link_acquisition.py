@@ -1594,7 +1594,7 @@ class CommandProvider:
                 raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED) from None
             text = str(error)
             raise (LinkError(422, text) if text == media_probe_runner.UNREADABLE_INDEX else unverified) from None
-        except (ValueError, TypeError, AttributeError):
+        except (ValueError, TypeError, AttributeError, RecursionError):
             raise unverified from None
         if not {"audio", "video"} & kinds:
             raise LinkError(422, "The acquired file has no readable audio or video stream.")

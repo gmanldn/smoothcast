@@ -126,7 +126,7 @@ def test_the_download_check_bounds_output_and_cancels_at_once(tmp_path, monkeypa
     assert error.status == 409 and took < 5
     accepted, _ = _verify(tmp_path, monkeypatch, "print('{\"streams\": [{\"codec_type\": \"video\"}]}')\n")
     assert accepted is None
-    for text in ("not json", "[]", "{\"streams\": [{\"codec_type\": \"data\"}]}"):
+    for text in ("not json", "[]", "[" * 60_000, "{\"streams\": [{\"codec_type\": \"data\"}]}"):
         error, _ = _verify(tmp_path, monkeypatch, f"print({text!r})\n")
         assert error.status == 422
     big = '{"streams": [{"codec_type": "video", "nb_frames": "900000000"}]}'
