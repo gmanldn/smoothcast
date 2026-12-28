@@ -617,6 +617,60 @@ def test_masthead_layout_follows_the_text_size_not_only_the_screen_width(server)
             browser.close()
 
 
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+def test_enlarged_text_never_scrolls_a_desktop_room_sideways(server):
+    """Issue 10229: from 761px up, enlarged text must fit the header instead of widening the page."""
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(java_script_enabled=False, service_workers="block", reduced_motion="reduce")
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                const dashboard = document.getElementById("dashboard");
+                dashboard.hidden = false;
+                dashboard.setAttribute("data-room-blade", "queuePanel");
+                document.getElementById("updateBtn").textContent = "Update available";
+                document.getElementById("barNowTitle").textContent = "A long currently playing title";
+            }""")
+            for percent in (150, 200):
+                page.evaluate("size => {document.documentElement.style.fontSize = size + '%'}", percent)
+                for update, playing in ((False, False), (True, False), (False, True), (True, True)):
+                    page.evaluate("""([update, playing]) => {
+                        document.getElementById("updateBtn").hidden = !update;
+                        document.getElementById("barNow").hidden = !playing;
+                    }""", [update, playing])
+                    for width in (761, 800, 900, 960, 961, 1024, 1200, 1300, 1440):
+                        page.set_viewport_size({"width": width, "height": 900})
+                        result = page.locator("#appBar").evaluate("""bar => {
+                            const rect = n => {const r = n.getBoundingClientRect();
+                                return {left:r.left, right:r.right, top:r.top, bottom:r.bottom}};
+                            const text = document.createRange();
+                            text.selectNodeContents(bar.querySelector("h1"));
+                            const controls = [...bar.querySelectorAll("#donateButton,#homeButton,#updateBtn,#barNow")]
+                                .filter(n => !n.hidden && getComputedStyle(n).display !== "none");
+                            return {title: rect(text), tagline: rect(bar.querySelector(".site-tagline")),
+                                controls: controls.map(rect),
+                                overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+                        }""")
+                        case = (percent, update, playing, width, result)
+                        assert result["overflow"] <= 1, case
+                        for text in (result["title"], result["tagline"]):
+                            for control in result["controls"]:
+                                assert (text["right"] <= control["left"] + 1 or control["right"] <= text["left"] + 1
+                                        or text["bottom"] <= control["top"] + 1
+                                        or control["bottom"] <= text["top"] + 1), case
+        finally:
+            browser.close()
+
+
 def test_room_home_uses_shared_electric_glass_without_repainting_status():
     from portal_page_finish_css import CSS
 
