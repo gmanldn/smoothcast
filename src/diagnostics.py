@@ -96,7 +96,9 @@ def redact(text: object, *, home: str | None = None) -> str:
     value = _BEARER.sub(r"\1 [redacted]", value)
     value = _SECRET_PAIR.sub(r"\1\2[redacted]", value)
     if home:
-        for form in {str(home), str(Path(str(home)).expanduser())}:
+        # HOME may point at a sandbox; the account's real folder must not show either.
+        forms = {str(home), str(Path(str(home)).expanduser()), str(paths.account_home() or "")}
+        for form in sorted(forms, key=len, reverse=True):
             if form:
                 value = value.replace(form, "~")
     value = _IPV6.sub(_mask_ipv6, value)

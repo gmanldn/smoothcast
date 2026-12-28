@@ -27,6 +27,19 @@ def home() -> Path:
     return Path.home()
 
 
+def account_home() -> Path | None:
+    """The home folder in the account database, which HOME can hide; None when there is none.
+
+    For hiding the user's name in output only. App files always follow ``home()``.
+    """
+    try:
+        import pwd
+        found = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, AttributeError, KeyError):  # Windows, or an account with no entry
+        return None
+    return found if found.is_absolute() and found.name else None  # "/" would match every path
+
+
 def config_dir(home: Path | None = None) -> Path:
     home = home or Path.home()
     if sys.platform == "win32":
