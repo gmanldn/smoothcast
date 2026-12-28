@@ -327,6 +327,9 @@ class SpeechEngine:
                 measured = getattr(cue, "speech_seconds", None)
                 if measured is not None:
                     row["speech_seconds"] = measured
+                words = getattr(cue, "word_timing", None)
+                if words:
+                    row["word_timing"] = [dict(word) for word in words]
                 rows.append(row)
             return {"token": serial, "from": first, "cues": rows, "total": len(cues),
                     "begins": self._began, "covered": self._covered, "whole": self._full,
