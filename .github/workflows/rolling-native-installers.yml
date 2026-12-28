@@ -24,3 +24,18 @@ jobs:
     uses: ./.github/workflows/debian-test-deb.yml
     with:
       expected_sha: ${{ github.sha }}
+  ubuntu-2604:
+    if: github.ref == 'refs/heads/develop'
+    uses: ./.github/workflows/ubuntu-test-deb.yml
+    with:
+      expected_sha: ${{ github.sha }}
+      target: ubuntu-26.04
+      # Provisional test baseline; native lifecycle evidence required, not an audited stable dependency contract.
+      dependencies: "ffmpeg, libc6 (>= 2.43), libgcc-s1, libstdc++6, zlib1g"
+  ubuntu-2404:
+    if: github.ref == 'refs/heads/develop'
+    uses: ./.github/workflows/ubuntu-test-deb.yml
+    with:
+      expected_sha: ${{ github.sha }}
+      target: ubuntu-24.04
+      dependencies: "ffmpeg, libc6 (>= 2.39), libgcc-s1, libstdc++6, zlib1g"
