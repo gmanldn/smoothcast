@@ -303,6 +303,7 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
                               else (CHUNK, CUT_WINDOW))
             whole = wanted <= last - at  # not cut short by a part already read
             wanted = min(wanted, last - at)
+            chunk_began = time.monotonic()
             try:
                 found = extract(ffmpeg, source, at, wav, wanted)
             except subprocess.CalledProcessError as exc:
@@ -329,6 +330,11 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
             for cue in cues(segments, at, info.language, functools.partial(voice_of, voices, samples)):
                 emit(cue=cue)
             cut(unread, at, at + length)
+            # Report actual decoded sample coverage, never the requested chunk length.
+            actual = min(length, len(samples) / RATE)
+            if actual > 0:
+                emit(analysis={"start": at, "end": at + actual,
+                               "elapsed": time.monotonic() - chunk_began})
             emit(done=at + length)
             # The first chunk also warms the model up, so it says nothing about speed.
             if whole:  # a sliver between two read parts says nothing about speed

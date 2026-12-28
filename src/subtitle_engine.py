@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 import error_log
 import native_youtube
@@ -85,6 +86,7 @@ class SpeechEngine:
         self._child = None
         self._item = ""
         self._cues: subtitle_asr.CueSession | None = None
+        self._analysis: subtitle_asr.AnalysisProgress | None = None
         self._finished = False
         self._covered = 0.0  # film time the child has transcribed up to
         self._ended = False  # read to the end of the film; earlier parts may remain
@@ -203,6 +205,7 @@ class SpeechEngine:
             self._names = (0, {})  # a new transcript numbers its voices afresh
             self._serial = secrets.randbelow(2**31) + 1
             self._cues = subtitle_asr.CueSession(item, duration or None)
+            self._analysis = subtitle_asr.AnalysisProgress(duration)
         cues = self._cues
         self._spawn("speech-cues", "sc-speech-cues", lambda: self._read(child, cues, errors, temp))
         return ""
@@ -226,6 +229,8 @@ class SpeechEngine:
                     if row.get("finished"):
                         self._finished, self._began = True, 0.0  # nothing is left unread
                     self._ended = self._ended or bool(row.get("ended"))
+                    if "analysis" in row and self._analysis is not None:
+                        self._analysis.record(row["analysis"], time.monotonic())
                     if "done" in row:
                         self._covered = max(self._covered, float(row["done"]))
                         if self._full:  # the child exits without positions, and the page may be shut
@@ -259,6 +264,7 @@ class SpeechEngine:
             temp, self._temp = self._temp, ""
             self._fetching, self._label, self._fetch_error = None, "", ("", "")
             self._full = self._ended = False
+            self._analysis = None
             self.tv.reset(discard=discard)
         if child is not None:
             child.kill()
@@ -421,13 +427,15 @@ class SpeechEngine:
                      "missing" if self._present() or self._can_install() else "unavailable")
             count = len(cues.cues) if cues is not None else 0
             error = self._error
+            analysis = (self._analysis.snapshot(now=time.monotonic(), running=child is not None, full=self._full)
+                        if self._analysis is not None and self._item == item else None)
             # The page keeps asking while there is still text ahead of playback.
             follow = child is not None or bool(last and (position is None or position < last))
         if child is not None and position is not None:
             self._position = position
             self._send(child, position)
         result = {"state": state, "line": line, "cues": count, "error": error, "follow": follow,
-                  "upgrade": upgrade, "installing": self._installing}
+                  "upgrade": upgrade, "installing": self._installing, "analysis": analysis}
         if native_youtube.video_id(item):
             with self._lock:
                 fetching = self._fetching is not None
