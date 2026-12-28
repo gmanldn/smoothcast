@@ -14,7 +14,7 @@ SPEAKER_COLOURS = (("#d5f2da", "#123d24"), ("#d8e8fd", "#132f55"), ("#fdf0b8", "
 
 BUTTON = ('<button id="transcriptOpen" data-entry-action="true" type="button" class="secondary" '
           'aria-haspopup="dialog" aria-controls="transcriptDialog" '
-          'title="Read the full transcript of this cast" hidden>Transcript...</button>')
+          'title="Estimate and prepare the full transcript of this cast" hidden>Transcribe…</button>')
 
 _MARK = ("#ffd84d", "#000")  # search hit (background, text), the same in both themes
 # Colours live in custom properties; the rules only reference them.
@@ -23,7 +23,7 @@ _DARK = "".join(f"--speaker-{n}:{dark};" for n, (_, dark) in enumerate(SPEAKER_C
 _SPEAKERS = "".join(f"#transcriptDialog .sp{n}{{background:var(--speaker-{n})}}" for n in range(len(SPEAKER_COLOURS)))
 
 # grid-column: the narrow heading is a two-column grid, where this button takes its own row.
-_STYLE = """#dashboard #playback #transcriptOpen{grid-column:1/-1;flex:0 0 auto;min-height:44px;font-size:.8rem}
+_STYLE = """#dashboard #playback #transcriptOpen{flex:0 0 auto;min-height:44px;max-width:100%;font-size:.8rem;white-space:normal}
 #dashboard #playback #transcriptOpen[hidden]{display:none}
 #dashboard #playback #subtitlesOpen[hidden]~#transcriptOpen{margin-inline-start:auto}
 #transcriptDialog{margin:auto;box-sizing:border-box;width:min(96vw,760px);max-width:96vw;height:min(92vh,900px);max-height:92vh;overflow:auto;padding:12px;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:var(--sc-radius-md)}
@@ -58,7 +58,7 @@ const el=(tag,text,name)=>{const n=document.createElement(tag);if(text)n.textCon
 const PAUSE=2,LONG_PAUSE=30;  // a section ends at a clear pause (speaker unknown) or a very long one
 const dialog=get("transcriptDialog"),list=get("transcriptList"),search=get("transcriptSearch");
 let token=0,cues=[],rows=[],sections=[],talk=new Map(),info={},title="",begins=0,covered=0,complete=false;
-let following=true,asking=false,again=false,refusal="",wholeAsked=0,current=null,auto=false,names={},editing="";
+let following=true,asking=false,again=false,refusal="",wholeAsked=0,current=null,names={},editing="",starting=false;
 const clock=(s,ms)=>{const t=Math.max(0,Math.round(s*1000)),p=(n,w)=>String(n).padStart(w||2,"0");
   const base=p(Math.floor(t/3600000))+":"+p(Math.floor(t/60000)%60)+":"+p(Math.floor(t/1000)%60);
   return ms?base+","+p(t%1000,3):base};
@@ -168,9 +168,24 @@ function upgradeText(){
   if(info.installing)return info.state==="installing"?"":" Installing the speech engine.";
   return info.can_control&&info.upgrade?" A better speech model and speaker voices can be installed (a few hundred MB, downloaded to the SmoothCast computer).":"";
 }
+function estimateText(){
+  if(info.state==="fetching"||info.youtube)return "Online captions are retrieved rather than transcribed; timing varies.";
+  const duration=info.source_duration,a=info.analysis;
+  if(info.state==="running"){
+    const eta=a?.eta_seconds;
+    const progress=Number.isFinite(a?.fraction)&&a.fraction>=0&&a.fraction<=1?Math.floor(a.fraction*100)+"% of audio analysed. ":"";
+    return progress+(Array.isArray(eta)&&eta.length===2&&eta.every(n=>Number.isFinite(n)&&n>=0)&&eta[0]<=eta[1]
+      ?"Estimated remaining: "+span(eta[0])+" – "+span(eta[1])+".":"Measuring processing speed; remaining time not yet known.");
+  }
+  if(info.state==="finished")return "";
+  if(!Number.isFinite(duration)||duration<=0)return "Full-file estimate unavailable until the recording duration is known.";
+  return "Recording: "+span(duration)+". Planning estimate: "+span(duration/2)+" – "+span(duration*2)+" at 2×–0.5× real-time speed (not benchmarked on this computer). It may take longer.";
+}
 function draw(){
   const host=Boolean(info.can_control),running=info.state==="running"||info.state==="fetching";
   get("transcriptViewStart").hidden=!host||running||!["ready","finished"].includes(info.state);
+  get("transcriptViewStart").disabled=starting||!casting()||!Number.isInteger(info.cast_session);
+  get("transcriptViewEstimate").textContent=estimateText();
   get("transcriptViewStop").hidden=!host||!running;
   get("transcriptViewInstall").hidden=!host||!(info.state==="missing"||info.upgrade);
   get("transcriptViewInstall").textContent=info.upgrade?"Install better speech models":"Install speech engine";
@@ -192,16 +207,6 @@ function take(r){
   }
 }
 const casting=()=>{const s=typeof shortcutState==="undefined"?null:shortcutState;return Boolean(s&&s.active&&!s.external_view)};
-// Opening the view asks for a transcript: the host's only, once per opening, never after their
-// Stop for this cast, and never an install (that stays behind its own button).
-async function autoStart(){
-  if(!auto||!info.can_control)return false;
-  if(info.stopped||["running","finished","fetching"].includes(info.state)){auto=false;return false}
-  if(info.state!=="ready"||!casting())return false;
-  auto=false;
-  try{await post("/api/transcript",{op:"start"});return true}
-  catch(error){refusal=error.message||"The transcript request failed.";return false}
-}
 // Rows are rebuilt only when the set of speakers changes, so a name being typed is left alone.
 function drawNames(){
   const keys=[...talk.keys()].filter(key=>key!==null).sort((a,b)=>a-b);
@@ -228,7 +233,6 @@ async function poll(){
     do{
       again=false;
       take(await post("/api/transcript",{op:"cues",token,since:cues.length}));
-      if(await autoStart())again=true;
     }while(dialog.open&&(again||info.token&&cues.length<info.total&&info.cues.length));
     // Opening the full transcript is the host asking for all of it, once per transcript.
     if(info.can_control&&info.state==="running"&&!info.whole&&wholeAsked!==token){
@@ -239,7 +243,7 @@ async function poll(){
   finally{asking=false}
 }
 async function control(op,extra){
-  refusal="";if(op==="start"||op==="stop")auto=false;
+  refusal="";
   try{await post("/api/transcript",{op,...extra})}
   catch(error){refusal=error.message||"The transcript request failed."}
   draw();await poll();
@@ -250,10 +254,13 @@ function save(data,kind){
   dialog.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
 }
 get("transcriptOpen").addEventListener("click",()=>{
-  refusal="";following=true;auto=true;editing="";get("transcriptCopyStatus").textContent="";get("transcriptFull").hidden=true;
+  refusal="";following=true;editing="";get("transcriptCopyStatus").textContent="";get("transcriptFull").hidden=true;
   dialog.showModal();draw();return poll();
 });
-get("transcriptViewStart").addEventListener("click",()=>control("start"));
+get("transcriptViewStart").addEventListener("click",async()=>{
+  if(starting||!info.can_control||!casting()||!Number.isInteger(info.cast_session)||!["ready","finished"].includes(info.state))return;
+  starting=true;draw();try{await control("start_full",{cast_session:info.cast_session})}finally{starting=false;draw()}
+});
 get("transcriptViewStop").addEventListener("click",()=>control("stop"));
 get("transcriptViewInstall").addEventListener("click",()=>control("install"));
 get("transcriptText").addEventListener("click",()=>save(asText(),"txt"));
@@ -290,9 +297,10 @@ DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeadin
 <h2 id="transcriptViewHeading">Transcript</h2>
 <p id="transcriptTitle"></p>
 <p id="transcriptViewStatus" role="status"></p>
+<p id="transcriptViewEstimate" class="field-hint"></p>
 <p id="transcriptBegins" class="field-hint"></p>
 <div class="actions"><button type="button" data-entry-action="true" id="transcriptViewInstall" hidden>Install speech engine</button>
-<button type="button" data-entry-action="true" id="transcriptViewStart" hidden>Start transcription</button>
+<button type="button" data-entry-action="true" id="transcriptViewStart" hidden>Start full transcription</button>
 <button type="button" data-entry-action="true" id="transcriptViewStop" hidden>Stop transcription</button>
 <button type="button" data-entry-action="true" id="transcriptCopy" class="secondary" disabled>Copy</button>
 <button type="button" data-entry-action="true" id="transcriptText" class="secondary" disabled>Download text</button>
