@@ -438,6 +438,7 @@ def test_reviewed_publisher_search_to_verified_queue_without_stream_addon(room, 
     monkeypatch.setattr(acquisition, "_https_fetch", fetch)
     rows = room.provider.search_magnets("Fixture Open Film", lambda: False)
     assert rows.complete and len(rows) == 1
+    assert rows.coverage == {"webtorrent": "searched", "addons": "searched" if with_addon else "not_configured"}
     assert rows[0]["id"] == digest and rows[0]["source"].startswith("WebTorrent")
     assert asked == ["https://webtorrent.io/torrents/fixture.torrent"]
     jobs = room.open()
@@ -495,5 +496,7 @@ def test_hybrid_discovery_relays_publisher_before_slow_addon(room, monkeypatch, 
     if fail_publisher:
         assert events[0][0] == "addons" and not rows.complete
         assert "open-film provider" in acquisition.magnet_search_response(rows)["discovery_error"]
+        assert rows.coverage == {"webtorrent": "incomplete", "addons": "searched"}
     else:
         assert events[0][0] == "webtorrent" and not events[0][3] and rows.complete
+        assert rows.coverage == {"webtorrent": "searched", "addons": "searched"}

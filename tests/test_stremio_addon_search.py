@@ -60,6 +60,12 @@ def test_with_only_cinemeta_installed_the_search_says_what_is_missing_and_asks_n
     with pytest.raises(la.LinkError) as refused:
         provider.search_magnets("big buck bunny", lambda: False)
     assert refused.value.status == 503 and refused.value.message == la.NO_STREAM_ADDON and provider.asked == []
+    assert refused.value.magnet_coverage == {"webtorrent": "not_applicable", "addons": "not_configured"}
+    lookup = lambda query: [{"kind": "film", "title": "Big Buck Bunny", "year": 2008}]  # noqa: E731
+    payload = la.magnet_discovery_response(
+        lambda: provider.search_magnets("big buck bunny", lambda: False),
+        "big buck bunny", None, lookup, lambda: False)
+    assert payload["magnet_coverage"] == refused.value.magnet_coverage
 
 
 def test_addons_are_the_whole_magnet_search(provider, monkeypatch):
@@ -70,6 +76,8 @@ def test_addons_are_the_whole_magnet_search(provider, monkeypatch):
                                    on_source=lambda source, found: streamed.append((source, [r["id"] for r in found])))
     assert [(r["id"], r["source"], r["seed_provenance"]) for r in rows] == [(A, "Example Streams", "provider")]
     assert rows.complete is True and streamed == [("addons", [A])]
+    assert la.magnet_search_response(rows)["magnet_coverage"] == {
+        "webtorrent": "not_applicable", "addons": "searched"}
     assert la._MAGNET_CACHE.lookup(A)["title"] == "Big.Buck.Bunny.1080p.mkv"   # a queued job can show its title
     assert sa.hints_for(A) == {"trackers": ("https://addon-tracker.example.org/announce",), "file": 1}
     assert la._MAGNET_SEARCH_SLOT.acquire(blocking=False)   # the search slot was given back
@@ -81,7 +89,9 @@ def test_a_repeat_search_is_answered_from_memory_until_the_addons_change(provide
     sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
     first = provider.search_magnets("big buck bunny", lambda: False)
     calls = len(provider.asked)
-    assert provider.search_magnets("Big  Buck BUNNY", lambda: False) == first and len(provider.asked) == calls
+    cached = provider.search_magnets("Big  Buck BUNNY", lambda: False)
+    assert cached == first and len(provider.asked) == calls
+    assert cached.coverage == {"webtorrent": "not_applicable", "addons": "cached"}
     sa.Registry().install("https://other.example.org/manifest.json", sa.parse_manifest(MANIFEST))
     provider.search_magnets("big buck bunny", lambda: False)
     assert len(provider.asked) > calls   # a new addon is a new question
@@ -135,6 +145,7 @@ def test_one_silent_addon_leaves_the_answer_marked_incomplete_and_not_replayed(p
     rows = provider.search_magnets("big buck bunny", lambda: False)
     assert [r["id"] for r in rows] == [A] and rows.complete is False
     assert la.magnet_search_response(rows)["incomplete"] is True
+    assert rows.coverage == {"webtorrent": "not_applicable", "addons": "partial"}
     calls = len(provider.asked)
     provider.search_magnets("big buck bunny", lambda: False)
     assert len(provider.asked) > calls   # asked again rather than replayed
@@ -183,6 +194,7 @@ def test_silent_addons_are_an_error_not_an_empty_answer(provider, monkeypatch):
     with pytest.raises(la.LinkError) as failed:
         provider.search_magnets("big buck bunny", lambda: False)
     assert failed.value.status == 502
+    assert failed.value.magnet_coverage == {"webtorrent": "not_applicable", "addons": "incomplete"}
     assert la._MAGNET_SEARCH_SLOT.acquire(blocking=False)
     la._MAGNET_SEARCH_SLOT.release()
 
@@ -197,6 +209,7 @@ def test_a_second_search_while_one_runs_is_told_to_wait(provider, monkeypatch):
     finally:
         la._MAGNET_SEARCH_SLOT.release()
     assert busy.value.status == 429 and provider.asked == []
+    assert busy.value.magnet_coverage == {"webtorrent": "not_applicable", "addons": "not_searched"}
 
 
 def _youtube_process(monkeypatch, returncode=0, while_running=lambda: None):
@@ -566,3 +579,14 @@ def test_addon_lane_cancels_scope_if_join_raises(provider, monkeypatch):
     with pytest.raises(RuntimeError, match="fixture future failure"):
         join()
     assert cancelled == [True]
+
+
+def test_complete_empty_addon_reply_is_checked_not_failed(provider, monkeypatch):
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+    monkeypatch.setattr(la, "_https_fetch", lambda *a, **k: b'{"metas":[]}')
+    rows = provider.search_magnets("fixture title", lambda: False)
+    assert rows == [] and rows.complete
+    payload = la.magnet_search_response(rows)
+    assert "incomplete" not in payload
+    assert payload["magnet_coverage"] == {"webtorrent": "not_applicable", "addons": "searched"}

@@ -701,3 +701,21 @@ assert.equal(magnetSummary(1,1,true,true),"1 magnet result · Search incomplete"
     assert 'magnetSetupNeeded=needsStreamAddon(response.discovery_error)' in html
     assert 'magnetSetupNeeded=needsStreamAddon(message)' in html
     assert 'magnetSetupNeeded=false;addonHint("");' in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_magnet_coverage_is_explicit_bounded_and_legacy_compatible():
+    html = page()
+    source = js_slice.functions(html, "magnetCoverageNote")
+    checks = r"""
+const assert=require("node:assert/strict");
+assert.equal(magnetCoverageNote(undefined),"");
+assert.equal(magnetCoverageNote({webtorrent:"not_applicable",addons:"not_configured"}),
+ "Open films: no matching title · Addons: not configured");
+assert.equal(magnetCoverageNote({webtorrent:"incomplete",addons:"partial"}),
+ "Open films: incomplete · Addons: partial");
+assert.equal(magnetCoverageNote({webtorrent:"cached",addons:"searched",secret:"private"}),
+ "Open films: cached · Addons: checked");
+assert.equal(magnetCoverageNote({webtorrent:"not_searched",addons:"constructor"}),"Open films: not checked");
+"""
+    subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)

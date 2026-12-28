@@ -5132,10 +5132,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
   const seasonItems=new Map(),seasonOpen={};  // #8070 season sections; declared with the other row maps
   let kindOverride="",kindSession="",kindBox=null,kindChip=null,kindMenu=null;
-  let workBox=null,worksHeld=false,magnetIncomplete=false,magnetSetupNeeded=false;
+  let workBox=null,worksHeld=false,magnetIncomplete=false,magnetSetupNeeded=false,magnetCoverageText="";
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;magnetSetupNeeded=false;addonHint("");out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;homeWorks()}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers()}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;magnetSetupNeeded=false;addonHint("");magnetCoverageText="";out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;homeWorks()}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers()}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -5158,7 +5158,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(q!==shownQuery||session!==shownSession)forget();
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";paintMagnetSummary(status.textContent);input.focus();return}
     pending={q,session,generation:current,kind:kindOverride};
-    magnetSetupNeeded=false;addonHint("");
+    magnetSetupNeeded=false;addonHint("");magnetCoverageText="";
     if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}
     panel.hidden=false;
     searchNote=busy?"Waiting for the previous search…":"Searching SmoothCast’s known sources…";
@@ -5206,6 +5206,14 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function magnetSummary(count,total,incomplete,setupNeeded){
     if(!count&&!total&&setupNeeded)return "No reviewed built-in match · No enabled torrent-listing addon";
     return (count?count+" magnet "+(count===1?"result":"results"):total?"No magnets match this filter":"No magnets found")+(incomplete?" · Search incomplete":"");
+  }
+  function magnetCoverageNote(coverage){
+    if(!coverage||typeof coverage!=="object")return "";
+    const labels={searched:"checked",partial:"partial",incomplete:"incomplete",cached:"cached",
+      not_configured:"not configured",not_applicable:"no matching title",not_searched:"not checked"};
+    return [["webtorrent","Open films"],["addons","Addons"]]
+      .filter(([id])=>typeof coverage[id]==="string"&&Object.prototype.hasOwnProperty.call(labels,coverage[id]))
+      .map(([id,label])=>label+": "+labels[coverage[id]]).join(" · ");
   }
   function addonHint(message){
     let link=$("magnetAddonHint");
@@ -5273,7 +5281,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(total&&kindFilter)status.textContent=(shown?shown+" of "+total+" open torrents match this filter.":"No open torrents match this filter. Clear it to see all "+total+".")+(staleNote?" "+staleNote:"");
     else if(total&&lastStatus)status.textContent=lastStatus+(staleNote?" "+staleNote:"");
     const count=shown+partial;
-    paintMagnetSummary(magnetSummary(count,total+provisional,magnetIncomplete,magnetSetupNeeded));
+    const summary=magnetSummary(count,total+provisional,magnetIncomplete,magnetSetupNeeded);
+    paintMagnetSummary(summary+((!count||magnetIncomplete)&&!magnetSetupNeeded&&magnetCoverageText?" · "+magnetCoverageText:""));
     return {count,total:total+provisional};
   }
   input.addEventListener("sc-find-kind",event=>{kindFilter=typeof event.detail==="string"?event.detail:"";applyKind();syncPicks()});
@@ -5847,13 +5856,14 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       syncPicks();
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
       magnetIncomplete=Boolean(response.discovery_error||response.incomplete===true);magnetSetupNeeded=needsStreamAddon(response.discovery_error);addonHint(response.discovery_error);
-      staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
+      magnetCoverageText=magnetCoverageNote(response.magnet_coverage);
+      staleNote=[coverageNote(response),magnetCoverageText].filter(Boolean).join(" ")+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
       status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error&&!results.length?"No fresh results.":shown?shown+" magnet "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Make sure you may use what you pick.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
-      if(!shown&&magnetSetupNeeded)status.textContent=response.discovery_error;
+      if(!shown&&magnetSetupNeeded)status.textContent=response.discovery_error+(magnetCoverageText?" "+magnetCoverageText:"");
       applyKind();
       }finally{restore()}
     }catch(err){
@@ -5865,7 +5875,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(!current())return;
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
       try{
-      searchNote="";magnetIncomplete=true;
+      searchNote="";magnetIncomplete=true;magnetCoverageText="";
       const message=err.message||"Magnet search unavailable.";
       magnetSetupNeeded=needsStreamAddon(message);addonHint(message);
       const haveProgress=Boolean(progressBox&&progressRows.size);
