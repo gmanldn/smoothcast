@@ -2040,7 +2040,7 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             files = exporters.local_bundle()
         except (exporters.ExportError, OSError):
-            return self._error(503, "Export is unavailable")
+            return self._error(503, "Your data could not be read for export. Try again.", code="internal.unexpected")
         return self._send(200, {"ok": True, "files": files})
 
     _ROUTED_GET = {
