@@ -26,6 +26,11 @@ jobs:
         env:
           SMOOTHCAST_MODEL_DEEP: "1"
         run: python -m pytest -q tests/test_room_state_machine.py --tb=long
+      - name: Queue properties with 20 times the examples (#9373)
+        if: ${{ !cancelled() }}
+        env:
+          SMOOTHCAST_PROPERTY_SCALE: "20"
+        run: python -m pytest -q tests/test_room_store_properties.py --tb=long
       - name: Complexity report with measured agent digest size
         env:
           GH_TOKEN: ${{ github.token }}
