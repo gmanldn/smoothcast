@@ -32,7 +32,7 @@ from portal_upload_names import AUDIO_SUFFIXES, VIDEO_SUFFIXES, UploadError, _sa
 from portal_upload_mp4 import (  # noqa: F401
     _Mp4IndexCursor, _mp4_index_at_front, _mp4_index_state, _mp4_tail_index_layout)
 from portal_upload_sidecar import discard_examined_sidecar, sidecar_identity
-import room_checkpoint
+import queue_holds
 import store
 import task_runtime
 import update_admission
@@ -521,7 +521,7 @@ class UploadManager:
         """
         if self._checkpoint is None:
             return frozenset()
-        held = room_checkpoint.held_items(self._checkpoint)
+        held = queue_holds.held_items(self._checkpoint)
         if held is None:
             return None
         try:

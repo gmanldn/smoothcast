@@ -129,7 +129,7 @@ def test_forget_leaves_a_queued_copy(tmp_path, monkeypatch):
     key = muc.key_of(source)
     copy = house_fetch.cache_path(cache, key, ".mkv")
     state = SimpleNamespace(error=None, items=[str(copy)], journaled=False)
-    monkeypatch.setattr(mcf.room_checkpoint, "load_checkpoint", lambda _p: state)
+    monkeypatch.setattr(room_checkpoint, "load_checkpoint", lambda _p: state)
     server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache),
                              uploads=SimpleNamespace(_checkpoint=tmp_path / "cp.json",
                                                      _active_playback_path=None))

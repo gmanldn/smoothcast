@@ -9,7 +9,7 @@ from pathlib import Path
 import threading
 
 import fingerprint
-import room_checkpoint
+import queue_holds
 
 
 def cache_dir_for(server) -> Path | None:
@@ -24,7 +24,7 @@ def _in_use(server) -> set[str] | None:
     held: set[str] = set()
     checkpoint = getattr(uploads, "_checkpoint", None)
     if checkpoint is not None:
-        queued = room_checkpoint.held_items(Path(checkpoint))
+        queued = queue_holds.held_items(Path(checkpoint))
         if queued is None:
             return None
         held.update(os.path.realpath(item) for item in queued)
