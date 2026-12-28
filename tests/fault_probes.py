@@ -22,6 +22,10 @@ class Probe:
     signed_in: bool = True
     attached: dict = field(default_factory=dict)  # server parts the host wires up and PortalRig does not
     beside: dict = field(default_factory=dict)  # other methods the same part needs to answer first
+    # The room carries on without this part, so the reply is a 200 that must hold this text...
+    still: str = ""
+    # ...or a live stream, which has already started: the phone reports one that stops with no end event.
+    cut_short: bool = False
 
 
 JOB = "0" * 24
@@ -32,7 +36,7 @@ SCREEN = "/api/screens/abcdef01"
 MEDIA_KEY = "qh:" + "0" * 32
 MESH = {"mesh_feed": SimpleNamespace(_publisher=SimpleNamespace(view=SimpleNamespace(local_id="a", nodes=["a"])))}
 
-MATCH = (None, [{"title": "Metropolis"}], "Metropolis", 0, float("inf"))
+MATCH = (None, [{"title": "Metropolis", "_art_token": "0" * 32}], "Metropolis", 0, float("inf"))
 
 
 class _AnySession(dict):
@@ -113,6 +117,17 @@ PROBES: dict[str, Probe] = {
     "GET /api/libraries/": Probe("library_browser.browse", path="/api/libraries/node/folder"),
     "GET /api/search": Probe("library_search", path="/api/search?q=film"),
     "POST /api/search/magnets": Probe("link_readiness_provider.search_magnets", {"q": "some film"}),
+    "POST /api/search/magnets/stream": Probe(
+        "link_readiness_provider.search_magnets", {"q": "some film"}, cut_short=True),
+    "GET /api/search/stream": Probe("library_search_stream", path="/api/search/stream?q=film", cut_short=True),
+    "POST /api/find/suggest": Probe("library_search", {"q": "film"}, still='"suggestions": []'),
+    "POST /api/find/watch": Probe("find_watch.configured", {"q": "Metropolis", "kind": "film"}),
+    "GET /api/settings/tmdb": Probe("find_watch.configured", still='"configured": false'),
+    "GET /api/external/artwork": Probe(
+        path="/api/external/artwork?token=" + "0" * 32, attached={"external_candidates": _AnySession()}),
+    "GET /share/": Probe("share_ledger.resolve_share", path="/share/" + "A" * 43),
+    "GET /nodes": Probe("nodes_provider", still="</html>"),
+    "GET /api/mesh/heartbeat": Probe("mesh_heartbeat", still='"heartbeat": null', attached=MESH),
     "POST /api/search/youtube": Probe("link_readiness_provider.search_youtube", {"q": "film"}),
     "POST /api/find/playlist": Probe("library_browser.playlist", {"text": "#EXTM3U\na.mp4", "name": "a.m3u"}),
     "GET /api/pool": Probe("share_ledger.entries", attached={"uploads": SimpleNamespace(root=".", sweep_stale_soon=lambda: None)}),
