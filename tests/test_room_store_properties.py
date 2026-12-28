@@ -1,10 +1,12 @@
 """SCR-Q3 (#9373): the invariants in the ``room_store`` docstring, under any interleaving.
 
-``SMOOTHCAST_PROPERTY_SCALE=20`` multiplies the example counts for a deeper run.
+``SMOOTHCAST_PROPERTY_SCALE=20`` multiplies the example counts for a deeper run
+(``room-model-nightly.yml``).
 """
 import dataclasses
 import os
 import random
+import time
 
 import pytest
 
@@ -15,19 +17,29 @@ import room_store as rs
 SCALE = max(1, int(os.environ.get("SMOOTHCAST_PROPERTY_SCALE", "1")))
 ITEMS = "abcdef"
 ACTORS = 5
+KINDS = (rs.ADD,) * 5 + (rs.REMOVE,) * 3 + (rs.MOVE,) * 3 + (rs.CLEAR,)
+_spent: dict[str, float] = {}
+
+
+@pytest.fixture(autouse=True)
+def _processor_time(request):
+    began = time.process_time()
+    yield
+    _spent[request.node.name] = time.process_time() - began
 
 
 def commands(rng, length):
     """Interleaved commands from five actors; some are duplicate deliveries of earlier ones."""
     sent: list[rs.Command] = []
+    chance = rng.random  # much faster than randrange and choice, which took a third of the run
     for n in range(length):
-        if sent and rng.random() < 0.15:
-            yield rng.choice(sent)
+        if sent and chance() < 0.15:
+            yield sent[int(chance() * len(sent))]
             continue
-        kind = rng.choices((rs.ADD, rs.REMOVE, rs.MOVE, rs.CLEAR), (5, 3, 3, 1))[0]
-        command = rs.Command(kind, f"actor{rng.randrange(ACTORS)}-{n}", rng.choice(ITEMS),
-                             index=rng.randint(-1, 7))
-        if kind == rs.MOVE and rng.random() < 0.5:  # beside a neighbour, which may be gone (#9371)
+        kind = KINDS[int(chance() * len(KINDS))]
+        command = rs.Command(kind, f"actor{int(chance() * ACTORS)}-{n}", ITEMS[int(chance() * len(ITEMS))],
+                             index=int(chance() * 9) - 1)
+        if kind == rs.MOVE and chance() < 0.5:  # beside a neighbour, which may be gone (#9371)
             command = dataclasses.replace(command, beside=tuple(
                 (rng.choice(("before", "after")), other)
                 for other in rng.sample([i for i in ITEMS if i != command.item], rng.randint(1, 3))))
@@ -231,3 +243,9 @@ def test_a_malformed_neighbour_is_refused(room, beside):
     reply = room.command({"kind": "move", "key": "bad", "item": "e", "beside": beside})
     assert (reply["ok"], reply["reason"]) == (False, "bad_payload")
     assert "".join(room._queue_paths()) == ITEMS
+
+
+@pytest.mark.skipif(SCALE > 1, reason="the five-second budget is for the normal example count")
+def test_the_normal_run_takes_under_five_seconds_of_processor_time():
+    """Processor time, not the clock: a busy machine must not fail this. Runs last in the file."""
+    assert sum(_spent.values()) < 5, _spent
