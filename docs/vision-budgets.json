@@ -42,8 +42,9 @@
       "limit": 1,
       "unit": "s",
       "value": null,
+      "method": "median of 8 joins of a third daemon: from its room answering to all three listing each other, read every 0.25 s; excludes the daemon's own start",
       "status": "not_measured",
-      "reason": "needs two daemons on loopback; tests/mesh_sim.py is a simulation",
+      "reason": "measured by this script on Linux; no value recorded yet",
       "issue": 9431
     },
     "join_visible_p99_s": {
@@ -51,8 +52,9 @@
       "limit": 3,
       "unit": "s",
       "value": null,
+      "method": "slowest of the same 8 joins, which bounds p99 only for that sample",
       "status": "not_measured",
-      "reason": "needs two daemons on loopback; tests/mesh_sim.py is a simulation",
+      "reason": "measured by this script on Linux; no value recorded yet",
       "issue": 9431
     },
     "leave_handoff_s": {
@@ -104,8 +106,9 @@
       "limit": 2048,
       "unit": "B/s",
       "value": null,
+      "method": "every byte between two idle daemons over 60 s, both directions",
       "status": "not_measured",
-      "reason": "needs two daemons exchanging mesh traffic",
+      "reason": "measured by this script on Linux; no value recorded yet",
       "issue": 9431
     }
   }
