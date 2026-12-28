@@ -377,3 +377,34 @@ def test_signature_tracks_capabilities_order_and_hides_manifest_addresses():
                     {"stream": {"types": ["movie"], "prefixes": ["other"]}}):
         modified = {**first, "manifest": {**first["manifest"], **changes}}
         assert sa.signature([modified, second]) != key
+
+
+@pytest.mark.parametrize("bad", [123, True, None, 1.5])
+def test_saved_catalogue_ids_must_be_strings(tmp_path, bad):
+    reg = registry(tmp_path)
+    manifest = sa.parse_manifest(CINEMETA_MANIFEST)
+    manifest["search"] = [["movie", bad], ["movie", "123"]]
+    assert reg.store.write({"addons": [{"url": sa.CINEMETA, "on": True, "manifest": manifest}]})
+    search = reg.active()[0]["manifest"]["search"]
+    assert search == [["movie", "123"]]
+    assert sa.catalog_url(sa.CINEMETA, *search[0], "fixture").endswith("/movie/123/search=fixture.json")
+
+
+@pytest.mark.parametrize("bad", [123, True, None, 1.5])
+def test_saved_addon_without_any_valid_capability_uses_existing_fallback(tmp_path, bad):
+    reg = registry(tmp_path)
+    manifest = sa.parse_manifest(CINEMETA_MANIFEST)
+    manifest["search"] = [["movie", bad]]
+    assert reg.store.write({"addons": [{"url": STREAMS, "on": True, "manifest": manifest}]})
+    assert [a["url"] for a in reg.read()] == [sa.CINEMETA]
+
+
+def test_saved_stream_addon_keeps_stream_scope_when_invalid_catalogue_is_filtered(tmp_path):
+    reg = registry(tmp_path)
+    manifest = sa.parse_manifest(STREAM_MANIFEST)
+    manifest["search"] = [["movie", 123]]
+    assert reg.store.write({"addons": [{"url": STREAMS, "on": True, "manifest": manifest}]})
+    active = reg.active()
+    assert len(active) == 1
+    assert active[0]["manifest"]["search"] == []
+    assert active[0]["manifest"]["stream"] == manifest["stream"]
