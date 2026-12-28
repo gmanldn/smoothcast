@@ -2872,6 +2872,8 @@ class _Handler(BaseHTTPRequestHandler):
                                if queue_reply.duplicate else {}),
                             **({"moved": queue_reply.moved}
                                if queue_reply.moved is not None else {}),
+                            **({"queue_revision": queue_reply.revision}
+                               if queue_reply.revision is not None else {}),
                         })
                     if action in {"next", "previous", "queue_play"}:
                         try:

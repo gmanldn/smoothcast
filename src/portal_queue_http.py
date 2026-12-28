@@ -22,13 +22,17 @@ MOVE_KEPT_PLACE = "The items around that spot are no longer in Up Next, so this 
 
 
 class MoveNotice(str):
-    """A neighbour move's reply; ``moved`` travels with the receipt, so a retry repeats it (#9371)."""
+    """A neighbour move's reply; its facts travel with the receipt, so a retry repeats them (#9371).
+
+    ``revision`` is the first queue revision that includes the move.
+    """
 
     moved: bool
+    revision: int | None
 
-    def __new__(cls, message: str, moved: bool) -> "MoveNotice":
+    def __new__(cls, message: str, moved: bool, revision: int | None = None) -> "MoveNotice":
         notice = super().__new__(cls, message)
-        notice.moved = moved
+        notice.moved, notice.revision = moved, revision
         return notice
 
 
@@ -64,6 +68,7 @@ class QueueReply:
     error_code: str | None = None
     duplicate: dict | None = None
     moved: bool | None = None
+    revision: int | None = None
 
 
 def dispatch_queue_edit(host: PortalHost, participant_id: str, action: str,
@@ -117,7 +122,7 @@ def dispatch_queue_edit(host: PortalHost, participant_id: str, action: str,
         participant_id, body, session_key=session_key)
     return QueueReply(status, message, body.get("queue_command_id"), conflict=status == 409,
                       error_code="room.queue_item_gone" if status == 404 and action != "queue_clear" else None,
-                      moved=getattr(message, "moved", None))
+                      moved=getattr(message, "moved", None), revision=getattr(message, "revision", None))
 
 
 def acquisition_rows(jobs, session_key: str | None, capabilities: set[str], *, host: bool = False) -> list[dict]:
