@@ -566,5 +566,10 @@ def test_a_saved_sound_setting_is_announced_in_the_room_status_at_once():
     before, first = window._portal_status.peek()[0], window._portal_status.peek()[1]["audio_revision"]
     version, revision = save("compressor_preset", "warm")
     assert version > before and revision != first
-    assert save("density", "compact")[1] == revision, "only the sound settings feed a token guests can see"
+    published = []
+    publish, window._publish_portal_status = window._publish_portal_status, lambda: published.append(1)
+    assert save("auto_shutdown", True) == (version, revision)
+    assert save("density", "compact") == (version, revision)
+    assert not published, "a host-only save is not announced, not even by an earlier status"
+    window._publish_portal_status = publish
     assert save("eq_bypass", True)[1] not in {first, revision}

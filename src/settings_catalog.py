@@ -12,6 +12,7 @@ row, so parity cannot silently regress.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -933,14 +934,26 @@ def host_setting_values(config: object) -> dict[str, object]:
     return result
 
 
+def audio_values_revision(values: dict[str, object]) -> str:
+    """Name a set of read-back sound settings: a digest of what any guest may already read."""
+    shown = json.dumps([values.get(key) for key in _AUDIO_ORDER], default=str)
+    return hashlib.sha256(shown.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+@functools.lru_cache(maxsize=8)
+def _audio_revision(raw: str) -> str:
+    return audio_values_revision(host_setting_values(json.loads(raw)))
+
+
 def audio_revision(config: object) -> str:
     """A short token that changes when the shared sound settings change (#10336).
 
-    It goes to guests in the room status, so only keys a guest may already read feed it.
+    It goes to guests in the room status, so it is made only from the values they may read, as
+    they read them: neither a host-only setting nor an unreadable stored value can move it.
     """
     values = config if isinstance(config, dict) else {}
-    raw = json.dumps([values.get(key) for key in _AUDIO_ORDER], sort_keys=True, default=str)
-    return hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:16]
+    return _audio_revision(json.dumps({key: values[key] for key in _AUDIO_ORDER if key in values},
+                                      sort_keys=True, default=str))
 
 
 def page_for_group(group: str) -> str:

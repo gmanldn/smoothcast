@@ -10,6 +10,7 @@ import subprocess
 import pytest
 
 import portal
+import portal_host_ops
 import settings_catalog
 import source_scan
 
@@ -129,6 +130,21 @@ server.eq_bands="later";status("r3");await settle();assert.equal(bands.value,"la
 """)
 
 
+def test_a_focused_list_may_be_open_so_it_catches_up_on_blur():
+    _node(r"""
+document.activeElement=preset;assert.equal(window.scControlHeld(preset),true);
+server.compressor_preset="custom";server.strip_bass=3;
+status("r2");await settle();status("r2");await settle();
+assert.equal(preset.value,"off");assert.equal(bass.value,"3");assert.equal(fetches,1);
+emit("focusout",{target:preset});await settle();
+assert.equal(preset.value,"off","the window lost focus, not the list");
+document.activeElement=null;emit("focusout",{target:preset});await settle();
+assert.equal(preset.value,"custom");assert.equal(window.scControlHeld(preset),false);
+// A mirror's list elsewhere on the page repaints when it is left.
+syncs=0;emit("focusout",{target:preset});await settle();assert.equal(syncs,1);
+""")
+
+
 def test_an_answer_older_than_this_pages_own_save_is_never_shown():
     _node(r"""
 let open;gate=new Promise(done=>{open=done});
@@ -167,14 +183,37 @@ def test_status_notes_the_revision_even_while_a_transport_command_waits():
     assert start < note < SCRIPT.index("if(busy)return true;", start)
 
 
-def test_the_revision_follows_every_guest_readable_sound_setting_and_nothing_else():
+def _another(key: str, now: object) -> object:
+    """A valid stored value for *key* that reads back differently from *now*."""
+    row = settings_catalog.HOST_CONTROLS[key]
+    tries = {"eq_bands": ["peak 1000 4 1 on"], "overrides": ["some show: audio=fr"]}.get(row["kind"], [
+        not now if isinstance(now, bool) else None, *(value for _label, value in row.get("choices", ())),
+        *((now + step for step in (1, -1, 0.5, 10, 50)) if isinstance(now, (int, float)) else ()),
+        "fr", 9000])
+    for value in tries:
+        try:
+            _key, stored = settings_catalog.validate_host_setting(key, value)
+        except ValueError:
+            continue
+        if settings_catalog.host_setting_values({key: stored, "portal_port_custom": True})[key] != now:
+            return stored
+    raise AssertionError(f"no other valid value found for {key}")
+
+
+def test_the_revision_is_made_only_from_what_a_guest_may_read():
     base = settings_catalog.host_setting_values({})
-    first = settings_catalog.audio_revision(base)
-    assert first == settings_catalog.audio_revision(dict(reversed(list(base.items()))))
+    first = settings_catalog.audio_revision({})
+    assert first == settings_catalog.audio_values_revision(base)
+    assert settings_catalog.AUDIO_KEYS <= settings_catalog.SHARED_MEDIA_KEYS
     for key in base:
-        changed = settings_catalog.audio_revision({**base, key: "different"}) != first
-        assert changed is (key in settings_catalog.AUDIO_KEYS), key
-    assert settings_catalog.audio_revision({**base, "unknown_secret": "1234"}) == first
+        stored = {key: _another(key, base[key]), "portal_port_custom": True}
+        moved = settings_catalog.audio_revision(stored) != first
+        assert moved is (key in settings_catalog.AUDIO_KEYS), key
+        if moved:  # a guest could work out the same token from their own read
+            assert settings_catalog.audio_revision(stored) == settings_catalog.audio_values_revision(
+                portal_host_ops.settings_shared_read(stored)), key
+    # A stored value the page never shows, or a private key, moves nothing.
+    assert settings_catalog.audio_revision({"audio_gain": "private", "portal_pin": "1234"}) == first
 
 
 def test_the_event_stream_wakes_for_a_new_revision():

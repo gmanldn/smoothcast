@@ -244,7 +244,7 @@ class RoomHost(PortalQueueMixin):
             "queue": self._portal_queue_status(), "queue_total": len(self.queue),
             "queue_revision": self._portal_observe_queue(),
             "queue_playing_id": playing_queue_id(self.queue, self.now_playing),
-            "audio_revision": portal.settings_catalog.audio_revision(self.settings),
+            "audio_revision": portal.settings_catalog.audio_values_revision(self.settings),
         }
 
     def _changed(self) -> None:

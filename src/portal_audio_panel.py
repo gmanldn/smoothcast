@@ -1062,7 +1062,7 @@ SCRIPT = r"""<script>
       const row=get("audioEqBand"+i),b=rows[i];if(!row)continue;
       flag(row,"hidden",!b);if(!b)continue;
       const type=eqInput(i,"type");
-      if(type){if(!inHand(type))flag(type,"value",b[0]);flag(type,"disabled",!usable)}
+      if(type){if(inHand(type))eqEditor.dataset.shown="";else flag(type,"value",b[0]);flag(type,"disabled",!usable)}
       EQ_FIELDS.forEach((f,at)=>{
         const input=eqInput(i,f);if(!input)return;
         const pass=/pass$/.test(b[0]);

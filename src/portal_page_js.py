@@ -2705,8 +2705,10 @@ window.scLoadGuestAudio=()=>loadHostSettings(true);
   let seen=null,due=false,loading=false,retryAt=0,editing=null,skipped=false;
   const pointers=new Set();
   const PANES="#audioPanel,#hostSettingsControls,#liveToneStrip,#audioMasterTrim";
-  // A control in someone's hand: a pointer is down on a sound control, or its text is half typed.
-  window.scControlHeld=node=>pointers.size>0||(!!node&&node===editing);
+  // A control in someone's hand: a pointer is down on a sound control, its text is half typed, or it
+  // is a focused list (the page cannot tell whether that is open), which catches up on blur.
+  const listInUse=node=>node?.tagName==="SELECT"&&document.activeElement===node;
+  window.scControlHeld=node=>pointers.size>0||(!!node&&(node===editing||listInUse(node)));
   async function refresh(){
     if(!due||loading||!hostSettingsLoaded||hostSettingsLoading||hostSettingsWrites||compressorRestorePending||eqRestorePending||
       pointers.size||!csrf||stalePage||Date.now()<retryAt)return;
@@ -2730,7 +2732,7 @@ window.scLoadGuestAudio=()=>loadHostSettings(true);
       const input=GUEST_AUDIO_KEY.test(key)?$("hostSetting-"+key):null;if(!input)continue;
       const box=input.type==="checkbox",next=box?value===true:String(value);
       if((box?input.checked:input.value)===next)continue;
-      if(input===editing){skipped=true;continue}
+      if(input===editing||listInUse(input)){skipped=true;continue}
       if(box)input.checked=next;else input.value=next;
       changed=true;
     }
@@ -2762,7 +2764,12 @@ window.scLoadGuestAudio=()=>loadHostSettings(true);
     if(t?.closest?.(PANES)&&t.type!=="checkbox"&&t.tagName!=="SELECT")editing=t;
   });
   const settled=event=>{if(editing&&event.target===editing){editing=null;released();window.scAudioTabSync?.()}};
-  document.addEventListener("change",settled);document.addEventListener("focusout",settled);
+  document.addEventListener("change",settled);
+  document.addEventListener("focusout",event=>{
+    if(event.target?.tagName!=="SELECT"||!event.target.closest(PANES))return settled(event);
+    if(document.activeElement===event.target)return; // the window lost focus, not the list
+    released();window.scAudioTabSync?.();
+  });
 })();
 // AUDIO_REFRESH_END
 async function saveHostSetting(key,input){
