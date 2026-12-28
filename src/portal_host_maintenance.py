@@ -685,7 +685,7 @@ function addAbRepeat(){
     put(markA,ab&&ab.a_label?ab.a_label:"Mark A");put(markB,ab&&ab.b_label?ab.b_label:"Mark B");
     // The room refuses both marks until the TV or speaker is playing or paused: say so.
     const wait=ok&&(shortcutState.starting||shortcutState.state==="BUFFERING")?"Still buffering. Mark A and B once it is playing or paused.":"";
-    put(note,wait);note.hidden=!wait;
+    if(note.textContent!==wait){note.textContent=wait;note.hidden=!wait;}
     markA.disabled=markB.disabled=!ok||!canSend(shortcutState)||Boolean(wait);clear.disabled=!ok||!canSend(shortcutState)||!ab||(ab.a===null&&ab.b===null)};
   setInterval(sync,1000);sync();
 }
