@@ -45,6 +45,13 @@ def test_the_page_is_current_and_states_its_date(doc):
     assert parity.main(["--check"]) == 0
 
 
+def test_a_rival_no_agent_can_read_is_marked_for_a_person(doc):
+    page = parity.render({**doc, "needs_person": {"plex": "its pages are closed"}})
+    assert "Every Plex answer marked † needs a person to check it: its pages are closed." in page
+    assert "needs a person" not in parity.render({**doc, "needs_person": {}})
+    assert "plex" in doc["needs_person"]
+
+
 def test_summary_counts_add_up_to_the_row_count(doc):
     info = parity.summary(doc)
     assert info["rows"] == sum(EXPECTED.values())

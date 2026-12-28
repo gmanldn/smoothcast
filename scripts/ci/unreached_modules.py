@@ -8,6 +8,9 @@ Static: every ``import`` in a reached module counts, including the ones inside f
 and so does a string naming a src module (``-m name``, ``name.py``, ``import_module``).
 That errs towards "reached", so a module listed here really has no path from the entries.
 
+One limit: names used inside an f-string's braces are not seen. A module named only there would
+be listed although it is reached; today that changes no result.
+
 The baseline also names the issue that decides each listed module's future (wire it in,
 finish it or remove it), for this list and for ``tests/unwired_modules.py``.
 """

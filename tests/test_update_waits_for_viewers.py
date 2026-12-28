@@ -189,6 +189,54 @@ def test_a_head_request_or_a_small_range_is_not_somebody_watching(activity, film
     assert handler.statuses == [206] and handler.written == 65536 and activity.busy() is False
 
 
+BLOCK = 256 * 1024  # what mesh playback reads at a time
+
+
+def _read_blocks(film, clock, count: int, every: float, *, size: int = BLOCK, peer: str = "192.168.1.20"):
+    """One viewer's ranged reads through the real delivery; the gate's answer after each."""
+    answers = []
+    for index in range(count):
+        first = index * size % (2 * MIB)
+        handler = Handler(range_header=f"bytes={first}-{first + size - 1}")
+        handler.client_address = (peer, 40000 + index)  # a new connection for every block
+        portal_media.serve_direct(handler, film, "video/mp4", mesh_generation=True,
+                                  write_headers=handler.headers_out)
+        assert handler.written == size
+        answers.append(portal_update_runner.room_viewers_active(SimpleNamespace(screens=None)))
+        clock.now += every
+    return answers
+
+
+# 6 Mbit/s, 480 kbit/s and 96 kbit/s: seconds between blocks, and blocks until it counts as watching.
+@pytest.mark.parametrize("every, warm_up", [(0.35, 4), (4.5, 4), (22.0, 12)])
+def test_a_mesh_player_holds_the_gate_between_its_small_reads(activity, film, every, warm_up):
+    answers = _read_blocks(film, activity.clock, 40, every)
+    assert all(answers[warm_up:]), answers
+    activity.clock.now += media_activity.LINGER_SECONDS - every - 0.01  # since the last read
+    assert activity.busy() is True
+    activity.clock.now += 0.02
+    assert activity.busy() is False  # it stopped or vanished: nothing else is needed
+
+
+def test_slow_small_reads_never_hold_the_gate(activity, film):
+    """A 64 KiB probe every ten seconds, for an hour."""
+    assert not any(_read_blocks(film, activity.clock, 360, 10.0, size=64 * 1024))
+
+
+def test_many_small_readers_are_not_added_up_into_one_viewer(activity, film):
+    assert not any(any(_read_blocks(film, activity.clock, 3, 0.0, peer=f"192.168.1.{host}"))
+                   for host in range(2, 40))
+
+
+def test_the_viewers_remembered_are_bounded_and_forgotten(activity):
+    for host in range(3 * media_activity.MAX_VIEWERS):
+        with activity.serving(f"viewer-{host}") as sent:
+            sent.add(1)
+    assert len(activity._read) == media_activity.MAX_VIEWERS
+    activity.reset()
+    assert not activity._read
+
+
 def test_an_unsatisfiable_range_leaves_nothing_behind(activity, film):
     handler = Handler(range_header="bytes=999999999-")
     portal_media.serve_direct(handler, film, "video/mp4", write_headers=handler.headers_out)

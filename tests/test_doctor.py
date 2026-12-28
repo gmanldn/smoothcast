@@ -3,6 +3,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import doctor
 
@@ -95,3 +97,38 @@ def test_printed_details_are_masked_like_the_diagnostics_bundle(monkeypatch, cap
             assert secret not in out, (argv, secret)
         for detail in details:
             assert diagnostics.redact(detail, home=str(Path.home())) in out
+
+
+@pytest.mark.parametrize("nested", [True, False])
+def test_the_real_home_folder_is_masked_when_home_points_elsewhere(monkeypatch, tmp_path, capsys, nested):
+    """#10330: in a sandbox the bare real path used to shorten to the account name."""
+    import paths
+
+    real = tmp_path / "zebedee"
+    sandbox = real / "sandbox-box" if nested else tmp_path / "sandbox-box"
+    monkeypatch.setattr(paths, "account_home", lambda: real)
+    monkeypatch.setattr(paths, "home", lambda: sandbox)
+    monkeypatch.setattr(doctor, "run", lambda checks: [
+        doctor.Result("check", doctor.PASS, f"Storage folder ok: {folder}")
+        for folder in (real, real / "My Films", sandbox, sandbox / "Films")])
+    for argv in ([], ["--json"]):
+        assert doctor.main(argv) == 0
+        out = capsys.readouterr().out
+        assert "zebedee" not in out and "sandbox-box" not in out, out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no account database module")
+def test_account_home_ignores_home_and_never_returns_the_root(monkeypatch, tmp_path):
+    import pwd
+
+    import paths
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for folder, expected in (("/home/zebedee", Path("/home/zebedee")), ("/", None), ("", None)):
+        monkeypatch.setattr(pwd, "getpwuid", lambda uid, folder=folder: SimpleNamespace(pw_dir=folder))
+        assert paths.account_home() == expected
+
+    def missing(uid):
+        raise KeyError(uid)
+    monkeypatch.setattr(pwd, "getpwuid", missing)
+    assert paths.account_home() is None

@@ -111,7 +111,7 @@ def render(doc: dict) -> str:
                   f"- Source: {row['budget_source']}"]
         lines += [f"- Test: `{test_id}`" for test_id in row["tests"]]
         lines.append(f"- Still to prove: {row['gap']}")
-    lines.append("")
+    lines += ["", "## While computers update", "", doc["updates"], ""]
     return "\n".join(lines)
 
 

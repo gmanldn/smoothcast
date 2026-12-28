@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from growing_file import Cancelled, MAX_READ, Stalled, Superseded, VerifiedSparse
 from growing_http import GrowingServer
 import link_acquisition as la
+import link_worker_stand_in
 import torrent_arrival
 from torrent_arrival import ArrivingFile
 from torrent_frontier import Control
@@ -328,7 +329,7 @@ class Download:
         self.provider.launcher = self.provider.probe = "/trusted/tool"
         self.provider.tools["magnet"] = "/trusted/aria2c"
         monkeypatch.setattr(self.provider, "_isolation_verified", lambda kind: True)
-        monkeypatch.setattr(self.provider, "_run", self.run)
+        link_worker_stand_in.install(monkeypatch, self.provider, self.run)
         monkeypatch.setattr(la.subprocess, "run",
                             lambda *a, **kw: SimpleNamespace(returncode=0, stdout=b"video\n"))
         self.jobs = self.open()
@@ -339,7 +340,8 @@ class Download:
     def deliver(self, owner, path):
         self.delivered.append((path.read_bytes(), list(self.jobs._arriving)))
 
-    def run(self, tool, args, directory, cancelled, progress, deadline, watch=None, needed=0):
+    def run(self, tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
+            retune=None, started=None):
         if "--bt-metadata-only=true" in args:
             (directory / (self.digest + ".torrent")).write_bytes(self.metadata)
             return

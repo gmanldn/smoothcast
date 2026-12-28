@@ -88,8 +88,19 @@ def _problems(status: int, raw: bytes, *, must_refuse: bool) -> list[str]:
     return found
 
 
-def _send(rig, method, path, body, cookie=None, csrf=None) -> tuple[int, bytes]:
-    """Like ``PortalRig.request``, but never drains a success reply: event streams do not end."""
+def _broken_promise(probe, status: int, raw: bytes) -> list[str]:
+    """What is wrong with the 200 from a route that carries on without the broken part."""
+    text = raw.decode("utf-8", "replace")
+    if status != 200:
+        return ["did-not-carry-on"]
+    found = ["leak"] if LEAKS.search(text) else []
+    if probe.cut_short and re.search(r"^event: (final|done|off)", text, re.MULTILINE):
+        found.append("claims-to-be-complete")
+    return found + (["lost-its-content"] if probe.still not in text else [])
+
+
+def _send(rig, method, path, body, cookie=None, csrf=None, whole=False) -> tuple[int, bytes]:
+    """Like ``PortalRig.request``, but reads a success reply only if ``whole``: event streams do not end."""
     headers = {"Host": rig.host, "Origin": f"http://{rig.host}", "Content-Type": "application/json"}
     if cookie:
         headers["Cookie"] = cookie
@@ -101,7 +112,7 @@ def _send(rig, method, path, body, cookie=None, csrf=None) -> tuple[int, bytes]:
     try:
         conn.request(method, path, body=body, headers=headers)
         response = conn.getresponse()
-        return response.status, response.read() if response.status >= 400 else b""
+        return response.status, response.read() if whole or response.status >= 400 else b""
     finally:
         conn.close()
 
@@ -164,9 +175,11 @@ def _sweep(route, action=None, rig=None, faults=None) -> set[str]:
 
             rig.server.request_limiter = type(rig.server.request_limiter)()  # judge the handler, not 429
             key = f"{_where(route, action)} {name}"
+            carries_on = bool(probe and (probe.still or probe.cut_short))
             with fault_probes.install(rig.server, probe, failing) if failure else nullcontext():
                 try:
-                    status, raw = _send(rig, route.method, probe and probe.path or _path(route), body, **auth)
+                    status, raw = _send(rig, route.method, probe and probe.path or _path(route), body,
+                                        whole=carries_on, **auth)
                 except TimeoutError:
                     gaps.add(f"{key}: hung")
                     continue
@@ -175,6 +188,9 @@ def _sweep(route, action=None, rig=None, faults=None) -> set[str]:
                     continue
             if failure and not reached:
                 gaps.add(f"{key}: {NOT_REACHED}")
+            if carries_on:
+                gaps.update(f"{key}: {problem}" for problem in _broken_promise(probe, status, raw))
+                continue
             refuse = (bool(reached) or name in ("malformed", "not-an-object", "oversized")
                       or route.auth and name in ("anonymous", "stale-token", "revoked"))
             gaps.update(f"{key}: {problem}" for problem in _problems(status, raw, must_refuse=refuse))
@@ -234,6 +250,18 @@ def test_route_meets_its_broken_dependency_and_answers_politely(route):
     known = {gap for gap in _known(route) if " dependency-" in gap}
     assert not gaps - known, "new gaps:\n" + "\n".join(sorted(gaps - known))
     assert not known - gaps, "fixed gaps, remove from the baseline:\n" + "\n".join(sorted(known - gaps))
+
+
+@pytest.mark.parametrize("probe,status,raw,wrong", [
+    (fault_probes.Probe(still="ready"), 200, b"ready", []),
+    (fault_probes.Probe(still="ready"), 500, b"ready", ["did-not-carry-on"]),
+    (fault_probes.Probe(still="ready"), 200, b"{}", ["lost-its-content"]),
+    (fault_probes.Probe(still="ready"), 200, b"ready /home/x/queue.json", ["leak"]),
+    (fault_probes.Probe(cut_short=True), 200, b"event: source\ndata: {}\n\n", []),
+    (fault_probes.Probe(cut_short=True), 200, b"event: done\ndata: {}\n\n", ["claims-to-be-complete"]),
+])
+def test_a_route_that_carries_on_is_still_judged(probe, status, raw, wrong):
+    assert _broken_promise(probe, status, raw) == wrong
 
 
 def test_the_probe_table_names_only_real_routes_once():
