@@ -10,6 +10,7 @@ import math
 import os
 import re
 import secrets
+import sys
 import time
 from collections.abc import Mapping
 
@@ -253,11 +254,53 @@ def signal_verified(
         return False
 
 
+def _windows_children(identity: Identity) -> list:
+    """Processes *identity* started, read before it is ended; Windows only (#9020).
+
+    Ending a launcher there, such as Chocolatey's ffmpeg shim, leaves the real
+    program running, and once the launcher is gone nothing links the two.
+    """
+    ps = _psutil()
+    if sys.platform != "win32" or ps is None:
+        return []
+    try:
+        leader = ps.Process(identity.pid)
+        if float(leader.create_time()) != identity.created_at:
+            return []
+        children = leader.children(recursive=True)
+    except (ps.Error, OSError):  # an unreadable tree names no child to end
+        return []
+    own = []
+    for child in children:
+        try:
+            if child.username() == identity.username:
+                own.append(child)
+        except (ps.Error, OSError):  # an unreadable child is never signalled
+            continue
+    return own
+
+
+def _end_children(children: list, deadline: float) -> None:
+    """End each child; psutil refuses if its PID now names another process."""
+    ps = _psutil()
+    for act in (lambda child: child.kill(),
+                lambda child: child.wait(timeout=max(0.0, deadline - time.monotonic()))):
+        for child in children:
+            try:
+                act(child)
+            except (ps.Error, OSError):  # gone, refused or slow: go on to the next
+                continue
+
+
 def stop_verified(
     pid: int | None, role: str, *, expected_start: float | None,
     server_script: str, progress_file: str, grace: float = 3.0,
 ) -> None:
-    """Bounded TERM/KILL of a verified current-user process; no signal on guess."""
+    """Bounded TERM/KILL of a verified current-user process; no signal on guess.
+
+    On Windows the processes it started end with it, as they do for a child of
+    this run (``streamer._kill_windows_tree``).
+    """
     identity = snapshot(pid)
     if not matches(identity, role, expected_start=expected_start,
                    server_script=server_script, progress_file=progress_file):
@@ -265,9 +308,11 @@ def stop_verified(
     assert identity is not None
     kwargs = dict(expected_start=identity.created_at, expected_argv=identity.argv,
                   server_script=server_script, progress_file=progress_file)
+    children = _windows_children(identity)
     if not signal_verified(identity.pid, role, **kwargs):
         return
     deadline = time.monotonic() + max(0.0, grace)
+    _end_children(children, deadline)
     while time.monotonic() < deadline:
         now = snapshot(identity.pid)
         if not matches(now, role, **kwargs):

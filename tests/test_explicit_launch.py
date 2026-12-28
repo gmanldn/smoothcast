@@ -160,6 +160,19 @@ def test_stop_defers_if_playback_admission_lock_is_busy(tmp_path, monkeypatch):
         assert explicit_launch._stop(installed, tmp_path / "stage") is False
 
 
+@pytest.mark.parametrize("busy_root", ["installed", "previous"])
+def test_stop_defers_while_a_bootstrap_owns_provisioning(tmp_path, monkeypatch, busy_root):
+    import install_location
+
+    installed, previous = (tmp_path / name for name in ("installed", "previous"))
+    for root in (installed, previous):
+        root.mkdir()
+    monkeypatch.setattr(explicit_launch, "cleanup_python",
+                        lambda *a, **kw: pytest.fail("cleanup must not run during a bootstrap"))
+    with install_location.bootstrap_runtime_lock(tmp_path / busy_root):
+        assert explicit_launch._stop(installed, tmp_path / "stage", previous) is False
+
+
 def test_stop_holds_all_runtime_locks_until_cleanup_returns(tmp_path, monkeypatch):
     import install_location
 
@@ -171,9 +184,11 @@ def test_stop_holds_all_runtime_locks_until_cleanup_returns(tmp_path, monkeypatc
     def cleanup(root, stage, *others, maintenance=False):
         assert (root, others, maintenance) == (installed, (previous,), True)
         for path in (installed, previous):
-            with pytest.raises(install_location.InstallBusy):
-                with install_location.playback_runtime_lock(path):
-                    pytest.fail("runtime lock was not held")
+            for lock in (install_location.playback_runtime_lock,
+                         install_location.bootstrap_runtime_lock):
+                with pytest.raises(install_location.InstallBusy):
+                    with lock(path):
+                        pytest.fail(f"{lock.__name__} was not held")
         calls.append(root)
         return True
 
@@ -181,5 +196,5 @@ def test_stop_holds_all_runtime_locks_until_cleanup_returns(tmp_path, monkeypatc
     assert explicit_launch._stop(installed, tmp_path / "stage", previous, maintenance=True)
     assert calls == [installed]
     for path in (installed, previous):
-        with install_location.playback_runtime_lock(path):
+        with install_location.playback_admission_lock(path):
             pass

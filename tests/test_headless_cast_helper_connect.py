@@ -295,11 +295,46 @@ def test_scoped_real_helper_checks_target_at_dispatch(monkeypatch, identities, e
     assert rc == (0 if "active" in expected else 1)
 
 
-def test_scoped_helper_refuses_missing_target_before_connection(monkeypatch):
+RECOVERY_GUARD = ('{"receiver_session_id": "app-session", "media_session_id": 7, '
+                  '"content_id": "http://host/movie-old.m3u8"}')
+
+
+def _scoped_refusal(monkeypatch, capsys, scope):
+    """Run a scoped helper against a fake receiver: (status, effects reached, stderr)."""
+    from types import SimpleNamespace
+    import sys
     import headless_cast_helper as h
 
+    touched = []
     monkeypatch.setenv(h.paths.MEDIA_WORKER_ENV, "a" * 32)
-    assert h.main(["127.0.0.1:8009", "-d", "TV", "cast", "http://host/movie.m3u8"]) == 1
+    monkeypatch.setattr(h, "verify_target_uuid", lambda *a: touched.append("identity"))
+    monkeypatch.setattr(h, "conditional_load", lambda *a: touched.append("recovery-load"))
+    monkeypatch.setattr(h, "load_and_await", lambda *a, **kw: touched.append("load"))
+    monkeypatch.setitem(sys.modules, "pychromecast", fake_pychromecast(
+        lambda *a, **kw: touched.append("connect") or SimpleNamespace(
+            **app_ready(), wait=lambda **kw: None, start_app=lambda *a: None,
+            media_controller=SimpleNamespace())))
+    monkeypatch.setitem(sys.modules, "pychromecast.error", SimpleNamespace(NotConnected=Down))
+    rc = h.main(["127.0.0.1:8009", *scope, "-d", "TV", "cast", "http://host/movie.m3u8"])
+    return rc, touched, capsys.readouterr().err
+
+
+def test_scoped_helper_refuses_missing_target_before_connection(monkeypatch, capsys):
+    rc, touched, err = _scoped_refusal(monkeypatch, capsys, [])
+    assert touched == []
+    assert rc == 1 and "scoped Cast helper requires target UUID" in err
+
+
+@pytest.mark.parametrize("scope, reason", [
+    (["--sc-recovery-guard", RECOVERY_GUARD], "scoped Cast helper requires target UUID"),
+    (["--sc-target-uuid", "12345678123442348234123456789abc",
+      "--sc-recovery-guard", RECOVERY_GUARD], "scoped recovery LOAD is not qualified"),
+], ids=["guard-without-target", "target-with-guard"])
+def test_scoped_helper_refuses_recovery_guard_before_connection(monkeypatch, capsys, scope, reason):
+    rc, touched, err = _scoped_refusal(monkeypatch, capsys, scope)
+    assert touched == []
+    assert rc == 1 and reason in err
+
 
 @pytest.mark.parametrize("observed", [None, "22345678123442348234123456789abc",
                                      "12345678-1234-4234-8234-123456789ABC"])
