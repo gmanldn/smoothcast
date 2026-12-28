@@ -1276,6 +1276,8 @@ function renderQueue(items,revision=queueRevision){
   announceQueueMove();
 }
 let statusRequest=null,statusTimer=null,statusFailures=0,lastRoomStatusAt=0,statusDue=0;
+// #317: set when the screen may be out of date (a long sleep, a lost link); cleared by the next room status.
+let roomUnconfirmed=false,hiddenSince=0;
 function scheduleRefresh(){
   clearTimeout(statusTimer);
   if(!csrf||stalePage||document.hidden||roomEvents.healthy())return;
@@ -2387,7 +2389,7 @@ $("musicAutogain").checked=!!raw.music_autogain;
 renderQueueDestination(raw);
 window.scRenderScreens&&window.scRenderScreens(s);
 if(statusFailures)showError("errorDash","");
-statusFailures=0;lastRoomStatusAt=Date.now();noteRecovery({live:[s,position]});renderRecoveryStrip(true);
+statusFailures=0;lastRoomStatusAt=Date.now();roomUnconfirmed=false;noteRecovery({live:[s,position]});renderRecoveryStrip(true);
 try{if(roomSnapshotEpoch)sessionStorage.setItem("sc_room_epoch",roomSnapshotEpoch)}catch(_){}
 showJoinedRoom();
   return true;
@@ -3518,6 +3520,7 @@ async function act(action,value,extra={}){
   if(!csrf||stalePage){showError("errorDash","Reconnect to control this room");return}
   // #317: while room updates are failing, discard the control; never replay it after recovery.
   if(statusFailures>0&&Date.now()>=rateDelayUntil){showError("errorDash","Reconnecting to SmoothCast; that control was not sent. Try again once it is back.");return}
+  if(roomUnconfirmed){showError("errorDash","Checking what the room is doing now; that control was not sent. Try again in a moment.");return}
   // Queue edits are revision-fenced on the server, independently of transport.
   const queueEdit=["queue_remove","queue_move","queue_next","queue_clear"].includes(action);
   if(queueEdit&&extra.queue_revision===undefined){
@@ -3579,7 +3582,10 @@ async function act(action,value,extra={}){
     }
   }catch(err){
     if(!queueEdit)rollbackTransport();
-    showError("errorDash",err.message);
+    // #317: no answer means the link is gone. Controls waiting behind this one are dropped, never sent later.
+    const lost=!queueEdit&&pendingControls.size>0&&(err instanceof TypeError||err.name==="AbortError");
+    if(lost)pendingControls.clear();
+    showError("errorDash",lost?"The connection was lost; the controls you pressed after that were not sent.":err.message);
     if(action.startsWith("queue_"))$("queueFeedback").textContent="Queue action was not applied: "+err.message;
     if(["queue_move","queue_next"].includes(action)&&pendingQueueAnnouncement&&
        pendingQueueAnnouncement.id===String(extra.id||""))pendingQueueAnnouncement=null;
@@ -4228,7 +4234,8 @@ async function checkUnjoinedBuild(){
 }
 document.addEventListener("visibilitychange",()=>{
   void syncRemoteWakeLock();
-  if(document.hidden){stopPlayhead();clearTimeout(statusTimer);statusRequest?.abort("superseded");roomEvents.stop();return}
+  if(document.hidden){hiddenSince=Date.now();stopPlayhead();clearTimeout(statusTimer);statusRequest?.abort("superseded");roomEvents.stop();return}
+  if(statusFailures>0||(hiddenSince&&Date.now()-hiddenSince>30000))roomUnconfirmed=true;
   statusFailures=0;
   if(csrf&&!stalePage){
     // A retained room is already usable. Revalidate in place regardless of
@@ -4238,7 +4245,7 @@ document.addEventListener("visibilitychange",()=>{
   if(!csrf){if(window.scBootPending?.())window.scRetrySession?.();else void checkUnjoinedBuild()}
   refresh();
 });
-window.addEventListener("online",()=>{statusFailures=0;if(!csrf&&window.scBootPending?.())window.scRetrySession?.();else refresh()});
+window.addEventListener("online",()=>{if(statusFailures>0)roomUnconfirmed=true;statusFailures=0;if(!csrf&&window.scBootPending?.())window.scRetrySession?.();else refresh()});
 $("scBootRetry")?.addEventListener("click",()=>{
   statusFailures=0;
   if(csrf&&!stalePage)refresh();

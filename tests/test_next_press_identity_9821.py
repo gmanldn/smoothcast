@@ -68,7 +68,7 @@ def test_the_page_sends_what_it_showed_when_pressed():
     act = source[start:source.index('window.addEventListener("sc-play-to-device"', start)]
     script = """
 const pendingControls=new Map(),requests=[];
-let csrf="s",stalePage=false,busy=false,statusFailures=0,rateDelayUntil=0,queueRevision=1,transportRollback=null;
+let csrf="s",stalePage=false,busy=false,statusFailures=0,roomUnconfirmed=false,rateDelayUntil=0,queueRevision=1,transportRollback=null;
 let shortcutState={active:true,queue_playing_id:"a"};
 const window={},statusRequest=null,pendingQueueAnnouncement=null;
 const showError=()=>{},optimisticTransport=()=>{},rollbackTransport=()=>{},refresh=()=>{};

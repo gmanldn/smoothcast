@@ -48,6 +48,7 @@ class FaultProxy:
         self.forwarded = {link: 0 for link in self.links}
         self.cut_rooms: set[tuple[int, int]] = set()   # (viewer, peer) room polls a partition refused
         self.sent = {link: 0 for link in self.links}   # room bytes each (viewer, peer) received
+        self.carried = 0       # every byte passed on, any link: beacons, mesh and room traffic
         self.corrupted = 0
         self._stall: dict[tuple[int, int], int] = {}
         self._corrupt: dict[tuple[int, int], int] = {}
@@ -175,6 +176,7 @@ class FaultProxy:
         for payload in copies + ([late] if late is not None else []):
             self._udp[dst, src].transport.sendto(payload, (self.real(dst), self.port))
             self.forwarded[src, dst] += 1
+            self.carried += len(payload)
 
     async def _pipe(self, src: int, dst: int, port: int, reader, writer, *, host: bool = False) -> None:
         """One connection from *src* to *dst*'s mesh server, or (*host*) its web room.
@@ -219,6 +221,7 @@ class FaultProxy:
                                             f"Host: {self.real(b)}:{port}".encode())
                     sink.write(data)
                     await sink.drain()
+                    self.carried += len(data)
                     if host and a == dst:
                         self.sent[src, dst] += len(data)
                 sink.close()
