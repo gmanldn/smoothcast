@@ -11,6 +11,9 @@ import growing_http
 import media_catalogue
 import portal_pool
 import portal_uploads
+import room_checkpoint
+import room_journal
+import room_store
 import share_ledger
 
 
@@ -85,6 +88,32 @@ class RoomMediaRemovalTests(unittest.TestCase):
         self.assertTrue(self.path.exists())
         self.assertEqual(self.catalogue.get(self.ident).state, "published")
         self.assertEqual(len(self.visible("bob")["items"]), 1)
+
+    def test_a_file_queued_only_in_the_journal_is_refused_with_a_reason(self):
+        """#10307: the saved queue is out of date while the journal holds the real one."""
+        config = TemporaryDirectory()
+        self.addCleanup(config.cleanup)
+        checkpoint = Path(config.name) / "room-checkpoint.json"
+        log = checkpoint.with_name(room_journal.JOURNAL_NAME)
+        store = room_store.RoomStore()
+        store.adopt_journal(room_journal.RoomJournal(log))
+        self.assertTrue(store.submit(
+            room_store.Command(room_store.ADD, "k", str(self.path), "Film.mkv")).ok)
+        room_checkpoint.write_checkpoint(checkpoint, [], journaled=True)
+        self.uploads._checkpoint = checkpoint
+        with self.assertRaisesRegex(portal_uploads.UploadError, "Remove the file from Up Next") as queued:
+            self.uploads.remove_room_media(self.ident, "Film.mkv")
+        self.assertEqual(queued.exception.status, 409)
+        log.write_bytes(log.read_bytes() + b"rubbish\n")
+        with self.assertRaisesRegex(portal_uploads.UploadError, "Restart SmoothCast") as unread:
+            self.uploads.remove_room_media(self.ident, "Film.mkv")
+        self.assertEqual(unread.exception.status, 409)
+        self.assertEqual(self.remove(), 409)
+        self.assertTrue(self.path.exists())
+        self.assertEqual(self.catalogue.get(self.ident).state, "published")
+        room_checkpoint.write_checkpoint(checkpoint, [])
+        self.assertEqual(self.remove(), 200)
+        self.assertFalse(self.path.exists())
 
     def test_peer_received_copy_cannot_bypass_queue_pin_or_catalogue_unpublish(self):
         entry = self.ledger._entries[self.ident]
