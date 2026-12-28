@@ -380,3 +380,25 @@ def test_ahead_of_develop_allocation_remains_held_not_regressed(fixture, tmp_pat
     with pytest.raises(q.SourceRefused, match="source tree changes generated metadata"):
         q.prepare(base, fixed, BRANCH)
     assert _patch(fixed) == START_PATCH + 1
+
+
+def test_normalisation_does_not_excuse_old_regressing_merge(fixture):
+    from check_version_history import VersionHistoryError
+
+    base, head_a, head_b = fixture
+    first = q.prepare(base, head_a, "sc/issue-1-a")
+    higher = q.prepare(first, head_b, "sc/issue-2-b")
+    _git(".", "checkout", "-q", "--detach", first)
+    _git(".", "merge", "--no-commit", "--no-ff", higher)
+    _git(".", "checkout", first, "--", VERSION)
+    _git(".", "commit", "-qm", "regressing private merge")
+    bad = _git(".", "rev-parse", "HEAD")
+
+    _git(".", "checkout", "-q", "--detach", base)
+    Path("c.py").write_text("c = 1\n")
+    _git(".", "add", "c.py")
+    _git(".", "commit", "-qm", "independent source")
+    current = q.prepare(base, _git(".", "rev-parse", "HEAD"), "sc/issue-3-c")
+    assert q.source_merge_plan(current, bad, repair=True)[1] is not None
+    with pytest.raises(VersionHistoryError, match="highest merged version"):
+        q.prepare(current, bad, "sc/issue-1-a")
