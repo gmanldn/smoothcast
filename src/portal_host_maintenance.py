@@ -677,13 +677,15 @@ function addAbRepeat(){
   };
   markA.addEventListener("click",()=>send("mark_a"));markB.addEventListener("click",()=>send("mark_b"));clear.addEventListener("click",()=>send("clear"));
   row.after(box);
+  // Writing text, even the same text, makes the browser restyle the whole page: only write a change (#9370).
+  const put=(el,text)=>{if(el.textContent!==text)el.textContent=text};
   // A host with no A-B state (the headless room, #9600) refuses every mark: offer none.
   const sync=()=>{const ab=shortcutState&&shortcutState.ab_repeat,ok=Boolean(shortcutState&&shortcutState.active&&ab)&&!busy;
     box.hidden=!shortcutState||!shortcutState.active;box.title=ab?"":"A–B loop is not available for this room";
-    markA.textContent=ab&&ab.a_label?ab.a_label:"Mark A";markB.textContent=ab&&ab.b_label?ab.b_label:"Mark B";
+    put(markA,ab&&ab.a_label?ab.a_label:"Mark A");put(markB,ab&&ab.b_label?ab.b_label:"Mark B");
     // The room refuses both marks until the TV or speaker is playing or paused: say so.
     const wait=ok&&(shortcutState.starting||shortcutState.state==="BUFFERING")?"Still buffering. Mark A and B once it is playing or paused.":"";
-    note.textContent=wait;note.hidden=!wait;
+    put(note,wait);note.hidden=!wait;
     markA.disabled=markB.disabled=!ok||!canSend(shortcutState)||Boolean(wait);clear.disabled=!ok||!canSend(shortcutState)||!ab||(ab.a===null&&ab.b===null)};
   setInterval(sync,1000);sync();
 }

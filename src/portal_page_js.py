@@ -756,8 +756,11 @@ function queueMovable(row){return !!row&&!queueCurrentRow(row)&&!queueBulkRemovi
 function queueSlots(){
   // Layout positions in document coordinates, with every transform cleared.
   const rows=Array.from(queueElement.children).filter(row=>row.dataset?.queueId);
-  for(const row of rows){row.style.transition="none";row.style.transform=""}
-  return rows.map(row=>{const box=row.getBoundingClientRect();return {row,top:box.top+window.scrollY,height:box.height}});
+  // Every write restyles a row, so in a long queue only rows a drag has touched are written (#9370).
+  const touched=rows.map(row=>!!(row.style.transform||row.style.transition||/drag-/.test(row.className)));
+  rows.forEach((row,i)=>{if(touched[i]){row.style.transition="none";row.style.transform=""}});
+  return rows.map((row,i)=>{const box=row.getBoundingClientRect();
+    return {row,top:box.top+window.scrollY,height:box.height,place:touched[i]?null:"0"}});
 }
 function startQueueDrag(row,y,keyboard){
   queueElement.dataset.dragging="true"; // collapses hover detail before anything is measured
@@ -773,11 +776,14 @@ function paintQueueDrag(){
   const gap=parseFloat(getComputedStyle(queueElement).rowGap)||0,shift=moving.height+gap;
   slots.forEach((slot,i)=>{
     const row=slot.row,target=i===to&&to!==from;
+    const offset=i===from||still?0:from<to&&i>from&&i<=to?-shift:to<from&&i>=to&&i<from?shift:0;
+    const place=(target?to<from?"before":"after":"")+offset;
+    if(slot.place===place)return;
+    slot.place=place;
     row.classList.toggle("drag-target",target);
     row.classList.toggle("drag-before",target&&to<from);
     row.classList.toggle("drag-after",target&&to>from);
     if(i===from)return;
-    const offset=!still&&from<to&&i>from&&i<=to?-shift:!still&&to<from&&i>=to&&i<from?shift:0;
     row.style.transition=still?"none":"transform 120ms ease";
     row.style.transform=offset?"translateY("+offset+"px)":"";
   });
@@ -814,7 +820,8 @@ function finishQueueDrag(){
   const drag=queueDrag;if(!drag)return null;
   queueDrag=null;
   cancelAnimationFrame(drag.frame);
-  for(const {row} of drag.slots){
+  for(const {row,place} of drag.slots){
+    if(place==="0"&&row!==drag.row&&!row.style.transition)continue;
     row.style.transition="";row.style.transform="";
     row.classList.remove("drag-target","drag-before","drag-after","drag-lifted");
   }
