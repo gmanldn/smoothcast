@@ -361,10 +361,10 @@ class SpeechEngine:
         """Keep a running transcript and request full coverage; False if none."""
         with self._lock:
             self._full = self._child is not None
-            if not self._full:
-                return False
+            full = self._full
+        if full:
             self.read_whole_film()
-            return True
+        return full
 
     def _send(self, child, position: float) -> None:
         # Owner polls, guest polls and the reader may overlap; one position line at a time is enough.
