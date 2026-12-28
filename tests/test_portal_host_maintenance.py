@@ -1,6 +1,7 @@
 """Host-only diagnostics and release-notes routes (#2094)."""
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 
 import portal_host_maintenance as hm
@@ -271,6 +272,36 @@ def test_folders_and_playback_answer_civilly_when_the_owner_returns_no_mapping()
         answer(handler)
         assert handler.sent == []
         assert handler.errors == [(500, "SmoothCast could not read that setting just now.")]
+
+
+def test_a_loaded_playlist_drops_entries_outside_the_browsable_folders(tmp_path, monkeypatch):
+    """Only files the host can browse reach the queue; the rest count as skipped (#9272)."""
+    import portal_host_folders as hf
+    home, elsewhere = tmp_path / "home", tmp_path / "elsewhere"
+    home.mkdir()
+    elsewhere.mkdir()
+    monkeypatch.setattr(hf.paths, "home", lambda: home)
+    monkeypatch.setattr(hf, "_MOUNT_ROOTS", ())
+    inside, outside = home / "inside.mp4", elsewhere / "outside.mp4"
+    inside.write_bytes(b"x")
+    outside.write_bytes(b"x")
+    entries = [inside, outside, home / "missing.mp4"]
+    if os.name == "posix":   # a link inside home does not make its target browsable
+        link = home / "linked"
+        link.symlink_to(elsewhere, target_is_directory=True)
+        (elsewhere / "second.mp4").write_bytes(b"x")
+        entries.append(link / "second.mp4")
+    playlist = home / "films.m3u8"
+    playlist.write_text("\n".join(map(str, entries)) + "\n", encoding="utf-8")
+    handler, sent = _Handler(), []
+    handler._body_cache = {"op": "playlist_load", "path": str(playlist)}
+    handler.server.dispatch = lambda op, payload: sent.append((op, payload)) or {"playlist": {}}
+    hm.playback_response(handler)
+    assert handler.errors == [] and handler.sent == [(200, {"ok": True, "playlist": {}})]
+    (op, payload), = sent
+    assert op == "host_playback" and payload["op"] == "playlist_load"
+    assert [os.path.realpath(p) for p in payload["items"]] == [os.path.realpath(inside)]
+    assert payload["skipped"] == len(entries) - 1
 
 
 def test_folders_response_splats_a_mapping_and_keeps_owner_refusals():
