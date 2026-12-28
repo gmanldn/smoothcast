@@ -502,6 +502,14 @@ SCHEMAS = {
     "Action": {"type": "object", "required": ["action"], "properties": {
         "action": {"type": "string"}, "value": {}, "id": {"type": "string"},
         "key": {"type": "string", "pattern": "^qh:[0-9a-f]{32}$"},
+        "position": {"type": "integer", "minimum": 0,
+                     "description": "queue_move by place; needs queue_revision"},
+        **{name: {"type": "string", "minLength": 1, "maxLength": 64, "description": text}
+           for name, text in (
+               ("before_id", "queue_move: land directly above this item; no queue_revision needed"),
+               ("after_id", "queue_move: land directly below this item; no queue_revision needed"),
+               ("prev_id", "queue_move fallback: the item above the drop"),
+               ("next_id", "queue_move fallback: the item below the drop"))},
         "queue_revision": {"type": "integer"}, "queue_command_id": {"type": "string"}}},
     "YouTubeSearch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200},
