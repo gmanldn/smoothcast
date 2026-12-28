@@ -180,6 +180,25 @@ def disable(root: Path, *, config: Path | None = None, run=subprocess.run) -> No
         marker.unlink(missing_ok=True)
 
 
+def _settle_dead_start(root: Path) -> None:
+    """Undo a start whose supervisor died before it could; never blocks the boot (#10165)."""
+    import daemon_launch
+    import launch
+    import managed_activation
+
+    try:
+        if launch.gui_instances(all_installations=True) or daemon_launch.core_running():
+            return  # a surviving daemon may still be running the candidate
+        outcome = managed_activation.reclaim_service_lease(root)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"SmoothCast: unfinished activation left as it is ({type(exc).__name__}).",
+              file=sys.stderr, flush=True)
+        return
+    if outcome != "idle":
+        print(f"SmoothCast: settled the previous unfinished service start ({outcome}).",
+              file=sys.stderr, flush=True)
+
+
 def run_service(root: Path, *, start=None) -> int:
     root = root.resolve()
     validate_root(root)
@@ -191,6 +210,7 @@ def run_service(root: Path, *, start=None) -> int:
             import auto_update
             import launch
             # Both lifetime locks are held and no child has been launched yet.
+            _settle_dead_start(root)
             auto_update.activate_service_stage(root)
             start = launch.main
         os.environ["SMOOTHCAST_LAUNCH"] = "daemon"
