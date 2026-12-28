@@ -37,7 +37,6 @@ UNTESTED = {
                       "hostFavouriteToggle", "hostFavouriteClear", "hostReportPrepare",
                       "hostBenchmarkRun", "hostReceiverPin", "hostHistoryClear", "hostPeerSetup",
                       "hostDiagnosticsSave", "hostImportSource", "hostImportPreview"},
-    "findPanel": {"findListFile", "findListStop"},
     "homePanel": {"takeoverPlayNow", "identifySource", "localPreviewSubFile",
                   "localPreviewSubTrack", "localPreviewSubPosition", "localPreviewSubSize",
                   "localPreviewSubBackground"},
