@@ -6,6 +6,7 @@ import pathlib
 
 
 import fingerprint
+import media_probe_runner
 
 
 import streamer
@@ -100,7 +101,8 @@ class QueueController:
         return queue_core.QueuePorts(
             submit=self._submit_queue, pin_paths=self._pin_upload_paths,
             release_pins=self._release_upload_pins, run_async=Async.run,
-            duration_of=lambda path: streamer.ffprobe(pathlib.Path(path)).duration,
+            duration_of=lambda path: media_probe_runner.in_background(
+                streamer.ffprobe, pathlib.Path(path)).duration,
             warm_key=fingerprint.KEYS.get)
 
     def _enqueue(self, paths: list[str], *, position: int | None = None,
