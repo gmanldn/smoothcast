@@ -381,3 +381,22 @@ def test_residue_cleanup_only_accepts_exact_commit_and_does_not_overwrite(tmp_pa
     assert (malformed / "f").read_text() == "preserve"
     assert (root / "releases" / C[0] / "f").is_file()
     assert C[0] in mr.retire_generations(root, keep=0, live=set())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlink creation needs a privilege on Windows")
+@pytest.mark.parametrize("suffix", ["", "-" + "a" * 32], ids=["legacy", "claimed"])
+def test_retired_symlink_is_neither_followed_renamed_nor_removed(tmp_path, suffix):
+    """Crash-residue cleanup trusts only ordinary directories (#8855)."""
+    root = make(tmp_path, count=3, current=C[2], previous=C[1])
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("mine")
+    link = root / "releases" / f".retired-{C[7]}{suffix}"
+    link.symlink_to(outside, target_is_directory=True)
+    residue = root / "releases" / f".retired-{C[8]}"
+    residue.mkdir()
+    assert mr.retire_generations(root, keep=0, live=set()) == [C[0]]
+    assert not residue.exists()  # ordinary residue in the same pass is cleaned
+    assert [p.name for p in (root / "releases").glob(".retired-*")] == [link.name]
+    assert link.is_symlink() and link.resolve() == outside.resolve()
+    assert (outside / "keep.txt").read_text() == "mine"

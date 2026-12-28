@@ -1,4 +1,4 @@
-"""#9428/#9443/#10102/#10107: streamed Find refresh and held rows in a real headless browser.
+"""#9428/#9443/#9451/#10102/#10107: streamed Find refresh and held rows in a real headless browser.
 
 The real ``CommandProvider.search_magnets`` answers the real progressive route; only
 the host's addons (registry and lane), the source policy and the tracker work are
@@ -8,6 +8,7 @@ Run through ``scripts/ci/major_browser_smoke.py``; it fails closed on skips.
 """
 from __future__ import annotations
 
+import json
 import threading
 
 import pytest
@@ -32,6 +33,9 @@ def _row(n: int, title: str) -> dict:
 OLD = _row(1, "Sintel 2010")
 NEW = _row(2, "Sintel 2012")
 LIVE = _row(3, "Sintel 2013")
+
+
+REAL_LANE = la.CommandProvider._addon_lane   # the fixture below replaces it
 
 
 class Addons:
@@ -196,4 +200,85 @@ def test_a_complete_empty_refresh_stops_the_older_answer_being_replayed(addons):
             ben.assert_clean()
             cat.assert_clean()
     finally:
+        room.close()
+
+
+def _slot_free() -> bool:
+    if not la._MAGNET_SEARCH_SLOT.acquire(blocking=False):
+        return False
+    la._MAGNET_SEARCH_SLOT.release()
+    return True
+
+
+def test_a_quick_addon_s_magnet_can_be_copied_while_slower_addons_are_still_asked(addons, monkeypatch):
+    """#9451: the real addon lane and parsers; only the HTTPS fetch is a fixture."""
+    names = ("quick", "slow", "slowest")
+    ids = {name: digit * 40 for name, digit in zip(names, "abc")}
+    titles = dict(zip(names, ("Sintel 2010", "Sintel 2012", "Sintel 2013")))
+    gates = {name: threading.Event() for name in names}
+    gates["quick"].set()
+    installed = [{"url": f"https://{name}.example.org/manifest.json", "on": True, "manifest": {
+        "id": name, "name": name, "version": "", "search": [("movie", "top")] if name == "quick" else [],
+        "stream": {"types": ["movie"], "prefixes": []}}} for name in names]
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        name = url.split("//")[1].split(".")[0]
+        if "/catalog/" in url:
+            other = "Tears" in url
+            return json.dumps({"metas": [{"id": "tt2285752" if other else "tt1727587",
+                                          "name": "Tears of Steel" if other else "Sintel"}]}).encode()
+        assert "/stream/" in url, url
+        if "tt2285752" in url:
+            return json.dumps({"streams": [{"infoHash": "d" * 40, "title": "Tears of Steel"}]}).encode()
+        assert gates[name].wait(6), f"test never released {name}"
+        return json.dumps({"streams": [{"infoHash": ids[name], "title": titles[name]}]}).encode()
+
+    monkeypatch.setattr(la.CommandProvider, "_addon_lane", REAL_LANE)
+    monkeypatch.setattr(la.stremio_addons.Registry, "active", lambda self: installed)
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    room = _room()
+    try:
+        with chromium() as browser:
+            ann = _ask(browser, room, "Ann")
+            _shows(ann, ["Sintel 2010"])
+            first = ann.page.locator(".find-progress-results .queue-item").first
+            assert first.locator("input").input_value() == "magnet:?xt=urn:btih:" + ids["quick"]
+            first.get_by_role("button", name="Copy magnet").click()
+            _status(ann, "Magnet copied.")
+            assert not gates["slow"].is_set() and not gates["slowest"].is_set()
+
+            before = first.bounding_box()
+            gates["slow"].set()
+            _shows(ann, ["Sintel 2010", "Sintel 2012"])   # added below; nothing already shown moves
+            after = first.bounding_box()
+            assert (after["x"], after["y"]) == (before["x"], before["y"])
+            assert not gates["slowest"].is_set()
+
+            gates["slowest"].set()
+            assert "Incomplete search" not in _status(ann, "3 magnet results.")
+            assert sorted(_titles(ann)) == sorted(titles.values())
+            assert ann.http_errors == []
+            ann.assert_clean()
+
+            # A new question withdraws the old one's rows, and a copy button kept from them is dead.
+            for name in ("slow", "slowest"):
+                gates[name].clear()
+            la._MAGNET_CACHE = magnet_cache.Cache()   # the fixture restores it; ask the addons afresh
+            ben = _ask(browser, room, "Ben")
+            _shows(ben, ["Sintel 2010"])
+            stale = ben.page.locator(".find-progress-results").get_by_role("button", name="Copy magnet").element_handle()
+            ben.page.locator("#findInput").fill("Tears of Steel")
+            _shows(ben, [])
+            stale.evaluate("button => button.click()")
+            ben.page.wait_for_timeout(200)
+            assert stale.evaluate("button => button.textContent") == "Copy magnet"
+            for gate in gates.values():
+                gate.set()
+            wait_until(_slot_free, "the withdrawn search to end", pump=ben.page)
+            ben.page.locator("#magnetSearch").click()
+            _shows(ben, ["Tears of Steel"])
+            ben.assert_clean()
+    finally:
+        for gate in gates.values():
+            gate.set()
         room.close()
