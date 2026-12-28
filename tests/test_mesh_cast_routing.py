@@ -294,6 +294,8 @@ def test_peer_source_removed_before_load_never_reports_playing(rig):
     assert [call for call in rig.calls if call[0] == "LOAD"] == []
     assert rig.host.now_playing != rig.path
     assert not Path(rig.path).exists()
+    assert rig.owner.last_error == ("The computer holding this film is not answering. "
+                                    "Check that it is on and connected, then try again.")
 
 
 @pytest.mark.parametrize("suffix", [".mkv", ".webm"])

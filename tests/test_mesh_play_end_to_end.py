@@ -160,6 +160,11 @@ def lost(cluster, since: float) -> dict:
     return now
 
 
+def retry(cluster, room: dict) -> None:
+    """Press the room page's Try again."""
+    cluster.nodes[0].client.action("recover", token=room["cast_recovery"]["token"])
+
+
 def test_a_film_only_on_another_computer_plays_here(film):
     with mesh_cluster.Cluster(2, seed=SEED) as cluster:
         start(cluster, film)
@@ -221,10 +226,16 @@ def test_a_partition_is_reported_and_a_retry_works_once_healed(film):
         cut = time.monotonic()
         room = lost(cluster, cut)
         released(cluster, reading)
+        retry(cluster, room)            # still cut off: the computer is blamed, never the TV
+        room = mesh_cluster.wait_for(
+            lambda: (now := state(cluster))["last_error"] == "The computer holding this film is not answering. "
+            "Check that it is on and connected, then try again." and now["cast_recovery"] and now,
+            "a retry during the cut was not refused in words", 20)
+        assert room["state"] == "IDLE" and loads(cluster) == 1
         time.sleep(max(0.0, cut + LOSS_WITHIN_S + 2 - time.monotonic()))
         cluster.proxy.heal()
         count, asked = len(segments(cluster)), time.monotonic()
-        cluster.nodes[0].client.action("recover", token=room["cast_recovery"]["token"])
+        retry(cluster, room)
         mesh_cluster.wait_for(lambda: len(segments(cluster)) >= count + 2
                               and state(cluster)["state"] == "PLAYING", "the retry never played", 60)
         assert state(cluster)["last_error"] == "" and loads(cluster) == 2
