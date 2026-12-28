@@ -11,6 +11,7 @@ new transfer can appear between the last check and the removal.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import math
 import os
@@ -18,18 +19,22 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+import threading
 import time
 
 import error_log
 import growing_http
 from portal_upload_names import UploadError, _safe_name
 import room_checkpoint
+import room_journal
 import store
 
 NIGHT_HOUR = 4
+SERVED_SECONDS = 2 * 60 * 60  # a phone or laptop that played it this recently may still be watching
 _SUFFIX = ".guest.json"
 _VERSION = 1
 _MAX_BYTES = 8192
+_served_lock = threading.Lock()
 _ID = re.compile(r"[A-Za-z0-9_-]{32}\Z")
 
 
@@ -63,6 +68,32 @@ def mark(root: Path, upload) -> None:
     except (OSError, ValueError):
         error_log.log_throttled("Guest upload marker failed", "A guest upload could not be marked",
                                 code="upload.retention_sweep_failed")
+
+
+@contextmanager
+def serving(manager, path):
+    """Note that a browser in this room is being sent ``path``, from start to finish."""
+    upload_id = Path(path).stem
+    if manager is None or not _ID.fullmatch(upload_id):
+        yield
+        return
+    with _served_lock:
+        row = manager.served.setdefault(upload_id, [0, 0.0])
+        row[0] += 1
+    try:
+        yield
+    finally:
+        with _served_lock:
+            row[0] -= 1
+            row[1] = manager._clock()
+
+
+def _recently_served(manager, upload_id: str, now: float) -> bool:
+    with _served_lock:
+        for key, (streams, last) in list(manager.served.items()):
+            if not streams and now - last >= SERVED_SECONDS:
+                del manager.served[key]
+        return upload_id in manager.served
 
 
 def _read(path: Path) -> dict | None:
@@ -106,7 +137,12 @@ def _queued(manager) -> set[str] | None:
             return None
         # Raw entries too: an unreadable queued file is left out of ``items``.
         raw = (saved.payload or {}).get("items") or []
-        return _names([*manager.live_queue(), *saved.items, *raw])
+        recorded: list[str] | None = []
+        if saved.journaled:  # the journal, not the saved copy, is then the real queue
+            recorded = room_journal.peek_items(manager._checkpoint.with_name(room_journal.JOURNAL_NAME))
+            if recorded is None:
+                return None
+        return _names([*manager.live_queue(), *saved.items, *raw, *recorded])
     except Exception:  # noqa: BLE001 - an unknown queue must keep every file
         return None
 
@@ -171,6 +207,8 @@ def _tidy_one(manager, path: Path, row: dict, held: set[str], now: float) -> Non
         # Playback does not take the manager's lock, and earlier removals take time: ask again.
         queued, playing = _queued(manager), manager._active_playback_pin()
         if queued is None or playing is None or upload_id in queued | playing | manager._pending_queue_pins:
+            return
+        if _recently_served(manager, upload_id, now):
             return
         _name, suffix, _audio = _safe_name(row["name"])
         manager._remove_idle_media(upload_id, row["name"], suffix, upload)

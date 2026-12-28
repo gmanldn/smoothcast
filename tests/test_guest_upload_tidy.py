@@ -14,6 +14,8 @@ import growing_http
 import guest_upload_tidy as tidy
 import portal_uploads
 import room_checkpoint
+import room_journal
+import room_store
 
 HOUR = 3600
 DAY = 24 * HOUR
@@ -120,6 +122,85 @@ def test_either_queue_alone_keeps_the_file(room, held_by):
         room_checkpoint.write_checkpoint(room.checkpoint, [str(path)])
     room.hours(48)
     assert path.exists()
+
+
+def _journal(room, *paths):
+    """A real room store whose journal, not the saved copy, holds the queue."""
+    log = room.checkpoint.with_name(room_journal.JOURNAL_NAME)
+    store = room_store.RoomStore()
+    store.adopt_journal(room_journal.RoomJournal(log))
+    for number, path in enumerate(paths):
+        assert store.submit(room_store.Command(room_store.ADD, f"k{number}", str(path), path.name)).ok
+    room_checkpoint.write_checkpoint(room.checkpoint, [], journaled=True)
+    return store, log
+
+
+def test_a_file_queued_only_in_the_journal_stays(room):
+    path = room.upload()
+    _store, log = _journal(room, path)
+    before = log.read_bytes()
+    room.hours(48)  # two nights, with an empty live queue and an empty saved copy
+    assert path.exists() and log.read_bytes() == before
+    room_checkpoint.write_checkpoint(room.checkpoint, [], journaled=False)
+    room.hours(24)
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("damage", ["missing", "corrupt", "quarantined", "mark ahead", "header"])
+def test_a_journal_that_cannot_be_read_keeps_every_file(room, damage):
+    path = room.upload()
+    _store, log = _journal(room, room.root / "other.mkv")
+    mark = log.with_name(log.name + room_journal.COMMIT_SUFFIX)
+    if damage == "missing":
+        log.unlink()
+    elif damage == "corrupt":
+        log.write_bytes(log.read_bytes() + b"rubbish\n")
+    elif damage == "quarantined":
+        log.with_name(log.name + ".corrupt").write_bytes(b"")
+    elif damage == "mark ahead":
+        mark.write_text('{"offset":999,"schema":1,"seq":9}\n')
+    else:
+        log.write_bytes(b"# something else\n")
+    before = sorted(p.name for p in log.parent.iterdir())
+    room.hours(48)
+    assert path.exists() and sorted(p.name for p in log.parent.iterdir()) == before
+
+
+def test_a_readable_journal_does_not_stop_the_tidy(room):
+    path = room.upload()
+    _journal(room, room.root / "other.mkv")
+    room.hours(24)
+    assert not path.exists()
+
+
+def test_a_file_a_phone_is_playing_or_played_lately_stays(room):
+    path = room.upload()
+    room.hours(12)
+    with tidy.serving(room.uploads, path):
+        room.hours(10)  # one long stream, well past 04:00
+        assert path.exists()
+    room.hours(1)
+    assert path.exists()  # finished an hour ago
+    room.hours(2)
+    assert not path.exists() and room.uploads.served == {}
+
+
+def test_the_media_route_reports_what_it_serves(monkeypatch):
+    import portal_screens_http
+    server = SimpleNamespace(uploads=SimpleNamespace(served={}, _clock=lambda: 5.0))
+    handler = SimpleNamespace(server=server, path="/api/media/x")
+    name = "M" * 32
+    monkeypatch.setattr(portal_screens_http, "_resolve", lambda *_a, **_k: {"path": f"/up/{name}.mkv"})
+    during = []
+
+    def fail(*_args):
+        during.append(server.uploads.served[name][0])
+        raise RuntimeError("the phone went away")
+
+    monkeypatch.setattr(portal_screens_http, "_send_media", fail)
+    with pytest.raises(RuntimeError):
+        portal_screens_http._media(handler, "x", False)
+    assert during == [1] and server.uploads.served == {name: [0, 5.0]}
 
 
 def test_an_unknown_queue_or_player_keeps_the_file(room):
