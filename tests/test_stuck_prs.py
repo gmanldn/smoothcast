@@ -75,20 +75,34 @@ def test_approval_adds_a_digest_without_dropping_others(monkeypatch, capsys):
     assert approve_visual.main(["7"]) == 2
 
 
-def test_a_two_hour_author_hold_is_handed_back_on_its_ticket_once_per_head():
+def test_a_thirty_minute_author_hold_is_handed_back_on_its_ticket_once_per_head():
     """#10026: the PR stays open and queued; the ticket learns any agent may adopt it."""
+    held = {"7": {"head": HEAD, "reason": "Debt ratchets failed: x", "since": NOW - 35 * 60}}
+    kept, calls, told = check(age=40 * 60, holds=held)  # a young PR: the hold's clock decides (#10154)
+    assert not told  # the two-hour desktop "stuck" notice is not brought forward
+    posted = [c for c in calls if c[:3] == ("issue", "comment", "12")]
+    assert len(posted) == 1 and not [c for c in calls if c[:2] == ("pr", "close")]
+    body = posted[0][-1]
+    assert "PR #7" in body and "held for 35 min" in body and HEAD in body and "Debt ratchets failed: x" in body
+    assert "agent.py adopt 12 --why" in body
+    assert not [c for c in check(age=40 * 60, holds=held, seen=kept)[1] if c[0] == "issue"]  # once per head
+    assert check(age=40 * 60, holds=held, seen=kept)[0] == kept  # a young PR keeps its memo
+
+
+def test_a_two_hour_author_hold_is_handed_back_on_its_ticket_once_per_head():
+    """#10026: an old hold on an old PR is still handed back, once, with the PR left open."""
     held = {"7": {"head": HEAD, "reason": "Debt ratchets failed: x", "since": NOW - 3 * 3600}}
     kept, calls, _told = check(holds=held)
     posted = [c for c in calls if c[:3] == ("issue", "comment", "12")]
     assert len(posted) == 1 and not [c for c in calls if c[:2] == ("pr", "close")]
     body = posted[0][-1]
-    assert "PR #7" in body and "held for 3h" in body and HEAD in body and "Debt ratchets failed: x" in body
+    assert "PR #7" in body and "held for 180 min" in body and HEAD in body and "Debt ratchets failed: x" in body
     assert "agent.py adopt 12 --why" in body
     assert not [c for c in check(holds=held, seen=kept)[1] if c[0] == "issue"]  # once per head
 
 
 def test_young_owner_and_superseded_holds_are_not_handed_back():
-    young = {"7": {"head": HEAD, "reason": "r", "since": NOW - 3600}}
+    young = {"7": {"head": HEAD, "reason": "r", "since": NOW - stuck_prs.HAND_BACK_AFTER + 1}}
     owner = {"7": {"head": HEAD, "reason": "visual", "since": NOW - 9 * 3600, "approvals": ""}}
     pushed = {"7": {"head": "b" * 40, "reason": "r", "since": NOW - 9 * 3600}}
     undated = {"7": {"head": HEAD, "reason": "r", "since": True}}
