@@ -139,7 +139,7 @@ def test_the_player_updates_only_after_its_film_ends(film):  # noqa: F811
         begin(cluster, film)
         offer_update(cluster, 0)
         watched_throughout(cluster, 0, 10)
-        play.stop(cluster, play.decoder(cluster))
+        cluster.nodes[0].client.action("stop")      # A may leave before it answers another question
         updated(cluster, 0, media_activity.LINGER_SECONDS + 15)
         cluster.wait_listed(2, timeout=40)
 
