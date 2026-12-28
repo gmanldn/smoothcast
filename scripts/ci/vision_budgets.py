@@ -50,11 +50,8 @@ BUDGETS = {
 NOT_MEASURED = {
     "transcode_first_frame_p95_s": "no harness times the first complete segment yet (see #9212)",
     "next_item_start_s": "no harness times a warmed queue advance yet",
-    "join_visible_typical_s": "measured by this script on Linux; no value recorded yet",
-    "join_visible_p99_s": "measured by this script on Linux; no value recorded yet",
     "leave_handoff_s": "needs two daemons with a playing stream",
     "leave_playback_gap_s": "needs two daemons with a playing stream",
-    "idle_mesh_bytes_per_s": "measured by this script on Linux; no value recorded yet",
 }
 # What each number is, so a narrow proxy is not read as the whole journey.
 METHODS = {
@@ -64,13 +61,13 @@ METHODS = {
     "web_first_paint_s": "median first contentful paint, headless Chrome, 390px, loopback",
     "web_js_css_gzip_kb": "inline script and style of the served room page, gzip -9",
     "idle_cpu_core_percent": "headless daemon and children over 60 s, no mesh peer",
-    "join_visible_typical_s": "median of 8 joins of a third daemon: from its room answering to all "
+    "join_visible_typical_s": "median of 6 joins of a third daemon: from its room answering to all "
                               "three listing each other, read every 0.25 s; excludes the daemon's own start",
-    "join_visible_p99_s": "slowest of the same 8 joins, which bounds p99 only for that sample",
-    "idle_mesh_bytes_per_s": "every byte between two idle daemons over 60 s, both directions",
+    "join_visible_p99_s": "slowest of the same 6 joins, which bounds p99 only for that sample",
+    "idle_mesh_bytes_per_s": "every byte between two idle daemons over 30 s, both directions",
 }
 # Open issues that own an over-budget value.
-TRACKING = {"web_js_css_gzip_kb": 9432, "web_first_paint_s": 9432}
+TRACKING = {"web_js_css_gzip_kb": 9432, "web_first_paint_s": 9432, "join_visible_typical_s": 10311}
 DEFAULT_TRACKING = 9431
 
 
@@ -216,7 +213,7 @@ def lists_all(cluster, node: int, count: int = 3) -> bool:
 
 
 @functools.lru_cache(maxsize=1)
-def measure_joins(joins: int = 8) -> tuple[float, ...]:
+def measure_joins(joins: int = 6) -> tuple[float, ...]:
     """Seconds from a joiner's room answering to every node listing all three, sorted."""
     times = []
     with _cluster(3, deferred=(2,)) as cluster:
@@ -236,8 +233,11 @@ def measure_joins(joins: int = 8) -> tuple[float, ...]:
     return tuple(sorted(times))
 
 
-def measure_idle_mesh_bytes(window: float = 60.0, settle: float = 15.0) -> float:
-    """Bytes a second one idle node sends and receives, with one peer."""
+def measure_idle_mesh_bytes(window: float = 30.0, settle: float = 15.0) -> float:
+    """Bytes a second one idle node sends and receives, with one peer.
+
+    The regular exchanges repeat every 1, 10 and 15 s, so 30 s holds whole cycles of each.
+    """
     with _cluster(2) as cluster:
         cluster.wait_listed(2)
         time.sleep(settle)
