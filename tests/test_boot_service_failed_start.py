@@ -127,8 +127,7 @@ def world(tmp_path, monkeypatch):
             "selected_revision": lambda r: ma.read_active(r)["current"],
             "latest_tip": lambda: B,
             "validate_staged": lambda *_a: True,
-            "health_probe": ok,
-            "prepare_generation": ok}.items():
+            "health_probe": ok}.items():
         monkeypatch.setattr(auto_update, name, value)
     monkeypatch.setattr(daemon_launch, "core_running", lambda: w.core)
     monkeypatch.setattr(daemon_launch, "launch_environment", lambda env, **_kw: dict(env))
@@ -177,7 +176,8 @@ def test_another_core_owner_keeps_the_dead_start_untouched(world):
     with pytest.raises(Killed):
         world.start("killed")
     world.core = True
-    assert world.start() == daemon_launch.ALREADY_RUNNING
+    assert world.start() == 0  # attached to the core that already serves
+    assert world.children == [] and world.served == []
     assert world.journal() == "awaiting_launch" and (world.root / ma.LEASE).exists()
 
 
