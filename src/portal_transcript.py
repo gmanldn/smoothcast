@@ -87,6 +87,7 @@ def apply(w, payload: dict) -> dict:
     with _owner_settled(w.owner, 1.0) as settled:
         # Mid-change the room may look idle; a poll must not discard the job for that.
         item = _current_item(w, engine) if settled else engine.item or None
+        cast_session = w.owner.cast_session if settled and item else None
     display = w.owner.playback_display(item) if item else None
     position = display[0] if display else None
     youtube = native_youtube.video_id(item) is not None
@@ -102,7 +103,7 @@ def apply(w, payload: dict) -> dict:
         engine.held = (item, w.owner.cast_session)
     elif op in ("start", "start_full"):
         if op == "start_full" and (not settled or type(payload.get("cast_session")) is not int
-                or payload["cast_session"] != w.owner.cast_session):
+                or payload["cast_session"] != cast_session or cast_session != w.owner.cast_session):
             raise PortalRequestError(409, "Playback changed. Review the current recording before starting.")
         engine.held = None
         if item is None or position is None:
@@ -110,6 +111,8 @@ def apply(w, payload: dict) -> dict:
         if youtube:
             import youtube_transcript  # first use: not at daemon import (import budget)
             reason = youtube_transcript.start(w, engine, item)
+        elif op == "start_full" and engine.item == item and engine.keep_whole():
+            reason = ""  # retain the already analysed audio and the existing child
         else:
             reason = engine.start(item, position, w.owner.playback_duration(item), w.speech_ffmpeg())
         if reason:
@@ -131,7 +134,7 @@ def apply(w, payload: dict) -> dict:
         duration = duration if type(duration) in (int, float) and 0 < duration <= 7 * 86400 else None
         return {**view, **_page(w, engine, payload, position if showing else None), "stopped": stopped,
                 "can_control": host, "source_duration": duration,
-                "cast_session": w.owner.cast_session if settled and item else None}
+                "cast_session": cast_session if cast_session == w.owner.cast_session else None}
     tv = engine.tv.tick(w, engine, item, position, host)
     return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"], "can_control": host}
 
