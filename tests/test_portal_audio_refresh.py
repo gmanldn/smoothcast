@@ -186,10 +186,11 @@ def test_status_notes_the_revision_even_while_a_transport_command_waits():
 def _another(key: str, now: object) -> object:
     """A valid stored value for *key* that reads back differently from *now*."""
     row = settings_catalog.HOST_CONTROLS[key]
+    choices = settings_catalog._choices_for(key, row) if row["kind"] == "choice" else ()
     tries = {"eq_bands": [" | ".join(["peak 1000 4 1 on"] * 6)], "overrides": ["some show: audio=fr"]}.get(row["kind"], [
-        not now if isinstance(now, bool) else None, *(part for choice in row.get("choices", ()) for part in choice),
+        not now if isinstance(now, bool) else None, *(value for _label, value in choices),
         *((now + step for step in (1, -1, 0.5, 10, 50)) if isinstance(now, (int, float)) else ()),
-        "fr", 9000, "9000"])
+        "fr", 50000])
     for value in tries:
         try:
             _key, stored = settings_catalog.validate_host_setting(key, value)
