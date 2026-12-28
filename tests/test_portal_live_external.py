@@ -296,6 +296,9 @@ def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external
     for width in (320, 390, 1280):
         page.set_viewport_size({"width": width, "height": VIEWPORT_HEIGHT})
         assert page.locator("#title").is_visible()
+        # #10158: with no local file open the local/TV view switch is a dead control and takes a row.
+        assert page.locator("#openLocalViewSwitch").count() == 1
+        assert not page.locator("#openLocalViewSwitch").is_visible(), f"{width}px: idle view switch shown"
         preview = page.locator('#livePoster[data-external="true"]').bounding_box()
         title = page.locator("#title").bounding_box()
         card = page.locator("#playback").bounding_box()
