@@ -6,6 +6,7 @@ import subprocess
 import mesh_beacon
 import mesh_model
 import network_activity
+import js_slice
 import portal
 import portal_network_panel
 import portal_screens
@@ -16,7 +17,7 @@ import pytest
 def test_playhead_scheduler_stops_on_idle_hidden_end_and_expiry():
     html = portal._HTML
     # Isolate timing from the unrelated media identity and DOM renderer.
-    clock = html[html.index("function clock(s){"):html.index("function nowPlayingTitle(")]
+    clock = js_slice.functions(html, ("clock", "s"))
     code = html[html.index("function projectPosition("):html.index("let queueRenderKey=")]
     harness = """
 const assert=require("node:assert/strict");
@@ -62,9 +63,9 @@ assert.equal(timers.size,0);
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_snapshot_renderers_guard_unchanged_content():
     html = portal._HTML
-    network = html[html.index("function renderNetworkActivity("):html.index("function renderSharedQueue(")]
+    network = js_slice.functions(html, "renderNetworkActivity")
     people = html[html.index("let homePeopleKey=null;"):html.index("// Recovery hint for the standalone offline page")]
-    initials = html[html.index("function initials("):html.index("const activityLines=")]
+    initials = js_slice.functions(html, "initials")
     harness = r"""
 const assert=require("node:assert/strict");
 let writes=0,replacements=0,networkActivityKey=null;

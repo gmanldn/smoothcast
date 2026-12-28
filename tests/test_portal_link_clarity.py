@@ -3,6 +3,7 @@ import shutil
 import subprocess
 
 import pytest
+import js_slice
 import portal
 from test_portal_pane_contract import _tree
 
@@ -116,8 +117,7 @@ linkPosting=false;updateLinkControls();assert.equal($("linkDismiss").disabled,fa
 def test_link_row_visibility_distinguishes_cancellation_interruption_and_authority():
     """Mixed host snapshots, independent of DOM layout or a preceding row transition."""
     page = portal._HTML
-    start = page.index("function hostLinkReadiness(")
-    render = page[start:page.index("if(linkForm&&", start)]
+    render = js_slice.functions(page, "hostLinkReadiness", "renderHostLinkReadiness", "renderLinkJobs")
     harness = r"""
 const assert=require("node:assert/strict");
 let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkSignature="",queueLinkJobs=[];

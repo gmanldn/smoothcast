@@ -1,4 +1,5 @@
 """The playing item stays in Up Next but is never counted as waiting."""
+import js_slice
 import shutil
 import subprocess
 
@@ -9,7 +10,7 @@ from portal_page_js import JS
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_playing_item_is_not_counted_as_waiting():
-    code = JS[JS.index("function renderSharedQueue("):JS.index("function renderStreamHealth(")]
+    code = js_slice.functions(JS, "renderSharedQueue")
     start = JS.index("function renderGlanceQueue(")
     code += JS[start:JS.index("\n}\n", start) + 3]
     harness = """

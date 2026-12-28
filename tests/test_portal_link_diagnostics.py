@@ -3,6 +3,7 @@ import shutil
 import subprocess
 
 import pytest
+import js_slice
 import portal
 
 
@@ -26,7 +27,7 @@ def test_live_maintenance_readiness_tracks_worker_not_last_setup_message():
     page = portal._HTML
     assert 'id="hostLinkLiveStatus"' in page
     assert 'Last setup: <span id="hostLinkSetupStatus"' in page
-    js = page[page.index("function hostLinkReadiness("):page.index("function renderLinkJobs(")]
+    js = js_slice.functions(page, "hostLinkReadiness", "renderHostLinkReadiness")
     harness = """
 const assert=require("node:assert/strict");
 let writes=0, text="";

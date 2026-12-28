@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import js_slice
 import portal
 
 HTML = portal._HTML
@@ -126,7 +127,7 @@ def test_external_view_maps_contract_fields_and_gates_transport_in_node():
 
 
 def test_transport_is_optimistic_and_external_gates_reach_every_entry_point():
-    status = SCRIPT[SCRIPT.index("function applyStatus(d)"):SCRIPT.index("let homePeopleKey=null;")]
+    status = js_slice.functions(SCRIPT, "applyStatus")
     assert "const s=liveView(raw);" in status and "renderExternalCast(s);" in status
     assert "s.external_view?false:undefined" in status  # Previous/Next stay disabled for another app
     assert "renderSharedQueue(raw)" in status

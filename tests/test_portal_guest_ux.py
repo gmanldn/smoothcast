@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 import re
 from types import SimpleNamespace
 
+import js_slice
 import portal
 
 
@@ -589,9 +590,7 @@ def test_play_pause_button_explains_actual_state_without_replacing_dom():
     import pytest
 
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    start = script.index("function playbackToggleCopy(state){")
-    end = script.index("function showJoinedRoom(){", start)
-    controls = script[start:end]
+    controls = js_slice.functions(script, "playbackToggleCopy", "upNextStart", "renderPlaybackToggle")
     assert 'renderPlaybackToggle(s.state)' in script
     if not shutil.which("node"):
         pytest.skip("Node.js required for playback button regression")
@@ -884,9 +883,7 @@ def test_open_join_shows_authoritative_identity_and_change_name_link():
     assert 'showJoinedName(d.participant.name);' in script
     assert script.count("enterRoom(") >= 4
     assert 'feedback.textContent="Display name updated."' in script
-    start = script.index("function showJoinedName(value){")
-    end = script.index("function configureOpenJoin(){", start)
-    helper = script[start:end]
+    helper = js_slice.functions(script, "showJoinedName")
     if not shutil.which("node"):
         pytest.skip("Node.js required to verify the joined-name rendering")
     harness = r"""

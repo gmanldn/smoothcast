@@ -5,6 +5,7 @@ observation with no daemon replacement. Fakes only: no receiver, no LAN.
 """
 from __future__ import annotations
 
+import js_slice
 import http.client
 import json
 from types import SimpleNamespace
@@ -1241,8 +1242,6 @@ def test_app_presence_browser_message_is_honest_and_not_restored_from_cache():
 
     if not shutil.which("node"):
         pytest.skip("node is not installed")
-    start = JS.index("function externalAppPresenceText(")
-    end = JS.index("// #2076:", start)
     script = r"""
 const assert=require("node:assert/strict");
 const s={active:false,external_app_presence:{app:"Netflix",receiver:"TV",
@@ -1255,7 +1254,7 @@ assert.equal(externalAppPresenceText({...s,snapshot_age_ms:15000}),"");
 assert.equal(externalAppPresenceText({...s,external_app_presence:{...s.external_app_presence,playback_confirmed:true}}),"");
 assert.equal(externalAppPresenceText({}),"");
 """
-    subprocess.run(["node", "-"], input=JS[start:end]+script, text=True, check=True, timeout=10)
+    subprocess.run(["node", "-"], input=js_slice.functions(JS, "externalAppPresenceText")+script, text=True, check=True, timeout=10)
 
 
 @pytest.mark.parametrize("old_fields,new_fields,expected_kind", [
