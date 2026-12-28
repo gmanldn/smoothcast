@@ -646,7 +646,7 @@ function karaokeCadence(lines,pos,delay){
       const interval=following.t-first.t;
       if(interval>0&&interval<=2.5){
         const phase=Math.max(0,Math.min(1,(t-first.t)/interval));
-        return {kind:"word-timed",progress:slot(at.word)+phase*(slot(at.word+1)-slot(at.word)),
+        return {kind:"word-timed",anchor:slot(at.word),progress:slot(at.word)+phase*(slot(at.word+1)-slot(at.word)),
           lift:Math.sin(Math.PI*phase),remaining:following.t-t};
       }
       if(interval>2.5)return entry(following.t,"word-entry",slot(at.word+1));
@@ -665,21 +665,24 @@ function karaokeCadence(lines,pos,delay){
   let owner=null,session="",lines=[],delay=0,revision=0,painted="",guideEnabled=true,frame=null;
   const cadence=$("karaokeCadence"),ball=$("karaokeBall"),cadenceLabel=$("karaokeCadenceLabel"),guideToggle=$("karaokeCadenceToggle");
   function stopFrame(){if(frame!==null){cancelAnimationFrame(frame);frame=null}}
+  const reduced=()=>Boolean(document.documentElement?.hasAttribute("data-sc-reduce-motion")||
+    (typeof matchMedia==="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches));
   function drawCadence(){
     if(!cadence||!ball||!cadenceLabel)return;
     const visible=guideEnabled&&owner===current&&session===csrf&&lines.length&&!video.ended&&!document.hidden;
     const state=visible?karaokeCadence(lines,position(),delay):null;
     cadence.hidden=!state;
     if(!state)return;
-    ball.style.setProperty("--cadence-x",(100*state.progress).toFixed(2)+"%");
-    ball.style.setProperty("--cadence-y",(-14*state.lift).toFixed(2)+"px");
+    const still=reduced();
+    ball.style.setProperty("--cadence-x",(100*(still?(state.anchor??state.progress):state.progress)).toFixed(2)+"%");
+    ball.style.setProperty("--cadence-y",still?"0px":(-14*state.lift).toFixed(2)+"px");
     const label=state.kind.endsWith("entry")?(state.kind==="word-entry"?"Next word":"Next line")+" · "+state.remaining.toFixed(1)+" s"
       :state.kind==="line-onset"?"Line entry · line timing only":"Word-timed guide";
     if(cadenceLabel.textContent!==label)cadenceLabel.textContent=label;
   }
   function scheduleCadence(){
     drawCadence();
-    if(!guideEnabled||!owner||!session||!lines.length||video.paused||video.ended||document.hidden){stopFrame();return}
+    if(!guideEnabled||!owner||!session||owner!==current||session!==csrf||!lines.length||video.paused||video.ended||document.hidden||reduced()){stopFrame();return}
     if(frame===null&&typeof requestAnimationFrame==="function")frame=requestAnimationFrame(()=>{frame=null;scheduleCadence()});
   }
   function message(text){note.textContent=text;note.hidden=!text}
