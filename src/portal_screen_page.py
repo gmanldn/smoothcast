@@ -206,7 +206,7 @@ a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 <div id="karaokeView" hidden aria-label="Karaoke lyrics"><p id="karaokeLine"></p><p id="karaokeNext"></p></div>
 <div id="banner" role="status" aria-live="polite" hidden></div>
 <div id="tools"><button class="ghost" id="karaokeLoad" type="button" title="Load a timed LRC lyric file on this screen only">Karaoke…</button><input type="file" id="karaokeFile" accept=".lrc,text/plain" hidden>
-<div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
+<div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeAlign" type="button" title="Align the next displayed lyric to this exact playback position (within five seconds)">Align next line</button><button class="ghost" id="karaokeSave" type="button" title="Download a separate LRC copy with the corrected line and word timings">Save timing…</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
 <div id="hud"><div class="title" id="hudTitle"></div><div class="bar"><i id="hudBar"></i></div>
 <div class="meta"><span id="hudState"></span><span id="hudTime"></span></div></div></div>
 
@@ -536,6 +536,41 @@ function parseKaraokeLrc(text){
   }
   return lines.sort((a,b)=>a.t-b.t);
 }
+// The next displayed line is the only target: never guess which lyric was sung.
+function karaokeAlign(lines,pos,delay){
+  if(!Number.isFinite(pos)||pos<0||!Number.isFinite(delay))return null;
+  const next=lines[karaokeAt(lines,pos,delay).line+1];
+  if(!next)return null;
+  const correction=pos-next.t;
+  return Math.abs(correction)<=5?correction:null;
+}
+// Save a separate, portable copy. Refuse timing the LRC parser cannot round-trip.
+function karaokeExport(lines,delay){
+  if(!lines.length||!Number.isFinite(delay)||Math.abs(delay)>5)return null;
+  const stamp=t=>{
+    const ms=Math.round((t+delay)*1000);
+    if(!Number.isSafeInteger(ms)||ms<0||ms>=60000000)return null;
+    const pad=(n,w)=>String(n).padStart(w,"0");
+    return pad(Math.floor(ms/60000),2)+":"+pad(Math.floor(ms/1000)%60,2)+"."+pad(ms%1000,3);
+  };
+  const output=[];
+  for(const row of lines){
+    const first=stamp(row.t);if(first===null)return null;
+    let body=row.text;
+    if(row.words.length){
+      const words=[];
+      for(const word of row.words){
+        const at=stamp(word.t);if(at===null)return null;
+        words.push("<"+at+">"+word.text);
+      }
+      body=words.join("");
+    }
+    output.push("["+first+"]"+body);
+  }
+  const text=output.join("\n")+"\n";
+  if(new TextEncoder().encode(text).length>524288)return null;
+  return text;
+}
 function karaokeAt(lines,pos,delay=0){
   if(!Number.isFinite(pos)||!Number.isFinite(delay))return {line:-1,word:-1};
   const t=pos-Math.max(-5,Math.min(5,delay));
@@ -587,6 +622,20 @@ function karaokeAt(lines,pos,delay=0){
   function nudge(delta){setDelay(delay+delta)}
   $("karaokeEarlier").addEventListener("click",e=>{e.stopPropagation();nudge(-0.25)});
   $("karaokeLater").addEventListener("click",e=>{e.stopPropagation();nudge(0.25)});
+  $("karaokeAlign").addEventListener("click",e=>{
+    e.stopPropagation();sync();if(!lines.length)return;
+    const corrected=karaokeAlign(lines,position(),delay);
+    if(corrected===null){message("No next lyric within five seconds of its original timing.");return}
+    setDelay(corrected);
+  });
+  $("karaokeSave").addEventListener("click",e=>{
+    e.stopPropagation();sync();if(!lines.length)return;
+    const data=karaokeExport(lines,delay);
+    if(data===null){message("Adjusted lyrics cannot be saved in LRC format. Try a smaller timing correction.");return}
+    const link=document.createElement("a"),url=URL.createObjectURL(new Blob([data],{type:"text/plain;charset=utf-8"}));
+    link.href=url;link.download="karaoke-adjusted.lrc";
+    document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+  });
   $("karaokeReset").addEventListener("click",e=>{e.stopPropagation();setDelay(0)});
   $("karaokeClear").addEventListener("click",e=>{e.stopPropagation();clear()});
   for(const event of ["timeupdate","seeking","seeked","loadedmetadata","playing","pause","ended","emptied"])video.addEventListener(event,sync);
