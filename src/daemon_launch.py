@@ -34,6 +34,7 @@ ENDPOINT_NAME = "core.json"
 LOG_NAME = "core.log"
 READY_TIMEOUT_S = 30.0
 ATTACH_TIMEOUT_S = READY_TIMEOUT_S
+KILL_REAP_S = 10.0  # a loaded host can take seconds to finish a SIGKILL
 ALREADY_RUNNING = 3  # mirrors sc_core_daemon.ALREADY_RUNNING (kept here to stay import-light)
 MAX_ENDPOINT_BYTES = 4096
 BROWSER_FREE_ENV = "SMOOTHCAST_NO_BROWSER"
@@ -354,6 +355,10 @@ def start(command: list[str], *, cwd: Path, env: dict[str, str], quiet: bool = F
             process.wait(5)
         except subprocess.TimeoutExpired:
             process.kill()
+            try:
+                process.wait(KILL_REAP_S)  # the caller rolls back only after a confirmed exit (#10165)
+            except subprocess.TimeoutExpired:
+                pass
         reason = f"it did not start serving within {timeout:.0f} s"
     else:
         reason = f"it exited with status {code}"
