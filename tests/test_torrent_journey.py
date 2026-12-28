@@ -500,3 +500,53 @@ def test_hybrid_discovery_relays_publisher_before_slow_addon(room, monkeypatch, 
     else:
         assert events[0][0] == "webtorrent" and not events[0][3] and rows.complete
         assert rows.coverage == {"webtorrent": "searched", "addons": "searched"}
+
+def test_reviewed_publisher_cooldown_is_partial_and_recovers(room, monkeypatch):
+    name = "Fixture Open Film.mp4"
+    magnet = room.swarm.add(name)
+    digest = acquisition.parse_link(magnet).identity
+    raw = room.swarm.torrents[magnet][0]
+    other_magnet = room.swarm.add("Another Open Film.mp4")
+    other_digest = acquisition.parse_link(other_magnet).identity
+    other_raw = room.swarm.torrents[other_magnet][0]
+    entries = (("Fixture Open Film", "fixture", digest), ("Another Open Film", "other", other_digest))
+    now, asked, failing = [100.0], [], [True]
+    monkeypatch.setattr(room.provider, "_publisher_retry", magnet_cache.PublisherRetry(clock=lambda: now[0]))
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline, **options):
+        asked.append(url)
+        if url.endswith("/fixture.torrent"):
+            if failing[0]:
+                raise acquisition.LinkError(502, "fixture unavailable")
+            return raw
+        return other_raw
+
+    monkeypatch.setattr(acquisition, "_https_fetch", fetch)
+    def search():
+        return room.provider._publisher_results(entries, lambda: False, time.monotonic() + 5)
+
+    rows, complete = search()
+    assert not complete and [row["id"] for row in rows] == [other_digest]
+    assert len(asked) == 2
+    rows, complete = search()
+    assert not complete and [row["id"] for row in rows] == [other_digest]
+    assert len(asked) == 3 and asked[-1].endswith("/other.torrent")
+    now[0] += 15
+    failing[0] = False
+    rows, complete = search()
+    assert complete and [row["id"] for row in rows] == [digest, other_digest]
+    assert len(asked) == 5
+
+
+def test_reviewed_publisher_cancellation_does_not_open_cooldown(room, monkeypatch):
+    digest = "a" * 40
+    stopped = [False]
+    def fetch(*args, **kw):
+        stopped[0] = True
+        raise acquisition.LinkError(403, "cancelled")
+
+    monkeypatch.setattr(acquisition, "_https_fetch", fetch)
+    rows, complete = room.provider._publisher_results(
+        (("Fixture", "fixture", digest),), lambda: stopped[0], time.monotonic() + 5)
+    assert not rows and not complete
+    assert room.provider._publisher_retry.ready(digest)

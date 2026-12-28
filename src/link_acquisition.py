@@ -1092,6 +1092,7 @@ class CommandProvider:
         self.kinds = frozenset(kinds)
         self._walks: dict[str, SearchWalk] = {}
         self._walk_lock = threading.Lock()
+        self._publisher_retry = magnet_cache.PublisherRetry()
         self.playback_state = None  # optional callable -> playback dict (#8193); None keeps defaults
 
     def _isolation_verified(self, kind: str) -> bool:
@@ -1389,16 +1390,23 @@ class CommandProvider:
         for title, slug, digest in entries:
             if cancelled() or time.monotonic() >= deadline:
                 return rows, False
+            if not self._publisher_retry.ready(digest):
+                complete = False
+                continue
             try:
                 raw = _https_fetch(self.launcher, str(self.search_curl),
                                    f"https://webtorrent.io/torrents/{slug}.torrent",
                                    2 * 1024**2, cancelled, deadline, redirects=0)
                 media = inspect_torrent(raw, digest)
-            except (LinkError, OSError):
+            except (LinkError, OSError) as exc:
+                if cancelled() or (isinstance(exc, LinkError) and exc.status == 403):
+                    return rows, False
+                self._publisher_retry.failed(digest)
                 complete = False
                 continue
             if cancelled():
                 return rows, False
+            self._publisher_retry.succeeded(digest)
             rows.append({"id": digest, "title": title, "size": media.size,
                          "source": "WebTorrent · Blender Foundation", "kind": "film",
                          "format": media.relative.suffix[1:].upper(),

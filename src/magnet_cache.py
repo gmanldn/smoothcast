@@ -66,3 +66,33 @@ class Cache:
     def clear(self) -> None:
         with self._lock:
             self._rows.clear()
+
+
+class PublisherRetry:
+    """Bounded, process-local retry state for fixed, reviewed publisher identities.
+
+    A cooldown is not a negative catalogue answer. Use a monotonic clock so a
+    wall-clock adjustment cannot indefinitely suppress a source.
+    """
+
+    def __init__(self, *, clock=time.monotonic):
+        self.clock = clock
+        self._failures: OrderedDict[str, tuple[int, float]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def ready(self, identity: str) -> bool:
+        with self._lock:
+            failure = self._failures.get(identity)
+            return failure is None or self.clock() >= failure[1]
+
+    def failed(self, identity: str) -> None:
+        with self._lock:
+            attempts = min(4, self._failures.get(identity, (0, 0.0))[0] + 1)
+            self._failures[identity] = (attempts, self.clock() + 15 * 2 ** (attempts - 1))
+            self._failures.move_to_end(identity)
+            while len(self._failures) > 16:
+                self._failures.popitem(last=False)
+
+    def succeeded(self, identity: str) -> None:
+        with self._lock:
+            self._failures.pop(identity, None)
