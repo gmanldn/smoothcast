@@ -5,6 +5,7 @@ import shutil
 import os
 import subprocess
 
+import js_slice
 import portal
 import portal_commands
 import shortcut_map
@@ -168,8 +169,7 @@ def test_jump_preference_editor_updates_buttons_and_handles_storage_errors():
     if not shutil.which("node"):
         return
     html = portal._HTML
-    start = html.index("function browserJumpSeconds(")
-    helpers = html[start:html.index("const mediaActions=", start)]
+    helpers = js_slice.functions(html, "browserJumpSeconds", "browserJumpSteps", "mediaSeekOffset")
     start = html.index('(()=>{\n  const status=$("browserJumpStatus");')
     editor = html[start:html.index('(()=>{\n  const box=$("lockControls");', start)]
     harness = r"""

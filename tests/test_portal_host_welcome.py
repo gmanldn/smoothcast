@@ -7,6 +7,7 @@ import subprocess
 
 import pytest
 
+import js_slice
 import portal
 import portal_host_welcome as welcome
 from test_portal import PIN, PortalRig
@@ -108,7 +109,7 @@ def test_owner_copy_uses_plain_words():
 @pytest.mark.parametrize("owner", [True, False])
 def test_join_copy_survives_room_renders_for_the_owner_only(owner):
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    join = script[script.index("function configureOpenJoin(){"):script.index("if(!PIN_REQUIRED)configureOpenJoin();")]
+    join = js_slice.functions(script, "configureOpenJoin")
     identity = script[script.index("function renderRoomIdentity(room){"):script.index("function renderRoom(room){")]
     harness = (
         "const assert=require('node:assert/strict');\n"
