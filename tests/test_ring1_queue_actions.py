@@ -712,8 +712,9 @@ def test_accepted_queue_classic_actions_survive_state_updates():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js unavailable; accepted queue contract is unverified")
-    render = js_slice.functions(JS, "renderQueue")
+    render = js_slice.functions(JS, "queueWithMoves", "renderQueue")
     harness = r"""
+const queueMoves=new Map();let queueRows=[];
 let queuePressed=false,deferredQueue=null,queueRevision=0,queueState=[];
 let queuePlayingId=null,queueLimit=100,queueRenderKey=null,queueBulkRemoving=false;
 let pendingQueueAnnouncement=null;

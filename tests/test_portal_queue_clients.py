@@ -171,6 +171,7 @@ def test_a_drop_by_neighbour_survives_other_edits_and_retries_once(tmp_path, bac
                 "queue_command_id": "d1"}
         status, reply = server.execute_queue_command(drag, drop)
         assert (status, reply, reply.moved) == (202, "Queue order updated.", True)
+        assert reply.revision == room._portal_observe_queue()
         assert order() == [5, 1, 2, 3, 4]
         # The retry answers the same and moves nothing, even after the receipt has expired.
         room.queue.append(room.queue.pop(0))

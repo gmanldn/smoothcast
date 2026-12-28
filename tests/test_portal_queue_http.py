@@ -182,10 +182,10 @@ def test_play_key_routes_through_the_receipt_and_rejects_a_malformed_key():
 
 def test_neighbour_move_needs_no_position_and_carries_moved():
     for moved in (True, False):
-        host = FakePortalHost(result=(202, portal_queue_http.MoveNotice("reply", moved)))
+        host = FakePortalHost(result=(202, portal_queue_http.MoveNotice("reply", moved, 7)))
         reply = portal_queue_http.dispatch_queue_edit(
             host, "p", "queue_move", {"id": "q1", "before_id": "q2", "queue_command_id": "c"})
-        assert (reply.status, reply.message, reply.moved) == (202, "reply", moved)
+        assert (reply.status, reply.message, reply.moved, reply.revision) == (202, "reply", moved, 7)
 
 
 def test_neighbour_choices_are_ordered_nearest_first():

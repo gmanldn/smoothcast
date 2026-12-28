@@ -245,11 +245,12 @@ def test_same_origin_image_route_validates_token_and_authentication():
 def test_renderer_updates_existing_row_with_image_channel_and_duration():
     labels = js_slice.functions(JS, "mediaKindLabel", "clearQueueWatchLinks")
     clock = JS[JS.index("function clock("):JS.index("// Format only recognisable dot-separated")]
-    render = js_slice.functions(JS, "renderQueue")
+    render = js_slice.functions(JS, "queueWithMoves", "renderQueue")
     dom = DOM.replace('clock=n=>String(n),mediaKindLabel=x=>x||"",', "")
     assert dom != DOM
     facts = js_slice.functions(JS, "appendQueueFacts")
     setup = r"""
+const queueMoves=new Map();let queueRows=[];
 let queuePressed=false,deferredQueue=null,queueRevision=1,queueState=[],queueLimit=100,
     queuePlayingId=null,queueRenderKey=null,pendingQueueAnnouncement=null,queueBulkRemoving=false;
 const selectedQueueIds=new Set(),updateQueueBulkControls=()=>{},announceQueueMove=()=>{},paintIncoming=()=>{};
