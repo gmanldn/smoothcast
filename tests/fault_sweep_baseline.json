@@ -1,6 +1,6 @@
 {
  "no-code": {
-  "issue": 9436,
+  "issue": 10263,
   "cases": {
    "DELETE /api/screens/": "anonymous dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError missing-fields revoked stale-token",
    "DELETE /api/uploads/": "anonymous dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError missing-fields revoked stale-token",
@@ -113,7 +113,7 @@
   }
  },
  "not-a-sentence": {
-  "issue": 9436,
+  "issue": 10264,
   "cases": {
    "DELETE /api/screens/": "dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError missing-fields",
    "GET /api/browser-source/": "anonymous dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError missing-fields revoked stale-token",
@@ -220,7 +220,7 @@
   }
  },
  "uncatalogued-code": {
-  "issue": 9436,
+  "issue": 10265,
   "cases": {
    "GET /api/settings": "dependency-ConnectionRefusedError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError",
    "GET /api/settings/shared": "dependency-ConnectionRefusedError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError",
