@@ -132,6 +132,42 @@ def test_ambiguous_restore_or_commit_leaves_recovery_obligation():
     assert owner.events == ["intent", "replace", "committed"]
 
 
+@pytest.mark.parametrize("phase,setup,reason,events", [
+    ("intent", {}, "intent_unconfirmed", ["intent"]),
+    ("cancelled", {"change_after_intent": True}, "cancel_unconfirmed", ["intent", "cancelled"]),
+    ("rolled_back", {"fail_replace": True}, "rollback_journal_unconfirmed",
+     ["intent", "replace", "restore", "rolled_back"]),
+])
+@pytest.mark.parametrize("answer", [False, None, 1])
+def test_unconfirmed_journal_write_leaves_recovery_obligation(phase, setup, reason, events, answer):
+    """Only a literal True proves a durable write; nothing further may run (#8921)."""
+    owner = Owner()
+    vars(owner).update(setup)
+    record = owner.record
+    owner.record = lambda name: record(name) if name != phase else (record(name), answer)[1]
+    assert owner.run() == sr.Outcome("recovery", reason)
+    assert owner.events == events
+    assert owner.current.sha == OLD
+
+
+@pytest.mark.parametrize("wrong", [
+    {"sha": NEXT}, {"service": "portal"}, {"healthy": False}, {"continuity": False}])
+def test_unproven_restored_service_is_never_reported_as_rolled_back(wrong):
+    owner = Owner()
+    owner.fail_replace = True
+
+    def observe():
+        if "restore" not in owner.events:
+            return sr.Observation(owner.current, True, True)
+        identity = {k: v for k, v in wrong.items() if k in ("sha", "service")}
+        return sr.Observation(replace(owner.current, **identity),
+                              wrong.get("healthy", True), wrong.get("continuity", True))
+
+    owner.observe = observe
+    assert owner.run() == sr.Outcome("recovery", "rollback_unconfirmed")
+    assert owner.events == ["intent", "replace", "restore"]  # no rolled_back receipt
+
+
 def test_candidate_label_on_same_process_is_not_activation():
     owner = Owner()
     old_instance = owner.current.instance
