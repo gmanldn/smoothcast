@@ -133,3 +133,33 @@ def test_published_catalogue_upload_ages_out_unless_pinned(tmp_path):
     assert not old.exists()
     assert queued.exists()
     assert [row["id"] for row in manager.completed_media()] == [queued.stem]
+
+
+def test_guest_room_upload_provenance_survives_partial_and_receipt_recovery(tmp_path, monkeypatch):
+    from io import BytesIO
+    import shutil
+    from types import SimpleNamespace
+
+    monkeypatch.setattr("streamer.ffprobe", lambda _path: SimpleNamespace(
+        duration=1.0, audio_streams=[], has_video=True))
+
+    def reopen():
+        return portal_uploads.UploadManager(tmp_path, disk_usage=shutil.disk_usage)
+
+    manager = reopen()
+    guest = manager.create("guest", "guest.mkv", 3, queue_only=True, guest_upload=True)["id"]
+    legacy = manager.create("owner", "owner.mkv", 3, queue_only=True)["id"]
+    manager.close()
+
+    manager = reopen()
+    assert manager._uploads[guest].guest_upload
+    assert not manager._uploads[legacy].guest_upload
+    manager.append("guest", guest, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    manager.finalize("guest", guest, queue_only=True)
+    manager.finish_dispatch("guest", guest, accepted=True)
+    manager.close()
+
+    manager = reopen()
+    assert manager._uploads[guest].receipt_saved
+    assert manager._uploads[guest].guest_upload
+    manager.close()

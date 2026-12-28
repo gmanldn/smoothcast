@@ -54,6 +54,16 @@ def start(rig, auth, *, name="film.mkv", size=len(DATA), fingerprint=None, queue
     return status, decode(raw)
 
 
+def test_upload_provenance_uses_the_authenticated_session(rig, monkeypatch):
+    monkeypatch.setattr(rig.server, "is_host_client", lambda _client: False)
+    guest_auth = _auth(rig, "Guest")
+    for auth, supplied, expected in ((rig.auth, True, False), (guest_auth, False, True)):
+        body = {"name": "film.mkv", "size": 3, "queue": True, "guest_upload": supplied}
+        status, raw, _ = rig.request("POST", "/api/uploads", body, **auth)
+        assert status == 201
+        assert rig.uploads._uploads[decode(raw)["id"]].guest_upload is expected
+
+
 def upload_and_cast(rig, auth, data=DATA, name="film.mkv"):
     status, created = start(rig, auth, name=name, size=len(data))
     assert status == 201
