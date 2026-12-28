@@ -205,8 +205,28 @@ class Cluster:
     def wait_listed(self, count: int, *, nodes=None, timeout: float = 15.0) -> None:
         wanted = range(len(self.nodes)) if nodes is None else nodes
         for index in wanted:
-            wait_for(lambda i=index: len(self.peers(i)) == count,
-                     f"node {index} never listed {count} nodes: {self.nodes[index].log()}", timeout)
+            starting = None
+
+            def listed(i=index) -> bool:
+                nonlocal starting
+                try:
+                    seen, starting = len(self.peers(i)), None
+                    return seen == count
+                except AssertionError as refused:
+                    # A room answers a moment before its mesh does (#10344): nobody is listed yet.
+                    starting = refused if ("/api/mesh returned 503" in str(refused)
+                                           and "The mesh is not running" in str(refused)) else None
+                    if starting is None:
+                        raise
+                    return False
+
+            try:
+                wait_for(listed, f"node {index} never listed {count} nodes: {self.nodes[index].log()}", timeout)
+            except AssertionError:
+                if starting is None:
+                    raise
+                raise AssertionError(f"node {index}: its mesh never started: "
+                                     f"{self.nodes[index].log()}") from starting
 
     def add_file(self, node: int, path: Path) -> Path:
         return Path(shutil.copy(path, self.nodes[node].share))
