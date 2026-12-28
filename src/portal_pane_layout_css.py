@@ -151,6 +151,18 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 }
 /* Above 410px that layout only appears with enlarged text: the wordmark keeps clear of Donate. */
 @media(min-width:410.02px){@container masthead (max-width:23.9rem){#appBar .brand h1{font-size:min(1.28rem,8.5vw)}}}
+/* From 761px the 45rem limit is never reached at the default size: enlarged text caps the wordmark and
+   stacks the tagline, so the header stops pushing the page sideways (issue 10229). */
+@media(min-width:761px){@container masthead (max-width:45rem){
+ #appBar .brand{display:grid;grid-template-columns:auto auto;justify-content:start;align-content:center;column-gap:var(--masthead-brand-gap);row-gap:0;min-width:min-content}
+ #appBar .brand .site-mark{grid-column:1;grid-row:1 / span 2}
+ #appBar .brand .brand-text{grid-column:2;grid-row:1}
+ #appBar .brand h1{font-size:min(1.8rem,4vw)}
+ #appBar .brand .site-tagline{grid-column:2;grid-row:2;top:0;font-size:min(.72rem,2.4vw)}
+ #appBar .brand .site-tagline::before{content:none}
+ #appBar #barNow{min-width:44px;flex-grow:1}
+ #appBar .donate-btn{padding:0}#appBar .donate-label{display:none}#appBar .donate-heart{display:inline}
+}}
 @media(forced-colors:active){#appBar .donate-btn{border:2px solid ButtonText}}
 """
 
