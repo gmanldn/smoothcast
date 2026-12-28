@@ -265,6 +265,7 @@ py-modules = [
     "growing_http",
     "guest_messages",
     "guest_passes",
+    "guest_upload_tidy",
     "guest_url",
     "ha_mqtt",
     "handoff_accuracy",

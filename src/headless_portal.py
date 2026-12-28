@@ -180,6 +180,13 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     def queue(self) -> list[str]:
         return [row["item"] for row in self.owner.room.snapshot()["queue"]["items"]]
 
+    def held_items(self) -> list[str]:
+        """Up Next plus whatever is on the TV, whoever controls it (guest upload tidy)."""
+        room = self.owner.room.snapshot()
+        items = [row["item"] for row in room["queue"]["items"]]
+        state = room["playback"]
+        return [*items, state["item"]] if state["item"] and state["status"] != "idle" else items
+
     def _queue_command(self, kind: str, **fields) -> bool:
         result = self.owner.room.command({"kind": kind, "key": secrets.token_hex(8), **fields})
         if result.get("reason") in QUEUE_NOT_SAVED:
@@ -447,6 +454,7 @@ class HostedPortal:
         self.publish()
         uploads = portal_uploads.UploadManager(
             active_playback_path=lambda: host.now_playing)
+        uploads.live_queue = host.held_items
         uploads.set_receiving(lambda event, path, title, size: (
             host._portal_queue_announce(path, title, size) if event == "add"
             else host._portal_queue_unannounce(path)))
