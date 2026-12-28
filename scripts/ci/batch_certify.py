@@ -632,6 +632,29 @@ def run_local_uncovered(ledger: Path | None, owed: list[str], *, runner, tip: st
     return result
 
 
+def ancestry(root: Path) -> Callable[[str, str], bool]:
+    """``git merge-base --is-ancestor old new``, from one history walk per *new* instead of one process per pair.
+
+    The walk skips the commit-graph, so its success proves every commit is readable. If it fails, or
+    either name is not a full SHA, git answers each pair as before: a failed walk must never read as
+    "nothing is on this tip", which would let every deferral be superseded.
+    """
+    @functools.lru_cache(maxsize=None)
+    def reachable(tip: str) -> frozenset[str] | None:
+        res = subprocess.run(["git", "-c", "core.commitGraph=false", "rev-list", tip], cwd=root,
+                             capture_output=True, text=True, timeout=120)
+        return frozenset(map(sys.intern, res.stdout.split())) if res.returncode == 0 else None
+
+    @functools.lru_cache(maxsize=None)
+    def is_ancestor(old: str, new: str) -> bool:
+        history = reachable(new) if _SHA40.match(old) and _SHA40.match(new) else None
+        if history is not None:
+            return old in history
+        return subprocess.run(["git", "merge-base", "--is-ancestor", old, new], cwd=root,
+                              capture_output=True, timeout=60).returncode == 0
+    return is_ancestor
+
+
 def _local_cli(args) -> int:
     ledger = ledger_path()
     subprocess.run(["git", "fetch", "-q", "origin", "develop"], cwd=ROOT, timeout=300, check=False)
@@ -650,9 +673,10 @@ def _local_cli(args) -> int:
         return sources[path]
     tree = frozenset(_git("ls-tree", "-r", "--name-only", tip, "--", "tests").splitlines())
 
+    is_ancestor = ancestry(ROOT)
+
     def on_develop(sha: str) -> bool:
-        return subprocess.run(["git", "merge-base", "--is-ancestor", sha, tip], cwd=ROOT,
-                              capture_output=True, timeout=60).returncode == 0
+        return is_ancestor(sha, tip)
     owed = uncovered_owed(_load(ledger), runs, exists=tree.__contains__, is_major=major, is_on_develop=on_develop)
     print(f"local certification: {len(owed)} uncovered file(s) owed; this pass runs at most {args.max_files}")
     if args.dry_run:
@@ -757,7 +781,8 @@ def fetch_hosted_runs(repo: str, cache: Path, limit: int = HOSTED_RUNS) -> list[
     return sorted(out, key=lambda r: r.run_id, reverse=True)
 
 
-def _supersede_cli(ledger: Path | None, cache: Path, repo: str, develop: str, skip: set[str]) -> int:
+def _supersede_cli(ledger: Path | None, cache: Path, repo: str, on_develop: Callable[[str], bool],
+                   skip: set[str]) -> int:
     """Wire :func:`supersede_orphans` to git and GitHub. Only terminal PR states are cached,
     so an open PR is re-asked, and an unreadable answer leaves the entry deferred."""
     path = cache / "pr-state.json"
@@ -765,10 +790,6 @@ def _supersede_cli(ledger: Path | None, cache: Path, repo: str, develop: str, sk
         known = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         known = {}
-
-    def on_develop(sha: str) -> bool:
-        return subprocess.run(["git", "merge-base", "--is-ancestor", sha, develop], cwd=ROOT,
-                              capture_output=True, timeout=60).returncode == 0
 
     def pr_state(sha: str) -> str | None:
         if sha in known:
@@ -813,11 +834,13 @@ def _reconcile_hosted_cli(args) -> int:
         return 1
     develop = _git("rev-parse", "origin/develop").strip()
 
-    @functools.lru_cache(maxsize=None)
+    is_ancestor = ancestry(ROOT)
+
+    def on_develop(sha: str) -> bool:
+        return is_ancestor(sha, develop)
+
     def ancestor(old: str, new: str) -> bool:
-        return all(subprocess.run(["git", "merge-base", "--is-ancestor", a, b], cwd=ROOT,
-                                  capture_output=True, timeout=60).returncode == 0
-                   for a, b in ((old, new), (new, develop)))
+        return on_develop(new) and is_ancestor(old, new)
 
     trees: dict[str, frozenset] = {}
 
@@ -835,7 +858,7 @@ def _reconcile_hosted_cli(args) -> int:
     out = reconcile_hosted(ledger, runs, is_ancestor=ancestor, exists=exists, dry_run=args.dry_run,
                            is_major=major, waiver_tip=develop, skipped=skipped)
     if not args.dry_run:
-        moved = _supersede_cli(ledger, cache, args.repo, develop, skipped)
+        moved = _supersede_cli(ledger, cache, args.repo, on_develop, skipped)
         if moved:
             print(f"superseded {moved} deferral(s)/suspect(s) of abandoned branch commits (entries kept)")
     verb = "would update" if args.dry_run else "updated"
