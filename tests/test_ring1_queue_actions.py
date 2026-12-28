@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import js_slice
 import json
+import portal
+import re
 import shutil
 import subprocess
 
@@ -1836,3 +1838,42 @@ assert.equal(button().hidden,true);
 assert.deepEqual(posts,[]);
 console.log(JSON.stringify(queue.children[0].getAttribute("aria-current")));
 """, []) == "true"
+
+
+SHOWN_ONCE = r"""
+const text=node=>[node.textContent,...(node.children||[]).map(text)].join(" ");
+const output=[];
+for(const fixture of CASES){
+  renderLinkJobs({link_jobs:[]});paintIncoming();
+  for(const stage of ["resolving","downloading","verifying","failed"]){
+    for(const received of [10,20]){
+      renderLinkJobs({link_jobs:[{...fixture,stage,received,total:100}]});paintIncoming();paintIncoming();
+      output.push({rows:queue.children.length,
+        elsewhere:Object.entries(els).filter(([,node])=>text(node).includes(fixture.title)).map(([id])=>id),
+        summary:els.queueTransferSummary.textContent.includes("1 pending item")});
+    }
+  }
+}
+console.log(JSON.stringify(output));
+"""
+
+
+def test_a_transfer_is_one_queue_row_and_appears_nowhere_else(room):
+    """#7365: no Downloads list or transfer summary repeats what the queue row already shows."""
+    snapshots = []
+    for url in SOURCES:
+        _seed(room[0], url, "downloading", OWNER)
+        snapshots.append(room[0].snapshot(OWNER)[0])
+    shown = _run_client(SHOWN_ONCE, snapshots)
+    assert shown == [{"rows": 1, "elsewhere": [], "summary": True}] * (8 * len(SOURCES))
+
+
+def test_the_queue_pane_has_no_second_list_of_transfers():
+    page = portal._page().decode("utf-8")
+    pane = re.split(r'<section id="\w+Panel"', page.split('<section id="queuePanel"', 1)[1])[0]
+    assert 'id="queueManagement"' in pane
+    assert re.findall(r'<(?:ul|ol|table)\b[^>]*\bid="([^"]+)"', pane) == ["transferSteps", "queue"]
+    diagnostics = pane.split('<details id="queueTransferDiagnostics"', 1)[1]
+    assert "hidden" in diagnostics.split(">", 1)[0] and 'id="transferSteps"' in diagnostics.split("</details>", 1)[0]
+    assert re.search(r'<p id="queueTransferSummary" class="sr-only"', pane), "the count is for screen readers"
+    assert not re.search(r"<(?:h\d|summary)\b[^>]*>\s*(?:Downloads|Transfers)\b", pane)
