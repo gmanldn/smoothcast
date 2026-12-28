@@ -62,7 +62,7 @@ def test_queue_note_only_for_the_confirmed_non_direct_cast_on_this_receiver():
     source = portal_page_js.__file__
     js = Path(source).read_text(encoding="utf-8")
     start = js.index("function deliveryNote(state){")
-    body = js[start:js.index("function renderSharedQueue(s){")]
+    body = js[start:js.index("function renderRoomTransfers(state){")]
     feedback = {"receiver": "TV", "state": "confirmed", "rung": "transcode", "rung_reason": "why"}
     states = [{"receiver": "TV", "cast_feedback": feedback},
               {"receiver": "Other", "cast_feedback": feedback},
