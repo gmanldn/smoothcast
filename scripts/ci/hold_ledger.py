@@ -51,8 +51,12 @@ def store(data: dict, path: Path | None) -> None:
 def record(path: Path | None, number: int, head: str, reason: str, now: float, *,
            hosted: dict | None = None,
            approvals: str | None = None,
-           retirements: str | None = None) -> dict | None:
-    """Count one refusal of (*number*, *head*) for *reason*; returns the stored entry."""
+           retirements: str | None = None,
+           certain: bool = False) -> dict | None:
+    """Count one refusal of (*number*, *head*) for *reason*; returns the stored entry.
+
+    ``certain`` marks a verdict only a push can change (#10172): it backs off from the first refusal.
+    """
     if path is None or not _SHA.fullmatch(head) or type(number) is not int or number < 1:
         return None
     reason = " ".join(str(reason).split())[:1500]  # every weak-test finding fits
@@ -71,6 +75,8 @@ def record(path: Path | None, number: int, head: str, reason: str, now: float, *
         entry["approvals"] = approvals
     if retirements is not None:  # likewise the approved test retirements (#8387)
         entry["retirements"] = retirements
+    if certain:
+        entry["certain"] = True
     data[str(number)] = entry
     store(data, path)
     return entry
@@ -103,7 +109,7 @@ def delay(entry: dict) -> float:
         if count >= HOSTED_SETTLED:
             return float(BACKOFF_CAP)
         return min(BACKOFF_BASE * 2 ** min(max(count - 1, 0), 20), HOSTED_CAP)
-    extra = int(entry.get("count", 0)) - THRESHOLD
+    extra = int(entry.get("count", 0)) - (1 if entry.get("certain") else THRESHOLD)
     return 0.0 if extra < 0 else min(BACKOFF_BASE * 2 ** min(extra, 20), BACKOFF_CAP)
 
 
@@ -149,8 +155,8 @@ def recovery(number: int, branch: str, tests: list[str]) -> str:
 def owner_comment(number: int, entry: dict, branch: str = "") -> str:
     hosted = entry.get("hosted")
     if hosted is None:
-        why = (f"The coordinator has refused the same head {entry['count']} times. This is a fix only "
-               "the author can make")
+        times = f"the same head {entry['count']} times" if entry["count"] > 1 else "this head"
+        why = f"The coordinator has refused {times}. This is a fix only the author can make"
     else:
         why = f"Failed run: {hosted.get('url') or 'see the PR checks'}\n\nThe coordinator holds this head"
     steps = recovery(number, branch, (hosted or {}).get("tests", []))
