@@ -690,6 +690,15 @@ HOST_CONTROLS: dict[str, HostControl] = {
     },
 }
 
+# Controls that would do nothing yet, each with what is missing. The page and the API neither
+# list nor accept them; a value saved earlier stays in the config and is ignored. Delete the
+# entry here to offer the control again (#10280).
+WITHHELD_CONTROLS: dict[str, str] = {
+    "prefetch_next_item": "no queue path records a link and the daemon never starts the loop (#8193)",
+}
+for _withheld in WITHHELD_CONTROLS:
+    del HOST_CONTROLS[_withheld]
+
 # First step of splitting the mixed /api/settings route (#7615): keys that stay
 # host-only because they change machine reach, trust, updates or the room's own
 # admission. Every other catalogue key is a shared media/appearance control that
@@ -702,7 +711,7 @@ HOST_ADMIN_KEYS: frozenset[str] = frozenset({
     "update_channel", "check_release_updates", "release_check_verify",
     "auto_update_installed", "external_duration_lookup",
     "external_title_duration_lookup", "prefetch_next_item",
-})
+}) - WITHHELD_CONTROLS.keys()
 SHARED_MEDIA_KEYS: frozenset[str] = frozenset(HOST_CONTROLS) - HOST_ADMIN_KEYS
 # The sound controls guests may also change (owner 2026-12-25). Nothing else is writable by a guest.
 AUDIO_KEYS: frozenset[str] = frozenset(
