@@ -149,10 +149,11 @@ def test_guest_shapes_the_sound_and_still_cannot_change_anything_else():
             guest.assert_clean()
 
             # Everything else stays host-only, even with the guest's own valid token.
-            status = page.evaluate("""async () => (await fetch('/api/settings', {method: 'POST',
+            autonext = room.app.settings["autonext"]
+            status = page.evaluate("""async value => (await fetch('/api/settings', {method: 'POST',
               credentials: 'same-origin', headers: {...clientHeaders, 'Content-Type': 'application/json',
-              'X-CSRF-Token': csrf}, body: JSON.stringify({key: 'autonext', value: true})})).status""")
-            assert status == 403 and room.app.settings["autonext"] is False
+              'X-CSRF-Token': csrf}, body: JSON.stringify({key: 'autonext', value})})).status""", not autonext)
+            assert status == 403 and room.app.settings["autonext"] is autonext
     finally:
         room.close()
 
