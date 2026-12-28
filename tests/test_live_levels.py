@@ -1,5 +1,10 @@
 """Live master-output meters: bounded payload, peak-hold, clip, staleness (#5042)."""
+import shutil
+import subprocess
+import time
 from types import SimpleNamespace
+
+import pytest
 
 import live_levels
 
@@ -387,3 +392,52 @@ def test_frames_stop_at_an_unanalysed_first_window():
     sampler.monitor = SimpleNamespace(series=lambda *_args: [None, _sample(-12.0, -12.0, -6.0)])
 
     assert sampler.frames(0.0) == []
+
+
+def test_the_meter_rises_at_once_holds_and_falls_as_its_constants_say():
+    """#9395: step, impulse and decay, against the constants rather than copied numbers."""
+    meter, floor, step = live_levels.Meter(), live_levels.FLOOR_DB, live_levels.FRAME_S
+    meter.update(_sample(), now=0.0)
+    loud = _sample(-12.0, -18.0)
+    loud.out_peak_l, loud.out_peak_r = -12.0, -18.0
+    meter.update(loud, now=step)                                        # step: no slow rise
+    row = meter.payload(now=step)
+    assert (row["l"], row["r"], row["peak_l"], row["peak_r"]) == (-12.0, -18.0, -12.0, -18.0)
+    frames = round(live_levels.PEAK_HOLD_S / step)
+    ticks = []
+    for n in range(2, frames + 4):                                      # one loud window, then silence
+        meter.update(_sample(), now=n * step)
+        row = meter.payload(now=n * step)
+        assert (row["l"], row["r"]) == (floor, floor)                   # the bar itself does not linger
+        ticks.append(row["peak_l"])
+    assert ticks == sorted(ticks, reverse=True) and set(ticks) == {-12.0, floor}
+    assert ticks.count(-12.0) * step == pytest.approx(live_levels.PEAK_HOLD_S, abs=2 * step)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+@pytest.mark.parametrize("right, expected", [("c0", (-18.0, -21.0)), ("0", None)])
+def test_real_ffmpeg_reads_a_known_tone_within_half_a_decibel(tmp_path, right, expected):
+    """#9395: a 1 kHz sine at -18 dBFS peak is -21 dBFS RMS; a left-only one leaves right at rest."""
+    import audio_monitor
+
+    tone = tmp_path / "tone.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                    "aevalsrc=0.125893*sin(2*PI*1000*t):s=48000:d=2",
+                    "-af", f"pan=stereo|c0=c0|c1={right if right != '0' else '0*c0'}",
+                    str(tone)], check=True, timeout=60)
+    monitor = audio_monitor.AudioMonitor()
+    try:
+        monitor.start(tone, [])
+        deadline = time.monotonic() + 30
+        while monitor.analyzed_until < 1.0 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        sample = monitor.sample_at(0.5)
+    finally:
+        monitor.stop()
+    assert sample is not None, monitor.stderr_tail()
+    meter = live_levels.Meter()
+    meter.update(sample, now=0.0)
+    row = meter.payload(now=0.0)
+    assert (row["peak_l"], row["l"]) == pytest.approx((-18.0, -21.0), abs=0.5)
+    floor = live_levels.FLOOR_DB
+    assert (row["peak_r"], row["r"]) == (pytest.approx(expected, abs=0.5) if expected else (floor, floor))
