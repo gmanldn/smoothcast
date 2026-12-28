@@ -72,6 +72,16 @@ def test_speaker_is_passed_on_only_when_it_is_a_number():
     assert [row.get("speaker") for row in engine.page(7, 0)["cues"]] == [2, None, None, None]
 
 
+def test_word_duration_survives_page_but_not_trimming_or_invalid_data():
+    engine = subtitle_engine.SpeechEngine()
+    session = engine._cues = subtitle_asr.CueSession("film")
+    engine._serial = 7
+    for start, end, measured in [(0.0, 5.0, 2.0), (4.0, 6.0, 1.5),
+                                 (7.0, 8.0, float("nan")), (8.0, 9.0, 2.0)]:
+        assert session.accept("film", 0, subtitle_asr.Cue(start, end, "line", speech_seconds=measured))
+    assert [row.get("speech_seconds") for row in engine.page(7, 0)["cues"]] == [2.0, None, None, None]
+
+
 def test_route_forwards_the_place_read_to():
     sent = []
     server = SimpleNamespace(
@@ -153,13 +163,30 @@ def test_sections_rollup_downloads_and_a_copy_that_outlives_stop():
                             "Speaker 2 · 00:00:09 – 00:00:11 · 2.0 s",
                             "Unknown speaker · 00:00:20 – 00:00:22 · 2.0 s"]
     assert out["colours"] == ["section sp0", "section sp1", "section"]
-    for line in ("Speaker 1: 8.0 s, 67%, 1 section", "Speaker 2: 2.0 s, 17%, 1 section",
-                 "Unknown speaker: 2.0 s, 17%, 1 section", "All speech: 12.0 s in 3 sections.",
+    assert len(portal_transcript_view.SPEAKER_COLOURS) == 8
+    for line in ("Speaker 1: 8.0 s, 66.7%, 1 section", "Speaker 2: 2.0 s, 16.7%, 1 section",
+                 "Unknown speaker: 2.0 s, 16.7%, 1 section", "All speech: 12.0 s in 3 sections.",
                  "so far: 00:00:00 to 00:00:30", "00:00:00  hello <b>"):
         assert line in out["text"]
     assert out["srt"].startswith("1\n00:00:00,000 --> 00:00:04,000\nSpeaker 1: hello b\n\n2\n")
     assert "All speech" not in out["srt"] and "\nnoise\n" in out["srt"]
     assert "when it stopped" in out["copy"] and "stopped" in out["status"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_rollup_uses_word_timing_and_keeps_unknown_speech():
+    script = portal_transcript_view._SCRIPT
+    harness = _HARNESS.replace(
+        'cue(0,4,"hello <b>",0),cue(5,9,"again",0)',
+        '{...cue(0,4,"hello <b>",0),speech_seconds:1},'
+        '{...cue(5,9,"again",0),speech_seconds:1}')
+    source = f"const SCRIPT={json.dumps(script)};\n{harness}"
+    done = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=30, check=True)
+    out = json.loads(done.stdout)
+    assert "Speaker 1: 2.0 s, 33.3%" in out["text"]
+    assert "Unknown speaker: 2.0 s, 33.3%" in out["text"]
+    assert "All speech: 6.0 s" in out["text"]
+    assert "includes estimates from caption spans" in out["text"]
 
 
 def test_a_stop_is_remembered_for_this_cast_only(room):
