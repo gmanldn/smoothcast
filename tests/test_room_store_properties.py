@@ -2,11 +2,13 @@
 
 ``SMOOTHCAST_PROPERTY_SCALE=20`` multiplies the example counts for a deeper run.
 """
+import dataclasses
 import os
 import random
 
 import pytest
 
+import room_events
 import room_service
 import room_store as rs
 
@@ -25,6 +27,10 @@ def commands(rng, length):
         kind = rng.choices((rs.ADD, rs.REMOVE, rs.MOVE, rs.CLEAR), (5, 3, 3, 1))[0]
         command = rs.Command(kind, f"actor{rng.randrange(ACTORS)}-{n}", rng.choice(ITEMS),
                              index=rng.randint(-1, 7))
+        if kind == rs.MOVE and rng.random() < 0.5:  # beside a neighbour, which may be gone (#9371)
+            command = dataclasses.replace(command, beside=tuple(
+                (rng.choice(("before", "after")), other)
+                for other in rng.sample([i for i in ITEMS if i != command.item], rng.randint(1, 3))))
         sent.append(command)
         yield command
 
@@ -37,7 +43,12 @@ def model(queue, command):
     elif command.kind == rs.REMOVE and item in queue:
         queue.remove(item)
     elif command.kind == rs.MOVE and item in queue:
+        choice = next((c for c in command.beside if c[1] in queue), None)
+        if command.beside and choice is None:
+            return
         queue.remove(item)
+        if choice is not None:
+            index = queue.index(choice[1]) + (choice[0] == "after")
         queue.insert(max(0, index), item)
     elif command.kind == rs.CLEAR:
         queue.clear()
@@ -150,3 +161,73 @@ def test_service_retries_from_five_actors_apply_once():
     for payload in adds:
         assert room.command(payload)["duplicate"]
     assert [row["item"] for row in room.snapshot()["queue"]["items"]] == ["item1", "item2", "item3", "item4"]
+
+
+@pytest.fixture(params=["daemon", "desktop"])
+def room(request):
+    """The facade over each queue store, holding a to f in order."""
+    if request.param == "desktop":
+        return room_service.RoomService(queue_store=room_events.QueueStore(list(ITEMS)))
+    service = room_service.RoomService()
+    for item in ITEMS:
+        assert service.command({"kind": "add", "key": "add-" + item, "item": item})["ok"]
+    return service
+
+
+def move_beside(room, *beside, key="drop", item="e"):
+    return room.command({"kind": "move", "key": key, "item": item, "beside": list(beside)})
+
+
+@pytest.mark.parametrize("beside, order", [
+    (("before", "b"), "aebcdf"), (("after", "b"), "abecdf"),
+    (("before", "a"), "eabcdf"), (("after", "f"), "abcdfe"), (("before", "f"), "abcdef"),
+])
+def test_a_neighbour_move_lands_beside_the_neighbour(room, beside, order):
+    assert move_beside(room, beside)["ok"]
+    assert "".join(room._queue_paths()) == order
+
+
+def test_a_neighbour_move_follows_the_neighbour_through_concurrent_edits(room):
+    """The queue moved on after the drag began; no revision is needed and the place is still right."""
+    for payload in ({"kind": "remove", "item": "a"}, {"kind": "add", "item": "new"},
+                    {"kind": "move", "item": "b", "index": 3}):
+        assert room.command({**payload, "key": "other-" + payload["kind"]})["ok"]
+    assert room._queue_paths() == ["c", "d", "e", "b", "f", "new"]
+    assert move_beside(room, ("before", "b"), item="f")["ok"]
+    assert room._queue_paths() == ["c", "d", "e", "f", "b", "new"]
+
+
+def test_a_removed_neighbour_falls_back_to_the_next_choice(room):
+    assert room.command({"kind": "remove", "key": "gone", "item": "b"})["ok"]
+    assert move_beside(room, ("before", "b"), ("after", "a"), ("before", "f"))["ok"]
+    assert "".join(room._queue_paths()) == "aecdf"
+
+
+def test_with_every_neighbour_removed_the_item_keeps_its_place(room):
+    for item in "ab":
+        assert room.command({"kind": "remove", "key": "gone-" + item, "item": item})["ok"]
+    revision = room.queue_revision()
+    reply = move_beside(room, ("before", "b"), ("after", "a"))
+    assert (reply["ok"], reply["reason"]) == (False, "neighbour_gone")
+    assert "".join(room._queue_paths()) == "cdef" and room.queue_revision() == revision
+    # NO-RESURRECTION: a late retry does not act once the neighbour is back.
+    assert room.command({"kind": "add", "key": "back", "item": "b"})["ok"]
+    move_beside(room, ("before", "b"), ("after", "a"))
+    assert "".join(room._queue_paths()) == "cdefb"
+
+
+def test_a_repeated_neighbour_move_applies_once(room):
+    assert move_beside(room, ("before", "b"))["ok"]
+    assert room.command({"kind": "move", "key": "other", "item": "e", "index": 5})["ok"]
+    assert move_beside(room, ("before", "b"))["duplicate"]
+    assert "".join(room._queue_paths()) == "abcdfe"
+
+
+@pytest.mark.parametrize("beside", [
+    "b", [["above", "b"]], [["before"]], [["before", 7]], [["before", ""]], [["before", "b"]] * 4, None,
+    [[["before"], "b"]],
+])
+def test_a_malformed_neighbour_is_refused(room, beside):
+    reply = room.command({"kind": "move", "key": "bad", "item": "e", "beside": beside})
+    assert (reply["ok"], reply["reason"]) == (False, "bad_payload")
+    assert "".join(room._queue_paths()) == ITEMS
