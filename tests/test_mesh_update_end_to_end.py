@@ -117,7 +117,9 @@ def watched_throughout(cluster, node: int, seconds: float) -> None:
     """The film goes on, from its first LOAD, and every answer to the updater is "busy"."""
     count, until = len(play.segments(cluster)), time.monotonic() + seconds
     while time.monotonic() < until:
-        assert up(cluster, node), f"it restarted under the film: {asked(cluster, node)[-3:]}"
+        # None is the updater's go-ahead; the daemon stops serving a moment before it exits.
+        assert up(cluster, node) and [None] not in [row[1:] for row in asked(cluster, node)], \
+            f"it restarted under the film: {asked(cluster, node)[-3:]}"
         assert play.state(cluster)["state"] == "PLAYING", play.why(cluster)
     assert len(play.segments(cluster)) >= count + int(seconds / play.SEGMENT_S) - 2, "the film stalled"
     assert play.loads(cluster) == 1
