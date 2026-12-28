@@ -216,7 +216,24 @@ CSS += r"""
  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child:not(:has(.queue-thumbnail:not([hidden])))>strong{grid-column:3;grid-row:1}
  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child:not(:has(.queue-thumbnail:not([hidden])))>.chip{grid-column:4;grid-row:1}
  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child:not(:has(.queue-thumbnail:not([hidden])))>.muted{grid-column:3/5;grid-row:2}
+ /* A row with artwork rests on the same two lines as its neighbours (#7791). */
+ #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child{grid-template-columns:44px 2.4rem auto minmax(0,1fr) auto}
+ #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child>strong{grid-column:4;grid-row:1}
+ #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child>.chip{grid-column:5;grid-row:1}
+ #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child>.muted{grid-column:4/6;grid-row:2}
+ #queuePanel #queue .queue-thumbnail{grid-row:1/3}
 }
+/* Opened in a narrow pane, its title gets the full width again and the label goes below. */
+@container queue-pane (min-width:300px) and (max-width:819px){
+ #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned):is([data-open],[data-expanded="true"],:focus-within:not([data-pointer]))>div:first-child>strong{grid-column:4/6}
+ #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned):is([data-open],[data-expanded="true"],:focus-within:not([data-pointer]))>div:first-child>.chip{grid-column:4/6;grid-row:3;justify-self:start}
+ #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned):is([data-open],[data-expanded="true"],:focus-within:not([data-pointer]))>div:first-child>.queue-thumbnail{grid-row:1/4}
+}
+@media(hover:hover){@container queue-pane (min-width:300px) and (max-width:819px){
+ #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned):hover>div:first-child>strong{grid-column:4/6}
+ #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned):hover>div:first-child>.chip{grid-column:4/6;grid-row:3;justify-self:start}
+ #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned):hover>div:first-child>.queue-thumbnail{grid-row:1/4}
+}}
 """
 
 # Owner 26 Dec (#7791): every bar rests thin at every width. Narrow panes keep

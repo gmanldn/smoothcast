@@ -1107,6 +1107,8 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                         const a=lum(rgb(foreground,background)), b=lum(rgb(background));
                         return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
                       }
+                      // A gradient hides the flat colour, so its every stop must be readable.
+                      const painted = s => s.backgroundImage.match(/(?:rgba?|color|oklab|oklch)[(][^()]*[)]/g) || [s.backgroundColor];
                       return els.map((row, index) => {
                         const bounds = row.getBoundingClientRect();
                         const style = getComputedStyle(row);
@@ -1129,7 +1131,7 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                           return {action:b.dataset.queueAction, classic:b.dataset.entryAction,
                             label:b.getAttribute('aria-label'), tip:b.title, disabled:b.disabled,
                             pressed:b.getAttribute('aria-pressed'), secondary:b.classList.contains('secondary'),
-                            dangerContrast:b.dataset.queueAction==='remove'?contrast(s.color,s.backgroundColor):null,
+                            dangerContrast:b.dataset.queueAction==='remove'?Math.min(...painted(s).map(fill=>contrast(s.color,fill))):null,
                             height:box.height, width:box.width,
                             y:box.y, left:box.left, right:box.right,
                             inside:box.left >= bounds.left - 1 && box.right <= bounds.right + 1,
@@ -1707,3 +1709,58 @@ def test_phone_bars_rest_thin_and_a_tap_opens_one_without_moving_it():
             expect(page.locator("#queue [data-queue-action]:visible")).to_have_count(0)
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_every_phone_queue_row_rests_at_the_same_height_whatever_its_source():
+    """Issue 7791: artwork must not push a YouTube row's state label onto a third line."""
+    from playwright.sync_api import sync_playwright
+
+    facts = {"media_kind": "video", "duration": 312, "contributor": "Ann"}
+    rig = PortalRig(queue=[
+        {**facts, "id": "a00000000001", "title": "Harbour at Dawn (1958)", "source_kind": "library"},
+        {**facts, "id": "a00000000002", "title": "Garden party clip.mp4", "source_kind": "upload"},
+        {**facts, "id": "a00000000003", "title": "How to fold a paper boat in five minutes",
+         "source_kind": "youtube", "channel": "Example Crafts", "thumbnail": "0123456789abcdef"},
+        {**facts, "id": "a00000000004", "title": "Paper Moons (2019)", "source_kind": "link"},
+        {**facts, "id": "a00000000005", "title": "Not fetched yet", "source_kind": "youtube"},
+    ])
+    rig.server.pin_required = False
+    picture = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="36"><rect width="64" height="36"/></svg>'
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            try:
+                page = browser.new_page(viewport={"width": 390, "height": 844}, service_workers="block",
+                                        has_touch=True, is_mobile=True)
+                page.route("**/api/link-jobs/thumbnail*",
+                           lambda route: route.fulfill(content_type="image/svg+xml", body=picture))
+                page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
+                page.locator("#name").fill("Phone")
+                page.locator("#loginForm button").click()
+                page.locator('nav a[href="#queuePanel"]').first.click()
+                page.wait_for_function("document.querySelector('#queue .queue-thumbnail')?.naturalWidth > 0")
+                page.evaluate(SETTLED)
+                rows = page.evaluate("""() => [...document.querySelectorAll('#queue [data-queue-id]')].map(row => {
+                    const box = node => node.getBoundingClientRect(), title = box(row.querySelector('strong')),
+                          chip = box(row.querySelector('.chip'));
+                    return {id: row.dataset.queueId, height: Math.round(box(row).height), title: title.width,
+                            chipBesideTitle: chip.left >= title.right && chip.top < title.bottom,
+                            chipInset: Math.round(box(row).right - chip.right)};
+                })""")
+                assert len(rows) == 5
+                assert len({row["height"] for row in rows}) == 1 and rows[0]["height"] <= 60, rows
+                assert all(row["chipBesideTitle"] for row in rows), rows
+                assert len({row["chipInset"] for row in rows}) == 1, rows
+                assert min(row["title"] for row in rows) >= 90, rows  # the first words of a title still show
+                # Opened, the title has the width beside the picture to itself and the label goes below it.
+                row = page.locator('#queue [data-queue-id="a00000000003"]')
+                row.locator("strong").tap()
+                page.wait_for_function("e => e.dataset.open !== undefined", arg=row.element_handle())
+                title, chip = row.locator("strong").bounding_box(), row.locator(".chip").bounding_box()
+                assert title["width"] >= 150 and chip["y"] >= title["y"] + title["height"], (title, chip)
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            finally:
+                browser.close()
+    finally:
+        rig.close()
