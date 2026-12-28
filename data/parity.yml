@@ -1,6 +1,6 @@
 # Rival parity matrix (#9324). Edit this file, then run: python3 scripts/ci/render_parity.py
 # SmoothCast `yes` needs a test as evidence; every other SmoothCast status needs a tracking issue.
-date: '2026-12-26'
+date: '2026-12-28'
 sources:
   vlc_features:
     rival: vlc
@@ -22,6 +22,70 @@ sources:
     rival: plex
     url: https://support.plex.tv/?p=46008
     retrieved: '2026-12-26'
+  vlc_30:
+    rival: vlc
+    url: https://www.videolan.org/vlc/releases/3.0.0.html
+    retrieved: '2026-12-28'
+  vlc_playback:
+    rival: vlc
+    url: https://docs.videolan.me/vlc-user/desktop/3.0/en/basic/playback.html
+    retrieved: '2026-12-28'
+  vlc_audio:
+    rival: vlc
+    url: https://docs.videolan.me/vlc-user/desktop/3.0/en/basic/audio.html
+    retrieved: '2026-12-28'
+  vlc_subtitles:
+    rival: vlc
+    url: https://docs.videolan.me/vlc-user/desktop/3.0/en/basic/subtitles.html
+    retrieved: '2026-12-28'
+  vlc_hotkeys:
+    rival: vlc
+    url: https://docs.videolan.me/vlc-user/desktop/3.0/en/basic/hotkeys.html
+    retrieved: '2026-12-28'
+  vlc_android:
+    rival: vlc
+    url: https://www.videolan.org/vlc/download-android.html
+    retrieved: '2026-12-28'
+  vlc_ios:
+    rival: vlc
+    url: https://www.videolan.org/vlc/download-ios.html
+    retrieved: '2026-12-28'
+  jellyfin_home:
+    rival: jellyfin
+    url: https://jellyfin.org/
+    retrieved: '2026-12-28'
+  jellyfin_codecs:
+    rival: jellyfin
+    url: https://jellyfin.org/docs/general/clients/codec-support/
+    retrieved: '2026-12-28'
+  jellyfin_109:
+    rival: jellyfin
+    url: https://jellyfin.org/posts/jellyfin-release-10.9.0/
+    retrieved: '2026-12-28'
+  jellyfin_segments:
+    rival: jellyfin
+    url: https://jellyfin.org/docs/general/server/metadata/media-segments/
+    retrieved: '2026-12-28'
+  jellyfin_plugins:
+    rival: jellyfin
+    url: https://jellyfin.org/docs/general/server/plugins/
+    retrieved: '2026-12-28'
+  jellyfin_movies:
+    rival: jellyfin
+    url: https://jellyfin.org/docs/general/server/media/movies/
+    retrieved: '2026-12-28'
+  jellyfin_nfo:
+    rival: jellyfin
+    url: https://jellyfin.org/docs/general/server/metadata/nfo/
+    retrieved: '2026-12-28'
+  jellyfin_users:
+    rival: jellyfin
+    url: https://jellyfin.org/docs/general/server/users/
+    retrieved: '2026-12-28'
+  jellyfin_notifications:
+    rival: jellyfin
+    url: https://jellyfin.org/docs/general/server/notifications/
+    retrieved: '2026-12-28'
   recalled:
     rival: any
     url: ''
@@ -36,7 +100,7 @@ groups:
       source: vlc_features
     jellyfin:
       status: 'yes'
-      source: recalled
+      source: jellyfin_codecs
     plex:
       status: 'yes'
       source: recalled
@@ -47,10 +111,11 @@ groups:
   - feature: 4K and HDR kept
     vlc:
       status: 'yes'
-      source: recalled
+      source: vlc_30
     jellyfin:
-      status: 'yes'
-      source: recalled
+      status: partial
+      source: jellyfin_codecs
+      note: HDR is kept on a very limited range of devices; the server converts it to SDR for the rest
     plex:
       status: 'yes'
       source: recalled
@@ -61,7 +126,7 @@ groups:
   - feature: Surround sound kept
     vlc:
       status: 'yes'
-      source: recalled
+      source: vlc_30
     jellyfin:
       status: 'yes'
       source: recalled
@@ -91,7 +156,7 @@ groups:
   - feature: Playback speed
     vlc:
       status: 'yes'
-      source: recalled
+      source: vlc_hotkeys
     jellyfin:
       status: 'yes'
       source: recalled
@@ -133,7 +198,7 @@ groups:
   - feature: Audio track switch
     vlc:
       status: 'yes'
-      source: recalled
+      source: vlc_audio
     jellyfin:
       status: 'yes'
       source: recalled
@@ -146,7 +211,7 @@ groups:
   - feature: Subtitle track switch
     vlc:
       status: 'yes'
-      source: recalled
+      source: vlc_subtitles
     jellyfin:
       status: 'yes'
       source: recalled
@@ -159,7 +224,7 @@ groups:
   - feature: Text subtitles as a track, not burned in
     vlc:
       status: 'yes'
-      source: recalled
+      source: vlc_subtitles
     jellyfin:
       status: 'yes'
       source: recalled
@@ -188,7 +253,7 @@ groups:
   - feature: Chapters
     vlc:
       status: 'yes'
-      source: recalled
+      source: vlc_playback
     jellyfin:
       status: 'yes'
       source: recalled
@@ -214,7 +279,7 @@ groups:
   - feature: Bookmarks
     vlc:
       status: 'yes'
-      source: recalled
+      source: vlc_playback
     jellyfin:
       status: 'no'
       source: recalled
@@ -230,7 +295,7 @@ groups:
       source: recalled
     jellyfin:
       status: 'yes'
-      source: recalled
+      source: jellyfin_109
       note: trickplay
     plex:
       status: 'yes'
@@ -246,7 +311,7 @@ groups:
       source: recalled
     jellyfin:
       status: partial
-      source: recalled
+      source: jellyfin_segments
       note: media segments, with a plug-in to detect intros
     plex:
       status: 'yes'
@@ -306,7 +371,7 @@ groups:
       source: recalled
     jellyfin:
       status: 'yes'
-      source: recalled
+      source: jellyfin_home
     plex:
       status: 'yes'
       source: recalled
@@ -320,7 +385,7 @@ groups:
       source: recalled
     jellyfin:
       status: 'yes'
-      source: recalled
+      source: jellyfin_home
     plex:
       status: 'yes'
       source: recalled
@@ -334,7 +399,7 @@ groups:
       source: recalled
     jellyfin:
       status: 'yes'
-      source: recalled
+      source: jellyfin_home
     plex:
       status: 'yes'
       source: recalled
@@ -345,11 +410,11 @@ groups:
   - feature: Music with albums and artists
     vlc:
       status: partial
-      source: recalled
+      source: vlc_android
       note: media library in the mobile apps
     jellyfin:
       status: 'yes'
-      source: recalled
+      source: jellyfin_home
     plex:
       status: 'yes'
       source: recalled
@@ -363,7 +428,7 @@ groups:
       source: recalled
     jellyfin:
       status: 'yes'
-      source: recalled
+      source: jellyfin_home
     plex:
       status: 'yes'
       source: recalled
@@ -374,7 +439,7 @@ groups:
   - feature: Search
     vlc:
       status: partial
-      source: recalled
+      source: vlc_android
     jellyfin:
       status: 'yes'
       source: recalled
@@ -444,7 +509,7 @@ groups:
       source: recalled
     jellyfin:
       status: 'yes'
-      source: recalled
+      source: jellyfin_nfo
     plex:
       status: partial
       source: recalled
@@ -473,7 +538,7 @@ groups:
       note: VLsub extension
     jellyfin:
       status: partial
-      source: recalled
+      source: jellyfin_plugins
       note: through a plug-in
     plex:
       status: 'yes'
@@ -488,7 +553,7 @@ groups:
       source: recalled
     jellyfin:
       status: 'yes'
-      source: recalled
+      source: jellyfin_movies
     plex:
       status: 'yes'
       source: recalled
@@ -504,7 +569,7 @@ groups:
       source: recalled
     jellyfin:
       status: 'yes'
-      source: recalled
+      source: jellyfin_users
     plex:
       status: 'yes'
       source: recalled
@@ -559,7 +624,7 @@ groups:
   - feature: Chromecast
     vlc:
       status: 'yes'
-      source: recalled
+      source: vlc_30
     jellyfin:
       status: 'yes'
       source: recalled
@@ -590,7 +655,7 @@ groups:
       source: recalled
     jellyfin:
       status: partial
-      source: recalled
+      source: jellyfin_109
       note: through a plug-in
     plex:
       status: 'yes'
@@ -601,7 +666,7 @@ groups:
   - feature: AirPlay
     vlc:
       status: partial
-      source: recalled
+      source: vlc_ios
     jellyfin:
       status: partial
       source: recalled
@@ -614,7 +679,7 @@ groups:
   - feature: App on the TV
     vlc:
       status: 'yes'
-      source: recalled
+      source: vlc_android
     jellyfin:
       status: 'yes'
       source: jellyfin_clients
@@ -689,7 +754,7 @@ groups:
   - feature: Play a file held on another computer
     vlc:
       status: partial
-      source: recalled
+      source: vlc_30
       note: network shares
     jellyfin:
       status: 'yes'
@@ -746,7 +811,7 @@ groups:
   - feature: Offline download to a phone
     vlc:
       status: partial
-      source: recalled
+      source: vlc_ios
       note: files can be copied to the mobile apps
     jellyfin:
       status: 'yes'
@@ -779,7 +844,7 @@ groups:
       note: HTTP control interface
     jellyfin:
       status: partial
-      source: recalled
+      source: jellyfin_notifications
       note: through a plug-in
     plex:
       status: 'yes'
