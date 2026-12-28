@@ -10,7 +10,7 @@ import portal_screen_page
 def test_screen_karaoke_controls_use_local_file_and_authoritative_clock():
     html = portal_screen_page.screen_page().decode()
     for name in ("karaokeLoad", "karaokeFile", "karaokeEarlier", "karaokeLater",
-                 "karaokeClear", "karaokeLine", "karaokeNext"):
+                 "karaokeReset", "karaokeClear", "karaokeLine", "karaokeNext"):
         assert html.count(f'id="{name}"') == 1
     assert 'id="karaokeFile" accept=".lrc,text/plain" hidden' in html
     assert "karaokeAt(lines,position(),delay)" in html
@@ -39,6 +39,13 @@ assert.deepEqual(parseKaraokeLrc("[00:99.00]Bad"),[]);
 assert.equal(parseKaraokeLrc("[00:01.00]<img src=x onerror=alert(1)>")[0].text,"<img src=x onerror=alert(1)>");
 assert.equal(parseKaraokeLrc("[00:01.00]x\n".repeat(6000)).length,5000);
 assert.deepEqual(parseKaraokeLrc("[00:05.00]<00:04.00>bad")[0].words,[]);
+const dense=parseKaraokeLrc("[00:01.00]".repeat(5000)+"<00:01.00>a".repeat(100));
+assert.equal(dense.length,5000);
+assert.equal(dense[0].text,"a".repeat(100));
+assert.ok(dense.reduce((sum,row)=>sum+row.words.length,0)<=20000);
+assert.equal(dense[4999].text,dense[0].text);
+assert.equal(dense[4999].words.length,0);
+assert.equal(parseKaraokeLrc("[00:01.00]<00:01.00>a<00:02.00>")[0].words.length,1);
 """
     result = subprocess.run(["node", "-e", helper + checks], capture_output=True,
                             text=True, timeout=15)
@@ -79,6 +86,9 @@ const event={stopPropagation(){}};
   assert.equal(view.hidden,false);assert.equal(line.textContent,"Second");
   $("karaokeLater").handlers.click(event);
   assert.equal(line.textContent,"First");assert.equal(pos,2.1);
+  $("karaokeReset").handlers.click(event);
+  assert.equal(line.textContent,"Second");assert.equal(pos,2.1);
+  assert.equal($("karaokeStatus").textContent,"Lyrics timing: 0.00 s");
   pos=5;video.handlers.timeupdate();assert.equal(line.textContent,"Second");
   pos=0;video.handlers.seeked();assert.equal(line.hidden,true);
   assert.equal($("karaokeNext").textContent,"First");
