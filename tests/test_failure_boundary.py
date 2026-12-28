@@ -109,7 +109,7 @@ def test_portal_handler_crash_returns_civil_json_not_a_traceback(rig):
     assert status == 500
     assert headers["Content-Type"].startswith("application/json")
     payload = decode(body)
-    assert payload["ok"] is False and payload["code"] == "unexpected_error"
+    assert payload["ok"] is False and payload["code"] == "internal.unexpected"
     text = body.decode()
     assert "Traceback" not in text and "secret" not in text and "/home/sam" not in text
     assert payload["error"].startswith("SmoothCast hit an unexpected problem.")
@@ -185,7 +185,7 @@ def test_every_route_family_answers_a_crash_with_civil_json(rig, method, path, b
     assert status == 500, (method, path, status, text[:120])
     assert headers["Content-Type"].startswith("application/json")
     assert "Traceback" not in text and "secret" not in text and "/home/sam" not in text
-    assert decode(data)["code"] == "unexpected_error"
+    assert decode(data)["code"] == "internal.unexpected"
     assert log.call_count == 1 and "/home/sam" not in log.call_args[0][0]
 
 

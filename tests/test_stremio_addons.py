@@ -408,3 +408,18 @@ def test_saved_stream_addon_keeps_stream_scope_when_invalid_catalogue_is_filtere
     assert len(active) == 1
     assert active[0]["manifest"]["search"] == []
     assert active[0]["manifest"]["stream"] == manifest["stream"]
+
+
+@pytest.mark.parametrize("action", ["install", "test"])
+def test_a_system_error_while_fetching_names_no_file_on_this_computer(tmp_path, action):
+    reg = installed(tmp_path)
+
+    def broken(url):
+        raise FileNotFoundError(2, "No such file or directory", "/usr/bin/curl")
+
+    try:
+        shown = sa.change({"action": action, "url": STREAMS}, broken, reg)["message"]
+    except OSError as exc:
+        shown = str(exc)
+    assert "/usr/bin" not in shown and "Errno" not in shown
+    assert shown.endswith("That addon could not be fetched on this computer. Try again shortly.")
