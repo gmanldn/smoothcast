@@ -13,6 +13,7 @@ that is playing now. It never captures audio or talks to a receiver.
 from __future__ import annotations
 
 import bisect
+import math
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -64,6 +65,40 @@ def validate(req: AsrRequest, model_languages: Iterable[str]) -> AsrRequest:
                       req.remote_consent, False)
 
 
+# Provisional conservative recognition gates, not calibrated vocal probabilities.
+MIN_WORD_CONFIDENCE = 0.70
+MIN_WORD_SEGMENT_CONFIDENCE = 0.60
+MAX_WORD_NO_SPEECH = 0.20
+MAX_TIMED_WORDS = 128
+
+
+def validated_words(words, text: str, start: float, end: float) -> tuple[dict, ...] | None:
+    """Copy trustworthy-shaped word evidence without inventing missing timings.
+
+    A lexical match and monotonic intervals are necessary, not sufficient to
+    prove singing or distinguish vocals from accompaniment.
+    """
+    if not isinstance(words, (list, tuple)) or not 0 < len(words) <= MAX_TIMED_WORDS:
+        return None
+    clean = []
+    previous = start
+    for word in words:
+        if not isinstance(word, dict):
+            return None
+        token, first, last, probability = (word.get(key) for key in ("text", "start", "end", "probability"))
+        if not isinstance(token, str) or not token.strip() or len(token) > 256:
+            return None
+        if any(type(value) not in (int, float) for value in (first, last, probability)):
+            return None
+        if not previous <= first < last <= end or not MIN_WORD_CONFIDENCE <= probability <= 1:
+            return None
+        clean.append({"text": token, "start": first, "end": last, "probability": probability})
+        previous = last
+    if " ".join("".join(word["text"] for word in clean).split()) != " ".join(text.split()):
+        return None
+    return tuple(clean)
+
+
 @dataclass(frozen=True)
 class Cue:
     start: float
@@ -73,6 +108,8 @@ class Cue:
     language: str = ""
     translated: bool = False
     speaker: int | None = None  # voice number in order first heard; None when unsure
+    speech_seconds: float | None = None  # union of recognised word spans, if available
+    word_timing: tuple[dict, ...] | None = None  # validated recogniser evidence, not vocal isolation
 
 
 class CueSession:
@@ -120,7 +157,18 @@ class CueSession:
         if end <= start:
             return False
         speaker = cue.speaker if type(cue.speaker) is int and cue.speaker >= 0 else None
-        kept = Cue(start, end, text, cue.confidence, cue.language, cue.translated, speaker)
+        measured = cue.speech_seconds
+        if (type(measured) not in (int, float) or not math.isfinite(measured)
+                or not 0 <= measured <= end - start + 1e-6
+                or start != cue.start or end != cue.end):
+            measured = None  # trimmed or untimed: do not invent a word-level measure
+        else:
+            measured = min(measured, end - start)
+        words = None
+        if (start == cue.start and end == cue.end and not cue.translated
+                and cue.confidence >= MIN_WORD_SEGMENT_CONFIDENCE):
+            words = validated_words(cue.word_timing, text, start, end)
+        kept = Cue(start, end, text, cue.confidence, cue.language, cue.translated, speaker, measured, words)
         if at < len(self.cues) and self.log is None:
             self.log = list(self.cues)
         self.cues.insert(at, kept)

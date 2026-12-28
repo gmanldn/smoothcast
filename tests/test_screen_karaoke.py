@@ -10,7 +10,7 @@ import portal_screen_page
 def test_screen_karaoke_controls_use_local_file_and_authoritative_clock():
     html = portal_screen_page.screen_page().decode()
     for name in ("karaokeLoad", "karaokeFile", "karaokeEarlier", "karaokeLater",
-                 "karaokeClear", "karaokeLine", "karaokeNext"):
+                 "karaokeAlign", "karaokeSave", "karaokeReset", "karaokeClear", "karaokeLine", "karaokeNext"):
         assert html.count(f'id="{name}"') == 1
     assert 'id="karaokeFile" accept=".lrc,text/plain" hidden' in html
     assert "karaokeAt(lines,position(),delay)" in html
@@ -39,6 +39,26 @@ assert.deepEqual(parseKaraokeLrc("[00:99.00]Bad"),[]);
 assert.equal(parseKaraokeLrc("[00:01.00]<img src=x onerror=alert(1)>")[0].text,"<img src=x onerror=alert(1)>");
 assert.equal(parseKaraokeLrc("[00:01.00]x\n".repeat(6000)).length,5000);
 assert.deepEqual(parseKaraokeLrc("[00:05.00]<00:04.00>bad")[0].words,[]);
+const dense=parseKaraokeLrc("[00:01.00]".repeat(5000)+"<00:01.00>a".repeat(100));
+assert.equal(dense.length,5000);
+assert.equal(dense[0].text,"a".repeat(100));
+assert.ok(dense.reduce((sum,row)=>sum+row.words.length,0)<=20000);
+assert.equal(dense[4999].text,dense[0].text);
+assert.equal(dense[4999].words.length,0);
+assert.equal(parseKaraokeLrc("[00:01.00]<00:01.00>a<00:02.00>")[0].words.length,1);
+assert.equal(karaokeAlign(lines,2.1,0),2.1-lines[1].t);
+assert.equal(karaokeAlign(lines,4,0),null);
+assert.equal(karaokeAlign(lines,20,0),null);
+assert.equal(karaokeAlign(lines,NaN,0),null);
+const shifted=parseKaraokeLrc(karaokeExport(lines,.25));
+assert.deepEqual(shifted.map(l=>l.text),lines.map(l=>l.text));
+assert.deepEqual(shifted.map(l=>Math.round(l.t*1000)),lines.map(l=>Math.round((l.t+.25)*1000)));
+assert.deepEqual(shifted[2].words.map(w=>Math.round(w.t*1000)),lines[2].words.map(w=>Math.round((w.t+.25)*1000)));
+assert.equal(karaokeExport(lines,-5),null);
+assert.equal(karaokeExport([],0),null);
+assert.equal(karaokeExport([{t:60000,text:"late",words:[]}],0),null);
+assert.equal(karaokeExport(dense,0),null);
+
 """
     result = subprocess.run(["node", "-e", helper + checks], capture_output=True,
                             text=True, timeout=15)
@@ -79,6 +99,15 @@ const event={stopPropagation(){}};
   assert.equal(view.hidden,false);assert.equal(line.textContent,"Second");
   $("karaokeLater").handlers.click(event);
   assert.equal(line.textContent,"First");assert.equal(pos,2.1);
+  $("karaokeReset").handlers.click(event);
+  assert.equal(line.textContent,"Second");assert.equal(pos,2.1);
+  assert.equal($("karaokeStatus").textContent,"Lyrics timing: 0.00 s");
+  pos=1.5;video.handlers.timeupdate();
+  $("karaokeAlign").handlers.click(event);
+  assert.equal(line.textContent,"Second");assert.equal(pos,1.5);
+  assert.equal($("karaokeStatus").textContent,"Lyrics timing: -0.50 s");
+  $("karaokeReset").handlers.click(event);
+  assert.equal(line.textContent,"First");
   pos=5;video.handlers.timeupdate();assert.equal(line.textContent,"Second");
   pos=0;video.handlers.seeked();assert.equal(line.hidden,true);
   assert.equal($("karaokeNext").textContent,"First");
@@ -87,5 +116,107 @@ const event={stopPropagation(){}};
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     result = subprocess.run(["node", "-e", harness + script + checks],
+                            capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js unavailable")
+def test_vocal_pitch_estimator_is_bounded_and_rejects_unvoiced_input():
+    html = portal_screen_page.screen_page().decode()
+    start = html.index("function karaokePitch(samples,rate)")
+    helper = html[start:html.index("function karaokeAt(", start)]
+    checks = r"""
+const assert=require("node:assert/strict");
+const tone=(hz,rate,n=2048)=>Float32Array.from({length:n},(_,i)=>
+  .3*Math.sin(2*Math.PI*hz*i/rate)+.08*Math.sin(4*Math.PI*hz*i/rate));
+const errors=[];
+for(const rate of [8000,16000,44100,48000,96000]){
+  for(const hz of [80,110,220,261.625565,440,659.255,950]){
+    const p=karaokePitch(tone(hz,rate,rate>48000?4096:2048),rate);
+    assert.ok(p&&p.periodicity>=.85);
+    const cents=Math.abs(1200*Math.log2(p.hz/hz));
+    errors.push(cents);assert.ok(cents<20, String(cents));
+  }
+}
+assert.equal(karaokePitch(new Float32Array(2048),48000),null);
+assert.equal(karaokePitch(new Float32Array(2048).fill(.5),48000),null);
+let seed=1;
+const noise=Float32Array.from({length:2048},()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/2**32-.5});
+assert.equal(karaokePitch(noise,48000),null);
+assert.equal(karaokePitch(new Float32Array(4097),48000),null);
+const bad=tone(220,48000);bad[7]=NaN;
+assert.equal(karaokePitch(bad,48000),null);
+assert.equal(karaokePitch(tone(220,48000),NaN),null);
+assert.equal(karaokePitchNote(440).note,"A4");
+assert.equal(karaokePitchNote(440,220).cents,1200);
+assert.equal(karaokePitchNote(220,440).cents,-1200);
+assert.ok(Math.abs(karaokePitchNote(440*2**(25/1200),440).cents-25)<1e-8);
+assert.equal(karaokePitchNote(NaN),null);
+console.log(JSON.stringify({tones:errors.length,maxCents:Math.max(...errors)}));
+"""
+    result = subprocess.run(["node", "-e", helper + checks], capture_output=True,
+                            text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js unavailable")
+def test_pitch_capture_is_opt_in_and_stale_permission_grants_are_stopped():
+    html = portal_screen_page.screen_page().decode()
+    helper = html[html.index("function karaokePitch(samples,rate)"):html.index("function karaokeAt(")]
+    start = html.index("// Explicit opt-in pitch practice")
+    script = html[start:html.index("</script>", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+const elements=new Map();
+function element(){
+  return {hidden:true,textContent:"",valueAsNumber:NaN,handlers:{},
+    addEventListener(name,fn){this.handlers[name]=fn}};
+}
+function $(name){if(!elements.has(name))elements.set(name,element());return elements.get(name)}
+const document=element(),video=element(),window=element();
+document.hidden=false;video.ended=false;window.isSecureContext=true;
+let current={item:"one"},csrf="session",asks=0,resolve,closed=0,connected=0,tick;
+const navigator={mediaDevices:{getUserMedia(options){
+  asks++;assert.equal(options.video,false);
+  return new Promise(done=>{resolve=done});
+}}};
+function makeStream(){
+  const track=element();track.readyState="live";track.muted=false;track.stopped=0;
+  track.stop=()=>{track.stopped++;track.readyState="ended"};
+  return {track,getTracks:()=>[track],getAudioTracks:()=>[track]};
+}
+window.AudioContext=class{
+  constructor(){this.sampleRate=48000;this.state="running"}
+  async resume(){}
+  async close(){closed++;this.state="closed"}
+  createAnalyser(){return {fftSize:0,getFloatTimeDomainData(samples){
+    for(let i=0;i<samples.length;i++)samples[i]=.3*Math.sin(2*Math.PI*440*i/48000);
+  }}}
+  createMediaStreamSource(){return {connect(analyser){assert.ok(analyser.getFloatTimeDomainData);connected++}}}
+};
+const setInterval=fn=>{tick=fn;return 1},clearInterval=()=>{tick=null};
+const event={stopPropagation(){}};
+"""
+    checks = r"""
+(async()=>{
+  const button=$("karaokePitchToggle"),view=$("karaokePitchView"),out=$("karaokePitchReadout");
+  assert.equal(asks,0);
+  const pending=button.handlers.click(event);assert.equal(asks,1);
+  current={item:"two"};globalThis.scKaraokePitchSync();
+  const old=makeStream();resolve(old);await pending;
+  assert.equal(old.track.stopped,1);assert.equal(connected,0);assert.equal(view.hidden,true);
+  const second=button.handlers.click(event),stream=makeStream();resolve(stream);await second;
+  assert.equal(connected,1);assert.equal(view.hidden,false);assert.ok(out.textContent.includes("A4"));
+  $("karaokePitchGuide").valueAsNumber=220;tick();
+  assert.ok(out.textContent.includes("+120"));
+  stream.track.muted=true;tick();assert.equal(out.textContent,"Input unavailable");
+  document.hidden=true;document.handlers.visibilitychange();
+  assert.equal(stream.track.stopped,1);assert.equal(closed,1);assert.equal(view.hidden,true);
+  document.hidden=false;window.isSecureContext=false;
+  await button.handlers.click(event);assert.equal(asks,2);
+  assert.ok($("karaokePitchStatus").textContent.includes("secure browser"));
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-e", helper + harness + script + checks],
                             capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr

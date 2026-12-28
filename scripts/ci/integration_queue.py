@@ -110,6 +110,14 @@ class MutationUncertain(Refused):
     """A remote write may have landed; stop the sweep and reobserve."""
 
 
+class SourceRefused(Refused):
+    """The PR's own commits make it unmergeable and only a push can change that (#10172).
+
+    Unlike a transient refusal these must reach the PR: logged only on this host, the
+    PR waited for ever with nothing on GitHub saying why.
+    """
+
+
 class Conflict(Refused):
     """develop and the ticket source change the same lines; the owner must rebase."""
 
@@ -363,16 +371,27 @@ def source_merge_base(base, source):
     # If either input is an ancestor of the other, it is the unique best
     # merge base. This avoids two additional merge-base --is-ancestor calls.
     if common == source:
-        raise Refused("source is already integrated; no duplicate PATCH")
+        raise SourceRefused("source is already integrated; no duplicate PATCH")
     paths = (VERSION_PATH, "CHANGELOG.md")
     # Full history is essential: a subsequent revert must not hide an edit.
     edits = git("log", "--full-history", "--no-merges", "--format=%H",
                 f"{base}..{source}", "--", *paths).split()
-    if not all(published_allocation(commit) for commit in edits):
-        raise Refused("source history changes generated metadata: version or changelog")
+    refused = next((commit for commit in reversed(edits) if not published_allocation(commit)), None)
+    if refused:
+        touched = git("show", "--name-only", "--format=", refused, "--", *paths).split()
+        raise SourceRefused("source history changes generated metadata: version or changelog."
+                            f" First offending commit: {refused[:12]} ({', '.join(touched)})."
+                            " Neither a later commit restoring develop's copy nor merging develop clears this."
+                            " Rebuild the branch from develop without editing src/version.py or CHANGELOG.md")
     # Also catch metadata introduced solely through a merge commit.
-    if git("diff", "--name-only", common, source, "--", *paths):
-        raise Refused("source tree changes generated metadata: version or changelog")
+    changed = git("diff", "--name-only", common, source, "--", *paths).split()
+    if changed:
+        last = git("log", "-1", "--format=%H", source, "--", *changed)
+        raise SourceRefused("source tree changes generated metadata: version or changelog."
+                            f" {', '.join(changed)} differs from develop, last set by {last[:12]}."
+                            " Merge a newer develop and take its copy inside that merge commit; a separate commit"
+                            " restoring it is refused for good."
+                            " Or rebuild the branch from develop without editing src/version.py or CHANGELOG.md")
     return common
 
 
@@ -421,14 +440,14 @@ def prepare(base, head, branch):
     if subject in (SUBJECT, RECOVERY_SUBJECT):
         parents = git("show", "-s", "--format=%P", head).split()
         if len(parents) != 1:
-            raise Refused("allocation is not single-parent")
+            raise SourceRefused("allocation is not single-parent")
         source = parents[0]
         if subject == RECOVERY_SUBJECT:
             validate_recovery(head, source)
         elif (git("diff", "--name-only", source, head) != VERSION_PATH
                 or git("show", f"{head}:{VERSION_PATH}") !=
                 shipment_source(git("show", f"{source}:{VERSION_PATH}"), source).strip()):
-            raise Refused("not an exact generated allocation")
+            raise SourceRefused("not an exact generated allocation")
     common = source_merge_base(base, source)
     if common == base:
         rebased = source
@@ -456,11 +475,12 @@ def prepare(base, head, branch):
         rebased = commit_tree(git("rev-parse", source + "^{tree}"), [base, source],
                               "chore(integration): preserve develop high-water ancestry")
     if git("show", f"{rebased}:{VERSION_PATH}") != old:
-        raise Refused("source merge changed version metadata")
+        raise SourceRefused("source merge changed version metadata."
+                            " Rebuild the branch from develop without editing src/version.py or CHANGELOG.md")
     if not git("diff", "--name-only", base, rebased):
         if equivalent_source_delta(common, base, source):
             raise EquivalentSource("exact nonempty source object delta already present; no duplicate PATCH")
-        raise Refused("source has no remaining change")
+        raise SourceRefused("source has no remaining change")
     # Reuse the exact current candidate without changing its check identity.
     if source == rebased and head != source:
         validate(base, head, branch)
@@ -666,13 +686,17 @@ def _holds_path():
     return state.with_name(hold_ledger.HOLDS_NAME) if state else None
 
 
-def note_hold(number, reason, *, head=None, hosted=None, retirements=None):
-    """File an author-only refusal (#8387); tell the PR owner once it keeps repeating."""
+def note_hold(number, reason, *, head=None, hosted=None, retirements=None, at_once=False):
+    """File an author-only refusal (#8387); tell the PR owner once it keeps repeating.
+
+    ``at_once`` tells at the first refusal: a verdict that only a push can change (#10172).
+    """
     head, path = head or _heads.get(number), _holds_path()
     entry = (hold_ledger.record(path, number, head, reason, time.time(), hosted=hosted,
-                                retirements=retirements)
+                                retirements=retirements, certain=at_once)
              if head else None)
-    if not hold_ledger.needs_owner(entry):
+    first = at_once and bool(entry) and not entry.get("notified")
+    if not first and not hold_ledger.needs_owner(entry):
         return
     try:
         gh("pr", "comment", str(number), "--body", hold_ledger.owner_comment(number, entry, _branches.get(number, "")))
@@ -1577,6 +1601,8 @@ def sweep(apply, limit, holder=None, rows=None, *, wait=0.0, boundary=None):
             continue
         except (Refused, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             print(f"PR #{number}: preserved; {exc}", flush=True)
+            if apply and isinstance(exc, SourceRefused):
+                note_hold(number, str(exc), at_once=True)
             if apply and isinstance(exc, VersionHistoryError):
                 # Unregistered suite: only the author can fix. Test removal: the owner may also approve.
                 note_hold(number, str(exc), retirements=os.environ.get(RETIREMENT_ENV, "")

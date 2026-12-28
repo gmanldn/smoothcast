@@ -1463,3 +1463,115 @@ def test_cache_invalidates_passes_on_declared_root_plugin_change(tmp_path):
     cache.record(test, imp.build_index(repo), True)
     (repo / "scripts/ci/permit.py").write_text("VALUE = 2\n", encoding="utf-8")
     assert not cache.hit(test, imp.build_index(repo))
+
+
+# ---------------------------------------------------------------- ancestry without a process per pair (#10167)
+
+def _history_repo(path):
+    """develop: c0-c1-c2-(merge of side s1-s2)-c3; plus an unmerged branch, an orphan root and non-commit objects."""
+    path.mkdir()
+
+    def git(*args):
+        return _hosted_git(path, *args).decode().strip()
+    git("init", "-q")
+    (path / "tests").mkdir()
+    (path / "tests" / "test_a.py").write_bytes(b"def test_a(): pass\n")
+    git("add", ".")
+    tree = git("write-tree")
+
+    def commit(name, *parents):
+        return git("commit-tree", tree, "-m", name, *(a for p in parents for a in ("-p", p)))
+    c = [commit("c0")]
+    c += [commit("c1", c[0])]
+    c += [commit("c2", c[1])]
+    side = [commit("s1", c[0])]
+    side += [commit("s2", side[0])]
+    merge = commit("merge", c[2], side[1])
+    tip = commit("c3", merge)
+    shas = {**{f"c{i}": s for i, s in enumerate(c)}, "s1": side[0], "s2": side[1], "merge": merge, "tip": tip,
+            "unmerged": commit("unmerged", c[1]), "orphan": commit("orphan"), "tree": tree,
+            "blob": git("rev-parse", f"{tree}:tests/test_a.py"), "unknown": "0123456789" * 4}
+    for ref, name in (("remotes/origin/develop", "tip"), ("remotes/origin/open", "unmerged"), ("heads/orphan", "orphan")):
+        git("update-ref", f"refs/{ref}", shas[name])
+    return shas
+
+
+def _assert_ancestry_matches_git(repo, names):
+    import subprocess
+
+    def git_says(old, new):
+        return subprocess.run(["git", "merge-base", "--is-ancestor", old, new], cwd=repo,
+                              capture_output=True, check=False).returncode == 0
+    want = {(a, b): git_says(a, b) for a in names for b in names}
+    is_ancestor = bc.ancestry(repo)
+    assert {pair: is_ancestor(*pair) for pair in want} == want
+    return want
+
+
+def test_ancestry_answers_exactly_as_merge_base(tmp_path):
+    repo = tmp_path / "full"
+    shas = _history_repo(repo)
+    want = _assert_ancestry_matches_git(repo, [*shas.values(), "origin/develop", shas["c1"][:12]])
+    tip = shas["tip"]
+    on_tip = {name for name, sha in shas.items() if want[sha, tip]}
+    assert on_tip == {"c0", "c1", "c2", "s1", "s2", "merge", "tip"}
+    assert want[shas["c1"][:12], tip]   # an abbreviated name still resolves through git
+
+    shallow = tmp_path / "shallow"
+    _hosted_git(repo, "update-ref", "refs/heads/develop", tip)
+    _hosted_git(tmp_path, "clone", "-q", "--no-checkout", "--depth", "2", "--branch", "develop",
+                repo.as_uri(), str(shallow))
+    cut = _assert_ancestry_matches_git(shallow, list(shas.values()))
+    assert cut[shas["merge"], tip] and not cut[shas["c0"], tip]   # history below the cut is unknown there
+
+
+def test_ancestry_with_a_missing_commit_falls_back_to_git_and_never_empties_develop(tmp_path):
+    repo = tmp_path / "damaged"
+    shas = _history_repo(repo)
+    _hosted_git(repo, "commit-graph", "write", "--reachable")   # git can still answer some pairs from this
+    lost = shas["c1"]
+    stored = repo / ".git" / "objects" / lost[:2] / lost[2:]
+    stored.chmod(0o644)   # git stores objects read-only, which stops Windows deleting them
+    stored.unlink()
+    want = _assert_ancestry_matches_git(repo, list(shas.values()))
+    assert want[shas["c2"], shas["tip"]]   # one unreadable commit does not put the others off develop
+    assert not want[lost, shas["tip"]]     # and is itself never reported as covered
+
+
+def _reconcile_cli_git_calls(tmp_path, monkeypatch, repo, shas, copies):
+    """Git commands of one real reconcile-hosted pass over *copies* unknown deferrals plus the known ones."""
+    import argparse
+    import subprocess
+
+    real, calls = subprocess.run, []
+
+    def spy(cmd, *args, **kwargs):
+        calls.append(cmd)
+        return real(cmd, *args, **kwargs)
+    ledger = tmp_path / f"ledger-{copies}.json"
+    owed = {"verdict": "deferred", "tests": ["tests/test_a.py"], "ts": 1}
+    known = ("c0", "s1", "tip", "unmerged", "orphan")
+    entries = {**{shas[k]: owed for k in known}, **{f"{i:040x}": owed for i in range(1, copies + 1)}}
+    ledger.write_text(json.dumps(entries))
+    runs = [_hosted(i, shas[k], [("tests.test_a", "test_a", "passed")])
+            for i, k in enumerate(("merge", "c2", "unmerged", "unknown"))]
+    monkeypatch.setattr(bc, "ROOT", repo)
+    monkeypatch.setattr(bc, "ledger_path", lambda: ledger)
+    monkeypatch.setattr(bc, "fetch_hosted_runs", lambda *_a: runs)
+    monkeypatch.setattr(bc, "_gh_json", lambda _path: [{"state": "open"}])
+    with monkeypatch.context() as patch:
+        patch.setattr(bc.subprocess, "run", spy)
+        assert bc._reconcile_hosted_cli(argparse.Namespace(repo="o/r", runs=6, dry_run=False)) == 0
+    after = json.loads(ledger.read_text())
+    changed = {s for s, entry in after.items() if entry != entries[s]}
+    assert changed == {shas["c0"], shas["s1"]}   # covered by a develop run; tip is newer, the rest are off develop
+    assert all(after[s]["verdict"] == "certified" for s in changed)
+    return [c for c in calls if c[0] == "git"]
+
+
+def test_reconcile_hosted_git_processes_do_not_grow_with_deferrals(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    shas = _history_repo(repo)
+    few = _reconcile_cli_git_calls(tmp_path, monkeypatch, repo, shas, 5)
+    many = _reconcile_cli_git_calls(tmp_path, monkeypatch, repo, shas, 40)
+    assert len(many) == len(few) <= 12, [c[1:4] for c in many]

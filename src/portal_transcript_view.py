@@ -7,9 +7,10 @@ never the only signal, every section is also labelled.
 """
 from __future__ import annotations
 
-# (light, dark) backgrounds for speakers 1, 2, 3 ...: green, blue, yellow, orange, purple, pink.
+# (light, dark) backgrounds for speakers 1, 2, 3 ...: green, blue, yellow, orange, purple, pink, teal, grey-blue.
 SPEAKER_COLOURS = (("#d5f2da", "#123d24"), ("#d8e8fd", "#132f55"), ("#fdf0b8", "#43370a"),
-                   ("#ffe0c2", "#4e2a0c"), ("#eadcfb", "#37245a"), ("#fbdbea", "#511e3a"))
+                   ("#ffe0c2", "#4e2a0c"), ("#eadcfb", "#37245a"), ("#fbdbea", "#511e3a"),
+                   ("#cdf4ef", "#113f40"), ("#e1e5ed", "#343d50"))
 
 BUTTON = ('<button id="transcriptOpen" data-entry-action="true" type="button" class="secondary" '
           'aria-haspopup="dialog" aria-controls="transcriptDialog" '
@@ -47,6 +48,7 @@ _STYLE = """#dashboard #playback #transcriptOpen{grid-column:1/-1;flex:0 0 auto;
 #transcriptList mark{background:var(--mark);color:var(--on-mark)}
 #transcriptList .rollup{border-top:2px solid var(--border);padding-top:8px}
 #transcriptList .rollup ul{margin:4px 0;padding-left:20px}
+#transcriptList .rollup li{padding:3px 6px;border-radius:4px;margin-bottom:3px}
 """ + (f"#transcriptDialog{{--mark:{_MARK[0]};--on-mark:{_MARK[1]};{_LIGHT}}}" + _SPEAKERS
        + "\n@media(prefers-color-scheme:dark){#transcriptDialog{" + _DARK + "}}")
 
@@ -92,12 +94,15 @@ function mark(row){
 function add(cue){
   const key=Number.isInteger(cue.speaker)&&cue.speaker>=0?cue.speaker:null;
   let s=sections[sections.length-1];
-  const total=talk.get(key)||{seconds:0,count:0};talk.set(key,total);
+  const total=talk.get(key)||{seconds:0,count:0,estimated:false};talk.set(key,total);
   if(!s||s.key!==key||cue.start-s.end>=(key===null?PAUSE:LONG_PAUSE)){
     s={key,start:cue.start,end:cue.end,rows:[],node:el("section","",key===null?"section":"section sp"+key%__COLOURS__),head:el("h3")};
     s.node.append(s.head);list.insertBefore(s.node,get("transcriptRollup"));sections.push(s);total.count++;
   }
-  s.end=Math.max(s.end,cue.end);s.head.textContent=heading(s);total.seconds+=cue.end-cue.start;
+  s.end=Math.max(s.end,cue.end);s.head.textContent=heading(s);
+  const span=Math.max(0,cue.end-cue.start),measured=cue.speech_seconds;
+  const valid=Number.isFinite(measured)&&measured>=0&&measured<=span+0.001;
+  total.seconds+=valid?Math.min(span,measured):span;total.estimated||=!valid;
   const row={cue,node:el("div","","cue"),words:el("span"),section:s};
   row.node.append(el("time",clock(cue.start)),row.words);s.node.append(row.node);
   cues.push(cue);rows.push(row);s.rows.push(row);mark(row);
@@ -112,14 +117,14 @@ function coverage(){
 function rollup(){
   const all=[...talk].sort((a,b)=>(a[0]===null)-(b[0]===null)||a[0]-b[0]);
   const speech=all.reduce((n,[,t])=>n+t.seconds,0);
-  const lines=all.map(([key,t])=>who(key)+": "+span(t.seconds)+", "+Math.round(speech?100*t.seconds/speech:0)+"%, "+t.count+(t.count===1?" section":" sections"));
-  return {lines,total:"All speech: "+span(speech)+" in "+sections.length+(sections.length===1?" section":" sections")+".",
-    note:"Talk time counts captioned speech. A section's length also includes short pauses inside it."};
+  const lines=all.map(([key,t])=>who(key)+": "+span(t.seconds)+", "+(speech?100*t.seconds/speech:0).toFixed(1)+"%, "+t.count+(t.count===1?" section":" sections"));
+  return {lines,keys:all.map(([key])=>key),total:"All speech: "+span(speech)+" in "+sections.length+(sections.length===1?" section":" sections")+".",
+    note:(all.some(([,t])=>t.estimated)?"Talk time includes estimates from caption spans where word timing is unavailable. ":"Talk time uses recognised word intervals, excluding gaps. ")+"Section lengths include pauses; overlapping voices are not measured separately."};
 }
 function drawRollup(){
   const box=get("transcriptRollup");box.hidden=!cues.length;
   if(!cues.length)return;
-  const r=rollup(),items=el("ul");items.append(...r.lines.map(line=>el("li",line)));
+  const r=rollup(),items=el("ul");items.append(...r.lines.map((line,i)=>el("li",line,r.keys[i]===null?"":"sp"+r.keys[i]%__COLOURS__)));
   box.replaceChildren(el("h3","Time by speaker"),items,el("p",r.total),el("p",coverage()),el("p",r.note,"field-hint"));
 }
 function asText(){
@@ -139,7 +144,7 @@ function asSrt(){
 function follow(){
   const at=info.token===token&&token?info.position:null;
   let row=null;
-  if(typeof at==="number")for(let i=rows.length-1;i>=0;i--)if(cues[i].start<=at){row=rows[i];break}
+  if(typeof at==="number"&&Number.isFinite(at))for(let i=rows.length-1;i>=0;i--)if(cues[i].start<=at){if(at<cues[i].end)row=rows[i];break}
   if(current!==row){current?.node.removeAttribute("aria-current");row?.node.setAttribute("aria-current","true");current=row}
   get("transcriptResume").hidden=(following&&!search.value)||!row;
   if(row&&following&&!search.value)list.scrollTop=Math.max(0,row.node.offsetTop-list.clientHeight/3);
@@ -178,9 +183,10 @@ function draw(){
   drawNames();drawRollup();follow();
 }
 function take(r){
-  info=r;rename(r.names||{});
+  info=r;
   if(r.token){
-    if(r.token!==token){reset();token=r.token;title=get("title").textContent}
+    if(r.token!==token){reset();token=r.token;title=get("title").textContent;names={};editing=""}
+    rename(r.names||{});
     if(r.from===cues.length)append(r.cues);
     begins=r.begins;covered=r.covered;complete=r.state==="finished";
   }
@@ -199,7 +205,7 @@ async function autoStart(){
 // Rows are rebuilt only when the set of speakers changes, so a name being typed is left alone.
 function drawNames(){
   const keys=[...talk.keys()].filter(key=>key!==null).sort((a,b)=>a-b);
-  get("transcriptNames").hidden=!info.can_control||!keys.length;
+  get("transcriptNames").hidden=!info.can_control||!token||info.token!==token||!keys.length;
   if(editing===String(keys))return;
   editing=String(keys);
   get("transcriptNameRows").replaceChildren(...keys.map(key=>{

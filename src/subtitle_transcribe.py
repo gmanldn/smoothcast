@@ -149,10 +149,78 @@ def voice_of(voices, samples, segment) -> "int | None":
     return voices.label(samples[max(0, int(start * RATE)):int(end * RATE)])
 
 
+def word_spans(segment):
+    """Union of recognised word intervals, or None when timing is unavailable."""
+    words = getattr(segment, "words", None)
+    if not words:
+        return None
+    try:
+        spans = [(float(word.start), float(word.end)) for word in words]
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+    if any(not math.isfinite(a) or not math.isfinite(b) or b <= a for a, b in spans):
+        return None
+    merged = []
+    for first, last in sorted(spans):
+        if merged and first <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(last, merged[-1][1]))
+        else:
+            merged.append((first, last))
+    return merged
+
+
+def recognised_words(segment, offset: float, confidence: float):
+    """Keep real model timestamps only where word and segment evidence agree."""
+    if (not math.isfinite(confidence) or confidence < subtitle_asr.MIN_WORD_SEGMENT_CONFIDENCE
+            or not 0 <= getattr(segment, "no_speech_prob", 1.0) <= subtitle_asr.MAX_WORD_NO_SPEECH):
+        return None
+    words = getattr(segment, "words", None)
+    if not words or len(words) > subtitle_asr.MAX_TIMED_WORDS:
+        return None
+    try:
+        timing = [{"text": w.word, "start": offset + float(w.start),
+                   "end": offset + float(w.end), "probability": float(w.probability)} for w in words]
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+    if any(w["end"] - w["start"] > CUE_SECONDS for w in timing):
+        return None
+    return subtitle_asr.validated_words(timing, segment.text, offset + float(segment.start),
+                                       offset + float(segment.end))
+
+
+def timed_groups(words):
+    """Split at actual word edges and long pauses, not equal-duration slices."""
+    group = []
+    for word in words:
+        if group and (word["end"] - group[0]["start"] > CUE_SECONDS
+                      or word["start"] - group[-1]["end"] > 1.5
+                      or sum(len(w["text"]) for w in group) + len(word["text"]) > CUE_CHARS):
+            yield group
+            group = []
+        group.append(word)
+    if group:
+        yield group
+
+
 def cues(segments, offset: float, language: str, label=None):
     """Recognised segments in film time, long ones split at words so none is cut off."""
     for segment in segments:
         speaker = label(segment) if label else None
+        logprob = float(segment.avg_logprob)
+        confidence = math.exp(min(0.0, logprob)) if math.isfinite(logprob) else 0.0
+        timing = recognised_words(segment, offset, confidence)
+        if timing:
+            for group in timed_groups(timing):
+                cue = {"start": group[0]["start"], "end": group[-1]["end"],
+                       "text": " ".join("".join(w["text"] for w in group).split()),
+                       "language": language, "confidence": confidence,
+                       "speech_seconds": sum(w["end"] - w["start"] for w in group),
+                       "word_timing": group}
+                if speaker is not None:
+                    cue["speaker"] = speaker
+                yield cue
+            continue
+        spans = word_spans(segment)
         start, end = offset + float(segment.start), offset + float(segment.end)
         words = segment.text.split()
         wanted = max(math.ceil((end - start) / CUE_SECONDS),
@@ -164,7 +232,10 @@ def cues(segments, offset: float, language: str, label=None):
             cue = {"start": at, "end": min(at + step, at + 14.9),
                    "text": " ".join(words[part * len(words) // parts:(part + 1) * len(words) // parts]),
                    "language": language,
-                   "confidence": math.exp(min(0.0, float(segment.avg_logprob)))}
+                   "confidence": confidence}
+            if spans is not None:
+                cue["speech_seconds"] = sum(max(0.0, min(b + offset, cue["end"]) - max(a + offset, at))
+                                            for a, b in spans)
             if speaker is not None:
                 cue["speaker"] = speaker
             yield cue

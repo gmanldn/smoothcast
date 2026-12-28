@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 import link_acquisition as acquisition
+import js_slice
 import portal
 import torrent_intake
 from test_link_acquisition import _info, _torrent
@@ -141,7 +142,7 @@ assert.deepEqual(run("paste",{"text/plain":magnet+"&tr="+"x".repeat(1600)},box),
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_picker_torrents_are_staged_and_media_stays_selected():
     html = portal._HTML
-    script = html[html.index("function magnetFromText("):html.index("function magnetIntakeAllowed(")]
+    script = js_slice.functions(html, "magnetFromText", "revealLinkBox", "stageMagnet", "stageTorrentFiles", "takeTorrentFiles")
     harness = """
 const assert=require("node:assert/strict");
 const picker={files:[],value:"x"};
@@ -178,7 +179,7 @@ setTimeout(()=>{
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_an_inspect_timeout_does_not_claim_a_download_may_have_started():
     html = portal._HTML
-    script = html[html.index("async function post(path,body){"):html.index("async function postWhenAllowed(")]
+    script = js_slice.functions(html, "post")
     harness = """
 const assert=require("node:assert/strict");
 const stalePage=false,csrf="s",clientHeaders={};

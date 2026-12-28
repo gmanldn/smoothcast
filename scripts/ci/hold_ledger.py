@@ -51,8 +51,12 @@ def store(data: dict, path: Path | None) -> None:
 def record(path: Path | None, number: int, head: str, reason: str, now: float, *,
            hosted: dict | None = None,
            approvals: str | None = None,
-           retirements: str | None = None) -> dict | None:
-    """Count one refusal of (*number*, *head*) for *reason*; returns the stored entry."""
+           retirements: str | None = None,
+           certain: bool = False) -> dict | None:
+    """Count one refusal of (*number*, *head*) for *reason*; returns the stored entry.
+
+    ``certain`` marks a verdict only a push can change (#10172): it backs off from the first refusal.
+    """
     if path is None or not _SHA.fullmatch(head) or type(number) is not int or number < 1:
         return None
     reason = " ".join(str(reason).split())[:1500]  # every weak-test finding fits
@@ -71,6 +75,8 @@ def record(path: Path | None, number: int, head: str, reason: str, now: float, *
         entry["approvals"] = approvals
     if retirements is not None:  # likewise the approved test retirements (#8387)
         entry["retirements"] = retirements
+    if certain:
+        entry["certain"] = True
     data[str(number)] = entry
     store(data, path)
     return entry
@@ -103,7 +109,7 @@ def delay(entry: dict) -> float:
         if count >= HOSTED_SETTLED:
             return float(BACKOFF_CAP)
         return min(BACKOFF_BASE * 2 ** min(max(count - 1, 0), 20), HOSTED_CAP)
-    extra = int(entry.get("count", 0)) - THRESHOLD
+    extra = int(entry.get("count", 0)) - (1 if entry.get("certain") else THRESHOLD)
     return 0.0 if extra < 0 else min(BACKOFF_BASE * 2 ** min(extra, 20), BACKOFF_CAP)
 
 
@@ -136,24 +142,63 @@ def recovery(number: int, branch: str, tests: list[str]) -> str:
         "opened without ship is fixed by pushing to its branch the way it was opened):",
         "```sh",
         f"{start}   # resume this ticket's worktree, then cd into the printed path",
-        f"python3 scripts/agent.py recover {ticket[1] if ticket else '<ticket>'}   # takes in the coordinator's commits",
+        f"python3 scripts/agent.py recover {ticket[1] if ticket else 'YOUR-TICKET'}   # takes in the coordinator's commits",
         "git fetch origin develop",
         "git merge origin/develop   # if src/version.py conflicts:",
         "#   git checkout origin/develop -- src/version.py && git commit --no-edit",
+        "#   only inside that merge: a separate commit touching src/version.py or CHANGELOG.md is refused for good",
         f"{check}   # fix, then commit",
         f'python3 scripts/agent.py ship --message "fix: clear held checks on #{number}"',
         "```",
         "If ship refuses `src/version.py` (unlanded PATCH), follow the steps it prints. Never force-push."))
 
 
+# Refusals no added commit can clear: the edit stays in the branch's history (#10175).
+METADATA_REFUSALS = ("source history changes generated metadata", "source tree changes generated metadata")
+
+
+def rebuild_steps(branch: str, pushed: str) -> list[str]:
+    """Commands that replace a ticket branch's history with one commit free of release metadata.
+
+    The merge base is the develop commit the branch already contains, so nothing newer on develop
+    can be undone even if another worktree fetches meanwhile. *pushed* pins the overwrite; it is
+    empty when the branch was never pushed.
+    """
+    steps = ['git reset --soft "$(git merge-base origin/develop HEAD)"   # your changes stay staged',
+             "git checkout HEAD -- src/version.py CHANGELOG.md",
+             "git diff --cached --stat   # must list only your own changes",
+             'git commit -m "fix: <concrete result> (Refs #<ticket>)"']
+    if pushed:
+        steps.append(f"git push --force-with-lease=refs/heads/{branch}:{pushed} origin HEAD:refs/heads/{branch}")
+    return [*steps, "python3 scripts/agent.py ship"]
+
+
+def metadata_recovery(branch: str, head: str) -> str:
+    ticket = re.match(r"sc/issue-([1-9][0-9]*)-", branch or "")
+    branch = branch or "YOUR-BRANCH"   # no angle brackets: a shell reads them as redirects
+    return "\n".join((
+        "Rebuild your own PR branch as one commit, on the machine that shipped it. Commit any open work first; "
+        "never do this to another agent's branch:",
+        "```sh",
+        f"python3 scripts/agent.py start {ticket[1] if ticket else 'YOUR-TICKET'}   # then cd into the printed path",
+        "git fetch origin",
+        f"git merge --ff-only {head}   # stop here if this fails",
+        *rebuild_steps(branch, head),
+        "```",
+        "The pinned `--force-with-lease` is allowed on your own PR branch only; a plain `--force` is not."))
+
+
 def owner_comment(number: int, entry: dict, branch: str = "") -> str:
     hosted = entry.get("hosted")
     if hosted is None:
-        why = (f"The coordinator has refused the same head {entry['count']} times. This is a fix only "
-               "the author can make")
+        times = f"the same head {entry['count']} times" if entry["count"] > 1 else "this head"
+        why = f"The coordinator has refused {times}. This is a fix only the author can make"
     else:
         why = f"Failed run: {hosted.get('url') or 'see the PR checks'}\n\nThe coordinator holds this head"
-    steps = recovery(number, branch, (hosted or {}).get("tests", []))
+    if entry["reason"].startswith(METADATA_REFUSALS):
+        steps = metadata_recovery(branch, entry["head"])
+    else:
+        steps = recovery(number, branch, (hosted or {}).get("tests", []))
     return (f"Integration cannot admit this PR at source head `{entry['head']}`: {entry['reason']}.\n\n"
             f"{why}; retries now back off and a new push is retried at once.\n\n{steps}")
 

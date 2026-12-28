@@ -35,6 +35,26 @@ def test_short_or_doubtful_cues_have_no_voice_and_open_none():
     assert who.label([0.0] * 3 * SECOND) == 1  # neither took a number
 
 
+def test_ambiguous_speech_does_not_label_or_refine_either_voice():
+    np = pytest.importorskip("numpy")
+    who = voices((1, 0), (0, 1), (0.71, 0.70), (0, 1), (1, 0))
+    sample = [0.0] * 3 * SECOND
+    assert who.label(sample) == 0
+    assert who.label(sample) == 1
+    before = [v.copy() for v in who._sums]
+    assert who.label(sample) is None
+    assert all(np.array_equal(a, b) for a, b in zip(before, who._sums, strict=True))
+    assert who.label(sample) == 1
+    assert who.label(sample) == 0
+
+
+def test_invalid_or_incompatible_model_output_does_not_take_a_voice_number():
+    who = voices((float("nan"), 1), (0, 0), (float("inf"), 1),
+                 (10, 0), (1, 0, 0), (2, 0), (0, 100))
+    sample = [0.0] * 3 * SECOND
+    assert [who.label(sample) for _ in range(7)] == [None, None, None, 0, None, 0, 1]
+
+
 def test_a_failing_model_stops_colouring_but_not_the_transcript(capsys):
     def broken(_samples):
         raise RuntimeError("no")

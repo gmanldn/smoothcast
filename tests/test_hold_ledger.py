@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -268,3 +269,71 @@ def test_queue_report_names_the_prs_waiting_on_the_owner(tmp_path):
     assert "waiting on owner for 20 min: visual acceptance oracle changed" in out[1]
     assert "needs owner fix x3" in out[2] and "waiting on owner" not in out[2]
     assert out[-1] == "  needs the owner: #9 (python3 scripts/approve_visual.py <number>)"
+
+
+def _sweeping(tmp_path, monkeypatch, refusal):
+    """Drive the real sweep over one queued PR whose integration raises *refusal*."""
+    sim = SimpleNamespace(comments=[], attempts=0, ledger=tmp_path / h.HOLDS_NAME, now=5000.0)
+    memo = tmp_path / "memo.json"
+    memo.write_text("{}")
+    monkeypatch.setattr(iq, "_conflicts_path", lambda: memo)
+    monkeypatch.setattr(iq, "_holds_path", lambda: sim.ledger)
+    monkeypatch.setattr(iq, "pressure", lambda *a, **k: "")
+    monkeypatch.setattr(iq, "gh", lambda *args: sim.comments.append(args))
+    monkeypatch.setattr(iq.time, "time", lambda: sim.now)
+    monkeypatch.setitem(iq._heads, 42, HEAD)
+    monkeypatch.setitem(iq._branches, 42, "sc/issue-42-x")
+
+    def integrate(number, apply, holder=None):
+        if h.suppressed(sim.ledger, number, iq._heads[number], sim.now):
+            raise iq.Unchanged("held")
+        sim.attempts += 1
+        raise refusal
+    monkeypatch.setattr(iq, "integrate_with_retry", integrate)
+    return sim
+
+
+def test_a_source_refusal_reaches_the_pr_at_the_first_sweep_and_is_not_reprepared(tmp_path, monkeypatch):
+    """#10172: these were printed on the coordinator host only, so the PR waited for ever unexplained."""
+    why = "source history changes generated metadata: version or changelog. Rebuild the branch"
+    sim = _sweeping(tmp_path, monkeypatch, iq.SourceRefused(why))
+    iq.sweep(True, 5, rows=[42])
+    assert sim.attempts == 1 and len(sim.comments) == 1
+    body = sim.comments[0][-1]
+    assert sim.comments[0][:3] == ("pr", "comment", "42")
+    assert f"at source head `{HEAD}`: {why}." in body and "refused this head." in body
+    sim.now += 60
+    iq.sweep(True, 5, rows=[42])  # inside the backoff: no second prepare, no second notice
+    assert sim.attempts == 1 and len(sim.comments) == 1
+    monkeypatch.setitem(iq._heads, 42, OTHER)  # a push is retried and told at once
+    iq.sweep(True, 5, rows=[42])
+    assert sim.attempts == 2 and len(sim.comments) == 2 and OTHER in sim.comments[1][-1]
+
+
+def test_a_transient_refusal_or_a_dry_run_tells_nobody(tmp_path, monkeypatch):
+    sim = _sweeping(tmp_path, monkeypatch, iq.Refused("gh pr failed (1): 502"))
+    iq.sweep(True, 5, rows=[42])
+    assert sim.attempts == 1 and not sim.comments and not sim.ledger.exists()
+    sim = _sweeping(tmp_path, monkeypatch, iq.SourceRefused("source has no remaining change"))
+    iq.sweep(False, 5, rows=[42])
+    assert sim.attempts == 1 and not sim.comments and not sim.ledger.exists()
+
+
+def test_every_refusal_that_only_a_push_can_change_is_a_source_refusal():
+    source = Path(iq.__file__).read_text(encoding="utf-8")
+    plain = re.findall(r'raise Refused\("(source [^"]+|allocation is not single-parent|not an exact generated allocation)', source)
+    assert not plain, plain
+    assert source.count("raise SourceRefused(") == 7
+
+
+@pytest.mark.parametrize("kind", ["history", "tree"])
+def test_a_metadata_refusal_gets_rebuild_steps_and_other_refusals_keep_the_generic_ones(kind):
+    entry = {"head": HEAD, "count": 1, "reason": f"source {kind} changes generated metadata: version or changelog. x"}
+    body = h.owner_comment(7, entry, "sc/issue-12-abc")
+    assert f"git push --force-with-lease=refs/heads/sc/issue-12-abc:{HEAD} origin HEAD:refs/heads/sc/issue-12-abc" in body
+    assert "git merge origin/develop" not in body and "Never force-push" not in body
+    other = h.owner_comment(7, {**entry, "reason": REASON}, "sc/issue-12-abc")
+    assert "force-with-lease" not in other and "Never force-push" in other
+    assert "a separate commit touching src/version.py or CHANGELOG.md is refused for good" in other
+    unknown = h.owner_comment(7, entry)   # no branch known: still nothing a shell would redirect
+    assert "<" not in "".join(line for line in unknown.splitlines() if line.startswith(("git push", "python3")))

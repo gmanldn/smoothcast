@@ -18,8 +18,9 @@ CSS = """
 #openLocal{display:grid;gap:8px;min-width:0;margin:0 0 var(--sc-space-sm,8px);padding:10px;border:1px solid var(--sc-border,#364454);border-radius:var(--r-md,14px);background:var(--card,transparent)}
 #openLocal[hidden],#openLocal [hidden]{display:none}
 /* One visible playback surface per destination; retain both engines and their state. */
-#openLocalViewSwitch{display:none;justify-self:start;min-height:44px}
-#openLocalViewSwitch:has(+ #openLocal[data-view]:not([hidden])){display:inline-flex;align-items:center}
+/* !important: the shared entry-button rule is more specific and showed this switch on an idle pane (issue 10158). */
+#openLocalViewSwitch{display:none!important;justify-self:start;min-height:44px}
+#openLocalViewSwitch:has(+ #openLocal[data-view]:not([hidden])){display:inline-flex!important;align-items:center}
 #playback>#openLocal[data-view=room]{display:none}
 #playback:has(>#openLocal[data-view=local]:not([hidden]))>:is(.np-overview,.np-timeline,.np-control-deck,#livePlaybackExtras,#liveToneStrip,#transcriptLine){display:none!important}
 #playback:has(>#openLocal[data-view=local]:not([hidden]))>.room-heading>:not(h2){display:none!important}

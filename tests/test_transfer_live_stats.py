@@ -12,6 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import link_acquisition as la  # noqa: E402
+import js_slice
 import portal  # noqa: E402
 
 SCRIPT = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
@@ -73,10 +74,10 @@ def _node(source):
 
 def test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns():
     clock = SCRIPT[SCRIPT.index("function clock("):SCRIPT.index("// Format only recognisable")]
-    units = SCRIPT[SCRIPT.index("function fileUnits("):SCRIPT.index("function transferView(")]
+    units = js_slice.functions(SCRIPT, "fileUnits")
     units = units[:units.index("\n}\n") + 3]
-    line = SCRIPT[SCRIPT.index("function transferLine("):SCRIPT.index("// Client-side meter")]
-    meter = SCRIPT[SCRIPT.index("// Client-side meter"):SCRIPT.index("function fileUnits(")]
+    line = js_slice.functions(SCRIPT, "transferLine")
+    meter = js_slice.functions(SCRIPT, "meterTransfer")
     meters = "const transferMeters=new Map();\n"  # declared earlier in the page (TDZ note)
     harness = r"""
 const assert=require("node:assert/strict");

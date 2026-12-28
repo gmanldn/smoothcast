@@ -10,6 +10,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 import lan_interfaces
+import js_slice
 import portal
 from portal_page_js import JS
 from portal_url_contract import SVG_NAMESPACE, assert_no_literal_http_destination
@@ -143,8 +144,7 @@ def test_local_session_recovery_category_reuses_same_origin_and_fresh_csrf():
     node = shutil.which("node")
     if not node:
         pytest.skip("Node.js unavailable; browser recovery contract unverified")
-    start = JS.index("  async function restoreSession(){")
-    source = JS[start:JS.index("  function restore(){", start)]
+    source = js_slice.functions(JS, "restoreSession")
     result = subprocess.run([node, "-"], input=HARNESS + source + CHECKS,
                             text=True, capture_output=True, check=True, timeout=10)
     login = [["/api/login", {"pin": "", "name": "Owner"}]]
@@ -291,8 +291,7 @@ def test_receiver_visibility_follows_capability_and_never_promotes_guest():
     if not node:
         pytest.skip("Node.js unavailable; receiver gate unverified")
     page = receivers.panel_html()
-    start = page.index("function gate(){")
-    gate = page[start:page.index("form.addEventListener", start)]
+    gate = js_slice.functions(page, "gate")
     checks = """
 const output=[];
 for(const [room] of roles){
