@@ -76,6 +76,8 @@ def tautology(node):
 
 
 def disabled(node):
+    if isinstance(node, ast.Name) and node.id.startswith("SKIP_UNLESS_"):  # a shared gate
+        return True
     return name(node) in {"pytest.skip", "pytest.xfail", "self.skipTest", "pytest.mark.skip",
                           "pytest.mark.skipif", "pytest.mark.xfail", "unittest.skip",
                           "unittest.skipIf", "unittest.skipUnless", "unittest.expectedFailure"}

@@ -26,10 +26,9 @@ import library_replication as lr
 import replica_store as rs
 import search_engine as se
 from perf import synthetic_library as sl
+from perf.gate import SKIP_UNLESS_PERF
 
-ENABLED = bool(os.environ.get("SMOOTHCAST_PERF"))
-pytestmark = [pytest.mark.perf, pytest.mark.skipif(
-    not ENABLED, reason="performance gates run with SMOOTHCAST_PERF=1")]
+pytestmark = [pytest.mark.perf, SKIP_UNLESS_PERF]
 SLACK = float(os.environ.get("SMOOTHCAST_PERF_SLACK") or 1.0)
 LIBRARY = 100_000
 RUNS = 7
