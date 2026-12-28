@@ -145,6 +145,12 @@ html[__SC_MOTION_ATTR__] .bars i,html[__SC_MOTION_ATTR__] .dot{animation:none}
 #karaokeLine{font-size:clamp(1.4rem,5vw,3.6rem);font-weight:800;line-height:1.25}
 #karaokeNext{font-size:clamp(1rem,2.6vw,1.8rem);opacity:.85}
 #karaokeLine .sung{color:var(--accent);text-decoration:underline;text-underline-offset:.12em}
+#karaokeCadence{width:min(100%,42rem);box-sizing:border-box;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs) var(--sc-space-lg);text-align:center}
+#karaokeCadenceRail{height:34px;position:relative;margin:0 10px 2px;border-bottom:2px solid var(--media-text)}
+#karaokeBall{position:absolute;left:var(--cadence-x,0%);bottom:0;width:18px;height:18px;border:2px solid var(--media-text);border-radius:50%;background:var(--accent);transform:translate(-50%,var(--cadence-y,0px));box-shadow:0 0 9px var(--accent)}
+#karaokeCadenceLabel{font-size:.75rem;font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:reduce){#karaokeBall{transform:translate(-50%,0)}}
+html[__SC_MOTION_ATTR__] #karaokeBall{transform:translate(-50%,0)}
 #karaokeControls{display:flex;align-items:center;gap:var(--sc-space-xs);flex-wrap:wrap;justify-content:flex-end}
 #karaokePitchView{position:absolute;inset:16% 5% auto;text-align:center;pointer-events:none}
 #karaokePitchView output{display:inline-block;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs) var(--sc-space-lg);font-size:clamp(1rem,3vw,1.8rem);font-variant-numeric:tabular-nums}
@@ -206,10 +212,10 @@ a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 
 <div id="player" hidden><video id="video" playsinline preload="auto"></video>
 <div id="audioArt" hidden><div class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><p class="big" id="audioTitle"></p></div>
-<div id="karaokePitchView" hidden><output id="karaokePitchReadout" aria-label="Estimated live vocal pitch"></output></div><div id="karaokeView" hidden aria-label="Karaoke lyrics"><p id="karaokeLine"></p><p id="karaokeNext"></p></div>
+<div id="karaokePitchView" hidden><output id="karaokePitchReadout" aria-label="Estimated live vocal pitch"></output></div><div id="karaokeView" hidden aria-label="Karaoke lyrics"><div id="karaokeCadence" hidden><div id="karaokeCadenceRail" aria-hidden="true"><i id="karaokeBall"></i></div><span id="karaokeCadenceLabel">Lyric timing guide</span></div><p id="karaokeLine"></p><p id="karaokeNext"></p></div>
 <div id="banner" role="status" aria-live="polite" hidden></div>
 <div id="tools"><button class="ghost" id="karaokeLoad" type="button" title="Load a timed LRC lyric file on this screen only">Karaoke…</button><input type="file" id="karaokeFile" accept=".lrc,text/plain" hidden>
-<div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeAlign" type="button" title="Align the next displayed lyric to this exact playback position (within five seconds)">Align next line</button><button class="ghost" id="karaokeSave" type="button" title="Download a separate LRC copy with the corrected line and word timings">Save timing…</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="karaokePitchToggle" type="button" title="Use this browser’s microphone for local pitch analysis only; no recording or monitoring">Pitch tuner…</button><label id="karaokePitchReference" hidden>Guide Hz <input id="karaokePitchGuide" type="number" min="75" max="1000" step="0.1" placeholder="Auto note" title="Optional fixed reference frequency, not the song melody"></label><span id="karaokePitchStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
+<div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeAlign" type="button" title="Align the next displayed lyric to this exact playback position (within five seconds)">Align next line</button><button class="ghost" id="karaokeSave" type="button" title="Download a separate LRC copy with the corrected line and word timings">Save timing…</button><button class="ghost" id="karaokeCadenceToggle" type="button" aria-pressed="true" title="Show or hide the lyric timing ball; word timing is used only when supplied in the lyric file">Timing ball</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="karaokePitchToggle" type="button" title="Use this browser’s microphone for local pitch analysis only; no recording or monitoring">Pitch tuner…</button><label id="karaokePitchReference" hidden>Guide Hz <input id="karaokePitchGuide" type="number" min="75" max="1000" step="0.1" placeholder="Auto note" title="Optional fixed reference frequency, not the song melody"></label><span id="karaokePitchStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
 <div id="hud"><div class="title" id="hudTitle"></div><div class="bar"><i id="hudBar"></i></div>
 <div class="meta"><span id="hudState"></span><span id="hudTime"></span></div></div></div>
 
@@ -619,19 +625,73 @@ function karaokeAt(lines,pos,delay=0){
   function last(items){let lo=0,hi=items.length;while(lo<hi){const mid=(lo+hi)>>>1;if(items[mid].t<=t)lo=mid+1;else hi=mid}return lo-1}
   const line=last(lines);return {line,word:line<0?-1:last(lines[line].words)};
 }
+// A timing guide, not beat detection: only authored lyric onsets are evidence.
+// Positions are word slots; elapsed time between them follows the source clock.
+function karaokeCadence(lines,pos,delay){
+  if(!Number.isFinite(pos)||!Number.isFinite(delay)||pos<0||!lines.length)return null;
+  const t=pos-Math.max(-5,Math.min(5,delay)),at=karaokeAt(lines,pos,delay);
+  const row=lines[at.line],next=lines[at.line+1];
+  const entry=(when,kind,progress=0)=>{
+    const remaining=when-t;
+    if(remaining<0||remaining>1.5)return null;
+    return {kind,progress,lift:Math.sin(Math.PI*(1-remaining/1.5)),remaining};
+  };
+  if(!row)return next?.text?entry(next.t,"line-entry"):null;
+  const words=row.words;
+  if(words.length&&row.text){
+    const first=words[at.word],following=words[at.word+1];
+    const last=words.length-1,slot=i=>last?i/last:0.5;
+    if(!first&&following)return entry(following.t,"word-entry",slot(0));
+    if(first&&following&&(!next||following.t<next.t)){
+      const interval=following.t-first.t;
+      if(interval>0&&interval<=2.5){
+        const phase=Math.max(0,Math.min(1,(t-first.t)/interval));
+        return {kind:"word-timed",progress:slot(at.word)+phase*(slot(at.word+1)-slot(at.word)),
+          lift:Math.sin(Math.PI*phase),remaining:following.t-t};
+      }
+      if(interval>2.5)return entry(following.t,"word-entry",slot(at.word+1));
+    }
+    // No fabricated end time for the final word. Mark its onset briefly.
+    if(first&&t-first.t<0.25)return {kind:"word-onset",progress:slot(at.word),lift:0,remaining:0};
+  }
+  // Plain LRC provides only a line onset. Do not interpolate fictional words.
+  if(!words.length&&row.text&&t-row.t<0.25)return {kind:"line-onset",progress:0.5,lift:0,remaining:0};
+  return next?.text?entry(next.t,"line-entry"):null;
+}
 (()=>{
   const picker=$("karaokeFile"),load=$("karaokeLoad"),view=$("karaokeView"),controls=$("karaokeControls"),
         line=$("karaokeLine"),next=$("karaokeNext"),note=$("karaokeStatus");
   if(!picker||!load||!view||!controls||!line||!next||!note)return;
-  let owner=null,session="",lines=[],delay=0,revision=0,painted="";
+  let owner=null,session="",lines=[],delay=0,revision=0,painted="",guideEnabled=true,frame=null;
+  const cadence=$("karaokeCadence"),ball=$("karaokeBall"),cadenceLabel=$("karaokeCadenceLabel"),guideToggle=$("karaokeCadenceToggle");
+  function stopFrame(){if(frame!==null){cancelAnimationFrame(frame);frame=null}}
+  function drawCadence(){
+    if(!cadence||!ball||!cadenceLabel)return;
+    const visible=guideEnabled&&owner===current&&session===csrf&&lines.length&&!video.ended&&!document.hidden;
+    const state=visible?karaokeCadence(lines,position(),delay):null;
+    cadence.hidden=!state;
+    if(!state)return;
+    ball.style.setProperty("--cadence-x",(100*state.progress).toFixed(2)+"%");
+    ball.style.setProperty("--cadence-y",(-14*state.lift).toFixed(2)+"px");
+    const label=state.kind.endsWith("entry")?(state.kind==="word-entry"?"Next word":"Next line")+" · "+state.remaining.toFixed(1)+" s"
+      :state.kind==="line-onset"?"Line entry · line timing only":"Word-timed guide";
+    if(cadenceLabel.textContent!==label)cadenceLabel.textContent=label;
+  }
+  function scheduleCadence(){
+    drawCadence();
+    if(!guideEnabled||!owner||!session||!lines.length||video.paused||video.ended||document.hidden){stopFrame();return}
+    if(frame===null&&typeof requestAnimationFrame==="function")frame=requestAnimationFrame(()=>{frame=null;scheduleCadence()});
+  }
   function message(text){note.textContent=text;note.hidden=!text}
   function clear(){
     revision++;lines=[];delay=0;painted="";picker.value="";
+    stopFrame();if(cadence)cadence.hidden=true;
     controls.hidden=true;view.hidden=true;line.textContent="";next.textContent="";message("");
   }
   function sync(){
     globalThis.scKaraokePitchSync?.();
     if(owner!==current||session!==csrf){clear();owner=current;session=csrf}
+    scheduleCadence();
     if(!owner||!session||!lines.length||video.ended){view.hidden=true;return}
     const at=karaokeAt(lines,position(),delay),key=at.line+":"+at.word;
     view.hidden=false;
@@ -679,6 +739,10 @@ function karaokeAt(lines,pos,delay=0){
     link.href=url;link.download="karaoke-adjusted.lrc";
     document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
   });
+  guideToggle?.addEventListener("click",e=>{
+    e.stopPropagation();guideEnabled=!guideEnabled;guideToggle.setAttribute("aria-pressed",String(guideEnabled));scheduleCadence();
+  });
+  document.addEventListener?.("visibilitychange",sync);
   $("karaokeReset").addEventListener("click",e=>{e.stopPropagation();setDelay(0)});
   $("karaokeClear").addEventListener("click",e=>{e.stopPropagation();clear()});
   for(const event of ["timeupdate","seeking","seeked","loadedmetadata","playing","pause","ended","emptied"])video.addEventListener(event,sync);
