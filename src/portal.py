@@ -697,6 +697,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.screens.retain_owner_keys(live.__contains__)
         self.browser_ranges.retain_owner_keys(live.__contains__)
         self.room.expire_inactive(self.clock())
+        if self.uploads is not None:
+            self.uploads.sweep_stale_soon()  # hourly, and with every page closed too
 
     def host_allowed(self, host: str) -> bool:
         import superquiz_name  # first use: keep it off the start-up import path

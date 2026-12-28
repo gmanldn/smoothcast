@@ -415,6 +415,12 @@ def _media(handler, item: str, head: bool) -> None:
     if not local and set(query) & {"prepare", "rendition", "generation", "retry"}:
         raise portal_media.MediaError(400, "Local preview flag required")
     info = _resolve(handler, item, allow_cached=not local, cache_result=not local)
+    import guest_upload_tidy  # first use: keep it off the start-up import path
+    with guest_upload_tidy.serving(getattr(handler.server, "uploads", None), info["path"]):
+        _send_media(handler, info, query, local, head)
+
+
+def _send_media(handler, info: dict, query: dict, local: bool, head: bool) -> None:
     path = info["path"]
     suffix = portal_media.safe_suffix(path)
     mode = (query.get("mode") or [""])[0]
