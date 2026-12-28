@@ -883,6 +883,9 @@ async function moveQueueItem(id,title,target,after){
   const body={action:"queue_move",id,[after?"after_id":"before_id"]:target,prev_id:prev,next_id:next,
     queue_command_id:"q"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)};
   queueMoves.delete(id);queueMoves.set(id,move);
+  // Move the one row in place: re-attaching them all took most of a 90 ms drop, and the focus with it.
+  const row=beside=>Array.from(queueElement.children).find(item=>item.dataset?.queueId===beside);
+  if(row(id)&&row(target))queueElement.moveBefore?.(row(id),after?row(target).nextElementSibling:row(target));
   paintQueueMoves();
   const mine=()=>queueMoves.get(id)===move;
   let refused="";
@@ -1261,25 +1264,14 @@ function renderQueue(items,revision=queueRevision){
   // A vote or metadata change must not detach every queue row.
   const existingQueueRows=Array.from(queue.children).filter(node=>!node.dataset?.incomingId);
   const structural=existingQueueRows.length!==nodes.length||nodes.some((node,i)=>existingQueueRows[i]!==node);
-  if(structural&&queue.moveBefore&&existingQueueRows.length===queue.children.length&&
-     existingQueueRows.length===nodes.length&&nodes.every(node=>node.parentNode===queue)){
-    // The same rows in another order: move only those out of place, so a drop costs one row, not all.
-    const moved=new Set();
-    let at=0;
-    for(const node of nodes){
-      while(moved.has(existingQueueRows[at]))at++;
-      if(existingQueueRows[at]===node)at++;
-      else if(existingQueueRows[at+1]===node)at+=2; // the row before it has gone further down
-      else{queue.moveBefore(node,existingQueueRows[at]||null);moved.add(node)}
-    }
-  }else if(structural)queue.replaceChildren(...nodes);
+  if(structural)queue.replaceChildren(...nodes);
   paintIncoming();
   if(typeof queueDragRerendered==="function")queueDragRerendered();
   if(structural&&focusTarget){
     const row=nodes.find(item=>item.dataset?.queueId===focusTarget.id);
     const target=row&&(focusTarget.action?Array.from(row.children[1].children)
       .find(item=>item.dataset.queueAction===focusTarget.action):row.children[0].children[4]);
-    if(document.activeElement!==(target||queue))(target||queue).focus({preventScroll:true});
+    (target||queue).focus({preventScroll:true});
   }
   announceQueueMove();
 }
