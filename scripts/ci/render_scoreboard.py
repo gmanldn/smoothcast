@@ -25,7 +25,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import render_mesh_basics as mesh_basics  # noqa: E402
+import render_mesh_basics as mesh_basics
 
 REPO = "gmanldn/smoothcast"
 PAGE = "docs/SCOREBOARD.md"
