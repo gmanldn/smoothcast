@@ -104,6 +104,7 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 @media(max-width:379px){#appBar .brand{--masthead-brand-gap:4px}#appBar .brand h1{font-size:min(1.15rem,8.5vw)}}
 @media(max-width:399px){#appBar .brand .site-mark{width:44px;height:44px}#appBar .brand .site-mark svg{width:34px;height:34px}}
 @media(max-width:359px){#appBar .brand h1{font-size:min(1.125rem,8.5vw)}}
+@media(min-width:379.02px) and (max-width:410px){#appBar .brand h1{font-size:min(1.25rem,8.5vw)}}
 /* A wrapped second row (now playing, Update, Transfers) leaves no room for the 75px logo (#8122). */
 @media(min-width:561px) and (max-width:760px){#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
 @media(min-width:761px) and (max-width:960px){#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark{width:57px;height:57px}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark svg{width:42px;height:42px}}
@@ -134,9 +135,9 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 /* Heart-only alone leaves the narrowest phones about 14px short (issue 10075): tighten the bar,
    keeping Donate, the mark and the wordmark at full size. */
 @media(max-width:359px){#appBar:has(#donateButton){gap:2px;padding-inline:4px}#appBar:has(#donateButton) .brand{--masthead-brand-gap:3px}}
-/* Beside the wordmark "Automatically" broke mid-word (issue 10075): at 360px and below the tagline
+/* Beside the wordmark "Automatically" broke mid-word (issue 10075): at 410px and below the tagline
    sits under it, without the separator dash. A word still breaks if enlarged text leaves it no room. */
-@media(max-width:360px){
+@media(max-width:410px){
  #appBar .brand{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;column-gap:var(--masthead-brand-gap);row-gap:0}
  #appBar .brand .site-mark{grid-column:1;grid-row:1 / span 2}
  #appBar .brand .brand-text{grid-column:2;grid-row:1}

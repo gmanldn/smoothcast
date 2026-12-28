@@ -9,6 +9,7 @@ the top-level ``volume``; ``art`` is shown only when it is a same-origin path (p
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import js_slice
 import portal
 
 HTML = portal._HTML
@@ -43,10 +45,8 @@ def test_live_card_leads_with_title_and_adjacent_preview_before_timeline():
     positions = [home.index(n) for n in order]
     assert positions == sorted(positions), list(zip(order, positions))
     transport = home[home.index('class="actions np-transport"'):home.index("</div>", home.index("np-transport"))]
-    actions = [a for a in ("previous", "play_pause", "next", "stop") if f'data-action="{a}"' in transport]
-    assert actions == ["previous", "play_pause", "next", "stop"]
-    assert sorted(transport.index(f'data-action="{a}"') for a in actions) == \
-        [transport.index(f'data-action="{a}"') for a in actions]
+    # Owner order for the main buttons: Prev, Play, Stop, Next.
+    assert re.findall(r'data-action="([a-z_]+)"', transport) == ["previous", "play_pause", "stop", "next"]
     player = home[home.index('id="playback"'):home.index("</section>", home.index('id="playback"'))]
     for ident in ("quickCastCard", "homeActions", "uploadCastNow", "homeChooseScreen",
                   "homeAddToggle", "identifyExternal", "volume"):
@@ -127,7 +127,7 @@ def test_external_view_maps_contract_fields_and_gates_transport_in_node():
 
 
 def test_transport_is_optimistic_and_external_gates_reach_every_entry_point():
-    status = SCRIPT[SCRIPT.index("function applyStatus(d)"):SCRIPT.index("let homePeopleKey=null;")]
+    status = js_slice.functions(SCRIPT, "applyStatus")
     assert "const s=liveView(raw);" in status and "renderExternalCast(s);" in status
     assert "s.external_view?false:undefined" in status  # Previous/Next stay disabled for another app
     assert "renderSharedQueue(raw)" in status
@@ -296,6 +296,9 @@ def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external
     for width in (320, 390, 1280):
         page.set_viewport_size({"width": width, "height": VIEWPORT_HEIGHT})
         assert page.locator("#title").is_visible()
+        # #10158: with no local file open the local/TV view switch is a dead control and takes a row.
+        assert page.locator("#openLocalViewSwitch").count() == 1
+        assert not page.locator("#openLocalViewSwitch").is_visible(), f"{width}px: idle view switch shown"
         preview = page.locator('#livePoster[data-external="true"]').bounding_box()
         title = page.locator("#title").bounding_box()
         card = page.locator("#playback").bounding_box()
@@ -909,6 +912,8 @@ def test_now_playing_poster_leads_centred_and_small_at_phone_tablet_desktop(exte
     play = page.locator('#playback [data-action="play_pause"]').bounding_box()
     assert 200 <= poster["width"] <= 400, poster
     assert play["y"] + play["height"] <= VIEWPORT_HEIGHT, (poster, play)
+    # #10117: a narrow layout's fitted width must not wrap the room name beside the desktop rail.
+    assert page.locator("#homeHeading").bounding_box()["height"] < 40
     # #9388: queued local playback stays a separate, closed disclosure.
     expect(page.locator("details#localPreview")).to_have_count(1)
     expect(page.locator("#localPreview")).not_to_have_attribute("open", "")

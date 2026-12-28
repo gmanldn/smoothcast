@@ -219,7 +219,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                 document.getElementById("barTransferProgress").textContent = "12 MB/s";
                 document.getElementById("barNowTitle").textContent = "A deliberately long currently playing title to exercise truncation";
             }""")
-            for width in (320, 360, 361, 390, 399, 400, 430, 559, 560, 561, 759, 760, 761, 959, 960, 961,
+            for width in (320, 360, 361, 390, 399, 400, 401, 406, 410, 411, 430, 559, 560, 561, 759, 760, 761, 959, 960, 961,
                           1024, 1025, 1099, 1100, 1440, 1920):
                 page.set_viewport_size({"width": width, "height": 900})
                 for state in range(8):
@@ -289,7 +289,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                     if width <= 560:  # heart only, still a full touch target
                         assert result["donateLabel"] == "none" and result["donateHeart"] != "none", case
                         assert result["donate"]["width"] >= 44 and result["donate"]["height"] >= 44, case
-                    if width <= 360:
+                    if width <= 410:
                         # Owner, 27 Dec (issue 10075): the tagline sits under the wordmark, words whole.
                         assert result["tagline"]["top"] >= result["title"]["bottom"] - 1, (case, result["tagline"], result["title"])
                         assert result["tagline"]["left"] >= result["mark"]["right"] - 1, case
@@ -471,7 +471,7 @@ def test_masthead_tagline_has_equal_dash_gaps_and_optical_alignment(server, sche
                 document.getElementById("scBoot").hidden = true;
                 document.getElementById("dashboard").hidden = false;
             }""")
-            for width in (320, 360, 361, 390, 760, 761, 1024, 1440):
+            for width in (320, 360, 361, 390, 400, 401, 406, 410, 411, 760, 761, 1024, 1440):
                 page.set_viewport_size({"width": width, "height": 900})
                 result = page.locator("#appBar").evaluate("""bar => {
                     const tag=bar.querySelector(".site-tagline"), title=bar.querySelector("h1");
@@ -495,7 +495,7 @@ def test_masthead_tagline_has_equal_dash_gaps_and_optical_alignment(server, sche
                 case = (scheme, width, result)
                 assert result["text"] == "Media, Automatically", case
                 assert result["gap"] > 0, case
-                if width <= 360:
+                if width <= 410:
                     # Stacked under the wordmark: aligned with it, no leading dash, words whole.
                     assert result["content"] == "none", case
                     assert result["under"] >= -1 and abs(result["indent"]) <= 1, case
@@ -536,7 +536,7 @@ def test_enlarged_text_keeps_the_stacked_wordmark_clear_of_donate(server, scheme
                 document.getElementById("dashboard").hidden = false;
                 document.documentElement.style.fontSize = "200%";
             }""")
-            for width in (320, 360):
+            for width in (320, 360, 361, 390, 400, 401, 406, 410):
                 page.set_viewport_size({"width": width, "height": 900})
                 result = page.locator("#appBar").evaluate("""bar => {
                     const box = s => bar.querySelector(s).getBoundingClientRect();

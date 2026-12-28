@@ -600,6 +600,8 @@ def _rollback_failed_daemon(txn, commit, spawned, adopted):
         return
     try:
         if any(process.poll() is None for process in spawned) or daemon_launch.core_running():
+            print("SmoothCast: rollback deferred; the failed daemon's exit is not confirmed or "
+                  "another daemon owns this profile.", file=sys.stderr, flush=True)
             return
         if managed_startup.rollback_adopted(ROOT, txn, commit):
             print("SmoothCast: failed generation rolled back; next launch uses the previous build.",

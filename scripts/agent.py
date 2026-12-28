@@ -41,7 +41,7 @@ import agent_network
 import agent_snapshot
 import gh_tally
 import ticket_digest as td
-from ci import ship_patch, changelog, closure_evidence, process_budget, ship_slots, ship_telemetry, finish_resolve, ship_impact, conflict_markers
+from ci import hold_ledger, ship_patch, changelog, closure_evidence, process_budget, ship_slots, ship_telemetry, finish_resolve, ship_impact, conflict_markers
 from ci import regression_attribution, selective_receipt
 from ci import tmp_clean
 from ci import pipeline_lag
@@ -3488,15 +3488,32 @@ def generated_patch_commit(sha: str) -> bool:
         return False
 
 
-def release_metadata_edit(base: str, head: str, remote_tip: str) -> str:
-    """The first of src/version.py or CHANGELOG.md that *base*..*head* edits by hand, or ""."""
+def first_metadata_edit(base: str, head: str, remote_tip: str) -> tuple[str, str]:
+    """(commit, path) of the first hand edit of src/version.py or CHANGELOG.md in *base*..*head*, or ("", "")."""
     for path in ("src/version.py", "CHANGELOG.md"):
         edits = git("log", "--full-history", "--no-merges", "--format=%H",
                     f"{base}..{head}", "--", path).split()
-        if any(not (published_patch_commit(sha, remote_tip) or generated_patch_commit(sha))
-               for sha in edits):
-            return path
-    return ""
+        for sha in reversed(edits):
+            if not (published_patch_commit(sha, remote_tip) or generated_patch_commit(sha)):
+                return sha, path
+    return "", ""
+
+
+def release_metadata_edit(base: str, head: str, remote_tip: str) -> str:
+    """The first of src/version.py or CHANGELOG.md that *base*..*head* edits by hand, or ""."""
+    return first_metadata_edit(base, head, remote_tip)[1]
+
+
+def metadata_history_refused(base: str, head: str, branch: str, remote_tip: str) -> bool:
+    """Refuse, with steps that clear it, a history the coordinator would refuse for good (#10175)."""
+    sha, path = first_metadata_edit(base, head, remote_tip)
+    if not sha:
+        return False
+    print(f"RELEASE METADATA REFUSED: source history edits {path} in commit {sha[:12]}. Restoring develop's "
+          "copy in another commit, or merging develop, does not clear this. Rebuild your own branch as one commit:")
+    for step in hold_ledger.rebuild_steps(branch, remote_tip):
+        print(f"  {step}")
+    return True
 
 
 def queued_followup(task: dict) -> str | None:
@@ -3581,7 +3598,8 @@ def requeue_rebased_head(task: dict, receipt: dict, head: str) -> dict | None:
     base = git("merge-base", develop, head, check=False).strip()
     if (not re.fullmatch(r"[0-9a-f]{40}", base) or ship_patch.is_generated_head(ROOT)
             or git("diff", "--name-only", base, head, "--", "src/version.py", "CHANGELOG.md",
-                   check=False).strip()):
+                   check=False).strip()
+            or not merged and metadata_history_refused(develop, head, branch, remote_tip)):
         return None
     newer = {key: value for key, value in receipt.items() if key != "merge_sha"}
     newer.update(sha=head, remote_sha=head)
@@ -4112,8 +4130,7 @@ def _cmd_ship(a: argparse.Namespace) -> int:
         if not re.fullmatch(r"[0-9a-f]{40}", guard_base):
             print("cannot establish source ancestry; preserving worktree")
             return 6
-        if path := release_metadata_edit(remote_before, before, remote_branch_sha):
-            print(f"RELEASE METADATA REFUSED: source history edits {path}")
+        if metadata_history_refused(remote_before, before, branch, remote_branch_sha):
             return 6
         if guard_base != remote_before:
             print("  source-only submission: coordinator will merge current develop")
@@ -4148,7 +4165,8 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                 print("  your branch still carries the coordinator's unlanded PATCH. Do not force-push. "
                       f"Remove the {QUEUE_LABEL} label from PR #{followup_pr} so it is not re-allocated, "
                       "wait until develop reaches that version, then git fetch origin develop && "
-                      "git merge origin/develop (keep develop's src/version.py) and agent.py ship.")
+                      "git merge origin/develop (keep develop's src/version.py) and agent.py ship. "
+                      "Never restore that file in a separate commit: the coordinator refuses it for good.")
             return 6
         ship_telemetry.mark("guards")
         if closing_text_refused():

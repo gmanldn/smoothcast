@@ -1,6 +1,7 @@
 """Browser half of 'already have it' (#1244): probe by content key before sending bytes."""
 from __future__ import annotations
 
+import js_slice
 import shutil
 import subprocess
 
@@ -125,7 +126,7 @@ console.log("ok");
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
 def test_probe_status_writes_only_when_text_changes():
-    monitor = SOURCE[SOURCE.index("function monitorText("):SOURCE.index("function transferEvent(")]
+    monitor = js_slice.functions(SOURCE, "monitorText")
     harness = r"""
 const assert=require("node:assert/strict");
 let value="",writes=0,requests=0;

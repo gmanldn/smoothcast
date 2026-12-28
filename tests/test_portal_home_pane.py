@@ -12,6 +12,7 @@ import subprocess
 from html.parser import HTMLParser
 
 import pytest
+import js_slice
 import portal
 from test_portal_pane_contract import room_nav_links
 
@@ -132,16 +133,12 @@ def test_home_glance_names_online_people_and_omits_offline_guests():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for live Home people summary check")
     html = portal._HTML
-    start = html.index("function renderGlance(room){")
-    end = html.index("\nfunction renderGlanceQueue", start)
-    function = html[start:end]
+    function = js_slice.functions(html, "renderGlance")
     # Playback identity belongs to the canonical status renderer, not room participants.
     monitor = html[html.index("function monitorText(id,value){"):
                    html.index("\n", html.index("function monitorText(id,value){"))]
-    title = html[html.index("function nowPlayingTitle("):
-                 html.index("// Live card view (#2076)")]
-    identity = html[html.index("function renderNowIdentity("):
-                    html.index("function projectPosition(")]
+    title = js_slice.functions(html, "nowPlayingTitle")
+    identity = js_slice.functions(html, "renderNowIdentity")
     # Only applyStatus: cached first paint has separate wiring.
     status_start = html.index("function applyStatus(d){")
     status = html[status_start:html.index("\nfunction ", status_start + 1)]

@@ -265,12 +265,25 @@ def _refuse_service_maintenance(destination: Path) -> None:
                           "disable the boot service before maintenance.")
 
 
+_boot_service_held: set[Path] = set()  # installations whose lifetime locks THIS process holds
+
+
 @contextmanager
 def boot_service_lock(destination: Path):
     """Service/registration authority: acquire both existing locks in update order."""
+    held = _lock_path(destination)
     with _transaction_lock(destination, update=True):
         with _transaction_lock(destination):
-            yield
+            _boot_service_held.add(held)
+            try:
+                yield
+            finally:
+                _boot_service_held.discard(held)
+
+
+def holds_boot_service_lock(destination: Path) -> bool:
+    """True only inside this process's own ``boot_service_lock`` for this installation."""
+    return _lock_path(destination) in _boot_service_held
 
 
 @contextmanager

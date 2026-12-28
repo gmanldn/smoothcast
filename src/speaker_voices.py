@@ -27,6 +27,7 @@ RATE = 16000
 # Cosine similarity, tuned on LibriSpeech dev-clean. Between NEW and JOIN is "unsure".
 JOIN = 0.40
 NEW = 0.28
+MATCH_MARGIN = 0.08  # conservative abstention margin; real-audio calibration is still required
 MIN_SECONDS = 1.2  # shorter cues say too little about a voice
 NEW_SECONDS = 2.0  # only a cue this long may introduce or refine a voice
 MAX_VOICES = 8
@@ -72,9 +73,27 @@ class Voices:
             self._embed = None
             print(f"voice separation stopped: {type(exc).__name__}", file=sys.stderr)
             return None
+        # Malformed model output is not evidence of a new speaker. Normalise
+        # before matching so magnitude cannot bias the threshold or centroid.
+        import numpy as np
+        try:
+            vector = np.asarray(vector, dtype=np.float64)
+            if vector.ndim != 1 or not vector.size or not np.isfinite(vector).all():
+                return None
+            magnitude = float(np.linalg.norm(vector))
+            if not np.isfinite(magnitude) or magnitude <= 1e-9:
+                return None
+            if self._sums and vector.shape != self._sums[0].shape:
+                return None
+            vector = vector / magnitude
+        except (TypeError, ValueError, OverflowError):
+            return None
         scores = [float(vector @ total) / max(float(total @ total) ** 0.5, 1e-9) for total in self._sums]
         best = max(range(len(scores)), key=scores.__getitem__, default=None)
         if best is not None and scores[best] >= JOIN:
+            runner_up = max((score for i, score in enumerate(scores) if i != best), default=-1.0)
+            if scores[best] - runner_up < MATCH_MARGIN:
+                return None  # ambiguous speech must not refine either centroid
             if seconds >= NEW_SECONDS:
                 self._sums[best] = self._sums[best] + vector
             return best

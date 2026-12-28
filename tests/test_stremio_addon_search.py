@@ -1,6 +1,7 @@
 """#9462: the host's Stremio addons are the magnet search."""
 import hashlib
 import json
+import threading
 
 import pytest
 
@@ -121,6 +122,34 @@ def test_the_result_limit_covers_addon_rows(provider, monkeypatch):
     monkeypatch.setattr(la, "_https_fetch", lambda launcher, curl, url, *a, **k: _answers(url) if "/catalog/" in url
                         else json.dumps({"streams": [{"infoHash": A, "title": "x"}, {"infoHash": B, "title": "y"}]}).encode())
     assert len(provider.search_magnets("big buck bunny", lambda: False)) == 1
+
+
+@pytest.mark.parametrize("cap, shown", [(50, [[A], [B]]), (1, [[A]])])
+def test_each_addon_s_rows_are_shown_as_it_answers_not_after_the_slowest(provider, monkeypatch, cap, shown):
+    _policy(monkeypatch, result_limit=cap)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+    sa.Registry().install("https://slow.example.org/manifest.json", sa.parse_manifest(MANIFEST))
+    first_shown, slow_done = threading.Event(), threading.Event()
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        if "slow.example.org" not in url or "/stream/" not in url:
+            return _answers(url)
+        first_shown.wait(5)   # bounded, so a search that waits for everyone fails rather than hangs
+        slow_done.set()
+        return json.dumps({"streams": [{"infoHash": A, "title": "again"}, {"infoHash": B, "title": "slow"}]}).encode()
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    events = []
+
+    def on_source(source, found):
+        events.append(([row["id"] for row in found], slow_done.is_set(), threading.get_ident()))
+        first_shown.set()
+
+    rows = provider.search_magnets("big buck bunny", lambda: False, on_source=on_source)
+    assert [ids for ids, _, _ in events] == shown
+    assert events[0][1] is False   # shown while the slow addon was still answering
+    assert {thread for _, _, thread in events} == {threading.get_ident()}   # relayed to the request's thread
+    assert len(rows) == min(cap, 2) and rows.complete is True
 
 
 def test_silent_addons_are_an_error_not_an_empty_answer(provider, monkeypatch):
