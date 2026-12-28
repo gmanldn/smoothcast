@@ -17,6 +17,7 @@ import error_log
 import fingerprint
 import headless_owner
 import headless_portal
+import house_evict
 import house_fetch as hf
 import mesh_library
 import room_checkpoint
@@ -29,9 +30,9 @@ SIZE = 1000
 
 @pytest.fixture(autouse=True)
 def no_claims():
-    getattr(hf, "_claims", {}).clear()
+    house_evict._claims.clear()
     yield
-    getattr(hf, "_claims", {}).clear()
+    house_evict._claims.clear()
 
 
 @pytest.fixture
@@ -172,9 +173,9 @@ def test_a_handed_out_copy_can_be_evicted_again_later(tmp_path, monkeypatch):
     monkeypatch.setattr(hf.time, "monotonic", lambda: now[0])
     path = tmp_path / "film.mkv"
     path.write_bytes(b"x")
-    assert hf._claim(path)
+    assert house_evict.claim(path)
     assert hf.evict(tmp_path, 0) == []
-    now[0] += hf.CLAIM_SECONDS
+    now[0] += house_evict.CLAIM_SECONDS
     assert hf.evict(tmp_path, 0) == ["film.mkv"]
 
 

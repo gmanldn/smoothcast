@@ -14,24 +14,21 @@ import stat
 from pathlib import Path
 import re
 import shutil
-import threading
 import time
 from typing import Callable
 
 import fingerprint
 import egress
+import house_evict
 import house_verify
+from house_evict import evict  # noqa: F401 - callers know it here
 from house_verify import FetchError, Interrupted
-import pending_copies
 import store
 
 CHUNK = 1024 * 1024
 TIMEOUT = 10.0
 MIN_FREE_BYTES = 1024 * 1024 * 1024
 FREE_CHECK_BYTES = 64 * CHUNK    # how often a copy in progress looks at free disk again
-CLAIM_SECONDS = 600.0            # a path handed out lately may be about to join Up Next
-_claims: dict[str, float] = {}
-_claims_lock = threading.Lock()  # held across "is it claimed?" and the delete
 _RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+)")
 _SAFE_SUFFIX = re.compile(r"\.[A-Za-z0-9]{1,5}")
 
@@ -41,27 +38,6 @@ def cache_path(dest_dir: Path, key: str, suffix: str) -> Path:
         raise FetchError("That item's identity is not valid.")
     suffix = suffix if _SAFE_SUFFIX.fullmatch(suffix or "") else ".bin"
     return Path(dest_dir) / f"{key[3:]}{suffix.lower()}"
-
-
-def _claim(path: Path) -> bool:
-    """Keep ``path`` from eviction while its caller queues or plays it; False if it has gone."""
-    now = time.monotonic()
-    with _claims_lock:
-        for name in [name for name, at in _claims.items() if now - at >= CLAIM_SECONDS]:
-            del _claims[name]
-        if not path.is_file():
-            return False
-        _claims[os.path.realpath(path)] = now
-        return True
-
-
-def _unlink_unclaimed(path: Path) -> bool:
-    with _claims_lock:
-        at = _claims.get(os.path.realpath(path))
-        if at is not None and time.monotonic() - at < CLAIM_SECONDS:
-            return False
-        path.unlink(missing_ok=True)
-        return True
 
 
 def cached(dest_dir: Path, key: str, suffix: str) -> Path | None:
@@ -79,7 +55,7 @@ def cached(dest_dir: Path, key: str, suffix: str) -> Path | None:
     except OSError as exc:
         raise FetchError("The saved copy of that film could not be read.") from exc
     if verified:
-        if not _claim(path):
+        if not house_evict.claim(path):
             return None
         # LRU maintenance is advisory: a failed timestamp update does not
         # invalidate verified bytes or justify another peer transfer.
@@ -130,7 +106,7 @@ def _publish_verified(part: Path, final: Path, cancelled: Callable[[], bool]) ->
         house_verify.marker(part).unlink(missing_ok=True)
     except OSError as exc:
         raise FetchError("The copied file could not be saved.") from exc
-    _claim(final)
+    house_evict.claim(final)
     return final
 
 
@@ -246,49 +222,3 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
         raise FetchError("The copied file could not be read.") from exc
     house_verify.verify(url, key, part, connect)
     return _publish_verified(part, final, cancelled)
-
-
-def evict(dest_dir: Path, budget_bytes: int,
-          keep: set[str] | Callable[[], set[str] | None] | None = None,
-          over: Callable[[bool], None] | None = None) -> list[str]:
-    """Delete least-recently-used cached files until under budget; never those in ``keep``.
-
-    A callable ``keep`` is asked again before each delete, and None from it (what is in use
-    is unknown) stops the clean-up: over budget is better than a missing film (#10334).
-    ``over`` is told whether the cache is still over budget afterwards.
-    """
-    held_now = keep if callable(keep) else lambda: keep or set()
-    entries = []
-    try:
-        listing = list(Path(dest_dir).glob("*"))
-    except OSError:
-        return []
-    for path in listing:
-        if path.name.endswith((".part", ".part" + house_verify.MARK)) or pending_copies.owns_file(path.name):
-            continue
-        try:
-            info = path.lstat()      # a link is never a cache file: do not count or follow its target
-        except OSError:
-            continue                 # vanished mid-scan
-        if stat.S_ISREG(info.st_mode):
-            entries.append((info.st_mtime, info.st_size, path))
-    total = sum(size for _mtime, size, _path in entries)
-    removed = []
-    for _mtime, size, path in sorted(entries, key=lambda row: row[0]):
-        if total <= budget_bytes:
-            break
-        held = held_now()
-        if held is None:
-            break
-        if os.path.realpath(path) in {os.path.realpath(p) for p in held}:
-            continue
-        try:
-            if not _unlink_unclaimed(path):
-                continue
-        except OSError:
-            continue                 # read-only or busy: a failed trim never fails the fetch
-        total -= size
-        removed.append(path.name)
-    if over is not None:
-        over(total > budget_bytes)
-    return removed

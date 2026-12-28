@@ -6,6 +6,7 @@ discovery and exposes federated search to the portal.
 """
 from __future__ import annotations
 
+import functools
 import zlib
 from http.client import HTTPConnection
 import json
@@ -104,6 +105,12 @@ class PeerFetcher:
             raise OSError(str(exc)) from exc
         finally:
             conn.close()
+
+
+def _held_with(path: str, keep: set[str] | Callable[[], set[str] | None] | None) -> set[str] | None:
+    """What is in use now, always counting the copy just made; None when that is unknown."""
+    known = keep() if callable(keep) else keep or set()
+    return None if known is None else {path, *known}
 
 
 class MeshLibrary:
@@ -367,11 +374,8 @@ class MeshLibrary:
             # The Mesh cache size setting bounds the folder unless a caller overrides it.
             budget = (cache_policy.configured_mesh_cache_bytes() if budget_gb is None
                       else int(budget_gb * 1024 ** 3))
-
-            def held() -> set[str] | None:
-                known = keep() if callable(keep) else keep or set()
-                return None if known is None else {str(path), *known}
-            house_fetch.evict(self.cache_dir, budget, keep=held, over=self._note_over)
+            house_fetch.evict(self.cache_dir, budget, keep=functools.partial(_held_with, str(path), keep),
+                              over=self._note_over)
             return path
         raise failure or house_fetch.FetchError("No computer has that file right now.")
 
