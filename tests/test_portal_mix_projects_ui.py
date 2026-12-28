@@ -208,7 +208,11 @@ def test_two_projects_reopen_after_the_portal_server_restarts(tmp_path, monkeypa
                 "gone-film · unavailable in this room"]
             assert "Playback was not changed" in page.locator("#projectStatus").inner_text()
             assert portal_mix_projects.shared_store().get(ids["First project"])["media"] == ["gone-film"]
-            page.wait_for_timeout(500)
+            # Anything the open set off has been sent once two frames and a fresh read have passed.
+            page.evaluate("""async () => {
+                for (let i = 0; i < 2; i++) await new Promise(resolve => requestAnimationFrame(resolve));
+                await fetch('/api/status', {credentials: 'same-origin'});
+            }""")
             assert set(posts) == {"/api/mix-projects"}, "opening a project only reads and selects it"
             assert rig.calls[dispatched:] == []
             second.close()
