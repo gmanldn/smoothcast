@@ -12,6 +12,7 @@ import pytest
 
 import portal_transcript
 import subtitle_engine
+import subtitle_asr
 import subtitle_transcribe
 from portal_errors import PortalRequestError
 
@@ -79,6 +80,8 @@ def test_low_memory_refuses_and_child_emits_cues_in_film_time(tmp_path, monkeypa
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert rows[0]["cue"]["start"] == 51.0 and rows[0]["cue"]["language"] == "fr"
     assert rows[-1] == {"finished": True}
+    analysis = next(row["analysis"] for row in rows if "analysis" in row)
+    assert analysis["start"] == 50 and analysis["end"] == pytest.approx(50 + 1 / 16000)
     assert heard[0] is samples  # what was loaded, never the WAV's path
     chunks = iter([True, False, False, False])
     seek: queue.Queue = queue.Queue()
@@ -171,6 +174,58 @@ def test_the_page_keeps_following_until_playback_passes_the_last_cue(tmp_path):
 
 def segment(start, end, text):
     return SimpleNamespace(start=start, end=end, text=text, avg_logprob=-0.1)
+
+
+def test_analysis_coverage_counts_unique_ranges_and_measures_stage_eta():
+    progress = subtitle_asr.AnalysisProgress(100.0)
+    for first, last, elapsed, now in [(50, 60, 5, 5), (60, 70, 5, 10),
+                                      (0, 10, 10, 20), (5, 15, 5, 25)]:
+        assert progress.record({"start": first, "end": last, "elapsed": elapsed}, now)
+    result = progress.snapshot(now=25, running=True, full=True)
+    assert result == {"processed_seconds": 35, "duration_seconds": 100,
+                      "fraction": 0.35, "eta_seconds": [32, 65]}
+    assert not progress.record({"start": 50, "end": 60, "elapsed": 1}, 26)
+    assert progress.snapshot(now=25, running=True, full=False)["eta_seconds"] is None
+    assert progress.snapshot(now=56, running=True, full=True)["eta_seconds"] is None
+    assert progress.snapshot(now=25, running=False, full=True)["eta_seconds"] is None
+
+
+@pytest.mark.parametrize("event", [None, {}, {"start": True, "end": 10, "elapsed": 2},
+                                  {"start": 0, "end": float("nan"), "elapsed": 2},
+                                  {"start": 0, "end": 30, "elapsed": 2},
+                                  {"start": -1, "end": 10, "elapsed": 2},
+                                  {"start": 0, "end": 10, "elapsed": 0}])
+def test_invalid_analysis_events_do_not_inflate_coverage(event):
+    progress = subtitle_asr.AnalysisProgress(100)
+    assert not progress.record(event, 10)
+    assert progress.snapshot(now=10, running=True, full=True)["processed_seconds"] == 0
+
+
+def test_unknown_duration_and_fragmentation_do_not_fabricate_progress(monkeypatch):
+    progress = subtitle_asr.AnalysisProgress()
+    assert progress.record({"start": 30, "end": 40, "elapsed": 5}, 5)
+    assert progress.snapshot(now=5, running=True, full=True) == {
+        "processed_seconds": 10, "duration_seconds": None, "fraction": None, "eta_seconds": None}
+    monkeypatch.setattr(subtitle_asr, "MAX_ANALYSIS_INTERVALS", 1)
+    assert not progress.record({"start": 0, "end": 10, "elapsed": 5}, 10)
+    assert progress.snapshot(now=10, running=True, full=True)["processed_seconds"] is None
+
+
+def test_analysis_progress_is_tied_to_the_active_child(tmp_path):
+    film = tmp_path / "a.mkv"
+    film.write_bytes(b"x")
+    speech, _child = engine(tmp_path, rows=[{"done": 90},
+                                            {"analysis": {"start": 80, "end": 81, "elapsed": 2}},
+                                            {"finished": True}])
+    assert speech.start(str(film), 80, 100, "ffmpeg") == ""
+    for thread in threading.enumerate():
+        if thread.name == "sc-speech-cues":
+            thread.join(2)
+    analysis = speech.view(str(film), 81)["analysis"]
+    assert analysis["processed_seconds"] == 1 and analysis["fraction"] == 0.01
+    assert analysis["eta_seconds"] is None
+    speech.stop()
+    assert speech.view(None, None)["analysis"] is None
 
 
 def test_long_segments_are_split_and_keep_every_word():
