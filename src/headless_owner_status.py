@@ -92,6 +92,8 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
         for hook, ran_out in (("on_encoder_death", False), ("on_media_end", True)):
             if hasattr(port, hook):
                 setattr(port, hook, lambda media, ran_out=ran_out: self._port_ended(port, media, load, ran_out))
+        if hasattr(port, "on_source_lost"):
+            port.on_source_lost = lambda media, why: self._port_ended(port, media, load, False, why)
         connect = getattr(port, "connect", None)
         if self._status is None or connect is None:
             return
@@ -120,13 +122,14 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
             generation = self._load_generation
         (self._spawn or (lambda work: work()))(lambda: self._apply_status(event, generation))
 
-    def _port_ended(self, port, media: str, generation: int, ran_out: bool) -> None:
-        """The item ran out (#9947), or our converter died mid-play: a failed receiver (#8904)."""
+    def _port_ended(self, port, media: str, generation: int, ran_out: bool,
+                    why: str = "The media converter stopped unexpectedly.") -> None:
+        """The item ran out (#9947), or our converter (#8904) or its source (#9319) died mid-play."""
         import receiver_watch  # deferred, as in _apply_status
         if port is self._port:
             self._on_status_event(receiver_watch.WatchEvent(
                 receiver_watch.FINISHED if ran_out else receiver_watch.FAILED, media,
-                "" if ran_out else "The media converter stopped unexpectedly.", generation))
+                "" if ran_out else why, generation))
 
     def _apply_status(self, event, generation: int) -> None:
         """finished: the desktop's finish plan (next item, repeat) or idle with the

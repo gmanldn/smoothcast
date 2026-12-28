@@ -136,8 +136,10 @@ class FaultProxy:
                 server.close()
             for protocol in self._udp.values():
                 protocol.transport.close()
-            for task in list(self._tasks - {asyncio.current_task()}):
+            held = list(self._tasks - {asyncio.current_task()})
+            for task in held:
                 task.cancel()
+            await asyncio.gather(*held, return_exceptions=True)   # unwound before the loop stops
 
         asyncio.run_coroutine_threadsafe(shut(), self._loop).result(10)
         self._loop.call_soon_threadsafe(self._loop.stop)
