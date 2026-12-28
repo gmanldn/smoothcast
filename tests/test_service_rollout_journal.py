@@ -42,6 +42,26 @@ def test_terminal_receipt_cannot_replay_and_next_operation_is_exact(journal):
     assert journal.read() == Receipt(2, "rolled_back", second)
 
 
+def test_journal_connection_syncs_the_rollback_journal_unlink(journal):
+    with closing(journal._connect()) as db:
+        assert db.execute("PRAGMA synchronous").fetchone()[0] == 3  # EXTRA
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+
+
+def test_journal_in_another_mode_is_refused_without_a_write(journal):
+    """In WAL mode EXTRA no longer makes a commit durable, so nothing may use it (#8929)."""
+    assert journal.record(FIRST, "intent")
+    with closing(sqlite3.connect(journal.path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    with pytest.raises(RuntimeError, match="unexpected rollout journal mode"):
+        journal.read()
+    with pytest.raises(RuntimeError, match="unexpected rollout journal mode"):
+        journal.record(FIRST, "committed")
+    with closing(sqlite3.connect(journal.path)) as db:
+        assert db.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"
+    assert journal.read() == Receipt(1, "intent", FIRST)
+
+
 def test_missing_or_uninitialised_journal_does_not_enrol_itself(tmp_path):
     directory = tmp_path / "private"
     directory.mkdir(mode=0o700)

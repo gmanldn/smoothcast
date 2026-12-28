@@ -125,7 +125,7 @@ def make_port(monkeypatch, *, software=True, quality="high", info=None):
     monkeypatch.setattr(port, "_connect", lambda: "dev")
     monkeypatch.setattr(port, "_device", "dev")
     monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe", lambda path, **_kw: info or SimpleNamespace(
-        path=Path(path), duration=3600.0, is_audio_only=False, browser_source=None))
+        path=Path(path), duration=3600.0, is_audio_only=False, browser_source=None, chapters=()))
     monkeypatch.setattr(cast_receiver_port.error_log, "log", lambda *a, **k: None)
     # No thread: the test samples the watch itself with a synthetic clock.
     runtime = SimpleNamespace(scope=Scope, spawn_daemon=lambda *a, **k: object())
