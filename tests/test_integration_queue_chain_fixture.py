@@ -303,3 +303,80 @@ def test_metadata_changed_only_inside_a_merge_commit_names_that_merge(fixture, t
     why = _refusal(newer)
     assert why.startswith("source tree changes generated metadata: version or changelog.")
     assert f"{VERSION} differs from develop, last set by {_git('.', 'rev-parse', 'HEAD')[:12]}." in why
+
+
+def test_coordinator_absorbs_carried_patch_without_touching_source_branch(fixture, tmp_path):
+    base, patch, newer = _pushed_with_coordinator_patch(tmp_path)
+    fixed = _commit_fix()
+    common, blob = q.source_merge_plan(newer, fixed, repair=True)
+    assert common == base and blob == _git(".", "rev-parse", f"{newer}:{VERSION}")
+    assert q.published_allocation(patch)
+    candidate = q.prepare(newer, fixed, BRANCH)
+    assert _git(".", "rev-parse", "HEAD") == fixed
+    assert _git(".", "rev-parse", candidate + "^^1") == newer
+    assert _git(".", "rev-parse", candidate + "^^2") == fixed
+    assert _git(".", "rev-parse", f"{candidate}^:{VERSION}") == blob
+    assert _git(".", "show", f"{candidate}:a.py") == "a = 2"
+    assert _git(".", "show", f"{candidate}:b.py") == "b = 9"
+    assert _patch(candidate) == START_PATCH + 4
+    validate(newer, candidate, BRANCH)
+    assert q.prepare(newer, candidate, BRANCH) == candidate
+
+
+def test_equal_patch_different_source_binding_uses_develop_blob(fixture, tmp_path):
+    base, old_patch, _ = _pushed_with_coordinator_patch(tmp_path)
+    fixed = _commit_fix()
+    _git(".", "checkout", "-q", "--detach", base)
+    Path("b.py").write_text("b = 7\n")
+    _git(".", "commit", "-qam", "independent ticket")
+    other = q.prepare(base, _git(".", "rev-parse", "HEAD"), "sc/issue-2-b")
+    assert _patch(old_patch) == _patch(other)
+    assert _git(".", "rev-parse", f"{old_patch}:{VERSION}") != _git(".", "rev-parse", f"{other}:{VERSION}")
+    candidate = q.prepare(other, fixed, BRANCH)
+    assert _git(".", "rev-parse", f"{candidate}^:{VERSION}") == _git(".", "rev-parse", f"{other}:{VERSION}")
+    assert _git(".", "show", f"{candidate}:a.py") == "a = 2"
+    assert _git(".", "show", f"{candidate}:b.py") == "b = 7"
+    assert _patch(candidate) == START_PATCH + 2
+    validate(other, candidate, BRANCH)
+
+
+def test_normalisation_never_discards_a_real_source_conflict(fixture, tmp_path):
+    _, _, newer = _pushed_with_coordinator_patch(tmp_path)
+    fixed = _commit_fix()
+    _git(".", "checkout", "-q", "--detach", newer)
+    Path("a.py").write_text("a = 99\n")
+    _git(".", "commit", "-qam", "conflicting develop source")
+    divergent = _git(".", "rev-parse", "HEAD")
+    with pytest.raises(q.Conflict) as blocked:
+        q.prepare(divergent, fixed, BRANCH)
+    assert blocked.value.paths == ["a.py"]
+    assert _git(".", "show", f"{fixed}:a.py") == "a = 2"
+    assert _git(".", "show", f"{divergent}:a.py") == "a = 99"
+
+
+@pytest.mark.parametrize("tamper", ["bytes", "mode", "binding"])
+def test_forged_allocation_never_qualifies_for_normalisation(fixture, tmp_path, tamper):
+    _, patch, newer = _pushed_with_coordinator_patch(tmp_path)
+    _git(".", "reset", "-q", "--hard", patch + "^")
+    original = subprocess.check_output(["git", "show", f"{patch}:{VERSION}"])
+    Path(VERSION).write_bytes(original + b"\n" if tamper == "bytes" else original)
+    if tamper == "binding":
+        Path(VERSION).write_bytes(re.sub(rb'BUILD_ALLOCATION = "[0-9a-f]+"',
+                                         b'BUILD_ALLOCATION = "' + b"f" * 40 + b'"', original))
+    _git(".", "add", VERSION)
+    if tamper == "mode":
+        _git(".", "update-index", "--chmod=+x", VERSION)
+    _git(".", "commit", "-qm", q.SUBJECT)
+    forged = _git(".", "rev-parse", "HEAD")
+    assert not q.published_allocation(forged)
+    fixed = _commit_fix()
+    with pytest.raises(q.SourceRefused, match="source history changes generated metadata"):
+        q.prepare(newer, fixed, BRANCH)
+
+
+def test_ahead_of_develop_allocation_remains_held_not_regressed(fixture, tmp_path):
+    base, _, _ = _pushed_with_coordinator_patch(tmp_path)
+    fixed = _commit_fix()
+    with pytest.raises(q.SourceRefused, match="source tree changes generated metadata"):
+        q.prepare(base, fixed, BRANCH)
+    assert _patch(fixed) == START_PATCH + 1
