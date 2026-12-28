@@ -489,3 +489,33 @@ def test_refresh_does_not_emit_addon_rows_after_policy_change(monkeypatch, tmp_p
     assert la._MAGNET_CACHE.lookup(fresh["id"]) is None
     assert la._MAGNET_SEARCH_SLOT.acquire(blocking=False)
     la._MAGNET_SEARCH_SLOT.release()
+
+
+def test_publisher_retry_bounded_backoff_and_recovery():
+    from magnet_cache import PublisherRetry
+
+    now = [100.0]
+    retry = PublisherRetry(clock=lambda: now[0])
+    for delay in (15, 30, 60, 120, 120):
+        assert retry.ready("one")
+        retry.failed("one")
+        assert retry.ready("other")
+        now[0] += delay - 0.01
+        assert not retry.ready("one")
+        now[0] += 0.01
+        assert retry.ready("one")
+    retry.succeeded("one")
+    retry.failed("one")
+    now[0] += 15
+    assert retry.ready("one")
+
+
+def test_publisher_retry_state_has_a_hard_bound():
+    from magnet_cache import PublisherRetry
+
+    retry = PublisherRetry(clock=lambda: 100.0)
+    for i in range(17):
+        retry.failed(str(i))
+    assert retry.ready("0")
+    assert not retry.ready("1")
+    assert not retry.ready("16")
