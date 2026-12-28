@@ -5135,7 +5135,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   let workBox=null,worksHeld=false,magnetIncomplete=false,magnetSetupNeeded=false,magnetCoverageText="";
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;magnetSetupNeeded=false;magnetCoverageText="";addonHint("");out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;homeWorks()}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers()}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;magnetSetupNeeded=false;addonHint("");magnetCoverageText="";out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;homeWorks()}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers()}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -5158,7 +5158,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(q!==shownQuery||session!==shownSession)forget();
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";paintMagnetSummary(status.textContent);input.focus();return}
     pending={q,session,generation:current,kind:kindOverride};
-    magnetSetupNeeded=false;magnetCoverageText="";addonHint("");
+    magnetSetupNeeded=false;addonHint("");magnetCoverageText="";
     if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}
     panel.hidden=false;
     searchNote=busy?"Waiting for the previous search…":"Searching SmoothCast’s known sources…";

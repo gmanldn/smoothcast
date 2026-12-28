@@ -579,3 +579,14 @@ def test_addon_lane_cancels_scope_if_join_raises(provider, monkeypatch):
     with pytest.raises(RuntimeError, match="fixture future failure"):
         join()
     assert cancelled == [True]
+
+
+def test_complete_empty_addon_reply_is_checked_not_failed(provider, monkeypatch):
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+    monkeypatch.setattr(la, "_https_fetch", lambda *a, **k: b'{"metas":[]}')
+    rows = provider.search_magnets("fixture title", lambda: False)
+    assert rows == [] and rows.complete
+    payload = la.magnet_search_response(rows)
+    assert "incomplete" not in payload
+    assert payload["magnet_coverage"] == {"webtorrent": "not_applicable", "addons": "searched"}
