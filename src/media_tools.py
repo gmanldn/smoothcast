@@ -15,6 +15,8 @@ Callers build argv lists with ``resolve_media_tool``; they never use a shell.
 from __future__ import annotations
 
 from pathlib import Path
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +30,13 @@ MediaTool = Literal["ffmpeg", "ffprobe", "ffplay"]
 TOOLS: tuple[str, ...] = ("ffmpeg", "ffprobe", "ffplay")
 SIDECAR_DIR = "ffmpeg"
 MISSING_CODE = "ffmpeg.bundled_missing"
+# Limits for ffprobe on untrusted media (#10331), with generous room over long films.
+PROBE_BLOCK_BYTES = 256 * 1024 * 1024  # one allocation; FFmpeg applies it on every system
+# The process's own data, not mapped libraries; Linux only. A real index takes space in the
+# file, so the limit grows with the file; the longest films measured need under 5 times its size.
+PROBE_MEMORY_BASE = 256 * 1024 * 1024
+PROBE_MEMORY_PER_BYTE = 16
+PROBE_MEMORY_MOST = 1024 * 1024 * 1024  # 12 hours at 60 fps with 8 sound tracks fits
 
 
 class MediaToolMissing(UserFacingError, FileNotFoundError):
@@ -90,6 +99,44 @@ def find_media_tool(name: MediaTool) -> str | None:
         return str(_bundled(name))
     except MediaToolMissing:
         return None
+
+
+def limited_probe(args: list[str]) -> list[str]:
+    """*args* with ffprobe's largest allocation limited; ffprobe may follow an isolation launcher."""
+    for at, arg in enumerate(args):
+        if re.split(r"[/\\]", arg)[-1] in ("ffprobe", "ffprobe.exe"):
+            return [*args[:at + 1], "-max_alloc", str(PROBE_BLOCK_BYTES), *args[at + 1:]]
+    return args
+
+
+def probe_memory(source: str) -> int:
+    """How much memory ffprobe may use for *source*; the most for anything but a local file."""
+    try:
+        size = os.stat(source.removeprefix("file:")).st_size
+    except (OSError, ValueError):
+        return PROBE_MEMORY_MOST
+    return min(PROBE_MEMORY_BASE + PROBE_MEMORY_PER_BYTE * size, PROBE_MEMORY_MOST)
+
+
+def limit_memory(proc: subprocess.Popen, limit: int) -> bool:
+    """Limit a just-started child's data memory, and that of anything it starts; never raises.
+
+    Set from outside because ``preexec_fn`` is unsafe in a threaded process. Until it applies,
+    only the ``limited_probe`` limit holds; memory already in use counts afterwards. A child of
+    an isolation launcher gets this limit only if it starts later, so there too ``limited_probe``
+    is the one limit to rely on.
+    """
+    pid = getattr(proc, "pid", None)
+    if not sys.platform.startswith("linux") or not isinstance(pid, int):
+        return False
+    import resource
+    try:
+        hard = resource.prlimit(pid, resource.RLIMIT_DATA)[1]
+        limit = limit if hard == resource.RLIM_INFINITY else min(limit, hard)
+        resource.prlimit(pid, resource.RLIMIT_DATA, (limit, limit))
+    except (OSError, ValueError):  # already finished, or not ours to limit
+        return False
+    return True
 
 
 def probe() -> dict:

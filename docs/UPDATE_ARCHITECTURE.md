@@ -380,8 +380,12 @@ these is true:
   and the mesh file relay: browser playback, a
   converted stream, or a mesh peer reading or relaying a file), or one of at
   least `LINGER_MIN_BYTES` ended less than `LINGER_SECONDS` ago. The linger
-  covers the gap between one player's range requests. Smaller reads never
-  linger, so periodic probes cannot hold an update off for ever.
+  covers the gap between one player's range requests.
+  Small reads from one address add up, because mesh playback reads 256 KiB at a
+  time (#9323). The total drains over `VIEWER_WINDOW` (about 70 kbit/s), so slower
+  periodic probes never hold an update off.
+  Measured between two daemons: 0.5 s between reads at 6 Mbit/s, 4.5 s at
+  500 kbit/s; the 30 s linger covers streams down to about 70 kbit/s.
 
 A clip that a guest's browser has already buffered completely has no stream
 open, so the gate cannot see it once the linger has passed (measured with

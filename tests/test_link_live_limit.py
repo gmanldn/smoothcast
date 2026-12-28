@@ -65,8 +65,8 @@ def download(tmp_path, monkeypatch):
     provider.tools["magnet"] = str(tmp_path / "aria2c")
     provider.probe = "/trusted/ffprobe"
     monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
-    monkeypatch.setattr(acquisition.subprocess, "run", lambda *a, **k:
-                        SimpleNamespace(returncode=0, stdout=b"video\n"))
+    monkeypatch.setattr(acquisition.media_probe_runner, "_ffprobe_cancellable", lambda *a, **k:
+                        SimpleNamespace(returncode=0, stdout='{"streams": [{"codec_type": "video"}]}'))
     source = acquisition.parse_link("magnet:?xt=urn:btih:" + digest)
 
     def run(playback):

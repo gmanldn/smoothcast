@@ -37,6 +37,7 @@ import unicodedata
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 from typing import Callable
+import media_probe_runner
 import media_tools
 import find_extras
 import magnet_sources
@@ -1012,6 +1013,20 @@ def catalogue_title_metadata(query: tuple, cancelled, *, provider=None) -> dict 
         _TITLE_DURATION_SLOT.release()
 
 
+_VERIFY_OUTPUT = 1024 * 1024  # a few short fields for each stream
+
+
+class _CancelledBy(threading.Event):
+    """The probe runner's cancel event, answered by a job's ``cancelled`` check."""
+
+    def __init__(self, cancelled: Callable[[], bool]):
+        super().__init__()
+        self._cancelled = cancelled
+
+    def is_set(self) -> bool:
+        return self._cancelled()
+
+
 class CommandProvider:
     """Real command adapters; only an owner-configured isolation launcher may run them.
 
@@ -1562,6 +1577,28 @@ class CommandProvider:
             if process.stdout is not None:
                 process.stdout.close()
 
+    def _verify_media(self, path: Path, directory: Path, cancelled: Callable[[], bool]) -> None:
+        """Refuse a finished download that ffprobe cannot read as audio or video."""
+        # ffprobe receives a local file, with network protocols disabled.
+        try:
+            result = media_probe_runner._ffprobe_cancellable(
+                [str(self.launcher), str(self.probe), "-v", "error", "-protocol_whitelist", "file,pipe",
+                 "-show_entries", "stream=codec_type,nb_frames,start_time", "-of", "json", str(path)],
+                _CancelledBy(cancelled), timeout=30, max_stdout=_VERIFY_OUTPUT, cwd=directory)
+            found = json.loads(result.stdout or "{}") if not result.returncode else {}
+            media_probe_runner.check_index(found)
+            kinds = {stream.get("codec_type") for stream in found.get("streams", ())}
+        except media_probe_runner.StreamError as error:
+            if cancelled():
+                raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED) from None
+            text = str(error)
+            raise LinkError(422, text if text == media_probe_runner.UNREADABLE
+                            else "The acquired media could not be verified.") from None
+        except (ValueError, TypeError, AttributeError, RecursionError):
+            raise LinkError(422, media_probe_runner.UNREADABLE) from None
+        if not {"audio", "video"} & kinds:
+            raise LinkError(422, "The acquired file has no readable audio or video stream.")
+
     def _download_at_live_limit(self, tool, args, live, control, directory, cancelled, progress,
                                 deadline, needed, **extra):
         """``_run`` the torrent download, restarting it when playback changes its limit (#10113).
@@ -1707,16 +1744,7 @@ class CommandProvider:
         stage("verifying")
         if cancelled():
             raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
-        # ffprobe receives a local file, with network protocols disabled.
-        try:
-            result = subprocess.run(
-                [self.launcher, str(self.probe), "-v", "error", "-protocol_whitelist", "file,pipe",
-                 "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(path)],
-                cwd=directory, capture_output=True, timeout=30, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            raise LinkError(422, "The acquired media could not be verified.") from None
-        if result.returncode or not {b"audio", b"video"} & set(result.stdout.splitlines()):
-            raise LinkError(422, "The acquired file has no readable audio or video stream.")
+        self._verify_media(path, directory, cancelled)
         return path
 
 
