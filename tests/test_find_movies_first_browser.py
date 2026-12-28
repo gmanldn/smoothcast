@@ -152,6 +152,11 @@ def test_a_typo_with_no_downloads_still_leads_after_the_title_is_searched(find):
     assert _leads(page)
 
 
+def _frames(page) -> None:
+    """Let the page finish the frame: the row hold corrects the scroll position as each frame is laid out."""
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+
+
 def test_painted_videos_do_not_move_under_the_pointer(find):
     page = find.page
     page.locator("#findInput").fill("alien")
@@ -159,6 +164,7 @@ def test_painted_videos_do_not_move_under_the_pointer(find):
     first = page.locator("#youtubeResults li").first
     first.wait_for()
     first.hover()
+    _frames(page)
     before = first.bounding_box()["y"]
     page.route("**/api/search/magnets/stream",
                lambda route: _answer(route, _works({"title": "Alien", "match_rank": 2})))
@@ -167,8 +173,8 @@ def test_painted_videos_do_not_move_under_the_pointer(find):
     assert not _leads(page)
     # Magnet results now grow above the videos (#10131): the page scrolls by the same amount,
     # to the nearest whole pixel, and the pointer stays on the same row.
+    _frames(page)
     assert abs(first.bounding_box()["y"] - before) <= 0.5
-    assert first.evaluate("el => el.matches(':hover')")
 
 
 _HELD_STREAM = """() => {

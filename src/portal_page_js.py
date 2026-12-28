@@ -4641,7 +4641,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const current=()=>generation===searchGeneration&&csrf===session;
     if(!session)return;
     if(reset)reset.hidden=!kind&&!availableOnly;
-    syncClear();
+    if(typeof syncClear==="function")syncClear();
     if(empty)empty.hidden=Boolean(typed||kind);
     if(!typed&&!kind){out.replaceChildren();status.textContent=availableOnly?"Choose a media type or enter a search term to filter available media.":"";return}
     const q=(typed+(kind?" kind:"+kind:"")).trim();
@@ -4703,7 +4703,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   if(clear)clear.addEventListener("click",()=>{resetFilters();input.value="";input.dispatchEvent(new Event("input"));run();input.focus()});
   // The clear control lives inside the search field and shows only when there is something to clear (#10131).
   function syncClear(){const control=$("findClear");if(control)control.hidden=!(input.value||kind||availableOnly)}
-  const info=$("findInfo"),hint=$("smartFindHint");
+  const info=$("findInfo"),hint=$("findInfoPop");
   const setInfo=open=>{if(!info||!hint)return;hint.hidden=!open;info.setAttribute("aria-expanded",String(open))};
   if(info&&hint){
     info.addEventListener("click",()=>setInfo(hint.hidden));
@@ -4857,6 +4857,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
   function request(){
+    // An excluded source receives no request (#10133).
+    if(typeof findSourceOff==="function"&&findSourceOff("youtube"))return;
     const q=input.value.trim(),session=csrf;
     if(!session)return;
     panel.hidden=false;out.replaceChildren();showMore("");showEnd("");
@@ -4955,6 +4957,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   }
   search.addEventListener("click",()=>request());
   input.addEventListener("sc-find-external",request);
+  input.addEventListener("sc-find-source-off",event=>{if(event.detail==="youtube")invalidate()});
 })();
 (()=>{
   const input=$("findInput"),button=$("magnetSearch"),panel=$("magnetResultsPanel"),
@@ -4984,6 +4987,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     panel.hidden=true;forget();
   }
   function request(){
+    // An excluded source receives no request (#10133).
+    if(typeof findSourceOff==="function"&&findSourceOff("magnet"))return;
     const q=input.value.trim(),session=csrf;
     syncKindSession(session);
     if(!session){invalidate();return}
@@ -5267,7 +5272,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(!workBox){
       if(typeof panel.after!=="function")return;
       workBox=document.createElement("section");workBox.className="find-work-catalogue";
-      workBox.setAttribute("aria-label","Recognised media (not magnet results)");homeWorks();
+      workBox.setAttribute("aria-label","Recognised media (not magnet results)");
+      if(typeof homeWorks==="function")homeWorks();else panel.after(workBox);
     }
     const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{group,open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
     const previousWorks=new Map([...workBox.querySelectorAll("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
@@ -5707,6 +5713,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-find-external",request);
   button.addEventListener("click",()=>request());
+  input.addEventListener("sc-find-source-off",event=>{if(event.detail==="magnet")invalidate()});
 })();
 // #591: the Home control is always in the sticky app bar. It returns to the top
 // of the room and moves keyboard/screen-reader focus there; the now-playing pill
@@ -5927,6 +5934,10 @@ JS += FIND_SUGGEST_JS  # #8909
 from portal_find_hold_js import JS as FIND_HOLD_JS
 
 JS += FIND_HOLD_JS  # #10131
+
+from portal_find_sources_js import JS as FIND_SOURCES_JS
+
+JS += FIND_SOURCES_JS  # #10133
 
 from portal_page_update_js import JS as UPDATE_JS
 
