@@ -21,7 +21,6 @@ import hmac
 import html
 import io
 import re
-import zipfile
 from functools import lru_cache
 
 import api_spec
@@ -142,6 +141,7 @@ def archive() -> bytes:
     """The unpacked extension as one deterministic zip, built from packaged source."""
     import sender_companion_files
     out = io.BytesIO()
+    import zipfile  # first use: only the extension download needs it (#9302)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as bundle:
         for name, data in sorted(sender_companion_files.files().items()):
             info = zipfile.ZipInfo("smoothcast-companion/" + name, date_time=(2026, 1, 1, 0, 0, 0))
