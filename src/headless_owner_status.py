@@ -13,6 +13,7 @@ so the command seam stays small.
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 import error_log
 import headless_recovery
@@ -147,12 +148,17 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
             if (port is None or state["owner"] != OWNER_ID or state["item"] != event.item
                     or state["status"] == "idle"):
                 return  # superseded: the user stopped, switched or the receiver went away
+            cut = (getattr(port, "stopped_short", lambda _item: None)(event.item)
+                   if event.kind == receiver_watch.FINISHED else None)
+            if cut is not None:  # the stream ended before its source did (#8953): not a finish
+                event = replace(event, kind=receiver_watch.FAILED,
+                                detail="Playback ended early: the rest of this item was not converted.")
             self._ran_out = event.ran_out
             how = ("failed" if event.kind == receiver_watch.FAILED and not event.tv_away
                    else "stopped" if event.stopped_at_receiver else "ended")
             failure = ("" if event.kind == receiver_watch.FINISHED
                        else event.detail or "The receiver stopped playing.")
-            if self._outcome_locked(port, how, failure, getattr(port, "position", lambda: None)(),
+            if self._outcome_locked(port, how, failure, getattr(port, "position", lambda: None)() if cut is None else cut,
                                     retry=event.allow_recovery):
                 port = None  # a waiting cast owns the stream now: nothing to retire
                 if event.kind == receiver_watch.FAILED:
@@ -186,7 +192,7 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
                 self._send("stop")
                 self._send("release")
                 if event.allow_recovery:
-                    self._offer_recovery(port, event.item, evidence=event.recovery)
+                    self._offer_recovery(port, event.item, cut, evidence=event.recovery)
                 else:
                     # The receiver's explicit relinquishment is authoritative,
                     # even before external playback observation catches up.
