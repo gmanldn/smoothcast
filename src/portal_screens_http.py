@@ -18,11 +18,12 @@ from urllib.parse import parse_qs, urlsplit
 import portal_join
 import portal_media
 import portal_local_preview_http
+import portal_screen_lyrics
 import portal_screen_page
 import portal_screens
 import portal_routing
 
-_SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command))?$")
+_SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command|lyrics))?$")
 _MEDIA_ROUTE = re.compile(r"^/api/media/([A-Za-z0-9_-]{1,64})$")
 _PATH_TTL = 3.0
 _PATH_CAPACITY = 64
@@ -142,6 +143,8 @@ def route(handler, method: str, path: str) -> bool:
         screen_id, verb = match.groups()
         if verb == "poll" and method == "GET":
             _guarded(handler, lambda: _poll(handler, screen_id), method=method, path=path)
+        elif verb == "lyrics" and method == "GET":
+            _guarded(handler, lambda: _lyrics(handler, screen_id), method=method, path=path)
         elif verb == "report" and method == "POST":
             _guarded(handler, lambda: _report(handler, screen_id), method=method,
                      path=path, csrf=True)
@@ -289,6 +292,29 @@ def _resolve(handler, item: str, *, allow_cached: bool = True, cache_result: boo
     if cache_result:
         handler.server.media_paths.put(item, info)
     return info
+
+
+def _lyrics(handler, screen_id: str) -> None:
+    """Only the owning screen can ask for lyrics of its exact loaded item."""
+    owner = _key(handler)
+    args = _query(handler)
+    item, seq = args.get("item"), args.get("play_seq")
+    if not item or not seq or not re.fullmatch(r"[0-9]{1,16}", seq[0]):
+        raise portal_screens.ScreenError(400, "Current item and playback generation required")
+    generation = int(seq[0])
+
+    def check():
+        screen = handler.server.screens.get(screen_id)
+        if screen is None or screen.owner_key != owner:
+            raise portal_screens.ScreenError(404, "This screen is no longer registered")
+        if not screen.item or screen.item != item[0] or screen.play_seq != generation:
+            raise portal_screens.ScreenError(409, "Playback changed; find lyrics again")
+
+    check()
+    info = _resolve(handler, item[0], allow_cached=False, cache_result=False)
+    result = portal_screen_lyrics.local_lyrics(info["path"])
+    check()
+    handler._send(200, {"ok": True, "item": item[0], "play_seq": generation, **result})
 
 
 def _advance(handler, screen_id: str, finished: str, expected_play_seq: int) -> None:
