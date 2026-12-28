@@ -2357,7 +2357,7 @@ function sourceResumeStart(s){
     &&(!(typeof duration==="number"&&Number.isFinite(duration)&&duration>0)||start<=duration)?start:null;
 }
 function renderTimelineStart(s,mirrorView=false){
-  const start=mirrorView?null:sourceResumeStart(s),duration=Number(s.duration)||0;
+  const start=mirrorView?null:sourceResumeStart(s),duration=typeof s.duration==="number"&&Number.isFinite(s.duration)&&s.duration>0?s.duration:0;
   monitorText("timelineStartLabel",mirrorView?"Cast elapsed":start!==null?"Resume from":"Start");
   monitorText("timelineStart",mirrorView?(typeof s.cast_elapsed==="number"?clock(s.cast_elapsed):"—"):start!==null?clock(start):duration>0?"0:00":"—");
   const label=$("timelineStart");
