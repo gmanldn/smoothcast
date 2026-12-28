@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import actions
+import room_policy
 from test_room_conformance import RoomHarness
 
 MANUAL = Path(__file__).resolve().parents[1] / "docs" / "SmoothCast_Manual.md"
@@ -91,6 +92,19 @@ def test_shared_action_needs_no_recognised_host(room, web):
     status, reply = _send(room, web, "guest")
     assert room.server.host_session_key() is None
     assert status == 202, reply
+
+
+@pytest.mark.parametrize("web", [web for _, web in WEB])
+def test_a_view_only_guest_can_change_nothing(room, tmp_path, web):
+    """#9404: with the room set to view only, each control is refused and never reaches the host."""
+    room.server.capability_policy_path = tmp_path / room_policy.FILE_NAME
+    room_policy.save(room.server.capability_policy_path, "view_only")
+    before = {item: set(voters) for item, voters in room.server.room.votes.items()}
+    status, reply = _send(room, web, "guest")
+    assert status == 403 and reply["code"] == "portal.missing_capability", reply
+    assert web not in [name for name, _payload in room.calls]
+    assert {item: set(voters) for item, voters in room.server.room.votes.items()} == before
+    assert _send(room, web, "host")[0] == 202  # the preset binds guests, not the host
 
 
 def render_matrix() -> str:
