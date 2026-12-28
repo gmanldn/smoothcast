@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable
 
 import error_log
+import settings_catalog
 import task_runtime
 import torrent_bandwidth
 from prefetch_scheduler import PrefetchScheduler
@@ -26,8 +27,8 @@ TERMINAL_STAGES = frozenset({"ready", "failed", "cancelled", "delivery_uncertain
 
 
 def host_consent(settings_map) -> bool:
-    """The host-only opt-in; anything but a real True is off."""
-    return settings_map.get(SETTING_KEY) is True
+    """The host-only opt-in; anything but a real True is off, and so is a control not offered (#10280)."""
+    return SETTING_KEY in settings_catalog.HOST_CONTROLS and settings_map.get(SETTING_KEY) is True
 
 
 def next_remote_item(queue, current, provenance, exists=os.path.exists):
