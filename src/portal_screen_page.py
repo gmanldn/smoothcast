@@ -525,9 +525,10 @@ function parseKaraokeLrc(text){
     for(let i=1;i+1<parts.length;i+=2)if(parts[i+1])words.push({t:seconds(parts[i]),text:parts[i+1]});
     const timed=parts.length>1&&words.every((w,i)=>w.t>=times[0]&&(!i||w.t>=words[i-1].t));
     const plain=parts.filter((_,i)=>i%2===0).join("").slice(0,500);
+    const eligible=timed&&words.reduce((n,w)=>n+w.text.length,0)<=500;
     for(const t of times){
       if(lines.length>=5000)break;
-      const useWords=timed&&words.length<=wordBudget&&words.reduce((n,w)=>n+w.text.length,0)<=500;
+      const useWords=eligible&&words.length<=wordBudget;
       if(useWords)wordBudget-=words.length;
       lines.push({t:Math.max(0,t+offset),text:plain,words:useWords?words.map(w=>({t:Math.max(0,w.t+t-times[0]+offset),text:w.text})):[]});
     }
