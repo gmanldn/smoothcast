@@ -3,8 +3,11 @@
 import hashlib
 from io import BytesIO
 import os
+from pathlib import Path
 import stat
 import sqlite3
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -430,6 +433,82 @@ def test_restart_after_rename_before_catalogue_publish(tmp_path, monkeypatch, ch
             assert MediaCatalogue(tmp_path / ".media-catalogue.sqlite3").get(uid).state == "published"
     finally:
         second.close()
+
+
+_FILM = b"one short film, whole"
+_KILLED_UPLOAD = """
+import os, sys
+from io import BytesIO
+from pathlib import Path
+sys.path[:0] = [sys.argv[1]]
+import portal_uploads, store
+root, point, film = Path(sys.argv[2]), sys.argv[3], bytes.fromhex(sys.argv[4])
+die = lambda *_a, **_k: os._exit(9)          # as abrupt as a kill, on every platform
+manager = portal_uploads.UploadManager(root, clock=lambda: 100.0)
+uid = manager.create("p" * 43, "film.mkv", len(film))["id"]
+half = len(film) // 2
+manager.append("p" * 43, uid, f"bytes 0-{half - 1}/{len(film)}", half, BytesIO(film[:half]))
+print(uid, flush=True)
+if point == "writing":
+    os.fsync = die                           # bytes handed to the system, never synced
+manager.append("p" * 43, uid, f"bytes {half}-{len(film) - 1}/{len(film)}", len(film) - half, BytesIO(film[half:]))
+persist, promote, save = manager._persist_media_record, store.promote_file, manager._save_receipt
+if point == "syncing":
+    os.fsync = die                           # the last bytes are only known to this process
+elif point == "before_rename":
+    store.promote_file = die
+elif point == "after_rename":
+    store.promote_file = lambda *a, **k: (promote(*a, **k), die())
+elif point == "before_publish":
+    manager._persist_media_record = lambda upload, state: die() if state == "published" else persist(upload, state)
+elif point == "after_publish":
+    manager._persist_media_record = lambda upload, state: (persist(upload, state), state == "published" and die())
+manager.finalize("p" * 43, uid)
+if point == "before_queue":
+    die()
+if point == "queued_unreceipted":            # the room took it; the receipt is not on disk
+    manager._save_receipt = die
+elif point == "before_reply":
+    manager._save_receipt = lambda upload: (save(upload), die())
+manager.finish_dispatch("p" * 43, uid, accepted=True)
+raise SystemExit("never killed")
+"""
+
+
+@pytest.mark.parametrize("point", ["writing", "syncing", "before_rename", "after_rename", "before_publish",
+                                   "after_publish", "before_queue", "queued_unreceipted", "before_reply"])
+def test_a_host_killed_at_any_step_never_loses_or_invents_a_finished_upload(tmp_path, monkeypatch, point):
+    """#1244: after a kill the guest's film is whole under its own name, or still resumable."""
+    child = subprocess.run([sys.executable, "-c", _KILLED_UPLOAD, str(Path(portal_uploads.__file__).parent),
+                            str(tmp_path), point, _FILM.hex()], capture_output=True, text=True, timeout=60)
+    assert child.returncode == 9, child.stderr
+    uid = child.stdout.strip()
+    monkeypatch.setattr("streamer.ffprobe", lambda _: SimpleNamespace(
+        duration=10.0, audio_streams=[], has_video=True))
+    manager, owner = portal_uploads.UploadManager(tmp_path, clock=lambda: 101.0), "n" * 43
+    try:
+        assert manager.rebind_recovered_owner("p" * 43, owner) == 1
+        status = manager.status(owner, uid)
+        done = point == "before_reply"
+        assert status["complete"] is done, "only an acknowledged upload comes back finished"
+        assert status["received"] == status["committed"]
+        if status["committed"] < len(_FILM):
+            assert point in ("writing", "syncing")
+            start = status["committed"]
+            with pytest.raises(portal_uploads.UploadError, match="incomplete"):
+                manager.finalize(owner, uid)
+            manager.append(owner, uid, f"bytes {start}-{len(_FILM) - 1}/{len(_FILM)}",
+                           len(_FILM) - start, BytesIO(_FILM[start:]))
+        else:
+            assert point not in ("writing", "syncing"), "bytes that were never synced are not claimed"
+        path, name, dispatch = manager.finalize(owner, uid)
+        assert path.read_bytes() == _FILM and name == "film.mkv"
+        assert dispatch is not done, "an acknowledged queue action is never repeated"
+        record = MediaCatalogue(tmp_path / ".media-catalogue.sqlite3").get(uid)
+        assert record.state == "published" and hashlib.sha256(_FILM).hexdigest() in repr(record)
+        assert [p for p in tmp_path.iterdir() if p.suffix in (".mkv", ".partial")] == [path]
+    finally:
+        manager.close()
 
 
 def test_orderly_bounce_preserves_identity_and_committed_bytes(tmp_path, monkeypatch):
