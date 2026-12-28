@@ -245,6 +245,27 @@ class InstallInterlockTests(unittest.TestCase):
         for allow_update in (False, True):
             install_location.check_install_idle(self.destination, allow_update=allow_update)
 
+    def test_inherited_environment_never_bypasses_provisioning(self):
+        """Delegated ownership is never inferred from the launcher's markers (#8848)."""
+        inherited = {name: "1" for name in (
+            "SMOOTHCAST_UPDATE_APPLIED", "SMOOTHCAST_HANDOFF", "SMOOTHCAST_OPERATOR_INSTALL",
+            "SMOOTHCAST_CLEAN_MAINTENANCE", "SMOOTHCAST_INSTALL_NONINTERACTIVE",
+            "SMOOTHCAST_BOOT_FOREGROUND", "SMOOTHCAST_PNODE_STAGE_OWNER")}
+        with install_location.bootstrap_runtime_lock(self.destination):
+            with mock.patch.dict("os.environ", inherited):
+                for lock in (install_location.bootstrap_runtime_lock,
+                             install_location.playback_admission_lock,
+                             install_location.unpinned_playback_runtimes):
+                    with self.subTest(lock=lock.__name__):
+                        with self.assertRaises(install_location.InstallBusy):
+                            with lock(self.destination):
+                                self.fail("environment bypassed the provisioning lock")
+                for allow_update in (False, True):
+                    with self.subTest(allow_update=allow_update):
+                        with self.assertRaises(install_location.InstallBusy):
+                            install_location.check_install_idle(
+                                self.destination, allow_update=allow_update)
+
     def test_launcher_waits_for_provisioning_with_bounded_timeout(self):
         now = [0.0]
         notices = []
