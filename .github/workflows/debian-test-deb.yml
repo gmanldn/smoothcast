@@ -1,5 +1,16 @@
 name: Debian 13 test .deb
 on:
+  workflow_call:
+    inputs:
+      expected_sha:
+        required: true
+        type: string
+      dependencies:
+        type: string
+        default: "ffmpeg, libc6 (>= 2.41), libgcc-s1, libstdc++6, zlib1g"
+      maintainer:
+        type: string
+        default: "SmoothCast <gridout+sc@gmail.com>"
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -18,6 +29,9 @@ on:
         default: "SmoothCast <gridout+sc@gmail.com>"
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 concurrency:
   group: debian-test-deb
   cancel-in-progress: false
