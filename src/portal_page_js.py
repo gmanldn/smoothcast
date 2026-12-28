@@ -978,7 +978,9 @@ queueElement.addEventListener("keydown",event=>{
   queueAnnounce("Moved to position "+at()+" of "+count()+".");
 });
 queueElement.addEventListener("focusout",event=>{
-  if(queueDrag?.keyboard&&event.target?.classList?.contains("queue-position"))cancelQueueDrag();
+  if(!queueDrag?.keyboard||!event.target?.classList?.contains("queue-position"))return;
+  // An update that re-orders the rows takes the focus and gives it straight back.
+  setTimeout(()=>{if(queueDrag?.keyboard&&!queueDrag.row.contains(document.activeElement))cancelQueueDrag()},0);
 });
 // Rows stay draggable elements for assistive naming; the native drag itself is never used.
 queueElement.addEventListener("dragstart",event=>{if(event.target?.closest?.("[data-queue-id]"))event.preventDefault()});
@@ -1259,14 +1261,25 @@ function renderQueue(items,revision=queueRevision){
   // A vote or metadata change must not detach every queue row.
   const existingQueueRows=Array.from(queue.children).filter(node=>!node.dataset?.incomingId);
   const structural=existingQueueRows.length!==nodes.length||nodes.some((node,i)=>existingQueueRows[i]!==node);
-  if(structural)queue.replaceChildren(...nodes);
+  if(structural&&queue.moveBefore&&existingQueueRows.length===queue.children.length&&
+     existingQueueRows.length===nodes.length&&nodes.every(node=>node.parentNode===queue)){
+    // The same rows in another order: move only those out of place, so a drop costs one row, not all.
+    const moved=new Set();
+    let at=0;
+    for(const node of nodes){
+      while(moved.has(existingQueueRows[at]))at++;
+      if(existingQueueRows[at]===node)at++;
+      else if(existingQueueRows[at+1]===node)at+=2; // the row before it has gone further down
+      else{queue.moveBefore(node,existingQueueRows[at]||null);moved.add(node)}
+    }
+  }else if(structural)queue.replaceChildren(...nodes);
   paintIncoming();
   if(typeof queueDragRerendered==="function")queueDragRerendered();
   if(structural&&focusTarget){
     const row=nodes.find(item=>item.dataset?.queueId===focusTarget.id);
     const target=row&&(focusTarget.action?Array.from(row.children[1].children)
       .find(item=>item.dataset.queueAction===focusTarget.action):row.children[0].children[4]);
-    (target||queue).focus({preventScroll:true});
+    if(document.activeElement!==(target||queue))(target||queue).focus({preventScroll:true});
   }
   announceQueueMove();
 }

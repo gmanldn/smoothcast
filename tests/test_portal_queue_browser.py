@@ -1452,8 +1452,13 @@ ORDER = "() => [...document.querySelectorAll('#queue [data-queue-id]')].map(row 
 def _lift_row(page, source, target):
     """Pick a row up with the mouse and hold it over another, without letting go."""
     rows = page.locator("#queue [data-queue-id]")
-    x, y = _centre(rows.nth(source).locator(".queue-position"))
-    page.mouse.move(x, y)
+    handle = rows.nth(source).locator(".queue-position")
+    for _ in range(10):  # the bar left behind closes as the pointer goes, which moves the others
+        x, y = _centre(handle)
+        page.mouse.move(x, y)
+        page.evaluate(SETTLED)
+        if (x, y) == _centre(handle):
+            break
     page.mouse.down()
     page.mouse.move(x, y + (10 if target > source else -10), steps=3)
     page.mouse.move(*_centre(rows.nth(target).locator(".queue-position")), steps=6)
