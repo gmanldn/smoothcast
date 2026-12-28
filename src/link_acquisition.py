@@ -113,7 +113,24 @@ def _release_search_slot() -> None:
 
 
 _MAGNET_CACHE = magnet_cache.Cache()
-NO_STREAM_ADDON = "No addon that lists torrents is installed. The host can add one in Settings, under Addons."
+NO_STREAM_ADDON = ("No addon that lists torrents is installed. No reviewed built-in title matches this query. "
+                   "The host can add an authorised source in Settings, under Addons.")
+
+# Reviewed open-film metadata from https://webtorrent.io/free-torrents.
+# Neither the search term nor an addon response can change these origins or hashes.
+_WEBTORRENT_FILMS = (
+    ("Big Buck Bunny", "big-buck-bunny", "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c"),
+    ("Cosmos Laundromat", "cosmos-laundromat", "c9e15763f722f23e98a29decdfae341b98d53056"),
+    ("Sintel", "sintel", "08ada5a7a6183aae1e09d831df6748d566095a10"),
+    ("Tears of Steel", "tears-of-steel", "209c8226b299b308beaf2b9cd3fb49212dbd13ec"),
+)
+
+
+def _publisher_matches(text):
+    terms = set(re.findall(r"[^\W_]+", text.casefold()))
+    return tuple(entry for entry in _WEBTORRENT_FILMS
+                 if terms and terms.issubset(set(re.findall(r"[^\W_]+", entry[0].casefold()))))
+
 # Live length resolution has its own bounded capacity; guest discovery cannot
 # starve the current playback metadata. All existing isolation gates still apply.
 _DURATION_SLOT = threading.BoundedSemaphore(1)
@@ -137,7 +154,7 @@ class OversizedResponse(LinkError):
 
 
 class MagnetSearchResults(list):
-    """Magnet rows, and whether every addon that was asked gave an answer."""
+    """Magnet rows, and whether every applicable source gave an answer."""
     complete: bool = True
     reason: str = ""   # why nothing fresh came at all; empty when only some addons failed
 
@@ -1207,7 +1224,7 @@ class CommandProvider:
         return self._search_verified("magnet", "curl", self.search_curl)
 
     def search_magnets(self, value: object, cancelled, on_source=None) -> list[dict]:
-        """Ask the host's Stremio addons (#9462); they are the whole magnet search."""
+        """Search reviewed open-film publishers and host addons independently (#10379)."""
         if not isinstance(value, str) or not 3 <= len(value.strip()) <= 200:
             raise LinkError(400, "Enter a search of 3 to 200 characters.")
         text = _search_text(value)
@@ -1220,7 +1237,9 @@ class CommandProvider:
                                     json.dumps(policy, sort_keys=True), stremio_addons.signature(addons))
 
         policy, addons, key = current()
-        if not any(addon["manifest"]["stream"] for addon in addons):
+        publisher_matches = _publisher_matches(text)
+        have_addons = any(addon["manifest"]["stream"] for addon in addons)
+        if not have_addons and not publisher_matches:
             raise LinkError(503, NO_STREAM_ADDON)
         self._refresh_trackers()
         limit = policy["result_limit"]
@@ -1260,16 +1279,48 @@ class CommandProvider:
             require_current()
             on_source(source, rows)
 
+        publisher_scope = None
+        publisher_future = None
         try:
             require_current()
+            if publisher_matches:
+                runtime = task_runtime.shared()
+                publisher_scope = runtime.scope(deadline=6.0)
+                deadline = time.monotonic() + 5.5
+                scope = publisher_scope
+                publisher_future = runtime.submit("catalogue", scope, lambda worker_scope:
+                    self._publisher_results(publisher_matches,
+                                            lambda: cancelled() or worker_scope.revoked, deadline))
             rows, complete = self._addon_lane(
                 text, addons, cancelled, publish_current if on_source is not None else None, limit)()
+            if publisher_matches:
+                # Independent bounded lane. Keep good addon results if the publisher
+                # fails, and prefer authenticated publisher identity for duplicate hashes.
+                publisher_rows, publisher_complete = [], False
+                if publisher_future is not None:
+                    wait([publisher_future], timeout=max(0.0, deadline - time.monotonic()))
+                    if publisher_future.done() and not publisher_future.cancelled():
+                        answer = publisher_future.result()
+                        if answer is not None:
+                            publisher_rows, publisher_complete = answer
+                require_current()
+                seen = {row["id"] for row in rows}
+                fresh = [row for row in publisher_rows if row["id"] not in seen][:max(0, limit-len(seen))]
+                if on_source is not None and fresh:
+                    publish_current("webtorrent", [row.copy() for row in fresh])
+                merged = {row["id"]: row for row in rows}
+                merged.update((row["id"], row) for row in publisher_rows)
+                rows = list(merged.values())
+                complete = complete and publisher_complete
         finally:
+            if publisher_scope is not None:
+                publisher_scope.cancel()
             _release_search_slot()
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if not rows and not complete:
-            silent = "Your addons did not answer. Try again shortly."
+            silent = ("Reviewed media sources did not answer. Try again shortly." if publisher_matches
+                      else "Your addons did not answer. Try again shortly.")
             kept = held(silent)
             if kept is not None:
                 return kept
@@ -1286,6 +1337,28 @@ class CommandProvider:
         if complete and not found:   # "nothing" is an answer too: stop replaying the older one
             _MAGNET_CACHE.discard(key)
         return found
+
+    def _publisher_results(self, entries, cancelled, deadline):
+        """Authenticate only pinned open-film metainfo; never fetch media in Find."""
+        rows, complete = [], True
+        for title, slug, digest in entries:
+            if cancelled() or time.monotonic() >= deadline:
+                return rows, False
+            try:
+                raw = _https_fetch(self.launcher, str(self.search_curl),
+                                   f"https://webtorrent.io/torrents/{slug}.torrent",
+                                   2 * 1024**2, cancelled, deadline, redirects=0)
+                media = inspect_torrent(raw, digest)
+            except (LinkError, OSError):
+                complete = False
+                continue
+            if cancelled():
+                return rows, False
+            rows.append({"id": digest, "title": title, "size": media.size,
+                         "source": "WebTorrent · Blender Foundation", "kind": "film",
+                         "format": media.relative.suffix[1:].upper(),
+                         "seeders": None, "seed_provenance": "unknown"})
+        return rows, complete
 
     def _addon_lane(self, text: str, addons: list[dict], cancelled, on_source, cap: int):
         """Ask the host's Stremio addons on their own lane (#9462).

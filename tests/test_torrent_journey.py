@@ -388,6 +388,7 @@ def test_addon_title_search_to_verified_queue_delivery(room, monkeypatch, title)
         return json.dumps({"streams": [{"infoHash": digest, "title": name}]}).encode()
 
     monkeypatch.setattr(acquisition, "_https_fetch", fetch)
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", ())  # addon-only synthetic journey
     monkeypatch.setattr(acquisition.CommandProvider, "magnet_search_available", lambda self: True)
     monkeypatch.setattr(acquisition.CommandProvider, "_refresh_trackers", lambda self, **kw: None)
     events = []
@@ -407,3 +408,48 @@ def test_addon_title_search_to_verified_queue_delivery(room, monkeypatch, title)
     [receipt] = _journal(jobs.root)
     assert receipt["identity"] == rows[0]["id"]
     assert receipt["sha256"] == hashlib.sha256(_content(name)).hexdigest()
+
+
+@pytest.mark.parametrize("with_addon", [False, True])
+def test_reviewed_publisher_search_to_verified_queue_without_stream_addon(room, monkeypatch, with_addon):
+    """Real metainfo validation and queue path; fixed test publisher, never live network."""
+    name = "Fixture Open Film.mp4"
+    expected = room.swarm.add(name)
+    digest = acquisition.parse_link(expected).identity
+    raw, _, _ = room.swarm.torrents[expected][:3]
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (("Fixture Open Film", "fixture", digest),))
+    monkeypatch.setattr(acquisition.stremio_addons.Registry, "active", lambda self: [
+        {"url": "https://streams.example.org/manifest.json", "on": True, "manifest": {
+            "id": "fixture", "name": "Fixture", "version": "", "search": [],
+            "stream": {"types": ["movie"], "prefixes": []}}}] if with_addon else [])
+    monkeypatch.setattr(acquisition.CommandProvider, "_addon_lane",
+                        lambda self, text, addons, cancelled, on_source, cap:
+                        lambda: ([{"id": digest, "title": "Duplicate", "seeders": None}] if with_addon else [], True))
+    monkeypatch.setattr(acquisition.CommandProvider, "magnet_search_available", lambda self: True)
+    monkeypatch.setattr(acquisition.CommandProvider, "_refresh_trackers", lambda self: None)
+    monkeypatch.setattr(acquisition.CommandProvider, "_measure_seeds", lambda self, *args: None)
+    asked = []
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline, **options):
+        asked.append(url)
+        assert options["redirects"] == 0
+        return raw
+
+    monkeypatch.setattr(acquisition, "_https_fetch", fetch)
+    rows = room.provider.search_magnets("Fixture Open Film", lambda: False)
+    assert rows.complete and len(rows) == 1
+    assert rows[0]["id"] == digest and rows[0]["source"].startswith("WebTorrent")
+    assert asked == ["https://webtorrent.io/torrents/fixture.torrent"]
+    jobs = room.open()
+    ident = jobs.submit(OWNER, "magnet:?xt=urn:btih:" + digest, "publisher-title")
+    assert _finish(jobs, ident)["stage"] == "ready"
+    assert room.swarm.commands == ["metadata", "payload"]
+
+
+def test_reviewed_publisher_rejects_substituted_metainfo(room, monkeypatch):
+    raw, _, _ = _torrent("Unrelated.mp4")
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (("Fixture Open Film", "fixture", "a" * 40),))
+    monkeypatch.setattr(acquisition, "_https_fetch", lambda *args, **kw: raw)
+    rows, complete = room.provider._publisher_results(acquisition._publisher_matches("Fixture Open Film"),
+                                                     lambda: False, time.monotonic() + 5)
+    assert rows == [] and not complete

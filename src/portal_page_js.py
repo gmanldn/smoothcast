@@ -1553,7 +1553,7 @@ function updateLinkControls(){
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=false;
     magnetAvailability.hidden=!!linkCapabilities.magnet_search&&!!linkCapabilities.magnet;
-    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search by title with the addons the host has installed. Results come from those addons; make sure you may use what you pick.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
+    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search reviewed open films and the addons the host has installed. Make sure you may use what you pick.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
   }
   const input=$("linkInput"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!button||!label)return false;
@@ -5204,7 +5204,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   // No stream addon is a setup step, not a failed search: the host gets the way there.
   function needsStreamAddon(message){return String(message||"").startsWith("No addon that lists torrents is installed")}
   function magnetSummary(count,total,incomplete,setupNeeded){
-    if(!count&&!total&&setupNeeded)return "Magnet search not configured · No enabled torrent-listing addon";
+    if(!count&&!total&&setupNeeded)return "No reviewed built-in match · No enabled torrent-listing addon";
     return (count?count+" magnet "+(count===1?"result":"results"):total?"No magnets match this filter":"No magnets found")+(incomplete?" · Search incomplete":"");
   }
   function addonHint(message){

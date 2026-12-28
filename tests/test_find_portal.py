@@ -691,7 +691,7 @@ assert.equal(needsStreamAddon(setup),true);
 for(const other of [null,"Your addons did not answer. Try again shortly.","Magnet search is busy. Try again shortly."]){
   assert.equal(needsStreamAddon(other),false);
 }
-assert.equal(magnetSummary(0,0,true,true),"Magnet search not configured · No enabled torrent-listing addon");
+assert.equal(magnetSummary(0,0,true,true),"No reviewed built-in match · No enabled torrent-listing addon");
 assert.equal(magnetSummary(0,0,false,false),"No magnets found");
 assert.equal(magnetSummary(0,0,true,false),"No magnets found · Search incomplete");
 assert.equal(magnetSummary(0,2,false,false),"No magnets match this filter");
