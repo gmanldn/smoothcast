@@ -116,3 +116,21 @@ def test_dispatch_refuses_live_author_and_prioritises_next_repair(monkeypatch):
     assert picked[0].expected_repair == (101, "sc/issue-43-repair", HEAD)
     fake.issue_comments = lambda _n: []
     assert repair.start_held_repair(fake) is None and len(picked) == 1
+
+
+def test_uncertain_adoption_does_not_fall_through_to_another_ticket(monkeypatch):
+    from types import SimpleNamespace
+    import argparse
+    import agent_adopt
+
+    fake = SimpleNamespace(queue_json=lambda *a: [held_row()],
+                           argparse=argparse, td=SimpleNamespace(DigestError=ValueError),
+                           issue_comments=lambda _n: [handback()])
+    monkeypatch.setattr(agent_adopt, "inspect", lambda *_a, expected: expected)
+
+    def uncertain(*_a):
+        raise OSError("claim outcome unknown")
+
+    monkeypatch.setattr(agent_adopt, "run", uncertain)
+    with pytest.raises(OSError, match="claim outcome unknown"):
+        repair.start_held_repair(fake)
