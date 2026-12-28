@@ -5227,10 +5227,12 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   }
   // A row stays live while it is still the shown row for this hash and session, so its
   // buttons keep working across in-place count updates and die when the query changes.
+  let casting=false;
   // #8641: one TV confirmation, then one request at a time so the download order is the pick order.
   async function castRows(items){
     const session=csrf;
-    if(!items.length)return;
+    if(!items.length||casting)return;
+    casting=true;  // a second press while the TV is being confirmed must not ask or send again (#7349)
     try{
       const target=await confirmDeviceTarget(session);
       if(!target){status.textContent="Cast now not requested.";return}
@@ -5240,6 +5242,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         await send({target,batch,rank});
       }
     }catch(err){status.textContent=err.message}
+    finally{casting=false}
   }
   function makeRow(result,session){
     const entry={kind:groupKind(result)},alive=()=>rows.get(result.id)===entry&&csrf===session;
