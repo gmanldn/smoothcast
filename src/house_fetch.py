@@ -14,6 +14,7 @@ import stat
 from pathlib import Path
 import re
 import shutil
+import threading
 import time
 from typing import Callable
 
@@ -27,6 +28,10 @@ import store
 CHUNK = 1024 * 1024
 TIMEOUT = 10.0
 MIN_FREE_BYTES = 1024 * 1024 * 1024
+FREE_CHECK_BYTES = 64 * CHUNK    # how often a copy in progress looks at free disk again
+CLAIM_SECONDS = 600.0            # a path handed out lately may be about to join Up Next
+_claims: dict[str, float] = {}
+_claims_lock = threading.Lock()  # held across "is it claimed?" and the delete
 _RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+)")
 _SAFE_SUFFIX = re.compile(r"\.[A-Za-z0-9]{1,5}")
 
@@ -38,16 +43,44 @@ def cache_path(dest_dir: Path, key: str, suffix: str) -> Path:
     return Path(dest_dir) / f"{key[3:]}{suffix.lower()}"
 
 
+def _claim(path: Path) -> bool:
+    """Keep ``path`` from eviction while its caller queues or plays it; False if it has gone."""
+    now = time.monotonic()
+    with _claims_lock:
+        for name in [name for name, at in _claims.items() if now - at >= CLAIM_SECONDS]:
+            del _claims[name]
+        if not path.is_file():
+            return False
+        _claims[os.path.realpath(path)] = now
+        return True
+
+
+def _unlink_unclaimed(path: Path) -> bool:
+    with _claims_lock:
+        at = _claims.get(os.path.realpath(path))
+        if at is not None and time.monotonic() - at < CLAIM_SECONDS:
+            return False
+        path.unlink(missing_ok=True)
+        return True
+
+
 def cached(dest_dir: Path, key: str, suffix: str) -> Path | None:
-    """The verified cached copy, or None (a corrupt copy is removed)."""
+    """The verified cached copy, or None. A copy whose contents differ is removed.
+
+    One that cannot be read is kept, because the fault may pass: that raises FetchError (#10334).
+    """
     path = cache_path(dest_dir, key, suffix)
     if not path.is_file():
         return None
     try:
         verified = fingerprint.quick_hash(path) == key
-    except OSError:
-        verified = False
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise FetchError("The saved copy of that film could not be read.") from exc
     if verified:
+        if not _claim(path):
+            return None
         # LRU maintenance is advisory: a failed timestamp update does not
         # invalidate verified bytes or justify another peer transfer.
         try:
@@ -97,6 +130,7 @@ def _publish_verified(part: Path, final: Path, cancelled: Callable[[], bool]) ->
         house_verify.marker(part).unlink(missing_ok=True)
     except OSError as exc:
         raise FetchError("The copied file could not be saved.") from exc
+    _claim(final)
     return final
 
 
@@ -161,6 +195,7 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
             if shutil.disk_usage(dest_dir).free < total - have + min_free:
                 raise FetchError("There isn't enough free disk space to copy that file.")
             house_verify.note(part, reply)
+            check_at = have + FREE_CHECK_BYTES
             with open(part, "ab") as out:
                 while have < total:
                     if cancelled():
@@ -180,6 +215,10 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
                         raise FetchError("The other computer returned too many bytes.")
                     out.write(chunk)
                     have += len(chunk)
+                    if have >= check_at:  # other copies and an over-full cache share this disk
+                        check_at = have + FREE_CHECK_BYTES
+                        if shutil.disk_usage(dest_dir).free < min_free:
+                            raise OSError(errno.ENOSPC, "free disk space fell below the reserve")
                     if progress:
                         progress(have, total)
             if have != total:
@@ -209,9 +248,16 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
     return _publish_verified(part, final, cancelled)
 
 
-def evict(dest_dir: Path, budget_bytes: int, keep: set[str] | None = None) -> list[str]:
-    """Delete least-recently-used cached files until under budget; never those in ``keep``."""
-    keep = {os.path.realpath(p) for p in (keep or set())}
+def evict(dest_dir: Path, budget_bytes: int,
+          keep: set[str] | Callable[[], set[str] | None] | None = None,
+          over: Callable[[bool], None] | None = None) -> list[str]:
+    """Delete least-recently-used cached files until under budget; never those in ``keep``.
+
+    A callable ``keep`` is asked again before each delete, and None from it (what is in use
+    is unknown) stops the clean-up: over budget is better than a missing film (#10334).
+    ``over`` is told whether the cache is still over budget afterwards.
+    """
+    held_now = keep if callable(keep) else lambda: keep or set()
     entries = []
     try:
         listing = list(Path(dest_dir).glob("*"))
@@ -231,12 +277,18 @@ def evict(dest_dir: Path, budget_bytes: int, keep: set[str] | None = None) -> li
     for _mtime, size, path in sorted(entries, key=lambda row: row[0]):
         if total <= budget_bytes:
             break
-        if os.path.realpath(path) in keep:
+        held = held_now()
+        if held is None:
+            break
+        if os.path.realpath(path) in {os.path.realpath(p) for p in held}:
             continue
         try:
-            path.unlink(missing_ok=True)
+            if not _unlink_unclaimed(path):
+                continue
         except OSError:
             continue                 # read-only or busy: a failed trim never fails the fetch
         total -= size
         removed.append(path.name)
+    if over is not None:
+        over(total > budget_bytes)
     return removed
