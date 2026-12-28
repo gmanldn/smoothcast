@@ -9,6 +9,7 @@ import re
 
 import design_tokens
 import portal_reduce_motion
+import portal_screen_karaoke_js
 import smoothcast_assets
 import ui_tokens
 import version
@@ -60,7 +61,8 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
     """The standalone screen page. ``client_schema`` and ``client_build`` are the room's
     current page identity: joining is a browser write, and the room refuses browser
     writes that do not say which build they came from."""
-    return (_SCREEN_HTML.replace("__MIMES__", KNOWN_MIMES_JS)
+    return (_SCREEN_HTML.replace("/*KARAOKE_JS*/\n", portal_screen_karaoke_js.KARAOKE_JS)
+            .replace("__MIMES__", KNOWN_MIMES_JS)
             .replace("__SC_SCREEN_SCHEMA__", str(int(client_schema)))
             .replace("__SC_SCREEN_BUILD__", client_build if re.fullmatch(r"[0-9A-Za-z.+_-]{0,64}", client_build) else "")
             .replace("__SC_MOTION_KEY__", portal_reduce_motion.PREFERENCE_KEY)
@@ -145,6 +147,12 @@ html[__SC_MOTION_ATTR__] .bars i,html[__SC_MOTION_ATTR__] .dot{animation:none}
 #karaokeLine{font-size:clamp(1.4rem,5vw,3.6rem);font-weight:800;line-height:1.25}
 #karaokeNext{font-size:clamp(1rem,2.6vw,1.8rem);opacity:.85}
 #karaokeLine .sung{color:var(--accent);text-decoration:underline;text-underline-offset:.12em}
+#karaokeCadence{width:min(100%,42rem);box-sizing:border-box;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs) var(--sc-space-lg);text-align:center}
+#karaokeCadenceRail{height:34px;position:relative;margin:0 10px 2px;border-bottom:2px solid var(--media-text)}
+#karaokeBall{position:absolute;left:var(--cadence-x,0%);bottom:0;width:18px;height:18px;border:2px solid var(--media-text);border-radius:50%;background:var(--accent);transform:translate(-50%,var(--cadence-y,0px));box-shadow:0 0 9px var(--accent)}
+#karaokeCadenceLabel{font-size:.75rem;font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:reduce){#karaokeBall{transform:translate(-50%,0)}}
+html[__SC_MOTION_ATTR__] #karaokeBall{transform:translate(-50%,0)}
 #karaokeControls{display:flex;align-items:center;gap:var(--sc-space-xs);flex-wrap:wrap;justify-content:flex-end}
 #karaokePitchView{position:absolute;inset:16% 5% auto;text-align:center;pointer-events:none}
 #karaokePitchView output{display:inline-block;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs) var(--sc-space-lg);font-size:clamp(1rem,3vw,1.8rem);font-variant-numeric:tabular-nums}
@@ -206,10 +214,10 @@ a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 
 <div id="player" hidden><video id="video" playsinline preload="auto"></video>
 <div id="audioArt" hidden><div class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><p class="big" id="audioTitle"></p></div>
-<div id="karaokePitchView" hidden><output id="karaokePitchReadout" aria-label="Estimated live vocal pitch"></output></div><div id="karaokeView" hidden aria-label="Karaoke lyrics"><p id="karaokeLine"></p><p id="karaokeNext"></p></div>
+<div id="karaokePitchView" hidden><output id="karaokePitchReadout" aria-label="Estimated live vocal pitch"></output></div><div id="karaokeView" hidden aria-label="Karaoke lyrics"><div id="karaokeCadence" hidden><div id="karaokeCadenceRail" aria-hidden="true"><i id="karaokeBall"></i></div><span id="karaokeCadenceLabel">Lyric timing guide</span></div><p id="karaokeLine"></p><p id="karaokeNext"></p></div>
 <div id="banner" role="status" aria-live="polite" hidden></div>
 <div id="tools"><button class="ghost" id="karaokeLoad" type="button" title="Load a timed LRC lyric file on this screen only">Karaoke…</button><input type="file" id="karaokeFile" accept=".lrc,text/plain" hidden>
-<div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeAlign" type="button" title="Align the next displayed lyric to this exact playback position (within five seconds)">Align next line</button><button class="ghost" id="karaokeSave" type="button" title="Download a separate LRC copy with the corrected line and word timings">Save timing…</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="karaokePitchToggle" type="button" title="Use this browser’s microphone for local pitch analysis only; no recording or monitoring">Pitch tuner…</button><label id="karaokePitchReference" hidden>Guide Hz <input id="karaokePitchGuide" type="number" min="75" max="1000" step="0.1" placeholder="Auto note" title="Optional fixed reference frequency, not the song melody"></label><span id="karaokePitchStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
+<div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeAlign" type="button" title="Align the next displayed lyric to this exact playback position (within five seconds)">Align next line</button><button class="ghost" id="karaokeSave" type="button" title="Download a separate LRC copy with the corrected line and word timings">Save timing…</button><button class="ghost" id="karaokeCadenceToggle" type="button" aria-pressed="true" title="Show or hide the lyric timing ball; word timing is used only when supplied in the lyric file">Timing ball</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="karaokePitchToggle" type="button" title="Use this browser’s microphone for local pitch analysis only; no recording or monitoring">Pitch tuner…</button><label id="karaokePitchReference" hidden>Guide Hz <input id="karaokePitchGuide" type="number" min="75" max="1000" step="0.1" placeholder="Auto note" title="Optional fixed reference frequency, not the song melody"></label><span id="karaokePitchStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
 <div id="hud"><div class="title" id="hudTitle"></div><div class="bar"><i id="hudBar"></i></div>
 <div class="meta"><span id="hudState"></span><span id="hudTime"></span></div></div></div>
 
@@ -502,251 +510,7 @@ async function resumeFromBoard(){
   catch(err){if(err.status===401)done()}
 }
 resumeFromBoard();
-// #9594: screen-local timed lyrics. Never upload, fetch or guess vocal timing.
-function parseKaraokeLrc(text){
-  if(typeof text!=="string"||text.length>524288)return [];
-  const stamp=/^(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?$/;
-  const seconds=value=>{const m=stamp.exec(value);return m?60*Number(m[1])+Number(m[2])+Number("0."+(m[3]||"0")):null};
-  const rawLines=text.replace(/^\uFEFF/,"").split(/\r\n|\r|\n/),lines=[];
-  let offset=0,wordBudget=20000;
-  for(const raw of rawLines){
-    const m=/^\[offset:([+-]?\d{1,6})\]$/i.exec(raw.trim());
-    if(m)offset=Math.max(-60,Math.min(60,Number(m[1])/1000));
-  }
-  for(const raw of rawLines){
-    let body=raw.trim(),times=[];
-    while(body.startsWith("[")){
-      const m=/^\[([^\]]+)\]/.exec(body);if(!m)break;
-      const t=seconds(m[1]);if(t===null)break;
-      times.push(t);body=body.slice(m[0].length);
-      if(times.length>=5000)break;
-    }
-    if(!times.length)continue;
-    body=body.trim();
-    const parts=body.split(/<(\d{1,3}:[0-5]\d(?:[.:]\d{1,3})?)>/),words=[];
-    if(parts[0])words.push({t:times[0],text:parts[0]});
-    for(let i=1;i+1<parts.length;i+=2)if(parts[i+1])words.push({t:seconds(parts[i]),text:parts[i+1]});
-    const timed=parts.length>1&&words.every((w,i)=>w.t>=times[0]&&(!i||w.t>=words[i-1].t));
-    const plain=parts.filter((_,i)=>i%2===0).join("").slice(0,500);
-    const eligible=timed&&words.reduce((n,w)=>n+w.text.length,0)<=500;
-    for(const t of times){
-      if(lines.length>=5000)break;
-      const useWords=eligible&&words.length<=wordBudget;
-      if(useWords)wordBudget-=words.length;
-      lines.push({t:Math.max(0,t+offset),text:plain,words:useWords?words.map(w=>({t:Math.max(0,w.t+t-times[0]+offset),text:w.text})):[]});
-    }
-    if(lines.length>=5000)break;
-  }
-  return lines.sort((a,b)=>a.t-b.t);
-}
-// The next displayed line is the only target: never guess which lyric was sung.
-function karaokeAlign(lines,pos,delay){
-  if(!Number.isFinite(pos)||pos<0||!Number.isFinite(delay))return null;
-  const next=lines[karaokeAt(lines,pos,delay).line+1];
-  if(!next)return null;
-  const correction=pos-next.t;
-  return Math.abs(correction)<=5?correction:null;
-}
-// Save a separate, portable copy. Refuse timing the LRC parser cannot round-trip.
-function karaokeExport(lines,delay){
-  if(!lines.length||!Number.isFinite(delay)||Math.abs(delay)>5)return null;
-  const stamp=t=>{
-    const ms=Math.round((t+delay)*1000);
-    if(!Number.isSafeInteger(ms)||ms<0||ms>=60000000)return null;
-    const pad=(n,w)=>String(n).padStart(w,"0");
-    return pad(Math.floor(ms/60000),2)+":"+pad(Math.floor(ms/1000)%60,2)+"."+pad(ms%1000,3);
-  };
-  const output=[];
-  for(const row of lines){
-    const first=stamp(row.t);if(first===null)return null;
-    let body=row.text;
-    if(row.words.length){
-      const words=[];
-      for(const word of row.words){
-        const at=stamp(word.t);if(at===null)return null;
-        words.push("<"+at+">"+word.text);
-      }
-      body=words.join("");
-    }
-    output.push("["+first+"]"+body);
-  }
-  const text=output.join("\n")+"\n";
-  if(new TextEncoder().encode(text).length>524288)return null;
-  return text;
-}
-// Bounded monophonic fundamental estimator (YIN-style cumulative difference).
-// A low periodicity error is evidence of a periodic signal, not a singer identity.
-function karaokePitch(samples,rate){
-  if(!samples||samples.length>4096||samples.length<256||!Number.isFinite(rate)||rate<8000||rate>96000)return null;
-  const stride=Math.max(1,Math.floor(rate/12000)),hz=rate/stride;
-  const n=Math.floor(samples.length/stride),x=new Float64Array(n);
-  let mean=0;
-  for(let i=0;i<n;i++){
-    let sum=0;for(let j=0;j<stride;j++){const v=samples[i*stride+j];if(!Number.isFinite(v))return null;sum+=v}
-    x[i]=sum/stride;mean+=x[i];
-  }
-  mean/=n;let energy=0;
-  for(let i=0;i<n;i++){x[i]-=mean;energy+=x[i]*x[i]}
-  if(Math.sqrt(energy/n)<0.006)return null;
-  const lo=Math.max(2,Math.floor(hz/1000)),hi=Math.min(Math.ceil(hz/75),Math.floor(n/2)-1);
-  if(hi<=lo+2)return null;
-  const span=n-hi,d=new Float64Array(hi+1);let running=0;
-  d[0]=1;
-  for(let lag=1;lag<=hi;lag++){
-    let diff=0;for(let j=0;j<span;j++){const delta=x[j]-x[j+lag];diff+=delta*delta}
-    running+=diff;d[lag]=running>0?diff*lag/running:1;
-  }
-  let best=-1;
-  for(let lag=lo;lag<hi;lag++)if(d[lag]<0.15){
-    while(lag+1<hi&&d[lag+1]<d[lag])lag++;
-    best=lag;break;
-  }
-  if(best<=1||best>=hi)return null;
-  const a=d[best-1],b=d[best],c=d[best+1],curve=a-2*b+c;
-  const delta=curve>1e-12?Math.max(-0.5,Math.min(0.5,0.5*(a-c)/curve)):0;
-  const frequency=hz/(best+delta);
-  return frequency>=75&&frequency<=1000?{hz:frequency,periodicity:1-b}:null;
-}
-function karaokePitchNote(hz,reference){
-  if(!Number.isFinite(hz)||hz<75||hz>1000)return null;
-  const midi=Math.round(69+12*Math.log2(hz/440)),names=["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"];
-  const target=Number.isFinite(reference)&&reference>=75&&reference<=1000?reference:440*2**((midi-69)/12);
-  return {note:names[midi%12]+(Math.floor(midi/12)-1),cents:1200*Math.log2(hz/target)};
-}
-function karaokeAt(lines,pos,delay=0){
-  if(!Number.isFinite(pos)||!Number.isFinite(delay))return {line:-1,word:-1};
-  const t=pos-Math.max(-5,Math.min(5,delay));
-  function last(items){let lo=0,hi=items.length;while(lo<hi){const mid=(lo+hi)>>>1;if(items[mid].t<=t)lo=mid+1;else hi=mid}return lo-1}
-  const line=last(lines);return {line,word:line<0?-1:last(lines[line].words)};
-}
-(()=>{
-  const picker=$("karaokeFile"),load=$("karaokeLoad"),view=$("karaokeView"),controls=$("karaokeControls"),
-        line=$("karaokeLine"),next=$("karaokeNext"),note=$("karaokeStatus");
-  if(!picker||!load||!view||!controls||!line||!next||!note)return;
-  let owner=null,session="",lines=[],delay=0,revision=0,painted="";
-  function message(text){note.textContent=text;note.hidden=!text}
-  function clear(){
-    revision++;lines=[];delay=0;painted="";picker.value="";
-    controls.hidden=true;view.hidden=true;line.textContent="";next.textContent="";message("");
-  }
-  function sync(){
-    globalThis.scKaraokePitchSync?.();
-    if(owner!==current||session!==csrf){clear();owner=current;session=csrf}
-    if(!owner||!session||!lines.length||video.ended){view.hidden=true;return}
-    const at=karaokeAt(lines,position(),delay),key=at.line+":"+at.word;
-    view.hidden=false;
-    if(key===painted)return;
-    painted=key;
-    const row=lines[at.line];
-    line.textContent=row?row.text:"";
-    if(row&&row.words.length){
-      line.textContent="";
-      row.words.forEach((w,i)=>{const span=document.createElement("span");span.textContent=w.text;
-        if(i<=at.word)span.className="sung";line.append(span)});
-    }
-    line.hidden=!row||!row.text;
-    next.textContent=lines[at.line+1]?.text||"";next.hidden=!next.textContent;
-  }
-  globalThis.scKaraokeSync=sync;
-  load.addEventListener("click",event=>{event.stopPropagation();sync();if(owner&&session)picker.click()});
-  picker.addEventListener("change",async()=>{
-    sync();const file=picker.files?.[0],ticket=++revision,track=owner,token=session;
-    picker.value="";
-    if(!file||!track||!token)return;
-    if(file.size>524288){message("Choose a timed LRC file under 512 KiB.");return}
-    try{
-      const parsed=parseKaraokeLrc(await file.text());
-      if(ticket!==revision||current!==track||csrf!==token)return;
-      if(!parsed.length){message("No timed lyrics found. Choose a timestamped LRC file.");return}
-      lines=parsed;delay=0;painted="";controls.hidden=false;message("Lyrics timing: 0.00 s");sync();
-    }catch(_){if(ticket===revision&&current===track&&csrf===token)message("Could not read the lyric file.")}
-  });
-  function setDelay(value){sync();if(!lines.length)return;delay=Math.max(-5,Math.min(5,value));message("Lyrics timing: "+(delay>0?"+":"")+delay.toFixed(2)+" s");sync()}
-  function nudge(delta){setDelay(delay+delta)}
-  $("karaokeEarlier").addEventListener("click",e=>{e.stopPropagation();nudge(-0.25)});
-  $("karaokeLater").addEventListener("click",e=>{e.stopPropagation();nudge(0.25)});
-  $("karaokeAlign").addEventListener("click",e=>{
-    e.stopPropagation();sync();if(!lines.length)return;
-    const corrected=karaokeAlign(lines,position(),delay);
-    if(corrected===null){message("No next lyric within five seconds of its original timing.");return}
-    setDelay(corrected);
-  });
-  $("karaokeSave").addEventListener("click",e=>{
-    e.stopPropagation();sync();if(!lines.length)return;
-    const data=karaokeExport(lines,delay);
-    if(data===null){message("Adjusted lyrics cannot be saved in LRC format. Try a smaller timing correction.");return}
-    const link=document.createElement("a"),url=URL.createObjectURL(new Blob([data],{type:"text/plain;charset=utf-8"}));
-    link.href=url;link.download="karaoke-adjusted.lrc";
-    document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
-  });
-  $("karaokeReset").addEventListener("click",e=>{e.stopPropagation();setDelay(0)});
-  $("karaokeClear").addEventListener("click",e=>{e.stopPropagation();clear()});
-  for(const event of ["timeupdate","seeking","seeked","loadedmetadata","playing","pause","ended","emptied"])video.addEventListener(event,sync);
-  sync();
-})();
-// Explicit opt-in pitch practice, independent of playback and the lyric file.
-(()=>{
-  if(typeof navigator==="undefined"||typeof window==="undefined")return;
-  const toggle=$("karaokePitchToggle"),view=$("karaokePitchView"),readout=$("karaokePitchReadout"),
-    guide=$("karaokePitchGuide"),reference=$("karaokePitchReference"),status=$("karaokePitchStatus");
-  if(!toggle||!view||!readout||!guide||!reference||!status)return;
-  let active=null;
-  const message=text=>{status.textContent=text;status.hidden=!text};
-  const stopTracks=stream=>{for(const track of stream?.getTracks()||[])track.stop()};
-  function stop(text=""){
-    const run=active;active=null;
-    if(run){clearInterval(run.timer);stopTracks(run.stream);if(run.context)void run.context.close().catch(()=>{})}
-    toggle.textContent="Pitch tuner…";reference.hidden=true;view.hidden=true;readout.textContent="";message(text);
-  }
-  function owns(run){return active===run&&run.item===current&&run.session===csrf&&!document.hidden&&!video.ended}
-  function sync(){if(active&&!owns(active))stop()}
-  globalThis.scKaraokePitchSync=sync;
-  function sample(run){
-    if(!owns(run)){sync();return}
-    try{
-      const track=run.stream.getAudioTracks()[0];
-      if(!track||track.readyState!=="live"){stop("Audio input ended.");return}
-      if(track.muted||run.context.state!=="running"){readout.textContent="Input unavailable";return}
-      run.analyser.getFloatTimeDomainData(run.samples);
-      const pitch=karaokePitch(run.samples,run.context.sampleRate);
-      if(!pitch){readout.textContent="No clear note";return}
-      const target=guide.valueAsNumber, note=karaokePitchNote(pitch.hz,target);
-      const fixed=Number.isFinite(target)&&target>=75&&target<=1000;
-      if(!note)return;
-      const cents=Math.round(note.cents);
-      readout.textContent=note.note+" · "+pitch.hz.toFixed(1)+" Hz · "+(cents>0?"+":"")+cents+" cents "+(fixed?"to guide":"to nearest note");
-    }catch(_){stop("Pitch analysis stopped.")}
-  }
-  toggle.addEventListener("click",async event=>{
-    event.stopPropagation();sync();
-    if(active){stop("Pitch tuner stopped.");return}
-    if(!current||!csrf||document.hidden||video.ended)return;
-    const Audio=window.AudioContext||window.webkitAudioContext;
-    if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia||!Audio){
-      message("Pitch tuner needs a secure browser with microphone access.");return;
-    }
-    const run={item:current,session:csrf};active=run;toggle.textContent="Cancel pitch tuner";
-    message("Waiting for microphone permission. Audio stays on this device.");
-    try{
-      const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false},video:false});
-      if(!owns(run)){stopTracks(stream);if(active===run)stop();return}
-      run.stream=stream;run.context=new Audio();
-      await run.context.resume();
-      if(!owns(run)){if(active===run)stop();return}
-      const analyser=run.analyser=run.context.createAnalyser();
-      analyser.fftSize=run.context.sampleRate>48000?4096:2048;
-      run.samples=new Float32Array(analyser.fftSize);
-      run.source=run.context.createMediaStreamSource(stream);run.source.connect(analyser); // never connect to destination
-      for(const track of stream.getAudioTracks())track.addEventListener("ended",()=>{if(active===run)stop("Audio input ended.")});
-      toggle.textContent="Stop pitch tuner";reference.hidden=false;view.hidden=false;
-      message("Local pitch only. Choose a fixed guide or use the nearest note.");
-      sample(run);if(active===run)run.timer=setInterval(()=>sample(run),100);
-    }catch(_){if(active===run)stop("Microphone unavailable or permission declined.")}
-  });
-  document.addEventListener("visibilitychange",sync);
-  window.addEventListener("pagehide",()=>stop());
-  for(const event of ["ended","emptied"])video.addEventListener(event,sync);
-})();
+/*KARAOKE_JS*/
 </script></body></html>
 """
 
