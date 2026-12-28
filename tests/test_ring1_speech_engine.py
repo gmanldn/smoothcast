@@ -211,6 +211,33 @@ def test_unknown_duration_and_fragmentation_do_not_fabricate_progress(monkeypatc
     assert progress.snapshot(now=10, running=True, full=True)["processed_seconds"] is None
 
 
+def test_full_transcript_eta_waits_for_stage_measurements(tmp_path, monkeypatch):
+    film = tmp_path / "a.mkv"
+    film.write_bytes(b"x")
+    speech, child = engine(tmp_path)
+    monkeypatch.setattr(speech, "_spawn", lambda *_args: None)
+    assert speech.start(str(film), 0, 100, "ffmpeg") == ""
+
+    def feed(first, last):
+        # Pause the child reader after emitting each batch without ending the job.
+        for start in range(first, last, 10):
+            yield json.dumps({"analysis": {"start": start, "end": start + 10, "elapsed": 2}})
+
+    def rows():
+        yield from feed(0, 40)
+        speech.keep_whole()
+        progress = speech.view(str(film), None)["analysis"]
+        assert progress["processed_seconds"] == 40
+        assert progress["eta_seconds"] is None
+        yield from feed(40, 60)
+        speech.keep_whole()  # Repeated full-file requests must retain stage evidence.
+        yield from feed(60, 80)
+        assert speech.view(str(film), None)["analysis"]["eta_seconds"] == [4, 4]
+
+    child.stdout = rows()
+    speech._follow(child, speech._cues, io.StringIO())
+
+
 def test_analysis_progress_is_tied_to_the_active_child(tmp_path):
     film = tmp_path / "a.mkv"
     film.write_bytes(b"x")
