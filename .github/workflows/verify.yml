@@ -21,6 +21,10 @@ on:
         description: Optional exact prepared reconciliation SHA on a create-only candidates/recovery ref
         type: string
         default: ''
+      candidate_untagged:
+        description: Test candidate_sha before its tag exists (tag inputs must be blank; never release proof)
+        type: boolean
+        default: false
   # Reused by qualify-test.yml, which forces the full lane on an exact develop SHA.
   workflow_call:
     inputs:
@@ -58,6 +62,7 @@ jobs:
       revision: ${{ steps.scope.outputs.revision }}
       candidate: ${{ steps.scope.outputs.candidate }}
       macos_advisory: ${{ steps.scope.outputs.macos_advisory }}
+      evidence_mode: ${{ steps.scope.outputs.evidence_mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,15 +80,17 @@ jobs:
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
           CANDIDATE_TAG_OBJECT: ${{ inputs.candidate_tag_object }}
           CANDIDATE_RECONCILIATION_HEAD: ${{ inputs.candidate_reconciliation_head }}
+          CANDIDATE_UNTAGGED: ${{ inputs.candidate_untagged }}
         run: |
           set -euo pipefail
-          if [ -n "$CANDIDATE_SHA$CANDIDATE_TAG$CANDIDATE_TAG_OBJECT$CANDIDATE_RECONCILIATION_HEAD" ]; then
+          if [ "$CANDIDATE_UNTAGGED" = true ] ||
+             [ -n "$CANDIDATE_SHA$CANDIDATE_TAG$CANDIDATE_TAG_OBJECT$CANDIDATE_RECONCILIATION_HEAD" ]; then
             test "$GITHUB_REPOSITORY" = gmanldn/smoothcast
             test "$GITHUB_EVENT_NAME" = workflow_dispatch
             test "$GITHUB_REF" = refs/heads/develop
             test "$GITHUB_RUN_ATTEMPT" = 1
             python3 scripts/ci/candidate_verify.py >> "$GITHUB_OUTPUT"
-            echo 'Exact annotated candidate: full read-only evidence matrix.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Exact candidate: full read-only evidence matrix.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           printf 'revision=%s\ncandidate=false\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
@@ -178,6 +185,7 @@ jobs:
     timeout-minutes: 15
     env:
       SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
+      SC_EVIDENCE_MODE: ${{ needs.scope.outputs.evidence_mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -265,7 +273,7 @@ jobs:
           exit "$code"
       - name: Bind successful Verify JUnit to this run attempt
         shell: bash
-        run: printf '%s %s %s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > verify-identity.txt
+        run: printf '%s %s %s%s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "${SC_EVIDENCE_MODE:+ $SC_EVIDENCE_MODE}" > verify-identity.txt
       - name: Preserve complete focused evidence, including ordinary red runs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -375,6 +383,7 @@ jobs:
     timeout-minutes: 15
     env:
       SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
+      SC_EVIDENCE_MODE: ${{ needs.scope.outputs.evidence_mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -400,7 +409,7 @@ jobs:
         run: python -m pytest -q tests/perf -s -p no:cacheprovider --junitxml=search-performance.xml
       - name: Bind successful Verify JUnit to this run attempt
         shell: bash
-        run: printf '%s %s %s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > verify-identity.txt
+        run: printf '%s %s %s%s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "${SC_EVIDENCE_MODE:+ $SC_EVIDENCE_MODE}" > verify-identity.txt
       - name: Preserve JUnit evidence for baseline-relative qualification
         timeout-minutes: 5
         if: always()
@@ -539,6 +548,7 @@ jobs:
     # Dedicated hosted runner: no desktop or live receiver to yield CPU/I/O to.
     env:
       SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
+      SC_EVIDENCE_MODE: ${{ needs.scope.outputs.evidence_mode }}
       SMOOTHCAST_TEST_PRIORITY: normal
     strategy:
       fail-fast: false
@@ -616,7 +626,7 @@ jobs:
 
       - name: Bind successful Verify JUnit to this run attempt
         shell: bash
-        run: printf '%s %s %s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > verify-identity.txt
+        run: printf '%s %s %s%s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "${SC_EVIDENCE_MODE:+ $SC_EVIDENCE_MODE}" > verify-identity.txt
       - name: Preserve JUnit evidence for baseline-relative qualification
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -729,6 +739,7 @@ jobs:
         os: [ubuntu-24.04, macos-15, windows-2025]
     env:
       SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
+      SC_EVIDENCE_MODE: ${{ needs.scope.outputs.evidence_mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -772,7 +783,7 @@ jobs:
         run: python -m pytest -q tests/test_homebrew_verify.py --junitxml=setup-junit/homebrew.xml
       - name: Bind successful Verify JUnit to this run attempt
         shell: bash
-        run: printf '%s %s %s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > setup-junit/verify-identity.txt
+        run: printf '%s %s %s%s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "${SC_EVIDENCE_MODE:+ $SC_EVIDENCE_MODE}" > setup-junit/verify-identity.txt
       - name: Preserve JUnit evidence for baseline-relative qualification
         timeout-minutes: 5
         if: always()
@@ -830,6 +841,7 @@ jobs:
     # Dedicated hosted runner: no desktop or live receiver to yield CPU/I/O to.
     env:
       SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
+      SC_EVIDENCE_MODE: ${{ needs.scope.outputs.evidence_mode }}
       SMOOTHCAST_TEST_PRIORITY: normal
     strategy:
       fail-fast: false
@@ -890,7 +902,7 @@ jobs:
           python -m pytest -q tests "${coverage_args[@]}" -p no:cacheprovider --tb=short --durations=25 -n logical --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=regression-results.xml || code=$?
           printf '%s\n' "$code" > regression-exit.txt
           if [ -f regression-case-receipt.json ]; then python -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" regression-case-receipt.json > regression-case-receipt.sha256; fi
-          printf '%s %s %s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > regression-identity.txt
+          printf '%s %s %s%s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "${SC_EVIDENCE_MODE:+ $SC_EVIDENCE_MODE}" > regression-identity.txt
           exit "$code"
       - name: Per-module coverage ratchet for the Settings catalogue
         if: matrix.os == 'ubuntu-24.04'
@@ -1026,6 +1038,7 @@ jobs:
     timeout-minutes: 5
     env:
       SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
+      SC_EVIDENCE_MODE: ${{ needs.scope.outputs.evidence_mode }}
       SMOOTHCAST_TEST_CONTEXT: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1051,7 +1064,7 @@ jobs:
           # merge_shards writes XML only after validating all expected pieces.
           # Bind the aggregate even on a normal red merge for independent closure.
           if [ -s "$RUNNER_TEMP/browser-journeys.xml" ]; then
-            printf '%s %s %s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/browser-identity.txt"
+            printf '%s %s %s%s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "${SC_EVIDENCE_MODE:+ $SC_EVIDENCE_MODE}" > "$RUNNER_TEMP/browser-identity.txt"
           fi
           test "$status" = 0
           test "$SHARDS" = success
