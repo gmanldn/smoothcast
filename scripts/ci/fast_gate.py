@@ -75,9 +75,11 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     "test_ring1_core_functionality.py",
     # #10100: a source edit must not silently strand a curated reliability mutation.
     "test_reliability_mutation_anchors.py",
+    # #10370: keep the GTK deletion manifest in sync with every new GUI-source test.
+    "test_gtk_deletion_manifest.py",
     # #9223: a new skipped test must say which platform, tool or hardware it needs.
     "test_skip_ratchet.py"))
-MAX_EARLY_WARNING_TESTS = 46
+MAX_EARLY_WARNING_TESTS = 47
 # #8882: the quick guards any src/ change can break. Ship runs them first, in one
 # process: as separate files they queued for test slots and a busy host ran none.
 SOURCE_GUARDS = tuple("tests/" + name for name in (
