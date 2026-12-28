@@ -111,12 +111,18 @@ def safe_position(position: float | None, duration: float | None = None) -> floa
     """Resume point: finite, non-negative, never past the end."""
     if isinstance(position, bool) or not isinstance(position, (int, float)):
         return 0.0
-    value = float(position)
+    try:
+        value = float(position)   # huge ints overflow here; treat like inf
+    except OverflowError:
+        return 0.0
     if not math.isfinite(value) or value < 0:
         return 0.0
-    if isinstance(duration, (int, float)) and not isinstance(duration, bool) \
-            and math.isfinite(duration) and duration > 0:
-        value = min(value, float(duration))
+    try:
+        if isinstance(duration, (int, float)) and not isinstance(duration, bool) \
+                and math.isfinite(duration) and duration > 0:
+            value = min(value, float(duration))
+    except OverflowError:  # unbounded duration: no end to clamp to
+        pass
     return value
 
 
@@ -142,7 +148,13 @@ def plan_recovery(ctx: FailureContext) -> RecoveryPlan:
     position = safe_position(ctx.position, ctx.duration)
     device, mode = _clean(ctx.device), ctx.mode
     failures: dict[tuple[str, str], int] = {}
-    for pair in ctx.tried[:64]:
+    for entry in ctx.tried[:64]:
+        # History is keyed like the options: a name with stray whitespace or control
+        # characters must still match, or the two-failure loop guard never trips.
+        if (not isinstance(entry, (tuple, list)) or len(entry) != 2
+                or not all(isinstance(part, str) for part in entry)):
+            continue
+        pair = (_clean(entry[0]), entry[1])
         failures[pair] = failures.get(pair, 0) + 1
     failures[(device, mode)] = failures.get((device, mode), 0) + 1  # ``tried`` excludes this failure
     options: list[RecoveryOption] = []

@@ -18,7 +18,7 @@ def _ahead(value) -> float | None:
     """A finite, bounded buffer-ahead value, or ``None`` when unavailable."""
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(number):
         return None

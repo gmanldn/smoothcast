@@ -137,3 +137,19 @@ def test_rows_bound_missing_names():
     out = link_diagnostics.rows({"youtube": {"missing": ["n" * 5000] * 3 + [f"t{i}" for i in range(100)]}}, platform="linux")
     assert len(out[0]["repair"]) <= link_diagnostics._MAX_MISSING
     assert len(out[0]["summary"]) < 1000
+
+
+def test_describe_switches_survives_room_capabilities_failure(monkeypatch):
+    monkeypatch.setattr(acquisition.shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+
+    class _Jobs:
+        def capabilities(self):
+            raise RuntimeError("room gone")
+
+    class _Owner:
+        _portal = type("P", (), {"server": type("S", (), {"link_jobs": _Jobs()})()})()
+
+    switches = {"portal_link_youtube": _Switch(), "portal_link_magnet": _Switch()}
+    diag.describe_switches(_Owner(), {}, switches)
+    assert switches["portal_link_youtube"].text.endswith("Changes apply after a room restart.")

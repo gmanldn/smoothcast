@@ -18,6 +18,7 @@ import tempfile
 import time
 
 import cache_policy
+import paths
 import streamer
 import process_identity
 
@@ -28,6 +29,8 @@ class Process:
     kind: str
     start_ticks: int
     argv: tuple[str, ...]
+    scope: str | None = None  # launch-time media worker namespace (#8265)
+    scope_known: bool = True  # None is legacy only after a successful environment read
 
 
 @dataclass
@@ -39,15 +42,36 @@ class CleanupReport:
     temp_dirs_removed: int = 0
     errors: list[str] = field(default_factory=list)
     retained_stream: bool = False
+    scope_unverified: bool = False
+
+
+# Only the isolated explicit-maintenance child supplies additional exact
+# registered application paths. No executable-name-only matching is allowed.
+EXTRA_SERVER_SCRIPTS: tuple[str, ...] = ()
+
+
+def _server_script(argv: tuple[str, ...]) -> str:
+    return argv[1] if len(argv) > 1 and argv[1] in EXTRA_SERVER_SCRIPTS else str(streamer.SERVER_SCRIPT)
 
 
 def process_kind(argv: tuple[str, ...]) -> str | None:
     """Only helper roles with project-specific markers, not generic catt."""
     kind = process_identity.role_of(
-        argv, server_script=str(streamer.SERVER_SCRIPT),
+        argv, server_script=_server_script(argv),
         progress_file=str(streamer.PROGRESS_FILE),
     )
     return kind if kind in {"server", "encoder", "monitor", "local"} else None
+
+def _scope_from_environ(raw: bytes) -> str | None:
+    """Distinguish verified absence from malformed or ambiguous scope."""
+    prefix = (paths.MEDIA_WORKER_ENV + "=").encode()
+    values = [item[len(prefix):] for item in raw.split(b"\0") if item.startswith(prefix)]
+    if not values:
+        return None
+    if len(values) != 1 or not re.fullmatch(rb"[0-9a-f]{32}", values[0]):
+        raise ValueError("invalid helper namespace")
+    return values[0].decode("ascii")
+
 
 def _start_ticks(stat_text: str) -> int:
     # /proc/<pid>/stat field 2 (comm) can contain whitespace/parentheses.
@@ -70,7 +94,11 @@ def inspect_process(pid: int, proc_root: Path = Path("/proc")) -> Process | None
         if kind is None:
             return None
         start_ticks = _start_ticks((location / "stat").read_text())
-        return Process(pid, kind, start_ticks, argv)
+        try:
+            scope = _scope_from_environ((location / "environ").read_bytes())
+        except (OSError, ValueError):
+            return Process(pid, kind, start_ticks, argv, scope_known=False)
+        return Process(pid, kind, start_ticks, argv, scope)
     except (OSError, ValueError, IndexError):
         return None
 
@@ -83,8 +111,16 @@ def inspect_portable(pid: int) -> Process | None:
     kind = process_kind(identity.argv)
     if kind is None:
         return None
+    ps = process_identity.psutil
+    try:
+        scope = ps.Process(pid).environ().get(paths.MEDIA_WORKER_ENV)
+        if scope is not None and (not isinstance(scope, str) or not re.fullmatch(r"[0-9a-f]{32}", scope)):
+            raise ValueError("invalid helper namespace")
+    except (OSError, ValueError, AttributeError, getattr(ps, "Error", OSError)):
+        return Process(identity.pid, kind, round(identity.created_at * 1_000_000),
+                       identity.argv, scope_known=False)
     return Process(identity.pid, kind, round(identity.created_at * 1_000_000),
-                   identity.argv)
+                   identity.argv, scope)
 
 
 def discover_portable() -> list[Process]:
@@ -113,12 +149,25 @@ def discover(proc_root: Path = Path("/proc")) -> list[Process]:
             if (process := inspect_process(pid, proc_root)) is not None]
 
 
+def _current_process(process: Process, proc_root: Path) -> Process | None:
+    return (inspect_process(process.pid, proc_root)
+            if platform.system() == "Linux" else inspect_portable(process.pid))
+
+
 def _same_process(process: Process, proc_root: Path) -> bool:
-    current = (inspect_process(process.pid, proc_root)
-               if platform.system() == "Linux" else inspect_portable(process.pid))
+    current = _current_process(process, proc_root)
     return bool(current and current.kind == process.kind
                 and current.start_ticks == process.start_ticks
-                and current.argv == process.argv)
+                and current.argv == process.argv
+                and process.scope_known and current.scope_known
+                and current.scope == process.scope)
+
+
+def _still_present(process: Process, proc_root: Path) -> bool:
+    # A failed exact-identity check followed by evidence of the same birth
+    # is not proof of exit, even if the second environment read recovers.
+    current = _current_process(process, proc_root)
+    return bool(current and current.start_ticks == process.start_ticks)
 
 
 def _stop_orphans(processes: list[Process], proc_root: Path,
@@ -131,7 +180,8 @@ def _stop_orphans(processes: list[Process], proc_root: Path,
                 process.pid, process.kind,
                 expected_start=process.start_ticks / 1_000_000,
                 expected_argv=process.argv,
-                server_script=str(streamer.SERVER_SCRIPT),
+                expected_environment={paths.MEDIA_WORKER_ENV: process.scope},
+                server_script=_server_script(process.argv),
                 progress_file=str(streamer.PROGRESS_FILE),
                 force=force,
             )
@@ -142,6 +192,15 @@ def _stop_orphans(processes: list[Process], proc_root: Path,
             report.errors.append(f"signal {process.pid}: {exc}")
             return False
 
+    def unresolved_scope(process: Process) -> bool:
+        if not _still_present(process, proc_root):
+            return False
+        report.scope_unverified = True
+        if process.pid not in report.unresolved:
+            report.unresolved.append(process.pid)
+            report.errors.append(f"helper {process.pid} namespace unverified; preserving media")
+        return True
+
     def wait_for_exit(pending: list[Process], timeout: float) -> list[Process]:
         deadline = time.monotonic() + max(0.0, timeout)
         while True:
@@ -149,7 +208,7 @@ def _stop_orphans(processes: list[Process], proc_root: Path,
             for process in pending:
                 if _same_process(process, proc_root):
                     remaining.append(process)
-                else:
+                elif not unresolved_scope(process):
                     report.stopped.append(process.pid)
             delay = deadline - time.monotonic()
             if not remaining or delay <= 0:
@@ -162,6 +221,8 @@ def _stop_orphans(processes: list[Process], proc_root: Path,
         if _same_process(process, proc_root):
             send(process, False)
             pending.append(process)
+        else:
+            unresolved_scope(process)
     pending = wait_for_exit(pending, grace)
     for process in pending:
         if _same_process(process, proc_root):
@@ -185,7 +246,25 @@ def cleanup_before_window(
     # signal arbitrary saved PIDs with Windows os.kill semantics.
     if platform.system() != "Linux" and process_identity.psutil is None:
         return report
-    processes = discover(proc_root)
+    try:
+        own_scope = paths.media_worker_id()
+    except ValueError:
+        return report  # malformed namespace: never guess which helpers are ours
+    discovered = discover(proc_root)
+    unknown = [p.pid for p in discovered if not p.scope_known]
+    if unknown:
+        # An unknown helper could own the live playlist or scratch data. Do
+        # not treat unreadable ownership as an ordinary legacy session.
+        report.preserved = sorted(p.pid for p in discovered)
+        report.unresolved = sorted(unknown)
+        report.scope_unverified = True
+        report.errors.append("helper namespace unverified; preserving media")
+        return report
+    # Helpers launched under another media worker namespace belong to that
+    # worker: never stop them, and keep their scratch (monitor) directories.
+    foreign = [p for p in discovered if p.scope != own_scope]
+    processes = [p for p in discovered if p.scope == own_scope]
+    report.preserved = sorted(p.pid for p in foreign)
     state = streamer.load_session()
     by_pid = {p.pid: p for p in processes}
     saved_server = by_pid.get(state.server_pid) if state else None
@@ -207,10 +286,12 @@ def cleanup_before_window(
         protected.update(p.pid for p in processes if p.kind == "server")
         if (saved_encoder := by_pid.get(state.ffmpeg_pid)) and saved_encoder.kind == "encoder":
             protected.add(saved_encoder.pid)
-    report.preserved = sorted(protected)
+    report.preserved = sorted(protected | set(report.preserved))
     _stop_orphans([p for p in processes if p.pid not in protected],
                   proc_root, report, grace)
 
+    if report.scope_unverified:
+        return report  # changed ownership during signal revalidation
     hls_busy = any(by_pid[pid].kind in {"server", "encoder"} for pid in report.unresolved)
     if not hls_busy and (not report.retained_stream or (state and state.mode == "direct")):
         # A retained direct cast needs session.json, but none of the obsolete
@@ -235,6 +316,19 @@ def cleanup_before_window(
                     report.files_removed += 1
             except OSError as exc:
                 report.errors.append(f"cleanup {file.name}: {exc}")
+        # A crash before stop() leaves the per-cast subtitle font directories.
+        # Only SmoothCast's own fonts-<token> names; never follow a symlink.
+        for fonts in root.glob("fonts-*"):
+            try:
+                if (re.fullmatch(r"fonts-[0-9a-f]{32}", fonts.name)
+                        and fonts.is_dir() and not fonts.is_symlink()):
+                    for child in fonts.iterdir():
+                        if child.is_file() and not child.is_symlink():
+                            child.unlink()
+                    fonts.rmdir()
+                    report.files_removed += 1
+            except OSError as exc:
+                report.errors.append(f"cleanup {fonts.name}: {exc}")
 
     # A crash seconds before startup must not leave temporary meter debris.
     # Only remove our own directories, never those referenced by a still-live
@@ -246,6 +340,7 @@ def cleanup_before_window(
     )
     surviving = [p for p in processes if p.kind == "monitor"
                  and p.pid not in report.stopped]
+    surviving += [p for p in foreign if p.kind == "monitor"]
     try:
         # DLNA conversions leave a multi-GB scratch MP4 if the app is killed;
         # sweep those too, but only once old enough not to be in preparation.

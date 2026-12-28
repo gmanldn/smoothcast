@@ -19,7 +19,7 @@ def test_bass_boost_builds_shelf_and_headroom_limiter():
 
 def test_all_three_in_order_and_no_double_filtering_with_tenband():
     chain = tk.filter_args({"treble": 3, "bass": 2, "mid": -1})[1].split(",")
-    assert [c.split("=")[0] for c in chain][:3] == ["bass", "equalizer", "treble"]
+    assert [c.split("=")[0] for c in chain][:4] == ["aformat", "bass", "equalizer", "treble"]
     assert tk.compose({"bass": 5}, True) == ([], "Tone knobs are off while the 10-band equaliser is on.")
     assert tk.compose({"bass": 5}, False)[0]
 

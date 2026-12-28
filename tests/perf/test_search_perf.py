@@ -26,10 +26,9 @@ import library_replication as lr
 import replica_store as rs
 import search_engine as se
 from perf import synthetic_library as sl
+from perf.gate import SKIP_UNLESS_PERF
 
-ENABLED = bool(os.environ.get("SMOOTHCAST_PERF"))
-pytestmark = [pytest.mark.perf, pytest.mark.skipif(
-    not ENABLED, reason="performance gates run with SMOOTHCAST_PERF=1")]
+pytestmark = [pytest.mark.perf, SKIP_UNLESS_PERF]
 SLACK = float(os.environ.get("SMOOTHCAST_PERF_SLACK") or 1.0)
 LIBRARY = 100_000
 RUNS = 7
@@ -118,3 +117,33 @@ def test_snapshot_of_100k_entries_is_fast_and_small(world):
     assert entries == LIBRARY
     assert compressed <= 15 * 1024 * 1024                # transfer size budget, no slack
     assert seconds <= 10 * SLACK
+
+
+def test_full_local_library_broad_search_pages_without_duplicates(tmp_path):
+    """At the production row limit, exhaust the bounded 500-candidate search window."""
+    indexer = li.LibraryIndexer(tmp_path / "maximum.sqlite3", probe=lambda p: {})
+    try:
+        indexer.set_folders([lf.LibraryFolder("f_1", str(tmp_path), "Lib", "auto", True)])
+        # Two deterministic batches keep fixture construction memory bounded.
+        sl.fill_local(indexer._conn, li.MAX_ENTRIES // 2, seed=11)
+        sl.fill_local(indexer._conn, li.MAX_ENTRIES - li.MAX_ENTRIES // 2, seed=12)
+        indexer._conn.execute("ANALYZE")
+        assert indexer.count() == li.MAX_ENTRIES
+        cursor, seen = None, []
+        for _ in range(5):
+            result = se.search(indexer._conn, "kind:music", 100, cursor, deadline=5)
+            assert result["partial"] is False
+            songs = [item for group in result["groups"] if group["type"] == "songs"
+                     for item in group["items"]]
+            assert len(songs) == 100
+            assert all(item["kind"] == "music" for item in songs)
+            seen.extend(item["id"] for item in songs)
+            cursor = result["next"]
+        assert cursor is None
+        assert len(seen) == len(set(seen)) == 500
+        first = se.search(indexer._conn, "kind:music", 100, deadline=5)
+        assert [item["id"] for group in first["groups"] if group["type"] == "songs"
+                for item in group["items"]] == seen[:100]
+        assert se.search(indexer._conn, "xyzzyq", 100, deadline=5)["groups"] == []
+    finally:
+        indexer._conn.close()

@@ -23,6 +23,7 @@ class FakeProcess:
         self.argv = tuple(argv)
         self.started = created
         self.owner = user
+        self.environment = {}
         self.actions = []
 
     def oneshot(self):
@@ -36,6 +37,9 @@ class FakeProcess:
 
     def username(self):
         return self.owner
+
+    def environ(self):
+        return dict(self.environment)
 
     def terminate(self):
         self.actions.append("TERM")
@@ -122,6 +126,14 @@ def test_snapshot_requires_same_user_command_and_birth_timestamp(monkeypatch):
     assert identity.snapshot(0) is None
 
 
+def test_self_birth_read_does_not_make_self_an_orphan_candidate(monkeypatch):
+    monkeypatch.setattr(identity, "psutil", fake_psutil())
+    assert identity.start_time(os.getpid()) == 1234.5
+    assert identity.snapshot(os.getpid()) is None
+    monkeypatch.setattr(identity, "psutil", None)
+    assert identity.start_time(os.getpid()) == 0.0
+
+
 def test_exact_birthday_prevents_pid_reuse_even_with_identical_command(monkeypatch):
     old = ffmpeg()
     monkeypatch.setattr(identity, "psutil", fake_psutil(old))
@@ -148,6 +160,23 @@ def test_direct_signal_refuses_foreign_user_reused_pid_and_argv_mutation(monkeyp
     assert not identity.signal_verified(p.pid, "encoder", force=True, **kwargs)
     p.argv = kwargs["expected_argv"]
     p.owner = "someone-else"
+    assert not identity.signal_verified(p.pid, "encoder", force=True, **kwargs)
+    assert p.actions == ["TERM"]
+
+
+def test_direct_signal_rechecks_media_worker_namespace_at_signal_boundary(monkeypatch):
+    p = ffmpeg()
+    p.environment = {"SMOOTHCAST_MEDIA_WORKER": "a" * 32}
+    monkeypatch.setattr(identity, "psutil", fake_psutil(p))
+    kwargs = dict(
+        expected_start=p.started, expected_argv=p.argv,
+        expected_environment={"SMOOTHCAST_MEDIA_WORKER": "a" * 32},
+        server_script=str(streamer.SERVER_SCRIPT),
+        progress_file=str(streamer.PROGRESS_FILE),
+    )
+    assert identity.signal_verified(p.pid, "encoder", **kwargs)
+    assert p.actions == ["TERM"]
+    p.environment["SMOOTHCAST_MEDIA_WORKER"] = "b" * 32
     assert not identity.signal_verified(p.pid, "encoder", force=True, **kwargs)
     assert p.actions == ["TERM"]
 

@@ -738,3 +738,208 @@ def test_commit_mark_hardlink_is_refused_without_mutation(tmp_path):
         room_journal.open_store(path)
     assert path.read_bytes() == before
     assert mark.read_bytes() == alias.read_bytes() == watermark
+
+
+def _raw_record(fields):
+    import zlib
+    payload = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()
+    return b"%08x %s\n" % (zlib.crc32(payload), payload)
+
+
+def _seed(path, count):
+    journal = room_journal.RoomJournal(path)
+    for event in _events(count):
+        assert journal.append(event, f"k{event.seq}")
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize("fields", [
+    {"seq": 2, "kind": "bogus", "item": "x", "title": "", "index": -1, "key": "k2"},
+    {"seq": 2, "kind": "add", "item": "", "title": "", "index": -1, "key": "k2"},
+    {"seq": 2, "kind": "remove", "item": "", "title": "", "index": -1, "key": "k2"},
+    {"seq": 2, "kind": "add", "item": "z", "title": "", "index": -1, "key": "k1"},  # reused key
+])
+def test_checksummed_but_uncommittable_record_fails_closed(tmp_path, fields):
+    path = tmp_path / "journal.log"
+    raw = _seed(path, 1)
+    path.write_bytes(raw + _raw_record(fields))
+    journal = room_journal.RoomJournal(path)
+    assert journal.recover() == _events(1)
+    assert journal.recovery_error == "journal_record_corrupt"
+    assert path.read_bytes() == raw + _raw_record(fields)  # evidence preserved
+    assert not journal.append(room_store.Event(2, room_store.ADD, "n", "", -1), "n")
+
+
+def test_clear_record_needs_no_item(tmp_path):
+    path = tmp_path / "journal.log"
+    raw = _seed(path, 1)
+    path.write_bytes(raw + _raw_record(
+        {"seq": 2, "kind": "clear", "item": "", "title": "", "index": -1, "key": "c"}))
+    assert len(room_journal.RoomJournal(path).recover()) == 2
+
+
+def test_every_truncation_recovers_a_prefix_and_is_idempotent(tmp_path):
+    raw = _seed(tmp_path / "src.log", 4)
+    path = tmp_path / "truncated.log"
+    commit = path.with_name(path.name + ".commit")
+    corrupt = path.with_name(path.name + ".corrupt")
+    for cut in range(len(raw) + 1):
+        # Reuse one path: every case has fresh bytes and no commit marker, but
+        # avoids creating a journal and lock sidecar for every possible cut.
+        commit.unlink(missing_ok=True)
+        corrupt.unlink(missing_ok=True)
+        path.write_bytes(raw[:cut])
+        first = room_journal.RoomJournal(path).recover()
+        assert first == _events(4)[:len(first)]
+        assert not path.with_name(path.name + ".corrupt").exists()
+        assert room_journal.RoomJournal(path).recover() == first  # repair is idempotent
+        if cut:
+            assert path.read_bytes() == raw[:len(path.read_bytes())]
+
+
+def test_every_single_byte_flip_never_yields_altered_history(tmp_path):
+    raw = _seed(tmp_path / "src.log", 4)
+    mark = (tmp_path / "src.log.commit").read_bytes()
+    for pos in range(len(raw)):
+        path = tmp_path / f"f{pos}.log"
+        flipped = bytearray(raw)
+        flipped[pos] ^= 0x01
+        path.write_bytes(bytes(flipped))
+        path.with_name(path.name + ".commit").write_bytes(mark)
+        recovered = room_journal.RoomJournal(path).recover()
+        assert recovered == _events(4)[:len(recovered)]
+        assert len(recovered) < 4 or bytes(flipped) == raw
+
+
+def test_open_store_replay_is_idempotent(tmp_path):
+    path = tmp_path / "journal.log"
+    _seed(path, 3)
+    one = room_journal.open_store(path)
+    two = room_journal.open_store(path)
+    assert one.queue == two.queue and one.revision == two.revision == 3
+
+
+def test_torn_header_of_first_append_is_repaired_not_quarantined(tmp_path):
+    path = tmp_path / "journal.log"
+    path.write_bytes(room_journal._HEADER[:10])
+    journal = room_journal.RoomJournal(path)
+    assert journal.recover() == []
+    assert journal.recovery_error is None
+    assert path.read_bytes() == b""
+    assert not path.with_name("journal.log.corrupt").exists()
+    assert journal.append(_events(1)[0], "k1")
+
+
+def test_torn_header_with_commit_mark_fails_closed(tmp_path):
+    path = tmp_path / "journal.log"
+    _seed(path, 1)
+    path.write_bytes(room_journal._HEADER[:10])
+    journal = room_journal.RoomJournal(path)
+    assert journal.recover() == []
+    assert journal.recovery_error is not None
+
+
+def _journal_with_duplicate_add(path):
+    journal = room_journal.RoomJournal(path)
+    events = [room_store.Event(1, room_store.ADD, "a", "A", -1),
+              room_store.Event(2, room_store.ADD, "b", "B", -1),
+              room_store.Event(3, room_store.ADD, "a", "A again", -1),
+              room_store.Event(4, room_store.ADD, "c", "C", -1)]
+    for event in events:
+        assert journal.append(event, f"k{event.seq}")
+    return events
+
+
+def test_unreplayable_tail_is_quarantined_and_prefix_kept(tmp_path):
+    path = tmp_path / "journal.log"
+    _journal_with_duplicate_add(path)
+    original = path.read_bytes()
+    opened = room_journal.open_store(path)
+    assert [e.seq for e in opened.events] == [1, 2]
+    assert opened.recovery_notice and "2 unreadable" in opened.recovery_notice
+    assert (tmp_path / "journal.log.tail-quarantine").read_bytes() == original
+    # the repaired journal accepts new commits and survives restart
+    assert opened.submit(room_store.Command(room_store.ADD, "k9", "z", "Z")).ok
+    assert [e.seq for e in room_journal.open_store(path).events] == [1, 2, 3]
+
+
+def test_repeated_starts_do_not_requarantine(tmp_path):
+    path = tmp_path / "journal.log"
+    _journal_with_duplicate_add(path)
+    room_journal.open_store(path)
+    repaired = path.read_bytes()
+    for _ in range(3):
+        again = room_journal.open_store(path)
+        assert again.recovery_notice is None and again.revision == 2
+    assert path.read_bytes() == repaired
+    assert [p.name for p in tmp_path.glob("*.tail-quarantine*")
+            if not p.name.startswith("journal.log.commit")] == ["journal.log.tail-quarantine"]
+
+
+@pytest.mark.parametrize("duplicate", ["seq_low", "seq_high", "offset", "schema"])
+def test_duplicate_commit_mark_fields_cannot_authorise_repair(tmp_path, duplicate):
+    path = tmp_path / "journal.log"
+    first, second = _events(2)
+    journal = room_journal.RoomJournal(path)
+    assert journal.append(first, "k1")
+    offset = path.stat().st_size
+    # A duplicate field must be refused even when its last value describes
+    # an otherwise valid prefix. No repair, new receipt or watermark rewrite.
+    fields = {
+        "seq_low": f'"schema":1,"seq":2,"seq":1,"offset":{offset}',
+        "seq_high": f'"schema":1,"seq":0,"seq":1,"offset":{offset}',
+        "offset": f'"schema":1,"seq":1,"offset":1,"offset":{offset}',
+        "schema": f'"schema":1,"schema":1,"seq":1,"offset":{offset}',
+    }
+    ambiguous = ("{" + fields[duplicate] + "}").encode()
+    _mark(path).write_bytes(ambiguous)
+    with path.open("ab") as handle:
+        handle.write(b"torn")
+    before = path.read_bytes()
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_commit_unreadable"):
+        room_journal.open_store(path)
+    assert not room_journal.RoomJournal(path).append(second, "k2")
+    assert path.read_bytes() == before
+    assert _mark(path).read_bytes() == ambiguous
+
+
+@pytest.mark.parametrize("field", [b'"kind":"remove",', b'"key":"k1",'])
+def test_duplicate_checksummed_event_fields_preserve_corrupt_history(tmp_path, field):
+    import zlib
+
+    path = tmp_path / "journal.log"
+    prefix = _seed(path, 1)
+    watermark = _mark(path).read_bytes()
+    payload = (b'{"seq":2,' + field
+               + b'"kind":"add","item":"new","title":"New","index":-1,"key":"k2"}')
+    before = prefix + b"%08x %s\n" % (zlib.crc32(payload), payload)
+    path.write_bytes(before)
+    journal = room_journal.RoomJournal(path)
+    assert journal.recover() == _events(1)
+    assert journal.recovery_error == "journal_record_corrupt"
+    with pytest.raises(room_journal.JournalRecoveryError, match="journal_record_corrupt"):
+        room_journal.open_store(path)
+    assert not journal.append(_events(2)[1], "k2")
+    assert path.read_bytes() == before
+    assert _mark(path).read_bytes() == watermark
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_durable_receipt_survives_retry_cache_eviction(tmp_path, monkeypatch, restart):
+    monkeypatch.setattr(room_store, "MAX_SEEN_KEYS", 2)
+    path = tmp_path / "journal.log"
+    room = room_journal.open_store(path)
+    command = room_store.Command(room_store.CLEAR, "first")
+    first = room.submit(command)
+    assert first.ok
+    for i in range(4):
+        assert room.submit(room_store.Command(room_store.ADD, f"add-{i}", f"item-{i}")).ok
+        assert not room.submit(room_store.Command(room_store.REMOVE, f"bad-{i}", "missing")).ok
+    if restart:
+        room = room_journal.open_store(path)
+    before = path.read_bytes()
+    snapshot = room.snapshot()
+    result = room.submit(command)
+    assert result.ok and result.duplicate and result.event == first.event
+    assert room.snapshot() == snapshot and path.read_bytes() == before
+    assert room_journal.open_store(path).snapshot() == snapshot

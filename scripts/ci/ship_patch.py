@@ -51,10 +51,17 @@ def patch_source(source: str) -> str:
 _ALLOCATION = re.compile(r'^BUILD_ALLOCATION = "[0-9a-f]{40,64}"$', re.MULTILINE)
 
 
-def shipment_source(source: str, code_sha: str) -> str:
+def shipment_source(source: str, code_sha: str, *, patch_floor: int | None = None) -> str:
     """Increment PATCH and bind it to exact source, preventing equal-number merge races."""
     if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", code_sha):
         raise PatchAllocationError("full source SHA required")
+    if patch_floor is not None:
+        current = parsed(source)[2]
+        if type(patch_floor) is not int or not current < patch_floor < 2_147_483_647:
+            raise PatchAllocationError("invalid published PATCH recovery floor")
+        source = PART.sub(lambda m: m.group(1) + m.group(2)
+                          + (str(patch_floor) if m.group(1) == "PATCH" else m.group(3))
+                          + m.group(4), source)
     bumped = patch_source(source)
     marker = f'BUILD_ALLOCATION = "{code_sha}"'
     matches = list(_ALLOCATION.finditer(bumped))

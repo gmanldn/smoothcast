@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -74,6 +75,54 @@ class EnvironmentTests(unittest.TestCase):
             self.assertEqual(msi.ensure_output_dir(Path(folder)), Path(folder).resolve())
 
 
+class SourceRevisionTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.patch = mock.patch.object(msi, "ROOT", self.root)
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+        self.git("init", "-q")
+        self.git("config", "user.name", "Fixture")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.git("config", "commit.gpgsign", "false")
+        for n in range(12):
+            (self.root / f"tracked {n:02}.py").write_text("original\n", encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-qm", "fixture")
+        self.sha = self.git("rev-parse", "HEAD").strip()
+
+    def git(self, *args):
+        return subprocess.check_output([msi.git_exe(), "-C", str(self.root), *args], text=True)
+
+    def test_clean_and_untracked_artifacts_return_exact_revision(self):
+        self.assertEqual(msi.source_revision(), self.sha)
+        (self.root / "untracked.zip").write_bytes(b"fixture")
+        self.assertEqual(msi.source_revision(), self.sha)
+
+    def test_dirty_tracked_paths_are_identified_without_file_contents(self):
+        (self.root / "tracked 00.py").write_text("private fixture bytes\n", encoding="utf-8")
+        (self.root / "tracked 01.py").unlink()
+        self.git("add", "tracked 01.py")
+        with self.assertRaises(msi.BuildError) as raised:
+            msi.source_revision()
+        message = str(raised.exception)
+        self.assertIn("tracked files are modified", message)
+        self.assertIn("tracked 00.py", message)
+        self.assertIn("tracked 01.py", message)
+        self.assertNotIn("private fixture bytes", message)
+
+    def test_dirty_diagnostic_is_bounded(self):
+        for path in self.root.glob("*.py"):
+            path.write_text("modified\n", encoding="utf-8")
+        with self.assertRaises(msi.BuildError) as raised:
+            msi.source_revision()
+        self.assertIn("tracked 00.py", str(raised.exception))
+        self.assertIn("2 more", str(raised.exception))
+        self.assertNotIn("tracked 11.py", str(raised.exception))
+
+
 class PayloadTests(unittest.TestCase):
     def test_reusing_a_payload_requires_the_payload_directory(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -109,13 +158,15 @@ class PayloadTests(unittest.TestCase):
             self.assertEqual((path, count), (manifest, 2))
 
     def test_frozen_cli_version_probe_requires_exact_canonical_version(self):
-        for code, stdout in ((0, "SmoothCast v2.0.38"), (0, "SmoothCast v2.0.380"),
-                             (1, "SmoothCast v2.0.38"), (0, "SmoothCast v2.0.37")):
+        good = "SmoothCast v2.0.38+g" + "a" * 12
+        for code, stdout in ((0, good), (0, "SmoothCast v2.0.380+g" + "a" * 12), (1, good),
+                             (0, "SmoothCast v2.0.38"), (0, "SmoothCast v2.0.38+g" + "b" * 12)):
             with self.subTest(code=code, stdout=stdout), \
                     mock.patch.object(msi, "release_version", return_value="2.0.38"), \
+                    mock.patch.object(msi, "source_revision", return_value="a" * 40), \
                     mock.patch.object(msi.subprocess, "run", return_value=SimpleNamespace(
                         returncode=code, stdout=stdout)) as run:
-                if code == 0 and stdout == "SmoothCast v2.0.38":
+                if code == 0 and stdout == good:
                     msi.check_frozen_version()
                     self.assertEqual(run.call_args.args[0][-1], "--version")
                     self.assertEqual(run.call_args.kwargs["timeout"], 30)

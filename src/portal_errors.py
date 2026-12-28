@@ -12,3 +12,12 @@ class PortalRequestError(Exception):
         self.status = status
         self.message = message
         self.code = code
+
+
+# A queue edit refused because it could not be made durable (#9374).
+QUEUE_NOT_SAVED = {
+    "journal_unavailable": "Up Next could not be saved, so nothing changed. Check the free space "
+                           "on the SmoothCast computer.",
+    "journal_uncertain": "SmoothCast could not confirm that Up Next was saved. Restart it, then "
+                         "check the queue.",
+}

@@ -1,7 +1,6 @@
 """Queue accessibility handoff tests without GTK or real media files (#449)."""
 from __future__ import annotations
 
-import ast
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -48,21 +47,12 @@ def test_unchanged_playback_has_constant_time_no_row_lookup():
     assert items[window.queue[1]].current is False
 
 
-def test_refresh_controls_wires_accessibility_without_gtk_import_in_helper():
-    src = Path(__file__).resolve().parents[1] / "src"
-    tree = ast.parse((src / "cast_ui.py").read_text(encoding="utf-8"))
-    method = next(node for cls in tree.body if isinstance(cls, ast.ClassDef)
-                  for node in cls.body if isinstance(node, ast.FunctionDef)
-                  and node.name == "_refresh_controls")
-    text = ast.unparse(method)
-    assert "hasattr(self, 'queue_list')" in text
-    assert "queue_accessibility.sync_rows(self, Gtk)" in text
-    helper = ast.parse((src / "queue_accessibility.py").read_text(encoding="utf-8"))
-    imports = {node.module for node in ast.walk(helper)
-               if isinstance(node, ast.ImportFrom)}
-    assert imports == {"__future__"}
-    assert all(node.names[0].name != "gi" for node in ast.walk(helper)
-               if isinstance(node, ast.Import))
+def test_helper_has_no_gtk_import_so_it_runs_headless():
+    import subprocess
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import queue_accessibility;"
+            "assert 'gi' not in sys.modules")
+    src = Path(queue_accessibility.__file__).parent
+    subprocess.run([sys.executable, "-I", "-c", code, str(src)], check=True)
 
 
 def test_handoff_updates_only_model_items_without_rendering_or_filesystem_work():

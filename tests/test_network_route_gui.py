@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import network_route_ui
+from gui_source import requires_gui_modules
 
 
 def report(**changes):
@@ -136,6 +137,7 @@ def test_summary_distinguishes_local_health_from_second_host_reachability():
     assert "http://" not in no_route
 
 
+@requires_gui_modules("cast_ui.py")
 def test_ui_wiring_is_explicit_and_stays_in_the_device_card():
     from gui_source import main_window_methods
 

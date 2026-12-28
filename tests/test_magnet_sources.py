@@ -1,123 +1,104 @@
-"""Provider failures are durable and isolated; persisted origins are not trusted."""
+"""Host magnet settings after the move to addons: DHT, the result limit and the owner's trackers."""
+import json
+
 import pytest
 
-import link_acquisition as acquisition
-import magnet_sources
+import find_extras
+import magnet_sources as ms
+
+T = "https://tracker.example.org/announce"
 
 
-def test_backoff_persists_and_is_provider_specific(tmp_path):
-    now = [1000.0]
-    path = tmp_path / "sources.json"
-    registry = magnet_sources.Registry(path, clock=lambda: now[0])
-    assert registry.ready("archive")
-    assert registry.record("archive", success=False)
-    restarted = magnet_sources.Registry(path, clock=lambda: now[0])
-    assert not restarted.ready("archive")
-    assert restarted.ready("webtorrent")
-    now[0] += 30
-    assert restarted.ready("archive")
-    assert restarted.record("archive", success=False)
-    now[0] += 59
-    assert not restarted.ready("archive")
-    now[0] += 1
-    assert restarted.ready("archive")
-    assert restarted.record("archive", success=True)
-    assert restarted.ready("archive")
-    row = restarted.store.read()["archive"]
-    assert row["failures"] == 0 and row["last_success"] == now[0]
+def policy_at(tmp_path):
+    return ms.Policy(tmp_path / "magnet-discovery.json")
 
 
-def test_reviewed_origin_change_resets_failure_and_keeps_history(tmp_path, monkeypatch):
-    registry = magnet_sources.Registry(tmp_path / "sources.json", clock=lambda: 1000.0)
-    assert registry.record("archive", success=False)
-    monkeypatch.setitem(magnet_sources.ORIGINS, "archive", "https://new.example")
-    assert registry.ready("archive")
-    assert registry.record("archive", success=True)
-    row = registry.store.read()["archive"]
-    assert row["origin"] == "https://new.example"
-    assert row["previous_origins"] == ["https://archive.org"]
-    assert row["failures"] == 0
+def test_defaults_are_dht_on_the_full_limit_and_the_bundled_trackers(tmp_path):
+    assert policy_at(tmp_path).read() == {"dht": True, "result_limit": ms.MAX_RESULTS,
+                                          "trackers": list(ms.RECOMMENDED_TRACKERS)}
+    assert set(ms.DEFAULT_POLICY) == {"dht", "result_limit", "trackers"}   # no source switches: addons decide
 
 
-def test_cooling_provider_does_not_block_healthy_result(tmp_path, monkeypatch):
-    registry = magnet_sources.Registry(tmp_path / "sources.json", clock=lambda: 1000.0)
-    registry.record("archive", success=False)
-    row = {"id": "a" * 40, "title": "Sintel"}
-    monkeypatch.setattr(acquisition, "_webtorrent_results", lambda *_: [row])
-
-    def must_not_call(*_):
-        pytest.fail("cooling provider was called")
-
-    monkeypatch.setattr(acquisition, "_archive_search_results", must_not_call)
-    assert acquisition._archive_search_command(
-        "launcher", "curl", "Sintel", lambda: False, registry=registry) == [row]
-    assert registry.store.read()["webtorrent"]["last_success"] == 1000.0
-    assert not registry.ready("archive")
-
-
-def test_owner_policy_persists_deduplicates_and_builds_bounded_worker_options(tmp_path):
-    settings = magnet_sources.Policy(tmp_path / "magnet-policy.json")
-    assert settings.read() == magnet_sources.DEFAULT_POLICY
-    policy = {**settings.read(), "archive": False, "result_limit": 3,
-              "dht": False, "trackers": ["https://Tracker.example.org:443/announce",
-                                         "https://tracker.example.org/announce"]}
-    saved = settings.save(policy)
-    assert saved["trackers"] == ["https://tracker.example.org/announce"]
-    assert magnet_sources.Policy(settings.store.path).read() == saved
-    assert magnet_sources.tracker_options(saved) == [
-        "--enable-dht=false", "--bt-tracker=https://tracker.example.org/announce",
-        "--bt-tracker-connect-timeout=10", "--bt-tracker-timeout=15"]
-
-
-@pytest.mark.parametrize("tracker", [
-    "https://localhost/announce", "udp://tracker.example.org/announce",
-    "ftp://tracker.example.org/announce", "http://127.0.0.1/announce",
-    "https://127.0.0.1/announce", "https://[::1]/announce",
-    "https://foo.local/announce", "https://user:pass@tracker.example.org/announce",
-    "https://tracker.example.org/announce?passkey=x",
-    "https://tracker.example.org:99999/announce", "https://tracker.example.org/announce,evil",
-    "https://tracker.example.org/announce#fragment",
-])
-def test_owner_policy_rejects_unsafe_tracker_syntax(tracker):
+@pytest.mark.parametrize("bad", [
+    None, [], {}, {"dht": True, "result_limit": 5}, {"dht": 1, "result_limit": 5, "trackers": []},
+    {"dht": True, "result_limit": 0, "trackers": []}, {"dht": True, "result_limit": 51, "trackers": []},
+    {"dht": True, "result_limit": True, "trackers": []}, {"dht": True, "result_limit": 5, "trackers": "x"},
+    {"dht": True, "result_limit": 5, "trackers": ["https://127.0.0.1/announce"]},
+    {"dht": True, "result_limit": 5, "trackers": [T + "?passkey=1"]},
+    {"dht": True, "result_limit": 5, "trackers": [f"https://t{n}.example.org/announce" for n in range(101)]},
+    {"dht": True, "result_limit": 5, "trackers": [], "archive": True}])
+def test_invalid_settings_are_refused_whole(bad):
     with pytest.raises(ValueError):
-        magnet_sources.validate_policy({**magnet_sources.DEFAULT_POLICY, "trackers": [tracker]})
+        ms.validate_policy(bad)
 
 
-def test_provider_selection_and_result_limit(monkeypatch):
-    rows = [{"id": str(i), "title": "Sintel"} for i in range(4)]
-    monkeypatch.setattr(acquisition, "_archive_search_results",
-                        lambda *_: pytest.fail("disabled provider called"))
-    monkeypatch.setattr(acquisition, "_webtorrent_results", lambda *_: rows)
-    policy = {**magnet_sources.DEFAULT_POLICY, "archive": False, "result_limit": 2}
-    assert acquisition._archive_search_command("launcher", "curl", "Sintel", lambda: False,
-                                                policy=policy) == rows[:2]
-    policy["webtorrent"] = False
-    assert acquisition._archive_search_command("launcher", "curl", "Sintel", lambda: False,
-                                                policy=policy) == []
+def test_trackers_are_canonical_deduplicated_and_dht_may_be_the_only_peer_source(tmp_path):
+    policy = policy_at(tmp_path)
+    saved = policy.save({"dht": True, "result_limit": 7, "trackers": [T, "HTTPS://Tracker.Example.org/announce"]})
+    assert saved["trackers"] == [T] and policy.read() == saved
+    assert policy.save({"dht": True, "result_limit": 7, "trackers": []})["trackers"] == []
+    # With addons a stream names its own trackers, so neither DHT nor an owner tracker is required.
+    assert policy.save({"dht": False, "result_limit": 7, "trackers": []})["dht"] is False
 
 
-def test_default_dht_and_invalid_policy():
-    assert magnet_sources.tracker_options({**magnet_sources.DEFAULT_POLICY, "trackers": []}) == ["--enable-dht=true"]
-    assert magnet_sources.DEFAULT_POLICY["trackers"] == list(magnet_sources.RECOMMENDED_TRACKERS)
-    assert magnet_sources.tracker_options(magnet_sources.DEFAULT_POLICY)[1].startswith("--bt-tracker=https://")
-    with pytest.raises(ValueError):
-        magnet_sources.validate_policy({**magnet_sources.DEFAULT_POLICY, "dht": False, "trackers": []})
+def test_a_file_saved_with_the_old_catalogue_switches_keeps_the_owners_other_choices(tmp_path):
+    policy = policy_at(tmp_path)
+    policy.store.write({"archive": False, "webtorrent": True, "archive_texts": True, "dht": False,
+                        "result_limit": 12, "trackers": [T]})
+    assert policy.read() == {"dht": False, "result_limit": 12, "trackers": [T]}
+    policy.store.write({"dht": "yes"})
+    assert policy.read()["trackers"] == list(ms.RECOMMENDED_TRACKERS)   # unreadable: defaults
 
 
-def test_http_announce_canonicalisation_and_explicit_empty_policy(tmp_path):
-    settings = magnet_sources.Policy(tmp_path / "policy.json")
-    policy = {**settings.read(), "trackers": ["http://Tracker.example.org:80/announce",
-                                             "http://tracker.example.org/announce"]}
-    assert settings.save(policy)["trackers"] == ["http://tracker.example.org/announce"]
-    assert magnet_sources.tracker_options(settings.read())[1] == "--bt-tracker=http://tracker.example.org/announce"
-    settings.save({**policy, "trackers": []})
-    assert settings.read()["trackers"] == []
+def test_worker_options_carry_the_owners_trackers_then_the_addons(tmp_path):
+    policy = {"dht": True, "result_limit": 5, "trackers": [T]}
+    addon = "udp://addon.example.org:1337/announce"
+    assert ms.tracker_list(policy, [addon, T, "junk"]) == [T, addon]
+    assert ms.tracker_options(policy, [addon]) == [
+        "--enable-dht=true", f"--bt-tracker={T},{addon}", "--bt-tracker-connect-timeout=10", "--bt-tracker-timeout=15"]
+    assert ms.tracker_options({"dht": False, "result_limit": 5, "trackers": []}) == ["--enable-dht=false"]
 
 
-def test_magnet_settings_script_lives_in_its_module_and_is_spliced_into_the_page():
-    """First portal.py split slice (#2109): the page is unchanged, the source moved."""
-    import portal
-    script = magnet_sources.settings_script()
-    assert script.startswith("let magnetSettingsLoaded") and not script.endswith("\n")
-    assert "__SC_MAGNET_SCRIPT__" not in portal._HTML and script in portal._HTML
-    assert "function renderMagnetSettings" not in open(portal.__file__, encoding="utf-8").read()
+def test_saving_validates_everything_before_anything_is_written(tmp_path):
+    policy, features = policy_at(tmp_path), find_extras.Features(tmp_path / "find-extras.json")
+    body = {"dht": True, "result_limit": 9, "trackers": [T], "test_trackers": True,
+            "find_features": {"seasons": False}}
+    assert ms.save_settings(body, policy=policy, features=features) == {"dht": True, "result_limit": 9, "trackers": [T]}
+    assert features.read()["seasons"] is False and "test_trackers" not in json.loads(policy.store.path.read_text())
+    for bad in ({**body, "result_limit": 99}, {**body, "find_features": {"nope": True}}, {**body, "test_trackers": "yes"},
+                {**body, "search_links": []}, {**body, "use_harvested_trackers": True}, None):
+        with pytest.raises(ValueError):
+            ms.save_settings(bad, policy=policy, features=features)
+    assert policy.read()["result_limit"] == 9
+
+
+def test_a_refused_list_switch_write_restores_the_previous_policy(tmp_path):
+    policy = policy_at(tmp_path)
+    policy.save({"dht": True, "result_limit": 9, "trackers": [T]})
+
+    class Refusing:
+        def save(self, value):
+            return False
+
+    with pytest.raises(OSError):
+        ms.save_settings({"dht": False, "result_limit": 3, "trackers": [], "find_features": {"seasons": True}},
+                         policy=policy, features=Refusing())
+    assert policy.read() == {"dht": True, "result_limit": 9, "trackers": [T]}
+
+
+def test_the_host_view_has_addons_and_the_guest_view_has_neither_addons_nor_trackers(tmp_path, monkeypatch):
+    monkeypatch.setattr(ms.paths, "state_dir", lambda: tmp_path)
+    host, guest = ms.settings_snapshot(), ms.shared_snapshot()
+    assert set(host) == {"policy", "addons", "find_features", "find_daily", "defaults", "tracker_limit",
+                         "owner_trackers", "tracker_testing", "tracker_test_since"}
+    assert [a["name"] for a in host["addons"]["addons"]] == ["Cinemeta"]
+    assert set(guest) == {"find_features", "find_daily"} and "health" not in guest["find_features"]
+    assert set(guest["find_daily"]) == {"releases"}
+
+
+def test_the_bundled_default_trackers_are_valid_distinct_and_fit_the_owner_limit():
+    bundled = list(ms.RECOMMENDED_TRACKERS)
+    assert 1 <= len(bundled) <= ms.MAX_TRACKERS and len(set(bundled)) == len(bundled)
+    assert [ms.tracker_book.canonical(url) for url in bundled] == bundled
+    assert ms.validate_policy({**ms.DEFAULT_POLICY})["trackers"] == bundled   # a new install starts with all of them
+    assert {url.split(":", 1)[0] for url in bundled} == {"http", "https", "udp"}

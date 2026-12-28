@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 
+import media_probe_runner
 import streamer
 
 
@@ -49,13 +50,13 @@ def test_simultaneous_consumers_share_one_cold_probe(tmp_path, monkeypatch):
     entered = threading.Event()
     release = threading.Event()
 
-    def fake_run(args, **kwargs):
+    def fake_run(args, *_a, **kwargs):
         calls.append(tuple(args))
         entered.set()
         assert release.wait(5), "the shared probe was never released"
         return _completed()
 
-    monkeypatch.setattr(streamer.subprocess, "run", fake_run)
+    monkeypatch.setattr(media_probe_runner, "_ffprobe_cancellable", fake_run)
     identity = streamer._probe_identity(film)
     first, second = [], []
     owner = threading.Thread(target=lambda: first.append(streamer.ffprobe(film)))
@@ -77,11 +78,11 @@ def test_a_changed_file_probes_again(tmp_path, monkeypatch):
     film.write_bytes(b"one")
     calls = []
 
-    def fake_run(args, **kwargs):
+    def fake_run(args, *_a, **kwargs):
         calls.append(tuple(args))
         return _completed()
 
-    monkeypatch.setattr(streamer.subprocess, "run", fake_run)
+    monkeypatch.setattr(media_probe_runner, "_ffprobe_cancellable", fake_run)
     assert streamer.ffprobe(film).duration == 12.0
     assert len(calls) == 1
     film.write_bytes(b"a different, longer body")
@@ -94,7 +95,7 @@ def test_a_failed_probe_can_be_retried(tmp_path, monkeypatch):
     film.write_bytes(b"media")
     outcomes = [mock.Mock(returncode=1, stdout="", stderr=""), _completed()]
 
-    monkeypatch.setattr(streamer.subprocess, "run", lambda *args, **kwargs: outcomes.pop(0))
+    monkeypatch.setattr(media_probe_runner, "_ffprobe_cancellable", lambda *args, **kwargs: outcomes.pop(0))
     with pytest.raises(streamer.StreamError):
         streamer.ffprobe(film)
     assert streamer.ffprobe(film).duration == 12.0

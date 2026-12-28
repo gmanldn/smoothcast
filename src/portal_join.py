@@ -1,27 +1,14 @@
 """Encode a LAN room link locally for phone pairing."""
 from io import BytesIO
-from ipaddress import IPv4Address
 import re
 
 import lan_guard
+from join_slate_policy import is_room_url  # leaf: the cast agent needs it without the portal
 
 
-_ROOM_URL = re.compile(r"http://(?:[0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}/")
 # The stable mDNS entry address (``smoothcast.local`` and numbered fallbacks) with
-# a required port; validated by ``lan_guard.is_entry_host`` so both lists agree.
-_ENTRY_URL = re.compile(r"http://([a-z0-9][a-z0-9.-]*:[0-9]{1,5})/", re.IGNORECASE)
-
-
-def is_room_url(url: object) -> bool:
-    """True for the plain numeric LAN room URL that may appear in a join QR."""
-    if not isinstance(url, str) or not _ROOM_URL.fullmatch(url):
-        return False
-    host, port = url[len("http://"):-1].rsplit(":", 1)
-    try:
-        IPv4Address(host)
-    except ValueError:
-        return False
-    return 1 <= int(port) <= 65535
+# an optional port; validated by ``lan_guard.is_entry_host`` so both lists agree.
+_ENTRY_URL = re.compile(r"http://([a-z0-9][a-z0-9.-]*)(?::([0-9]{1,5}))?/", re.IGNORECASE)
 
 
 def is_join_url(url: object) -> bool:
@@ -30,7 +17,7 @@ def is_join_url(url: object) -> bool:
         return True
     match = _ENTRY_URL.fullmatch(url) if isinstance(url, str) else None
     return bool(match and lan_guard.is_entry_host(match.group(1))
-                and 1 <= int(match.group(1).rsplit(":", 1)[1]) <= 65535)
+                and (match.group(2) is None or 1 <= int(match.group(2)) <= 65535))
 
 
 def qr_png(url: str) -> bytes:

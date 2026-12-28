@@ -16,10 +16,30 @@ PATTERN = re.compile(
     r"|import (fcntl|pwd|grp|termios|resource)|from (fcntl|pwd|grp|termios|resource) import)\b")
 
 BASELINE = {
-    "cache_policy.py": 4, "cache_privacy.py": 2, "config_control.py": 2, "library_index.py": 1,
-    "link_acquisition.py": 11, "portal_uploads.py": 1, "room_checkpoint.py": 2, "startup_cleanup.py": 3,
+    "cache_policy.py": 4, "cache_privacy.py": 2, "library_index.py": 1,
+    # Meter FIFO, built only by _open_pipe(), which returns None without os.mkfifo;
+    # ffmpeg then writes a plain file that the reader tails (#9836).
+    "audio_monitor.py": 1,
+    # The settings lock moved here from config_control.py: POSIX branch only, msvcrt beside it (#9342).
+    "config_read.py": 1,
+    "link_acquisition.py": 11,
+    # os.geteuid root check in the Linux-only peer-sandbox prerequisites; unreachable on
+    # Windows because unsupported_reason() returns first on any non-Linux platform (#7424).
+    "link_provision.py": 1, "room_checkpoint.py": 2, "startup_cleanup.py": 3,
     # Owner check on the update receipt runs only after `os.name != "nt"` (#1975).
     "update_installed.py": 1,
+    # The one place the daemon's fcntl import lives: guarded, with the Windows branch next to it (#2007).
+    "ipc_platform.py": 1,
+    # prctl(PDEATHSIG) in a Linux-only preexec hook; never reached on Windows.
+    "encoder_supervised.py": 1,
+    # pwd real-name lookup for the #3421 welcome suggestion; guarded by os.name == 'posix'
+    # and ImportError; no portable equivalent (#3578).
+    "portal_host_welcome.py": 1,
+    # reserve() raises on non-POSIX or missing O_NOFOLLOW or O_DIRECTORY before any owner check, open or
+    # fcntl import.
+    "service_lifecycle_fence.py": 2,
+    # Owner and mode check runs only after `os.name != "nt"`.
+    "service_rollout_journal.py": 1,
 }
 
 

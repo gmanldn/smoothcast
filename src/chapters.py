@@ -45,7 +45,8 @@ def parse(probe: dict, duration: float | None = None) -> list[Chapter]:
         start, end = _num(item.get("start_time")), _num(item.get("end_time"))
         if start is None or end is None or end <= start:
             continue
-        tags = item.get("tags") if isinstance(item.get("tags"), dict) else {}
+        raw_tags = item.get("tags")
+        tags = raw_tags if isinstance(raw_tags, dict) else {}
         title = str(tags.get("title") or "").strip()[:120]
         if duration and start >= duration:
             continue

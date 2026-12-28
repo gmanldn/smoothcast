@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 
+# Reply to a stale Next/Previous press; nothing moved, so it is not activity (#9832).
+IGNORED_PRESS = "Already moved on; nothing more was skipped."
 MAX_EVENT_AGE = 24 * 3600
 MAX_COMMAND_KEYS = 512
 MAX_ACTION = 40
@@ -18,7 +20,7 @@ REASONS = frozenset({"permission", "conflict", "busy", "unavailable", "error"})
 _ACTIONS = frozenset({
     "play_pause", "stop", "seek", "volume", "mute", "next", "previous",
     "music_autogain", "queue_play", "queue_remove", "queue_move",
-    "queue_next", "queue_add_key", "queue_clear", "queue_vote",
+    "queue_next", "queue_add_key", "play_key", "queue_clear", "queue_vote",
     "play", "pause", "screen_play", "screen_pause", "screen_stop",
 })
 _TOKEN = re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")

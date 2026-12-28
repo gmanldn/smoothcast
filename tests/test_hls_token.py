@@ -117,7 +117,10 @@ class StreamerIntegrationTests(unittest.TestCase):
         session = streamer.Session()
         proc = mock.MagicMock(pid=5)
         proc.poll.return_value = None
+        # The real worker selection pins a snapshot under ROOT for the whole process
+        # lifetime, which keeps the temp ROOT undeletable on Windows.
         with mock.patch.object(streamer, "ROOT", root), \
+             mock.patch.object(streamer, "_hls_server_script", return_value=str(streamer.SERVER_SCRIPT)), \
              mock.patch.object(streamer, "_port_open", return_value=False), \
              mock.patch.object(streamer, "_server_healthy", return_value=True), \
              mock.patch.object(streamer.subprocess, "Popen", return_value=proc):

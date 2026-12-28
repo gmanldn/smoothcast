@@ -229,6 +229,18 @@ def test_a_cloned_node_id_is_reported_as_a_duplicate_identity():
     assert len(first.node.duplicates) == 1     # reported once, not per datagram
 
 
+def test_a_clone_learns_of_the_clash_without_multicast():
+    w = ms.SimWorld(9, BeaconNode)
+    w.set_multicast(False)
+    first = w.add("orig")
+    w._node_kwargs = {"seeds": (first.address,)}
+    clone = w.add("clone")
+    clone.node.node_id = clone.node.local.node_id = first.node_id
+    w.run(10)
+    assert clone.node.duplicates and clone.node.duplicates[0].own
+    assert len(clone.node.duplicates) == 1 and len(first.node.duplicates) == 1   # no echo storm
+
+
 def test_a_stale_older_boot_does_not_overwrite_and_a_clash_is_reported_once():
     w = world(10)
     a, b = w.join(2)
@@ -381,3 +393,126 @@ def test_updates_after_start_are_coalesced_into_one_heartbeat():
 def test_seeded_random_churn_with_the_beacon_node_converges_for_50_seeds():
     failures = ms.run_seeds(range(50), factory=BeaconNode)
     assert failures == [], failures[:2]
+
+
+class _BeaconRecordingTransport:
+    """Only a wire journal: no sockets or live receivers."""
+    def __init__(self):
+        self.sent = []
+        self.handler = None
+        self.closed = False
+
+    def set_datagram_handler(self, handler):
+        self.handler = handler
+
+    def send_multicast(self, payload):
+        assert not self.closed
+        self.sent.append(mb.decode(payload))
+
+    def send_unicast(self, address, payload):
+        self.send_multicast(payload)
+
+    def close(self):
+        self.closed = True
+
+
+def _beacon_for_timer_test(clock, *, burst=()):
+    import random
+
+    transport = _BeaconRecordingTransport()
+    beacon = mb.Beacon(
+        clock=clock, transport=transport, rng=random.Random(0),
+        local=mb.LocalState(A, B, 100, 8801, rev=1),
+        on_event=lambda _: None,
+        config=mb.BeaconConfig(jitter=0, burst_offsets_s=burst))
+    return beacon, transport
+
+
+@pytest.mark.parametrize("delay", [1.0, 2.0, 10.0])
+def test_beacon_recovers_one_refused_periodic_chain(delay):
+    class RefusingClock(ms.SimClock):
+        refused = False
+
+        def call_later(self, seconds, callback):
+            timer = super().call_later(seconds, callback)
+            if not self.refused and seconds == delay:
+                self.refused = True
+                timer.cancel()
+            return timer
+
+    clock = RefusingClock()
+    beacon, transport = _beacon_for_timer_test(clock)
+    beacon.start()
+    assert clock.refused and clock.pending == 2
+    clock.advance(4)
+    assert len(beacon._timers) == clock.pending == 3
+    before = len(transport.sent)
+    clock.advance(60)
+    assert len(transport.sent) - before == 60
+    assert len(beacon._timers) == clock.pending == 3
+    beacon.close(graceful=False)
+    before = len(transport.sent)
+    clock.advance(60)
+    assert clock.pending == 0 and len(transport.sent) == before
+
+
+def test_refused_revision_announcement_can_retry_without_extra_heartbeat():
+    class RefusingClock(ms.SimClock):
+        refuse = True
+
+        def call_later(self, seconds, callback):
+            timer = super().call_later(seconds, callback)
+            if self.refuse and seconds == .02:
+                self.refuse = False
+                timer.cancel()
+            return timer
+
+    clock = RefusingClock()
+    beacon, transport = _beacon_for_timer_test(clock)
+    beacon.start()
+    beacon.update_local(rev=2)
+    assert beacon._local_dirty is None
+    beacon.update_local(rev=3)
+    assert beacon._local_dirty is not None
+    clock.advance(.02)
+    assert [msg.rev for msg in transport.sent] == [3]
+    clock.advance(.97)
+    beacon.update_local(rev=4)
+    clock.advance(.1)
+    assert [msg.rev for msg in transport.sent] == [3, 4]
+    assert beacon._local_dirty is None
+    assert clock.pending == 3
+    beacon.close(graceful=False)
+
+
+def test_beacon_wake_rearms_all_refused_chains_and_fences_old_bursts():
+    class RefusingClock(ms.SimClock):
+        refuse = True
+
+        def call_later(self, delay, callback):
+            timer = super().call_later(delay, callback)
+            if self.refuse:
+                timer.cancel()
+            return timer
+
+    clock = RefusingClock()
+    beacon, transport = _beacon_for_timer_test(clock, burst=(0.0, .1))
+    beacon.start()
+    assert clock.pending == 0
+    clock.refuse = False
+    beacon.notify_wake()
+    old_burst = [item[3] for item in clock._queue
+                 if not item[2].cancelled and item[3].__name__ == "announce"]
+    assert len(old_burst) == 2
+    beacon.notify_address_changed()
+    for callback in old_burst:
+        callback()
+    assert not transport.sent
+    clock.advance(.2)
+    assert [msg.kind for msg in transport.sent] == ["hello", "hello"]
+    assert clock.pending == 3
+    beacon.close(graceful=False)
+    for callback in old_burst:
+        callback()
+    clock.advance(30)
+    assert len(transport.sent) == 2

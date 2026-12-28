@@ -153,12 +153,19 @@ def runtime_environment(environ: dict[str, str], windows: Path) -> dict[str, str
     return safe
 
 
+def version_line(output: str) -> str:
+    """``SmoothCast vX.Y.Z`` from a bundle's ``--version``; empty if it names no commit."""
+    base, found = re.subn(r"\+g[0-9a-f]{12}\Z", "", output.strip())
+    return base if found else ""
+
+
 def cli_check(cli: Path, args: list[str], expected: str, env: dict[str, str],
               cwd: Path) -> None:
     result = subprocess.run([str(cli), *args], cwd=cwd, env=env,
                             stdin=subprocess.DEVNULL, capture_output=True,
                             text=True, errors="replace", timeout=60, check=False)
-    if result.returncode or (expected and result.stdout.strip() != expected):
+    output = version_line(result.stdout) if args == ["--version"] else result.stdout.strip()
+    if result.returncode or (expected and output != expected):
         raise InstallerError(f"installed CLI {args[0]} failed ({result.returncode})")
 
 
@@ -210,7 +217,7 @@ def smoke(directory: Path, report: Path) -> None:
         steps["payload_parity"] = "pending"
         windows = Path(os.environ["SystemRoot"]).resolve(strict=True)
         executable = windows / "System32" / "msiexec.exe"
-        install = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "SmoothCast"
+        install = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "smoothcast"
         shortcut = (Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" /
                     "Start Menu" / "Programs" / "SmoothCast" / "SmoothCast.lnk")
         if install.exists() or shortcut.exists() or install.is_symlink():

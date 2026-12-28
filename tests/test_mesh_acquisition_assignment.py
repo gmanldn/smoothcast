@@ -286,3 +286,65 @@ def test_new_generation_can_finish_with_new_content_after_explicit_resolution():
     node2, gen2 = ledger.assign(JOB, "n2", 101)
     ledger.finished(JOB, node2, gen2, "d" * 64, 102)
     assert ledger.enqueue_once(JOB, "d" * 64)
+
+
+# -- #588: bounded growth and strict restore -------------------------------------
+def test_finished_jobs_are_pruned_so_the_snapshot_stays_restorable():
+    ledger = AssignmentLedger()
+    for i in range(ma.MAX_TERMINAL + ma.MAX_JOBS * 4):
+        job = f"job-{i:08d}"
+        ledger.create(job, ma.source_key("youtube", f"{i:011d}"), 0)
+        ledger.cancel(job)
+    assert len(ledger.jobs) <= ma.MAX_TERMINAL + 1
+    restored = AssignmentLedger.restore(json.loads(json.dumps(ledger.snapshot())))
+    assert set(restored.jobs) <= set(ledger.jobs) and len(restored.jobs) >= ma.MAX_TERMINAL
+    assert f"job-{ma.MAX_TERMINAL + ma.MAX_JOBS * 4 - 1:08d}" in restored.jobs  # newest kept
+
+
+def test_pruning_never_drops_active_jobs():
+    ledger = AssignmentLedger()
+    ledger.create(JOB, KEY, 0)
+    for i in range(ma.MAX_TERMINAL + 10):
+        job = f"done-{i:08d}"
+        ledger.create(job, ma.source_key("youtube", f"{i:011d}"), 0)
+        ledger.cancel(job)
+    ledger.create("job-zzzzzzzz", KEY2, 0)
+    assert ledger.jobs[JOB].state == "pending"
+
+
+def _row(**over):
+    ledger = AssignmentLedger()
+    ledger.create(JOB, KEY, 0)
+    row = ledger.snapshot()["jobs"][0]
+    return {"v": ma.PROTOCOL_VERSION, "jobs": [{**row, **over}]}
+
+
+@pytest.mark.parametrize("over", [dict(received="5"), dict(total=-1), dict(received=1 << 50),
+                                  dict(received=True), dict(node=["n"]), dict(node="bad node!"),
+                                  dict(content_key="nothex"), dict(content_key=5),
+                                  dict(ambiguous="yes"), dict(enqueued=1)])
+def test_restore_refuses_mistyped_persisted_fields(over):
+    with pytest.raises(LedgerError):
+        AssignmentLedger.restore(_row(**over))
+
+
+def test_restore_refuses_duplicate_job_ids():
+    data = _row()
+    data["jobs"].append(dict(data["jobs"][0]))
+    with pytest.raises(LedgerError):
+        AssignmentLedger.restore(data)
+
+
+def test_executor_fence_tables_are_bounded_but_running_jobs_survive():
+    guard = ExecutorGuard(slots=1)
+    guard.offer(JOB, 1, KEY)
+    for i in range(ma.MAX_TRACKED + 50):
+        guard.cancel(f"zombie-{i:08d}", 1)
+    assert len(guard.highest) <= ma.MAX_TRACKED and len(guard.cancelled) <= ma.MAX_TRACKED
+    assert guard.running[JOB] == (1, KEY) and guard.highest[JOB] == 1
+    assert guard.offer(JOB, 1, KEY)[0] == "duplicate"
+    for i in range(ma.MAX_TRACKED + 50):
+        guard.done(JOB, 1)
+        guard.offer(f"job-{i:08d}", 1, KEY)
+        guard.done(f"job-{i:08d}", 1)
+    assert len(guard.highest) <= ma.MAX_TRACKED

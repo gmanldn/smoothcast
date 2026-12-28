@@ -14,6 +14,7 @@ from typing import Callable
 # The 63-bit ceiling matches common signed OS file offsets.
 MAX_MEDIA_BYTES = 2**63 - 1
 _UINT = re.compile(r"[0-9]{1,19}\Z")
+KEY = re.compile(r"qh:[0-9a-f]{32}")  # content key; lives here so playback source need not import mesh_files
 _CONTENT_RANGE = re.compile(r"bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19}|\*)\Z")
 _SINGLE_RANGE = re.compile(r"bytes=([0-9]{0,19})-([0-9]{0,19})\Z")
 

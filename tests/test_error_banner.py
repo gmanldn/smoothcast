@@ -2,13 +2,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-import sys
-from types import SimpleNamespace
 
 import pytest
 
 import error_banner
-import error_banner_ui
 import errors
 import failure_boundary
 
@@ -64,38 +61,11 @@ def test_recent_history_is_bounded_to_the_last_few_codes():
     assert text.count("- media.unavailable") == 3
 
 
-def test_ui_details_dialog_never_exposes_tracebacks_or_exception_arguments(monkeypatch):
-    presented = []
-
-    class Dialog:
-        @classmethod
-        def new(cls, title, body):
-            return cls(title, body)
-
-        def __init__(self, title, body):
-            self.title, self.body = title, body
-
-        def add_response(self, *_args):
-            pass
-
-        def set_default_response(self, *_args):
-            pass
-
-        def connect(self, *_args):
-            pass
-
-        def present(self, _window):
-            presented.append((self.title, self.body))
-
-    adw = SimpleNamespace(AlertDialog=Dialog,
-                          ResponseAppearance=SimpleNamespace(SUGGESTED="suggested"))
-    monkeypatch.setitem(sys.modules, "gi", SimpleNamespace(repository=SimpleNamespace(Adw=adw)))
-    monkeypatch.setitem(sys.modules, "gi.repository", SimpleNamespace(Adw=adw))
+def test_details_text_never_exposes_tracebacks_or_exception_arguments():
     canary = "Traceback /home/sam/private-film.mkv token=secret-value"
-    error_banner_ui.show_details(SimpleNamespace(), _failure("media.unavailable", canary))
-
-    assert len(presented) == 1
-    title, body = presented[0]
+    banner = error_banner.build(_failure("media.unavailable", canary))
+    body = error_banner.details_text(banner)
+    title = banner.message
     assert title and "How to fix it:" in body and "Code: media.unavailable" in body
     assert all(value not in title + body for value in (
         "Traceback", "/home/sam", "private-film.mkv", "secret-value"))
@@ -114,3 +84,11 @@ def test_unknown_diagnostic_code_uses_catalogue_fallback():
     text = error_banner.diagnostics_text(failure, recent=[])
     assert f"Code: {errors.FALLBACK.code}" in text
     assert "private.unknown" not in text
+
+
+def test_store_notice_no_longer_imports_the_gtk_glue():
+    import ast
+    import store_notice
+    tree = ast.parse(Path(store_notice.__file__).read_text(encoding="utf-8"))
+    imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    assert "error_banner_ui" not in imported

@@ -52,3 +52,14 @@ def test_build_strip_failure_leaves_no_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(ts.subprocess, "run", boom)
     assert ts.build_strip(src, 30, tmp_path / "cache") == []
     assert list((tmp_path / "cache" / "thumbs").iterdir()) == []
+
+
+def test_cache_dir_survives_non_utf8_filename(tmp_path):
+    source = tmp_path / "\udcff.mp4"
+    try:
+        source.write_bytes(b"x")
+    except (OSError, UnicodeError):
+        import pytest
+        pytest.skip("filesystem rejects non-UTF-8 names")
+    a = ts.cache_dir(tmp_path, source, 1.0)
+    assert a == ts.cache_dir(tmp_path, source, 1.0) and a.parent.name == "thumbs"

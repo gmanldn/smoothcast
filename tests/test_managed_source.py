@@ -12,7 +12,10 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import managed_source
+import update_control
+import version
 
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
@@ -153,13 +156,21 @@ def test_staged_candidate_marker_carries_the_commit_time(tmp_path, checkout):
     ("2026-11-28T24:00:00Z", None),
     ("2026-11-28T07:60:00Z", None),
     ("2026-11-28T07:26:00+01:60", None),
+    ("9999-12-31T23:59:59-00:01", None),
     ("2026-11-28", None),
 ])
 def test_commit_display_date_requires_complete_valid_provenance(
     tmp_path, monkeypatch, value, expected
 ):
-    monkeypatch.setattr(managed_source, "_git", lambda *args: value)
+    monkeypatch.setattr(managed_source, "_git_timed", lambda *args: value)
     assert managed_source.commit_display_date(tmp_path, "a" * 40) == expected
+
+def test_git_timeout_is_tolerated_by_normal_metadata_probes(tmp_path, monkeypatch):
+    def git(args, *, timeout, **_kwargs):
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(managed_source.subprocess, "run", git)
+    assert managed_source.signed_provenance(tmp_path, "a" * 40) is False
 
 
 def test_trusted_stage_refuses_missing_identity_before_export(tmp_path, checkout, monkeypatch):
@@ -216,3 +227,69 @@ def test_git_environment_disables_interactive_prompts(monkeypatch):
     assert "GIT_CONFIG_KEY_0" not in env
     assert "GIT_CONFIG_VALUE_0" not in env
 
+
+
+def _timeout_then(monkeypatch, outcomes):
+    seen = []
+
+    def fake(repo, args, timeout):
+        seen.append(timeout)
+        out = outcomes.pop(0)
+        if out == "timeout":
+            raise managed_source.GitTimeout("slow")
+        return out
+    monkeypatch.setattr(managed_source, "_git_timed", fake)
+    return seen
+
+
+def test_commit_date_retries_timeouts_with_longer_budgets(monkeypatch, tmp_path):
+    seen = _timeout_then(monkeypatch, ["timeout", "timeout", "2026-01-02T03:04:05Z"])
+    assert managed_source.commit_display_date(tmp_path, "a" * 40) == "2026-01-02 030405"
+    assert seen == [30, 90, 180]
+
+
+def test_commit_date_persistent_timeout_is_busy_not_provenance(monkeypatch, tmp_path):
+    _timeout_then(monkeypatch, ["timeout"] * 3)
+    with pytest.raises(managed_source.SourceBusy):
+        managed_source.commit_display_date(tmp_path, "a" * 40)
+
+
+def test_commit_date_malformed_value_is_still_refused(monkeypatch, tmp_path):
+    _timeout_then(monkeypatch, ["yesterday"])
+    assert managed_source.commit_display_date(tmp_path, "a" * 40) is None
+
+
+def test_prepare_generation_surfaces_busy_text(monkeypatch, tmp_path):
+    import auto_update
+
+    def busy(*a, **k):
+        raise managed_source.SourceBusy("machine busy: retry later")
+    monkeypatch.setattr(managed_source, "commit_display_date", busy)
+    logs = []
+    assert auto_update.prepare_generation(tmp_path, tmp_path, "a" * 40, log=logs.append) is False
+    assert "machine busy" in logs[0] and "could not be verified" not in logs[0]
+
+
+@pytest.mark.parametrize("path", ["provenance", "probe", "verified-update"])
+def test_tag_fetches_prune_deleted_remote_branches(tmp_path, origin, checkout, path):
+    before = run(checkout, "rev-parse", "HEAD").stdout.strip()
+    run(checkout, "checkout", "-q", "-b", "main")  # the updater only probes release branches
+    run(origin, "branch", "main", "develop")
+    run(origin, "branch", "gone", "develop")
+    run(checkout, "fetch", "-q", "origin")
+    run(origin, "branch", "-q", "-D", "gone")
+    if path == "provenance":
+        assert not managed_source.signed_provenance(checkout, before)  # unsigned
+    elif path == "probe":
+        work = tmp_path / "work"
+        (work / "src" / "version.py").write_text(
+            f"MAJOR = {version.MAJOR}\nMINOR = {version.MINOR}\nPATCH = {version.PATCH + 1}\n",
+            encoding="utf-8")
+        run(work, "commit", "-qam", "two")
+        run(work, "push", "-q", str(origin), "develop")
+        assert update_control.find_candidate(checkout, enabled=True, channel="develop")
+    else:
+        assert update_control.refresh_checkout(checkout, enabled=True, verify=True) is None
+    refs = run(checkout, "for-each-ref", "--format=%(refname)", "refs/remotes/origin").stdout.split()
+    assert "refs/remotes/origin/gone" not in refs
+    assert "refs/remotes/origin/develop" in refs

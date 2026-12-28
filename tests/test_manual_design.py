@@ -57,6 +57,9 @@ def test_complete_manual_html_renders_without_pdf_dependencies():
     assert markup.endswith("</body></html>")
     assert 'class="unique-legend"' in markup
     assert "reference-divider" in markup
+    assert 'data-sc-scene="manual-cover"' in markup
+    assert 'data-sc-scene="manual-back"' in markup
+    assert "__SCENE_ACCENT__" not in markup
     assert markup.count('class="chapter ') == sum(len(part["chapters"]) for part in data["parts"])
 
 
@@ -70,9 +73,13 @@ def test_manual_is_rebuilt_for_minor_and_major_bumps_but_not_patches():
 
     current = f"{version.MAJOR}.{version.MINOR}"
     stamp = json.loads(manual.STAMP.read_text(encoding="utf-8"))["edition"]
-    assert stamp == current, (
+    def edition(text):
+        return tuple(int(part) for part in text.split("."))
+
+    # A manual prepared for the next MAJOR.MINOR may land before the bump; an older one is stale.
+    assert edition(stamp) >= edition(current), (
         f"docs/SmoothCast_Manual.pdf is for {stamp} but the app is {current}: update the manual "
         "text and run `python3 scripts/build_manual.py` (PATCH bumps do not need this)")
     written = manual.parse(manual.SOURCE.read_text(encoding="utf-8"))["version"]
-    assert manual.edition_of(written) == current
+    assert edition(manual.edition_of(written)) >= edition(current)
     assert manual.edition_of("v2.5.56") == manual.edition_of("v2.5.99") == "2.5"

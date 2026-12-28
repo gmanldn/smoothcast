@@ -22,8 +22,8 @@ def route(handler, method: str, path: str) -> bool:
                                        "/api/mesh/heartbeat",
                                        "/api/mesh/profiles", "/api/mesh/diagram.svg"}:
         return False
-    if not handler._authenticated():
-        handler._error(401, "Enter the PIN shown in SmoothCast")
+    # Central policy (#702): session plus the route's declared mesh:read capability.
+    if not handler._authorized(path, "GET"):
         return True
     feed = getattr(handler.server, "mesh_feed", None)
     if feed is None:
@@ -124,6 +124,7 @@ def _serve(handler, stream) -> None:
         handler.connection.settimeout(STREAM_TIMEOUT_S)
         handler.close_connection = True
         handler.send_response(200)
+        handler._is_stream = True  # timed as portal.stream, not portal.request (#2429)
         for name, value in (("Content-Type", "text/event-stream; charset=utf-8"),
                             ("Cache-Control", "no-store"), ("X-Accel-Buffering", "no"),
                             ("X-Content-Type-Options", "nosniff"), ("Connection", "close")):

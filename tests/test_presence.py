@@ -78,3 +78,52 @@ def test_persistence_corruption_forget_and_bounds(tmp_path):
     for i in range(p.MAX_RESIDENTS):
         pr.set_opt_in(f"r{i}", True)
     assert pr.set_opt_in("one-too-many", True) is False
+
+
+def _file(tmp_path, residents):
+    f = tmp_path / "p.json"
+    f.write_text(json.dumps({"version": 1, "residents": residents}))
+    return f
+
+
+def test_poisoned_last_seen_is_dropped_so_ping_is_never_stuck(tmp_path):
+    f = _file(tmp_path, {"a": {"opt_in": True, "last_seen": 1e18},
+                         "b": {"opt_in": True, "last_seen": True},
+                         "c": {"opt_in": True, "last_seen": -5},
+                         "d": {"opt_in": True, "last_seen": 900.0}})
+    f.write_text(f.read_text().replace("900.0", "Infinity").replace("-5", "NaN"))
+    q = p.Presence(f, lambda: 1000.0)
+    assert all(q.d[k]["last_seen"] is None for k in "abcd")
+    assert q.ping("a") == {"ok": True, "next_ping_s": p.MIN_PING_S} and q.home("a")
+
+
+def test_clock_going_backwards_does_not_throttle_forever():
+    pr, t = mk()
+    pr.set_opt_in("sam", True)
+    t[0] = 5000.0
+    pr.ping("sam")
+    t[0] = 100.0                                   # clock stepped back
+    assert pr.ping("sam").get("throttled") is None
+    assert pr.d["sam"]["last_seen"] == 100.0
+
+
+def test_load_is_bounded_and_survives_hostile_files(tmp_path):
+    f = _file(tmp_path, {f"r{i}": {"opt_in": True} for i in range(p.MAX_RESIDENTS * 3)})
+    assert len(p.Presence(f).d) == p.MAX_RESIDENTS
+    f.write_bytes(b"[" * 100000 + b"]" * 100000)               # RecursionError territory
+    assert p.Presence(f).d == {}
+    f.write_bytes(b" " * (p.MAX_FILE_BYTES + 10))
+    assert p.Presence(f).d == {}
+    f.write_bytes(b"\xff\xfe\x00bad")
+    assert p.Presence(f).d == {}
+    for payload in ("[]", "null", '{"residents": []}', '{"residents": {"a": 5, "b": null}}'):
+        f.write_text(payload)
+        assert p.Presence(f).d == {}
+    f.write_text('{"residents": {"ok": {"opt_in": true}}}')
+    assert p.Presence(f).d == {"ok": {"opt_in": True, "last_seen": None}}
+
+
+def test_non_string_ids_never_raise():
+    pr, _ = mk()
+    for bad in (None, [], {}, 5):
+        assert pr.ping(bad)["ok"] is False and pr.home(bad) is False

@@ -15,6 +15,7 @@ import re
 import shutil
 import stat
 import tempfile
+import time
 import unicodedata
 
 MAX_FILES = 100_000
@@ -113,7 +114,7 @@ def _manifest(entries: object) -> list[tuple[str, int, str]]:
     return sorted(planned)
 
 
-def _open_source_file(source: Path) -> int:
+def _open_source_file(source: Path, *, single_link: bool = True) -> int:
     """Open one ordinary source file without following its final link.
 
     POSIX uses ``O_NOFOLLOW``. Windows opens the reparse point itself and
@@ -154,7 +155,7 @@ def _open_source_file(source: Path) -> int:
     invalid = ctypes.c_void_p(-1).value
     if handle == invalid:
         error = ctypes.get_last_error()
-        raise OSError(error, os.strerror(error), str(source))
+        raise ctypes.WinError(error)
 
     try:
         information = _ByHandleFileInformation()
@@ -164,8 +165,8 @@ def _open_source_file(source: Path) -> int:
         get_information.restype = wintypes.BOOL
         if not get_information(handle, ctypes.byref(information)):
             error = ctypes.get_last_error()
-            raise OSError(error, os.strerror(error), str(source))
-        if information.attributes & 0x400 or information.links != 1:
+            raise ctypes.WinError(error)
+        if information.attributes & 0x400 or (single_link and information.links != 1):
             raise StageError("Source is a reparse point or hard link")
         return msvcrt.open_osfhandle(int(handle), os.O_RDONLY | getattr(os, "O_BINARY", 0))
     except BaseException:
@@ -226,6 +227,30 @@ def _sync_dir(path: Path) -> None:
         os.close(fd)
 
 
+ABANDONED_STAGING_AGE_S = 3600.0
+
+
+def _sweep_abandoned_staging(releases: Path, now: float | None = None) -> None:
+    """Remove ``.staging-*`` scratch left by a killed or power-lost stage (never a recent one).
+
+    A stamp far in the future is as untrustworthy as an old one. Best effort: published
+    releases never match the prefix, and a sweep failure never blocks staging.
+    """
+    now = time.time() if now is None else now
+    try:
+        entries = list(releases.glob(".staging-*"))
+    except OSError:
+        return
+    for entry in entries:
+        try:
+            info = entry.lstat()
+            if not stat.S_ISDIR(info.st_mode) or abs(now - info.st_mtime) <= ABANDONED_STAGING_AGE_S:
+                continue
+        except OSError:
+            continue
+        shutil.rmtree(entry, ignore_errors=True)
+
+
 def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
                          commit_date: str | None = None) -> Path:
     """Stage a locally supplied candidate; NEVER switch the active generation.
@@ -235,21 +260,28 @@ def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
     ``commit_date`` ("YYYY-MM-DD HHMMSS", legacy HHMM accepted) is recorded beside the SHA so the running
     app can show the commit time; anything malformed is dropped, never invented.
     """
-    # Do not silently weaken race-resistant source handles on Windows.
-    # Win32 FILE_FLAG_OPEN_REPARSE_POINT verification is a later #580 gate.
+    # Require a race-resistant final-component open on every platform.
     if os.name != "nt" and not hasattr(os, "O_NOFOLLOW"):
         raise StageError("Secure source staging requires no-follow file handles")
     if not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
         raise StageError("Candidate commit must be an immutable lowercase SHA")
     planned = _manifest(entries)  # Reject unsafe names before any source I/O.
+    stamp = commit_date if isinstance(commit_date, str) and _DISPLAY_DATE.fullmatch(commit_date) else None
+    marker = (commit + "\n" + (stamp + "\n" if stamp else "")).encode("ascii")
+    marker_entry = (len(marker), hashlib.sha256(marker).hexdigest())
+    # Older Windows archive writers translated LF to CRLF. Accept only the
+    # exact same SHA/date encoded with those line endings, then regenerate
+    # the canonical LF marker. Every other supplied marker remains forbidden.
+    legacy_marker = marker.replace(b"\n", b"\r\n")
+    legacy_entry = (len(legacy_marker), hashlib.sha256(legacy_marker).hexdigest())
+    planned = [item for item in planned
+               if not (item[0] == BUILD_MARKER and item[1:] in (marker_entry, legacy_entry))]
     for name, _size, _digest in planned:
         folded = name.casefold()
         if (folded == BUILD_MARKER or folded.startswith(BUILD_MARKER + "/")
                 or BUILD_MARKER.startswith(folded + "/")
                 or (folded.startswith("src/") and not name.startswith("src/"))):
             raise StageError("Candidate conflicts with the reserved build marker")
-    stamp = commit_date if isinstance(commit_date, str) and _DISPLAY_DATE.fullmatch(commit_date) else None
-    marker = (commit + "\n" + (stamp + "\n" if stamp else "")).encode("ascii")
     byte_count = sum(size for _name, size, _digest in planned)
     if len(planned) + 1 > MAX_FILES:
         raise StageError("Build marker makes an oversized generation manifest")
@@ -272,6 +304,7 @@ def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
     releases = root / "releases"
     _directory(root)
     _directory(releases)
+    _sweep_abandoned_staging(releases)
     target = releases / commit
     if target.exists() or target.is_symlink():
         raise StageError("Generation already exists; never overwrite a verified release")

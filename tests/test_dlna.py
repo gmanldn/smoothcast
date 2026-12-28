@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from http.client import HTTPConnection
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -424,6 +425,17 @@ class DlnaSOAPTests(unittest.TestCase):
         self.assertIn(b"A &amp;amp; &amp;lt;B&amp;gt;", args.kwargs["body"])
         self.assertIn("AVTransport:1#SetAVTransportURI", args.kwargs["headers"]["SOAPACTION"])
 
+    def test_set_uri_hostile_titles_still_send_well_formed_xml(self):
+        envelope = b"<s:Envelope xmlns:s='urn:test'><s:Body /></s:Envelope>"
+        for title in ("a\udcffb", "a\x00b\x01c", "x\r\ny", "t" * (1 << 20)):
+            connection = mock.MagicMock()
+            connection.getresponse.return_value = self._reply(envelope)
+            with mock.patch.object(dlna, "HTTPConnection", return_value=connection):
+                dlna.set_uri(self.renderer, "http://192.168.12.2:9000/media/token", title)
+            body = connection.request.call_args.kwargs["body"]
+            root = dlna.ET.fromstring(body)  # raises on NUL / control characters
+            self.assertIsNotNone(root)
+
     def test_set_uri_advertises_the_selected_mpeg_ts_mime(self):
         conn = mock.MagicMock()
         conn.getresponse.return_value = self._reply(b"<root />")
@@ -632,6 +644,29 @@ class DlnaRangeServerTests(unittest.TestCase):
         self.assertEqual(body, b"")
         # A malformed client must not kill the server's accept loop.
         self.assertEqual(self._request("GET", path)[0], 200)
+
+    def test_the_media_file_is_released_before_the_last_bytes_are_sent(self):
+        # Windows refuses to delete a file a handler still holds open, and a client that
+        # has the whole body may do exactly that at once (WinError 32 in tearDown).
+        import socketserver
+        opened, states = [], []
+        real_open, real_write = Path.open, socketserver._SocketWriter.write
+
+        def tracking_open(path, *args, **kwargs):
+            handle = real_open(path, *args, **kwargs)
+            if path == self.path:
+                opened.append(handle)
+            return handle
+
+        def tracking_write(writer, data):
+            if len(data) == len(self.data) and opened:
+                states.append(opened[-1].closed)
+            return real_write(writer, data)
+
+        with mock.patch.object(Path, "open", tracking_open), \
+                mock.patch.object(socketserver._SocketWriter, "write", tracking_write):
+            self.assertEqual(self._request("GET", "/media/" + self.server.token)[0], 200)
+        self.assertEqual(states, [True])
 
     def test_receiver_routed_binding_is_exact_and_never_wildcard(self):
         # No NIC or TV required: assert the actual socket bind arguments.
@@ -988,6 +1023,13 @@ class DlnaPreparedReuseTests(unittest.TestCase):
     def published(self):
         return [p for p in self.cache.iterdir() if ".staging" not in p.name]
 
+    def test_failed_publish_keeps_the_built_file(self):
+        with mock.patch.object(dlna.store, "_replace", side_effect=OSError("denied")):
+            result = self.build()
+        self.assertTrue(Path(result).is_file())
+        self.assertEqual(Path(result).read_bytes(), b"prepared output")
+        self.assertEqual(self.published(), [])
+
     def test_replay_reuses_a_completed_preparation(self):
         first = self.build()
         second = self.build()
@@ -1006,6 +1048,16 @@ class DlnaPreparedReuseTests(unittest.TestCase):
         playlist = self.build(suffix=".ts", muxer="mpegts")
         stretched = self.build(aspect_mode="16:9")
         self.assertEqual(len({mp4, playlist, stretched}), 3)
+        self.assertEqual(len(self.built), 3)
+
+    def test_video_policy_flags_change_the_cache_key(self):
+        with mock.patch.object(dlna.video_policy, "load_flags", return_value=(False, False)):
+            plain = self.build()
+        with mock.patch.object(dlna.video_policy, "load_flags", return_value=(True, False)):
+            cropped = self.build()
+        with mock.patch.object(dlna.video_policy, "load_flags", return_value=(False, True)):
+            deinterlaced = self.build()
+        self.assertEqual(len({plain, cropped, deinterlaced}), 3)
         self.assertEqual(len(self.built), 3)
 
     def test_failed_preparation_never_publishes_a_partial_file(self):
@@ -1028,6 +1080,28 @@ class DlnaPreparedReuseTests(unittest.TestCase):
         remaining = self.published()
         self.assertEqual(len(remaining), 2)
         self.assertIn(Path(newest), remaining)
+
+    def test_cache_byte_bound_follows_the_configured_cap(self):
+        mb = 1024 * 1024
+        with mock.patch.object(dlna.cache_policy, "configured_cap_mb", return_value=2):
+            self.assertEqual(dlna.prepared_cache_byte_cap(), 2 * mb)
+        with mock.patch.object(dlna.cache_policy, "configured_cap_mb", return_value=0):
+            self.assertEqual(dlna.prepared_cache_byte_cap(), dlna.MAX_PREPARED_CACHE_BYTES)
+        with mock.patch.object(dlna.cache_policy, "configured_cap_mb", return_value=10**6):
+            self.assertEqual(dlna.prepared_cache_byte_cap(), dlna.MAX_PREPARED_CACHE_BYTES)
+
+    def test_prune_respects_a_small_configured_cap(self):
+        root = self.cache
+        root.mkdir(parents=True, exist_ok=True)
+        mb = 1024 * 1024
+        old, new = root / ("a" * 8 + ".mp4"), root / ("b" * 8 + ".mp4")
+        for index, path in enumerate((old, new)):
+            path.write_bytes(b"x" * mb)
+            os.utime(path, (1000 + index, 1000 + index))
+        with mock.patch.object(dlna.cache_policy, "configured_cap_mb", return_value=1):
+            dlna.prune_prepared_cache(root, keep=new)
+        self.assertFalse(old.exists())
+        self.assertTrue(new.exists())
 
 
 class DlnaSessionReplayTests(unittest.TestCase):

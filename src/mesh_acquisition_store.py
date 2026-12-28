@@ -20,6 +20,7 @@ import secrets
 import stat
 from typing import Callable
 
+from store import quarantine, replace_bytes
 from mesh_acquisition_assignment import AssignmentLedger, LedgerError
 
 MAX_BYTES = 4 << 20
@@ -37,26 +38,23 @@ class LedgerStore:
         self._hook = hook
 
     def save(self, ledger: AssignmentLedger) -> None:
-        data = json.dumps(ledger.snapshot(), sort_keys=True).encode("utf-8")
+        try:
+            data = json.dumps(ledger.snapshot(), sort_keys=True, allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise LedgerError("ledger cannot be serialised") from exc
         if len(data) > MAX_BYTES:
             raise LedgerError("ledger is too large to persist")
-        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        tmp = self.directory / f".{NAME}.{secrets.token_hex(6)}.tmp"
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-        flags |= getattr(os, "O_BINARY", 0)
         try:
-            with os.fdopen(os.open(tmp, flags, 0o600), "wb") as out:
-                out.write(data)
-                out.flush()
-                os.fsync(out.fileno())
-            self._hook("tmp_written")
-            os.replace(tmp, self.path)
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError as exc:
+            raise LedgerError(f"cannot persist ledger: {exc.strerror or exc}") from exc
+        try:
+            replace_bytes(self.path, data,
+                          before_replace=lambda: self._hook("tmp_written"))
             self._hook("replaced")
             self._sync_directory()
         except OSError as exc:
             raise LedgerError(f"cannot persist ledger: {exc.strerror or exc}") from exc
-        finally:
-            tmp.unlink(missing_ok=True)
 
     def _sync_directory(self) -> None:
         if os.name == "nt":
@@ -89,19 +87,20 @@ class LedgerStore:
             raise LedgerError("ledger file is oversized")
         try:
             data = json.loads(raw)
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):  # deep nesting overflows the parser
             raise LedgerError("ledger file is corrupt") from None
-        return AssignmentLedger.restore(data, **kwargs)
+        try:
+            return AssignmentLedger.restore(data, **kwargs)
+        except LedgerError:
+            raise
+        except (TypeError, ValueError, KeyError, AttributeError, RecursionError, OverflowError):
+            raise LedgerError("ledger file is corrupt") from None
 
     def load_or_quarantine(self, **kwargs) -> tuple[AssignmentLedger, str | None]:
         """Explicit recovery: keep a damaged file for inspection, start empty."""
         try:
             ledger = self.load(**kwargs)
         except LedgerError as exc:
-            aside = self.directory / f"{NAME}.corrupt-{secrets.token_hex(4)}"
-            try:
-                os.replace(self.path, aside)
-            except OSError:
-                pass
+            quarantine(self.path, f".corrupt-{secrets.token_hex(4)}")
             return AssignmentLedger(**kwargs), str(exc)
         return ledger or AssignmentLedger(**kwargs), None

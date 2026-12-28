@@ -23,8 +23,18 @@ def test_policy_lives_in_data():
     assert pr.match("GET", "/api/status").auth
     assert not pr.match("POST", "/api/login").csrf
     assert {"/", "/api/login"} <= pr.public_paths() | {"/api/login"}
-    assert all(r.csrf for r in pr.ROUTES if r.method == "POST" and r.path != "/api/login")
+    assert all(r.csrf for r in pr.ROUTES if r.method == "POST"
+               and r.path not in {"/api/login", "/api/launch-tab/release"})
 
 
 def test_upload_routes_are_throttled_as_uploads():
     assert {r.throttle for r in pr.ROUTES if r.path.startswith("/api/uploads")} == {"upload"}
+
+
+
+def test_progressive_magnet_route_keeps_session_csrf_and_mutation_budget():
+    route = pr.match("POST", "/api/search/magnets/stream")
+    assert route.handler == "search_magnets_stream"
+    assert route.auth and route.csrf
+    assert route.throttle == "mutation"
+    assert route.body_schema == "MagnetSearch"

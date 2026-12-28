@@ -27,6 +27,16 @@ def test_other_executables_are_not(exe):
     assert not launch.is_gui_python_command([exe, APP], APP)
 
 
+@pytest.mark.parametrize("flags", [["-Bu"], ["-uB"], ["-q"], ["-v"], ["-bb"], ["-I", "-Bu"], ["-OO", "-Bu", "-X", "dev"]])
+def test_combined_no_value_switches_still_find_the_app(flags):
+    assert launch.is_gui_python_command(["python3", *flags, APP], APP)
+
+
+@pytest.mark.parametrize("flags", [["-c"], ["-m"], ["-Bm"], ["-uc"], ["-Z"], ["-Bz"], ["-"], ["-B", "-"]])
+def test_code_module_and_unknown_switches_still_fail_closed(flags):
+    assert not launch.is_gui_python_command(["python3", *flags, APP], APP)
+
+
 def test_psutil_style_listing_finds_only_this_checkout():
     procs = [(4242, ["python3", APP]), (4243, ["python3", "/elsewhere/src/cast_control.py"]),
              (4244, ["ffplay", APP]), (999, ["python3", APP])]

@@ -15,11 +15,12 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import media_probe_runner
 import streamer
 import screenshot
 import dlna
 import preflight
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 
 class StreamSelectionTests(unittest.TestCase):
@@ -31,7 +32,7 @@ class StreamSelectionTests(unittest.TestCase):
                 [], 0, json.dumps({"format": {"duration": "12"},
                                    "streams": streams}), "",
             )
-            with mock.patch.object(streamer.subprocess, "run", return_value=result):
+            with mock.patch.object(media_probe_runner, "_ffprobe_cancellable", return_value=result):
                 return streamer.ffprobe(path)
 
     def test_attached_cover_before_motion_video_is_skipped(self):
@@ -133,6 +134,7 @@ class StreamSelectionTests(unittest.TestCase):
             command = start.call_args.args[0]
             self.assertEqual(command[command.index("-map") + 1], "0:1")
 
+    @requires_gui_modules("cast_av.py")
     def test_selected_absolute_index_is_used_in_cast_and_dlna(self):
         import inspect
         body = inspect.getsource(streamer.Session.start_transcode)
@@ -140,7 +142,6 @@ class StreamSelectionTests(unittest.TestCase):
         body = inspect.getsource(dlna.prepare_mp4)
         self.assertIn('f"0:{media.video_stream_index}"', body)
         methods = main_window_methods()
-        self.assertIn("video_stream_index=video_index", methods["_start_preview"])
         self.assertIn("video_stream_index=video_index", methods["_screenshot"])
 
 

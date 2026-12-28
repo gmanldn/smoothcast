@@ -6,7 +6,6 @@ The installer owns copying, dependency checks, and rollback.
 from __future__ import annotations
 
 import ast
-import json
 from pathlib import Path
 import re
 import subprocess
@@ -17,12 +16,18 @@ import install_location
 # Linux /proc is how GUI discovery proves quiescence; a constant so tests do not
 # depend on the host OS having it.
 PROC_MARKER = Path("/proc/self/cmdline")
+MAX_VERSION_BYTES = 64 * 1024
 
 
 def read_version(root: Path) -> tuple[int, int, int] | None:
     try:
-        tree = ast.parse((root / "src" / "version.py").read_text(encoding="utf-8"))
-    except (OSError, ValueError, SyntaxError):
+        with (root / "src" / "version.py").open("rb") as stream:
+            raw = stream.read(MAX_VERSION_BYTES + 1)
+        if len(raw) > MAX_VERSION_BYTES:
+            return None
+        tree = ast.parse(raw.decode("utf-8"))
+    # Hostile nesting makes the parser raise RecursionError/MemoryError.
+    except (OSError, ValueError, SyntaxError, RecursionError, MemoryError):
         return None
     parts = {}
     for node in tree.body:
@@ -55,35 +60,6 @@ def installed_revision(root: Path) -> str | None:
     except (OSError, UnicodeError):
         return None
     return value if re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", value) else None
-
-
-def installed_source(root: Path) -> Path | None:
-    """Resolve the installer-recorded local checkout; never discover arbitrary repos."""
-    marker = root / "src" / install_location.SOURCE_MARKER
-    try:
-        if marker.is_symlink() or not marker.is_file():
-            return None
-        with marker.open("rb") as stream:
-            raw = stream.read(16385)
-        if len(raw) > 16384:
-            return None
-        value = json.loads(raw)
-        if not isinstance(value, str) or not value or "\x00" in value:
-            return None
-        source = Path(value)
-        if not source.is_absolute():
-            return None
-        source = source.resolve()
-        destination = root.resolve()
-        if (source == destination or source in destination.parents
-                or destination in source.parents or not (source / ".git").exists()
-                or not (source / "setup" / "bootstrap.py").is_file()
-                or 'name = "smoothcast"' not in
-                (source / "pyproject.toml").read_text(encoding="utf-8")):
-            return None
-        return source
-    except (OSError, ValueError, RuntimeError, UnicodeError):
-        return None
 
 
 def git(root: Path, *args: str) -> subprocess.CompletedProcess | None:

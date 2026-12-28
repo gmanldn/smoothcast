@@ -171,3 +171,20 @@ def test_streamer_records_port_fallback_reason(monkeypatch):
     assert "libx264" in session._codec_args("balanced", True)
     session._hardware_fallback_reason = selection.reason
     assert "gpu: driver unavailable" in session._begin_attempt([], True)
+
+
+def test_nonlinux_session_consults_the_port_and_keeps_software_reason(monkeypatch):
+    import streamer
+
+    for system, platform in (("Windows", "win32"), ("Darwin", "darwin")):
+        monkeypatch.setattr(streamer.platform, "system", lambda system=system: system)
+        session = streamer.Session()
+        assert not session.used_software_fallback  # do not bypass backend diagnostics
+        backend = hp.Vaapi(platform=platform)
+        monkeypatch.setattr(streamer.Session, "_vaapi_port", staticmethod(lambda backend=backend: backend))
+        selection = session._select_hardware()
+        assert selection.chosen is None
+        assert platform in selection.reason or "Linux-only" in selection.reason
+        session.used_software_fallback = True
+        session._hardware_fallback_reason = selection.reason
+        assert selection.reason in session._begin_attempt([], True)

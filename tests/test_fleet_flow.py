@@ -100,3 +100,24 @@ def test_invalid_rows_and_naive_timestamps_are_rejected():
         f.pages("issues?x=1", 1, fetch=lambda p: [{"number": True}])
     with pytest.raises(ValueError, match="invalid GitHub page"):
         f.pages("issues?x=1", 1, fetch=lambda p: {"message": "rate limited"})
+
+
+
+def test_latency_nearest_rank_and_empty():
+    assert f.latency_summary([]) == {"samples": 0, "median_seconds": None, "p95_seconds": None}
+    assert f.latency_summary(range(1, 21)) == {
+        "samples": 20, "median_seconds": 10.5, "p95_seconds": 19}
+
+
+def test_delivery_cohorts_count_only_merged_ticket_prs():
+    queued = pr(1, created_at="2026-12-03T03:59:00Z",
+                labels=[{"name": "sc-integration-ready"}])
+    other = pr(2, created_at="2026-12-03T03:57:00Z")
+    malformed = pr(3, created_at="2026-12-03T05:00:00Z")
+    report = f.summarise([], [], [queued, other, malformed, pr(4, merged=None),
+                                   pr(5, repo="fork/smoothcast")], [], f.stamp(START), END)
+    assert report["pr_open_to_merge"]["all"] == {
+        "samples": 2, "median_seconds": 120.0, "p95_seconds": 180.0}
+    assert report["pr_open_to_merge"]["queue_label"]["median_seconds"] == 60
+    assert report["invalid_delivery_timestamps"] == 1
+    assert "not commit-to-merge" in f.human(report)

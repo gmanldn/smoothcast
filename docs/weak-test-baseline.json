@@ -1,0 +1,534 @@
+{
+ "tests/test_action_parity.py": {
+  "no-assertion": 1
+ },
+ "tests/test_add_queue_find_controls.py": {
+  "no-assertion": 1
+ },
+ "tests/test_agent_brief_prefix.py": {
+  "tautology": 1
+ },
+ "tests/test_agent_context.py": {
+  "no-assertion": 1
+ },
+ "tests/test_agent_feed_cache.py": {
+  "swallowed-failure": 1
+ },
+ "tests/test_agent_finish_requeue.py": {
+  "no-assertion": 6
+ },
+ "tests/test_agent_lifecycle.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_agent_queue_requeue.py": {
+  "no-assertion": 7
+ },
+ "tests/test_agent_ship_lease_wait.py": {
+  "unbounded-sleep": 3
+ },
+ "tests/test_agent_snapshot.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_app_identity.py": {
+  "no-assertion": 1
+ },
+ "tests/test_app_supervisor.py": {
+  "tautology": 1
+ },
+ "tests/test_bench_mesh_transfers.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_capability_plan.py": {
+  "tautology": 1
+ },
+ "tests/test_cast_agent.py": {
+  "unbounded-sleep": 3
+ },
+ "tests/test_cast_backend_contract.py": {
+  "no-assertion": 1
+ },
+ "tests/test_cast_first_paint.py": {
+  "no-assertion": 2
+ },
+ "tests/test_cast_host.py": {
+  "no-assertion": 1
+ },
+ "tests/test_cast_recovery.py": {
+  "tautology": 1
+ },
+ "tests/test_cec_control_coverage.py": {
+  "no-assertion": 1
+ },
+ "tests/test_cli_control_lazy_streamer.py": {
+  "no-assertion": 3
+ },
+ "tests/test_config_control.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_config_defaults.py": {
+  "no-assertion": 1
+ },
+ "tests/test_control_api.py": {
+  "no-assertion": 1
+ },
+ "tests/test_core_liveness.py": {
+  "unbounded-sleep": 3
+ },
+ "tests/test_daemon_launch.py": {
+  "no-assertion": 1
+ },
+ "tests/test_delivery_chip.py": {
+  "tautology": 1
+ },
+ "tests/test_device_play_consent.py": {
+  "no-assertion": 2
+ },
+ "tests/test_early_cast_ffmpeg_stall.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_early_cast_wiring.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_entry_name.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_error_log.py": {
+  "swallowed-failure": 1
+ },
+ "tests/test_error_ring_concurrency.py": {
+  "swallowed-failure": 1
+ },
+ "tests/test_exporters.py": {
+  "no-assertion": 1
+ },
+ "tests/test_find_portal.py": {
+  "no-assertion": 3
+ },
+ "tests/test_fire_tv_lab.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_font_attachments.py": {
+  "no-assertion": 1
+ },
+ "tests/test_fuzz_parsers.py": {
+  "no-assertion": 4
+ },
+ "tests/test_growing_file.py": {
+  "swallowed-failure": 1
+ },
+ "tests/test_growing_http.py": {
+  "unbounded-sleep": 4
+ },
+ "tests/test_guest_cast_now_confirm.py": {
+  "unbounded-sleep": 4
+ },
+ "tests/test_headless_e2e.py": {
+  "no-assertion": 1
+ },
+ "tests/test_headless_e2e_isolation.py": {
+  "unbounded-sleep": 2
+ },
+ "tests/test_headless_mesh.py": {
+  "unbounded-sleep": 2
+ },
+ "tests/test_headless_playback_ops.py": {
+  "broad-raises": 1
+ },
+ "tests/test_headless_profile.py": {
+  "no-assertion": 1
+ },
+ "tests/test_headless_resume_offset.py": {
+  "unbounded-sleep": 2
+ },
+ "tests/test_hermetic_guard.py": {
+  "no-assertion": 1
+ },
+ "tests/test_hls_generation_identity.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_house_fetch_evict_hostile_tree.py": {
+  "no-assertion": 1
+ },
+ "tests/test_http_listener_idle.py": {
+  "unbounded-sleep": 9
+ },
+ "tests/test_import_budget.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_import_cycles.py": {
+  "no-assertion": 1
+ },
+ "tests/test_install_interlock.py": {
+  "no-assertion": 1
+ },
+ "tests/test_install_location_guards.py": {
+  "no-assertion": 3
+ },
+ "tests/test_installed_update_e2e.py": {
+  "no-assertion": 1
+ },
+ "tests/test_join_slate_ui.py": {
+  "no-assertion": 1
+ },
+ "tests/test_latency_stats.py": {
+  "tautology": 1,
+  "unbounded-sleep": 1
+ },
+ "tests/test_link_acquisition.py": {
+  "no-assertion": 1
+ },
+ "tests/test_link_acquisition_hostile.py": {
+  "no-assertion": 1
+ },
+ "tests/test_link_sandbox_probe.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_magnet_sources.py": {
+  "no-assertion": 1
+ },
+ "tests/test_major_browser_journeys_navigation_matrix.py": {
+  "no-assertion": 2
+ },
+ "tests/test_managed_generations.py": {
+  "swallowed-failure": 2
+ },
+ "tests/test_media_reservation_walk.py": {
+  "no-assertion": 1
+ },
+ "tests/test_mesh_beacon.py": {
+  "no-assertion": 1,
+  "unbounded-sleep": 1
+ },
+ "tests/test_mesh_cache.py": {
+  "swallowed-failure": 2
+ },
+ "tests/test_mesh_clients.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_mesh_election_recovery.py": {
+  "tautology": 1
+ },
+ "tests/test_mesh_heartbeat.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_mesh_membership.py": {
+  "unbounded-sleep": 2
+ },
+ "tests/test_mesh_model.py": {
+  "no-assertion": 2
+ },
+ "tests/test_mesh_qualification.py": {
+  "tautology": 1
+ },
+ "tests/test_mesh_rendition_offer.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_mesh_security.py": {
+  "no-assertion": 1
+ },
+ "tests/test_mesh_service.py": {
+  "unbounded-sleep": 2
+ },
+ "tests/test_mesh_sim.py": {
+  "tautology": 1,
+  "unbounded-sleep": 1
+ },
+ "tests/test_mesh_stream_clock.py": {
+  "no-assertion": 1
+ },
+ "tests/test_mesh_sync.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_mesh_transport_faults_5103.py": {
+  "tautology": 2
+ },
+ "tests/test_mesh_udp.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_mesh_under_app_supervisor.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_mesh_view_model.py": {
+  "no-assertion": 1
+ },
+ "tests/test_movie_poll_coverage.py": {
+  "tautology": 1
+ },
+ "tests/test_mpris_host_adapter.py": {
+  "no-assertion": 2
+ },
+ "tests/test_network_inspector_freshness.py": {
+  "no-assertion": 3
+ },
+ "tests/test_node_targets.py": {
+  "swallowed-failure": 3
+ },
+ "tests/test_playhead_projection.py": {
+  "no-assertion": 3
+ },
+ "tests/test_playhead_push.py": {
+  "no-assertion": 5,
+  "unbounded-sleep": 2
+ },
+ "tests/test_playlist_chooser.py": {
+  "swallowed-failure": 1
+ },
+ "tests/test_portable_install_routing.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal.py": {
+  "no-assertion": 10
+ },
+ "tests/test_portal_audio_all_controls.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_audio_panel.py": {
+  "no-assertion": 17
+ },
+ "tests/test_portal_capability_table_sweep.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_commands.py": {
+  "swallowed-failure": 2,
+  "unbounded-sleep": 2
+ },
+ "tests/test_portal_event_stream_client_gone.py": {
+  "unbounded-sleep": 2
+ },
+ "tests/test_portal_file_drop_intent.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_first_run.py": {
+  "no-assertion": 3
+ },
+ "tests/test_portal_full_width.py": {
+  "swallowed-failure": 1
+ },
+ "tests/test_portal_guest_retry_copy.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_guest_upload_smoke.py": {
+  "unbounded-sleep": 5
+ },
+ "tests/test_portal_guest_ux.py": {
+  "no-assertion": 12
+ },
+ "tests/test_portal_home_pane.py": {
+  "no-assertion": 2
+ },
+ "tests/test_portal_host_folders_panel.py": {
+  "tautology": 1
+ },
+ "tests/test_portal_host_ops.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_host_welcome.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_library_ux.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_link_clarity.py": {
+  "no-assertion": 3
+ },
+ "tests/test_portal_link_diagnostics.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_link_input.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_live_external.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_live_first_paint.py": {
+  "swallowed-failure": 1
+ },
+ "tests/test_portal_local_listening_6382.py": {
+  "no-assertion": 3
+ },
+ "tests/test_portal_local_remux.py": {
+  "tautology": 1
+ },
+ "tests/test_portal_local_tracks_5030.py": {
+  "tautology": 1
+ },
+ "tests/test_portal_pane_navigation.py": {
+  "no-assertion": 2
+ },
+ "tests/test_portal_pane_ownership.py": {
+  "swallowed-failure": 1
+ },
+ "tests/test_portal_pool_panel_coverage.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_queue.py": {
+  "tautology": 1
+ },
+ "tests/test_portal_queue_first.py": {
+  "no-assertion": 2
+ },
+ "tests/test_portal_refresh_browser.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_portal_refresh_splash.py": {
+  "no-assertion": 17
+ },
+ "tests/test_portal_release_title.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_render_efficiency.py": {
+  "no-assertion": 3
+ },
+ "tests/test_portal_rich_identity.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_room_panel.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_route_label.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_portal_screens.py": {
+  "swallowed-failure": 1
+ },
+ "tests/test_portal_screens_browser.py": {
+  "no-assertion": 2
+ },
+ "tests/test_portal_service.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_silent_roll.py": {
+  "no-assertion": 7
+ },
+ "tests/test_portal_stale_tab.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_toasts.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_transfer_journey.py": {
+  "no-assertion": 16
+ },
+ "tests/test_portal_update_button_3987.py": {
+  "no-assertion": 1,
+  "swallowed-failure": 2
+ },
+ "tests/test_portal_update_details.py": {
+  "no-assertion": 5
+ },
+ "tests/test_portal_update_reload.py": {
+  "no-assertion": 9
+ },
+ "tests/test_portal_update_unavailable.py": {
+  "no-assertion": 1
+ },
+ "tests/test_portal_video_panel.py": {
+  "no-assertion": 13
+ },
+ "tests/test_pr_identity.py": {
+  "no-assertion": 14
+ },
+ "tests/test_pr_test_retention.py": {
+  "no-assertion": 2
+ },
+ "tests/test_preferences_ui.py": {
+  "no-assertion": 1
+ },
+ "tests/test_process_budget.py": {
+  "swallowed-failure": 1,
+  "unbounded-sleep": 2
+ },
+ "tests/test_pychromecast_backend.py": {
+  "swallowed-failure": 3,
+  "unbounded-sleep": 1
+ },
+ "tests/test_pytest_permit.py": {
+  "broad-raises": 3,
+  "no-assertion": 1,
+  "unbounded-sleep": 1
+ },
+ "tests/test_queue_accessibility_sync.py": {
+  "no-assertion": 1
+ },
+ "tests/test_queue_cancel_transferring.py": {
+  "no-assertion": 6
+ },
+ "tests/test_queue_duplicate_add_4459.py": {
+  "no-assertion": 1
+ },
+ "tests/test_queue_matrix_links.py": {
+  "no-assertion": 1
+ },
+ "tests/test_reduced_motion.py": {
+  "no-assertion": 6
+ },
+ "tests/test_reliability_metrics.py": {
+  "swallowed-failure": 1
+ },
+ "tests/test_responsive_wiring.py": {
+  "no-assertion": 1
+ },
+ "tests/test_room_events_client.py": {
+  "no-assertion": 9
+ },
+ "tests/test_scenario_clock.py": {
+  "tautology": 1
+ },
+ "tests/test_scrub_preview_client.py": {
+  "no-assertion": 6
+ },
+ "tests/test_shared_shortcuts.py": {
+  "no-assertion": 1
+ },
+ "tests/test_ship_report.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_smart_upload_browser.py": {
+  "no-assertion": 1
+ },
+ "tests/test_smart_upload_progress.py": {
+  "no-assertion": 1
+ },
+ "tests/test_stage_prune.py": {
+  "no-assertion": 1
+ },
+ "tests/test_stream_route.py": {
+  "tautology": 1
+ },
+ "tests/test_supervisor.py": {
+  "unbounded-sleep": 1
+ },
+ "tests/test_task_runtime.py": {
+  "unbounded-sleep": 4
+ },
+ "tests/test_thumb_strip_discard_hostile.py": {
+  "no-assertion": 2
+ },
+ "tests/test_transfer_live_stats.py": {
+  "no-assertion": 1
+ },
+ "tests/test_update_waits_for_viewers.py": {
+  "no-assertion": 6
+ },
+ "tests/test_upgrade_plan_rolling.py": {
+  "tautology": 1
+ },
+ "tests/test_volume_cache.py": {
+  "swallowed-failure": 1
+ },
+ "tests/test_web_desktop_parity.py": {
+  "no-assertion": 1
+ },
+ "tests/test_web_home_header.py": {
+  "no-assertion": 1
+ },
+ "tests/test_web_scrub_preview.py": {
+  "tautology": 1
+ },
+ "tests/test_web_update_header.py": {
+  "no-assertion": 3
+ },
+ "tests/test_web_update_session.py": {
+  "no-assertion": 1
+ }
+}

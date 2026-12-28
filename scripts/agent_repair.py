@@ -1,0 +1,145 @@
+"""Fail-closed, exact-source recovery eligibility; no GitHub mutations."""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+SHA = re.compile(r"[0-9a-f]{40}")
+PATH = re.compile(r"[a-zA-Z0-9_./-]{1,240}")
+
+
+@dataclass(frozen=True)
+class Request:
+    pr: int
+    head: str
+    paths: tuple[str, ...]
+
+
+def read_requests(path: Path) -> dict[int, Request]:
+    """Only bounded, well-formed local coordinator conflict evidence qualifies."""
+    try:
+        if path.stat().st_size > 1_000_000:
+            return {}
+        memo = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(memo, dict) or len(memo) > 1000:
+        return {}
+    found = {}
+    for key, row in memo.items():
+        if not re.fullmatch(r"[1-9][0-9]{0,9}", key) or not isinstance(row, dict):
+            continue
+        head, paths = row.get("head"), row.get("paths")
+        if not isinstance(head, str) or not SHA.fullmatch(head):
+            continue
+        if not isinstance(paths, list) or not 1 <= len(paths) <= 32:
+            continue
+        if any(not isinstance(p, str) or not PATH.fullmatch(p) or p.startswith("/")
+               or ".." in p.split("/") for p in paths):
+            continue
+        pr = int(key)
+        found[pr] = Request(pr, head, tuple(sorted(set(paths))))
+    return found
+
+
+def journal_matches(prior: object, issue: int, branch: str, request: Request) -> bool:
+    """Original source receipt only; one automatic repair assignment per head."""
+    if (not isinstance(prior, dict) or prior.get("issue") != issue or prior.get("branch") != branch
+            or prior.get("conflict_repair_head") == request.head
+            or "pending_push" in prior or "pending_handover" in prior):
+        return False
+    receipt = prior.get("pending_pr")
+    return (isinstance(receipt, dict) and receipt.get("queued") is True
+            and receipt.get("pr") == request.pr and receipt.get("sha") == request.head
+            and not receipt.get("merge_sha"))
+
+
+def pr_matches(row: object, branch: str, request: Request) -> bool:
+    """A current, open, ready source PR with no independent merge authority."""
+    if not isinstance(row, dict) or not isinstance(row.get("labels"), list):
+        return False
+    labels = {label.get("name") for label in row["labels"] if isinstance(label, dict)
+              and isinstance(label.get("name"), str)}
+    return (row.get("number") == request.pr and row.get("headRefName") == branch
+            and row.get("headRefOid") == request.head and row.get("baseRefName") == "develop"
+            and row.get("state") == "OPEN" and row.get("isCrossRepository") is False
+            and row.get("isDraft") is False and "autoMergeRequest" in row
+            and row["autoMergeRequest"] is None and "sc-integration-ready" in labels)
+
+
+# The coordinator's existing trusted ticket hand-back comment is the durable
+# cross-host repair request. Never treat its human instructions as shell input.
+_HAND_BACK = re.compile(
+    r"\APR #([1-9][0-9]*) has been held for ([0-9]+) min at `([0-9a-f]{40})` "
+    r"on a fix only its author can make:")
+_BRANCH = re.compile(r"sc/issue-([1-9][0-9]*)-[A-Za-z0-9._-]+")
+_MAX_SCAN = 8
+
+
+def held_candidates(rows: object) -> list[tuple[int, int, str, str]]:
+    """Oldest eligible red ready PRs; never take clean, draft or fork work."""
+    if not isinstance(rows, list):
+        return []
+    candidates = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        branch, head, pr = (row.get(key) for key in ("headRefName", "headRefOid", "number"))
+        ticket = _BRANCH.fullmatch(branch) if isinstance(branch, str) else None
+        checks = row.get("statusCheckRollup")
+        if (ticket is None or not isinstance(head, str) or not SHA.fullmatch(head)
+                or type(pr) is not int or pr < 1 or not isinstance(checks, list)
+                or not any(isinstance(c, dict) and c.get("conclusion") == "FAILURE" for c in checks)):
+            continue
+        request = Request(pr, head, ())
+        if pr_matches(row, branch, request):
+            candidates.append((int(ticket[1]), pr, branch, head))
+    counts = {}
+    for ticket, *_ in candidates:
+        counts[ticket] = counts.get(ticket, 0) + 1
+    return sorted((c for c in candidates if counts[c[0]] == 1), key=lambda c: c[1])[:_MAX_SCAN]
+
+
+def handed_back(comments: list[dict], pr: int, head: str) -> bool:
+    """Only a trusted exact-head author-fix hand-back, not arbitrary PR chatter."""
+    for comment in reversed(comments):
+        if comment.get("author_association") not in {"OWNER", "MEMBER", "COLLABORATOR"}:
+            continue
+        body = comment.get("body")
+        match = _HAND_BACK.match(body) if isinstance(body, str) else None
+        if (match and int(match[1]) == pr and int(match[2]) >= 30 and match[3] == head
+                and "Handed back: any agent may adopt it." in body):
+            return True
+    return False
+
+
+def start_held_repair(agent) -> int | None:
+    """Hand idle remote repairs to a normal worker, not the merge coordinator."""
+    import agent_adopt
+    import subprocess
+
+    try:
+        rows = agent.queue_json("pr", "list", "--base", "develop", "--state", "open",
+                                "--label", "sc-integration-ready", "--limit", "1000", "--json",
+                                "number,headRefName,headRefOid,baseRefName,state,isCrossRepository,"
+                                "isDraft,labels,autoMergeRequest,statusCheckRollup")
+    except (agent.td.DigestError, OSError, subprocess.SubprocessError) as exc:
+        print(f"held PR discovery deferred: {exc}")
+        return None
+    for ticket, pr, branch, head in held_candidates(rows):
+        try:
+            if not handed_back(agent.issue_comments(ticket), pr, head):
+                continue
+            expected = (pr, branch, head)
+            if agent_adopt.inspect(agent, ticket, expected=expected) != expected:
+                continue
+        except (agent_adopt.Refused, agent.td.DigestError, OSError, subprocess.SubprocessError) as exc:
+            print(f"held PR #{pr}: deferred ({exc})")
+            continue
+        print(f"repair-first: adopt held PR #{pr} for issue #{ticket} at {head[:12]}")
+        # After claim attempt, no discovery catch may allow ordinary dispatch.
+        return agent_adopt.run(agent, agent.argparse.Namespace(
+            number=ticket, why=f"coordinator handed back held PR #{pr}", expected_repair=expected))
+    return None

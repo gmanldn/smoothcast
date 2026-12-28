@@ -73,14 +73,19 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertIn("launch.runtime_ready()", script)
         self.assertIn('str(SETUP / "bootstrap.py")', script)
         self.assertIn('"install_desktop.py"', script)
-        self.assertIn("bootstrap.GUI_CHECK", runtime)
+        # The launcher readies the GTK-free daemon runtime; the GUI clause was
+        # retired (#3128, #3756) and must not come back as a launch requirement.
+        self.assertNotIn("bootstrap.GUI_CHECK", runtime)
         self.assertIn("bootstrap.CAST_DEPENDENCIES_CHECK", runtime)
         self.assertIn('for tool in ("ffmpeg", "ffprobe", "ffplay")', runtime)
 
     def test_runtime_launcher_uses_project_root_for_dock_launch(self):
         script = (Path(__file__).resolve().parents[1] / "setup/launch.py").read_text()
-        self.assertIn("subprocess.call(command, cwd=ROOT, env=env)", script)
-        self.assertIn("_desktop_exit(subprocess.call", script)
+        # The service (not a GTK window since #2007) starts from the project root, and a
+        # failed start still opens the browser recovery path.
+        self.assertIn("daemon_default.run(", script)
+        self.assertIn("root=ROOT", script)
+        self.assertIn("launch_daemon(args)", script)
 
     def test_desktop_cli_parses_quiet_and_pin_without_crashing(self):
         # --quiet is invoked on every graphical startup. An invalid argparse
@@ -163,7 +168,7 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertEqual(entry, desktop.desktop_entry(target / "smoothcast"))
 
     def test_default_install_wins_when_no_saved_location(self):
-        target = self._installation(self.home / ".local/opt/SmoothCast")
+        target = self._installation(self.home / ".local/opt/smoothcast")
         self.assertEqual(desktop.registration_root().resolve(), target.resolve())
 
     def test_installer_explicit_new_target_wins_before_pointer_commit(self):

@@ -47,13 +47,16 @@ import json
 import os
 from pathlib import Path
 import secrets
+import socket
 import sys
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import cli_control
+from http_listener import ThreadingHTTPServer
+import store
 import command_trace
 import version
 
@@ -128,9 +131,10 @@ def load_token(path: Path | None = None, *, create: bool = False) -> str:
         if not create:
             raise ControlApiError(f"no token: run 'smoothcast --control-api token' (expected {token_path})")
         token_path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as handle:
-            handle.write(secrets.token_urlsafe(32) + "\n")
+        try:
+            store.create_exclusive(token_path, (secrets.token_urlsafe(32) + "\n").encode("ascii"))
+        except FileExistsError:
+            pass  # another creator won the race; read its token below
     if os.name == "posix" and token_path.stat().st_mode & 0o077:
         raise ControlApiError(f"{token_path} must not be readable by others (chmod 600)")
     token = token_path.read_text(encoding="utf-8").strip()
@@ -234,6 +238,10 @@ class ControlServer(ThreadingHTTPServer):
         self.command_lock = threading.Lock()  # one receiver command at a time
 
 
+_LINGER_SECONDS = 0.25   # bounded: a refused request never holds a worker thread long
+_LINGER_BYTES = 256 * 1024
+
+
 class _Handler(BaseHTTPRequestHandler):
     server: ControlServer
     protocol_version = "HTTP/1.1"
@@ -242,7 +250,32 @@ class _Handler(BaseHTTPRequestHandler):
     sys_version = ""
 
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-        sys.stderr.write(f"control-api {self.command} {self.path.split('?')[0]} {args[1] if len(args) > 1 else ''}\n")
+        # A request line over the stdlib limit is refused (414) before command/path are parsed.
+        command = getattr(self, "command", None) or "-"
+        path = (getattr(self, "path", None) or "-").split("?")[0]
+        sys.stderr.write(f"control-api {command} {path} {args[1] if len(args) > 1 else ''}\n")
+
+    def finish(self) -> None:
+        """Lingering close: a refused request may leave unread bytes behind.
+
+        Closing a socket with unread input makes macOS send a TCP reset that can
+        discard the reply already written (an overlong request line then looks
+        like a dropped connection). Send FIN, then drain a bounded amount.
+        """
+        super().finish()
+        if not self.close_connection:
+            return
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            self.connection.settimeout(_LINGER_SECONDS)
+            drained = 0
+            while drained < _LINGER_BYTES:
+                chunk = self.connection.recv(65536)
+                if not chunk:
+                    break
+                drained += len(chunk)
+        except OSError:
+            pass  # peer already gone; nothing left to protect
 
     # -- plumbing ----------------------------------------------------------
     def _send(self, status: int, payload: dict) -> None:
@@ -284,7 +317,7 @@ class _Handler(BaseHTTPRequestHandler):
             raise RequestError(400, "could not read request body") from exc
         try:
             body = json.loads(raw.decode("utf-8") or "{}")
-        except (ValueError, UnicodeDecodeError) as exc:
+        except (ValueError, UnicodeDecodeError, RecursionError) as exc:
             raise RequestError(400, "body must be a JSON object") from exc
         if not isinstance(body, dict):
             raise RequestError(400, "body must be a JSON object")

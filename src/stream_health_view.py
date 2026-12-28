@@ -6,8 +6,13 @@ Renders only what ``StreamHealth.snapshot`` measured; an unmeasured value reads
 from __future__ import annotations
 
 
+def _num(value: object, whole: bool = False) -> int | float | None:
+    """A sane non-negative measurement (an int when ``whole``), else None: no nan, inf, bool or str."""
+    return value if type(value) in ((int,) if whole else (int, float)) and 0 <= value < 1e9 else None
+
+
 def _stat(stat: dict | None, unit: str, scale: float = 1.0, digits: int = 0) -> str:
-    if not stat:
+    if not isinstance(stat, dict) or any(_num(stat.get(k)) is None for k in ("last", "median", "p95", "samples")):
         return "not measured"
 
     def f(value: float) -> str:
@@ -25,8 +30,9 @@ def rows(snapshot: dict | None, receiver: dict | None = None) -> list[tuple[str,
                 measured[key] = receiver[key]
     if not measured:
         return [("Stream health", "not measured")]
-    failed, ok = measured.get("segments_failed", 0), measured.get("segments_ok", 0)
-    rate = measured.get("failure_rate")
+    failed, ok = (_num(measured.get(k), True) or 0 for k in ("segments_failed", "segments_ok"))
+    rate = _num(measured.get("failure_rate"))
+    rate = rate if rate is not None and rate <= 1 else None
     seg = (f"{ok} ok, {failed} failed" + (f" ({rate * 100:.1f}% failing)" if rate else "")
            if ok or failed else "not measured")
     return [
@@ -39,5 +45,7 @@ def rows(snapshot: dict | None, receiver: dict | None = None) -> list[tuple[str,
 
 
 def recent_events(snapshot: dict | None, limit: int = 10) -> list[str]:
-    events = (snapshot or {}).get("recent_events") or []
-    return [f"{e.get('kind', '?')}: {e.get('detail', '')}".rstrip(": ") for e in events[-limit:]]
+    events = (snapshot if isinstance(snapshot, dict) else {}).get("recent_events")
+    if not isinstance(events, list):
+        return []
+    return [f"{e.get('kind', '?')}: {e.get('detail', '')}".rstrip(": ") for e in events[-limit:] if isinstance(e, dict)]

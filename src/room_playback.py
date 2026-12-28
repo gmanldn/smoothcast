@@ -31,9 +31,48 @@ class PlaybackState:
     revision: int = 0
 
 
+_STATUSES = frozenset({"playing", "paused", "idle", "unknown"})
+
+
+def _position_ok(value) -> bool:
+    """A real, finite, non-negative offset (bool, NaN, inf and negatives are corrupt)."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value) and value >= 0
+    except OverflowError:  # an int too large for a float
+        return False
+
+
+def _validate(event: PlaybackEvent) -> None:
+    """Reject a malformed event before any mutation (a corrupt journal must not half-apply)."""
+    kind, data = event.kind, event.data
+    if not isinstance(data, (tuple, list)):
+        raise ValueError(f"event {event.seq} data must be a sequence")
+    if kind in ("claimed", "poller_attached"):
+        if len(data) < 1 or not isinstance(data[0], str) or not data[0]:
+            raise ValueError(f"event {event.seq} needs a non-empty actor")
+    elif kind == "playing":
+        if (len(data) < 2 or not isinstance(data[0], str) or not data[0]
+                or not _position_ok(data[1])):
+            raise ValueError(f"event {event.seq} has an invalid media or position")
+    elif kind == "position":
+        if len(data) < 1 or not _position_ok(data[0]):
+            raise ValueError(f"event {event.seq} has an invalid position")
+    elif kind == "reported":
+        if (len(data) != 3 or data[0] not in _STATUSES
+                or (data[1] is not None and not isinstance(data[1], str))
+                or (data[2] is not None and not _position_ok(data[2]))):
+            raise ValueError(f"event {event.seq} has an invalid report")
+    elif kind not in ("released", "paused", "stopped", "poller_detached"):
+        raise ValueError(f"unknown event kind {kind!r}")
+
+
 def apply(state: PlaybackState, event: PlaybackEvent) -> None:
+    """The only mutation path. Atomic: a rejected event changes nothing."""
     if event.seq != state.revision + 1:
         raise ValueError(f"event {event.seq} does not follow revision {state.revision}")
+    _validate(event)
     kind, data = event.kind, event.data
     if kind == "claimed":
         state.owner = data[0]
@@ -98,7 +137,10 @@ class PlaybackStore:
             return self._seen[command_id]
         if expected_revision is not None and expected_revision != self.state.revision:
             return ()
-        events = tuple(replace(e, cid=command_id) for e in self._events_for(kind, actor, args))
+        try:
+            events = tuple(replace(e, cid=command_id) for e in self._events_for(kind, actor, args))
+        except (IndexError, TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"malformed {kind!r} command: {exc}") from exc
         for event in events:
             apply(self.state, event)
             self.log.append(event)
@@ -116,7 +158,11 @@ class PlaybackStore:
                 yield PlaybackEvent(seq, "released", ())
         elif kind == "play":
             if owns:
-                yield PlaybackEvent(seq, "playing", (args[0], float(args[1]) if len(args) > 1 else 0.0))
+                media = args[0]
+                start = args[1] if len(args) > 1 else 0.0
+                if not isinstance(media, str) or not media or not _position_ok(start):
+                    raise ValueError("play needs a media id and a finite non-negative offset")
+                yield PlaybackEvent(seq, "playing", (media, float(start)))
         elif kind == "pause":
             if owns and s.status == "playing":
                 yield PlaybackEvent(seq, "paused", ())
@@ -133,7 +179,10 @@ class PlaybackStore:
             if s.poller != actor:
                 return
             if len(args) == 1:
-                position = float(args[0])
+                position = args[0]
+                if not _position_ok(position):
+                    return
+                position = float(position)
                 if s.status == "playing" and position != s.position:
                     yield PlaybackEvent(seq, "position", (position,))
                 return

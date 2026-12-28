@@ -115,8 +115,8 @@ def report(*, run=subprocess.run) -> dict:
                 continue
             entry["found"] = True
             result = run([path, "-version"], stdin=subprocess.DEVNULL, capture_output=True,
-                         text=True, timeout=5, check=False)
-        except (OSError, subprocess.SubprocessError) as exc:
+                         text=True, encoding="utf-8", errors="replace", timeout=5, check=False)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             entry["problem"] = type(exc).__name__
             continue
         lines = (result.stdout or "").strip().splitlines()

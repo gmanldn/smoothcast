@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Live lip-sync (audio delay) adjustment for the active or selected film (#113).
 
-The delay is saved per film in the config and read by ``SessionMixin`` for every
-cast and restart (see ``audio_delay``). FFmpeg applies it, so direct play cannot
-be shifted: a non-zero delay makes the next cast a transcode, and a live
-transcode is restarted at the current film position so the new timing starts
-exactly where you were.
+The per-film delay overrides the configured default, and both values are read by
+``SessionMixin`` for every cast and restart (see ``audio_delay``). FFmpeg applies
+the effective delay, so direct play cannot be shifted: a non-zero delay makes
+the next cast a transcode, and a live transcode is restarted at the current film
+position so the new timing starts exactly where you were.
 """
 from __future__ import annotations
 
 import audio_delay
+import settings
 
 from config_persistence import save_config
 
@@ -38,15 +39,27 @@ class AudioSyncController:
         if state is not None and w.busy:
             w.toast("Hold on — finishing the last command")
             return
-        current = audio_delay.get(w.cfg, path)
-        new = 0 if direction == 0 else audio_delay.step(current, direction)
-        if new == current:
-            w.toast("Audio delay already off" if new == 0
-                       else f"Audio delay limit reached ({audio_delay.label(new)})")
-            return
-        audio_delay.put(w.cfg, path, new)
+        default = settings.AudioSettings.from_config(w.cfg).audio_sync_ms
+        current = audio_delay.get(w.cfg, path, default)
+        saved = w.cfg.get(audio_delay.CONFIG_KEY)
+        has_override = isinstance(saved, dict) and str(path) in saved
+        if direction == 0:
+            if not has_override:
+                w.toast("Audio delay already off" if default == 0
+                           else f"Audio delay already at default ({audio_delay.label(default)})")
+                return
+            audio_delay.put(w.cfg, path, 0)  # clear the per-film override
+            new = default
+            text = ("Audio delay Off" if default == 0
+                    else f"Audio delay reset to default ({audio_delay.label(default)})")
+        else:
+            new = audio_delay.step(current, direction)
+            if new == current:
+                w.toast(f"Audio delay limit reached ({audio_delay.label(new)})")
+                return
+            audio_delay.put(w.cfg, path, new, default_ms=default)
+            text = f"Audio delay {audio_delay.label(new)}"
         self.save(w.cfg)
-        text = f"Audio delay {audio_delay.label(new)}"
         if state is None:
             w.toast(text + " — applies when you cast")
             return

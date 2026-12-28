@@ -1,7 +1,7 @@
-"""Host-only receiver controls for the web Settings pane (#2175, #2156). GTK-free.
+"""Shared receiver selection and host maintenance (#2175, #7640). GTK-free.
 
 The desktop Devices tab offers "Add IP" (a Google Cast receiver that mDNS did
-not find) and "Scan again". The host browser session gets the same two through
+not find) and "Scan again". Room sessions can select and scan; the host can add manual addresses through
 ``POST /api/receivers``. Validation and the saved-target rule live here; the
 change itself runs on the app owner, with the desktop's own safety rule that a
 receiver is never switched while SmoothCast owns a cast.
@@ -42,14 +42,22 @@ def _owns_playback(w) -> bool:
                 or getattr(w, "_cast_starting", False) or getattr(w, "external", None))
 
 
+def operation_capability(op: object) -> str:
+    """Only existing receiver selection and discovery are shared-room controls."""
+    return "room:write" if op in ("list", "select", "scan") else "room:host"
+
+
 def apply(w, payload: dict) -> dict:
     """Run one receiver operation on the app owner."""
     from portal_errors import PortalRequestError
     current = getattr(w, "_portal", None)
     key = payload.get("_portal_auth_key")
-    if current is None or key is None or not current.server.session_key_is_host(key):
-        raise PortalRequestError(403, "Only the host computer can change receivers")
     op = payload.get("op")
+    if current is None or not current.server.session_key_has_capability(key, operation_capability(op)):
+        raise PortalRequestError(403, "Receiver action requires room control or host access")
+    selector = getattr(w, "receivers", None)
+    if selector is not None and isinstance(op, str) and op in selector.OPS:  # headless daemon: list / select
+        return selector.apply(op, payload)
     if op == "scan":
         w.scan_devices()
         return {"scanning": True}
@@ -90,18 +98,19 @@ def dispatch(w, payload: dict) -> object:
 
 
 def respond(handler, body: dict) -> None:
-    """Answer ``POST /api/receivers`` for the host session; guests get 403."""
+    """Answer authenticated receiver operations with operation-level authorization."""
     from portal_errors import PortalRequestError
     server = handler.server
     token = handler._cookie_token()
     if server.session_participant(token) is None:
         handler._error(401, "Session expired")
         return
-    if not server.session_is_host(token):
-        handler._error(403, "Only the host computer can change receivers")
+    key = server._session_key(token or "")
+    if not server.session_key_has_capability(key, operation_capability(body.get("op"))):
+        handler._error(403, "Receiver action requires room control or host access")
         return
-    payload = {key: body[key] for key in ("op", "address") if key in body}
-    payload["_portal_auth_key"] = server._session_key(token or "")
+    payload = {key: body[key] for key in ("op", "address", "id") if key in body}
+    payload["_portal_auth_key"] = key
     try:
         result = server.dispatch("host_receivers", payload)
     except PortalRequestError as exc:
@@ -129,11 +138,12 @@ def panel_html() -> str:
 _PANEL = r"""
 <section id="hostReceiversPanel" class="preference-map" hidden aria-labelledby="hostReceiversHeading">
 <h4 id="hostReceiversHeading">Receivers</h4>
-<p>Scan again when a TV or speaker is missing. If a Google Cast receiver is still not found, add it by its private IPv4 address. DLNA receivers are found by scanning only.</p>
+<p>Select a shared receiver or scan again when a TV or speaker is missing. The host can add a private IPv4 address and run maintenance.</p>
 <form id="hostReceiverForm" class="queue-actions">
-<input id="hostReceiverAddress" type="text" inputmode="decimal" maxlength="15" autocomplete="off" aria-label="Google Cast receiver IPv4 address" placeholder="192.168.1.40" required>
-<button type="submit" id="hostReceiverAdd">Add receiver</button>
+<input id="hostReceiverAddress" type="text" inputmode="decimal" maxlength="15" autocomplete="off" aria-label="Google Cast receiver IPv4 address" placeholder="192.168.1.40" required hidden>
+<button type="submit" id="hostReceiverAdd" hidden>Add receiver</button>
 <button type="button" class="secondary" id="hostReceiverScan">Scan again</button></form>
+<ul id="hostReceiverList" class="queue-actions" hidden></ul>
 <p id="hostReceiverStatus" role="status" aria-live="polite"></p>
 <script type="text/javascript">
 (()=>{
@@ -141,7 +151,14 @@ const box=document.getElementById("hostReceiversPanel"),form=document.getElement
 const input=document.getElementById("hostReceiverAddress"),add=document.getElementById("hostReceiverAdd");
 const scan=document.getElementById("hostReceiverScan"),status=document.getElementById("hostReceiverStatus");
 if(!box||!form||!input||!scan)return;
-function gate(){const room=typeof lastRoom==="undefined"?null:lastRoom;box.hidden=!(room&&room.can_rename===true)}
+function gate(){
+  const room=typeof lastRoom==="undefined"?null:lastRoom,host=room?.can_rename===true;
+  const hide=!(host||room?.can_manage_receivers===true);
+  if(box.hidden!==hide)box.hidden=hide;
+  for(const el of [input,add,...["hostReceiverCheck","hostActivityClear","hostFilmCheck"].map(id=>document.getElementById(id))]){
+    if(el&&el.hidden===host)el.hidden=!host;
+  }
+}
 form.addEventListener("submit",async event=>{
   event.preventDefault();add.disabled=true;
   try{
@@ -156,6 +173,32 @@ scan.addEventListener("click",async()=>{
   catch(error){status.textContent=error.message||"Could not start a scan."}
   finally{setTimeout(()=>{scan.disabled=false},3000)}
 });
-setInterval(gate,2000);gate();
+const list=document.getElementById("hostReceiverList");
+let busy=false,wait=4000;
+// Poll only while this panel is on screen in a visible tab; back off while the host is unreachable.
+function shown(){return !box.hidden&&!document.hidden&&box.offsetParent!==null}
+async function receivers(){
+  if(busy||!list||!shown())return true;
+  busy=true;
+  try{
+    const d=await post("/api/receivers",{op:"list"});
+    list.replaceChildren(...(d.receivers||[]).map(r=>{
+      const li=document.createElement("li"),b=document.createElement("button");
+      b.type="button";b.className="secondary";b.disabled=!r.selectable||r.selected;
+      b.textContent=r.selected?r.name+" (in use)":r.name+(r.selectable?"":" (not available yet)");
+      if(r.note)b.title=r.note;
+      b.addEventListener("click",async()=>{
+        try{await post("/api/receivers",{op:"select",id:r.id});status.textContent="Using "+r.name+".";receivers()}
+        catch(error){status.textContent=error.message||"Could not switch receivers."}
+      });
+      li.append(b);return li}));
+    list.hidden=!(d.receivers||[]).length;
+    return true;
+  }catch(_){list.hidden=true;return false}
+  finally{busy=false}
+}
+async function tick(){gate();wait=await receivers()?4000:Math.min(wait*2,60000);setTimeout(tick,wait)}
+tick();
+setInterval(gate,2000);
 })();
 </script></section>"""

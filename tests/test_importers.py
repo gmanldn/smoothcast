@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -69,6 +70,21 @@ def test_matching_accuracy_on_clean_names_is_at_least_95_percent(tmp_path):
         else:
             correct += Path(path).stem.endswith(f"S{record.season:02d}E{record.episode:02d}")
     assert correct / len(records) >= 0.95
+
+
+def test_titles_containing_a_year_like_number_match_their_own_film(tmp_path):
+    """#9270: "Blade Runner 2049" must not be read as "Blade Runner" released in 2049."""
+    names = ["Blade Runner (1982).mkv", "Blade.Runner.2049.2017.1080p.BluRay.x264.mkv",
+             "2001.A.Space.Odyssey.1968.mkv", "Wonder Woman 1984 (2020).mkv", "1917 (2019).mkv",
+             "Heat.mkv"]
+    lib = importers.Library(importers.scan([library(tmp_path, names)]))
+    wanted = {("Blade Runner", 1982): names[0], ("Blade Runner 2049", 2017): names[1],
+              ("2001: A Space Odyssey", 1968): names[2], ("Wonder Woman 1984", 2020): names[3],
+              ("1917", 2019): names[4], ("Heat", 1995): names[5]}
+    for (title, year), name in wanted.items():
+        hits, how = lib.match(importers.Record(title=title, year=year, watched=True))
+        assert [Path(hit).name for hit in hits] == [name], title
+        assert how == "title"
 
 
 def test_duplicate_candidates_are_reported_ambiguous_not_guessed(tmp_path):
@@ -161,3 +177,53 @@ def test_unknown_formats_fail_with_a_clear_error(tmp_path, make, source, message
     make(path)
     with pytest.raises(importers.ImportError_, match=message):
         importers.PARSERS[source](path)
+
+
+def test_plex_oversized_csv_field_is_a_clean_import_error(tmp_path):
+    export = tmp_path / "plex.csv"
+    export.write_text("Title,Year\n" + "a" * 200_000 + ",2000\n", encoding="utf-8")
+    with pytest.raises(importers.ImportError_, match="not a valid Plex CSV"):
+        importers.parse_plex(export)
+
+
+def test_verbose_listing_survives_surrogate_titles_and_paths(tmp_path, monkeypatch):
+    import io
+    xdg = tmp_path / "xdg"
+    (xdg / "cast-control").mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    media = tmp_path / "média"
+    media.mkdir()
+    if sys.platform == "win32":
+        # Windows cannot create arbitrary POSIX byte names. Exercise a real
+        # native Unicode scan, then inject malformed text at the scan boundary
+        # so the same matching and strict stdout code is tested on every OS.
+        native = media / "Arrival (2016).mkv"
+        native.write_bytes(b"x")
+        real_scan = importers.scan
+
+        def scan_with_surrogate(folders):
+            paths = real_scan(folders)
+            assert len(paths) == 1 and Path(paths[0]) == native
+            path = Path(paths[0])
+            return [str(path.with_name(path.stem + "\udcff" + path.suffix))]
+
+        monkeypatch.setattr(importers, "scan", scan_with_surrogate)
+    else:
+        try:
+            with open(os.path.join(os.fsencode(media), b"Arrival (2016)\xff.mkv"), "wb") as handle:
+                handle.write(b"x")
+        except OSError:
+            pytest.skip("filesystem rejects non-UTF-8 names")
+    source = tmp_path / "items.json"
+    source.write_text(json.dumps({"Items": [
+        {"Name": "Arrival", "Type": "Movie", "ProductionYear": 2016, "UserData": {"Played": True}},
+        {"Name": "Odd \ud800 title", "Type": "Movie", "ProductionYear": 1999,
+         "UserData": {"Played": True}}]}), encoding="utf-8")
+    out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", errors="strict")
+    monkeypatch.setattr(sys, "stdout", out)
+    assert importers.main(["jellyfin", str(source), "--media", str(media), "-v"]) == 0
+    out.flush()
+    text = out.buffer.getvalue().decode("utf-8")
+    assert "\\ud800" in text and "\\udcff" in text
+    assert "1 matched, 0 ambiguous, 1 unmatched" in text
+    assert "Dry run: nothing written." in text

@@ -64,6 +64,19 @@ def ticket_number(pr):
     return int(match[1]) if match else None
 
 
+def latency_summary(seconds):
+    """Observed PR-open-to-merge seconds; nearest-rank P95, ordinary median."""
+    import math
+    import statistics
+
+    values = sorted(seconds)
+    if not values:
+        return {"samples": 0, "median_seconds": None, "p95_seconds": None}
+    return {"samples": len(values),
+            "median_seconds": round(statistics.median(values), 1),
+            "p95_seconds": round(values[math.ceil(.95 * len(values)) - 1], 1)}
+
+
 def summarise(issues, open_issues, prs, open_prs, start, end):
     """Separate observable issue flow from canonical ticket PR integrations."""
     days = {}
@@ -86,12 +99,25 @@ def summarise(issues, open_issues, prs, open_prs, start, end):
         if issue["state"] == "closed" and (row := bucket(issue["closed_at"])) is not None:
             row["latest_closed"] += 1
     integrated = set()
+    delivery = {"all": [], "queue_label": [], "other": []}
+    invalid_delivery = 0
     for pr in prs:
         number = ticket_number(pr)
         if number is not None and (row := bucket(pr["merged_at"])) is not None:
             row["merged_ticket_prs"] += 1
             row["tickets_integrated"].add(number)
             integrated.add(number)
+            try:
+                elapsed = (stamp(pr["merged_at"]) - stamp(pr["created_at"])).total_seconds()
+                if elapsed < 0:
+                    raise ValueError("merge precedes creation")
+                cohort = ("queue_label" if any(label["name"] == "sc-integration-ready"
+                                                for label in pr["labels"]) else "other")
+            except (ValueError, KeyError, TypeError, AttributeError):
+                invalid_delivery += 1
+            else:
+                delivery["all"].append(elapsed)
+                delivery[cohort].append(elapsed)
     for row in days.values():
         row["tickets_integrated"] = len(row["tickets_integrated"])
         row["net_observed_opened"] = row["opened"] - row["latest_closed"]
@@ -110,7 +136,9 @@ def summarise(issues, open_issues, prs, open_prs, start, end):
             "pending_ticket_prs": len(pending), "pending_distinct_tickets": len({n for _, n in pending}),
             "serial_queue_label": sum(any(label["name"] == "sc-integration-ready" for label in pr["labels"])
                                       for pr, _ in pending),
-            "oldest_pending_pr_age_hours": round(max(ages), 1) if ages else None}
+            "oldest_pending_pr_age_hours": round(max(ages), 1) if ages else None,
+            "pr_open_to_merge": {name: latency_summary(values) for name, values in delivery.items()},
+            "invalid_delivery_timestamps": invalid_delivery}
 
 
 def collect(days, max_pages, now=None, fetch=api):
@@ -140,6 +168,13 @@ def human(report):
               f"oldest PR age (hours): {report['oldest_pending_pr_age_hours'] if report['oldest_pending_pr_age_hours'] is not None else 'n/a'}",
               "Snapshots are not atomic or full event history; reopened/previous closures are not counted.",
               "Merged PRs and closed issues do not independently prove qualified acceptance or duplicate work."]
+    lines.append("Observed PR open-to-merge (seconds; not commit-to-merge or qualification latency):")
+    for name, row in report["pr_open_to_merge"].items():
+        median = row["median_seconds"] if row["samples"] else "n/a"
+        p95 = row["p95_seconds"] if row["samples"] else "n/a"
+        lines.append(f"  {name}: n={row['samples']}; median={median}; P95={p95}")
+    lines.append(f"Excluded invalid delivery records: {report['invalid_delivery_timestamps']}. "
+                 "Queue label is current snapshot, not historical handoff; drafts and recovery PRs may skew durations.")
     return "\n".join(lines)
 
 

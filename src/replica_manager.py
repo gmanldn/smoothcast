@@ -34,6 +34,7 @@ class ReplicaManager:
         self.busy, self.sleep, self.bandwidth = busy, sleep, bandwidth
         self._advertised: dict[str, dict] = {}
         self._syncing: set[str] = set()
+        self._unreachable: set[str] = set()     # last sync failed on the link, not on bad data
         self._snapshots = 0
         self._lock = threading.RLock()
         self._scope: task_runtime.Scope | None = None
@@ -46,6 +47,11 @@ class ReplicaManager:
             self.store.touch_origin(origin_id, name, now)
             if generation:
                 self._advertised[origin_id] = generation
+                if origin_id in self._unreachable:
+                    # It answers again: a dropped link must not hold the library back for
+                    # the backoff, which doubles up to an hour (#9317).
+                    self._unreachable.discard(origin_id)
+                    self.store.clear_backoff(origin_id)
 
     def state_of(self, origin: dict, now: float) -> str:
         unseen = now - origin["last_seen_at"]
@@ -95,12 +101,20 @@ class ReplicaManager:
             self._syncing.add(origin_id)
         try:
             return self._sync(origin_id)
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:  # sqlite rejects ints above 2**63
+            if isinstance(exc, OSError):
+                self._unreachable.add(origin_id)
+            self.store.set_state(origin_id, "stale")
             self.store.record_failure(origin_id, self.clock())
             return False
         finally:
             with self._lock:
                 self._syncing.discard(origin_id)
+
+    def _failed(self, origin_id: str, status: int) -> None:
+        if status == 429:                        # busy, not broken
+            self._unreachable.add(origin_id)
+        self.store.record_failure(origin_id, self.clock())
 
     def _get(self, origin_id: str, path: str, params: dict) -> tuple[int, dict]:
         status, payload = self.fetch(origin_id, path, params)
@@ -127,7 +141,7 @@ class ReplicaManager:
                 row = self.store.origin(origin_id) or row
                 continue
             if status != 200 or not self._valid_changes(body):
-                self.store.record_failure(origin_id, self.clock())
+                self._failed(origin_id, status)
                 return False
             self.store.apply_changes(origin_id, body["epoch"], body["changes"], body["to"],
                                      self.clock())
@@ -149,7 +163,7 @@ class ReplicaManager:
                 params = {"limit": PAGE, **({"cursor": cursor} if cursor else {})}
                 status, body = self._get(origin_id, "/mesh/library/snapshot", params)
                 if status != 200 or not self._valid_snapshot(body):
-                    self.store.record_failure(origin_id, self.clock())
+                    self._failed(origin_id, status)
                     return False
                 self.store.apply_snapshot_page(origin_id, body["epoch"], body["entries"],
                                                body["next"], body["at_seq"], self.clock())

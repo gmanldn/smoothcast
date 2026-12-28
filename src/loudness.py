@@ -32,6 +32,8 @@ TARGETS: dict[str, tuple[str, float]] = {
     "off": ("Off", 0.0),
     "programme": ("Programme (-16 LUFS)", -16.0),
     "album": ("Album (-18 LUFS)", -18.0),
+    # Custom streaming target (#6227); the EBU R128 programme default stays -16.
+    "streaming": ("Streaming (-14 LUFS)", -14.0),
 }
 DEFAULT = "off"
 TRUE_PEAK_DB = -1.5
@@ -98,14 +100,15 @@ def _cache_read(path: Path, key: str) -> Analysis | None:
         if path.is_symlink() or path.stat().st_size > 256 * 1024:
             return None
         raw = json.loads(path.read_text(encoding="utf-8"))
-        data = raw.get("entries", {}).get(key) if isinstance(raw, dict) else None
+        entries = raw.get("entries") if isinstance(raw, dict) else None
+        data = entries.get(key) if isinstance(entries, dict) else None
         if not isinstance(data, dict):
             return None
         result = Analysis(**data)
         if not all(math.isfinite(v) for v in asdict(result).values()):
             return None
         return result
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RecursionError, OverflowError):
         return None
 
 
@@ -128,7 +131,7 @@ def _cache_write(path: Path, key: str, analysis: Analysis) -> None:
             if isinstance(raw, dict) and isinstance(raw.get("entries"), dict):
                 entries.update((k, v) for k, v in raw["entries"].items()
                                if isinstance(k, str) and isinstance(v, dict))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         pass
     entries.pop(key, None)
     entries[key] = asdict(analysis)

@@ -48,3 +48,12 @@ def test_start_new_rejects_an_explicit_number(monkeypatch):
     monkeypatch.setattr(agent, "git", lambda *a, **k: "")
     with pytest.raises(SystemExit):
         agent.cmd_start(argparse.Namespace(number=5, new="x", new_label="P1", files=""))
+
+
+def test_new_tickets_respect_the_2_8_scope_freeze(capsys):
+    assert agent.frozen_scope_labels("release-2.8.0, P0, enhancement") == ["release-2.9.0", "P0", "enhancement"]
+    assert "frozen" in capsys.readouterr().out
+    for exempt in ("bug", "regression", "2.8-must-ship"):
+        assert agent.frozen_scope_labels(f"release-2.8.0,P0,{exempt}") == ["release-2.8.0", "P0", exempt]
+    assert agent.frozen_scope_labels("P1, enhancement, P1,") == ["P1", "enhancement"]
+    assert capsys.readouterr().out == ""

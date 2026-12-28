@@ -26,7 +26,8 @@ def test_report_lists_holder_minutes_and_free_files():
 def test_own_claim_and_shared_paths_are_not_held():
     claims = [_claim(5, "me", {"src/a.py"}, 30), _claim(6, "other", {"docs/x.md", "tests/t.py"}, 30)]
     held, free = agent.scope_report({"src/a.py", "docs/x.md", "tests/t.py"}, claims, "me", NOW)
-    assert held == [] and free == ["docs/x.md", "src/a.py", "tests/t.py"]
+    assert held == [("docs/x.md", 6, "other", 30), ("tests/t.py", 6, "other", 30)]
+    assert free == ["src/a.py"]
 
 
 def test_expired_claims_do_not_appear():

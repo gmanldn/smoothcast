@@ -24,6 +24,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import sysconfig
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -62,11 +63,40 @@ for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy",
     env[k] = "http://127.0.0.1:%(port)d"
 env["NO_PROXY"] = env["no_proxy"] = ""
 def limits():
-    resource.setrlimit(resource.RLIMIT_FSIZE, (2 * 1024**3, 2 * 1024**3))
-    resource.setrlimit(resource.RLIMIT_CPU, (1800, 1800))
+    # Backstops only: link_acquisition stops a job on free space and on time (MAX_JOB_SECONDS).
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 40, 1 << 40))
+    resource.setrlimit(resource.RLIMIT_CPU, (43200, 43200))
     os.setsid()
 sys.exit(subprocess.call(sys.argv[1:], env=env, preexec_fn=limits))
 """ % {"port": PROXY_PORT}
+
+
+def _venv_tool_mounts(exe: Path, home: Path) -> list[str]:
+    """Only restore the bundled yt-dlp interpreter's dependency roots, read-only.
+
+    The entry point's shebang needs pyvenv.cfg as well as site-packages. Do not
+    reveal the application tree, arbitrary home directories, or guest paths.
+    """
+    if sys.prefix == sys.base_prefix:
+        return []
+    prefix = Path(sys.prefix).resolve()
+    interpreter = Path(sys.executable)
+    if (not prefix.is_relative_to(home) or prefix == home
+            or interpreter.parent.parent.resolve() != prefix
+            or exe != interpreter.parent / "yt-dlp"):
+        return []
+    cfg = prefix / "pyvenv.cfg"
+    if cfg.is_symlink() or not cfg.is_file():
+        return []
+    mounts = [cfg]
+    for name in ("purelib", "platlib"):
+        directory = Path(sysconfig.get_path(name))
+        if (directory.resolve() != directory or not directory.is_relative_to(prefix)
+                or directory == prefix or not directory.is_dir()):
+            return []
+        if directory not in mounts:
+            mounts.append(directory)
+    return [arg for path in mounts for arg in ("--ro-bind", str(path), str(path))]
 
 
 def main(argv: list[str]) -> int:
@@ -95,6 +125,7 @@ def main(argv: list[str]) -> int:
                                            if a.startswith("/") and Path(a).is_file())}:
         if folder != staging and str(folder).startswith(str(home) + os.sep):
             command += ["--ro-bind", str(folder), str(folder)]  # the tool itself lives under $HOME
+    command += _venv_tool_mounts(exe, home)
     # A venv Python under the masked home may be invisible inside bwrap.
     # The relay is stdlib-only and can use the resolved system interpreter.
     command += ["--", str(Path(sys.executable).resolve()), "-c", INSIDE, *argv]

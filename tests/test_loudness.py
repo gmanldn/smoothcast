@@ -29,7 +29,10 @@ class LoudnessChoiceTests(unittest.TestCase):
             ("Off", "off"),
             ("Programme (-16 LUFS)", "programme"),
             ("Album (-18 LUFS)", "album"),
+            ("Streaming (-14 LUFS)", "streaming"),
         ])
+        self.assertEqual(loudness.filter_args("streaming"), ["loudnorm=I=-14:TP=-1.5:LRA=11"])
+        self.assertEqual(loudness.target_lufs("programme"), -16.0)
         self.assertEqual(loudness.label("album"), "Album (-18 LUFS)")
 
     def test_scheduled_analysis_uses_scoped_runtime_and_coalesces(self):

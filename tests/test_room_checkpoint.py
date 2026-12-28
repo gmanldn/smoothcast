@@ -160,3 +160,21 @@ def test_symlinks_cannot_disguise_unfinished_uploads(tmp_path):
     result = room_checkpoint.load_checkpoint(checkpoint)
     assert result.items == (str(normal_link),)
     assert result.unavailable == 2
+
+
+def test_a_completed_upload_and_its_partial_alias_restore_as_one_queue_entry(tmp_path):
+    """The room store rejects a repeated item, so restore must not hand it two copies of one file."""
+    stem = "A" * 32
+    final = tmp_path / f"{stem}.mp4"
+    final.write_bytes(b"complete")
+    partial = tmp_path / f"{stem}.partial"       # alias of the completed upload (already renamed away)
+    other = tmp_path / "other.mkv"
+    other.write_bytes(b"other")
+    checkpoint = tmp_path / "room.json"
+    room_checkpoint.write_checkpoint(
+        checkpoint, [str(partial), str(other), str(final), str(other)],
+        display_names={str(partial): "clip.mp4"})
+    result = room_checkpoint.load_checkpoint(checkpoint)
+    assert result.items == (str(final), str(other))     # first occurrence wins, order kept
+    assert result.unavailable == 0
+    assert result.display_names == ((str(final), "clip.mp4"),)

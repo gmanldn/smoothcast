@@ -42,8 +42,9 @@ def eligible_source(window, state, *, is_arriving):
 class PreviewBridge:
     """One lazy cache per room, generation-fenced, no decoder on publish."""
 
-    def __init__(self, start, *, decoder=None):
-        self._cache = ScrubPreview(start, **({} if decoder is None else {"decoder": decoder}))
+    def __init__(self, start, *, decoder=None, still_lookup=None):
+        kwargs = {} if decoder is None else {"decoder": decoder}
+        self._cache = ScrubPreview(start, still_lookup=still_lookup, **kwargs)
         self._lock = Lock()
         self._source = None
         self._token = None
@@ -64,6 +65,14 @@ class PreviewBridge:
                 return None
             return self._cache.request(self._source.session_id, position,
                                        exact=exact, allow_decode=self._allow_decode)
+
+    def servable(self, token, position):
+        """True when the position is finite and inside the published source."""
+        with self._lock:
+            return (isinstance(token, str) and token == self._token
+                    and self._source is not None
+                    and type(position) in (int, float) and math.isfinite(position)
+                    and 0 <= position <= self._source.duration)
 
     def current(self, token):
         with self._lock:
@@ -120,6 +129,9 @@ def route(handler, method, path):
     bridge = getattr(handler.server, "preview_bridge", None)
     if bridge is None or not bridge.current(token):
         handler._error(409, "Playback preview changed")
+        return True
+    if not bridge.servable(token, position):
+        handler._error(400, "Invalid preview request")
         return True
     frame = bridge.request(token, position, exact=exact)
     if not bridge.current(token):

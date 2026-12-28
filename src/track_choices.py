@@ -14,14 +14,14 @@ KINDS = ("audio", "subtitle")
 
 
 def track_id(media_key: str, generation: object, kind: str, index: int) -> str:
-    raw = f"{media_key}|{generation}|{kind}|{index}".encode()
+    raw = f"{media_key}|{generation}|{kind}|{index}".encode("utf-8", "surrogatepass")
     return "t" + hashlib.sha256(raw).hexdigest()[:12]
 
 
 def describe(media_key: str, generation: object, tracks: list[dict], *, libass: bool = True,
              remote_url: bool = False, selected: dict | None = None) -> dict:
     """Snapshot block: {'audio': [...], 'subtitle': [...]} with opaque ids."""
-    out = {k: [] for k in KINDS}
+    out: dict[str, list] = {k: [] for k in KINDS}
     for t in tracks or []:
         kind = t.get("kind")
         if kind not in KINDS or type(t.get("index")) is not int:

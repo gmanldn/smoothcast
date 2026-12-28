@@ -12,14 +12,14 @@ import ast
 from pathlib import Path
 import unittest
 
-from gui_source import combined_source, main_window_source
+from gui_source import combined_source, main_window_source, read_native_source, requires_gui_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = combined_source()
 TREE = ast.parse(SOURCE)
 MAIN_SOURCE = main_window_source()
 MAIN_TREE = ast.parse(MAIN_SOURCE)
-CONTROL_SOURCE = (ROOT / "src" / "cast_control.py").read_text(encoding="utf-8")
+CONTROL_SOURCE = read_native_source("cast_control.py")   # "" once deleted; tests below then skip
 CONTROL_TREE = ast.parse(CONTROL_SOURCE)
 
 
@@ -35,6 +35,7 @@ class SelfTestHygieneTests(unittest.TestCase):
                      if isinstance(node, ast.FunctionDef) and node.name.startswith("_debug_")]
         self.assertEqual(offenders, [], f"leftover debug hooks: {offenders}")
 
+    @requires_gui_modules("doomed")
     def test_build_ui_schedules_no_debug_timeouts(self):
         build = next(node for node in _class("MainWindow").body
                      if isinstance(node, ast.FunctionDef) and node.name == "_build_ui")
@@ -42,6 +43,7 @@ class SelfTestHygieneTests(unittest.TestCase):
             if isinstance(call.func, ast.Attribute) and call.func.attr == "timeout_add":
                 self.fail("_build_ui must not schedule diagnostic timeouts")
 
+    @requires_gui_modules("cast_control.py")
     def test_selftest_quit_actually_quits(self):
         quit_fn = next(node for node in _class("CastControlApp").body
                        if isinstance(node, ast.FunctionDef) and node.name == "_selftest_quit")
@@ -50,6 +52,7 @@ class SelfTestHygieneTests(unittest.TestCase):
         self.assertIn("quit", attributes)
         self.assertNotIn("_debug_measure", SOURCE)
 
+    @requires_gui_modules("cast_control.py")
     def test_every_selftest_exit_path_quits(self):
         # An exception in the completion probe must not skip self.quit() and
         # hang --self-test; the runner deadline must not be the only exit.
@@ -84,6 +87,7 @@ class SelfTestHygieneTests(unittest.TestCase):
         self.assertIn("session.json", runner)
         self.assertIn("touched seeded state", runner)
 
+    @requires_gui_modules("cast_control.py")
     def test_selftest_skips_discovery_adoption_and_timers(self):
         init = next(node for node in _class("MainWindow").body
                     if isinstance(node, ast.FunctionDef) and node.name == "__init__")
@@ -98,6 +102,7 @@ class SelfTestHygieneTests(unittest.TestCase):
         self.assertEqual(ast.unparse(guard.body[-1]), "return self._selftest_quit()")
         self.assertIn("window._start_window_timers()", ast.unparse(services))
 
+    @requires_gui_modules("cast_control.py")
     def test_release_check_uses_cancellable_network_scope(self):
         methods = {node.name: node for node in _class("CastControlApp").body
                    if isinstance(node, ast.FunctionDef)}
@@ -110,6 +115,7 @@ class SelfTestHygieneTests(unittest.TestCase):
         self.assertIn("Async.shutdown()", shutdown)
         self.assertIn("if notice and (not scope.cancelled)", worker)
 
+    @requires_gui_modules("cast_control.py")
     def test_selftest_failure_is_reported_as_nonzero(self):
         main_fn = next(node for node in CONTROL_TREE.body
                        if isinstance(node, ast.FunctionDef) and node.name == "main")

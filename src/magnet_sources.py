@@ -1,111 +1,145 @@
-"""Bounded health history for reviewed magnet search sources; never a URL trust store."""
+"""Host magnet settings: peer discovery, the owner's trackers and the result limit.
+
+Where magnet results come from is the host's addon list (``stremio_addons``).
+This module holds only what applies to every download on this computer.
+"""
 from __future__ import annotations
 
-import math
 from pathlib import Path
-import time
 
+import find_extras
+import owner_trackers
 import paths
+import stremio_addons
 import tracker_book
 from store import Store
+from find_extras_view import find_html as find_lists_html  # noqa: F401 - the page imports it here
 
-# Adapter identities survive a reviewed origin change. Never use a URL read
-# from this file for a fetch. No search terms, guest identities or media names.
-ORIGINS = {"archive": "https://archive.org", "webtorrent": "https://webtorrent.io"}
-MAX_FAILURES = 8
-MAX_HISTORY = 8
-MAX_BACKOFF = 900
+MAX_TRACKERS = tracker_book.MAX_OWNER   # every one the owner enters is used (#9559)
+SETTINGS_MAX_BODY = 64 * 1024  # 100 trackers of 256 bytes, plus JSON
+MAX_RESULTS = 50
+# The owner's default announce trackers (supplied 26 December 2026), in his order. They fill
+# "My trackers" on a new install and are what "Add the bundled trackers" adds. Announce
+# endpoints only: not searchable catalogues or a promise of reachability. Owner choices survive.
+RECOMMENDED_TRACKERS = (
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.stealth.si:80/announce",
+    "http://tracker.opentrackr.org:1337/announce",
+    "udp://open.demonii.com:1337/announce",
+    "udp://open.tracker.cl:1337/announce",
+    "http://open.tracker.cl:1337/announce",
+    "udp://exodus.desync.com:6969/announce",
+    "udp://tracker.qu.ax:6969/announce",
+    "http://tracker.qu.ax:6969/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://tracker.theoks.net:6969/announce",
+    "udp://tracker-udp.gbitt.info:80/announce",
+    "udp://tracker.corpscorp.online:80/announce",
+    "udp://tracker.startwork.cv:1337/announce",
+    "udp://tracker.bittor.pw:1337/announce",
+    "udp://tracker2.dler.org:80/announce",
+    "udp://tracker.dler.org:6969/announce",
+    "udp://explodie.org:6969/announce",
+    "http://tracker.dler.org:6969/announce",
+    "http://tracker.dler.com:6969/announce",
+    "http://tracker2.dler.org/announce",
+    "udp://retracker01-msk-virt.corbina.net:80/announce",
+    "udp://tracker.t-rb.org:6969/announce",
+    "udp://tracker.ixuexi.click:6969/announce",
+    "udp://tracker.edkj.club:6969/announce",
+    "https://tracker.aburaya.live/announce",
+    "https://track3r.site/announce",
+    "https://t1.hloli.org/announce",
+    "http://tracker.edkj.club:6969/announce",
+    "udp://tracker.tryhackx.org:6969/announce",
+    "udp://tracker.peerfect.org:6969/announce",
+    "udp://tracker.opentrackr.com:6969/announce",
+    "udp://tracker.ilibr.org:6969/announce",
+    "udp://mail.segso.net:6969/announce",
+    "udp://tracker.ducks.party:1984/announce",
+    "udp://tracker.nyaa.vc:6969/announce",
+    "http://tracker.renfei.net:8080/announce",
+    "udp://tracker.gmi.gd:6969/announce",
+    "udp://t.overflow.biz:6969/announce",
+    "udp://bittorrent-tracker.e-n-c-r-y-p-t.net:1337/announce",
+    "http://t.overflow.biz:6969/announce",
+    "https://tracker.pmman.tech/announce",
+    "https://ht.therarbg.to/announce",
+    "udp://tracker.filemail.com:6969/announce",
+    "udp://evan.im:6969/announce",
+    "udp://tracker.wildkat.net:6969/announce",
+    "udp://tr4ck3r.duckdns.org:6969/announce",
+    "udp://martin-gebhardt.eu:25/announce",
+    "https://tracker.nekomi.cn/announce",
+    "https://004430.xyz/announce",
+    "http://004430.xyz/announce",
+    "udp://tracker.skynetcloud.site:6969/announce",
+    "udp://tracker.fnix.net:6969/announce",
+    "udp://tracker.bluefrog.pw:2710/announce",
+    "udp://seedpeer.net:6969/announce",
+    "udp://open.ftorrent.com:443/announce",
+    "udp://ns575949.ip-51-222-82.net:6969/announce",
+    "https://tracker.gcrenwp.top/announce",
+    "https://tracker.7471.top/announce",
+    "https://open.ftorrent.com/announce",
+    "http://tracker.mywaifu.best:6969/announce",
+    "http://tracker.dhitechnical.com:6969/announce",
+    "http://tracker.bittor.pw:1337/announce",
+    "udp://tracker.23794.top:6969/announce",
+    "udp://admin.52ywp.com:6969/announce",
+    "https://tracker.zhuqiy.com/announce",
+    "https://tracker.foreverpirates.co/announce",
+    "http://tracker.23794.top:6969/announce",
+    "udp://tracker.torrents.observer:80/announce",
+    "udp://tracker.okade.pro:1337/announce",
+    "udp://tracker.nyaa.net:6969/announce",
+    "udp://tracker.kagami.blog:810/announce",
+    "udp://tracker.evergarden.uk:1914/announce",
+    "udp://tracker.cn.nyaa.net:6969/announce",
+    "udp://tracker.bunk.im:6969/announce",
+    "udp://tr3.ysagin.top:2715/announce",
+    "udp://t2.itrus.su:1212/announce",
+    "udp://opentracker.lain.moscow:6969/announce",
+    "udp://archive.torrentonline.cc:42069/announce",
+    "https://tr.nyacat.pw/announce",
+    "https://edgev.duckdns.org/announce",
+    "http://tracker.zhuqiy.dgj055.icu/announce",
+    "http://tracker.okade.pro:1337/announce",
+    "http://tr.nyacat.pw/announce",
+    "http://tr.highstar.shop/announce",
+    "http://opentracker.lain.moscow:6969/announce",
+    "http://1337.abcvg.info/announce",
+    "udp://whybother.torrentonline.cc:42069/announce",
+    "udp://tracker.playground.ru:6969/announce",
+    "udp://t1.itrus.su:1212/announce",
+    "udp://ipv4announce.sktorrent.eu:6969/announce",
+    "https://t.213891.xyz/announce",
+)
+DEFAULT_POLICY = {"dht": True, "result_limit": MAX_RESULTS, "trackers": list(RECOMMENDED_TRACKERS)}
 
 
-def _timestamp(value) -> float:
-    if type(value) not in (int, float):
-        return 0.0
-    try:
-        value = float(value)
-    except OverflowError:
-        return 0.0
-    return value if math.isfinite(value) and value >= 0 else 0.0
+def panel_html() -> str:
+    import magnet_settings_view  # only the room page needs the markup
+    return magnet_settings_view.panel_html()
 
 
-def _row(value: object, origin: str) -> dict:
-    old = value if isinstance(value, dict) else {}
-    history = old.get("previous_origins")
-    history = [v for v in history[-MAX_HISTORY:] if isinstance(v, str) and len(v) <= 256] if isinstance(history, list) else []
-    previous = old.get("origin")
-    if previous != origin:
-        if isinstance(previous, str) and len(previous) <= 256:
-            history = [v for v in history if v != previous] + [previous]
-        old = {}  # old endpoint health never suppresses a newly reviewed origin
-    failures = old.get("failures", 0)
-    failures = min(MAX_FAILURES, max(0, failures)) if type(failures) is int else 0
-    return {"origin": origin, "previous_origins": history[-MAX_HISTORY:],
-            "last_attempt": _timestamp(old.get("last_attempt")),
-            "last_success": _timestamp(old.get("last_success")),
-            "last_failure": _timestamp(old.get("last_failure")),
-            "failures": failures}
-
-
-class Registry:
-    """Advisory provider health; persistent history must never establish trust."""
-
-    def __init__(self, path: Path | None = None, *, clock=time.time):
-        self.store = Store(path if path is not None else paths.state_dir() / "magnet-sources.json")
-        self.clock = clock
-
-    def ready(self, provider: str) -> bool:
-        origin = ORIGINS[provider]
-        row = _row(self.store.read().get(provider), origin)
-        failures = row["failures"]
-        if not failures:
-            return True
-        delay = min(MAX_BACKOFF, 30 * 2**(failures - 1))
-        elapsed = self.clock() - row["last_failure"]
-        # A wall-clock reset must not disable a source indefinitely.
-        return elapsed < 0 or elapsed >= delay
-
-    def record(self, provider: str, *, success: bool) -> bool:
-        origin = ORIGINS[provider]
-        now = _timestamp(self.clock())
-
-        def update(data):
-            row = _row(data.get(provider), origin)
-            row["last_attempt"] = now
-            if success:
-                row["last_success"] = now
-                row["failures"] = 0
-            else:
-                row["last_failure"] = now
-                row["failures"] = min(MAX_FAILURES, row["failures"] + 1)
-            data[provider] = row
-
-        return self.store.update(update)
-
-
-# Owner configuration is distinct from advisory provider health. Only reviewed
-# catalogue IDs are enabled here; user tracker URLs never become search URLs.
-MAX_TRACKERS = 8
-MAX_RESULTS = 8
-# Operator publishes this public endpoint; also present in ngosang's HTTPS list
-# on 2026-12-02. Availability is not a qualification or an observed seed count.
-# https://open.ftorrent.com/ and https://ngosang.github.io/trackerslist/
-RECOMMENDED_TRACKERS = ("https://open.ftorrent.com/announce",)
-DEFAULT_POLICY = {"archive": True, "webtorrent": True, "dht": True,
-                  "result_limit": MAX_RESULTS, "trackers": list(RECOMMENDED_TRACKERS)}
+def settings_script() -> str:
+    import magnet_settings_view
+    return magnet_settings_view.settings_script()
 
 
 def validate_policy(value: object) -> dict:
     """Validate owner settings without network or DNS lookups."""
     if not isinstance(value, dict) or set(value) != set(DEFAULT_POLICY):
-        raise ValueError("Supply all magnet discovery settings.")
-    for key in ("archive", "webtorrent", "dht"):
-        if type(value[key]) is not bool:
-            raise ValueError("Catalogue and DHT settings must be on or off.")
+        raise ValueError("Supply all magnet settings.")
+    if type(value["dht"]) is not bool:
+        raise ValueError("DHT must be on or off.")
     limit = value["result_limit"]
     if type(limit) is not int or not 1 <= limit <= MAX_RESULTS:
-        raise ValueError("Result limit must be between 1 and 8.")
+        raise ValueError(f"Result limit must be between 1 and {MAX_RESULTS}.")
     raw = value["trackers"]
     if not isinstance(raw, list) or len(raw) > MAX_TRACKERS:
-        raise ValueError("Supply no more than eight owner-entered announce trackers.")
+        raise ValueError(f"Supply no more than {MAX_TRACKERS} of your own announce trackers.")
     trackers = []
     for item in raw:
         canon = tracker_book.canonical(item)
@@ -113,8 +147,6 @@ def validate_policy(value: object) -> dict:
             raise ValueError("Use public http, https or udp tracker announce URLs without credentials or parameters.")
         if canon not in trackers:
             trackers.append(canon)
-    if not value["dht"] and not trackers:
-        raise ValueError("Keep DHT on or configure at least one tracker.")
     return {**value, "trackers": trackers}
 
 
@@ -124,6 +156,8 @@ class Policy:
 
     def read(self) -> dict:
         raw = self.store.read()
+        # A file saved before addons also held catalogue switches; its other choices still stand.
+        raw = {key: raw[key] for key in DEFAULT_POLICY if key in raw} if isinstance(raw, dict) else raw
         try:
             return validate_policy(raw)
         except ValueError:
@@ -132,17 +166,41 @@ class Policy:
     def save(self, value: object) -> dict:
         clean = validate_policy(value)
         if not self.store.write(clean):
-            raise OSError("Could not save magnet discovery settings.")
+            raise OSError("Could not save magnet settings.")
         return clean
 
 
-def tracker_options(policy: dict, harvested=()) -> list[str]:
-    """Owner trackers first, then ``harvested`` in priority order; worker must be qualified."""
+def save_settings(body: object, *, policy: Policy | None = None,
+                  features: find_extras.Features | None = None) -> dict:
+    """Validate everything, then save the policy and the list-search switches."""
+    if not isinstance(body, dict):
+        raise ValueError("Supply all magnet settings.")
+    body = dict(body)
+    if type(body.pop("test_trackers", False)) is not bool:   # an action for the caller, not a setting
+        raise ValueError("Testing trackers must be on or off.")
+    switches = body.pop("find_features", None)
+    if switches is not None:
+        switches = find_extras.validate_features(switches)
+    clean = validate_policy(body)
+    policy = policy if policy is not None else Policy()
+    previous = policy.read()
+    policy.save(clean)
+    if switches is not None and not (features or find_extras.Features()).save(switches):
+        if not policy.store.write(previous):
+            raise OSError("Could not save or restore magnet settings.")
+        raise OSError("Could not save the list search settings.")
+    return clean
+
+
+def tracker_list(policy: dict, extra=()) -> list[str]:
+    """One download's trackers in order of use; see ``owner_trackers.download_list``."""
+    return owner_trackers.download_list(validate_policy(policy)["trackers"], extra)
+
+
+def tracker_options(policy: dict, extra=()) -> list[str]:
+    """Worker options for ``tracker_list``; the worker must be qualified."""
     clean = validate_policy(policy)
-    trackers = list(clean["trackers"])
-    for url in harvested:
-        if tracker_book.canonical(url) == url and url not in trackers:
-            trackers.append(url)
+    trackers = tracker_list(clean, extra)
     options = ["--enable-dht=" + ("true" if clean["dht"] else "false")]
     if trackers:
         options += ["--bt-tracker=" + ",".join(trackers),
@@ -151,103 +209,18 @@ def tracker_options(policy: dict, harvested=()) -> list[str]:
 
 
 def settings_snapshot() -> dict:
-    registry = Registry()
-    rows = registry.store.read()
-    health = {}
-    for provider, origin in ORIGINS.items():
-        row = _row(rows.get(provider), origin)
-        health[provider] = {"origin": origin, "last_success": row["last_success"],
-                            "last_failure": row["last_failure"], "failures": row["failures"],
-                            "ready": registry.ready(provider)}
-    return {"policy": Policy().read(), "health": health,
+    """The host's view. It holds addon addresses, so it is never sent to a guest."""
+    policy = Policy().read()
+    return {"policy": policy, "addons": stremio_addons.snapshot(),
+            "find_features": find_extras.Features().read(), "find_daily": find_extras.snapshot(),
             "defaults": {**DEFAULT_POLICY, "trackers": list(RECOMMENDED_TRACKERS)},
-            "tracker_book": tracker_book.Book().snapshot()}
+            "tracker_limit": MAX_TRACKERS,
+            "owner_trackers": tracker_book.Book().owner_snapshot(policy["trackers"]),
+            "tracker_testing": owner_trackers.running(),
+            "tracker_test_since": owner_trackers.started_at()}
 
 
-def panel_html() -> str:
-    return """
-<section id="magnetSettingsPanel" class="preference-map" hidden aria-labelledby="magnetSettingsHeading">
-<h4 id="magnetSettingsHeading">Magnet search &amp; peer discovery</h4>
-<p>Choose reviewed open-media catalogues. Trackers help find peers for a selected authorised torrent, not titles. Settings apply on this computer to new requests.</p>
-<form id="magnetSettingsForm">
-<div class="host-setting-grid">
-<label class="host-setting"><strong>Internet Archive catalogue</strong><input id="magnetSettingArchive" type="checkbox"><span id="magnetHealthArchive" class="field-hint"></span></label>
-<label class="host-setting"><strong>WebTorrent open films</strong><input id="magnetSettingWebtorrent" type="checkbox"><span id="magnetHealthWebtorrent" class="field-hint"></span></label>
-<label class="host-setting"><strong>Maximum search results</strong><input id="magnetSettingLimit" type="number" min="1" max="8" step="1" required></label>
-<label class="host-setting"><strong>Enable DHT peer discovery</strong><input id="magnetSettingDht" type="checkbox"><span class="field-hint">Default on; works without additional trackers on a qualified peer-capable worker.</span></label>
-</div>
-<label class="host-setting" for="magnetSettingTrackers"><strong>Additional HTTP(S) announce trackers (one per line)</strong>
-<textarea id="magnetSettingTrackers" rows="5" maxlength="2055" spellcheck="false" placeholder="Tracker address, one per line (HTTPS, port 443)"></textarea>
-<span class="field-hint">Optional, maximum eight; public HTTPS port 443 (preferred) or HTTP port 80. HTTP is unencrypted. A tracker learns your IP and selected infohash. UDP awaits separate isolation qualification. No guest-supplied trackers, credentials or automatic downloads.</span></label>
-<label class="host-setting"><strong>Use the managed tracker list</strong><input id="magnetSettingHarvested" type="checkbox"><span id="magnetBookStatus" class="field-hint"></span></label>
-<div class="queue-actions"><button type="submit" id="magnetSettingsSave">Save magnet settings</button><button type="button" class="secondary" id="magnetSettingsDefaults">Restore defaults</button><button type="button" class="secondary" id="magnetSettingsRefresh">Refresh provider health</button></div>
-<p id="magnetSettingsStatus" role="status" aria-live="polite"></p>
-</form></section>"""
-
-
-def settings_script() -> str:
-    """Host Settings script for the magnet panel, spliced into the room page's main script scope."""
-    return _SETTINGS_SCRIPT.rstrip("\n")
-
-
-_SETTINGS_SCRIPT = r"""let magnetSettingsLoaded=false,magnetSettingsLoading=false,magnetDefaults=null;
-function renderMagnetSettings(data){
-  const policy=data.policy,health=data.health||{};
-  if(data.defaults)magnetDefaults=data.defaults;
-  if(!policy)return;
-  $("magnetSettingArchive").checked=policy.archive;
-  $("magnetSettingWebtorrent").checked=policy.webtorrent;
-  $("magnetSettingDht").checked=policy.dht;
-  $("magnetSettingLimit").value=String(policy.result_limit);
-  $("magnetSettingTrackers").value=policy.trackers.join("\n");
-  if(data.tracker_book){$("magnetSettingHarvested").checked=data.tracker_book.enabled;
-    $("magnetBookStatus").textContent=data.tracker_book.count+" of "+data.tracker_book.capacity+" public trackers kept, refreshed daily from published lists and ranked by uptime and use. The best "+data.tracker_book.active_limit+" are tried in order for new downloads after yours. Each tracker learns your IP and the selected infohash."}
-  renderMagnetHealth(health);
-}
-function renderMagnetHealth(health){
-  for(const [key,id] of [["archive","magnetHealthArchive"],["webtorrent","magnetHealthWebtorrent"]]){
-    const row=health[key];if(!row){$(id).textContent="";continue}
-    const when=row.last_success?new Date(row.last_success*1000).toLocaleString():"Not yet verified";
-    $(id).textContent=row.origin+" · "+(row.ready?"Ready to try":"Cooling down")+" · Last success: "+when;
-  }
-}
-async function loadMagnetSettings(){
-  if(magnetSettingsLoaded||magnetSettingsLoading||!csrf||stalePage)return;
-  magnetSettingsLoading=true;const session=csrf;
-  try{
-    const response=await fetch("/api/settings/magnets",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
-    const data=await response.json();
-    if(!response.ok||session!==csrf||lastRoom?.can_rename!==true)return;
-    renderMagnetSettings(data);$("magnetSettingsPanel").hidden=false;magnetSettingsLoaded=true;
-  }catch(_){/* host can retry after the next room update */}
-  finally{magnetSettingsLoading=false}
-}
-$("magnetSettingsDefaults").addEventListener("click",()=>{if(magnetDefaults)renderMagnetSettings({policy:magnetDefaults})});
-$("magnetSettingsRefresh").addEventListener("click",async()=>{
-  if(!csrf||stalePage||lastRoom?.can_rename!==true||magnetSettingsLoading)return;
-  const session=csrf,button=$("magnetSettingsRefresh"),status=$("magnetSettingsStatus");
-  button.disabled=true;magnetSettingsLoading=true;
-  try{
-    const response=await fetch("/api/settings/magnets",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
-    const data=await response.json();
-    if(!response.ok)throw Error(data.error||"Provider health unavailable.");
-    if(session===csrf&&lastRoom?.can_rename===true){renderMagnetHealth(data.health||{});status.textContent="Provider health refreshed. Unsaved settings preserved."}
-  }catch(error){if(session===csrf)status.textContent=error.message||"Could not refresh provider health."}
-  finally{button.disabled=false;magnetSettingsLoading=false}
-});
-$("magnetSettingsForm").addEventListener("submit",async event=>{
-  event.preventDefault();if(!csrf||stalePage||lastRoom?.can_rename!==true)return;
-  const save=$("magnetSettingsSave"),status=$("magnetSettingsStatus"),session=csrf;
-  if(save.disabled)return;
-  save.disabled=true;status.textContent="Saving magnet settings…";
-  const policy={archive:$("magnetSettingArchive").checked,webtorrent:$("magnetSettingWebtorrent").checked,
-    dht:$("magnetSettingDht").checked,result_limit:Number($("magnetSettingLimit").value),
-    trackers:$("magnetSettingTrackers").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean),
-    use_harvested_trackers:$("magnetSettingHarvested").checked};
-  try{
-    const data=await post("/api/settings/magnets",policy);
-    if(session===csrf&&lastRoom?.can_rename===true){renderMagnetSettings(data);status.textContent="Saved. Applies to new searches and acquisitions on this computer."}
-  }catch(error){if(session===csrf)status.textContent=error.message||"Could not save magnet settings."}
-  finally{save.disabled=false}
-});
-"""
+def shared_snapshot() -> dict:
+    """What anyone who may search sees: the list switches and new release titles. Reading starts no check."""
+    return {"find_features": {name: on for name, on in find_extras.Features().read().items() if name != "health"},
+            "find_daily": {"releases": find_extras.snapshot()["releases"]}}

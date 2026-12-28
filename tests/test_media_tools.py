@@ -178,3 +178,15 @@ def test_redirected_sidecar_directory_is_refused(frozen_windows, tmp_path):
     with pytest.raises(media_tools.MediaToolMissing):
         media_tools.resolve_media_tool("ffmpeg")
 
+
+
+def test_report_survives_undecodable_tool_output(frozen_windows):
+    _ship(frozen_windows, "ffmpeg", "ffprobe", "ffplay")
+
+    def run(argv, **kw):
+        assert kw.get("errors") == "replace"
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    result = media_tools.report(run=run)
+    assert result["ok"] is False
+    assert all(e["problem"] == "UnicodeDecodeError" for e in result["tools"].values())

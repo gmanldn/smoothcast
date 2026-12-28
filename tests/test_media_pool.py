@@ -5,11 +5,17 @@ from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import threading
+import time
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import link_acquisition
 import network_conditions as nc
 import portal
 import portal_network_panel
@@ -200,6 +206,228 @@ def test_pool_lists_history_and_libraries_and_guards_every_action(tmp_path):
         rig.close()
 
 
+def test_room_member_can_delete_another_members_managed_media(tmp_path):
+    import hashlib
+    import media_catalogue
+
+    rig = Rig(tmp_path)
+    try:
+        alice, bob = rig.login("Alice"), rig.login("Bob")
+        upload_id = "a" * 32
+        payload = b"room media"
+        stored = tmp_path / (upload_id + ".mkv")
+        stored.write_bytes(payload)
+        rig.server.uploads._media_catalogue().put(media_catalogue.MediaRecord(
+            upload_id, hashlib.sha256(payload).hexdigest(), len(payload),
+            "Film.mkv", "published", upload_id))
+        ledger = portal_pool.ledger_for(rig.server)
+        ledger.note_started(upload_id, "Film.mkv", len(payload), "Alice", "alice")
+        ledger.note_complete(upload_id)
+        action = {"action": "remove", "id": sl.entry_id(upload_id)}
+        assert rig.call("POST", "/api/pool", action)[0].status in (401, 403)
+        assert rig.call("POST", "/api/pool", action, {"Cookie": bob["Cookie"]})[0].status == 403
+        assert stored.exists()
+        # Its background mesh-cache copy goes with it; other cached media stays (#5547).
+        import mesh_upload_cache
+        cache = tmp_path / "house"
+        rig.server.library_browser.cache_dir = cache
+        assert mesh_upload_cache.store(stored, cache, 1 << 30) == "cached"
+        other = cache / ("0" * 32 + ".mp4")
+        other.write_bytes(b"someone else's")
+        assert rig.call("POST", "/api/pool", action, bob)[0].status == 200
+        assert not stored.exists()
+        assert [p.name for p in cache.iterdir()] == [other.name]
+        for session in (alice, bob):
+            doc = rig.call("GET", "/api/pool?kind=video", headers=session)[1]
+            assert {row["title"] for row in doc["items"]} == {"Alien"}
+            assert doc["counts"]["video"] == 1
+        assert sl.ShareLedger(tmp_path).entries() == []
+    finally:
+        rig.close()
+
+
+def test_room_removal_refuses_queued_media_and_unknown_ids_over_http(tmp_path):
+    """Both browsers keep seeing queued media; removal succeeds once it is released (#5470)."""
+    import hashlib
+    import media_catalogue
+
+    rig = Rig(tmp_path)
+    try:
+        alice, bob = rig.login("Alice"), rig.login("Bob")
+        upload_id = "e" * 32
+        payload = b"room media"
+        stored = tmp_path / (upload_id + ".mkv")
+        stored.write_bytes(payload)
+        original = tmp_path / "library-original.mkv"
+        original.write_bytes(payload)
+        rig.server.uploads._media_catalogue().put(media_catalogue.MediaRecord(
+            upload_id, hashlib.sha256(payload).hexdigest(), len(payload),
+            "Film.mkv", "published", upload_id))
+        ledger = portal_pool.ledger_for(rig.server)
+        ledger.note_started(upload_id, "Film.mkv", len(payload), "Alice", "alice")
+        ledger.note_complete(upload_id)
+        item_id = sl.entry_id(upload_id)
+        remove = {"action": "remove", "id": item_id}
+
+        def rows(session):
+            doc = rig.call("GET", "/api/pool?kind=video", headers=session)[1]
+            return [row for row in doc["items"] if row["id"] == item_id]
+
+        for bogus in (str(original), "../" + upload_id, "f" * 32, sl.entry_id("f" * 32)):
+            assert rig.call("POST", "/api/pool", {"action": "remove", "id": bogus}, bob)[0].status == 404
+        assert stored.exists() and original.exists()
+
+        assert rig.server.uploads.pin_queue_paths([str(stored)])
+        assert rig.call("POST", "/api/pool", remove, bob)[0].status == 409
+        assert stored.exists()
+        for session in (alice, bob):
+            assert len(rows(session)) == 1
+
+        rig.server.uploads.confirm_queue_checkpoint()
+        rig.server.uploads.pin_queue_paths([])
+        assert rig.call("POST", "/api/pool", remove, bob)[0].status == 200
+        assert not stored.exists() and original.exists()
+        for session in (alice, bob):
+            assert rows(session) == []
+        assert rig.call("POST", "/api/pool", remove, alice)[0].status == 404
+        ledger.note_complete(upload_id)  # a late completion cannot resurrect the row
+        assert rows(alice) == []
+        assert sl.ShareLedger(tmp_path).entries() == []
+    finally:
+        rig.close()
+
+
+def test_stale_room_media_play_cannot_queue_missing_bytes(tmp_path):
+    rig = Rig(tmp_path)
+    try:
+        alice, bob = rig.login("Alice"), rig.login("Bob")
+        upload_id = "c" * 32
+        stored = tmp_path / (upload_id + ".mkv")
+        stored.write_bytes(b"room media")
+        token = alice["Cookie"].split("=", 1)[1]
+        ledger = portal_pool.ledger_for(rig.server)
+        ledger.note_started(upload_id, "Film.mkv", 10, "Alice",
+                            rig.server.session_participant(token))
+        ledger.note_complete(upload_id)
+        item_id = sl.entry_id(upload_id)
+        action = {"action": "play", "id": item_id}
+        for session in (alice, bob):
+            response, doc = rig.call("GET", "/api/pool?kind=video", headers=session)
+            assert response.status == 200
+            assert next(row for row in doc["items"] if row["id"] == item_id)["state"] == "ready"
+        assert rig.call("POST", "/api/pool", action, bob)[0].status == 200
+
+        # The file can disappear before another browser's existing button is clicked.
+        stored.unlink()
+        before = list(rig.calls)
+        for session in (alice, bob):
+            assert rig.call("POST", "/api/pool", action, session)[0].status == 404
+            response, doc = rig.call("GET", "/api/pool?kind=video", headers=session)
+            assert response.status == 200
+            assert next(row for row in doc["items"] if row["id"] == item_id)["state"] == "gone"
+        assert rig.calls == before
+    finally:
+        rig.close()
+
+
+def test_failed_room_removal_does_not_allow_stale_play(tmp_path, monkeypatch):
+    import hashlib
+    import media_catalogue
+
+    rig = Rig(tmp_path)
+    try:
+        alice, bob = rig.login("Alice"), rig.login("Bob")
+        upload_id = "d" * 32
+        payload = b"room media"
+        stored = tmp_path / (upload_id + ".mkv")
+        stored.write_bytes(payload)
+        rig.server.uploads._media_catalogue().put(media_catalogue.MediaRecord(
+            upload_id, hashlib.sha256(payload).hexdigest(), len(payload),
+            "Film.mkv", "published", upload_id))
+        ledger = portal_pool.ledger_for(rig.server)
+        ledger.note_started(upload_id, "Film.mkv", len(payload), "Alice", "alice")
+        ledger.note_complete(upload_id)
+        item_id = sl.entry_id(upload_id)
+        remove = {"action": "remove", "id": item_id}
+        play = {"action": "play", "id": item_id}
+
+        def fail_save(*args, **kwargs):
+            raise OSError("injected ledger write failure")
+
+        with monkeypatch.context() as m:
+            m.setattr(sl.store, "replace_bytes", fail_save)
+            assert rig.call("POST", "/api/pool", remove, bob)[0].status == 507
+        assert not stored.exists()
+        assert len(ledger.entries()) == 1
+        before = list(rig.calls)
+        assert rig.call("POST", "/api/pool", play, alice)[0].status == 404
+        assert rig.calls == before
+        assert rig.call("POST", "/api/pool", remove, bob)[0].status == 200
+        for session in (alice, bob):
+            response, doc = rig.call("GET", "/api/pool?kind=video", headers=session)
+            assert response.status == 200
+            assert all(row["id"] != item_id for row in doc["items"])
+            assert doc["counts"]["video"] == 1
+        assert sl.ShareLedger(tmp_path).entries() == []
+    finally:
+        rig.close()
+
+
+def test_magnet_is_listed_from_the_journal_without_secrets_or_actions(tmp_path):
+    """#9122: a magnet is a pool entry as soon as it is journaled, and after a restart."""
+    digest = "0123456789abcdef0123456789abcdef01234567"
+    magnet = "magnet:?xt=urn:btih:" + digest
+    release = threading.Event()
+
+    class Held:
+        def capabilities(self):
+            return {"magnet": True, "youtube": True}
+
+        def acquire(self, source, directory, stage, progress, cancelled):
+            release.wait(5)
+            raise link_acquisition.LinkError(502, "secret provider detail")
+
+    def jobs():
+        return link_acquisition.LinkJobs(tmp_path / "links", Held(), lambda *_: None, lambda _o: True)
+
+    rig = Rig(tmp_path)
+    try:
+        sam = rig.login("Sam")
+        host = rig.server.host_session_key
+        rig.server.link_jobs = links = jobs()
+
+        def magnets(headers=sam):
+            doc = rig.call("GET", "/api/pool?kind=video", headers=headers)[1]
+            text = json.dumps(doc)
+            assert digest not in text and "magnet:" not in text and str(tmp_path) not in text
+            assert "secret provider detail" not in text
+            return [row for row in doc["items"] if row["source"] == "magnet"], doc
+
+        ident = links.submit(host, magnet, "request-0001")
+        links.submit(host, "https://youtu.be/abcdefghijk", "request-0002")
+        rows, doc = magnets()
+        assert [row["id"] for row in rows] == ["magnet-" + ident]
+        assert rows[0]["state"] in ("waiting", "downloading") and doc["counts"]["video"] == 2
+        for action in ("play", "remove", "ask"):
+            assert rig.call("POST", "/api/pool", {"action": action, "id": rows[0]["id"]},
+                            sam)[0].status == 404
+        links.close()
+        release.set()
+        deadline = time.monotonic() + 5
+        while links._journal is not None and time.monotonic() < deadline:  # the old worker holds the lock
+            time.sleep(0.02)
+
+        rig.server.link_jobs = links = jobs()
+        try:
+            rows, _doc = magnets()
+            assert [(row["id"], row["state"]) for row in rows] == [("magnet-" + ident, "failed")]
+        finally:
+            links.close()
+    finally:
+        release.set()
+        rig.close()
+
+
 def test_panels_are_served_once_without_external_assets():
     page = portal._page().decode("utf-8")
     assert page.count('id="mediaPanel"') == 1 and page.count('id="netMap"') == 1
@@ -237,4 +465,161 @@ def test_library_pool_pages_shared_files_by_title_without_paths(tmp_path):
 def test_media_pool_panel_radii_use_shared_web_tokens():
     html = portal_pool_panel.panel_html()
     assert "999px" not in html and "border-radius:14px" not in html
+    assert "border-radius:12px" not in html
     assert "var(--sc-radius-pill)" in html and "var(--sc-radius-md)" in html
+
+
+def test_network_panel_radii_use_shared_web_tokens():
+    import portal_network_panel
+    css = portal_network_panel.panel_html()
+    assert "var(--sc-radius-pill)" in css and "var(--sc-radius-sm)" in css
+    assert "border-radius:999px" not in css and "border-radius:12px" not in css
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js unavailable")
+def test_source_uploads_lists_magnet_downloads_like_uploads():
+    """#9122: the Source filter must not hide magnets under Uploads."""
+    html = portal_pool_panel.panel_html()
+    start = "  function visibleRows(){"
+    visible = start + html.split(start, 1)[1].split("  function renderRows(){", 1)[0]
+    script = """
+const availability={value:"all"},source={value:"all"},sort={value:"title-asc"};
+const loaded=[{id:"a",title:"a",source:"shared"},{id:"b",title:"b",source:"magnet"},
+  {id:"c",title:"c",source:"library"}];
+""" + visible + """
+const ids=value=>(source.value=value,visibleRows().map(row=>row.id).join(""));
+console.log(["all","shared","library"].map(ids).join(","));
+"""
+    shown = subprocess.run(["node", "-"], input=script, text=True, check=True, timeout=30,
+                           capture_output=True).stdout.strip()
+    assert shown == "abc,ab,c"
+
+
+def test_finished_magnet_keeps_its_name_after_restart_and_says_when_the_file_is_gone(tmp_path):
+    """#9122: like an upload, a row is named and never says ready without its bytes."""
+    payload = b"moviebytes"
+    digests = ("1" * 40, "2" * 40)
+
+    class Done:
+        def capabilities(self):
+            return {"magnet": True, "youtube": True}
+
+        def acquire(self, source, directory, stage, progress, cancelled):
+            path = directory / "Holiday Film.mp4"
+            path.write_bytes(payload)
+            return path
+
+    def jobs():
+        return link_acquisition.LinkJobs(tmp_path / "links", Done(), lambda *_: None, lambda _o: True)
+
+    server = SimpleNamespace(link_jobs=jobs())
+    links = server.link_jobs
+    try:
+        idents = [links.submit("owner", "magnet:?xt=urn:btih:" + digest, "request-000" + digest[0])
+                  for digest in digests]
+        deadline = time.monotonic() + 5
+        while ({row["stage"] for row in links.snapshot()} != {"ready"}
+               and time.monotonic() < deadline):
+            time.sleep(0.02)
+        links.close()
+        while links._journal is not None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        server.link_jobs = links = jobs()
+        (tmp_path / "links" / idents[1] / "Holiday Film.mp4").unlink()
+
+        rows = {row["id"]: row for row in portal_pool._magnet_rows(server)}
+        kept, lost = (rows["magnet-" + ident] for ident in idents)
+        assert (kept["title"], kept["size"], kept["state"]) == ("Holiday Film.mp4", len(payload), "ready")
+        assert (lost["state"], lost["note"]) == ("gone", "No longer stored on this computer")
+        assert str(tmp_path) not in json.dumps(list(rows.values()))
+        saved = (tmp_path / "links" / "acquisition-journal.json").read_text()
+        assert "Holiday" not in saved
+
+        # A background prefetch stays unlisted after a restart: nobody asked for it.
+        ident = links.submit_speculative("owner", "magnet:?xt=urn:btih:" + "3" * 40, 1024)
+        deadline = time.monotonic() + 5
+        while ({row["id"]: row["stage"] for row in links.snapshot()}[ident] != "ready"
+               and time.monotonic() < deadline):
+            time.sleep(0.02)
+        links.close()
+        while links._journal is not None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        server.link_jobs = links = jobs()
+        assert ident in {row["id"] for row in links.snapshot()}
+        assert "magnet-" + ident not in {row["id"] for row in portal_pool._magnet_rows(server)}
+    finally:
+        server.link_jobs.close()
+
+
+def test_finished_magnets_stay_listed_after_their_receipts_are_evicted(tmp_path, monkeypatch):
+    """#9122: like uploads, a finished magnet does not vanish because newer jobs came."""
+    monkeypatch.setattr(link_acquisition, "MAX_RECORDS", 2)
+
+    class Done:
+        def capabilities(self):
+            return {"magnet": True, "youtube": True}
+
+        def acquire(self, source, directory, stage, progress, cancelled):
+            path = directory / f"Film {source.identity[0]}.mp4"
+            path.write_bytes(b"moviebytes")
+            return path
+
+    def jobs():
+        return link_acquisition.LinkJobs(tmp_path / "links", Done(), lambda *_: None, lambda _o: True)
+
+    def add(links, link, request):
+        ident = links.submit("owner", link, request)
+        deadline = time.monotonic() + 5
+        while (next(r for r in links.snapshot() if r["id"] == ident)["stage"] != "ready"
+               and time.monotonic() < deadline):
+            time.sleep(0.02)
+        return ident
+
+    def reopen(links):
+        links.close()
+        deadline = time.monotonic() + 5
+        while links._journal is not None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return jobs()
+
+    def titles():
+        return [(row["title"], row["state"]) for row in portal_pool._magnet_rows(server)]
+
+    server = SimpleNamespace(link_jobs=jobs())
+    try:
+        first = add(server.link_jobs, "magnet:?xt=urn:btih:" + "1" * 40, "request-0001")
+        add(server.link_jobs, "magnet:?xt=urn:btih:" + "2" * 40, "request-0002")
+        add(server.link_jobs, "https://youtu.be/abcdefghijk", "request-0003")
+        add(server.link_jobs, "magnet:?xt=urn:btih:" + "4" * 40, "request-0004")
+        expected = [("Film 1.mp4", "ready"), ("Film 2.mp4", "ready"), ("Film 4.mp4", "ready")]
+        assert titles() == expected
+        assert first not in {row["id"] for row in server.link_jobs.snapshot()}  # guests see no more
+
+        server.link_jobs = reopen(server.link_jobs)
+        assert titles() == expected
+        journal = tmp_path / "links" / "acquisition-journal.json"
+        saved = journal.read_text()
+        assert "Film" not in saved and str(tmp_path) not in saved
+
+        (tmp_path / "links" / first / "Film 1.mp4").unlink()
+        assert titles() == expected[1:]  # no name is left to show for an evicted, deleted file
+
+        # A damaged history costs only those rows, never the download service.
+        server.link_jobs.close()
+        data = json.loads(journal.read_text())
+        data["history"] = [None, {"id": "../x"}]
+        journal.write_text(json.dumps(data))
+        server.link_jobs = jobs()
+        assert server.link_jobs.storage_available() and titles() == [("Film 4.mp4", "ready")]
+
+        # The fullest journal still reloads within its byte limit.
+        journal_log = server.link_jobs._journal
+        journal_log.history = [{"id": f"{n:024x}", "identity": f"{n:040x}",
+                                "size": link_acquisition.MAX_BYTES, "home": f"{n:024x}"}
+                               for n in range(link_acquisition.MAX_CACHE_DIRECTORIES)]
+        assert server.link_jobs._save()
+        assert journal.stat().st_size + 24 * 1024 < link_acquisition.JOURNAL_BYTES
+        server.link_jobs = reopen(server.link_jobs)
+        assert len(server.link_jobs._journal.history) == link_acquisition.MAX_CACHE_DIRECTORIES
+    finally:
+        server.link_jobs.close()

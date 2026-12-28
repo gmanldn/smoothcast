@@ -27,6 +27,9 @@ import threading
 import time
 from typing import Callable
 
+import guest_messages
+import volume_ceiling
+
 MAX_SCREENS = 8
 SCREEN_TTL = 30.0          # seconds without any poll/report before removal
 STALE_AFTER = 12.0         # seconds without contact before "not ready"
@@ -36,7 +39,8 @@ COMMAND_CACHE = 64
 MAX_POSITION = 24 * 60 * 60
 POLL_WAIT_MAX = 8.0
 
-ACTIONS = frozenset({"play", "pause", "resume", "seek", "stop", "volume"})
+ACTIONS = frozenset({"play", "pause", "resume", "seek", "stop", "volume", "board"})
+_BOARD_ROOM = re.compile(r"^[A-Z0-9]{4,12}$")   # a SuperQuiz room code; the address is built here, never sent in
 STATES = frozenset({"idle", "loading", "playing", "paused", "buffering", "ended", "error"})
 _ID = re.compile(r"^[a-f0-9]{8}$")
 _ITEM = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -52,12 +56,14 @@ _SUFFIX_MIME: dict[str, tuple[str, str]] = {
     ".mkv": ("video", "video/x-matroska"), ".ogv": ("video", "video/ogg"),
     ".avi": ("video", ""), ".wmv": ("video", ""), ".ts": ("video", ""),
     ".mpg": ("video", ""), ".mpeg": ("video", ""), ".flv": ("video", ""),
-    ".m2ts": ("video", ""),
+    ".m2ts": ("video", ""), ".mts": ("video", ""), ".vob": ("video", ""),
+    ".3gp": ("video", ""), ".3g2": ("video", ""),
     ".mp3": ("audio", "audio/mpeg"), ".m4a": ("audio", "audio/mp4"),
     ".aac": ("audio", "audio/aac"), ".flac": ("audio", "audio/flac"),
     ".ogg": ("audio", "audio/ogg"), ".oga": ("audio", "audio/ogg"),
     ".opus": ("audio", "audio/ogg"), ".wav": ("audio", "audio/wav"),
     ".aiff": ("audio", ""), ".aif": ("audio", ""), ".wma": ("audio", ""),
+    ".mka": ("audio", ""),
 }
 # MIME types a screen may claim support for. Anything else is ignored.
 KNOWN_MIMES = frozenset(mime for _kind, mime in _SUFFIX_MIME.values() if mime)
@@ -170,6 +176,8 @@ def _intent(action: str, item: object, start: object, value: object,
         return (action, _number(value))
     if action == "volume":
         return (action, value if type(value) is int else None)
+    if action == "board":
+        return (action, value if isinstance(value, str) else None)
     return (action,)
 
 
@@ -192,6 +200,8 @@ class Screen:
     mode: str = ""                  # direct/transcode of the loaded item
     error: str = ""
     volume: int = 100
+    volume_known: bool = False   # reported or ordered, not just the default
+    volume_seq: int = 0          # last volume order; older reports predate it
     follow: bool = False            # advance through the shared queue
     seq: int = 0                    # last order issued
     play_seq: int = 0               # seq of the last "play" order
@@ -432,8 +442,9 @@ class ScreenRegistry:
                     screen.duration = duration
                 volume = report.get("volume")
                 if (isinstance(volume, int) and not isinstance(volume, bool)
-                        and 0 <= volume <= 100):
-                    screen.volume = volume
+                        and 0 <= volume <= 100
+                        and screen.ack >= screen.volume_seq):
+                    screen.volume, screen.volume_known = volume, True
                 error = report.get("error")
                 screen.error = clean_text(error, 120) if state == "error" else ""
                 screen.state = state
@@ -443,11 +454,22 @@ class ScreenRegistry:
             return {"advance": advance, "play_seq": screen.play_seq}
 
     # -- controller side -----------------------------------------------------
+    @staticmethod
+    def _stop(screen: Screen, order: dict) -> None:
+        """Unload the screen's item and queue the stop order (caller holds the lock)."""
+        screen.play_seq = order["seq"]
+        screen.follow = False
+        screen.state = "idle"
+        screen.item = screen.title = screen.kind = screen.mode = ""
+        screen.position = screen.duration = 0.0
+        screen.anchor = dict(order)
+        screen.orders.append(order)
+
     def command(self, screen_id: str, action: str, *, command_id: object = None,
                 item: str = "", title: str = "", duration: float = 0.0,
                 suffix: str = "", value: object = None,
                 follow: bool = False, start: float = 0.0,
-                expected_play_seq: int | None = None) -> dict:
+                expected_play_seq: int | None = None, guest: bool = False) -> dict:
         """Issue one fenced order to a screen; identical retries are idempotent."""
         if action not in ACTIONS:
             raise ScreenError(400, "Unsupported screen action")
@@ -500,9 +522,26 @@ class ScreenRegistry:
                 if (isinstance(value, bool) or not isinstance(value, int)
                         or not 0 <= value <= 100):
                     raise ScreenError(400, "Volume must be from 0 to 100")
+                if guest:  # under the lock, after replay: a retry keeps its receipt
+                    value = volume_ceiling.guest_percent(
+                        value, screen.volume if screen.volume_known else None)
+                    if value is None:
+                        raise ScreenError(409, guest_messages.GUEST_VOLUME_LIMITED)
                 order["value"] = value
+            elif action == "board":
+                # The screen leaves its player page to show the SuperQuiz board, so it
+                # must be idle; the address is built here from a checked room code.
+                if not isinstance(value, str) or not _BOARD_ROOM.fullmatch(value):
+                    raise ScreenError(400, "That quiz room code is not valid")
+                if screen.item and screen.state not in {"ended", "error", "idle"}:
+                    raise ScreenError(409, "That screen is playing something. Stop it first.")
+                order["url"] = f"/superquiz/tv?room={value}&from=screen"
             elif action in {"pause", "resume"} and not screen.item:
                 raise ScreenError(409, "Nothing is playing on that screen")
+            if action == "board" and screen.item:
+                # A finished video is still loaded: stop the player before leaving it.
+                screen.seq += 1
+                self._stop(screen, {"kind": "stop", "seq": screen.seq})
             screen.seq += 1
             order["seq"] = screen.seq
             if action == "play":
@@ -516,15 +555,15 @@ class ScreenRegistry:
                 screen.state = "loading"
                 screen.error = ""
                 screen.follow = order["follow"]
-            elif action == "stop":
-                screen.play_seq = screen.seq
-                screen.follow = False
-                screen.state = "idle"
-                screen.item = screen.title = screen.kind = screen.mode = ""
-                screen.position = screen.duration = 0.0
-            if action in {"play", "stop"}:
+            if action == "play":
                 screen.anchor = dict(order)
-            screen.orders.append(order)
+            elif action == "volume":
+                screen.volume, screen.volume_known = order["value"], True
+                screen.volume_seq = screen.seq
+            if action == "stop":
+                self._stop(screen, order)
+            else:
+                screen.orders.append(order)
             receipt = {"ok": True, "seq": screen.seq, "screen": screen.id}
             if command_id is not None:
                 screen.commands[command_id] = (intent, receipt)

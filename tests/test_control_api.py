@@ -9,6 +9,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import threading
@@ -184,11 +185,44 @@ def test_body_must_be_a_json_object(rig, raw):
     assert status == 400 and body["ok"] is False
 
 
+@pytest.mark.parametrize("raw", [b"[" * 60000, b'{"a":' * 12000])
+def test_deeply_nested_body_is_a_clean_400_not_a_dropped_connection(rig, raw):
+    r = rig()
+    status, body, _ = r.request("POST", "/v1/pause", raw)
+    assert status == 400 and body["ok"] is False
+    assert r.calls == []
+
+
 def test_oversized_body_is_refused_without_reading_it(rig):
     r = rig()
     status, body, _ = r.request("POST", "/v1/pause", b"{" + b" " * (api.MAX_BODY + 10) + b"}")
     assert status == 413 and body["error"] == "too_large"
     assert r.calls == []
+
+
+def test_an_overlong_request_line_gets_414_not_a_dropped_connection(rig, capfd):
+    r = rig()
+    with socket.create_connection(("127.0.0.1", r.port), timeout=5) as s:
+        s.sendall(b"GET /v1/status?" + b"a=1&" * 20000 + b" HTTP/1.1\r\nHost: x\r\n"
+                  b"Authorization: Bearer " + TOKEN.encode() + b"\r\nConnection: close\r\n\r\n")
+        reply = b""
+        while chunk := s.recv(65536):
+            reply += chunk
+    assert reply.startswith(b"HTTP/1.1 414"), reply[:80]
+    assert "Traceback" not in capfd.readouterr().err
+
+
+def test_a_refused_request_closes_cleanly_even_if_the_client_keeps_its_end_open(rig):
+    """Lingering close is bounded: FIN reaches the client although it never closes (#7381)."""
+    import time
+    r = rig()
+    with socket.create_connection(("127.0.0.1", r.port), timeout=5) as s:
+        s.sendall(b"GET /v1/status?" + b"a=1&" * 20000 + b" HTTP/1.1\r\nHost: x\r\n\r\n")
+        started, reply = time.monotonic(), b""
+        while chunk := s.recv(65536):  # EOF means the server sent FIN; no reset
+            reply += chunk
+        assert time.monotonic() - started < 3
+    assert reply.startswith(b"HTTP/1.1 414"), reply[:80]
 
 
 def test_bad_content_length_is_rejected(rig):

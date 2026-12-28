@@ -23,16 +23,19 @@ import cast_failure_code
 import castctl
 import command_trace
 import direct_probe
+import decoder_fallback
 import dlna
 import errors
 import fingerprint
 import hdr_tonemap
 import low_end_policy
 import picture_adjustments
+import picture_probe
 import playback_state
 import preflight
 import queue_metadata
 import receiver_memory
+import receiver_profiles
 import reliability_metrics
 import settings
 import streamer
@@ -43,6 +46,54 @@ import task_runtime
 
 
 CONFIG_DIR = paths.config_dir()  # GTK-free owner (#2007); kept as a name so tests can point it elsewhere
+
+def observe_ladder(media: object, model: object, *, direct: bool) -> dict | None:
+    """Observe-only decoder-ladder choice for the probed *media* (#8200 slice 1).
+
+    Reads facts already probed for the capability gate; never raises and never
+    changes the playback decision. *direct* is the decision actually taken.
+    Returns ``{"rung", "reason"}`` (reason is user-visible) or None.
+    """
+    try:
+        _label, caps = receiver_profiles.profile_for_cast_model(model)
+        streams = []
+        if getattr(media, "vcodec", ""):
+            streams.append({"kind": "video", "codec": media.vcodec})
+        for track in getattr(media, "audio_streams", None) or ():
+            streams.append({"kind": "audio", "codec": getattr(track, "codec", "")})
+        if not any(s["kind"] == "audio" for s in streams) and getattr(media, "acodec", ""):
+            streams.append({"kind": "audio", "codec": media.acodec})
+        supported = {"video": caps.video_codecs or (), "audio": caps.audio_codecs or ()}
+        step, _plan = decoder_fallback.plan_step(
+            streams, supported, () if direct else ("direct",),
+            unavailable={"remux": "not offered by this build yet"})
+        return {"rung": step.rung, "reason": step.reason}
+    except Exception:  # noqa: BLE001 - observation must never affect playback
+        return None
+
+
+def delivered_step(media: object, session: object, *, direct: bool) -> dict:
+    """What actually started, for the room to read (#8200); the ladder only predicts.
+
+    HLS always re-encodes audio, and video unless the session says it copied it.
+    """
+    if direct:
+        rung, reason = "direct", decoder_fallback.REASONS["direct"]
+    elif getattr(media, "is_audio_only", False):
+        rung, reason = "transcode", "Re-encoding the audio; quality may be reduced."
+    elif getattr(session, "video_copied", False) is True:
+        rung, reason = "selective", "Video is copied unchanged; audio is re-encoded."
+    else:
+        rung, reason = "transcode", decoder_fallback.REASONS["transcode"]
+    return {"media": media, "rung": rung, "reason": reason}
+
+
+def _ladder_fields(host: object, media: object) -> dict:
+    ladder = getattr(host, "_decoder_ladder", None)
+    if isinstance(ladder, dict) and ladder.get("media") is media:
+        return {"rung": ladder["rung"], "rung_reason": ladder["reason"]}
+    return {}
+
 
 class CastPathMixin:
     @command_trace.traced("desktop", "cast")
@@ -67,7 +118,7 @@ class CastPathMixin:
             return reason
         if not self._device().strip():
             trace_stage("rejected", code=400)
-            reason = "Choose a room receiver before casting"
+            reason = "Choose a TV or speaker before casting"
             self.toast(reason, error=True)
             return reason
         self._last_cast_path = path  # for the failure toast's one-click retry
@@ -86,7 +137,7 @@ class CastPathMixin:
         self._finished_handled = False
         device = self._device()
         self._cast_feedback = {"receiver": device, "state": "preparing",
-                               "message": "Preparing media and connecting to the room receiver."}
+                               "message": "Preparing media and connecting to the TV or speaker."}
         renderer = self._dlna_renderer(device)
         reliability_metrics.start_attempt(self, "dlna" if renderer is not None else "cast")
         cancel = threading.Event()
@@ -100,7 +151,7 @@ class CastPathMixin:
         self._refresh_controls()
         if device.startswith("DLNA · ") and renderer is None:
             trace_stage("rejected", code=404)
-            reason = "DLNA receiver is not currently discovered; scan your network again"
+            reason = "That TV or speaker is not currently discovered; scan your network again"
             self._cast_preflight_failed(reason)
             return reason
         device_ip = self._device_host(device)
@@ -126,7 +177,7 @@ class CastPathMixin:
             self._cast_preflight_failed(reason)
             return reason
         delay = subtitle_delay.get(cfg, path)
-        adelay = audio_delay.get(cfg, path)
+        adelay = audio_delay.get(cfg, path, typed.audio.audio_sync_ms)
         preset = subtitle_style.from_config(cfg)
         speed = typed.playback.speed
         rotation = streamer.normalize_rotation(cfg.get("rotation", 0))
@@ -137,10 +188,15 @@ class CastPathMixin:
         audio_track = requested_audio if type(requested_audio) is int and requested_audio >= 0 else -1
         learned = receiver_memory.ReceiverMemory(CONFIG_DIR / receiver_memory.STATE_NAME)
         picture_config = picture_adjustments.for_path(cfg, path)
+        enhancement = picture_adjustments.enhancement_preset(cfg, path)
+        master_filters = (streamer.eq_filters(typed.audio)  # a saved EQ needs the encoder too (#6224)
+                          + (streamer.master_strip_filters(typed.audio)
+                             if typed.audio.strip_mode == "manual" else []))
+        master_active = streamer.master_audio_active(typed.audio)  # EQ, manual strip or compressor (#7033)
         use_direct = (
-            bool(cfg["direct"]) and cfg["audio"] == "original"
+            not master_active and bool(cfg["direct"]) and cfg["audio"] == "original"
             and speed == 1.0 and rotation == 0 and audio_track < 0 and not adelay
-            and not picture_adjustments.active(picture_config)
+            and picture_adjustments.direct_play_allowed(cfg, path)
             and not getattr(self, "_portal_early", False)
             and not getattr(self, "_force_transcode_once", False)
         )
@@ -149,22 +205,36 @@ class CastPathMixin:
         if not getattr(self, "_retry_in_flight", False):
             self._cast_tried = []  # a fresh user-initiated cast starts a new attempt history
         self._retry_in_flight = False
+        lost_previous = False
+
         def work():
-            nonlocal resolved_subs
+            nonlocal resolved_subs, lost_previous
             if cancel.is_set():
-                raise streamer.StreamError("Cast cancelled before receiver handoff")
+                raise streamer.StreamError("Cast cancelled before handoff to the TV or speaker")
+            enhancement_filters: tuple[str, ...] = ()
+            if enhancement != "off":
+                plan = picture_probe.enhancement_plan(
+                    enhancement, streamer.media_tools.resolve_media_tool("ffmpeg"))
+                if plan.reason:
+                    raise streamer.StreamPreparationError(
+                        f"{plan.reason} Keep the current playback unchanged, or choose Off.",
+                        code="ffmpeg.enhancement_unavailable",
+                    )
+                enhancement_filters = plan.filters
             # These bounded, read-only checks do not depend on one another.
             # Collect in their former order so simultaneous failures keep a
             # predictable user-facing cause.
             runtime = task_runtime.shared()
             scope = runtime.scope(deadline=35.0)
 
-            def guarded(function):
+            def guarded(function, completed_stage):
                 try:
                     scope.check()
                     if cancel.is_set():
-                        raise streamer.StreamError("Cast cancelled before receiver handoff")
-                    return function(), None
+                        raise streamer.StreamError("Cast cancelled before handoff to the TV or speaker")
+                    value = function()
+                    trace_stage(completed_stage)
+                    return value, None
                 except Exception as exc:  # noqa: BLE001 - preserve ordered preflight failures
                     return None, exc
 
@@ -174,7 +244,7 @@ class CastPathMixin:
                 while not future.done():
                     if cancel.is_set():
                         scope.cancel()
-                        raise streamer.StreamError("Cast cancelled before receiver handoff")
+                        raise streamer.StreamError("Cast cancelled before handoff to the TV or speaker")
                     if scope.cancelled:
                         scope.cancel()
                         raise streamer.StreamError("Cast preflight exceeded its 35 second deadline")
@@ -188,20 +258,23 @@ class CastPathMixin:
                     raise streamer.StreamError("Cast preflight exceeded its 35 second deadline")
                 return value
 
+            trace_stage("preflight_started")
             subs_future = runtime.submit(
                 "disk", scope,
-                lambda _scope: guarded(lambda: self._resolve_subs(path, config=cfg)),
+                command_trace.propagate(lambda _scope: guarded(
+                    lambda: self._resolve_subs(path, config=cfg), "subtitle_scanned")),
             ) if subs_mode == "auto" else None
             media_future = runtime.submit(
                 "cpu", scope,
-                lambda _scope: guarded(lambda: queue_metadata.media_for_cast(
+                command_trace.propagate(lambda _scope: guarded(lambda: queue_metadata.media_for_cast(
                     prewarmed_entry, path,
                     lambda source: streamer.ffprobe(source, cancel=cancel),
-                )),
+                ), "media_probed")),
             )
             ffmpeg_future = runtime.submit(
                 "disk", scope,
-                lambda _scope: guarded(streamer.require_compatible_ffmpeg),
+                command_trace.propagate(lambda _scope: guarded(
+                    streamer.require_compatible_ffmpeg, "encoder_ready")),
             )
             try:
                 subs_path = collect(subs_future) if subs_future is not None else picked_subs_path
@@ -217,7 +290,7 @@ class CastPathMixin:
             finally:
                 scope.cancel()
             if cancel.is_set():
-                raise streamer.StreamError("Cast cancelled before receiver handoff")
+                raise streamer.StreamError("Cast cancelled before handoff to the TV or speaker")
             burn = subs_path is not None and (
                 bool(cfg["burn_subs"]) or subs_path.suffix.lower() not in streamer.CAST_SUBTITLE_EXTS
                 or delay != 0 or preset != subtitle_style.DEFAULT
@@ -263,16 +336,19 @@ class CastPathMixin:
                         self._preflight_ok.clear()
                     self._preflight_ok.add(fingerprint)
             if renderer is not None:
+                if master_filters:
+                    raise UserFacingError("Manual master EQ requires a Cast encoder; reset tone or choose a Cast TV or speaker.",
+                                          code="cast.settings_unsupported")
                 if speed != 1.0 or rotation != 0:
                     raise UserFacingError(
-                        "This receiver needs normal speed and unrotated video. Reset those settings and try again.",
+                        "This TV or speaker needs normal speed and unrotated video. Reset those settings and try again.",
                         code="cast.settings_unsupported",
                     )
                 try:
                     media_type = dlna.negotiate_media_type(renderer)
                 except dlna.DlnaError as exc:
                     raise UserFacingError(
-                        "The receiver advertises no supported MP4 or MPEG-TS format. Choose another receiver.",
+                        "This TV or speaker has no supported MP4 or MPEG-TS format. Choose another TV or speaker.",
                         code="cast.no_supported_format",
                     ) from exc
                 if cancel.is_set():
@@ -285,20 +361,27 @@ class CastPathMixin:
                     queue_metadata.file_fingerprint(path) != prewarm_fingerprint):
                 raise UserFacingError("The queued film changed. Try casting it again.", code="media.changed")
             trace_stage("fenced")  # media and target checks completed before handoff
-            if previous is not None:
+            # Direct playback needs its original caster until the next LOAD wins.
+            defer_direct = (
+                previous is not None and renderer is None and previous.mode == "direct"
+                and previous.state is not None and previous.state.device == device
+            )
+            if previous is not None and not defer_direct:
                 previous_state = previous.state
                 if (previous.mode == "transcode" and previous_state is not None
                         and previous_state.device == device):
                     previous.stop_owned_hls(device, previous_state.stream_url)
                 previous.stop(device, send_stop=previous.mode == "dlna")
             if cancel.is_set():
-                raise streamer.StreamError("Cast cancelled before receiver handoff")
+                raise streamer.StreamError("Cast cancelled before handoff to the TV or speaker")
             if self._closing:
                 raise streamer.StreamError("Cast cancelled because SmoothCast is closing")
             session = dlna.Session() if renderer is not None else streamer.Session()
             title = queue_metadata.media_title(path, media, display_name, fallback=pretty_title(path))
 
             def stop_if_cancelled_after_start():
+                if defer_direct:
+                    previous.stop(device, send_stop=False, replaced=True)
                 if cancel.is_set():
                     send_stop = renderer is not None
                     if renderer is None and session.mode == "transcode":
@@ -317,8 +400,9 @@ class CastPathMixin:
                             and playback_state.direct_session_matches(observed, title)
                         )
                     session.stop(device, send_stop=send_stop)
-                    raise streamer.StreamError("Cast cancelled during receiver handoff")
+                    raise streamer.StreamError("Cast cancelled during handoff to the TV or speaker")
 
+            self._decoder_ladder = None
             try:
                 if renderer is not None:
                     audio_choice = streamer.preferred_audio_track(media, audio_track)
@@ -359,6 +443,10 @@ class CastPathMixin:
                     use_direct and offset == 0 and media.direct_ok and not burn and gate_ok
                     and embedded is None and not music_enabled
                     and (aspect_mode == "original" or getattr(media, "is_audio_only", False)))
+                ladder = observe_ladder(media, model, direct=direct_eligible)
+                if ladder is not None:
+                    install_store.record_event(
+                        "decoder_rung", {"result": ladder["rung"], "reason": "observed"})
                 if receiver_memory.should_try_direct(
                         direct_eligible, learned, receiver_key, codec_key):
                     direct_error = None
@@ -385,21 +473,24 @@ class CastPathMixin:
                     if direct_error is not None and outcome != "rejected":
                         raise direct_error
                     if outcome == "rejected":
-                        if receiver_key:
-                            learned.record(receiver_key, codec_key, "direct", False)
                         failed_session, session = session, None
                         failed_session.stop(device, send_stop=False)
                         if (cancel.is_set()
                                 or attempt is not getattr(self, "_playback_attempt", None)):
                             raise streamer.StreamError(
                                 "Cast cancelled before the HLS fallback started.")
+                        # IDLE after a failed command permits the safe fallback,
+                        # but does not prove the receiver rejected these media bytes.
+                        if receiver_key and direct_id:
+                            learned.record(receiver_key, codec_key, "direct", False)
                         session = streamer.Session()
                     else:
                         # The LOAD confirmation recorded the content identity.
                         # Never rebind it from a later title-only status sample.
                         stop_if_cancelled_after_start()
-                        if outcome == "accepted" and receiver_key:
+                        if outcome == "accepted" and receiver_key and direct_id:
                             learned.record(receiver_key, codec_key, "direct", True)
+                        self._decoder_ladder = delivered_step(media, session, direct=True)
                         return session, media
                 try:
                     session.start_transcode(
@@ -419,6 +510,8 @@ class CastPathMixin:
                         audio_delay_ms=adelay,
                         music_autogain=music_enabled,
                         picture_config=picture_config,
+                        picture_enhancement_filters=enhancement_filters,
+                        **({"master_strip": typed.audio} if master_active else {}),
                         cancel=cancel,
                     )
                 except streamer.StreamError as exc:
@@ -431,6 +524,7 @@ class CastPathMixin:
                 stop_if_cancelled_after_start()
                 if receiver_key:
                     learned.record(receiver_key, codec_key, "hls", True)
+                self._decoder_ladder = delivered_step(media, session, direct=False)
                 return session, media
             except Exception:  # noqa: BLE001 - cleanup must not mask the primary cast-start failure
                 # Preserve the startup failure; cleanup must not replace it.
@@ -439,6 +533,10 @@ class CastPathMixin:
                         session.stop(device, send_stop=False)
                     except Exception:  # noqa: BLE001 - cleanup cannot mask startup failure
                         pass
+                if defer_direct and previous is self.session and previous.active():
+                    if not previous.retain_direct_after_failed_load(device):
+                        lost_previous = True
+                        previous.stop(device, send_stop=False)
                 raise
 
         def done(result):
@@ -492,11 +590,13 @@ class CastPathMixin:
                 )
                 return
             self._cast_feedback = {"receiver": device, "state": "confirmed",
-                                   "message": "Receiver confirmed playback."}
+                                   "message": "The TV or speaker confirmed playback.",
+                                   **_ladder_fields(self, media)}
             self._cast_starting = False
             self._dlna_cancel = None
             if self._closing:
                 self.session = session
+                self._sync_encoder_supervision(session)
                 reliability_metrics.accept_attempt(self, session, Async.run)
                 reliability_metrics.finish_active(self, "interrupted", Async.run)
                 self.busy = False
@@ -519,6 +619,7 @@ class CastPathMixin:
                 else ("", None)
             )
             self.session = session
+            self._sync_encoder_supervision(session)
             self.media = media
             self._update_embedded_choices(media)
             self._update_audio_choices(media)
@@ -534,6 +635,14 @@ class CastPathMixin:
                 gain = session.state.audio_gain_db if session.state else 0.0
                 chain, hint = streamer.monitor_summary(
                     profile, gain, streamer.state_loudness(session.state))
+                # Meter the chain the encoder really runs (compressor preset included).
+                emitted = getattr(session, "audio_chain", None)
+                if isinstance(emitted, list) and emitted:
+                    chain = list(emitted)
+                elif master_filters:
+                    chain = chain + master_filters
+                if master_filters:
+                    hint += " · Manual master EQ"
             else:
                 chain = []
                 hint = ("DLNA progressive MP4"
@@ -589,6 +698,10 @@ class CastPathMixin:
                 self.busy = False
                 self._finish_delayed_close()
                 return
+            if lost_previous and previous is self.session:
+                self.now_playing = None
+                self.media = None
+                self._rebuild_queue()
             # Preserve the prior session on preflight failure.
             if previous is not None and previous is self.session and previous.active():
                 self.busy = False

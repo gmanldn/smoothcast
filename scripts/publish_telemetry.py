@@ -7,16 +7,21 @@ import base64
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import developer_command_telemetry  # noqa: E402
+import error_log
 import error_tail  # noqa: E402
 import errors  # noqa: E402
 import install_store  # noqa: E402
+import shutdown_plan
 import store  # noqa: E402
 import version  # noqa: E402
 
@@ -28,6 +33,9 @@ ENROLLED_MIN_INTERVAL = 60
 CAPACITY = 96
 MAX_BYTES = 256 * 1024
 CONTROL_TIMING_MAX_AGE = 120
+API_COMMAND = ["gh", "api"]
+API_TIMEOUT = 30
+MAX_API_OUTPUT = 4 * MAX_BYTES
 CONTROL_TIMING_LANES = ("urgent_wait", "normal_lateness", "urgent_run",
                         "normal_run", "reader_run")
 CONTROL_TIMING_BUCKETS = [10, 50, 100, 250]
@@ -80,7 +88,86 @@ def _control_timing(db, *, observed_at=None):
         if not valid_slow_callbacks(slow):
             return None
         result["slow_callbacks"] = slow
+    if "timer_admission" in value:
+        from mesh_udp import valid_timer_admission
+        admission = value["timer_admission"]
+        if not valid_timer_admission(admission):
+            return None
+        result["timer_admission"] = dict(admission)
+    if "sqlite_timing" in value:
+        from sqlite_observe import valid
+        if not valid(value["sqlite_timing"]):
+            return None
+        result["sqlite_timing"] = value["sqlite_timing"]
     return result
+
+
+SHUTDOWN_CODE = "runtime.shutdown_slow"
+# Shutdown detail keys: a step name, or how the whole exit ended.
+SHUTDOWN_OVER_BUDGET = "over_budget"            # total over budget, a step named above
+SHUTDOWN_OVER_BUDGET_ONLY = "over_budget_only"  # total over budget, no step overran, stage unknown
+SHUTDOWN_LONGEST = "longest_"                    # ... and this step took longest (prefix + step name)
+DETAIL_OTHER = "other"
+_SHUTDOWN_STEP = re.compile(r"Shutdown step '([a-z0-9_]{1,32})' (?:took|failed)")
+_SHUTDOWN_TOTAL = re.compile(r"Shutdown took \d+ ms \(budget \d+ ms\); slow steps: (none)?"
+                             r"(?:; longest: ([a-z0-9_]{1,32}))?")
+DETAIL_KEYS = {
+    SHUTDOWN_CODE: shutdown_plan.STEPS | {SHUTDOWN_LONGEST + step for step in shutdown_plan.STEPS}
+    | {SHUTDOWN_OVER_BUDGET, SHUTDOWN_OVER_BUDGET_ONLY, DETAIL_OTHER},
+    error_log.BACKGROUND_CODE: error_log.BACKGROUND_SITES | {error_log.SITE_UNLABELLED},
+}
+
+
+def _error_detail(records):
+    """Closed-set breakdown of the two codes many places emit; labels only, never log text."""
+    steps = {}
+    for record in records:
+        if SHUTDOWN_CODE not in error_tail._codes_in(record):
+            continue
+        step, total = _SHUTDOWN_STEP.search(record), _SHUTDOWN_TOTAL.search(record)
+        if step is not None:
+            key = step.group(1) if step.group(1) in shutdown_plan.STEPS else DETAIL_OTHER
+        elif total is not None and not total.group(1):
+            key = SHUTDOWN_OVER_BUDGET
+        elif total is not None:  # no step over its own limit: name the longest when the build logs it
+            key = (SHUTDOWN_LONGEST + total.group(2) if total.group(2) in shutdown_plan.STEPS
+                   else SHUTDOWN_OVER_BUDGET_ONLY)
+        else:
+            key = DETAIL_OTHER
+        steps[key] = steps.get(key, 0) + 1
+    detail = {SHUTDOWN_CODE: steps, error_log.BACKGROUND_CODE: error_log.group_by_site(records)}
+    return {code: dict(sorted(counts.items())) for code, counts in detail.items() if counts}
+
+
+def _valid_error_detail(detail):
+    return (isinstance(detail, dict) and bool(detail) and all(
+        code in DETAIL_KEYS and isinstance(counts, dict) and counts and all(
+            key in DETAIL_KEYS[code] and type(count) is int and 0 < count <= 262144
+            for key, count in counts.items())
+        for code, counts in detail.items()))
+
+
+def _activity_start(db, now):
+    """Epoch second from which the retained activity counts were collected."""
+    floor = now - install_store.ACTIVITY_MAX_AGE_S
+    target = Path(db) if db is not None else install_store.database_path()
+    if not target.exists():
+        return floor
+    try:
+        rows = install_store.recent_activity(path=target, limit=install_store.ACTIVITY_LIMIT)
+    except sqlite3.Error:
+        return floor
+    return max(floor, int(rows[-1]["occurred_at"])) if rows else floor
+
+
+def _logged_before(record, start):
+    """Whether a log record is older than ``start``; an undated record is kept."""
+    stamp = error_tail._TIMESTAMP.search(record.partition("\n")[0])
+    try:
+        # Log stamps are naive local time.
+        return stamp is not None and datetime.fromisoformat(stamp.group(0)).timestamp() < start
+    except (ValueError, OverflowError, OSError):
+        return False
 
 
 def snapshot(db=None, log=None):
@@ -88,16 +175,20 @@ def snapshot(db=None, log=None):
     counts = install_store.activity_summary(path=db)["by_type"]
     records = error_tail.read_records(log)
     codes = {}
+    now = int(time.time())
+    # The log tail can reach back far past the activity table: count errors only
+    # over the period the activity counts cover, so the two compare (#8844).
+    start = _activity_start(db, now)
+    records = [record for record in records if not _logged_before(record, start)]
     for record in records:
         for code in set(error_tail._codes_in(record)):
             codes[code] = codes.get(code, 0) + 1
     # Attribute telemetry to the code this process loaded at startup. The
     # checkout may have been replaced while this scheduled process was alive.
     sha = version.RUNNING_REVISION
-    now = int(time.time())
     target = Path(db) if db is not None else install_store.database_path()
     result = {"observed_at": now,
-            "build_sha": sha if re.fullmatch(r"[0-9a-f]{40}", sha) else "",
+            "build_sha": sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) else "",
             "activity": {k: min(2000, v) for k, v in counts.items() if k in EVENTS},
             "control_timing": _control_timing(db, observed_at=now),
             "command_timing": developer_command_telemetry.read(target, now),
@@ -105,14 +196,25 @@ def snapshot(db=None, log=None):
     correlation = developer_command_telemetry.install_correlation(target)
     if correlation is not None:
         result["install_correlation"] = correlation
+    detail = _error_detail(records)
+    if detail:
+        result["error_detail"] = detail
     return result
 
 
-def valid_snapshot(value):
+# Wire identifiers once emitted remain valid for retained historical rows.
+# Explicit names only: do not loosen the allowlist for new or arbitrary data.
+RETIRED_ERROR_CODES = frozenset({"app.web_ui_unavailable",
+                                 "media.catalogue_read", "media.catalogue_write"})
+
+
+def valid_snapshot(value, *, historical=False):
     required = {"observed_at", "build_sha", "activity", "errors"}
     if (not isinstance(value, dict) or not required <= set(value)
             or not set(value) <= required | {"control_timing", "command_timing",
-                                           "install_correlation"}):
+                                           "install_correlation", "error_detail"}):
+        return False
+    if "error_detail" in value and not _valid_error_detail(value["error_detail"]):
         return False
     if type(value["observed_at"]) is not int or not 0 <= value["observed_at"] < 2**53:
         return False
@@ -122,7 +224,8 @@ def valid_snapshot(value):
             and (not isinstance(value["install_correlation"], str)
                  or not re.fullmatch(r"[0-9a-f]{32}", value["install_correlation"]))):
         return False
-    for key, allowed in (("activity", EVENTS), ("errors", errors.CATALOGUE)):
+    allowed_errors = set(errors.CATALOGUE) | (RETIRED_ERROR_CODES if historical else set())
+    for key, allowed in (("activity", EVENTS), ("errors", allowed_errors)):
         counts = value[key]
         if not isinstance(counts, dict) or any(
             k not in allowed or type(v) is not int or not 0 <= v <= 262144
@@ -132,11 +235,20 @@ def valid_snapshot(value):
     if "control_timing" in value and value["control_timing"] is not None:
         control = value["control_timing"]
         fields = {"observed_at", "build_sha", "generation", "bucket_upper_ms", "pending", "histograms"}
-        if not isinstance(control, dict) or not fields <= set(control) <= fields | {"slow_callbacks"}:
+        if (not isinstance(control, dict)
+                or not fields <= set(control) <= fields | {"slow_callbacks", "timer_admission", "sqlite_timing"}):
             return False
         if "slow_callbacks" in control:
             from mesh_udp import valid_slow_callbacks
             if not valid_slow_callbacks(control["slow_callbacks"]):
+                return False
+        if "timer_admission" in control:
+            from mesh_udp import valid_timer_admission
+            if not valid_timer_admission(control["timer_admission"]):
+                return False
+        if "sqlite_timing" in control:
+            from sqlite_observe import valid
+            if not valid(control["sqlite_timing"]):
                 return False
         stamp, build, generation = control["observed_at"], control["build_sha"], control["generation"]
         if (type(stamp) is not int or stamp > value["observed_at"] + 10
@@ -172,7 +284,7 @@ def advance(ring, entry):
             or type(ring["schema"]) is not int or ring["schema"] != 1
             or not isinstance(ring["snapshots"], list)
             or len(ring["snapshots"]) > CAPACITY
-            or not all(valid_snapshot(x) for x in ring["snapshots"])
+            or not all(valid_snapshot(x, historical=True) for x in ring["snapshots"])
             or not valid_snapshot(entry)):
         raise ValueError("invalid telemetry ring")
     old = ring["snapshots"]
@@ -180,10 +292,17 @@ def advance(ring, entry):
                 == {k: v for k, v in entry.items() if k != "observed_at"}):
         return ring
     updated = {"schema": 1, "snapshots": (old + [entry])[-CAPACITY:]}
-    while len(encode(updated)) > MAX_BYTES and len(updated["snapshots"]) > 1:
-        updated["snapshots"].pop(0)
-    if len(encode(updated)) > MAX_BYTES:
+    size = len(encode(updated))
+    snapshots = updated["snapshots"]
+    first = 0
+    while size > MAX_BYTES and first < len(snapshots) - 1:
+        # Canonical encoding has one newline per standalone row; removing
+        # a row from a non-singleton array removes one comma instead.
+        size -= len(encode(snapshots[first]))
+        first += 1
+    if size > MAX_BYTES:
         raise ValueError("oversized telemetry snapshot")
+    updated["snapshots"] = snapshots[first:]
     return updated
 
 
@@ -191,12 +310,48 @@ def encode(value):
     return (json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode("ascii")
 
 
-def api(*args, input_data=None):
-    result = subprocess.run(["gh", "api", *args], input=input_data,
-                            capture_output=True, timeout=30, check=False)
-    if result.returncode:
-        raise RuntimeError("private telemetry transport failed")
-    return result.stdout
+def _kill(proc):
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, 9)
+        else:
+            proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def api(*args, input_data=None, timeout=API_TIMEOUT):
+    """Run the transport with output bounded while it is produced; failures stay generic."""
+    deadline = time.monotonic() + timeout
+    with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as out, \
+            tempfile.TemporaryFile() as err:
+        stdin.write(input_data or b"")
+        stdin.seek(0)
+        extra = {"start_new_session": True} if os.name == "posix" else {}
+        try:
+            proc = subprocess.Popen([*API_COMMAND, *args], stdin=stdin, stdout=out,
+                                    stderr=err, **extra)
+        except OSError:
+            raise RuntimeError("private telemetry transport failed") from None
+        try:
+            while proc.poll() is None:
+                if (time.monotonic() >= deadline
+                        or os.fstat(out.fileno()).st_size > MAX_API_OUTPUT
+                        or os.fstat(err.fileno()).st_size > MAX_API_OUTPUT):
+                    raise RuntimeError("private telemetry transport failed")
+                time.sleep(0.02)
+            if (proc.returncode or os.fstat(out.fileno()).st_size > MAX_API_OUTPUT
+                    or os.fstat(err.fileno()).st_size > MAX_API_OUTPUT):
+                raise RuntimeError("private telemetry transport failed")
+            out.seek(0)
+            return out.read()
+        finally:
+            if proc.poll() is None:  # never signal a reaped pid; it may be reused
+                _kill(proc)
 
 
 def publish(entry, request=api):
@@ -254,6 +409,50 @@ def reserve_attempt(state_path, *, now=None, interval=MIN_INTERVAL):
     if not store.Store(state_path).update(reserve):
         raise RuntimeError("telemetry attempt state unavailable")
     return allowed
+
+
+STANDARD_ROOT_NAMES = ("smoothcast", "SmoothCast")  # canonical first, retired legacy second
+
+
+def resolve_install_root(explicit=None, *, home=None):
+    """Resolve the installed tree each cycle; legacy unit roots migrate, custom roots do not."""
+    base = Path(home) if home is not None else Path.home()
+    opt = base / ".local" / "opt"
+    candidates = [opt / name for name in STANDARD_ROOT_NAMES]
+    if explicit is not None:
+        explicit = Path(explicit)
+        if (explicit / "sc.py").is_file():
+            return explicit
+        if explicit not in candidates:
+            raise ValueError("explicit installation root is not a SmoothCast tree")
+    for root in candidates:
+        if (root / "sc.py").is_file():
+            return root
+    raise ValueError("no standard SmoothCast installation found")
+
+
+UNIT_TEMPLATE = """[Unit]
+Description=SmoothCast enrolled runner telemetry
+StartLimitIntervalSec=600
+StartLimitBurst=10
+
+[Service]
+Type=simple
+ExecStart="{python}" "{script}" --publish --standard-root --interval 60
+Restart=on-failure
+RestartSec=60
+WatchdogSec=900
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def render_unit(python, script):
+    """User unit that re-resolves the install root every run; no secrets or home paths."""
+    if any(c in f"{python}{script}" for c in '"\\\n\r%$'):
+        raise ValueError("unsafe unit path")
+    return UNIT_TEMPLATE.format(python=python, script=script)
 
 
 def selected_database(db=None, install_root=None):
@@ -330,12 +529,18 @@ def main():
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--db", type=Path)
     target.add_argument("--install-root", type=Path, help="stable installed root, not publisher checkout")
+    target.add_argument("--standard-root", action="store_true",
+                        help="resolve ~/.local/opt/smoothcast (legacy SmoothCast fallback) each run")
     parser.add_argument("--interval", type=int, default=MIN_INTERVAL,
                         help="publish interval in seconds; 60..900, shorter only for enrolled explicit target")
     parser.add_argument("--log", type=Path)
     parser.add_argument("--state", type=Path, help="override private attempt state path")
     args = parser.parse_args()
     try:
+        if args.standard_root:
+            args.install_root = resolve_install_root()
+        elif args.install_root is not None:
+            args.install_root = resolve_install_root(args.install_root)
         explicit = args.db is not None or args.install_root is not None
         db = selected_database(args.db, args.install_root)
         if args.enroll:

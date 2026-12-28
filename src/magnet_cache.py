@@ -1,0 +1,68 @@
+"""Short-lived cache of magnet search answers, so a repeat Find costs no egress (#8137).
+
+Only non-empty, fully successful answers are kept, per normalised query and per policy.
+Entries expire after ``TTL`` and the cache is bounded; rows are copied on the way in and out.
+"""
+from __future__ import annotations
+
+import copy
+import threading
+import time
+from collections import OrderedDict
+
+import find_schema
+
+TTL = 600.0
+MAX_ENTRIES = 32
+
+
+class Cache:
+    def __init__(self, *, ttl: float = TTL, size: int = MAX_ENTRIES, clock=time.monotonic, wall=time.time):
+        # Seed stamps are wall-clock: they age even while the monotonic TTL stands still (suspend).
+        self.ttl, self.size, self.clock, self.wall = ttl, size, clock, wall
+        self._rows: OrderedDict[tuple, tuple[float, int, list]] = OrderedDict()
+        self._write_serial = 0
+        self._lock = threading.Lock()
+
+    def get(self, key: tuple) -> list | None:
+        with self._lock:
+            hit = self._rows.get(key)
+            if hit is None:
+                return None
+            if self.clock() - hit[0] >= self.ttl:
+                del self._rows[key]
+                return None
+            self._rows.move_to_end(key)
+            now = self.wall()
+            return [find_schema.expire_seeds(row, now) for row in copy.deepcopy(hit[2])]
+
+    def put(self, key: tuple, rows: list) -> None:
+        if not rows:
+            return
+        with self._lock:
+            self._write_serial += 1
+            self._rows[key] = (self.clock(), self._write_serial, copy.deepcopy(list(rows)))
+            self._rows.move_to_end(key)
+            while len(self._rows) > self.size:
+                self._rows.popitem(last=False)
+
+    def discard(self, key: tuple) -> None:
+        with self._lock:
+            self._rows.pop(key, None)
+
+    def lookup(self, identity: str) -> dict | None:
+        """Copy an exact, unexpired public search result without retaining a new query."""
+        with self._lock:
+            now = self.clock()
+            # LRU reads change eviction priority, not observation recency.
+            for stamp, _, rows in sorted(self._rows.values(), key=lambda entry: -entry[1]):
+                if now - stamp >= self.ttl:
+                    continue
+                for row in rows:
+                    if isinstance(row, dict) and row.get("id") == identity:
+                        return find_schema.expire_seeds(copy.deepcopy(row), self.wall())
+        return None
+
+    def clear(self) -> None:
+        with self._lock:
+            self._rows.clear()

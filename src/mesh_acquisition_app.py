@@ -31,9 +31,10 @@ import mesh_acquisition_rpc as wire
 import mesh_acquisition_store as store_mod
 import mesh_acquisition_transfer as transfer
 import mesh_membership as membership
+import mesh_upload_cache
 
 POLL_SECONDS = 0.5
-MAX_WAIT_SECONDS = links.MAX_SECONDS + 600
+MAX_WAIT_SECONDS = links.MAX_JOB_SECONDS + 600
 _STAGE = {"resolving": "resolving", "metadata": "resolving", "downloading": "downloading",
           "verifying": "verifying", "transfer": "verifying"}
 
@@ -145,20 +146,21 @@ class RemoteAcquisition:
                 if bridge_mod.SEARCH_HINT in getattr(self.bridge.record(offer.node_id), "capabilities", ())
                 and bridge_mod.SEARCH_CAPABILITY not in self.bridge.disabled(offer.node_id)]
 
-    def search_youtube(self, value, cancelled):
-        query = links._search_text(value)
+    def search_youtube(self, value, cancelled, offset=0):
+        query, offset = links._search_text(value), links._search_offset(offset)
         offers = sorted(self.search_offers(), key=lambda offer: offer.node_id)
         if not offers:
             raise links.LinkError(503, guest_messages.YOUTUBE_OFF)
         bridge = self._bridge()
         request = secrets.token_hex(16)
         node = offers[0].node_id
-        deadline = self._clock() + links.SEARCH_SECONDS + 10
+        deadline = self._clock() + links.page_seconds(offset) + 10
         finished = False
         try:
             if cancelled():
                 raise links.LinkError(403, "YouTube search cancelled.")
-            reply = bridge.send(node, {"t": "search_start", "id": request, "q": query})
+            reply = bridge.send(node, {"t": "search_start", "id": request, "q": query,
+                                       **({"offset": offset} if offset else {})})
             while True:
                 if cancelled():
                     raise links.LinkError(403, "YouTube search cancelled.")
@@ -168,17 +170,22 @@ class RemoteAcquisition:
                     if not isinstance(rows, list) or len(rows) > links.SEARCH_LIMIT:
                         raise links.LinkError(502, "Invalid YouTube search response.")
                     raw = b"\n".join(json.dumps(row, allow_nan=False).encode("utf-8") for row in rows)
-                    result = links.youtube_results(raw)
+                    result = links.SearchRows(links.youtube_results(raw))
+                    result.more = reply.get("more") is True
                     finished = True
                     return result
                 if verdict == "busy":
                     raise links.LinkError(429, "YouTube search is busy. Try again shortly.")
+                if offset and verdict == "invalid":  # an older worker knows first pages only
+                    raise links.LinkError(503, "The mesh search worker cannot fetch more results yet.")
                 if reply.get("ok") is not True or verdict != "pending":
                     raise links.LinkError(503, guest_messages.YOUTUBE_OFF)
                 if self._clock() >= deadline:
                     raise links.LinkError(504, "YouTube search timed out. Try again.")
                 self._sleep(POLL_SECONDS)
                 reply = bridge.send(node, {"t": "search_poll", "id": request})
+        except links.LinkError:  # a ValueError, but already worded for the guest
+            raise
         except (ConnectionError, TypeError, ValueError) as exc:
             raise links.LinkError(502, guest_messages.YOUTUBE_OFF) from exc
         finally:
@@ -194,9 +201,20 @@ class RemoteAcquisition:
             raise links.LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
         job_id = secrets.token_hex(12)  # 24 hex: also a valid telemetry row id
         with self._lock:
-            _, selection, outcome = host.submit(
-                job_id, source.kind, source.identity, self.offers(source.kind), 0, self._clock())
-            self.store.save(ledger)
+            try:
+                _, selection, outcome = host.submit(
+                    job_id, source.kind, source.identity, self.offers(source.kind), 0, self._clock())
+            except core.LedgerError as exc:  # e.g. too many active jobs: a refusal, not a crash
+                raise links.LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE) from exc
+            try:
+                self.store.save(ledger)
+            except core.LedgerError as exc:  # never run a download the ledger cannot remember
+                if outcome != "duplicate":
+                    try:
+                        ledger.cancel(job_id)
+                    except core.LedgerError:
+                        pass
+                raise links.LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE) from exc
         if outcome != "accepted":
             if outcome != "duplicate":
                 with self._lock:  # never leave an unassigned job that blocks the next attempt
@@ -232,7 +250,10 @@ class RemoteAcquisition:
                     last = counters
                     progress(counters[0], counters[1])
                 if state == "transfer":
-                    result = collector.collect(job_id)
+                    result = collector.collect(job_id, cancelled=cancelled)
+                    if result == "cancelled" or (result != "queued" and cancelled()):
+                        host.cancel(job_id)
+                        raise links.LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
                     if result == "queued":
                         return self._adopt(job_id, Path(directory))
                     if result == "failed":
@@ -265,7 +286,10 @@ class RemoteAcquisition:
         """Move the verified incoming file into the job's own directory."""
         source = self.paths.pop(job_id)
         directory.mkdir(parents=True, exist_ok=True)
-        target = directory / ("remote" + source.suffix)
+        # The worker's optional display name only renames this private copy (already
+        # sanitised: no separators, bounded); absent (old worker) keeps "remote".
+        stem = self.collector.names.pop(job_id, None) if self.collector is not None else None
+        target = directory / ((stem or "remote") + source.suffix)
         shutil.move(str(source), str(target))
         return links._safe_media(directory, target)
 
@@ -308,22 +332,34 @@ class CompositeProvider:
     def capabilities(self) -> dict:
         return self.remote.capabilities()
 
+    def _local_search_available(self) -> bool:
+        local = self.local
+        if not callable(getattr(local, "search_youtube", None)):
+            return False
+        available = getattr(local, "search_available", None)
+        return bool(available() if callable(available) else local.capabilities().get("youtube"))
+
     def search_available(self) -> bool:
-        local = self.local
-        return bool((local is not None and local.capabilities().get("youtube")
-                     and callable(getattr(local, "search_youtube", None))) or self.remote.search_offers())
+        return bool(self._local_search_available() or self.remote.search_offers())
 
-    def search_youtube(self, value, cancelled):
-        local = self.local
-        if (local is not None and local.capabilities().get("youtube")
-                and callable(getattr(local, "search_youtube", None))):
-            return local.search_youtube(value, cancelled)
-        return self.remote.search_youtube(value, cancelled)
+    def search_youtube(self, value, cancelled, offset=0):
+        provider = self.local if self._local_search_available() else self.remote
+        page = {"offset": offset} if offset else {}
+        return provider.search_youtube(value, cancelled, **page)
 
-    def acquire(self, source, directory, stage, progress, cancelled, frontier=None):
+    def acquire(self, source, directory, stage, progress, cancelled, frontier=None, metadata=None,
+                byte_cap=None, arrival=None):
         if self.local is not None and self.local.capabilities().get(source.kind):
             extra = {"frontier": frontier} if frontier is not None and getattr(self.local, "supports_frontier", False) is True else {}
+            if metadata is not None and getattr(self.local, "supports_early_metadata", False) is True:
+                extra["metadata"] = metadata
+            if byte_cap is not None:
+                extra["byte_cap"] = byte_cap
+            if arrival is not None and getattr(self.local, "supports_arrival", False) is True:
+                extra["arrival"] = arrival
             return self.local.acquire(source, directory, stage, progress, cancelled, **extra)
+        if byte_cap is not None:  # a mesh worker cannot honour a transfer ceiling: do not start
+            raise links.LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
         return self.remote.acquire(source, directory, stage, progress, cancelled)
 
 
@@ -343,14 +379,16 @@ def ensure_jobs(portal, cfg: dict):
         if not kinds:
             return None
 
-        def deliver(owner, path):
-            server.dispatch("queue_add", {"path": str(path), "name": Path(path).name,
-                                          "_portal_source": "link",
-                                          "_portal_auth_key": owner})
-
+        # Reuse the room-owned provider while its background qualification runs.
+        # A second instance would never observe the launcher published on the first.
+        provider = getattr(server, "link_readiness_provider", None)
+        if provider is None:
+            provider = links.CommandProvider(kinds)
+        elif frozenset(provider.kinds) != frozenset(kinds):
+            # Do not widen the room's captured owner permission during mesh startup.
+            return None
         server.link_jobs = links.LinkJobs(Path(portal.uploads.root) / "link-acquisitions",
-                                          links.CommandProvider(kinds), deliver,
-                                          server.session_key_active)
+                                          provider, mesh_upload_cache.link_delivery(server), server.session_key_active)
         return server.link_jobs
     except Exception:  # noqa: BLE001 - optional convenience, never affects the room
         return None

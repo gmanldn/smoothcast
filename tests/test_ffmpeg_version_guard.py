@@ -14,6 +14,10 @@ import pytest
 import ffmpeg_compat
 import failure_boundary
 import streamer
+from gui_source import requires_gui_modules
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 @pytest.mark.parametrize("header,expected", [
@@ -121,7 +125,7 @@ def test_ui_checks_runtime_before_stopping_existing_cast_for_new_or_restart():
     restart = actions["_restart_at"].split("def work():", 1)[1]
     # The check runs in the parallel preflight; its result is collected (and any
     # failure raised) before the previous cast is stopped.
-    assert "guarded(streamer.require_compatible_ffmpeg)" in cast
+    assert 'streamer.require_compatible_ffmpeg, "encoder_ready")' in cast
     assert cast.index("collect(ffmpeg_future)") < cast.index("previous.stop(device")
     assert restart.index("streamer.require_compatible_ffmpeg()") < (
         restart.index("session.stop(device, send_stop=False)")
@@ -185,3 +189,14 @@ def test_verified_version_survives_a_restart_until_the_binary_changes(monkeypatc
     ffmpeg_compat._verified.clear()
     with pytest.raises(ffmpeg_compat.FFmpegVersionError):
         ffmpeg_compat.require_supported_ffmpeg()
+
+
+def test_unsaved_version_cache_is_logged_with_a_stable_code(monkeypatch, tmp_path):
+    import error_log
+    seen = []
+    monkeypatch.setattr(ffmpeg_compat, "_store_path", lambda: tmp_path / "v.json")
+    monkeypatch.setattr(ffmpeg_compat.store, "replace_bytes",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    monkeypatch.setattr(error_log, "log", lambda message, **kw: seen.append((message, kw.get("code"))))
+    ffmpeg_compat._persist(("/x", 1, 2), (7, 1))
+    assert seen == [("FFmpeg version cache not saved: OSError", "ffmpeg.version_cache_unsaved")]

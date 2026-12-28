@@ -1,8 +1,8 @@
 """Canonical native PyInstaller onedir build; invoked by scripts/build_release.py.
 
-Do not use --onefile: GTK resources, local media helpers and startup latency
-make an explicit folder (or macOS .app bundle) the safer release format.
-Build separately on each OS using the OS-native GTK/PyGObject interpreter.
+Do not use --onefile: local media helpers and startup latency make an explicit
+folder (or macOS .app bundle) the safer release format.
+Build separately on each OS with a supported native CPython interpreter.
 """
 import sys
 from pathlib import Path
@@ -14,6 +14,10 @@ ICON_ROOT = ROOT / "build" / "pyinstaller" / "icons"
 ICON = ICON_ROOT / ("SmoothCast.ico" if sys.platform == "win32" else "SmoothCast.icns")
 if sys.platform in {"win32", "darwin"} and not ICON.is_file():
     raise FileNotFoundError(f"Build icon missing: {ICON}; use scripts/build_release.py")
+
+BUILD_COMMIT = ROOT / "build" / "pyinstaller" / "build_commit.txt"
+if not BUILD_COMMIT.is_file():
+    raise FileNotFoundError(f"Build commit missing: {BUILD_COMMIT}; use scripts/build_release.py")
 
 catt_datas, catt_binaries, catt_modules = collect_all("catt")
 ytdlp_datas, ytdlp_binaries, ytdlp_modules = collect_all("yt_dlp")
@@ -27,6 +31,7 @@ a = Analysis(
         (str(ROOT / "packaging" / "SmoothCast-NOTICE.txt"), "legal"),
         (str(ROOT / "src" / "smoothcast_assets" / "local.cast-control.png"), "smoothcast_assets"),
         (str(ROOT / "data" / "cast-control.png"), "data"),
+        (str(BUILD_COMMIT), "."),
         *catt_datas,
         *ytdlp_datas,
     ],
@@ -34,28 +39,16 @@ a = Analysis(
         *catt_modules,
         *ytdlp_modules,
         *collect_submodules("pychromecast"),
-        "gi.repository.Gtk",
-        "gi.repository.Adw",
-        "gi.repository.Gdk",
-        "gi.repository.Gio",
-        "gi.repository.GLib",
-        "gi.repository.Gst",
+        # MPRIS uses lazy D-Bus imports and is supported on Linux only.
+        *(collect_submodules("dbus_fast") if sys.platform == "linux" else []),
         "portal",
-        "cast_portal",
         # The install-state store uses stdlib sqlite3. Keep its native module
         # in every frozen OS payload instead of relying on host Python.
         "sqlite3",
         "_sqlite3",
     ],
     hookspath=[],
-    hooksconfig={
-        "gi": {
-            "icons": ["Adwaita"],
-            "themes": ["Adwaita"],
-            "languages": ["en_GB"],
-            "module-versions": {"Gtk": "4.0", "Adw": "1"},
-        },
-    },
+    excludes=["gi"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

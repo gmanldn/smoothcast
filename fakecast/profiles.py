@@ -72,6 +72,15 @@ PROFILES: dict[str, ReceiverProfile] = {
         _limit("h265", "main10", (5, 1), 3840, 2160, 60),
         _limit("vp9", "2", None, 3840, 2160, 60),
     )),
+    # Google's documented smart-display limits differ even within the Hub family.
+    "nest-hub": ReceiverProfile("nest-hub", (
+        _limit("h264", "high", (4, 1), 1280, 720, 60),
+        _limit("vp9", "0", (4, 0), 1280, 720, 60),
+    )),
+    "nest-hub-max": ReceiverProfile("nest-hub-max", (
+        _limit("h264", "high", (4, 1), 1280, 720, 30),
+        _limit("vp9", "0", (4, 0), 1280, 720, 30),
+    )),
     "google-tv-streamer": ReceiverProfile("google-tv-streamer", (
         _limit("h264", "high", (5, 2), 3840, 2160, 60),
         _limit("h265", "main", (5, 1), 3840, 2160, 60),
@@ -96,6 +105,18 @@ def level_tuple(value: object) -> tuple[int, int] | None:
     return int(major), int(minor)
 
 
+# H.264 decoders accept every lower profile; other codecs' profiles are not a ladder.
+_H264_LADDER = ("constrained baseline", "baseline", "main", "high")
+
+
+def _profile_fits(codec: str, limit_profile: str, stream_profile: str) -> bool:
+    if stream_profile == limit_profile:
+        return True
+    ladder = _H264_LADDER if codec == "h264" else ()
+    return (stream_profile in ladder and limit_profile in ladder
+            and ladder.index(stream_profile) < ladder.index(limit_profile))
+
+
 def supports(profile: str, stream: object) -> bool:
     """Return whether an explicit test stream fits a documented profile."""
     capabilities = PROFILES.get(profile)
@@ -117,7 +138,7 @@ def supports(profile: str, stream: object) -> bool:
     for limit in capabilities.codecs:
         if codec != limit.codec:
             continue
-        if limit.profile is not None and video_profile != limit.profile:
+        if limit.profile is not None and not _profile_fits(codec, limit.profile, video_profile):
             continue
         if limit.max_level is not None and (level is None or level > limit.max_level):
             continue

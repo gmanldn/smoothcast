@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import stat
+import sys
 import threading
 import time
 
@@ -74,6 +75,25 @@ def adopt_pending(root: Path, txn: str, commit: str) -> bool:
         return True
 
 
+def rollback_adopted(root: Path, txn: str, commit: str) -> bool:
+    """Only the launcher holding the unchanged, live adopted lease may undo it.
+
+    The caller must first prove its failed child exited and no other core owns
+    the profile. Do not treat a matching transaction id as lease ownership.
+    """
+    global _adopted
+    root = Path(root).resolve()
+    with _adoption_lock:
+        lease = ma._validated_lease(root)
+        if (lease is None or lease["txn"] != txn or lease["expires"] <= time.time()
+                or _adopted != (os.getpid(), root, txn, commit, lease)):
+            return False
+        if not rollback_pending(root, txn, commit):
+            return False
+        _adopted = None
+        return True
+
+
 def rollback_pending(root: Path, txn: str, commit: str) -> bool:
     """Roll back a candidate that cannot pass launch-time verification."""
     journal = ma.pending_transaction(Path(root))
@@ -132,7 +152,7 @@ def prune_derived_bytecode(release: Path) -> bool:
 
 
 def _generation_launch(root: Path, commit: str | None,
-                       runtime: dict | None) -> tuple[Path, Path] | None:
+                       runtime: dict | None, *, entry: str = managed_probe.APP_ENTRY) -> tuple[Path, Path] | None:
     """``(python, app)`` for one activated commit, or None when it is unusable."""
     if commit is None:
         return None
@@ -150,7 +170,9 @@ def _generation_launch(root: Path, commit: str | None,
             ma.verify_release(root, commit)
         except ma.ActivationError:
             return None
-    app = release / managed_probe.APP_ENTRY
+    if entry not in managed_probe.ENTRIES:
+        raise ValueError("unsupported managed entry")
+    app = release / entry
     if not app.is_file():
         return None
     python = next((release / part for part in managed_probe.VENV_PYTHONS
@@ -165,7 +187,7 @@ def _generation_launch(root: Path, commit: str | None,
     return (python, app)
 
 
-def active_launch(root: Path) -> tuple[Path, Path] | None:
+def active_launch(root: Path, *, entry: str = managed_probe.APP_ENTRY) -> tuple[Path, Path] | None:
     """``(python, app)`` for the newest usable generation, else the flat install.
 
     The activated reference is preferred, then the generation it replaced: an
@@ -184,8 +206,14 @@ def active_launch(root: Path) -> tuple[Path, Path] | None:
         active = ma.read_active(root)
     except ma.ActivationError:
         return None
+    if ma.generation_shadowed(root):
+        # The installer's explicit marker says the flat tree was installed after
+        # the last activation: run it, and say so once.
+        print("SmoothCast: running the installed application, not the older "
+              "managed generation (a manual install is newer).", file=sys.stderr)
+        return None
     for commit in (active["current"], active["previous"]):
-        target = _generation_launch(root, commit, active["runtime"])
+        target = _generation_launch(root, commit, active["runtime"], entry=entry)
         if target is not None:
             return target
     return None

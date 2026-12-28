@@ -96,6 +96,40 @@ internet directly, the proxy answers 403 for loopback, metadata, private and
 IPv6 literals and for port 22, and a public site was reachable through it
 (one manual `HEAD https://example.com`). Real YouTube downloads were not run.
 
+## Opt-in peer acquisition (Linux)
+
+The alternative bundled launcher uses a rootless user/network namespace,
+slirp4netns and a deny-by-default nftables policy installed **inside that
+namespace**, before starting a capability-free bubblewrap worker. Public
+IPv4 TCP/UDP peer traffic is permitted for aria2c; private, loopback,
+link-local, reserved and directly connected host networks are denied. IPv6
+is denied. The virtual DNS resolver is the only private-address exception,
+limited to DNS ports. No host firewall change, inbound port mapping or root
+worker is required. This mode is an explicit owner choice, not a guest action.
+
+On Debian/Ubuntu, install the native prerequisites, then run setup as the
+**unprivileged SmoothCast service owner** (not sudo):
+
+```sh
+sudo apt install aria2 bubblewrap slirp4netns nftables iproute2 ffmpeg curl
+smoothcast --link-check --setup-peer
+```
+
+Check that the isolation and engine qualification pass; restart the room
+and check its magnet capability. The owner permission remains unchanged.
+Startup preserves the selected mode and invalidates stale dependency
+identities. To restore the HTTP-only launcher, run
+`smoothcast --link-check --setup-http` and restart the room.
+
+Peer qualification additionally checks host-observed UDP denial, dropped
+capabilities (including raw socket creation), and a distinct network namespace.
+A missing dependency, unsupported user namespace, unavailable TUN device,
+failed nftables installation or failed isolation check is not a success.
+Passing qualification is **not** proof of a working torrent download:
+run the authorised seeded fixture below for that evidence. Native results
+must be recorded on the actual service host; the offline policy tests are
+not substitutes.
+
 ## Not covered (still the launcher's and your responsibility)
 the probe tests IPv4/IPv6 loopback, one private-LAN listener, the cloud metadata
 address and a home canary, but not arbitrary private/link-local IPv6 ranges,
@@ -113,13 +147,19 @@ Then set `SMOOTHCAST_LINK_LIVE_FIXTURES=1`, plus one or both pairs:
 - `SMOOTHCAST_LINK_FIXTURE_YOUTUBE_URL` and
   `SMOOTHCAST_LINK_FIXTURE_YOUTUBE_SHA256`
 - `SMOOTHCAST_LINK_FIXTURE_MAGNET_URL` and
-  `SMOOTHCAST_LINK_FIXTURE_MAGNET_SHA256`
+  `SMOOTHCAST_LINK_FIXTURE_MAGNET_SHA256` plus
+  `SMOOTHCAST_LINK_FIXTURE_MAGNET_QUERY` (the authorised fixture title)
 
 Run `python3 -m pytest -q tests/test_link_acquisition_live.py`. Each expected
 digest is the SHA-256 of the selected payload. The test uses the application's
 qualified `CommandProvider`, its normal metadata and piece-integrity checks,
-and a temporary staging directory. Missing fixture settings skip that fixture;
-an explicitly configured fixture with missing worker capability fails with
+and a temporary staging directory. The magnet case first runs actual automatic
+catalogue discovery and requires a fresh source event containing the expected
+hash, then downloads that returned hash and verifies SHA-256. A pasted hash
+alone is not discovery evidence. Use a small authorised fixture, with a known
+title, publisher licence, expected infohash and payload digest. Missing URL or
+digest settings skip that fixture; a configured magnet fixture without a query
+fails. An explicitly configured fixture with missing worker capability fails with
 actionable readiness details. This command can contact the supplied source and
 download media, so use only a small fixture whose distribution is authorised.
 Cancellation, malformed metadata/path, quotas, unavailable peers, worker

@@ -82,14 +82,15 @@ def configured(app_root: Path, *, config_file: Path | None = None) -> Path | Non
     A missing, unreadable or now-invalid choice falls back to the default; it is never
     followed blindly. Callers use ``<result>/portal-uploads`` etc. for their own data.
     """
-    import json
+    import config_read
     try:
         if config_file is None:
             import paths
             config_file = paths.config_dir() / "config.json"
-        raw = json.loads(Path(config_file).read_text(encoding="utf-8")).get(CONFIG_KEY)
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError):
         return None
+    cfg = config_read.read_config(config_file)
+    raw = cfg.get(CONFIG_KEY) if isinstance(cfg, dict) else None
     if not isinstance(raw, str) or not raw.strip():
         return None
     choice = choose(raw, app_root=app_root)

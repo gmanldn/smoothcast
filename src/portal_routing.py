@@ -60,25 +60,49 @@ ROUTES: tuple[Route, ...] = (
     _get("/api/browser-source/", "browser_range_poll", prefix=True, throttle="upload"),
     _put("/api/browser-source/", "browser_range_reply", prefix=True, throttle="upload", body_schema="none"),
     _post("/api/login", "login", auth=False, csrf=False, body_schema="Login"),
+    # sendBeacon cannot set headers: the launcher-tab token in the body is the credential (#6920).
+    _post("/api/launch-tab/release", "launch_tab_release", auth=False, csrf=False, body_schema="LaunchRelease"),
     _post("/api/uploads/target", "upload_target", throttle="upload", body_schema="none"),
     _post("/api/uploads/announce", "upload_announce", throttle="upload", body_schema="UploadAnnounce"),
+    _post("/api/uploads/probe", "upload_probe", throttle="upload", body_schema="UploadProbe"),
     _post("/api/uploads", "upload", throttle="upload", body_schema="UploadStart"),
+    _post("/api/share", "share_create", throttle="mutation", body_schema="ShareCreate"),
+    _post("/api/share/pull", "share_pull", throttle="mutation", body_schema="SharePull"),
+    _post("/api/share/pull/", "share_pull_pause", prefix=True, throttle="mutation", body_schema="none"),
+    _get("/api/share/pull/", "share_pull_status", prefix=True, throttle="read"),
     _post("/api/search/magnets", "search_magnets", throttle="mutation", body_schema="MagnetSearch"),
+    _post("/api/search/magnets/stream", "search_magnets_stream",
+          throttle="mutation", body_schema="MagnetSearch"),
+    _post("/api/find/suggest", "find_suggest", throttle="suggest", body_schema="FindSuggest"),
+    _post("/api/find/playlist", "find_playlist", throttle="mutation", body_schema="FindPlaylist"),
+    _post("/api/find/watch", "find_watch", throttle="mutation", body_schema="FindWatch"),
+    _get("/api/settings/tmdb", "tmdb_settings", throttle="read"),
+    _post("/api/settings/tmdb", "tmdb_settings_update", throttle="mutation", body_schema="TmdbKey"),
     _post("/api/search/youtube", "search_youtube", throttle="mutation", body_schema="YouTubeSearch"),
     _post("/api/profile", "profile", throttle="mutation", body_schema="Profile"),
     _get("/api/settings", "settings", throttle="read"),
     _post("/api/settings", "settings_update", throttle="mutation", body_schema="HostSetting"),
+    _get("/api/settings/shared", "settings_shared", throttle="read"),
     _get("/api/settings/magnets", "magnet_settings", throttle="read"),
+    _get("/api/find/links", "find_links", throttle="read"),
     _post("/api/import", "state_import", throttle="mutation", body_schema="StateImport"),
     _post("/api/settings/magnets", "magnet_settings_update", throttle="mutation", body_schema="MagnetSettings"),
     _post("/api/action", "action", throttle="mutation", body_schema="Action"),
     _post("/api/preview", "preview", throttle="read", body_schema="Preview"),
+    _post("/api/cover", "cover", throttle="read", body_schema="Cover"),
+    _post("/api/mix-projects", "mix_projects", throttle="mutation", body_schema="MixProjects"),
     _post("/api/room/rename", "room_rename", throttle="mutation", body_schema="RoomName"),
     _post("/api/room/access", "room_access", throttle="mutation", body_schema="RoomAccess"),
     _post("/api/receivers", "host_receivers", throttle="mutation", body_schema="HostReceiver"),
+    _post("/api/transcript", "transcript", throttle="read", body_schema="Transcript"),
+    _get("/api/link-jobs/watch", "link_jobs_watch", throttle="read"),
+    _get("/api/link-jobs/thumbnail", "youtube_queue_image", throttle="read"),
     _post("/api/link-jobs", "link_jobs", throttle="mutation", body_schema="LinkStart"),
+    _post("/api/link-jobs/inspect", "link_jobs_inspect", throttle="mutation", body_schema="TorrentFile"),
+    _post("/api/link-jobs/playback", "link_jobs_playback", throttle="mutation", body_schema="YouTubeQueue"),
     _post("/api/link-jobs/cancel", "link_jobs_cancel", throttle="mutation", body_schema="LinkCancel"),
     _post("/api/link-jobs/retry", "link_jobs_retry", throttle="mutation", body_schema="LinkRetry"),
+    _post("/api/link-jobs/remove", "link_jobs_remove", throttle="mutation", body_schema="LinkRemove"),
     _get("/api/mesh", "mesh", throttle="read"),
     _get("/api/mesh/events", "mesh_events"),
     _get("/api/mesh/heartbeat", "mesh_heartbeat", throttle="read"),
@@ -99,7 +123,24 @@ ROUTES: tuple[Route, ...] = (
     _get("/api/pool", "pool", throttle="read"),
     _post("/api/pool", "pool_action", throttle="mutation", body_schema="PoolAction"),
     _get("/api/network", "network", throttle="read"),
+    _get("/api/survey", "survey", throttle="read"),
+    _get("/api/flows", "flows", throttle="read"),
+    _post("/api/survey", "survey_prefs", throttle="mutation", body_schema="SurveyPrefs"),
     _get("/screen", "screen_page", auth=False),
+    _get("/donate", "donate_page", auth=False),
+    _get("/share/", "share_download", prefix=True, auth=False),
+    # Companion extension (#4241): session cookie checked by portal_sender_http, which
+    # also admits a browser-extension Origin; the CSRF token is still required.
+    _get("/companion", "companion_page", auth=False),
+    _get("/companion/smoothcast-companion.zip", "companion_archive", auth=False),
+    _get("/api/external/artwork", "external_candidate_art", throttle="read"),
+    _post("/api/external/identify", "external_identify", throttle="mutation", body_schema="ExternalIdentify"),
+    _post("/api/external/confirm", "external_confirm", throttle="mutation", body_schema="ExternalConfirm"),
+    _post("/api/external/forget", "external_forget", throttle="mutation", body_schema="none"),
+    _get("/api/sender/session", "sender_session"),
+    _post("/api/sender/bind", "sender", body_schema="SenderBind"),
+    _post("/api/sender/report", "sender", body_schema="SenderReport"),
+    _post("/api/sender/release", "sender", body_schema="SenderRelease"),
 )
 
 
@@ -114,6 +155,22 @@ def match(method: str, path: str, routes: tuple[Route, ...] = ROUTES) -> Route |
         if r.prefix and prefix_hit is None and path.startswith(r.path):
             prefix_hit = r
     return prefix_hit
+
+
+# One path, read and change operations (#9022): the handler charges these after it parses the body.
+BODY_THROTTLED = frozenset({"update_apply", "mix_projects"})
+_UPDATE_READS = frozenset({"threads", "failures", "console", "store_notice"})
+
+
+def body_throttle(handler: str, body: dict) -> str:
+    """``view`` only for a listed read-only operation; everything else is a ``mutation``."""
+    action, op = body.get("action"), body.get("op")
+    if handler == "mix_projects":
+        read = op in ("list", "get")
+    else:
+        read = ((isinstance(action, str) and action in _UPDATE_READS)
+                or (action in ("playback", "folders") and op == "state"))
+    return "view" if read else "mutation"
 
 
 def public_paths(routes: tuple[Route, ...] = ROUTES) -> set[str]:

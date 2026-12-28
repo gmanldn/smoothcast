@@ -24,13 +24,13 @@ ALLOWED = {
     "portal_dispatch.py": 1,  # the single room-owner thread; deliberate, not a task pool
     "shutdown_plan.py": 0,
     "streamer.py": 0,
-    "supervisor.py": 0,
+    "supervisor.py": 1,  # _spawn fallback only: stop() must run after the runtime is shut down
 }
 
 
 def _counts() -> dict[str, int]:
     return {p.name: p.read_text(encoding="utf-8").count("threading.Thread(")
-            for p in SRC.glob("*.py") if p.name != "task_runtime.py"}
+            for p in sorted(SRC.glob("*.py")) if p.name != "task_runtime.py"}
 
 
 def test_no_new_raw_threads():
@@ -49,12 +49,13 @@ def test_allowlist_only_shrinks():
 SETUP = Path(__file__).resolve().parents[1] / "setup"
 SETUP_ALLOWED = {
     "managed_startup.py": 1,  # best-effort "managed-retire" housekeeping daemon (#2353)
+    "portable_cache.py": 1,   # bounded launch-time update check: daemon thread, joined with a budget, runs before the task runtime exists (#3020)
 }
 
 
 def test_setup_raw_threads_are_allowlisted():
     found = {p.name: p.read_text(encoding="utf-8").count("threading.Thread(")
-             for p in SETUP.rglob("*.py")}
+             for p in sorted(SETUP.rglob("*.py"))}
     found = {n: c for n, c in found.items() if c}
     assert found == SETUP_ALLOWED, (
         f"setup/ raw threading.Thread must match SETUP_ALLOWED (found, allowed): {found} vs {SETUP_ALLOWED}")
@@ -63,7 +64,7 @@ def test_setup_raw_threads_are_allowlisted():
 def test_thread_pools_are_created_only_by_the_task_runtime():
     offenders = {
         path.name: path.read_text(encoding="utf-8").count("ThreadPoolExecutor(")
-        for path in SRC.glob("*.py")
+        for path in sorted(SRC.glob("*.py"))
         if path.name != "task_runtime.py"
         and "ThreadPoolExecutor(" in path.read_text(encoding="utf-8")
     }
@@ -73,8 +74,6 @@ def test_thread_pools_are_created_only_by_the_task_runtime():
 # One-shot pool work must carry a deadline (#696 acceptance). Remaining
 # exceptions have a documented reason; remove an entry when it gains a deadline.
 NO_DEADLINE_SUBMIT = {
-    "update_button.py": 2,  # staging/apply may legitimately outlive any UI deadline
-    "portal.py": 1,  # early-cast start; leased elsewhere, migrate with #570
 }
 
 

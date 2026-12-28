@@ -8,14 +8,30 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 import os
+import re
+import secrets
+import sys
 import time
+from collections.abc import Mapping
 
 import streamer_generation
 
-try:
-    import psutil
-except ImportError:  # Source-only portable tests need not install runtime deps.
-    psutil = None
+_UNLOADED = object()
+# Loaded on first use, not at daemon import (#5648). Tests may replace this
+# module attribute with None or a fake; _psutil() honours any such value.
+psutil = _UNLOADED
+
+
+def _psutil():
+    """The psutil module, or None when it is not installed."""
+    global psutil
+    if psutil is _UNLOADED:
+        try:
+            import psutil as loaded
+        except ImportError:  # Source-only portable tests need not install runtime deps.
+            loaded = None
+        psutil = loaded
+    return psutil
 
 
 @dataclass(frozen=True)
@@ -24,6 +40,68 @@ class Identity:
     created_at: float
     argv: tuple[str, ...]
     username: str
+
+
+# Correlation only: tags may be inherited or forged by the same account.
+# Existing OS identity and role/session fences remain the signalling authority.
+TAG_ROLE = "SMOOTHCAST_PROCESS_ROLE"
+TAG_INSTANCE = "SMOOTHCAST_PROCESS_INSTANCE"
+TAG_COHORT = "SMOOTHCAST_PROCESS_COHORT"
+TAG_ROLES = frozenset({"core", "server", "encoder", "caster", "monitor", "local", "probe"})
+_TAG_ID = re.compile(r"[0-9a-f]{32}")
+
+
+@dataclass(frozen=True)
+class ProcessTag:
+    role: str
+    instance: str
+    cohort: str
+
+
+def parse_tag(env: Mapping[str, str]) -> ProcessTag | None:
+    role = env.get(TAG_ROLE, "")
+    instance = env.get(TAG_INSTANCE, "")
+    cohort = env.get(TAG_COHORT, "")
+    if role not in TAG_ROLES or not _TAG_ID.fullmatch(instance) or not _TAG_ID.fullmatch(cohort):
+        return None
+    return ProcessTag(role, instance, cohort)
+
+
+def tagged_environment(role: str, env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Copy the launch environment; assign a new instance for every spawn.
+
+    A new core owns a new cohort. Other explicitly tagged children inherit
+    the valid parent cohort, or create one for a legacy/standalone launch.
+    No media identifier, PIN, credential or raw argv is included in a tag.
+    """
+    if role not in TAG_ROLES:
+        raise ValueError("unknown SmoothCast process role")
+    result = dict(os.environ if env is None else env)
+    parent = parse_tag(result)
+    instance = secrets.token_hex(16)
+    cohort = parent.cohort if parent is not None and role != "core" else secrets.token_hex(16)
+    result.update({TAG_ROLE: role, TAG_INSTANCE: instance, TAG_COHORT: cohort})
+    return result
+
+
+def inspect_tag(identity: Identity, *, expected_role: str) -> ProcessTag | None:
+    """Read correlation metadata for an independently recognised process.
+
+    The caller must already have recognised the role from the command or
+    registered owner. Reinspect OS identity around environment retrieval;
+    a missing, mismatched or unreadable tag remains unknown. Never use this
+    function to authorise termination or to infer ownership from env alone.
+    """
+    ps = _psutil()
+    if ps is None or expected_role not in TAG_ROLES or snapshot(identity.pid) != identity:
+        return None
+    try:
+        tag = parse_tag(ps.Process(identity.pid).environ())
+    except Exception:  # noqa: BLE001 - inaccessible environment means unknown metadata
+        return None
+    if tag is None or tag.role != expected_role or snapshot(identity.pid) != identity:
+        return None
+    return tag
 
 
 def executable_name(text: str) -> str:
@@ -70,16 +148,17 @@ def snapshot(pid: int | None) -> Identity | None:
     """Inspect command line, birth time and current-user ownership atomically enough
     to reject stale PIDs; a failed read never grants ownership.
     """
-    if (psutil is None or type(pid) is not int or pid <= 1
+    ps = _psutil()
+    if (ps is None or type(pid) is not int or pid <= 1
             or pid == os.getpid()):
         return None
     try:
-        process = psutil.Process(pid)
+        process = ps.Process(pid)
         with process.oneshot():
             argv = tuple(process.cmdline())
             started = float(process.create_time())
             owner = process.username()
-        user = psutil.Process(os.getpid()).username()
+        user = ps.Process(os.getpid()).username()
         if (not argv or not isinstance(owner, str) or owner != user
                 or not math.isfinite(started) or started <= 0):
             return None
@@ -89,6 +168,21 @@ def snapshot(pid: int | None) -> Identity | None:
 
 
 def start_time(pid: int | None) -> float:
+    """Read birth identity, including our own PID, without granting signal authority.
+
+    The orphan inventory deliberately excludes self. IPC ownership proofs also
+    need the current controller's birth time, so read that one identity directly
+    without changing snapshot(), role checks or any signalling path.
+    """
+    if type(pid) is int and pid == os.getpid() and pid > 1:
+        ps = _psutil()
+        if ps is None:
+            return 0.0
+        try:
+            started = float(ps.Process(pid).create_time())
+        except Exception:  # noqa: BLE001 - unavailable process evidence fails closed
+            return 0.0
+        return started if math.isfinite(started) and started > 0 else 0.0
     identity = snapshot(pid)
     return identity.created_at if identity else 0.0
 
@@ -119,27 +213,37 @@ def matches(
 def signal_verified(
     pid: int, role: str, *, expected_start: float,
     expected_argv: tuple[str, ...] | None = None,
+    expected_environment: Mapping[str, str | None] | None = None,
     server_script: str, progress_file: str, force: bool = False,
 ) -> bool:
-    """Check birth time, owner and *unchanged* argv directly before psutil signal.
+    """Recheck birth, owner, argv and requested environment before signalling.
 
     The same psutil Process object whose create_time was read handles the
-    signal, so psutil's own PID-reuse guard also applies.
+    signal, so psutil's own PID-reuse guard also applies. A lifecycle caller
+    can fence mutable environment evidence (such as a media worker namespace)
+    at this final signal boundary too.
     """
-    if psutil is None or type(pid) is not int or pid <= 1:
+    ps = _psutil()
+    if ps is None or type(pid) is not int or pid <= 1:
         return False
     try:
-        process = psutil.Process(pid)
+        process = ps.Process(pid)
         with process.oneshot():
             current = Identity(
                 pid, float(process.create_time()), tuple(process.cmdline()),
                 process.username(),
             )
-        if current.username != psutil.Process(os.getpid()).username():
+            environment = process.environ() if expected_environment is not None else None
+        if current.username != ps.Process(os.getpid()).username():
             return False
         if not matches(current, role, expected_start=expected_start,
                        expected_argv=expected_argv,
                        server_script=server_script, progress_file=progress_file):
+            return False
+        if expected_environment is not None and (
+                not isinstance(environment, Mapping)
+                or any(environment.get(key) != value
+                       for key, value in expected_environment.items())):
             return False
         if force:
             process.kill()
@@ -150,11 +254,53 @@ def signal_verified(
         return False
 
 
+def _windows_children(identity: Identity) -> list:
+    """Processes *identity* started, read before it is ended; Windows only (#9020).
+
+    Ending a launcher there, such as Chocolatey's ffmpeg shim, leaves the real
+    program running, and once the launcher is gone nothing links the two.
+    """
+    ps = _psutil()
+    if sys.platform != "win32" or ps is None:
+        return []
+    try:
+        leader = ps.Process(identity.pid)
+        if float(leader.create_time()) != identity.created_at:
+            return []
+        children = leader.children(recursive=True)
+    except (ps.Error, OSError):  # an unreadable tree names no child to end
+        return []
+    own = []
+    for child in children:
+        try:
+            if child.username() == identity.username:
+                own.append(child)
+        except (ps.Error, OSError):  # an unreadable child is never signalled
+            continue
+    return own
+
+
+def _end_children(children: list, deadline: float) -> None:
+    """End each child; psutil refuses if its PID now names another process."""
+    ps = _psutil()
+    for act in (lambda child: child.kill(),
+                lambda child: child.wait(timeout=max(0.0, deadline - time.monotonic()))):
+        for child in children:
+            try:
+                act(child)
+            except (ps.Error, OSError):  # gone, refused or slow: go on to the next
+                continue
+
+
 def stop_verified(
     pid: int | None, role: str, *, expected_start: float | None,
     server_script: str, progress_file: str, grace: float = 3.0,
 ) -> None:
-    """Bounded TERM/KILL of a verified current-user process; no signal on guess."""
+    """Bounded TERM/KILL of a verified current-user process; no signal on guess.
+
+    On Windows the processes it started end with it, as they do for a child of
+    this run (``streamer._kill_windows_tree``).
+    """
     identity = snapshot(pid)
     if not matches(identity, role, expected_start=expected_start,
                    server_script=server_script, progress_file=progress_file):
@@ -162,9 +308,11 @@ def stop_verified(
     assert identity is not None
     kwargs = dict(expected_start=identity.created_at, expected_argv=identity.argv,
                   server_script=server_script, progress_file=progress_file)
+    children = _windows_children(identity)
     if not signal_verified(identity.pid, role, **kwargs):
         return
     deadline = time.monotonic() + max(0.0, grace)
+    _end_children(children, deadline)
     while time.monotonic() < deadline:
         now = snapshot(identity.pid)
         if not matches(now, role, **kwargs):

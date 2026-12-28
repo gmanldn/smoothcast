@@ -142,9 +142,10 @@ def test_normalise_result_is_defensive_and_honest():
 
 
 def test_schema_module_is_gtk_free_and_pure():
-    source = (ROOT / "src" / "find_schema.py").read_text(encoding="utf-8")
-    for forbidden in ("import gi", "Gtk", "subprocess", "socket", "requests"):
-        assert forbidden not in source
+    from import_purity import modules_loaded_by_import
+    loaded = modules_loaded_by_import("find_schema")
+    for forbidden in ("gi", "subprocess", "socket", "requests"):
+        assert forbidden not in loaded, forbidden
 
 
 def test_magnet_identity_rejects_truncated_and_ambiguous_hashes():

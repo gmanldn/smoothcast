@@ -25,5 +25,14 @@ Support tiers are assigned only from evidence: **Unverified** (no report),
 or **Known issues** (a reproducible failure is recorded). This table does
 not imply broader model-family support.
 
+## Software renderers
+
+Third-party renderer programs run headless by
+`scripts/ci/run_gmediarender.sh`. They are not devices and qualify no receiver.
+
+| Renderer | Version | Protocol | Computer OS | Date | Passed |
+| --- | --- | --- | --- | --- | --- |
+| gmediarender | 0.1 (Ubuntu 24.04 package), 0.3 (Debian 13 package) | dlna | Debian 13 host | 2026-12-26 | set URI, play, position, pause, seek, stop (H.264 1080p30 + AAC MP4, direct) |
+
 Related: native DLNA hardware qualification is tracked in
 [#8](https://github.com/gmanldn/smoothcast/issues/8).

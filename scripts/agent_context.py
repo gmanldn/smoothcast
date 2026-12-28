@@ -463,7 +463,8 @@ def main(argv: list[str] | None = None) -> int:
                   "Read a targeted section; refusing lossy truncation.",
                   file=sys.stderr)
             return 2
-    print(output)
+    # The symbols renderer already includes its budgeted trailing newline.
+    print(output, end="" if args.command == "symbols" else "\n")
     return 0
 
 

@@ -212,3 +212,92 @@ def test_remove_many_and_move_many_reject_bare_string_and_ignore_non_paths():
     assert store.snapshot().items == ("a", "b", "c")
     assert store.submit("rm3", "remove_many", [None, "b"])
     assert store.snapshot().items == ("a", "c")
+
+
+def _state(*items):
+    from room_events import QueueState
+    return QueueState(list(items), 0)
+
+
+@pytest.mark.parametrize("kind,data", [
+    ("removed", (-1,)), ("removed", (9,)), ("removed", (0, 9)), ("removed", (0, 0)),
+    ("removed", ()), ("removed", (True,)), ("moved", (0, 9)), ("moved", (0, -1)),
+    ("moved", (-1, 0)), ("moved", (0,)), ("added", "xy"), ("added", ("",)),
+    ("added", ()), ("replaced", "xy"), ("replaced", (1, 2)), ("cleared", (1,)),
+    ("bogus", ()),
+])
+def test_replay_rejects_malformed_journal_events_atomically(kind, data):
+    from room_events import Event, apply
+    state = _state("a", "b", "c")
+    with pytest.raises(ValueError):
+        apply(state, Event(1, kind, data))
+    assert state.items == ["a", "b", "c"] and state.revision == 0
+
+
+def test_replay_rejects_gap_duplicate_and_restart_sequence_numbers():
+    from room_events import Event
+    for events in ([Event(2, "cleared", ())],
+                   [Event(1, "added", ("a",)), Event(1, "added", ("b",))],
+                   [Event(1, "added", ("a",)), Event(3, "cleared", ())]):
+        with pytest.raises(ValueError):
+            replay(events)
+
+
+def test_restore_from_corrupt_journal_raises_instead_of_building_a_bad_store():
+    from room_events import Event
+    with pytest.raises(ValueError):
+        QueueStore.restore([Event(1, "added", ("a",)), Event(2, "removed", (5,))])
+
+
+@pytest.mark.parametrize("args", [(), (1,)])
+def test_missing_command_arguments_are_value_errors_and_not_remembered(args):
+    store = QueueStore(["a", "b"])
+    with pytest.raises(ValueError):
+        store.submit("c", "move_many" if args else "remove")
+    assert not store.has_command("c") and store.state.items == ["a", "b"]
+    assert store.state.revision == 1
+
+def test_add_at_inserts_durably_and_replays():
+    store = QueueStore(["a", "c"])
+    events = store.submit("1", "add_at", ["b"], 1)
+    assert len(events) == 1 and events[0].kind == "replaced"
+    assert store.state.items == ["a", "b", "c"]
+    assert store.state.revision == 2
+    assert replay(store.log).items == ["a", "b", "c"]
+
+
+def test_add_at_clamps_position_and_deduplicates_like_append():
+    store = QueueStore(["a"])
+    store.submit("1", "add_at", ["a", "b"], 5)      # duplicate dropped, end clamped
+    assert store.state.items == ["a", "b"]
+    assert store.submit("2", "add_at", ["b"], 0) == ()   # nothing new -> no event
+    assert store.state.items == ["a", "b"] and store.state.revision == 2
+
+
+def test_add_at_front_and_batch_stay_contiguous():
+    store = QueueStore(["a", "d"])
+    store.submit("1", "add_at", ["b", "c"], 1)
+    assert store.state.items == ["a", "b", "c", "d"]
+    store.submit("2", "add_at", ["z"], 0)
+    assert store.state.items == ["z", "a", "b", "c", "d"]
+    assert replay(store.log).items == store.state.items
+
+
+def test_add_at_is_idempotent_and_revision_fenced():
+    store = QueueStore(["a"])
+    first = store.submit("k", "add_at", ["b"], 0)
+    assert first and store.state.items == ["b", "a"]
+    assert store.submit("k", "add_at", ["z"], 0) == first    # same id, no second effect
+    assert store.state.items == ["b", "a"]
+    assert store.submit("other", "add_at", ["c"], 1, expected_revision=0) == ()
+    assert store.state.items == ["b", "a"]
+
+
+def test_add_at_rejects_a_non_integer_or_missing_position():
+    store = QueueStore(["a"])
+    with pytest.raises(ValueError):
+        store.submit("1", "add_at", ["b"], "next")
+    with pytest.raises(ValueError):
+        store.submit("2", "add_at", ["b"])
+    assert store.state.items == ["a"] and store.state.revision == 1
+

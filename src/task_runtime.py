@@ -8,13 +8,33 @@ on one coalescing path. GTK-free.
 """
 from __future__ import annotations
 
+from collections import deque
 import threading
+from threading import current_thread
 import time
 import weakref
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Callable
 
-LIMITS = {"network": 4, "network_probe": 2, "disk": 2, "cpu": 2, "media": 2}
+# Discovery coordinators, protocol probes and nested description GETs must
+# never wait for work submitted to their own saturated pool. Each description
+# GET may hold a worker for the whole scan budget, so keep the former network
+# width (4): a 2-wide lane let two slow renderers starve a fast one (#3872).
+LIMITS = {"network": 4, "network_probe": 2, "discovery_protocol": 2,
+          "discovery_detail": 4, "disk": 2, "cpu": 2, "media": 2,
+          # Title lookups and the one admitted magnet search, which waits for its addon requests.
+          "catalogue": 4,
+          # Stremio addon requests in one magnet search; a lane of their own
+          # because the catalogue worker running that search waits for them.
+          "addons": 6,
+          # Optional tracker scrapes cannot occupy live title search workers.
+          "magnet_seed_probe": 2,
+          # Independent Find metadata lanes must not wait behind torrent probes.
+          "find_metadata": 4,
+          # Slow library peers must not occupy the progressive-cast network lane.
+          "mesh_search": 4,
+          # Staging/verification must not consume ordinary network workers.
+          "update": 1}
 
 
 class Cancelled(Exception):
@@ -31,6 +51,11 @@ class Scope:
 
     def cancel(self) -> None:
         self._cancel.set()
+
+    @property
+    def revoked(self) -> bool:
+        """Explicit cancel or shutdown only; an expired deadline still delivers its result."""
+        return self._cancel.is_set()
 
     @property
     def cancelled(self) -> bool:
@@ -50,6 +75,47 @@ class Scope:
             raise Cancelled()
 
 
+class ErrorJournal:
+    """Bounded local diagnostic tail; never retain exception objects or messages.
+
+    Writers append (task label, exception); readers see immutable
+    (task label, exception type name) pairs. Direct result callbacks still
+    receive the original exception. Snapshot counters include evicted entries.
+    """
+
+    CAPACITY = 64
+
+    def __init__(self) -> None:
+        self._recent: deque[tuple[str, str]] = deque(maxlen=self.CAPACITY)
+        self._lock = threading.Lock()
+        self._total = 0
+
+    def append(self, entry: tuple[str, BaseException]) -> None:
+        label, exc = entry
+        # Never format exception arguments or copy its traceback, cause,
+        # context or custom attributes (which can retain arbitrary objects).
+        item = (label[:96] if type(label) is str else "unknown",
+                type(exc).__name__[:80])
+        with self._lock:
+            self._recent.append(item)
+            self._total += 1
+
+    def snapshot(self) -> tuple[int, int, tuple[tuple[str, str], ...]]:
+        with self._lock:
+            return self._total, self._total - len(self._recent), tuple(self._recent)
+
+    def __iter__(self):
+        return iter(self.snapshot()[2])
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._recent)
+
+    def __repr__(self) -> str:
+        total, dropped, recent = self.snapshot()
+        return f"ErrorJournal(total={total}, dropped={dropped}, recent={recent!r})"
+
+
 class Runtime:
     def __init__(self, deliver: Callable[[Callable[[], None]], None] | None = None,
                  limits: dict[str, int] | None = None):
@@ -60,9 +126,10 @@ class Runtime:
         self._futures: set[Future] = set()
         self._threads: list[threading.Thread] = []
         self._future_labels: dict[Future, str] = {}
+        self._worker_context = threading.local()
         self._lock = threading.Lock()
         self._closed = False
-        self.errors: list[tuple[str, BaseException]] = []
+        self.errors = ErrorJournal()
         # What was still running when the last shutdown budget expired, so a
         # budget miss names its offender instead of being anonymous (#1859).
         self.last_shutdown_overdue: tuple[str, ...] = ()
@@ -87,16 +154,16 @@ class Runtime:
 
         ``Future.result()`` returns the value produced by ``fn``.
         """
-        def run():
+        def perform():
             result, error = None, None
             try:
                 scope.check()
                 result = fn(scope)
             except BaseException as exc:  # noqa: BLE001 - delivered to the owner, never lost
                 error = exc
-            if on_done is not None and not scope.cancelled and not self._closed:
+            if on_done is not None and not scope.revoked and not self._closed:
                 def deliver():
-                    if not scope.cancelled and not self._closed:
+                    if not scope.revoked and not self._closed:
                         try:
                             on_done(result, error)
                         except Exception as exc:  # noqa: BLE001 - callback failures stay with the runtime owner
@@ -106,6 +173,15 @@ class Runtime:
                 except Exception as exc:  # noqa: BLE001 - dispatcher failure is observable by the owner
                     self.errors.append(("dispatcher", exc))
             return result
+
+        def run():
+            # submit holds this lock until its exact Future is assigned.
+            with self._lock:
+                self._worker_context.future = future
+            try:
+                return perform()
+            finally:
+                del self._worker_context.future
 
         with self._lock:
             if self._closed or scope.cancelled:
@@ -181,15 +257,19 @@ class Runtime:
         # expires, even though their scopes have already been cancelled.
         for future in futures:
             future.cancel()
+        calling_future = getattr(self._worker_context, "future", None)
         for future in futures:
             if future.done():
                 continue
             left = end - time.monotonic()
-            if left <= 0 or not _wait(future, left):
+            if future is calling_future or left <= 0 or not _wait(future, left):
                 clean = False
                 overdue.append(f"pool:{labels.get(future, 'unknown')}")
         for thread in threads:
-            thread.join(max(0.0, end - time.monotonic()))
+            # A managed daemon may itself initiate shutdown. It cannot join
+            # itself, and remains overdue until it returns to its caller.
+            if thread is not current_thread():
+                thread.join(max(0.0, end - time.monotonic()))
             if thread.is_alive():
                 clean = False
                 overdue.append(f"thread:{thread.name}")
@@ -206,7 +286,8 @@ class Runtime:
         try:
             import error_log
 
-            error_log.log(f"Task runtime shutdown budget missed: {detail}", exc_info=False)
+            error_log.log(f"Task runtime shutdown budget missed: {detail}", exc_info=False,
+                          code="runtime.shutdown_budget_missed")
         except Exception:  # noqa: BLE001 - logging must never change shutdown behaviour
             pass
 
@@ -237,6 +318,30 @@ def shared() -> Runtime:
         if _SHARED is None:
             _SHARED = Runtime()
         return _SHARED
+
+
+def alongside(name: str, fn: Callable[[], object], *, timeout: float = 5.0) -> Callable[[], bool]:
+    """Start the cleanup ``fn`` now on an owned thread; call the result to wait for it.
+
+    The wait is bounded and returns False if ``fn`` is still running. When the
+    runtime no longer admits threads, ``fn`` runs here before this returns.
+    """
+    runtime = shared()
+
+    def run(_scope: Scope) -> None:
+        fn()
+
+    worker = runtime.spawn_daemon(name, runtime.scope(), run,
+                                  thread_name=f"smoothcast-{name}", run_after_cancel=True)
+    if worker is None:
+        fn()
+        return lambda: True
+
+    def wait() -> bool:
+        worker.join(timeout)
+        return not worker.is_alive()
+
+    return wait
 
 
 def configure(deliver: Callable[[Callable[[], None]], None]) -> Runtime:

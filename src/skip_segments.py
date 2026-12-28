@@ -8,6 +8,7 @@ caller's job). ``button`` / ``auto_skip`` decide what the player shows and does,
 from __future__ import annotations
 
 import re
+from typing import Sequence
 
 KINDS = {
     "intro": re.compile(r"^(intro(duction)?|opening|op|title(s| sequence)?|theme|générique(\s+d.ouverture)?|vorspann|introducción|apertura|sigla|オープニング)$", re.I),
@@ -33,12 +34,63 @@ def from_chapters(chapters: list[dict]) -> list[dict]:
     for c in chapters or []:
         try:
             s, e = float(c["start"]), float(c["end"])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             continue
         k = classify(c.get("title", ""))
         if k and e > s:
             out.append({"kind": k, "start": s, "end": e, "source": "chapter"})
     return out
+
+
+OPENING_SHARE = 0.20                                    # an intro starts in the first fifth of the file
+OFFERED = ("intro", "recap")
+
+
+def for_playback(chapters, duration: object) -> list[dict]:
+    """Skip marks safe to offer during playback, from chapter names alone (#9330).
+
+    A chapter counts when its title names an intro or recap, it starts in the first 20% of
+    the file, and it lasts 15 to 180 seconds. ``chapters`` may be objects with ``start``,
+    ``end`` and ``title`` attributes or dicts with those keys. Anything unparseable, an
+    unknown or non-finite duration, or a chapter outside those bounds offers nothing.
+    """
+    if isinstance(duration, bool) or not isinstance(duration, (int, float)):
+        return []
+    total = float(duration)
+    if not (total > 0 and total != float("inf")):
+        return []
+    rows = []
+    for c in list(chapters or ())[:512]:
+        if isinstance(c, dict):
+            rows.append(c)
+        else:
+            rows.append({"title": getattr(c, "title", ""), "start": getattr(c, "start", None),
+                         "end": getattr(c, "end", None)})
+    out = []
+    for m in from_chapters([r for r in rows if isinstance(r.get("title"), str)]):
+        s, e = m["start"], m["end"]
+        if not (s == s and e == e) or s < 0 or e > total + 1.0:
+            continue
+        if m["kind"] in OFFERED and s <= total * OPENING_SHARE and MIN_INTRO_S <= e - s <= MAX_INTRO_S:
+            out.append({"kind": m["kind"], "label": LABEL[m["kind"]],
+                        "start": round(s, 2), "end": round(min(e, total), 2)})
+    return out[:4]
+
+
+def room_fields(chapters, duration: object, auto: bool) -> dict:
+    """Room status fields for our own cast's chapters; ``{}`` when the file has none.
+
+    ``chapters`` lists what the room may jump to (#39); ``skip_marks`` and ``skip_auto``
+    appear only when a chapter names an intro or recap (#9330).
+    """
+    if not chapters:
+        return {}
+    fields: dict = {"chapters": [{"start": round(float(c.start), 2), "title": str(c.title)[:80]}
+                                 for c in chapters[:128]]}
+    marks = for_playback(chapters, duration)
+    if marks:
+        fields["skip_marks"], fields["skip_auto"] = marks, auto
+    return fields
 
 
 def common_segment(a: list[int], b: list[int], hop_s: float, min_s: float = MIN_INTRO_S, max_s: float = MAX_INTRO_S) -> dict | None:
@@ -79,7 +131,7 @@ def auto_skip(marker_btn: dict | None, enabled: bool, episode_number: int, secon
     return seconds_shown >= 1.0 and (marker_btn["kind"], marker_btn["target"]) not in already_skipped
 
 
-def merge(chapter_markers: list[dict], audio_markers: list[dict], manual: list[dict] = ()) -> list[dict]:
+def merge(chapter_markers: list[dict], audio_markers: list[dict], manual: Sequence[dict] = ()) -> list[dict]:
     """Manual beats chapters beats audio-match for the same kind."""
     chosen: dict[str, dict] = {}
     for rank, group in enumerate((audio_markers, chapter_markers, manual)):

@@ -13,11 +13,13 @@ import threading
 import time
 from typing import Callable, Iterator
 
+import library_replication
 import search_engine
 import task_runtime
 
 FANOUT_DEADLINE = 0.3
 MAX_MERGE = 300
+MAX_FANOUT_TASKS = 16  # one full replica roster across concurrent queries
 
 
 def _copy(origin: str, info: dict) -> dict:
@@ -50,7 +52,7 @@ def merge(local_rows: list[dict], replica_rows: list[dict], origins: dict[str, d
         entry["copies"].sort(key=lambda c: (not c["online"], c["origin"] != "local", c["origin"]))
         entry["_online"] = any(c["online"] for c in entry["copies"])
         out.append(entry)
-    out.sort(key=lambda e: (not e["_online"], e["_rank"], e["sort_title"], e["content_key"]))
+    out.sort(key=lambda e: (not e["_online"], e["_rank"], str(e.get("sort_title") or ""), e["content_key"]))
     for entry in out:
         entry.pop("_rank", None)
         entry.pop("_online", None)
@@ -70,16 +72,15 @@ class FederatedSearch:
         self._active: dict[task_runtime.Scope, set[Future]] = {}
         self._lock = threading.Lock()
         self._closed = False
+        self._fanout_slots = threading.BoundedSemaphore(MAX_FANOUT_TASKS)
 
     def close(self) -> None:
         """Cancel this service's pending live queries without stopping shared work."""
         with self._lock:
             self._closed = True
             active = tuple(self._active.items())
-        for scope, futures in active:
+        for scope, _futures in active:
             scope.cancel()
-            for future in futures:
-                future.cancel()
 
     def _submit(self, targets: list[str], text: str, limit: int,
                 timeout: float) -> tuple[task_runtime.Scope | None, dict[Future, str]]:
@@ -90,20 +91,34 @@ class FederatedSearch:
             futures: dict[Future, str] = {}
             self._active[scope] = set()
             for origin_id in targets:
-                def work(_scope: task_runtime.Scope, oid: str = origin_id) -> list[dict]:
+                if not self._fanout_slots.acquire(blocking=False):
+                    break
+
+                def work(_scope: task_runtime.Scope, oid: str = origin_id) -> list[dict] | None:
                     return self._ask(oid, text, limit)
 
-                future = self._runtime.submit(
-                    "network", scope, work)
-                if future is not None:
-                    futures[future] = origin_id
-                    self._active[scope].add(future)
+                try:
+                    future = self._runtime.submit("mesh_search", scope, work)
+                except BaseException:  # noqa: BLE001 - release slot then re-raise
+                    self._fanout_slots.release()
+                    scope.cancel()
+                    self._active.pop(scope, None)
+                    raise
+                if future is None:
+                    self._fanout_slots.release()
+                    continue
+                futures[future] = origin_id
+                self._active[scope].add(future)
+                # The slot covers queued work as well as running I/O. Do not
+                # release it when a caller's deadline expires.
+                future.add_done_callback(lambda _future: self._fanout_slots.release())
             return scope, futures
 
     def _finish(self, scope: task_runtime.Scope | None,
                 futures: dict[Future, str]) -> None:
-        for future in futures:
-            future.cancel()
+        # Cancelling a queued Future marks it done before the executor
+        # removes its work item. Cancel the scope instead, so admission stays
+        # held until the runtime actually dequeues and skips expired work.
         if scope is not None:
             scope.cancel()
             with self._lock:
@@ -119,14 +134,20 @@ class FederatedSearch:
         rows = merge(self.local(text, MAX_MERGE), self.replicas(text, MAX_MERGE), origins)
         return rows, origins
 
-    def _ask(self, origin_id: str, text: str, limit: int) -> list[dict]:
+    def _ask(self, origin_id: str, text: str, limit: int) -> list[dict] | None:
+        # Enforce the same page limit at the peer boundary, before validating
+        # or merging replies. A peer may ignore the requested limit.
+        try:
+            limit = max(1, min(int(limit), 100))
+        except (TypeError, ValueError, OverflowError):
+            limit = 50
         status, body = self.fetch(origin_id, "/mesh/library/search", {"q": text, "limit": limit})
         if status != 200 or not isinstance(body, dict):
-            return []
+            return None
         entries = body.get("entries")
-        return [{**e, "origin_id": origin_id} for e in entries
-                if isinstance(e, dict) and isinstance(e.get("content_key"), str)] \
-            if isinstance(entries, list) else []
+        return [{**e, "origin_id": origin_id} for e in entries[:limit]
+                if library_replication.validate_entry(e)] \
+            if isinstance(entries, list) else None
 
     def _page(self, rows: list[dict], limit: int, cursor: str | None, pending: list[str],
               partial: bool, text: str) -> dict:
@@ -165,12 +186,20 @@ class FederatedSearch:
             try:
                 done, not_done = wait(futures, timeout=self.deadline)
                 extra: list[dict] = []
-                for future in done:
+                checked = set()
+                for future, origin in futures.items():
+                    if future not in done:
+                        continue
                     try:
-                        extra += future.result()
+                        answer = future.result()
+                        if answer is not None:
+                            extra += answer
+                            checked.add(origin)
                     except Exception:  # noqa: BLE001 - a failed peer contributes nothing
                         pass
-                pending = [futures[f] for f in not_done]
+                # Admission refusal, cancellation, timeout and failed replies
+                # are incomplete coverage, not a successful empty result.
+                pending = [origin for origin in targets if origin not in checked]
                 if extra:
                     rows = merge([r for r in rows if any(c["origin"] == "local" for c in r["copies"])],
                                  [*self._flatten(rows), *extra], origins)
@@ -194,6 +223,7 @@ class FederatedSearch:
         rows, origins = self._cached(text, limit)
         targets = self._targets(origins)
         yield "results", self._page(rows, limit, None, list(targets), False, text)
+        unresolved = set(targets)
         if targets:
             stream_deadline = max(self.deadline * 6, 1.5)
             scope, futures = self._submit(targets, text, limit, stream_deadline)
@@ -207,7 +237,9 @@ class FederatedSearch:
                         try:
                             extra = future.result()
                         except Exception:  # noqa: BLE001 - a failed peer contributes nothing
-                            extra = []
+                            extra = None
+                        if extra is not None:
+                            unresolved.discard(oid)
                         if extra:
                             rows = merge([r for r in rows if any(c["origin"] == "local" for c in r["copies"])],
                                          [*self._flatten(rows), *extra], origins)
@@ -215,4 +247,5 @@ class FederatedSearch:
                                                         False, text), "origin": oid}
             finally:
                 self._finish(scope, futures)
-        yield "done", {"q": text[:200]}
+        yield "done", {"q": text[:200], "partial": bool(unresolved),
+                       "unavailable_origins": [oid for oid in targets if oid in unresolved]}

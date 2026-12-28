@@ -62,6 +62,11 @@ class RangeSession:
                 self._condition.wait(remaining)
             return not self._closed and time.monotonic() - self._last_poll <= within
 
+    def is_serving(self, within: float = SERVING_WINDOW) -> bool:
+        """Nonblocking heartbeat check for mesh/RPC callbacks."""
+        with self._condition:
+            return not self._closed and bool(self._last_poll) and time.monotonic() - self._last_poll <= within
+
     def read(self, pos: int, n: int, *, wait: float = 10.0, stall: float = 30.0) -> bytes:
         """``PartialFile.index`` adapter: one browser-served block at *pos*."""
         return self.source.read(pos, n, wait=wait, stall=stall)
@@ -76,7 +81,12 @@ class RangeSession:
             return self._input_url
 
     def owns(self, owner_key: str) -> bool:
-        return isinstance(owner_key, str) and hmac.compare_digest(self.owner_key, owner_key)
+        # compare_digest raises TypeError for non-ASCII str; an attacker-supplied
+        # key must be a plain mismatch, never a 500 (compare as UTF-8 bytes).
+        if not isinstance(owner_key, str):
+            return False
+        return hmac.compare_digest(self.owner_key.encode("utf-8"),
+                                   owner_key.encode("utf-8", "surrogatepass"))
 
     def fetch(self, offset: int, length: int, timeout: float) -> bytes:
         if (type(offset) is not int or type(length) is not int or offset < 0
@@ -176,11 +186,29 @@ class RangeRegistry:
             session.close()
 
     def retain_owner_keys(self, active) -> None:
+        # Run the caller's predicate outside the lock (it may re-enter the
+        # registry) and close every retired session even if it raises midway.
         with self._lock:
-            expired = [self._sessions.pop(key) for key, session in
-                       tuple(self._sessions.items()) if not active(session.owner_key)]
-        for session in expired:
+            snapshot = tuple(self._sessions.items())
+        expired = []
+        error = None
+        for key, session in snapshot:
+            try:
+                keep = active(session.owner_key)
+            except Exception as exc:  # noqa: BLE001 - fail closed: unknown liveness is retired
+                error = error or exc
+                keep = False
+            if not keep:
+                expired.append((key, session))
+        retired = []
+        with self._lock:
+            for key, session in expired:
+                if self._sessions.get(key) is session:
+                    retired.append(self._sessions.pop(key))
+        for session in retired:
             session.close()
+        if error is not None:
+            raise error
 
     def close(self) -> None:
         with self._lock:

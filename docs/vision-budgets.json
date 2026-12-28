@@ -1,0 +1,112 @@
+{
+  "date": "2026-12-26",
+  "commit": "2525c4736f61f047946e7d09562fc59b87b4500f",
+  "runner": "local-debian13-4core",
+  "budgets": {
+    "control_ack_p95_ms": {
+      "budget": "Control action acknowledged on the LAN",
+      "limit": 150,
+      "unit": "ms",
+      "value": 44.0,
+      "method": "worst action p95, 8 phones, real portal, fake receiver (no daemon)",
+      "status": "pass"
+    },
+    "direct_first_frame_p95_s": {
+      "budget": "Tap Play to first frame, direct play",
+      "limit": 2,
+      "unit": "s",
+      "value": 0.156,
+      "method": "CAST command to PLAYING through the Cast backend against FakeCast; excludes the portal and queue",
+      "status": "pass"
+    },
+    "transcode_first_frame_p95_s": {
+      "budget": "Tap Play to first frame, transcode",
+      "limit": 4,
+      "unit": "s",
+      "value": null,
+      "status": "not_measured",
+      "reason": "no harness times the first complete segment yet (see #9212)",
+      "issue": 9431
+    },
+    "next_item_start_s": {
+      "budget": "Next queue item start after warm-up",
+      "limit": 1,
+      "unit": "s",
+      "value": null,
+      "status": "not_measured",
+      "reason": "no harness times a warmed queue advance yet",
+      "issue": 9431
+    },
+    "join_visible_typical_s": {
+      "budget": "Node joins, visible everywhere (typical)",
+      "limit": 1,
+      "unit": "s",
+      "value": null,
+      "status": "not_measured",
+      "reason": "needs two daemons on loopback; tests/mesh_sim.py is a simulation",
+      "issue": 9431
+    },
+    "join_visible_p99_s": {
+      "budget": "Node joins, visible everywhere (p99)",
+      "limit": 3,
+      "unit": "s",
+      "value": null,
+      "status": "not_measured",
+      "reason": "needs two daemons on loopback; tests/mesh_sim.py is a simulation",
+      "issue": 9431
+    },
+    "leave_handoff_s": {
+      "budget": "Node leaves, streams handed off",
+      "limit": 3,
+      "unit": "s",
+      "value": null,
+      "status": "not_measured",
+      "reason": "needs two daemons with a playing stream",
+      "issue": 9431
+    },
+    "leave_playback_gap_s": {
+      "budget": "Node leaves, playback gap",
+      "limit": 1,
+      "unit": "s",
+      "value": null,
+      "status": "not_measured",
+      "reason": "needs two daemons with a playing stream",
+      "issue": 9431
+    },
+    "web_first_paint_s": {
+      "budget": "Web remote first paint, 4x CPU throttle",
+      "limit": 1,
+      "unit": "s",
+      "value": 1.204,
+      "method": "median first contentful paint, headless Chrome, 390px, loopback",
+      "status": "over",
+      "issue": 9432
+    },
+    "web_js_css_gzip_kb": {
+      "budget": "Web remote JS + CSS, gzipped",
+      "limit": 60,
+      "unit": "KB",
+      "value": 318.0,
+      "method": "inline script and style of the served room page, gzip -9",
+      "status": "over",
+      "issue": 9432
+    },
+    "idle_cpu_core_percent": {
+      "budget": "Idle node CPU, percent of one core",
+      "limit": 1,
+      "unit": "%",
+      "value": 0.25,
+      "method": "headless daemon and children over 60 s, no mesh peer",
+      "status": "pass"
+    },
+    "idle_mesh_bytes_per_s": {
+      "budget": "Idle node mesh traffic",
+      "limit": 2048,
+      "unit": "B/s",
+      "value": null,
+      "status": "not_measured",
+      "reason": "needs two daemons exchanging mesh traffic",
+      "issue": 9431
+    }
+  }
+}

@@ -1,0 +1,43 @@
+"""#9375: the queue journal ratchet's gate logic (no timing assumptions)."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import queue_journal_benchmark as qjb
+
+
+def report(one=10.0, eight=20.0, per_commit=7.0, runner="hosted"):
+    return {"schema": 1, "runner": runner,
+            "writers": {"1": {"p95_ms": one}, "8": {"p95_ms": eight, "edits_per_commit": per_commit}}}
+
+
+def test_budgets_and_grouping_are_gated():
+    assert qjb.evaluate(report()) == []
+    problems = qjb.evaluate(report(one=16, eight=26, per_commit=3.9))
+    assert len(problems) == 3
+    assert qjb.evaluate(report(one=16, eight=26), slack=3.0) == []
+
+
+def test_p95_more_than_30_percent_over_the_baseline_fails_on_the_same_runner_only():
+    base = report(one=8.0, eight=15.0)
+    assert qjb.evaluate(report(one=10.4, eight=19.5), base) == []
+    assert any("regressed 8.0 -> 10.5" in p for p in qjb.evaluate(report(one=10.5, eight=15), base))
+    assert qjb.evaluate(report(one=14, eight=24, runner="local"), base) == []
+
+
+def test_the_committed_baseline_is_complete():
+    baseline = json.loads(qjb.BASELINE.read_text(encoding="utf-8"))
+    assert baseline["schema"] == qjb.SCHEMA and set(baseline["writers"]) == set(qjb.BUDGET_P95_MS)
+    assert all(row["edits"] == qjb.MOVES and row["p95_ms"] > 0 for row in baseline["writers"].values())
+    assert baseline["writers"]["8"]["edits_per_commit"] >= qjb.MIN_EDITS_PER_COMMIT
+
+
+def test_the_benchmark_counts_edits_and_shared_syncs(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_BENCHMARK_DIR", str(tmp_path))
+    row = qjb.measure(8, 80)
+    assert row["edits"] == 80 and 0 < row["commits"] <= 80 and row["fsync_calls"] == 3 * row["commits"]
+    assert list(tmp_path.iterdir()) == []

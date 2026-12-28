@@ -34,3 +34,24 @@ def test_guards():
     assert rc.receiver_changed(**dict(same, current_identity=("TV", "u2", "h"))) is True
     assert rc.receiver_changed(**dict(same, identity=None, current_identity=None)) is True
     assert rc.receiver_changed(**dict(same, identity=None, current_identity=None, kind="alternate_target")) is False
+
+
+def test_identity_refuses_an_unvalidated_receiver():
+    """A retry must never target a receiver with no uuid and no host to validate against."""
+    bare = dict(cast_targets=[], saved_uuid="", host_for_saved=None)
+    assert rc.receiver_identity("TV", devices=[NS(name="TV", uuid="", host="")], **bare) is None
+    assert rc.receiver_identity("TV", devices=[NS(name="TV")], **bare) is None
+    assert rc.receiver_identity("TV", devices=[NS(name="TV", uuid="", host="h")], **bare) == ("TV", "", "h")
+    assert rc.receiver_identity("TV", devices=[NS(name="TV", uuid="u", host="")], **bare) == ("TV", "u", "")
+
+
+def test_identity_never_falls_back_to_discovery_for_dlna_or_blank_names():
+    """DLNA/saved names resolve only through their saved host; a same-named discovery row cannot stand in."""
+    row = NS(name="DLNA · X", uuid="u", host="h")
+    kw = dict(cast_targets=[], saved_uuid="", host_for_saved=None)
+    assert rc.receiver_identity("DLNA · X", devices=[row], **kw) is None
+    assert rc.receiver_identity("DLNA · X", devices=[row], **dict(kw, host_for_saved="10.0.0.9")) \
+        == ("DLNA · X", "", "10.0.0.9")
+    blank = NS(name="", uuid="u", host="h")
+    assert rc.receiver_identity("", devices=[blank], **kw) is None
+    assert rc.receiver_identity(None, devices=[blank], **kw) is None

@@ -6,10 +6,9 @@ the source checkout, its worktrees and user data are not an install target.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -29,13 +28,20 @@ IGNORED = {BUILD_MARKER, SOURCE_MARKER, ".git", ".venv", "__pycache__", ".pytest
            ".ruff_cache", ".tox", "build", "dist", ".coverage", ".DS_Store"}
 
 
+def xdg_config_home(*, home: Path | None = None, env: dict[str, str] | None = None) -> Path:
+    """The XDG config root for setup code that runs before ``paths`` is importable."""
+    home = Path.home() if home is None else home
+    env = os.environ if env is None else env
+    return Path(env.get("XDG_CONFIG_HOME") or home / ".config")
+
+
 def config_path(target: str, *, home: Path | None = None,
                 env: dict[str, str] | None = None) -> Path:
     home = Path.home() if home is None else home
     env = os.environ if env is None else env
     if target == "windows":
         return Path(env.get("APPDATA") or home / "AppData" / "Roaming") / "SmoothCast" / "install-location"
-    return Path(env.get("XDG_CONFIG_HOME") or home / ".config") / "smoothcast" / "install-location"
+    return xdg_config_home(home=home, env=env) / "smoothcast" / "install-location"
 
 
 def default_directory(target: str, *, home: Path | None = None,
@@ -43,26 +49,32 @@ def default_directory(target: str, *, home: Path | None = None,
     home = Path.home() if home is None else home
     env = os.environ if env is None else env
     if target == "linux":
-        return home / ".local" / "opt" / "SmoothCast"
+        return home / ".local" / "opt" / "smoothcast"
     if target == "macos":
-        return home / "Applications" / "SmoothCast"
+        return home / "Applications" / "smoothcast"
     if target == "windows":
-        return Path(env.get("LOCALAPPDATA") or home / "AppData" / "Local") / "Programs" / "SmoothCast"
+        return Path(env.get("LOCALAPPDATA") or home / "AppData" / "Local") / "Programs" / "smoothcast"
     raise ValueError(f"Unknown platform: {target}")
+
+
+def saved_directory(target: str, *, home: Path | None = None,
+                    env: dict[str, str] | None = None) -> Path | None:
+    """Read the registered path even when an uninstall removed its files."""
+    pointer = config_path(target, home=home, env=env)
+    try:
+        candidate = Path(pointer.read_text(encoding="utf-8").strip()).expanduser()
+        return candidate if candidate.is_absolute() else None
+    except (OSError, ValueError, RuntimeError):
+        return None
 
 
 def previous_directory(target: str, *, home: Path | None = None,
                        env: dict[str, str] | None = None) -> Path | None:
-    pointer = config_path(target, home=home, env=env)
+    candidate = saved_directory(target, home=home, env=env)
     try:
-        saved = pointer.read_text(encoding="utf-8").strip()
-        candidate = Path(saved).expanduser()
-        if candidate.is_absolute() and (candidate / "setup" / "bootstrap.py").is_file():
-            return candidate
-    except (OSError, ValueError, RuntimeError):
-        # RuntimeError: expanduser() of a corrupt "~unknownuser" pointer.
-        pass
-    return None
+        return candidate if candidate is not None and (candidate / "setup" / "bootstrap.py").is_file() else None
+    except OSError:
+        return None
 
 
 def select_directory(target: str, *, explicit: str | None = None,
@@ -181,11 +193,6 @@ def _record_source_revision(source: Path, destination: Path, before: str | None)
             marker.write_text(
                 before + "\n" + (commit_date + "\n" if commit_date else ""),
                 encoding="ascii")
-            # Local installation provenance only. It is not remote trust
-            # evidence and is never copied from another installed tree.
-            (marker.parent / SOURCE_MARKER).write_text(
-                json.dumps(str(source.resolve())) + "\n", encoding="utf-8",
-            )
 
 
 class InstallBusy(OSError):
@@ -199,15 +206,19 @@ def _lock_path(destination: Path) -> Path:
 
 
 @contextmanager
-def _transaction_lock(destination: Path, *, update: bool = False):
+def _transaction_lock(destination: Path, *, update: bool = False, runtime: bool = False,
+                      provisioning: bool = False):
     """Persistent sibling inode; the OS releases the lock on process exit.
 
     Do not unlink the lock file: another process might already have opened it.
     This serializes cooperating source-copy installers, not live GUI lifetimes.
     """
     path = _lock_path(destination)
-    if update:
-        path = path.with_name(path.name + ".update")
+    if sum((update, runtime, provisioning)) > 1:
+        raise ValueError("Installation lock scope must be unique")
+    if update or runtime or provisioning:
+        suffix = ".update" if update else ".runtime" if runtime else ".provisioning"
+        path = path.with_name(path.name + suffix)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink():
         raise OSError(f"Refusing linked installation lock: {path}")
@@ -239,24 +250,69 @@ def _transaction_lock(destination: Path, *, update: bool = False):
         os.close(fd)
 
 
+BOOT_SERVICE_MARKER = ".smoothcast-boot-service"
+
+
+def boot_service_registered(destination: Path) -> bool:
+    """A persistent registration fences updates even between service restarts."""
+    marker = Path(destination) / BOOT_SERVICE_MARKER
+    return marker.exists() or marker.is_symlink()
+
+
+def _refuse_service_maintenance(destination: Path) -> None:
+    if boot_service_registered(destination):
+        raise InstallBusy("SmoothCast boot service owns this installation; "
+                          "disable the boot service before maintenance.")
+
+
+_boot_service_held: set[Path] = set()  # installations whose lifetime locks THIS process holds
+
+
+@contextmanager
+def boot_service_lock(destination: Path):
+    """Service/registration authority: acquire both existing locks in update order."""
+    held = _lock_path(destination)
+    with _transaction_lock(destination, update=True):
+        with _transaction_lock(destination):
+            _boot_service_held.add(held)
+            try:
+                yield
+            finally:
+                _boot_service_held.discard(held)
+
+
+def holds_boot_service_lock(destination: Path) -> bool:
+    """True only inside this process's own ``boot_service_lock`` for this installation."""
+    return _lock_path(destination) in _boot_service_held
+
+
+@contextmanager
 def update_lock(destination: Path):
     """Serialize updater discovery, staging, handoff and rollback across processes.
 
     Separate from the source-copy lock acquired by the installer subprocess.
     """
-    return _transaction_lock(destination, update=True)
+    with _transaction_lock(destination, update=True):
+        _refuse_service_maintenance(destination)
+        yield
 
 
 def check_install_idle(destination: Path, *, allow_update: bool = False) -> None:
-    """Best-effort nonblocking launch preflight; no lifetime mutual exclusion."""
+    """Probe source and provisioning writers; no lifetime mutual exclusion.
+
+    A direct bootstrap can own provisioning without a source-copy parent.
+    The optional update bypass is for staging only, never runtime mutation.
+    """
     source_path = _lock_path(destination)
-    locks = [(False, source_path)]
+    locks = [
+        (source_path, {}),
+        (source_path.with_name(source_path.name + ".provisioning"), {"provisioning": True}),
+    ]
     if not allow_update:
-        update_path = source_path.with_name(source_path.name + ".update")
-        locks.append((True, update_path))
-    for update, path in locks:
+        locks.append((source_path.with_name(source_path.name + ".update"), {"update": True}))
+    for path, scope in locks:
         if path.exists() or path.is_symlink():
-            with _transaction_lock(destination, update=update):
+            with _transaction_lock(destination, **scope):
                 pass
 
 
@@ -287,11 +343,64 @@ def wait_install_idle(destination: Path, *, allow_update: bool = False,
 
 
 @contextmanager
+def playback_runtime_lock(destination: Path):
+    """Serialize runtime-mutating installers with playback worker admission.
+
+    Separate from the persistent node's lifetime source/update locks. Never
+    hold this lock while waiting for a conflicting source transaction.
+    """
+    with _transaction_lock(destination, runtime=True):
+        yield
+
+
+@contextmanager
+def bootstrap_runtime_lock(destination: Path):
+    """Actual bootstrap writer owns this lock, independently of its parent.
+
+    Worker admission takes runtime then provisioning; bootstrap takes only
+    provisioning because a source-copy parent can already own runtime.
+    Never infer delegated ownership from environment variables.
+    """
+    with _transaction_lock(destination, provisioning=True):
+        yield
+
+
+@contextmanager
+def playback_admission_lock(destination: Path):
+    """Exclude source replacement and bootstrap provisioning before worker pinning."""
+    with playback_runtime_lock(destination), bootstrap_runtime_lock(destination):
+        yield
+
+def _refuse_pinned_runtime(destination: Path) -> None:
+    import managed_activation
+    import managed_retire
+
+    try:
+        pinned = managed_retire.pinned_generations(destination)
+    except (OSError, managed_activation.ActivationError) as exc:
+        raise InstallBusy("Playback runtime protection is unreadable") from exc
+    if pinned:
+        raise InstallBusy("Playback generation is pinned; runtime replacement deferred")
+
+
+@contextmanager
+def unpinned_playback_runtimes(*roots: Path):
+    """Fence destructive maintenance across all known installation roots."""
+    with ExitStack() as locks:
+        for root in sorted({path.resolve() for path in roots}):
+            locks.enter_context(playback_admission_lock(root))
+            _refuse_pinned_runtime(root)
+        yield
+
+
+@contextmanager
 def installed_sources(source: Path, destination: Path):
     """Serialize the complete source transaction, including child bootstrap."""
     if destination.is_symlink():
         raise ValueError("Refusing to install through a symbolic link")
-    with _transaction_lock(destination):
+    with _transaction_lock(destination), playback_runtime_lock(destination):
+        _refuse_service_maintenance(destination)
+        _refuse_pinned_runtime(destination)
         with _installed_sources(source, destination):
             yield
 
@@ -310,7 +419,7 @@ def _installed_sources(source: Path, destination: Path):
     destination.parent.mkdir(parents=True, exist_ok=True)
     if first:
         # Do not adopt a directory created by another installer after our check.
-        destination.mkdir()
+        destination.mkdir(mode=0o700)  # Managed staging requires a private root.
     backup = Path(tempfile.mkdtemp(prefix=".smoothcast-install-backup-",
                                    dir=destination.parent))
     saved: list[str] = []

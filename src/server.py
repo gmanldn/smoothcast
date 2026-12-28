@@ -6,7 +6,9 @@ session metadata, logs, configuration and directory listings must stay private.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
+import http.server
+from http.server import SimpleHTTPRequestHandler
 import ipaddress
 import json
 import os
@@ -20,6 +22,7 @@ import time
 from urllib.parse import urlsplit
 
 import error_log
+from http_listener import ThreadingHTTPServer
 import pid_probe
 import stream_health
 from stream_health import StreamHealth
@@ -52,6 +55,16 @@ _GENERATION = re.compile(
 )
 
 
+def root_fingerprint(root: Path) -> str:
+    """Short, header-safe identity of the cache directory a server serves.
+
+    Servers kept alive by keep-streaming outlive their app; another profile
+    (different HOME/XDG cache) probing the same port must not mistake one for
+    its own, or every playlist it advertises 404s from the foreign directory.
+    """
+    return hashlib.sha256(os.fsencode(str(root))).hexdigest()[:16]
+
+
 def _url_path(url: str) -> str:
     """Path of a request target, or "" when it cannot be parsed.
 
@@ -78,7 +91,7 @@ def public_resource(url: str, token: str = "") -> bool:
             or _GENERATION.fullmatch(path) is not None)
 
 
-_RANGE = re.compile(r"bytes=(\d*)-(\d*)\Z")
+_RANGE = re.compile(r"bytes=([0-9]*)-([0-9]*)\Z")
 
 
 def parse_range(value: str | None, size: int) -> tuple[int, int] | None:
@@ -301,7 +314,7 @@ class H(SimpleHTTPRequestHandler):
             return self.request_version == "HTTP/1.0"
         if len(hosts) != 1:
             return False
-        if not isinstance(self.server, ThreadingHTTPServer):
+        if not isinstance(self.server, http.server.ThreadingHTTPServer):
             return False
         address = self.server.server_address[0]
         if not isinstance(address, str):
@@ -385,6 +398,7 @@ class H(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(len(HEALTH_BODY)))
             self.send_header("X-SmoothCast-Bind", BIND)
             self.send_header("X-SmoothCast-Pid", str(os.getpid()))
+            self.send_header("X-SmoothCast-Root", root_fingerprint(ROOT))
             self.end_headers()
             if not head:
                 self.wfile.write(HEALTH_BODY)
@@ -469,11 +483,17 @@ class H(SimpleHTTPRequestHandler):
                     # The advertised Content-Length can no longer be met.
                     self.close_connection = True
                     return False, length - remaining
-                self.wfile.write(chunk)
                 remaining -= len(chunk)
+                if remaining == 0:
+                    # Release the file before the last bytes leave: once the client has the
+                    # whole body it may delete the segment, which Windows refuses while open.
+                    os.close(fd)
+                    fd = -1
+                self.wfile.write(chunk)
             return True, length
         finally:
-            os.close(fd)
+            if fd >= 0:
+                os.close(fd)
 
     def do_GET(self):
         self._serve(False)
@@ -560,7 +580,7 @@ def kept_encoder_pids(root: Path, proc: Path = Path("/proc")) -> list[int]:
 def _session_encoder_alive(root: Path, proc: Path = Path("/proc")) -> bool:
     try:
         pid = int(json.loads((root / "session.json").read_text("utf-8")).get("ffmpeg_pid") or 0)
-    except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
         return False
     if pid <= 1 or not pid_probe.alive(pid):
         return False
@@ -600,6 +620,20 @@ def _idle_watchdog(servers: list[ThreadingHTTPServer], scope: task_runtime.Scope
             return
 
 
+def _log_fatal_signal(signum: int, _frame) -> None:
+    """Name the signal that ends this server, then die exactly as the default would.
+
+    The daemon starts the server with its output discarded, so a SIGTERM used to leave
+    only "listening" in server.log and e2e flakes showed ConnectionRefused with no cause
+    (#7487). Restoring the default action and re-sending keeps the exit status unchanged.
+    """
+    try:
+        log_event(f"server received signal {signum}")
+    finally:
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
+
 def main(argv: list[str] | None = None) -> None:
     global BIND
     args = sys.argv[1:] if argv is None else argv
@@ -620,6 +654,8 @@ def main(argv: list[str] | None = None) -> None:
         log_event(f"cannot listen on {addresses} port {port}", exc_info=True)
         raise
     log_event(f"listening on {', '.join(addresses)} port {port}")
+    if hasattr(signal, "SIGTERM") and threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, _log_fatal_signal)
     runtime = task_runtime.Runtime(limits={"network": max(1, len(servers))})
     scope = runtime.scope()
     serving: list[ThreadingHTTPServer] = []

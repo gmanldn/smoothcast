@@ -13,7 +13,11 @@ row, so parity cannot silently regress.
 from __future__ import annotations
 
 import math
+
+import dialogue_compressor
+import parametric_eq
 from html import escape
+from settings import DEFAULT_AUTO_NEXT
 from typing import Literal, TypedDict, cast
 
 
@@ -21,7 +25,7 @@ class _HostControlBase(TypedDict):
     group: str
     title: str
     description: str
-    kind: Literal["choice", "boolean", "number", "languages"]
+    kind: Literal["choice", "boolean", "number", "languages", "overrides", "eq_bands"]
     default: str | int | float | bool | list[str]
     apply_timing: str
 
@@ -43,7 +47,7 @@ PREFERENCES = (
     ("Playback", (
         ("Picture and delivery", "Changes to encoding take effect on the next cast or transcode restart."),
         ("Colour adjustments", "Optional FFmpeg adjustments for transcoded output. A change applies to the selected film; with no film selected it becomes the default. Neutral settings preserve the source and keep direct play available."),
-        ("Queue behaviour", "These options control what happens when the current film finishes."),
+        ("Queue behaviour", "Choose what happens when media finishes: advance through Up Next, repeat, or stop."),
         ("Shared room", "Give this hosted room a recognisable name. Joining links and playback stay unchanged."),
         ("Playback alerts", "Alerts stay inside SmoothCast and never add a counter to the OS dock."),
         ("Artwork", "Shown in the preview above the scrubber."),
@@ -54,12 +58,92 @@ PREFERENCES = (
     )),
     ("Appearance", (
         ("Theme", "Choose the appearance that makes the player most comfortable to read."),
-        ("Updates", "Nothing is downloaded or installed automatically. These options apply on the next app launch, not during playback."),
+        ("Updates", "Choose update checks, channel and optional automatic staging. Installed updates activate only when the runtime safety checks allow it."),
     )),
     ("Library", (
         ("Library folders", "Folders SmoothCast indexes on this computer. Shared folders can be searched and played from every device in the house."),
     )),
 )
+
+
+SETTING_WHY: dict[str, str] = {
+    "quality": "the picture stutters on a weak network, or you want the sharpest picture on a strong one.",
+    "picture_enhancement": "an old or noisy film looks soft, grainy or banded on the TV.",
+    "rotation": "a phone video was filmed sideways.",
+    "aspect_override": "the picture looks squashed or stretched on the TV.",
+    "picture_brightness": "a film looks too dark or washed out in your room.",
+    "picture_contrast": "shadows and highlights look flat.",
+    "picture_saturation": "colours look dull or too strong.",
+    "picture_hue": "skin tones or colours look tinted.",
+    "audio": "speech is hard to hear, or loud scenes wake the house.",
+    "compressor_preset": "you want a ready-made way to even out loud and quiet moments.",
+    "compressor_threshold_db": "you are shaping the compressor by hand: lower catches more of the sound.",
+    "compressor_ratio": "you are shaping the compressor by hand: higher squashes loud parts harder.",
+    "compressor_attack_ms": "you are shaping the compressor by hand: how quickly it reacts to loud sounds.",
+    "compressor_release_ms": "you are shaping the compressor by hand: how quickly it lets go afterwards.",
+    "compressor_knee_db": "you are shaping the compressor by hand: a softer knee sounds more natural.",
+    "compressor_mix": "you want to blend compressed sound with the original.",
+    "compressor_makeup_db": "compressed sound ends up quieter than the original.",
+    "compressor_output_gain_db": "the final level is too quiet or too loud.",
+    "audio_gain": "dialogue stays too quiet even with the dialogue profile.",
+    "audio_loudness": "different films play at very different volumes.",
+    "ducking_db": "music or background audio should drop when someone speaks.",
+    "subtitle_boost_db": "dialogue is hard to follow while you read subtitles.",
+    "audio_sync_ms": "your TV or speakers play sound late or early.",
+    "strip_mode": "you want one overall tone applied to every cast.",
+    "strip_bass": "the whole mix sounds thin or boomy.",
+    "strip_mid": "voices sound hollow or harsh.",
+    "strip_top": "the mix sounds dull or sharp.",
+    "strip_trim": "the whole mix needs to be quieter or louder.",
+    "eq_preset": "you want a ready-made tone for speech, warm vocals or flat sound.",
+    "eq_bands": "a preset is close and you want to fine tune individual frequencies.",
+    "preferred_audio_languages": "you want films to start in your language when it exists.",
+    "preferred_subtitle_languages": "you want subtitles in your language chosen for you.",
+    "language_overrides": "one series should always use a different language from the rest.",
+    "subs": "you want captions without choosing them for every film.",
+    "subtitle_style": "captions are hard to read on your screen.",
+    "color_scheme": "you prefer a light or dark screen in the browser.",
+    "accent": "you want buttons and sliders in a colour you like.",
+    "density": "the screen feels cramped or too spread out.",
+    "sleep_fade_seconds": "a sleep timer cutting off suddenly wakes you.",
+    "portal_port": "the default port clashes with another program or a firewall rule.",
+    "update_channel": "you want frequent builds (Develop) or steadier releases (Main).",
+    "cache_cap_mb": "conversions fill the disk.",
+    "mesh_cache_gb": "mesh copies take too much of the disk, or you want more kept for sharing.",
+    "hls_port": "the default stream port clashes with another program or a firewall rule.",
+    "quality_auto": "you want a sensible quality tier without testing your computer by hand.",
+    "direct": "the film already plays on the TV and you want the fastest, sharpest start.",
+    "keep_streaming": "the cast should carry on after you close this window.",
+    "auto_crop": "films with black bars waste screen space on your TV.",
+    "auto_deinterlace": "old broadcast recordings show combing lines or jagged motion.",
+    "music_autogain": "tracks play at very different volumes back to back.",
+    "eq_bypass": "you want to hear the original sound for a moment without losing your EQ curve.",
+    "external_duration_lookup": "a YouTube cast shows no length or scrubber.",
+    "external_title_duration_lookup": "casts from other apps show no poster, year or length.",
+    "burn_subs": "your TV cannot show separate captions.",
+    "auto_theme": "you want a light screen by day and a dark one at night without switching.",
+    "autonext": "you want films, episodes or music to continue in queue order without another click.",
+    "skip_intro_auto": "you watch a series back to back and never want to press Skip intro.",
+    "loop": "you want one film or song to repeat, such as background video.",
+    "loop_all": "you want the whole queue to start again when it ends.",
+    "auto_shutdown": "SmoothCast should close itself once the last film ends.",
+    "notifications": "you want a record of finished, failed or offline events to look back on.",
+    "show_cover_art": "you want album art on the Live pane and the TV.",
+    "portal_screens": "phones and TVs in the house should act as screens or speakers.",
+    "house_pin_enabled": "people you do not trust share your Wi-Fi.",
+    "portal_link_youtube": "you want to add authorised YouTube links from the browser.",
+    "portal_link_magnet": "you want to add authorised public torrents from the browser.",
+    "mesh_remote_acquisition": "another computer in your mesh is better placed to fetch the file.",
+    "mesh_accept_acquisition": "you want trusted peers to use this computer for downloads.",
+    "mesh_backups": "you want a second copy of your own files on another computer at home.",
+    "idle_join_slate": "guests need an easy way to join the room from the TV.",
+    "check_release_updates": "you want to hear about new versions without checking.",
+    "release_check_verify": "you only want signed updates to be offered.",
+    "auto_update_installed": "this computer should stay current without you running updates.",
+    "lower_ffmpeg_priority": "converting video makes the computer sluggish.",
+    "jank_watchdog": "you are chasing a stall and want it recorded for a diagnostics bundle.",
+    "prefetch_next_item": "you want the next queued item to start sooner; it spends bandwidth and disk, and only while the playback buffer is healthy.",
+}
 
 
 def group_description(page: str, group: str) -> str:
@@ -79,6 +163,16 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "description": "High uses more processing; Data saver reduces bandwidth and resolution.",
         "kind": "choice", "default": "balanced",
         "apply_timing": "Applies to the next cast or transcode restart.",
+    },
+    "picture_enhancement": {
+        "group": "Picture and delivery",
+        "title": "Cast enhancement",
+        "description": "Optional CPU sharpening, denoise and deband filters. A selected filter requires video conversion; it does not change local preview or claim hardware acceleration.",
+        "kind": "choice", "default": "off", "web_only": True,
+        "choices": (("Off (preserve source)", "off"), ("Sharpen", "sharpen"),
+                    ("Denoise", "denoise"), ("Deband", "deband"),
+                    ("Restore (denoise, deband, sharpen)", "restore")),
+        "apply_timing": "Applies to the next Cast or transcode restart; the current direct Cast is not changed.",
     },
     "quality_auto": {
         "group": "Picture and delivery",
@@ -169,6 +263,25 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "choice", "default": "dialogue",
         "apply_timing": "Applies to the next cast or encoder restart.",
     },
+    "compressor_preset": {
+        "group": "Audio", "title": "Compressor preset",
+        "description": "Choose a dynamics preset for films, speech, late-night listening or gentle music processing. Applies only to Dialogue on the Cast encoder.",
+        "kind": "choice", "default": "legacy", "web_only": True,
+        "choices": (("Original multiband", "legacy"), *(
+            (label, name) for name, (label, _values) in dialogue_compressor.PRESETS.items()),
+            ("Custom", dialogue_compressor.CUSTOM)),
+        "apply_timing": "Applies to the next cast or encoder restart.",
+    },
+    **{dialogue_compressor.config_key(name): {
+        "group": "Audio", "title": "Compressor " + name.replace("_db", "").replace("_ms", "").replace("_", " "),
+        "description": "Custom compressor value"
+                       + (f" in {unit}" if unit else " (0 dry to 1 fully compressed)")
+                       + f", {low:g} to {high:g}; used when the compressor preset is Custom.",
+        "kind": "number", "default": default, "web_only": True,
+        "min": low, "max": high, "step": 0.1, **({"unit": unit} if unit else {}),
+        "apply_timing": "Applies to the next cast or encoder restart.",
+    } for name, (low, high, default) in dialogue_compressor.RANGES.items()
+        for unit in (dialogue_compressor.UNITS[name],)},
     "audio_gain": {
         "group": "Audio",
         "title": "Dialogue loudness boost",
@@ -184,12 +297,105 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "choice", "default": "off",
         "apply_timing": "Applies to the next cast or encoder restart.",
     },
+    "ducking_db": {
+        "group": "Audio",
+        "title": "Ducking level",
+        "description": "Planned level in dB (-24 to 0) that music or "
+                       "background audio drops by while dialogue is speaking; 0 means no ducking.",
+        "kind": "number", "default": -12.0,
+        "min": -24.0, "max": 0.0, "step": 1.0, "unit": "dB",
+        "apply_timing": "Applies to a later cast once encoder support lands; saved only: not yet applied.",
+    },
+    "subtitle_boost_db": {
+        "group": "Audio",
+        "title": "Subtitle dialogue boost",
+        "description": "Planned extra dialogue level in dB (0 to 12) while subtitles "
+                       "are on; 0 means no boost.",
+        "kind": "number", "default": 0.0,
+        "min": 0.0, "max": 12.0, "step": 1.0, "unit": "dB",
+        "apply_timing": "Applies to a later cast once encoder support lands; saved only: not yet applied.",
+    },
+    "audio_sync_ms": {
+        "group": "Audio",
+        "title": "Default lip-sync delay",
+        "description": "Default sound delay in ms (-5000 to 5000) for new casts. "
+                       "A saved per-film delay takes precedence; positive delays sound, "
+                       "negative brings it earlier, and 0 adds no default delay.",
+        "kind": "number", "default": 0.0,
+        "min": -5000.0, "max": 5000.0, "step": 50.0, "unit": "ms",
+        "apply_timing": "Applies to the next cast or encoder restart unless that film has a saved delay.",
+    },
     "music_autogain": {
         "group": "Audio",
         "title": "Music autogain",
         "description": "Match tracks to -16 LUFS.",
         "kind": "boolean", "default": False,
         "apply_timing": "Applies to the next cast or restart.",
+    },
+    "strip_mode": {
+        "group": "Audio",
+        "title": "Master strip mode",
+        "description": "Manual applies the saved Bass/Mid/Top/Trim values to Cast encodes. "
+                       "Autogain leaves these manual filters off until you set one away from 0; "
+                       "loudness normalisation is separate.",
+        "kind": "choice", "default": "autogain",
+        "choices": (("Autogain", "autogain"), ("Manual", "manual")),
+        "apply_timing": "Applies to the next cast or encoder restart.",
+    },
+    "strip_bass": {
+        "group": "Audio",
+        "title": "Master bass",
+        "description": "Low-shelf master strip level, -12 to +12 dB; 0 is neutral.",
+        "kind": "number", "default": 0.0,
+        "min": -12.0, "max": 12.0, "step": 0.5, "unit": "dB",
+        "apply_timing": "Applies to the room's filtered audio chain at the next (re)start.",
+    },
+    "strip_mid": {
+        "group": "Audio",
+        "title": "Master mid",
+        "description": "Peaking master strip level around 1 kHz, -12 to +12 dB; 0 is neutral.",
+        "kind": "number", "default": 0.0,
+        "min": -12.0, "max": 12.0, "step": 0.5, "unit": "dB",
+        "apply_timing": "Applies to the room's filtered audio chain at the next (re)start.",
+    },
+    "strip_top": {
+        "group": "Audio",
+        "title": "Master top",
+        "description": "High-shelf master strip level, -12 to +12 dB; 0 is neutral.",
+        "kind": "number", "default": 0.0,
+        "min": -12.0, "max": 12.0, "step": 0.5, "unit": "dB",
+        "apply_timing": "Applies to the room's filtered audio chain at the next (re)start.",
+    },
+    "strip_trim": {
+        "group": "Audio",
+        "title": "Master trim",
+        "description": "Master output gain, -12 to +12 dB; 0 is neutral.",
+        "kind": "number", "default": 0.0,
+        "min": -12.0, "max": 12.0, "step": 0.5, "unit": "dB",
+        "apply_timing": "Applies to the room's filtered audio chain at the next (re)start.",
+    },
+    "eq_preset": {
+        "group": "Audio",
+        "title": "Channel EQ preset",
+        "description": "Saved parametric EQ curve (flat, speech, warm vocal and others). The plot shows the filter response; a safety limiter stops boosts clipping. Applied to Cast encodes.",
+        "kind": "choice", "default": parametric_eq.DEFAULT, "web_only": True,
+        "choices": (*((label, name) for name, (label, _bands) in parametric_eq.PRESETS.items()),
+                    ("Custom", parametric_eq.CUSTOM)),
+        "apply_timing": "Applies to the next cast or encoder restart.",
+    },
+    "eq_bands": {
+        "group": "Audio",
+        "title": "Channel EQ bands",
+        "description": "Per-band type, frequency (20 Hz to 20 kHz), gain (-15 to +15 dB) and Q (0.1 to 10) of the custom curve. Saving bands selects the Custom preset. Applied to Cast encodes.",
+        "kind": "eq_bands", "default": "", "web_only": True,
+        "apply_timing": "Applies to the next cast or encoder restart.",
+    },
+    "eq_bypass": {
+        "group": "Audio",
+        "title": "Bypass channel EQ",
+        "description": "Switch the channel EQ off without losing its preset. Applied to Cast encodes.",
+        "kind": "boolean", "default": False, "web_only": True,
+        "apply_timing": "Applies to the next cast or encoder restart.",
     },
     "preferred_audio_languages": {
         "group": "Audio",
@@ -205,30 +411,39 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "languages", "default": [], "web_only": True,
         "apply_timing": "Applies to the next cast or encoder restart.",
     },
+    "language_overrides": {
+        "group": "Audio",
+        "title": "Per-series language overrides",
+        "description": "One series per line or separated by |, like: some show: audio=fr, en; subs=en. Empty clears them.",
+        "kind": "overrides", "default": "", "web_only": True,
+        "apply_timing": "Applies to the next cast or encoder restart.",
+    },
     "subs": {
         "group": "Captions",
         "title": "Subtitle source",
         "description": "Off, automatic sidecar/MKV, external file, or embedded MKV text.",
         "kind": "choice", "default": "auto",
-        "choices": (("Off", "off"), ("Automatic", "auto"), ("Embedded text", "embedded")),
+        # The shared desktop choices (#54), never a divergent subset: a saved
+        # ``pick`` (external file chosen in Folders) used to validate against this
+        # list, fail, and fall back to the default, so Settings showed "Automatic"
+        # for a setting that was really on "Choose a file…".
         "apply_timing": "Applies to the next cast or encoder restart.",
     },
     "external_duration_lookup": {
         "group": "Shared room",
         "title": "Look up external video duration",
-        "description": "Sends the exact public YouTube video ID to the isolated metadata worker. "
-                       "Off by default; never sends local filenames or private URLs.",
-        "kind": "boolean", "default": False,
+        "description": "Sends the exact public YouTube video ID to the isolated metadata worker, and lets "
+                       "the host fetch YouTube's caption text for a live transcript. On by default; disable to avoid sending public video IDs. Never sends private URLs or file paths.",
+        "kind": "boolean", "default": True,
         "apply_timing": "Applies to the next external video.",
     },
     "external_title_duration_lookup": {
         "group": "Shared room",
-        "title": "Estimate external film and episode duration",
-        "description": "When duration is missing, sends the receiver's recognised title and year "
-                       "or season/episode to Apple iTunes or TVmaze (tvmaze.com/api). "
-                       "Off by default; no private URLs or paths. Results are estimates.",
-        "kind": "boolean", "default": False,
-        "apply_timing": "Applies to the next external video.",
+        "title": "Look up media details and artwork",
+        "description": "Sends a receiver-reported title and, for songs, artist and album, plus any year or episode to fixed Apple, TVmaze and Wikidata catalogues for exact-match release year, runtime, genres, synopsis and verified information links. "
+                       "For local and mesh video, sends a parsed media title (including titles without a year), release year or series/episode identity for artwork; ambiguous matches are not accepted. No private paths, file bytes or stream URLs are sent. Turn off to disable catalogue artwork lookup; local artwork remains available. IMDb ratings are not scraped.",
+        "kind": "boolean", "default": True,
+        "apply_timing": "Applies to media artwork and the next external stream.",
     },
     "burn_subs": {
         "group": "Captions",
@@ -266,10 +481,18 @@ HOST_CONTROLS: dict[str, HostControl] = {
     },
     "autonext": {
         "group": "Queue behaviour",
-        "title": "Play next film automatically",
-        "description": "Advance to the next item without another click.",
-        "kind": "boolean", "default": False,
+        "title": "Autoplay next queue item",
+        "description": "Play the next item in Up Next when the current one finishes; stop at the end unless repeat is enabled.",
+        "kind": "boolean", "default": DEFAULT_AUTO_NEXT,
         "apply_timing": "Applies when the current item finishes.",
+    },
+    "skip_intro_auto": {
+        "group": "Queue behaviour",
+        "title": "Skip intros automatically",
+        "description": "When a file's chapters name an intro or recap, jump past it after a moment "
+                       "instead of only showing the Skip button. Needs the room open on one device.",
+        "kind": "boolean", "web_only": True, "default": False,
+        "apply_timing": "Applies from the next intro.",
     },
     "loop": {
         "group": "Queue behaviour",
@@ -291,6 +514,15 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "description": "Close SmoothCast when playback finishes; receiver behaviour follows the keep-casting setting.",
         "kind": "boolean", "default": False,
         "apply_timing": "Applies when the last queue item finishes.",
+    },
+    "sleep_fade_seconds": {
+        "group": "Queue behaviour",
+        "title": "Sleep timer fade-out",
+        "description": "Lowers the receiver volume over this many seconds before the sleep timer "
+                       "stops playback, then restores it. 0 turns the fade off.",
+        "kind": "number", "web_only": True, "default": 30,
+        "min": 0.0, "max": 600.0, "step": 1.0, "unit": "s", "integer": True,
+        "apply_timing": "Applies the next time the sleep timer is set.",
     },
     "notifications": {
         "group": "Playback alerts",
@@ -337,6 +569,20 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "default": True,
         "apply_timing": "Applies after a room restart.",
     },
+    "mesh_remote_acquisition": {
+        "group": "Shared room",
+        "title": "Use other rooms' workers to fetch links",
+        "description": "Lets this room hand authorised link downloads to trusted mesh peers.",
+        "kind": "boolean", "web_only": True, "default": True,
+        "apply_timing": "Applies to the next acquisition.",
+    },
+    "mesh_accept_acquisition": {
+        "group": "Shared room",
+        "title": "Fetch links for other rooms",
+        "description": "Lets trusted mesh peers use this computer's isolated worker to fetch authorised links.",
+        "kind": "boolean", "web_only": True, "default": True,
+        "apply_timing": "Applies to the next acquisition.",
+    },
     "idle_join_slate": {
         "group": "Shared room",
         "title": "Show join code on the TV when idle",
@@ -348,7 +594,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "portal_port": {
         "group": "Shared room",
         "title": "Room remote port",
-        "description": "High-range port used by phone links and QR codes. Change takes effect on the next launch.",
+        "description": "Automatic uses TCP 8080 on the selected LAN interface. Set a fixed high port only when needed.",
         "kind": "number", "default": 0,
         "min": 0.0, "max": 65535.0, "step": 1.0, "integer": True,
         "apply_timing": "Applies on the next launch.",
@@ -385,7 +631,83 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "default": False,
         "apply_timing": "Applies to the next scheduled update.",
     },
+    "lower_ffmpeg_priority": {
+        "group": "Picture and delivery",
+        "title": "Run FFmpeg at lower priority",
+        "description": "On by default. Keeps the computer responsive while converting video.",
+        "kind": "boolean", "web_only": True, "default": True,
+        "apply_timing": "Applies to the next encoder start.",
+    },
+    "cache_cap_mb": {
+        "group": "Picture and delivery",
+        "title": "Conversion scratch limit (MB)",
+        "description": "Largest scratch space one DLNA conversion may use. 0 means unlimited.",
+        "kind": "number", "web_only": True, "default": 8192,
+        "min": 0.0, "max": 1000000.0, "step": 256.0, "integer": True,
+        "apply_timing": "Applies to the next conversion.",
+    },
+    "mesh_backups": {
+        "group": "Shared room",
+        "title": "Back up my files to another computer",
+        "description": "Copies files you upload or torrent from this computer to another computer in "
+                       "your mesh, checked byte for byte. Guests' uploads are never copied. "
+                       "Each computer keeps at most 20 GB of backups.",
+        "kind": "boolean", "web_only": True, "default": False,
+        "apply_timing": "Applies within a minute.",
+    },
+    "mesh_cache_gb": {
+        "group": "Shared room",
+        "title": "Mesh cache size (GB)",
+        "description": "Most disk space this computer's mesh cache may use. Media sent with "
+                       "Upload and cast is cached in the background only while it fits; "
+                       "nothing already cached is removed to make room for it. 0 keeps nothing.",
+        "kind": "number", "web_only": True, "default": 20,
+        "min": 0.0, "max": 100000.0, "step": 1.0, "integer": True,
+        "apply_timing": "Applies to the next upload or mesh copy.",
+    },
+    "hls_port": {
+        "group": "Picture and delivery",
+        "title": "Streaming port",
+        "description": "Preferred port for the local video stream. A free port is used if it is taken.",
+        "kind": "number", "web_only": True, "default": 8767,
+        "min": 1024.0, "max": 65535.0, "step": 1.0, "integer": True,
+        "apply_timing": "Applies on the next launch.",
+    },
+    "jank_watchdog": {
+        "group": "Playback alerts",
+        "title": "Log interface stalls",
+        "description": "Off by default. Records when the main loop stalls, for diagnostics bundles.",
+        "kind": "boolean", "web_only": True, "default": False,
+        "apply_timing": "Applies on the next launch.",
+    },
+    "prefetch_next_item": {
+        "group": "Queue behaviour",
+        "title": "Prepare the next queued item early",
+        "description": "Off by default. Speeds up the start of the next item, but uses bandwidth and disk, "
+                       "and only while the playback buffer is healthy.",
+        "kind": "boolean", "web_only": True, "default": False,
+        "apply_timing": "Applies to the next queued item.",
+    },
 }
+
+# First step of splitting the mixed /api/settings route (#7615): keys that stay
+# host-only because they change machine reach, trust, updates or the room's own
+# admission. Every other catalogue key is a shared media/appearance control that
+# a later guest-readable route may expose; tests keep this list exhaustive.
+HOST_ADMIN_KEYS: frozenset[str] = frozenset({
+    "portal_port", "hls_port", "house_pin_enabled", "portal_screens",
+    "portal_link_youtube", "portal_link_magnet",
+    "mesh_remote_acquisition", "mesh_accept_acquisition", "mesh_cache_gb", "mesh_backups",
+    "cache_cap_mb", "auto_shutdown", "lower_ffmpeg_priority",
+    "update_channel", "check_release_updates", "release_check_verify",
+    "auto_update_installed", "external_duration_lookup",
+    "external_title_duration_lookup", "prefetch_next_item",
+})
+SHARED_MEDIA_KEYS: frozenset[str] = frozenset(HOST_CONTROLS) - HOST_ADMIN_KEYS
+# The sound controls guests may also change (owner 2026-12-25). Nothing else is writable by a guest.
+AUDIO_KEYS: frozenset[str] = frozenset(
+    key for key in SHARED_MEDIA_KEYS if HOST_CONTROLS[key]["group"] == "Audio")
+
 
 # Desktop Preferences that cannot cross the browser boundary because they name a
 # host filesystem path or are runtime state. Each stays reachable on the
@@ -408,10 +730,6 @@ HOST_LOCAL_ONLY: dict[str, dict[str, str]] = {
     "subtitle_search_folders": {
         "title": "Subtitle search folders",
         "reason": "Edited by the host in the Folders section; guests never see paths.",
-    },
-    "sleep_fade_seconds": {
-        "title": "Sleep timer fade",
-        "reason": "Sleep-timer runtime state, changed from the player.",
     },
     "sleep_timer_deadline": {
         "title": "Sleep timer deadline",
@@ -436,11 +754,103 @@ def _choices_for(key: str, descriptor: HostControl) -> tuple[tuple[str, str | in
     return preference_choices.OPTIONS[key]
 
 
+def _parse_overrides(value: object) -> dict[str, dict[str, list[str]]]:
+    """Parse ``series: audio=fr, en; subs=en`` entries (newline or ``|`` separated)."""
+    import language_prefs  # deferred: keep catalogue imports light
+    if isinstance(value, dict):
+        return language_prefs.clean_overrides(value)
+    if not isinstance(value, str) or len(value) > 8000:
+        raise HostSettingError("Enter overrides like: some show: audio=fr; subs=en")
+    result: dict[str, dict[str, list[str]]] = {}
+    for line in value.replace("|", "\n").splitlines():
+        if not line.strip():
+            continue
+        series, sep, rest = line.rpartition(":")
+        if not sep or not series.strip():
+            raise HostSettingError("Each override needs a series name, a colon, then audio= and/or subs=")
+        entry: dict[str, list[str]] = {}
+        for part in rest.split(";"):
+            if not part.strip():
+                continue
+            name, eq, langs = part.partition("=")
+            field = {"audio": "audio", "subs": "subtitles", "subtitles": "subtitles"}.get(name.strip().lower())
+            if not eq or field is None:
+                raise HostSettingError("Use audio=... and subs=... after the series name")
+            entry[field] = language_prefs.clean_languages([x.strip() for x in langs.split(",")])
+        if not any(entry.values()):
+            raise HostSettingError("Give at least one language for " + series.strip())
+        result[series.strip()] = entry
+    return language_prefs.clean_overrides(result)
+
+
+def _format_overrides(value: object) -> str:
+    import language_prefs
+    lines = []
+    for series, entry in language_prefs.clean_overrides(value).items():
+        parts = [f"{label}={', '.join(entry[field])}"
+                 for field, label in (("audio", "audio"), ("subtitles", "subs")) if entry.get(field)]
+        lines.append(f"{series}: " + "; ".join(parts))
+    return " | ".join(lines)
+
+
+def _compressor_snapshot_parameters(value: object) -> dict[str, object]:
+    """Require exactly the eight scalar compressor parameters, without partial updates."""
+    if not isinstance(value, dict) or set(value) != set(dialogue_compressor.RANGES):
+        raise HostSettingError("A compressor snapshot needs all eight parameters")
+    return {name: validate_host_setting(dialogue_compressor.config_key(name), value[name])[1]
+            for name in dialogue_compressor.RANGES}
+
+
+def _compressor_snapshot(value: dict) -> dict:
+    """Validated compare-and-set envelope for restoring a saved Custom compressor.
+
+    POST the existing compressor_preset key with an object containing parameters
+    and expected (preset and parameters observed before the restore). Ordinary
+    string preset selections keep their existing semantics. The HTTP and owner
+    boundaries both validate this envelope; normalization is idempotent.
+    """
+    if set(value) != {"parameters", "expected"}:
+        raise HostSettingError("A compressor snapshot needs parameters and expected settings")
+    expected = value["expected"]
+    if not isinstance(expected, dict) or set(expected) != {"preset", "parameters"}:
+        raise HostSettingError("A compressor snapshot needs the previous preset and parameters")
+    if not isinstance(expected["preset"], str):
+        raise HostSettingError("Choose one of the listed presets")
+    _, preset = validate_host_setting("compressor_preset", expected["preset"])
+    return {"parameters": _compressor_snapshot_parameters(value["parameters"]),
+            "expected": {"preset": preset,
+                         "parameters": _compressor_snapshot_parameters(expected["parameters"])}}
+
+
+def _eq_snapshot_state(value: object) -> dict:
+    """Validate the complete EQ state; nested write envelopes are not states."""
+    if not isinstance(value, dict) or set(value) != {"preset", "bands", "bypass"}:
+        raise HostSettingError("An EQ snapshot needs a preset, bands and bypass state")
+    if not isinstance(value["preset"], str):
+        raise HostSettingError("Choose one of the listed EQ presets")
+    _, preset = validate_host_setting("eq_preset", value["preset"])
+    _, bands = validate_host_setting("eq_bands", value["bands"])
+    _, bypass = validate_host_setting("eq_bypass", value["bypass"])
+    return {"preset": preset, "bands": bands, "bypass": bypass}
+
+
+def _eq_snapshot(value: dict) -> dict:
+    """Validate both sides of an atomic EQ compare-and-set operation."""
+    if set(value) != {"state", "expected"}:
+        raise HostSettingError("An EQ snapshot needs state and expected settings")
+    return {"state": _eq_snapshot_state(value["state"]),
+            "expected": _eq_snapshot_state(value["expected"])}
+
+
 def validate_host_setting(key: object, value: object) -> tuple[str, object]:
     """Validate the host-authorized allowlist and exact value types."""
     if not isinstance(key, str) or key not in HOST_CONTROLS:
         raise HostSettingError("That host setting cannot be changed from the web room")
     descriptor = HOST_CONTROLS[key]
+    if key == "compressor_preset" and isinstance(value, dict):
+        return key, _compressor_snapshot(value)
+    if key == "eq_preset" and isinstance(value, dict):
+        return key, _eq_snapshot(value)
     if descriptor["kind"] == "languages":
         if isinstance(value, str):
             value = [part for part in value.replace(";", ",").split(",")]
@@ -449,6 +859,15 @@ def validate_host_setting(key: object, value: object) -> tuple[str, object]:
             raise HostSettingError("Enter language names or codes separated by commas")
         import language_prefs  # deferred: keep catalogue imports light
         return key, language_prefs.clean_languages([item.strip() for item in value])
+    if descriptor["kind"] == "overrides":
+        return key, _parse_overrides(value)
+    if descriptor["kind"] == "eq_bands":
+        if value == "" or (isinstance(value, list) and not value):
+            return key, []  # no custom bands: the chosen preset applies
+        try:
+            return key, parametric_eq.parse_bands(value)
+        except ValueError as exc:
+            raise HostSettingError(str(exc)) from exc
     if descriptor["kind"] == "boolean":
         if type(value) is not bool:
             raise HostSettingError("That setting must be on or off")
@@ -461,14 +880,14 @@ def validate_host_setting(key: object, value: object) -> tuple[str, object]:
             raise HostSettingError(message)
         try:
             number = float(cast("int | float | str", value))
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise HostSettingError(message) from exc
         if not math.isfinite(number) or not low <= number <= high:
             raise HostSettingError(message)
         if descriptor.get("integer"):
             number = int(round(number))
             if key == "portal_port" and number != 0 and not 49152 <= number <= 65535:
-                raise HostSettingError("Choose 0 for a random port or a value from 49152 to 65535")
+                raise HostSettingError("Choose 0 for automatic port 8080 or a value from 49152 to 65535")
         return key, number
     for _label, choice in _choices_for(key, descriptor):
         if type(choice) is type(value) and choice == value:
@@ -486,7 +905,18 @@ def host_setting_values(config: object) -> dict[str, object]:
     result: dict[str, object] = {}
     for key, descriptor in HOST_CONTROLS.items():
         value = values.get(key, descriptor["default"])
+        if key == "portal_port" and values.get("portal_port_custom") is not True:
+            value = 0
+        if descriptor["kind"] == "overrides":
+            result[key] = _format_overrides(value)
+            continue
+        if descriptor["kind"] == "eq_bands":
+            result[key] = parametric_eq.format_bands(value)
+            continue
         try:
+            # A snapshot is a write envelope, never a persisted preset or a read value.
+            if key in ("compressor_preset", "eq_preset") and not isinstance(value, str):
+                raise HostSettingError("Choose one of the listed presets")
             _key, safe = validate_host_setting(key, value)
         except ValueError:
             safe = descriptor["default"]
@@ -502,6 +932,81 @@ def page_for_group(group: str) -> str:
     raise KeyError(f"Unknown Preferences group: {group}")
 
 
+# Settings that are best left at their defaults unless the user has a specific need.
+ADVANCED_SETTING_REASONS = {
+    "rotation": "Change only for sideways or upside-down video; rotation needs conversion.",
+    "aspect_override": "Change if a source has incorrect aspect metadata or you deliberately want to fill the screen.",
+    "direct": "Disable to force conversion when a receiver cannot play an otherwise compatible file.",
+    "auto_crop": "Enable for films with unwanted baked-in black bars; detection adds startup work.",
+    "auto_deinterlace": "Enable for older television or camcorder footage with visible combing.",
+    "picture_brightness": "Raise for a dark picture or lower if shadows look washed out.",
+    "picture_contrast": "Raise for a flat picture or lower if highlights and shadows lose detail.",
+    "picture_saturation": "Raise for muted colours or lower if colours look unnatural.",
+    "picture_hue": "Change only to correct a noticeable colour cast; zero preserves the original hues.",
+    "audio_gain": "Raise if dialogue remains too quiet; reduce if speech sounds overprocessed.",
+    "audio_loudness": "Enable to reduce volume differences between programmes.",
+    "music_autogain": "Enable if consecutive songs have noticeably different loudness.",
+    "language_overrides": "Use when one series needs different languages from your general preferences.",
+    "burn_subs": "Enable if a television cannot display the separate text track.",
+    "external_title_duration_lookup": "Disable to stop online title, artwork and metadata lookups; cached and receiver-reported details still work.",
+    "portal_port": "Keep 0 to prefer 8080 and retry it at startup; set a fixed high port only for a planned network configuration.",
+    "hls_port": "Change only to avoid a port conflict or satisfy a local firewall configuration.",
+    "mesh_cache_gb": "Raise to keep more media ready on this computer for the mesh; lower to reserve disk space for other uses.",
+    "cache_cap_mb": "Raise for large conversions when disk space permits; lower to reserve space for other applications.",
+    "lower_ffmpeg_priority": "Disable only on a dedicated encoder if conversion is too slow; other applications may become less responsive.",
+    "release_check_verify": "Keep enabled unless you deliberately administer an alternative trust policy.",
+    "jank_watchdog": "Enable when investigating interface stalls; normally leave diagnostic logging off.",
+    "mesh_remote_acquisition": "Disable if link downloads must stay on this computer.",
+    "mesh_accept_acquisition": "Disable if this computer must not spend resources downloading for other rooms.",
+    "mesh_backups": "Enable to protect your files against one computer failing; it spends bandwidth and disk on the other computer.",
+}
+
+
+def page_anchor(page: str) -> str:
+    """Stable in-page anchor id for a Preferences page, e.g. ``settings-sound-subtitles``."""
+    return "settings-" + "-".join("".join(c if c.isalnum() else " " for c in page.lower()).split())
+
+
+# Jump targets for the Settings pane (#3148): (label, ((anchor id, ...))). The first anchor present
+# and visible wins at runtime; every id must exist in the rendered pane (tests enforce it).
+SETTINGS_JUMP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("You and this browser", ("settingsYou",)),
+    ("Playback and picture", ("settings-playback",)),
+    ("Sound and subtitles", ("settings-sound-subtitles",)),
+    ("Appearance and updates", ("settings-appearance",)),
+    ("Library and folders", ("hostFolders",)),
+    ("Room and receivers", ("roomAccessPanel", "roomLockPanel", "hostReceiversPanel")),
+    ("Torrent sources and trackers", ("magnetSettingsPanel",)),
+    ("Online film discovery", ("tmdbPanel",)),
+    ("Maintenance and diagnostics", ("hostMaintenance", "hostTransfer")),
+    ("Kept on the computer", ("hostLocalSettings",)),
+)
+
+
+def settings_jump_html() -> str:
+    """Anchor navigation plus a filter box for the long Settings pane.
+
+    Links to sections the viewer cannot see (a guest, or a host panel still
+    loading) are hidden by the page script; the sections stay in the document.
+    """
+    links = "".join(
+        f'<a href="#{escape(targets[0])}" data-settings-jump="{escape(" ".join(targets))}">{escape(label)}</a>'
+        for label, targets in SETTINGS_JUMP_GROUPS
+    )
+    options = "".join(
+        f'<option value="{escape(targets[0])}">{escape(label)}</option>'
+        for label, targets in SETTINGS_JUMP_GROUPS
+    )
+    return ('<div id="settingsJump" class="settings-jump" role="navigation" aria-label="Settings sections">'
+            '<label for="settingsFilter">Find a setting</label>'
+            '<input id="settingsFilter" type="search" autocomplete="off" maxlength="60" '
+            'placeholder="Search settings" aria-describedby="settingsFilterStatus">'
+            '<span id="settingsFilterStatus" class="field-hint" role="status" aria-live="polite"></span>'
+            '<label for="settingsGroupSelect" class="settings-jump-select">Section</label>'
+            f'<select id="settingsGroupSelect" class="settings-jump-select">{options}</select>'
+            f'<span class="settings-jump-links">{links}</span></div>')
+
+
 def host_controls_html() -> str:
     """Host-only controls; values arrive only after host authorization.
 
@@ -514,6 +1019,12 @@ def host_controls_html() -> str:
         help_id = ident + "-help"
         if descriptor["kind"] == "boolean":
             control = f'<input id="{ident}" type="checkbox" aria-describedby="{help_id}">'
+        elif descriptor["kind"] == "overrides":
+            control = (f'<input id="{ident}" type="text" maxlength="2000" autocomplete="off" '
+                       f'spellcheck="false" aria-describedby="{help_id}">')
+        elif descriptor["kind"] == "eq_bands":
+            control = (f'<input id="{ident}" type="text" maxlength="2000" autocomplete="off" '
+                       f'spellcheck="false" aria-describedby="{help_id}">')
         elif descriptor["kind"] == "languages":
             control = (f'<input id="{ident}" type="text" maxlength="200" autocomplete="off" '
                        f'spellcheck="false" aria-describedby="{help_id}">')
@@ -531,7 +1042,9 @@ def host_controls_html() -> str:
             control = f'<select id="{ident}" aria-describedby="{help_id}">{options}</select>'
         if descriptor["kind"] == "boolean":
             default_text = "On by default" if descriptor["default"] else "Off by default"
-        elif descriptor["kind"] == "languages":
+        elif descriptor["kind"] == "eq_bands":
+            default_text = "Default: none (uses the chosen preset)"
+        elif descriptor["kind"] in ("languages", "overrides"):
             default_text = "Default: none (file default)"
         elif descriptor["kind"] == "number":
             unit = cast(str, descriptor.get("unit", ""))
@@ -543,27 +1056,36 @@ def host_controls_html() -> str:
                 and value == descriptor["default"]
             )
             default_text = "Default: " + default_label
+        reason = ADVANCED_SETTING_REASONS.get(key)
+        advanced = ' <small class="setting-advanced">Advanced</small>' if reason else ""
+        explanation = f'{descriptor["description"]} {default_text}. {descriptor["apply_timing"]}'
+        if key in SETTING_WHY:
+            explanation += " Why use it: " + SETTING_WHY[key]
+        if reason:
+            explanation += " When to change: " + reason
         field_html = (
-            f'<label class="host-setting" for="{ident}"><strong>{escape(descriptor["title"])}</strong>'
-            f'{control}<span id="{help_id}" class="field-hint">{escape(descriptor["description"])} '
-            f'{escape(default_text)} · {escape(descriptor["apply_timing"])}</span></label>'
+            f'<label class="host-setting" for="{ident}"><strong>{escape(descriptor["title"])}'
+            f'{advanced} <span class="setting-default">{escape(default_text)}</span></strong>{control}'
+            f'<span id="{help_id}" class="field-hint setting-tooltip" role="tooltip">'
+            f'{escape(explanation)}</span></label>'
         )
         page_groups = pages.setdefault(page_for_group(descriptor["group"]), {})
         page_groups.setdefault(descriptor["group"], []).append(field_html)
     sections = []
     for page, groups in pages.items():
         group_sections = "".join(
-            f'<section aria-label="{escape(group)} settings"><h5>{escape(group)}</h5>'
+            f'<section class="settings-group" aria-label="{escape(group)} settings"><h5>{escape(group)}</h5>'
+            f'<p class="settings-group-description">{escape(group_description(page, group))}</p>'
             f'<div class="host-setting-grid">{"".join(items)}</div></section>'
             for group, items in groups.items()
         )
         sections.append(
-            f'<section aria-label="{escape(page)} settings"><h4>{escape(page)}</h4>'
+            f'<section id="{page_anchor(page)}" aria-label="{escape(page)} settings"><h4>{escape(page)}</h4>'
             f'{group_sections}</section>'
         )
     return ('<section id="hostSettingsControls" class="preference-map" hidden '
             'aria-labelledby="hostSettingsHeading"><h4 id="hostSettingsHeading">Host playback and appearance</h4>'
-            '<p>Changes save to the SmoothCast computer. Each setting explains when it takes effect.</p>'
+            '<p>Changes save to the SmoothCast computer. Hover over a setting or focus its control for an explanation, default and when it takes effect.</p>'
             + "".join(sections)
             + '<p id="hostSettingsStatus" class="field-hint" role="status" aria-live="polite"></p></section>')
 
@@ -602,5 +1124,7 @@ def web_overview_html() -> str:
         )
     import portal_host_folders_panel  # deferred: keeps this module import-light
     import portal_host_maintenance
+    import portal_host_transfer_panel
     return ("".join(sections) + host_controls_html() + portal_host_folders_panel.panel_html()
-            + portal_host_maintenance.panel_html() + host_local_html())
+            + portal_host_maintenance.panel_html() + portal_host_transfer_panel.panel_html()
+            + host_local_html())

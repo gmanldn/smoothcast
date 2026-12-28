@@ -5,6 +5,7 @@ independently authenticated browser clients without GTK, sleeps, or receivers.
 """
 from __future__ import annotations
 
+from html.parser import HTMLParser
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -499,6 +500,49 @@ def test_pin_still_required_by_default():
         assert status == 401
         status, reply, _ = harness.request("GET", "/api/config")
         assert reply["pin_required"] is True
+    finally:
+        harness.close()
+
+
+@pytest.mark.parametrize("pin_required", [True, False])
+def test_screen_join_form_matches_room_pin_policy(pin_required):
+    class PinFields(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.label = {}
+            self.field = {}
+
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if tag == "label" and attrs.get("for") == "pin":
+                self.label = attrs
+            if tag == "input" and attrs.get("id") == "pin":
+                self.field = attrs
+
+    harness = RoomHarness(count=1, pin_required=pin_required)
+    try:
+        # Re-read the same endpoint after changing room policy; no cached
+        # template should impose the previous room's PIN requirement.
+        for required in (pin_required, not pin_required):
+            harness.server.pin_required = required
+            conn = HTTPConnection("127.0.0.1", harness.server.server_address[1], timeout=3)
+            try:
+                conn.request("GET", "/screen", headers={"Host": harness.host})
+                response = conn.getresponse()
+                assert response.status == 200
+                html = response.read().decode()
+            finally:
+                conn.close()
+            parsed = PinFields()
+            parsed.feed(html)
+            assert parsed.field["id"] == "pin"
+            assert parsed.label["for"] == "pin"
+            assert ("required" in parsed.field) is required
+            assert ("disabled" in parsed.field) is not required
+            assert ("hidden" in parsed.field) is not required
+            assert ("hidden" in parsed.label) is not required
+            assert parsed.field["pattern"] == "[0-9]{6}"
+            assert "Your session ended. Enter the room PIN again." not in html
     finally:
         harness.close()
 

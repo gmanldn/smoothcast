@@ -24,7 +24,9 @@ def _within(observed: object, wanted: object, tolerance: float) -> bool:
     NaN/inf, a bool or an int beyond float range (``abs(10**400 - 1.0)`` overflows).
     """
     try:
-        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (observed, wanted)):
+        if isinstance(observed, bool) or not isinstance(observed, (int, float)):
+            return False
+        if isinstance(wanted, bool) or not isinstance(wanted, (int, float)):
             return False
         return abs(float(observed) - float(wanted)) <= tolerance  # NaN compares False
     except OverflowError:

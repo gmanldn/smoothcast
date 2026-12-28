@@ -55,10 +55,29 @@ class ReceiverReportTests(unittest.TestCase):
                 self.assertNotIn("model", receiver)
 
     def test_gui_diagnostics_action_passes_the_active_receiver(self):
-        from gui_source import legacy_self
-        source = legacy_self((ROOT / "src" / "cast_lifecycle.py").read_text("utf-8"))
-        self.assertIn("diagnostics.receiver_report(self._dlna_renderer()", source)
-        self.assertIn("receiver=receiver", source)
+        import cast_lifecycle
+        dlna = SimpleNamespace(model="BRAVIA X")
+        cast = SimpleNamespace(model="Chromecast HD", manufacturer="Google Inc.", name="Kitchen")
+        window = SimpleNamespace(
+            console_lines=["line"], cfg={"device": "Kitchen"},
+            devices=[SimpleNamespace(name="Other"), cast],
+            _dlna_renderer=lambda: dlna, toast=lambda *a, **k: None)
+        jobs = []
+        controller = cast_lifecycle.LifecycleController.__new__(cast_lifecycle.LifecycleController)
+        controller.w = window
+        with mock.patch.object(cast_lifecycle.Async, "run",
+                               side_effect=lambda work, **kw: jobs.append(work)), \
+             mock.patch.object(diagnostics, "export") as export:
+            controller.action_save_diagnostics()
+            jobs[0]()
+        self.assertEqual(export.call_args.kwargs["receiver"], {"protocol": "dlna", "model": "BRAVIA X"})
+        window._dlna_renderer = lambda: None
+        with mock.patch.object(cast_lifecycle.Async, "run",
+                               side_effect=lambda work, **kw: jobs.append(work)), \
+             mock.patch.object(diagnostics, "export") as export:
+            controller.action_save_diagnostics()
+            jobs[1]()
+        self.assertEqual(export.call_args.kwargs["receiver"]["model"], "Chromecast HD")
 
 
 class TemplateAndDocTests(unittest.TestCase):

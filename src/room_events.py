@@ -10,6 +10,7 @@ produces numbered, replayable events. State is only ever changed by
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Protocol
 from dataclasses import dataclass, replace, field
 
@@ -36,10 +37,39 @@ class QueueState:
     revision: int = 0
 
 
+def _valid_index(value, size: int) -> bool:
+    return _is_index(value) and 0 <= value < size
+
+
+def _validate(state: QueueState, event: Event) -> None:
+    """Reject a malformed event before any mutation (a corrupt journal must not half-apply)."""
+    kind, data, size = event.kind, event.data, len(state.items)
+    if not isinstance(data, (tuple, list)):
+        raise ValueError(f"event {event.seq} data must be a sequence")
+    if kind in ("added", "replaced"):
+        if any(not isinstance(item, str) for item in data):
+            raise ValueError(f"event {event.seq} carries a non-path item")
+        if kind == "added" and (not data or any(not item for item in data)):
+            raise ValueError(f"event {event.seq} adds an empty path")
+    elif kind == "removed":
+        if (not data or len(set(data)) != len(data)
+                or any(not _valid_index(index, size) for index in data)):
+            raise ValueError(f"event {event.seq} removes an invalid index")
+    elif kind == "moved":
+        if len(data) != 2 or any(not _valid_index(index, size) for index in data):
+            raise ValueError(f"event {event.seq} moves an invalid index")
+    elif kind == "cleared":
+        if data:
+            raise ValueError(f"event {event.seq} clears with a payload")
+    else:
+        raise ValueError(f"unknown event kind {kind!r}")
+
+
 def apply(state: QueueState, event: Event) -> None:
-    """The only mutation path for ``QueueState``."""
+    """The only mutation path for ``QueueState``. Atomic: a rejected event changes nothing."""
     if event.seq != state.revision + 1:
         raise ValueError(f"event {event.seq} does not follow revision {state.revision}")
+    _validate(state, event)
     if event.kind == "added":
         state.items.extend(event.data)
     elif event.kind == "removed":
@@ -54,11 +84,21 @@ def apply(state: QueueState, event: Event) -> None:
         state.items.insert(dst, state.items.pop(src))
     elif event.kind == "replaced":
         state.items[:] = event.data
-    elif event.kind == "cleared":
-        state.items.clear()
     else:
-        raise ValueError(f"unknown event kind {event.kind!r}")
+        state.items.clear()
     state.revision = event.seq
+
+
+def index_beside(items: Iterable[str], item: str, beside) -> int | None:
+    """Where ``item`` lands next to the first neighbour still queued; None if none is.
+
+    The index is counted without ``item``, which is how every store applies a move.
+    """
+    others = [entry for entry in items if entry != item]
+    for side, neighbour in beside:
+        if neighbour in others:
+            return others.index(neighbour) + (side == "after")
+    return None
 
 
 def replay(events) -> QueueState:
@@ -153,7 +193,10 @@ class QueueStore:
             return self._seen[command_id]
         if expected_revision is not None and expected_revision != self.state.revision:
             return ()  # stale: not remembered, so the caller may retry with a fresh fence
-        events = tuple(replace(e, cid=command_id) for e in self._events_for(kind, args))  # may be empty: a validated no-op
+        try:
+            events = tuple(replace(e, cid=command_id) for e in self._events_for(kind, args))
+        except (IndexError, TypeError) as exc:  # missing/wrongly-shaped command arguments
+            raise ValueError(f"malformed {kind!r} command: {exc}") from exc
         for event in events:
             apply(self.state, event)
             self.log.append(event)
@@ -174,6 +217,22 @@ class QueueStore:
                 if isinstance(p, str) and p and p not in items))
             if new:
                 yield Event(seq, "added", new)
+        elif kind == "add_at":
+            # Durable priority enqueue (#4407): insert new paths at an explicit
+            # position (0 = front, len(items) = end) instead of always appending.
+            # One "replaced" event keeps the resulting order replayable and the
+            # command idempotent, exactly like the other single-event commands.
+            position = args[1]
+            if not _is_index(position):
+                raise ValueError("add_at needs an integer position")
+            new = tuple(dict.fromkeys(
+                p for p in _path_list(args[0])
+                if isinstance(p, str) and p and p not in items))
+            if new:
+                at = max(0, min(position, len(items)))
+                ordered = list(items)
+                ordered[at:at] = new
+                yield Event(seq, "replaced", tuple(ordered))
         elif kind == "remove":
             index = args[0]
             if _is_index(index) and 0 <= index < len(items):

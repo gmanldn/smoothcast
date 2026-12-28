@@ -5,7 +5,12 @@ Text reaches the DOM only through ``textContent``/attributes, never ``innerHTML`
 """
 from __future__ import annotations
 
+import re
+
 import design_tokens
+import portal_reduce_motion
+import portal_screen_karaoke_js
+import smoothcast_assets
 import ui_tokens
 import version
 
@@ -15,10 +20,60 @@ KNOWN_MIMES_JS = (
 )
 
 
-def screen_page() -> bytes:
-    return (_SCREEN_HTML.replace("__MIMES__", KNOWN_MIMES_JS)
+STANDALONE_BUTTON_CSS = r"""
+/* Standalone /screen and /nodes share the room's canonical button roles. */
+button:not(.ghost):not(.update-btn){
+  background:linear-gradient(135deg,var(--entry-fill),var(--entry-fill-end));color:var(--entry-text)
+}
+:is(button.ghost,.home-link,.home-btn,.update-btn){
+  background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text)
+}
+:is(button,.home-link,.home-btn,.update-btn){
+  border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);
+  box-shadow:0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent);
+  transition:opacity .3s,filter 160ms ease,box-shadow 160ms ease
+}
+:is(button,.home-link,.home-btn,.update-btn):focus-visible{
+  outline:3px solid var(--button-focus);outline-offset:3px
+}
+:is(button,.home-link,.home-btn,.update-btn):hover:not(:disabled):not([aria-disabled=true]){
+  filter:brightness(1.07);box-shadow:0 0 12px color-mix(in srgb,var(--button-glow) 40%,transparent)
+}
+button:not(.ghost):not(.update-btn):disabled,button.ghost:disabled,button.update-btn:disabled{
+  background:var(--button-disabled);color:var(--button-disabled-text);box-shadow:none;filter:none;opacity:1
+}
+@media(prefers-contrast:more),(forced-colors:active),(prefers-reduced-transparency:reduce){
+  button:not(.ghost):not(.update-btn){background:var(--entry-fill)}
+  :is(button.ghost,.home-link,.home-btn,.update-btn){background:var(--button-glass-from)}
+  :is(button,.home-link,.home-btn,.update-btn),:is(button,.home-link,.home-btn,.update-btn):hover:not(:disabled):not([aria-disabled=true]){box-shadow:none;filter:none}
+  button:not(.ghost):not(.update-btn):disabled,button.ghost:disabled,button.update-btn:disabled{
+    background:var(--button-disabled);color:var(--button-disabled-text)
+  }
+}
+@media(prefers-reduced-motion:reduce){
+  :is(button,.home-link,.home-btn,.update-btn){transition:none}
+}
+html[data-sc-reduce-motion] :is(button,.home-link,.home-btn,.update-btn){transition:none}
+"""
+
+
+def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_build: str = "") -> bytes:
+    """The standalone screen page. ``client_schema`` and ``client_build`` are the room's
+    current page identity: joining is a browser write, and the room refuses browser
+    writes that do not say which build they came from."""
+    return (_SCREEN_HTML.replace("/*KARAOKE_JS*/\n", portal_screen_karaoke_js.KARAOKE_JS)
+            .replace("__MIMES__", KNOWN_MIMES_JS)
+            .replace("__SC_SCREEN_SCHEMA__", str(int(client_schema)))
+            .replace("__SC_SCREEN_BUILD__", client_build if re.fullmatch(r"[0-9A-Za-z.+_-]{0,64}", client_build) else "")
+            .replace("__SC_MOTION_KEY__", portal_reduce_motion.PREFERENCE_KEY)
+            .replace("__SC_MOTION_ATTR__", portal_reduce_motion.ATTRIBUTE)
+            .replace("__SCREEN_PIN_LABEL_ATTRS__", "" if pin_required else " hidden")
+            .replace("__SCREEN_PIN_INPUT_ATTRS__", " required" if pin_required else " hidden disabled")
             .replace("__SC_VERSION__", version.identity_label())
-            .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())).encode("utf-8")
+            .replace("__SC_SCREEN_JOIN_BRAND__", smoothcast_assets.brand_svg("scScreenJoin"))
+            .replace("__SC_SCREEN_START_BRAND__", smoothcast_assets.brand_svg("scScreenStart"))
+            .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
+            .replace("/*STANDALONE_BUTTONS*/", STANDALONE_BUTTON_CSS)).encode("utf-8")
 
 
 def panel_html() -> str:
@@ -29,30 +84,44 @@ def panel_html() -> str:
 _SCREEN_HTML = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="color-scheme" content="dark light"><meta name="theme-color" content="#101722" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#f4f7fb" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="dark light"><meta name="theme-color" content="#141A21" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#F5F7F8" media="(prefers-color-scheme: light)">
 <title>SmoothCast Screen</title>
+<script id="scScreenMotion">(()=>{
+  const key="__SC_MOTION_KEY__",attr="__SC_MOTION_ATTR__",root=document.documentElement;
+  function apply(){
+    try{
+      if(localStorage.getItem(key)==="1")root.setAttribute(attr,"1");
+      else root.removeAttribute(attr);
+    }catch(_){}
+  }
+  apply();
+  window.addEventListener("storage",event=>{
+    try{if(event.storageArea===localStorage&&(event.key===key||event.key===null))apply()}catch(_){}
+  });
+})();</script>
 <style>/*TOKENS*/
 :root{font:var(--sc-type-body)/1.4 var(--sc-font-family)}
 *{box-sizing:border-box}html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--text);overflow:hidden;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 .stage{position:fixed;inset:0;display:grid;justify-items:center;align-items:start;align-items:safe center;overflow:auto;padding:max(20px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
-.card{width:min(30rem,100%);background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-lg);padding:28px;box-shadow:0 24px 60px rgba(0,0,0,.5)}
-.brand{display:flex;align-items:center;gap:12px;margin-bottom:6px}
-.logo{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,var(--accent),var(--vote-on));display:grid;place-items:center;font-weight:800;color:var(--on-accent);font-size:1.25rem}
-h1{font-size:1.35rem;margin:0;letter-spacing:-.02em}p{color:var(--muted);line-height:1.5;margin:.5rem 0}
-label{display:block;margin:16px 0 6px;font-size:.9rem;color:var(--muted)}
+.card{width:min(30rem,100%);background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-lg);padding:28px;box-shadow:none}
+.brand{display:flex;align-items:center;gap:var(--sc-space-md);margin-bottom:6px}
+.logo{width:40px;height:40px;border-radius:var(--sc-radius-sm);background:var(--media-surface);display:grid;place-items:center}
+.logo svg{width:30px;height:30px}
+h1{font-size:1.4rem;margin:0;letter-spacing:-.025em;font-weight:800}p{color:var(--muted);line-height:1.5;margin:.5rem 0}
+label{display:block;margin:var(--sc-space-lg) 0 6px;font-size:.9rem;color:var(--muted)}
 input{width:100%;min-height:52px;font:inherit;color:var(--text);background:var(--input);border:1px solid var(--border);border-radius:var(--sc-radius-md);padding:10px 14px}
 #pin{letter-spacing:.3em;font-size:1.3rem;text-align:center}
-button{font:inherit;font-weight:700;min-height:52px;border:0;border-radius:var(--sc-radius-md);padding:0 22px;color:var(--on-accent);background:var(--accent);cursor:pointer;width:100%;margin-top:18px}
+button{font:inherit;font-weight:700;min-height:52px;border:0;border-radius:var(--sc-radius-md);padding:0 var(--sc-space-xl);color:var(--on-accent);background:var(--accent);cursor:pointer;width:100%;margin-top:18px}
 button:disabled{opacity:.65;cursor:wait}
-button.ghost{background:var(--nav);color:var(--on-nav);width:auto;margin:0;min-height:44px;padding:0 16px}
+button.ghost{background:var(--nav);color:var(--on-nav);width:auto;margin:0;min-height:44px;padding:0 var(--sc-space-lg)}
 button:focus-visible,input:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 .err{color:var(--danger);min-height:1.4em;margin:.6rem 0 0}
 .big{font-size:clamp(1.6rem,5vw,2.6rem);font-weight:750;letter-spacing:-.03em;margin:0;display:flex;align-items:center;justify-content:center;gap:.6rem}
 .slate{text-align:center;max-width:44rem}
-.join-qr{margin:24px auto 0;max-width:min(26rem,90vw);display:grid;justify-items:center;gap:4px}
-.join-qr img{display:block;width:min(180px,36vw);height:auto;aspect-ratio:1;background:var(--qr-paper);border:8px solid var(--qr-paper);border-radius:10px}
+.join-qr{margin:24px auto 0;max-width:min(26rem,90vw);display:grid;justify-items:center;gap:var(--sc-space-xs)}
+.join-qr img{display:block;width:min(180px,36vw);height:auto;aspect-ratio:1;background:var(--qr-paper);border:8px solid var(--qr-paper);border-radius:var(--sc-radius-sm)}
 .join-qr strong{color:var(--text);overflow-wrap:anywhere}
 /* Idle with items still queued: small corner code. Queue empty: large centred code (#420). */
 #slate.corner .join-qr{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));margin:0;max-width:11rem;font-size:.8rem;text-align:center}
@@ -72,20 +141,37 @@ video{width:100%;height:100%;object-fit:contain;background:rgb(0,0,0)}
 .paused .bars i{animation-play-state:paused}
 @keyframes eq{50%{height:100%}}
 @media(prefers-reduced-motion:reduce){.bars i,.dot{animation:none}}
-#hud{position:absolute;left:0;right:0;bottom:0;padding:16px max(22px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(22px,env(safe-area-inset-left));background:var(--media-surface);color:var(--media-text);transition:opacity .3s}
+html[__SC_MOTION_ATTR__] .bars i,html[__SC_MOTION_ATTR__] .dot{animation:none}
+#karaokeView{position:absolute;inset:auto 5% 24%;display:grid;justify-items:center;gap:var(--sc-space-sm);pointer-events:none;text-align:center}
+#karaokeView p{margin:0;max-width:100%;overflow-wrap:anywhere;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-sm) var(--sc-space-lg)}
+#karaokeLine{font-size:clamp(1.4rem,5vw,3.6rem);font-weight:800;line-height:1.25}
+#karaokeNext{font-size:clamp(1rem,2.6vw,1.8rem);opacity:.85}
+#karaokeLine .sung{color:var(--accent);text-decoration:underline;text-underline-offset:.12em}
+#karaokeCadence{width:min(100%,42rem);box-sizing:border-box;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs) var(--sc-space-lg);text-align:center}
+#karaokeCadenceRail{height:34px;position:relative;margin:0 10px 2px;border-bottom:2px solid var(--media-text)}
+#karaokeBall{position:absolute;left:var(--cadence-x,0%);bottom:0;width:18px;height:18px;border:2px solid var(--media-text);border-radius:50%;background:var(--accent);transform:translate(-50%,var(--cadence-y,0px));box-shadow:0 0 9px var(--accent)}
+#karaokeCadenceLabel{font-size:.75rem;font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:reduce){#karaokeBall{transform:translate(-50%,0)}}
+html[__SC_MOTION_ATTR__] #karaokeBall{transform:translate(-50%,0)}
+#karaokeControls{display:flex;align-items:center;gap:var(--sc-space-xs);flex-wrap:wrap;justify-content:flex-end}
+#karaokePitchView{position:absolute;inset:16% 5% auto;text-align:center;pointer-events:none}
+#karaokePitchView output{display:inline-block;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs) var(--sc-space-lg);font-size:clamp(1rem,3vw,1.8rem);font-variant-numeric:tabular-nums}
+#karaokePitchGuide{width:6rem;max-width:100%;font:inherit}
+#karaokeStatus{font-size:.85rem;background:var(--media-surface);color:var(--media-text);padding:var(--sc-space-xs)}
+#hud{position:absolute;left:0;right:0;bottom:0;padding:var(--sc-space-lg) max(var(--sc-space-xl),env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(var(--sc-space-xl),env(safe-area-inset-left));background:var(--media-surface);color:var(--media-text);transition:opacity .3s}
 #hud.hide{opacity:0;pointer-events:none}
 #hud .title{font-size:1.15rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#hud .meta{display:flex;justify-content:space-between;gap:12px;color:var(--media-text);font-size:.9rem;margin-top:6px}
+#hud .meta{display:flex;justify-content:space-between;gap:var(--sc-space-md);color:var(--media-text);font-size:.9rem;margin-top:6px}
 .bar{height:6px;border-radius:3px;background:rgba(255,255,255,.2);margin-top:10px;overflow:hidden}.bar>i{display:block;height:100%;width:0;background:var(--accent)}
-#banner{position:absolute;top:max(76px,calc(env(safe-area-inset-top) + 62px));left:50%;transform:translateX(-50%);background:var(--media-surface);color:var(--media-text);border:1px solid var(--media-text);border-radius:999px;padding:8px 16px;font-size:.9rem;max-width:90vw;text-align:center}
-#tools{position:absolute;top:max(14px,env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));display:flex;gap:8px;transition:opacity .3s}
+#banner{position:absolute;top:max(76px,calc(env(safe-area-inset-top) + 62px));left:50%;transform:translateX(-50%);background:var(--media-surface);color:var(--media-text);border:1px solid var(--media-text);border-radius:var(--sc-radius-pill);padding:var(--sc-space-sm) var(--sc-space-lg);font-size:.9rem;max-width:90vw;text-align:center}
+#tools{position:absolute;top:max(14px,env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));display:flex;gap:var(--sc-space-sm);transition:opacity .3s}
 #tools.hide{opacity:0;pointer-events:none}#tools.hide:focus-within{opacity:1;pointer-events:auto}
 /* #591: Home back to the room on every view; during untouched video it fades
    with the other tools and returns on any pointer, key or focus. */
-.home-link{position:fixed;z-index:40;top:max(14px,env(safe-area-inset-top));left:max(14px,env(safe-area-inset-left));display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 18px 0 13px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-weight:750;text-decoration:none;box-shadow:0 8px 22px rgba(0,0,0,.35);transition:opacity .3s}
+.home-link{position:fixed;z-index:40;top:max(14px,env(safe-area-inset-top));left:max(14px,env(safe-area-inset-left));display:inline-flex;align-items:center;gap:var(--sc-space-sm);min-height:44px;padding:0 18px 0 13px;border-radius:var(--sc-radius-pill);background:var(--accent);color:var(--on-accent);font-weight:750;text-decoration:none;box-shadow:0 8px 22px rgba(0,0,0,.35);transition:opacity .3s}
 .home-link svg{width:22px;height:22px;fill:currentColor}
 .home-link.hide{opacity:0;pointer-events:none}.home-link:focus-visible{opacity:1;pointer-events:auto;outline:3px solid var(--focus);outline-offset:3px}
-.screen-version{position:fixed;z-index:40;top:max(24px,calc(env(safe-area-inset-top) + 10px));left:calc(max(14px,env(safe-area-inset-left)) + 118px);max-width:calc(100vw - 150px);font-size:.74rem;font-weight:650;color:var(--muted);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:3px 9px;white-space:normal;line-height:1.2;text-align:center;transition:opacity .3s}
+.screen-version{position:fixed;z-index:40;top:max(24px,calc(env(safe-area-inset-top) + 10px));left:calc(max(14px,env(safe-area-inset-left)) + 118px);max-width:calc(100vw - 150px);font-size:.74rem;font-weight:650;color:var(--muted);background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-pill);padding:3px 9px;white-space:normal;line-height:1.2;text-align:center;transition:opacity .3s}
 .screen-version.hide{opacity:0}
 /* Reserve the corner so Home and the version never cover a card or the slate. */
 .stage{padding-top:max(80px,calc(env(safe-area-inset-top) + 70px))}
@@ -96,18 +182,24 @@ video{width:100%;height:100%;object-fit:contain;background:rgb(0,0,0)}
   .card{padding:20px}
 }
 @media(prefers-reduced-motion:reduce){#hud,#tools,.home-link,.screen-version{transition:none}}
+html[__SC_MOTION_ATTR__] #hud,html[__SC_MOTION_ATTR__] #tools,html[__SC_MOTION_ATTR__] .home-link,html[__SC_MOTION_ATTR__] .screen-version{transition:none}
 @media(forced-colors:active){.home-link{border:2px solid ButtonText}}
+/* #4444: lean-back (10-foot) focus for TV browsers: an always-visible ring and larger
+   targets on wide screens, so a remote can drive /screen without a pointer. */
+a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+@media(min-width:900px){button,.home-link{min-height:56px;font-size:1rem}#hud .title{font-size:1.35rem}}
+/*STANDALONE_BUTTONS*/
 </style></head><body>
 <a class="home-link" id="homeLink" href="/" title="Back to the SmoothCast room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><span class="sc-version screen-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span>
 <div class="stage" id="loginView" hidden><form class="card" id="loginForm" autocomplete="off">
-<div class="brand"><div class="logo" aria-hidden="true">S</div><h1>Make this a SmoothCast screen</h1></div>
+<div class="brand"><div class="logo" aria-hidden="true">__SC_SCREEN_JOIN_BRAND__</div><h1>Make this a SmoothCast screen</h1></div>
 <p>Play movies and music from the room on this device. Nothing to install.</p>
 <label for="name">Name this screen</label><input id="name" maxlength="32" placeholder="Living room TV" required>
-<label for="pin">House PIN shown in SmoothCast</label><input id="pin" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" required>
+<label for="pin"__SCREEN_PIN_LABEL_ATTRS__>House PIN shown in SmoothCast</label><input id="pin" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code"__SCREEN_PIN_INPUT_ATTRS__>
 <p class="err" id="loginError" role="alert"></p><button id="loginSubmit" type="submit">Join the room</button></form></div>
 
 <div class="stage" id="startView" hidden><div class="card">
-<div class="brand"><div class="logo" aria-hidden="true">S</div><h1 id="startName">Screen</h1></div>
+<div class="brand"><div class="logo" aria-hidden="true">__SC_SCREEN_START_BRAND__</div><h1 id="startName">Screen</h1></div>
 <p>One tap lets this browser play sound and video when the room sends it something. You can leave it running; it reconnects by itself.</p>
 <p class="err" id="startError" role="alert"></p><button id="startButton" type="button">Start screen</button></div></div>
 
@@ -122,8 +214,10 @@ video{width:100%;height:100%;object-fit:contain;background:rgb(0,0,0)}
 
 <div id="player" hidden><video id="video" playsinline preload="auto"></video>
 <div id="audioArt" hidden><div class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><p class="big" id="audioTitle"></p></div>
+<div id="karaokePitchView" hidden><output id="karaokePitchReadout" aria-label="Estimated live vocal pitch"></output></div><div id="karaokeView" hidden aria-label="Karaoke lyrics"><div id="karaokeCadence" hidden><div id="karaokeCadenceRail" aria-hidden="true"><i id="karaokeBall"></i></div><span id="karaokeCadenceLabel">Lyric timing guide</span></div><p id="karaokeLine"></p><p id="karaokeNext"></p></div>
 <div id="banner" role="status" aria-live="polite" hidden></div>
-<div id="tools"><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
+<div id="tools"><button class="ghost" id="karaokeLoad" type="button" title="Load a timed LRC lyric file on this screen only">Karaoke…</button><button class="ghost" id="karaokeFind" type="button" title="Check the loaded recording for a local lyric sidecar; playback continues">Find lyrics</button><input type="file" id="karaokeFile" accept=".lrc,text/plain" hidden>
+<div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeAlign" type="button" title="Align the next displayed lyric to this exact playback position (within five seconds)">Align next line</button><button class="ghost" id="karaokeSave" type="button" title="Download a separate LRC copy with the corrected line and word timings">Save timing…</button><button class="ghost" id="karaokeCadenceToggle" type="button" aria-pressed="true" title="Show or hide the lyric timing ball; word timing is used only when supplied in the lyric file">Timing ball</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="karaokePitchToggle" type="button" title="Use this browser’s microphone for local pitch analysis only; no recording or monitoring">Pitch tuner…</button><label id="karaokePitchReference" hidden>Guide Hz <input id="karaokePitchGuide" type="number" min="75" max="1000" step="0.1" placeholder="Auto note" title="Optional fixed reference frequency, not the song melody"></label><span id="karaokePitchStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
 <div id="hud"><div class="title" id="hudTitle"></div><div class="bar"><i id="hudBar"></i></div>
 <div class="meta"><span id="hudState"></span><span id="hudTime"></span></div></div></div>
 
@@ -155,7 +249,7 @@ async function requestJSON(path,options,timeout=REQUEST_TIMEOUT){
   try{return await Promise.race([deadline,(async()=>{
     const r=await fetch(path,{...options,signal:controller.signal});
     let d={};try{d=await r.json()}catch(err){if(r.ok)throw err}
-    if(!r.ok)throw Object.assign(Error(d.error||"Request failed"),{status:r.status});
+    if(!r.ok)throw Object.assign(Error(d.error||"The SmoothCast computer could not finish that. Check your connection and try again."),{status:r.status});
     return d;
   })()])}
   finally{clearTimeout(timer)}
@@ -167,8 +261,8 @@ async function api(method,path,body,timeout=REQUEST_TIMEOUT){
 async function login(e){
   e.preventDefault();if(joining)return;joining=true;
   const button=$("loginSubmit");button.disabled=true;button.textContent="Joining…";
-  $("loginError").textContent="";const name=$("name").value.trim(),pin=$("pin").value.trim();
-  try{const d=await requestJSON("/api/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin,name})});
+  $("loginError").textContent="";const name=$("name").value.trim(),pin=$("pin").disabled?"":$("pin").value.trim();
+  try{const d=await requestJSON("/api/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-SmoothCast-Client-Schema":"__SC_SCREEN_SCHEMA__","X-SmoothCast-Client-Build":"__SC_SCREEN_BUILD__"},body:JSON.stringify({pin,name})});
     if(!d.csrf)throw Error("Invalid room response. Please try again.");csrf=d.csrf;store.set("sc_screen_name",name);$("pin").value="";await enter(name)}
   catch(err){$("loginError").textContent=err.message||"Could not join. Please try again."}
   finally{joining=false;button.disabled=false;button.textContent="Join the room"}}
@@ -190,7 +284,7 @@ async function begin(){
     return}
   finally{starting=false;button.disabled=false;button.textContent="Start screen"}
   started=true;stopped=false;show("slate");setSlate(READY,"ok");keepAwake();loop();heartbeat()}
-function relogin(){reportSlot=null;csrf="";screenId="";started=false;show("loginView");$("loginError").textContent="Your session ended. Enter the room PIN again."}
+function relogin(){reportSlot=null;csrf="";screenId="";started=false;globalThis.scKaraokeSync?.();show("loginView");$("loginError").textContent="Your session ended. Join the room again."}
 function slateLayout(queueEmpty){$("slate").classList.toggle("corner",queueEmpty===false);$("slate").classList.toggle("empty",queueEmpty===true)}
 function setSlate(text,tone){$("slateText").textContent=text;$("dot").className="dot"+(tone==="bad"?" bad":tone==="warn"?" warn":"")}
 const DIM_HINT="Your browser may still dim the screen. For an iPad on a stand, turn on Guided Access in its Settings to keep it awake.";
@@ -217,7 +311,7 @@ function apply(o){
   if(o.kind==="play"){playSeq=o.seq;current={...o,fell:false};fallbackTried=false;resetRecovery();load(o.url,o.start||0,o.route&&o.route.mode==="transcode");
     $("hudTitle").textContent=o.title;$("audioTitle").textContent=o.title;
     const audio=o.route&&o.route.kind==="audio";video.style.visibility=audio?"hidden":"visible";$("audioArt").hidden=!audio;
-    show("player");banner("");wake()}
+    show("player");globalThis.scKaraokeSync?.();banner("");wake()}
   else if(o.kind==="pause"){pauseRequested=true;cancelRecovery();video.pause()}
   else if(o.kind==="resume"){
     pauseRequested=false;
@@ -226,6 +320,11 @@ function apply(o){
   else if(o.kind==="seek"&&current){seekTo(o.value)}
   else if(o.kind==="volume"){video.volume=o.value/100}
   else if(o.kind==="stop"){playSeq=o.seq;stopPlayback()}
+  else if(o.kind==="board"&&typeof o.url==="string"&&o.url.startsWith("/superquiz/tv?")){
+    // Show the SuperQuiz board. An order is followed once, so coming back here does not bounce.
+    const mark=screenId+":"+o.seq;
+    if(safe(()=>sessionStorage.getItem("sc_board_order"))!==mark){safe(()=>sessionStorage.setItem("sc_board_order",mark));safe(()=>sessionStorage.setItem("sc_board_resume",$("slateName").textContent));report(true,o.seq);setTimeout(()=>location.assign(o.url),200);return}
+  }
   report(true,o.seq)}
 const RECOVERY_ERROR="Playback stalled on this screen. Stop and start again.";
 let transcoded=false,baseStart=0,activeUrl=null,recoverBudget=2,recoveryFailed=false;
@@ -245,7 +344,7 @@ function load(url,start,convert){
 async function tryPlay(){if(pauseRequested||recoveryFailed)return;try{await video.play()}catch(err){if(err&&err.name==="NotAllowedError"){banner("Tap the screen to start playback")}}}
 function position(){return transcoded?baseStart+(video.currentTime||0):(video.currentTime||0)}
 function seekTo(t){if(recoveryFailed)return;t=Math.max(0,Number(t)||0);if(transcoded){load(activeUrl,t,true)}else{safe(()=>{video.currentTime=t})}}
-function stopPlayback(){current=null;activeUrl=null;transcoded=false;baseStart=0;resetRecovery();video.pause();video.removeAttribute("src");video.load();show("slate");setSlate(READY,"ok")}
+function stopPlayback(){current=null;globalThis.scKaraokeSync?.();activeUrl=null;transcoded=false;baseStart=0;resetRecovery();video.pause();video.removeAttribute("src");video.load();show("slate");setSlate(READY,"ok")}
 document.addEventListener("click",()=>{if(current&&video.paused&&!$("banner").hidden)tryPlay();wake()});
 function state(){
   if(!current)return"idle";if(recoveryFailed)return"error";if(pauseRequested)return"paused";
@@ -339,26 +438,92 @@ function recover(){
 }
 function wake(){const hud=$("hud"),tools=$("tools"),home=$("homeLink"),ver=$("scVersion");hud.classList.remove("hide");tools.classList.remove("hide");home.classList.remove("hide");ver.classList.remove("hide");clearTimeout(hideTimer);
   hideTimer=setTimeout(()=>{if(!video.paused&&!$("player").hidden){hud.classList.add("hide");tools.classList.add("hide");home.classList.add("hide");ver.classList.add("hide")}},3500)}
-document.addEventListener("pointermove",wake);document.addEventListener("keydown",e=>{wake();if(!e.repeat&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.target?.isContentEditable&&!["INPUT","TEXTAREA","SELECT","BUTTON"].includes(e.target?.tagName)&&(!$("slate").hidden||!$("player").hidden)&&(e.key==="f"||e.key==="F")){e.preventDefault();fullscreen()}});
+document.addEventListener("pointermove",wake);
+// One keydown listener keeps the full-screen shortcut and adds #4444 lean-back navigation.
+document.addEventListener("keydown",e=>{
+  wake();
+  const tag=e.target&&e.target.tagName;
+  const typing=tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT"||!!(e.target&&e.target.isContentEditable);
+  if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+  if(!e.repeat&&!typing&&tag!=="BUTTON"&&(!$("slate").hidden||!$("player").hidden)&&(e.key==="f"||e.key==="F")){e.preventDefault();fullscreen();return}
+  if(typing)return;
+  if(e.key==="ArrowRight"||e.key==="ArrowDown"){if(navStep(1,e.key==="ArrowDown"))e.preventDefault()}
+  else if(e.key==="ArrowLeft"||e.key==="ArrowUp"){if(navStep(-1,e.key==="ArrowUp"))e.preventDefault()}
+  else if(e.key==="Escape"){
+    if(document.fullscreenElement){document.exitFullscreen()}
+    else if(document.activeElement&&document.activeElement!==document.body){document.activeElement.blur()}
+    else{return}
+    e.preventDefault();
+  }
+  else if(e.key==="Enter"&&(!document.activeElement||document.activeElement===document.body)){if(navStep(1))e.preventDefault()}
+});
 function fullscreen(){const el=document.documentElement;if(document.fullscreenElement){document.exitFullscreen()}else if(el.requestFullscreen){el.requestFullscreen().catch(()=>{})}}
 $("fsButton").addEventListener("click",e=>{e.stopPropagation();fullscreen()});$("fsSlate").addEventListener("click",fullscreen);
+// #4444: lean-back D-pad navigation for TV browsers. Arrow keys move focus across the
+// visible primary controls, Enter activates the focused control (native button/link
+// behaviour) and Escape exits full screen or clears focus. Hidden views are skipped so
+// no invisible control can trap the remote.
+function navControls(){
+  if(typeof document.querySelectorAll!=="function")return [];
+  return [...document.querySelectorAll("a[href],button,input,select")]
+    .filter(el=>!el.disabled&&!el.hidden&&el.tabIndex>=0
+      &&getComputedStyle(el).visibility==="visible"
+      &&typeof el.getClientRects==="function"&&el.getClientRects().length>0
+      &&((el.classList&&el.classList.contains("home-link"))
+        ||(typeof el.closest==="function"&&!!el.closest("#loginView,#startView,#slate,#tools,#hud,#player"))));
+}
+function navStep(dir,vertical=false){
+  const list=navControls();
+  if(!list.length)return false;
+  const at=list.indexOf(document.activeElement);
+  let i=at<0?(dir>0?0:list.length-1):(at+dir+list.length)%list.length;
+  if(at>=0){
+    const from=list[at].getBoundingClientRect();
+    let best=Infinity;
+    for(let n=0;n<list.length;n++){
+      if(n===at)continue;
+      const rect=list[n].getBoundingClientRect();
+      const dx=(rect.left+rect.right-from.left-from.right)/2;
+      const dy=(rect.top+rect.bottom-from.top-from.bottom)/2;
+      const forward=dir*(vertical?dy:dx);
+      if(forward<=0)continue;
+      // Prefer nearby controls along the intended axis. At an edge, retain
+      // the original circular focus order so every control remains reachable.
+      const score=forward+2*Math.abs(vertical?dx:dy);
+      if(score<best){best=score;i=n}
+    }
+  }
+  list[i].focus();
+  return true;
+}
 $("startButton").addEventListener("click",begin);
 $("loginForm").addEventListener("submit",login);
 window.addEventListener("pagehide",()=>{if(screenId&&csrf)safe(()=>fetch(`/api/screens/${screenId}`,{method:"DELETE",credentials:"same-origin",keepalive:true,headers:{"X-CSRF-Token":csrf}}))});
 $("name").value=store.get("sc_screen_name");show("loginView");
+// Coming back from the SuperQuiz board: the room session is still good, so no PIN again.
+async function resumeFromBoard(){
+  const name=safe(()=>sessionStorage.getItem("sc_board_resume"));
+  if(!name)return;
+  const done=()=>safe(()=>sessionStorage.removeItem("sc_board_resume"));
+  try{const d=await requestJSON("/api/session",{credentials:"same-origin",cache:"no-store"});
+    if(!d.csrf||joining||started)return;csrf=d.csrf;done();await enter(name);await begin()}
+  catch(err){if(err.status===401)done()}
+}
+resumeFromBoard();
+/*KARAOKE_JS*/
 </script></body></html>
 """
 
 _PANEL_HTML = r"""
 <style>
 #screensList .queue-actions{width:100%}
-#screensList select{flex:1 1 100%;min-height:44px;max-width:100%;font:inherit;color:inherit;background:var(--input);border:1px solid var(--border);border-radius:10px;padding:0 10px}
+#screensList select{flex:1 1 100%;min-height:44px;max-width:100%;font:inherit;color:inherit;background:var(--input);border:1px solid var(--border);border-radius:var(--sc-radius-sm);padding:0 10px}
 #screensList .queue-actions button{min-height:44px;min-width:44px;flex:1 1 auto}
 #screensList .state-error{color:var(--danger)}
 #screensList li[aria-busy="true"] button{cursor:wait}
 #screensList button[aria-disabled="true"]{opacity:.65}
 </style>
-<section id="screensPanel" hidden aria-labelledby="screensPanelHeading"><div class="row"><h2 id="screensPanelHeading" tabindex="-1">Screens</h2><span id="screensCount" class="muted"></span></div>
+<section id="screensPanel" aria-labelledby="screensPanelHeading"><div class="row"><h2 id="screensPanelHeading" class="pane-title" tabindex="-1">Screens</h2><span id="screensCount" class="muted"></span></div>
 <p>Any browser can be a screen or speaker for this room — no app, no account. Open <a href="/screen" target="_blank" rel="noopener">this room's screen page</a> on a TV, tablet or laptop and enter the House PIN only if one has been set. Tap Start screen once to allow sound.</p>
 <ul id="screensList"><li class="empty">No screens yet. Open the screen page on a TV, tablet or laptop to add one.</li></ul>
 <details class="help"><summary>How to use and control browser screens</summary><div class="help-body"><p><strong>Set up a screen:</strong> open the screen page on the device that will play sound or video, join with a name and the House PIN if required, then choose Start screen on that device.</p><p><strong>Choose from queue</strong> selects an item already in Up Next. <strong>Play</strong> starts it on that individual screen, not the main room TV. Pause, Resume and Stop affect only the named screen.</p><p>If a screen is not responding, controls remain unavailable until it reconnects. Add new media using the room's Find or Add files sections first.</p></div></details>
@@ -367,8 +532,6 @@ _PANEL_HTML = r"""
 (function(){
   const list=document.getElementById("screensList"),count=document.getElementById("screensCount"),msg=document.getElementById("screensMsg");
   if(!list)return;
-  const panel=document.getElementById("screensPanel"),dash=document.getElementById("dashboard");
-  setInterval(()=>{if(dash&&dash.hidden)panel.hidden=true},1000);
   let items=[],seq=0,queueOptionsKey="";const choice=Object.create(null);
   const pendingScreenCommands=new Map();
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
@@ -445,7 +608,7 @@ _PANEL_HTML = r"""
     head.textContent=sc.name+(sc.video?" · screen":" · speaker");
     info.className="muted"+(sc.state==="error"?" state-error":"");
     info.textContent=!sc.ready?"Not responding":(label[sc.state]||sc.state)+(sc.title?" — "+sc.title:"")+
-      (sc.duration?" ("+clock(sc.position)+" / "+clock(sc.duration)+")":"")+
+      (sc.duration?" · Position "+clock(sc.position)+" · Length "+clock(sc.duration):"")+
       (sc.mode==="transcode"?" · converted by host":"")+
       (sc.state==="error"&&sc.error?" · "+sc.error:"");
     if(li.dataset.optionsKey!==queueOptionsKey){
@@ -470,9 +633,6 @@ _PANEL_HTML = r"""
     markScreenPending(li,key);
   }
   window.scRenderScreens=function(s){
-    const homePanel=document.getElementById("homePanel");
-    if(homePanel&&panel.previousElementSibling!==homePanel)homePanel.after(panel);
-    panel.hidden=false;
     const screens=Array.isArray(s.screens)?s.screens:[];items=Array.isArray(s.queue)?s.queue:[];
     queueOptionsKey=JSON.stringify(items.map(q=>[q.id,q.title]));
     screenById.clear();for(const sc of screens)screenById.set(String(sc.id),sc);

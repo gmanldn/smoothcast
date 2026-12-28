@@ -50,7 +50,7 @@ def release_root(app_file: str | Path) -> Path | None:
     """
     try:
         source = Path(app_file).resolve()
-    except OSError:
+    except (OSError, RuntimeError, ValueError):   # symlink loop, embedded NUL
         return None
     release = source.parent.parent
     if release.parent.name != RELEASES_DIR or len(release.name) != _COMMIT_LENGTH:

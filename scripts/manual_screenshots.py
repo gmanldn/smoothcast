@@ -128,4 +128,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    import isolated_state  # before main() imports src (#9813)
+    isolated_state.isolate()
     raise SystemExit(main())

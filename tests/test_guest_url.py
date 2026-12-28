@@ -60,3 +60,33 @@ def test_redirect_bounds_match_the_egress_policy():
     assert gu.redirect_target("http://a.example/x", "http://127.0.0.1/y", 0, ok)[0] is None
     assert gu.redirect_target("http://a.example/x", "http://b.example/y", 0, ["10.0.0.1"])[0] is None
     assert gu.redirect_target("http://a.example/x", "file:///etc/passwd", 0, ok)[0] is None
+
+
+@pytest.mark.parametrize("url", [
+    "http://１２７.０.０.１/x.mp4",      # full-width digits -> 127.0.0.1
+    "http://127。0。0。1/x.mp4",                     # ideographic full stops
+    "http://１０.０.０.１/x.mp4",            # -> 10.0.0.1
+    "http://ⓛⓞⓒⓐⓛⓗⓞⓢⓣ/x.mp4",   # enclosed letters -> localhost
+    "http://tv.ｌｏｃａｌ/x.mp4",            # full-width .local
+    "http://127.0.0.1%2e/x.mp4",                                 # percent-encoded host text
+    "http://⓪⓪⓪⓪/x.mp4",                     # -> numeric IPv4 trick
+])
+def test_compatibility_form_hosts_cannot_bypass_the_address_policy(url):
+    assert gu.validate(url)[0] is None
+
+
+def test_internationalised_domains_validate_to_their_ascii_form():
+    canon, why = gu.validate("https://münchen.example/a.mp4")
+    assert why == "" and canon == "https://xn--mnchen-3ya.example/a.mp4"
+    assert gu.validate("https://ｅｘａｍｐｌｅ.com/a")[0] == "https://example.com/a"
+    assert gu.validate("http://[fe80::1%25eth0]/x")[0] is None
+
+
+def test_idna_mapped_host_is_lowercased_and_loses_a_trailing_dot():
+    assert gu.validate("https://MÜNCHEN.Example/a")[0] == "https://xn--mnchen-3ya.example/a"
+    assert gu.validate("https://münchen.example。/a")[0] == "https://xn--mnchen-3ya.example/a"
+
+
+def test_hosts_that_cannot_be_idna_encoded_are_refused():
+    assert gu.validate("https://" + "ü" * 64 + ".example/a")[0] is None
+    assert gu.validate("https://a..ü.example/a")[0] is None

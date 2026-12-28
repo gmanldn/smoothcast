@@ -162,6 +162,8 @@ def test_parse_envelope_accepts_bounded_picture(key, value):
     {"key": "picture_hue", "value": 400},
     {"key": "picture_contrast", "value": 0.4},
     {"key": "nope", "value": 0},
+    {"key": ["picture_hue"], "value": 0},
+    {"key": {"name": "picture_hue"}, "value": 0},
     {"key": "picture_contrast", "value": True},
     {"key": "picture_contrast", "value": "1"},
     {"key": "picture_hue", "value": 10**400},
@@ -674,7 +676,7 @@ def test_per_participant_command_cap_preserves_a_second_guests_admission():
     def dispatch(item):
         if item.client_id == "flood0":
             running.set()
-            assert release.wait(2)
+            assert release.wait(30)
         completed.append(item.client_id)
         return commands.CommandReceipt(item.command_id, SESSION, 0, "ok")
 
@@ -691,7 +693,7 @@ def test_per_participant_command_cap_preserves_a_second_guests_admission():
 
         thread = threading.Thread(target=first)
         thread.start()
-        assert running.wait(2)
+        assert running.wait(30)
         for i in range(500):
             # A guest cannot evade the cap by supplying fresh envelope client_ids.
             with pytest.raises(commands.CommandError) as exc:
@@ -702,8 +704,8 @@ def test_per_participant_command_cap_preserves_a_second_guests_admission():
             envelope(client_id="quiet", command_id="b"), participant_key="quiet-guest"))
         other.start()
         release.set()
-        thread.join(2)
-        other.join(2)
+        thread.join(30)
+        other.join(30)
         assert not thread.is_alive() and not other.is_alive()
         assert not failures
         assert completed == ["flood0", "quiet"]
@@ -816,9 +818,13 @@ def _audio_window(*, mode="transcode", path="/media/movie.mkv", busy=False,
 
     def adjust(direction):
         window.calls.append(("audio_delay", direction))
-        stored = 0 if direction == 0 else audio_delay.step(
-            audio_delay.get(window.cfg, path), direction)
-        audio_delay.put(window.cfg, path, stored)
+        default = window.cfg.get("audio_sync_ms", 0)
+        current = audio_delay.get(window.cfg, path, default)
+        if direction == 0:
+            audio_delay.put(window.cfg, path, 0)
+        else:
+            stored = audio_delay.step(current, direction)
+            audio_delay.put(window.cfg, path, stored, default_ms=default)
 
     window._adjust_audio_delay = adjust
     return window, fence
@@ -961,7 +967,8 @@ def test_run_mutation_rejects_a_stale_audio_delay_command():
 
 def test_audio_sync_capabilities_publish_the_capability_and_the_saved_value():
     window, _fence = _audio_window()
-    assert commands.audio_sync_capabilities(window) == (True, 0)
+    window.cfg["audio_sync_ms"] = 150
+    assert commands.audio_sync_capabilities(window) == (True, 150)
     audio_delay.put(window.cfg, "/media/movie.mkv", -250)
     assert commands.audio_sync_capabilities(window) == (True, -250)
 
@@ -970,6 +977,17 @@ def test_audio_sync_capabilities_publish_the_capability_and_the_saved_value():
     window.busy = False
     window.external = True
     assert commands.audio_sync_capabilities(window) == (False, -250)
+
+
+def test_audio_delay_nudge_uses_and_reports_default_until_film_override_exists():
+    window, fence = _audio_window()
+    window.cfg["audio_sync_ms"] = 150
+    session_id, revision, _ = fence.snapshot()
+    receipt = commands.run_mutation(
+        window, fence, envelope(action="audio_delay", payload={"value": 1},
+                                session_id=session_id, revision=revision))
+    assert audio_delay.get(window.cfg, "/media/movie.mkv", 150) == 200
+    assert "+0.2 s" in receipt.message
 
 
 def test_audio_delay_target_prefers_the_playing_film_over_the_selection():

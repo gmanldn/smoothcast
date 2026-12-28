@@ -185,13 +185,14 @@ def test_human_summary_is_bounded_and_names_the_denominator(tmp_path, capsys):
     path = _write(tmp_path, FIXTURE)
     assert usage.main(["--input", str(path), "--cohort", "B"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 3
+    assert len(lines) == 5
+    assert "first-pass acceptance" in lines[2] and "rework" in lines[2]
     assert "cohort B" in lines[0]
     assert "2 completed tickets" in lines[0]
     assert "failed/abandoned attempts included" in lines[0]
     assert "per completed ticket 252.5" in lines[1]
-    assert "EUR 2.0, USD 2.0" in lines[2]
-    assert "reasoning_tokens=4" in lines[2]
+    assert "EUR 2.0, USD 2.0" in lines[3]
+    assert "reasoning_tokens=4" in lines[3]
 
 
 def test_outcome_metrics_distinguish_retries_from_collaboration():
@@ -214,6 +215,7 @@ def test_outcome_metrics_distinguish_retries_from_collaboration():
         "failed": {"attempts": 1, "billed_tokens": 300},
         "abandoned": {"attempts": 1, "billed_tokens": 200},
         "in_progress": {"attempts": 1, "billed_tokens": 100},
+        "blocked": {"attempts": 0, "billed_tokens": 0},
     }
     assert outcomes["completed_tickets"] == 2
     assert outcomes["completed_tickets_per_million_tokens"] == 2000
@@ -261,6 +263,8 @@ def test_baseline_comparison_reports_deltas_sample_and_missing(tmp_path, capsys)
     assert comparison["delta"] == {
         "attempts": 1, "issues": 0, "completed_tickets": 0, "billed_tokens": 0,
         "tokens_per_completed_ticket": 0, "tokens_per_completed_ticket_ratio": 1,
+        "tokens_per_verified_ticket": None, "tokens_per_verified_ticket_ratio": None,
+        "completed_tickets_per_million_tokens": 0.0,
     }
 
 
@@ -288,10 +292,13 @@ def test_human_comparison_line_is_added_only_with_a_baseline(tmp_path, capsys):
     assert usage.main(["--input", str(candidate), "--cohort", "after",
                        "--baseline", str(base), "--baseline-cohort", "before"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 4
-    assert lines[3].startswith("comparison before -> after:")
-    assert "billed tokens -150" in lines[3]
-    assert "per-completed-ticket delta -150.0 (0.50x)" in lines[3]
+    assert len(lines) == 6
+    assert lines[5].startswith("comparison before -> after:")
+    assert "billed tokens -150" in lines[5]
+    assert "per-completed-ticket delta -150.0 (0.50x)" in lines[5]
+    out = usage.compare(usage.aggregate(usage.load_records(base), "b"),
+                        usage.aggregate(usage.load_records(candidate), "c"))
+    assert out["delta"]["completed_tickets_per_million_tokens"] == pytest.approx(3333.333, abs=0.01)
 
 
 def test_first_pass_and_rework_rates_cover_supplied_issues():
@@ -320,3 +327,88 @@ def test_daily_opened_vs_completed_and_undated_unavailable():
     assert daily["undated_attempts"] == 1
     with __import__("pytest").raises(u.UsageError):
         u.parse_record({**base, "issue": 1, "attempt_id": "d", "acceptance_state": "failed", "date": "yesterday"})
+
+
+def test_qualification_lag_and_unavailable():
+    u = usage
+    base = dict(model="m", provider="p", sha="s", input_tokens=1, output_tokens=1,
+                acceptance_state="completed")
+    recs = [u.parse_record({**base, "issue": 1, "attempt_id": "a", "date": "2026-12-01",
+                            "qualified_date": "2026-12-04"}),
+            u.parse_record({**base, "issue": 2, "attempt_id": "b", "date": "2026-12-01"})]
+    qual = u.aggregate(recs, "x")["qualification"]
+    assert qual == {"qualified_issues": 1, "unavailable_issues": 1,
+                    "lag_days_mean": 3.0, "lag_days_max": 3}
+    assert "qualification lag mean 3.0d" in u._human(u.aggregate(recs, "x"))
+    with __import__("pytest").raises(u.UsageError):
+        u.parse_record({**base, "issue": 1, "attempt_id": "c", "qualified_date": "soon"})
+
+
+def test_work_status_splits_accepted_awaiting_blocked_open():
+    u = usage
+    base = dict(model="m", provider="p", sha="s", input_tokens=1, output_tokens=1)
+    recs = [u.parse_record({**base, "issue": 1, "attempt_id": "a", "acceptance_state": "completed",
+                            "qualified_date": "2026-12-02"}),
+            u.parse_record({**base, "issue": 2, "attempt_id": "b", "acceptance_state": "completed"}),
+            u.parse_record({**base, "issue": 3, "attempt_id": "c", "acceptance_state": "blocked"}),
+            u.parse_record({**base, "issue": 3, "attempt_id": "d", "acceptance_state": "failed"}),
+            u.parse_record({**base, "issue": 4, "attempt_id": "e", "acceptance_state": "in_progress"}),
+            u.parse_record({**base, "issue": 2, "attempt_id": "f", "acceptance_state": "blocked"})]
+    report = u.aggregate(recs, "x")
+    assert report["work_status"] == {"source_integrated": 2, "accepted": 1,
+                                     "awaiting_verification": 1, "blocked": 1, "open": 1}
+    assert report["outcomes"]["by_state"]["blocked"]["attempts"] == 2
+    assert "work status: 2 source-integrated (1 accepted, 1 awaiting verification); 1 blocked; 1 open" in u._human(report)
+
+
+def test_verified_throughput_counts_only_qualified_completed_attempts():
+    records = [
+        _record(issue=1, attempt_id="a", qualified_date="2026-12-03", date="2026-12-02"),
+        _record(issue=1, attempt_id="b", acceptance_state="failed"),
+        _record(issue=2, attempt_id="c"),
+        _record(issue=2, attempt_id="d", acceptance_state="failed", qualified_date="2026-12-03"),
+        _record(issue=3, attempt_id="e", date="2026-12-03", qualified_date="2026-12-02"),
+    ]
+    report = usage.aggregate(records, "qualified")
+    outcomes = report["outcomes"]
+    assert outcomes["completed_tickets"] == 3
+    assert outcomes["verified_tickets"] == 1
+    assert outcomes["tokens_per_verified_ticket"] == 750
+    assert outcomes["verified_tickets_per_million_tokens"] == pytest.approx(1_000_000 / 750)
+    assert report["work_status"]["accepted"] == 1
+    assert report["work_status"]["awaiting_verification"] == 2
+    assert report["by_model"][0]["outcomes"]["verified_tickets"] == 1
+
+
+def test_comparison_with_no_candidate_completion_does_not_divide_none():
+    base = usage.aggregate([_record(qualified_date="2026-12-03")], "before")
+    candidate = usage.aggregate([_record(acceptance_state="failed")], "after")
+    delta = usage.compare(base, candidate)["delta"]
+    assert delta["tokens_per_completed_ticket_ratio"] is None
+    assert delta["tokens_per_verified_ticket_ratio"] is None
+    assert delta["tokens_per_verified_ticket"] is None
+
+
+def test_verified_comparison_uses_total_attempt_cost():
+    base = usage.aggregate([_record(input_tokens=300, output_tokens=0,
+                                    qualified_date="2026-12-03")], "before")
+    candidate = usage.aggregate([_record(input_tokens=150, output_tokens=0,
+                                         qualified_date="2026-12-04")], "after")
+    result = usage.compare(base, candidate)
+    assert result["delta"]["tokens_per_verified_ticket"] == -150
+    assert result["delta"]["tokens_per_verified_ticket_ratio"] == .5
+    assert result["candidate"]["verified_tickets"] == 1
+
+
+def test_comparability_flags_confounders_and_withholds_target_verdict():
+    def agg(model, n):
+        recs = [_record(attempt_id=f"{model}{i}", issue=i, model=model,
+                        input_tokens=100, output_tokens=0) for i in range(n)]
+        return usage.aggregate(recs, model)
+    result = usage.compare(agg("m1", 2), agg("m2", 2))["comparability"]
+    provider = _record()["provider"]
+    assert result["models_only_baseline"] == [f"m1/{provider}"]
+    assert result["models_only_candidate"] == [f"m2/{provider}"]
+    assert "model mix differs between windows" in result["confounders"]
+    assert any("fewer than" in c for c in result["confounders"])
+    assert result["target_50pct_met"] is None

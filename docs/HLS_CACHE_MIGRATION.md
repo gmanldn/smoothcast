@@ -29,3 +29,19 @@ Temporary directories only; no GTK or receiver. Cover an empty target, an
 already-migrated target, a same-device rename, a simulated cross-device copy,
 an interrupted copy, a corrupt source, a symlink/junction at either root, and
 repeated runs.
+
+## Independent media workers (#8265, 2.9)
+
+An explicit launch-time `SMOOTHCAST_MEDIA_WORKER` namespace partitions the
+historical root under `media-workers/<32 lowercase hex digits>`. It is inherited
+by the engine and HLS helper before imports. It does not migrate existing
+sessions, confer process ownership, or activate a production worker. Invalid
+namespaces fail closed; a scoped source worker must use a frozen HLS server
+snapshot, and a listener with absent or different root identity is not
+replaceable. Packaged scoped worker launch remains disabled until qualified.
+
+Before production activation, the launcher must hold an exclusive per-target
+lease, preserve the namespace across controlled reattachment, isolate helper
+cleanup and supervise the independent lifetime. Do not opt in the existing
+core or move live media files into the new root. The existing legacy cache
+contract remains unchanged for unscoped processes.

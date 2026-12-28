@@ -22,6 +22,7 @@ COMMANDS: dict[str, dict[str, type]] = {
     "seek": {"position": float},
     "volume": {"level": float},
     "queue.add": {"media": str},
+    "restart": {"scope": str},  # an update's restart_scope verdict ("none" or "core")
 }
 ERRORS = {"internal_error": 500, "bad_request": 400, "unsupported_version": 426, "unknown_command": 404, "bad_arguments": 422}
 

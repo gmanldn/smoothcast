@@ -9,13 +9,11 @@ import storage_folder
 
 def storage(config_file: Path | None = None, app_root: Path | None = None) -> Result:
     app_root = app_root or Path(__file__).resolve().parent.parent
-    import json
+    import config_read
     import paths
     cfg = config_file or paths.config_dir() / "config.json"
-    try:
-        raw = json.loads(Path(cfg).read_text(encoding="utf-8")).get(storage_folder.CONFIG_KEY)
-    except (OSError, ValueError, AttributeError):
-        raw = None
+    data = config_read.read_config(cfg)
+    raw = data.get(storage_folder.CONFIG_KEY) if isinstance(data, dict) else None
     if not isinstance(raw, str) or not raw.strip():
         return Result("storage", PASS, "Using the default storage folder")
     choice = storage_folder.choose(raw, app_root=app_root)

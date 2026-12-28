@@ -146,6 +146,18 @@ def seed_observation(seeders: object, observed_at: object,
     return seeders, at, OBSERVED
 
 
+def expire_seeds(row: dict, now: float) -> dict:
+    """Keep only valid, current measured seed counts in cached results."""
+    count, at, label = seed_observation(row.get("seeders"), row.get("seeders_observed_at"),
+                                        row.get("seed_provenance", "unknown"))
+    if at is not None and not 0 <= now - at <= FRESH_SECONDS:
+        count, at, label = None, None, "unknown"
+    if (count, at, label) == (row.get("seeders"), row.get("seeders_observed_at"),
+                              row.get("seed_provenance", "unknown")):
+        return row
+    return {**row, "seeders": count, "seeders_observed_at": at, "seed_provenance": label}
+
+
 def availability_status(seeders: int | None, observed_at: float | None, *,
                         now: float, discovery_only: bool = False) -> str:
     """Honest availability: discovery-only, stale, unknown, available or zero."""

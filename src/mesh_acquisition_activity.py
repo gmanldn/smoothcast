@@ -22,13 +22,14 @@ CAPABILITY = "mesh.acquisition.telemetry.v1"
 RPC_KIND = "acquisition_status"
 POLL_SECONDS = 1.0
 REPEAT_SECONDS = 2.0
+IDLE_REPEAT_SECONDS = 4.0  # idle discovery stays below the freshness deadline
 FRESH_SECONDS = 12.0
 RETAIN_SECONDS = 40.0
 MAX_INFLIGHT = 2
 MAX_JOBS = 4
 MAX_VISIBLE_JOBS = 32
-MAX_BYTES = 2 * 1024**3
-MAX_RATE = MAX_BYTES
+MAX_BYTES = 1 << 40   # as link_acquisition: downloads are limited by disk space, not by size
+MAX_RATE = 2 * 1024**3
 ID = re.compile(r"[0-9a-f]{24}\Z")
 ACTIVE = frozenset({"pending", "resolving", "downloading", "verifying", "queueing"})
 KINDS = frozenset({"youtube", "magnet"})
@@ -112,7 +113,7 @@ class AcquisitionActivity:
             return False
 
     def _answer(self, source, body):
-        if self._closed:
+        if self._closed or not isinstance(body, dict):
             return None
         own = self.own()
         if body.get("target") != own.node_id or body.get("target_boot") != own.boot_id:
@@ -187,13 +188,13 @@ class AcquisitionActivity:
             if (peer is None or (peer.boot_id, peer.endpoint) != (row.boot, row.endpoint)):
                 return
             now = self.clock.monotonic()
-            row.due = now + REPEAT_SECONDS
             try:
                 if (peer.status != membership.ALIVE or not isinstance(value, dict)
                         or value.get("node") != node or value.get("boot") != row.boot
                         or not self._agrees(value, node)):
                     raise ValueError("unconfirmed acquisition observation")
                 row.rows = clean_jobs(value.get("jobs"), strict=True)
+                row.due = now + (REPEAT_SECONDS if row.rows else IDLE_REPEAT_SECONDS)
                 row.observed = now
                 row.failed = False
             except (ValueError, TypeError):

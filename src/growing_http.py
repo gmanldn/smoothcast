@@ -7,16 +7,32 @@ is random, per source, and never sent to the browser.
 """
 from __future__ import annotations
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections import deque
+from http.server import BaseHTTPRequestHandler
 import re
 import secrets
+import selectors
+import socket
 import threading
+import time
 
 from growing_file import Cancelled, Stalled, Superseded
+from http_listener import ThreadingHTTPServer
 import task_runtime
 
-_RANGE = re.compile(r"bytes=(\d{1,15})-(\d{0,15})\Z")
+_RANGE = re.compile(r"bytes=(\d{0,15})-(\d{0,15})\Z")
 CHUNK = 1024 * 1024
+# The read wait bounds a reader that stopped, not one that is merely slow
+# (low-bitrate media under ``-readrate``), so every accepted byte restarts it
+# (#3042). A socket timeout cannot express that: it waits for the socket to be
+# *writable*, which Linux reports only once about a third of the send buffer is
+# free, so a steady reader below that rate looked stopped (#9916).
+SEND_BUFFER = 128 * 1024
+# Windows accepts a whole buffer in one ``send`` and refuses the next until the
+# backlog is under SEND_BUFFER again, so progress is only seen a slice at a time:
+# the slowest reader kept is about SEND_SLICE per read wait (#9887, #9954).
+SEND_SLICE = 16 * 1024
+SEND_RETRY_SECONDS = 0.05  # retry a full buffer even while not yet "writable"
 READ_WAIT_SECONDS = 20.0
 MAX_READERS = 8
 # A sequential upload cannot deliver bytes this far past its frontier within
@@ -26,6 +42,23 @@ MAX_READERS = 8
 # and seek table at once; otherwise the read fails immediately so the demuxer
 # continues without the tail instead of stalling past the watchdog (#2303).
 FAR_AHEAD_BYTES = 64 * 1024 * 1024
+
+
+def _range_bounds(header: str, total: int) -> tuple[int, int] | None:
+    """One bounded HTTP byte range; support tail probes without guessing EOF."""
+    match = _RANGE.fullmatch(header.strip())
+    if match is None or total <= 0:
+        return None
+    first, last = match.groups()
+    if not first:
+        if not last or int(last) == 0:
+            return None
+        return max(0, total - int(last)), total - 1
+    start = int(first)
+    end = int(last) if last else total - 1
+    if start >= total or end < start:
+        return None
+    return start, min(end, total - 1)
 
 
 class NotYetArrived(Stalled):
@@ -61,23 +94,15 @@ class _Handler(BaseHTTPRequestHandler):
         status = 200
         range_window = getattr(src, "http_range_window", None)
         header = self.headers.get("Range")
-        if header:
-            m = _RANGE.match(header.strip())
-            if not m:
+        if header is not None:
+            bounds = _range_bounds(header, total)
+            if bounds is None:
                 self.send_response(416)
                 self.send_header("Content-Range", f"bytes */{total}")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            start = int(m.group(1))
-            requested_end = int(m.group(2)) if m.group(2) else total - 1
-            if start >= total or requested_end < start:
-                self.send_response(416)
-                self.send_header("Content-Range", f"bytes */{total}")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
-            end = min(total - 1, requested_end)
+            start, end = bounds
             status = 206
         if (type(range_window) is int and range_window > 0
                 and end - start + 1 > range_window):
@@ -95,6 +120,8 @@ class _Handler(BaseHTTPRequestHandler):
         if head:
             return
         pos = start
+        self._accepted, self._refusals, self._recent = 0, 0, deque(maxlen=4)
+        self._last_accept = time.monotonic()
         try:
             while pos <= end:
                 data = src.read(pos, min(CHUNK, end - pos + 1),
@@ -103,14 +130,56 @@ class _Handler(BaseHTTPRequestHandler):
                     # The advertised range is not complete. Close the socket
                     # immediately; keeping HTTP/1.1 alive strands the client
                     # waiting for bytes (or lets another response corrupt it).
+                    self._record_give_up("source returned no data")
                     self.close_connection = True
                     return
-                self.wfile.write(data)
+                self._send_body(memoryview(data))
                 pos += len(data)
-        except (Stalled, Cancelled, Superseded, OSError):
+        except (Stalled, Cancelled, Superseded, OSError) as exc:
             # Short body with a fixed Content-Length: the client sees a clean
             # failure it can retry/reconnect, never silently truncated media.
+            self._record_give_up(repr(exc))
             self.close_connection = True
+
+    def _record_give_up(self, reason: str) -> None:
+        """Keep why a body was cut short; the client only ever sees EOF (#9954)."""
+        try:
+            send_buffer = self.connection.getsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF)
+        except OSError:
+            send_buffer = None
+        self.server.give_ups.append({
+            "reason": reason, "body_accepted": self._accepted,
+            "since_last_accept": round(time.monotonic() - self._last_accept, 3),
+            "refusals": self._refusals, "recent_accepts": list(self._recent),
+            "at": time.monotonic(),
+            "send_buffer": send_buffer})
+
+    def _send_body(self, view: memoryview) -> None:
+        """Send all of *view*; fail only after a full read wait with no byte accepted."""
+        # Headers are already flushed: wfile is unbuffered.
+        conn = self.connection
+        conn.setblocking(False)
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(conn, selectors.EVENT_WRITE)
+                deadline = time.monotonic() + self.server.wait
+                while view:
+                    try:
+                        sent = conn.send(view[:SEND_SLICE])
+                    except BlockingIOError:
+                        self._refusals += 1
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError("reader stopped") from None
+                        selector.select(min(remaining, SEND_RETRY_SECONDS))
+                    else:
+                        view = view[sent:]
+                        self._accepted += sent
+                        self._recent.append(sent)
+                        self._last_accept = time.monotonic()
+                        deadline = self._last_accept + self.server.wait
+        finally:
+            conn.settimeout(self.server.wait)
 
 
 class GrowingServer(ThreadingHTTPServer):
@@ -119,6 +188,7 @@ class GrowingServer(ThreadingHTTPServer):
     def __init__(self, *, wait: float = READ_WAIT_SECONDS, stall: float = 30.0) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.sources: dict[str, object] = {}
+        self.give_ups: deque[dict] = deque(maxlen=8)  # newest short bodies, for diagnosis
         self.wait, self.stall = wait, stall
         self._scope: task_runtime.Scope | None = None
         self._readers = threading.BoundedSemaphore(MAX_READERS)
@@ -129,6 +199,7 @@ class GrowingServer(ThreadingHTTPServer):
             return
         try:
             request.settimeout(self.wait)
+            request.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SEND_BUFFER)
             super().process_request(request, client_address)
         except BaseException:  # noqa: BLE001 - release reader capacity, then preserve the admission failure
             self._readers.release()
@@ -169,6 +240,10 @@ class GrowingServer(ThreadingHTTPServer):
         self.server_close()
 
 
+# Seconds a stalled read waits once the far-ahead index's guest has stopped serving.
+GUEST_GONE_STALL = 5.0
+
+
 class PartialFile:
     """``Growing``-compatible reader over a file another thread is appending to.
 
@@ -180,7 +255,6 @@ class PartialFile:
 
     def __init__(self, path, total: int, progress, cancelled=lambda: False, *,
                  changed: threading.Condition | None = None, clock=None) -> None:
-        import time
         self.path, self.total = str(path), int(total)
         self._progress, self._cancelled = progress, cancelled
         self._changed = changed
@@ -190,7 +264,6 @@ class PartialFile:
         self.index = None
 
     def read(self, pos: int, n: int, *, wait: float = 10.0, stall: float = 30.0) -> bytes:
-        import time
         n = max(1, min(int(n), 8 * 1024 * 1024))
         deadline = time.monotonic() + wait
         while True:
@@ -205,7 +278,8 @@ class PartialFile:
                     break
                 if pos - received > FAR_AHEAD_BYTES:
                     break  # decided below, outside the producer's lock
-                remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
+                remaining = min(deadline - time.monotonic(),
+                                self._stall_bound(stall) - (self._clock() - last))
                 if remaining <= 0:
                     raise Stalled()
                 time.sleep(min(remaining, 0.05))
@@ -224,7 +298,8 @@ class PartialFile:
                     break
                 if pos - received > FAR_AHEAD_BYTES:
                     break  # decided below, outside the producer's lock
-                remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
+                remaining = min(deadline - time.monotonic(),
+                                self._stall_bound(stall) - (self._clock() - last))
                 if remaining <= 0:
                     raise Stalled()
                 self._changed.wait(remaining)
@@ -237,6 +312,17 @@ class PartialFile:
         with open(self.path, "rb") as f:
             f.seek(pos)
             return f.read(n)
+
+    def _stall_bound(self, stall: float) -> float:
+        """Shorter stall once the guest that fed the far-ahead index has gone."""
+        index = self.index
+        if index is None:
+            return stall
+        try:
+            gone = not index.is_serving()
+        except Exception:  # noqa: BLE001 - unknown state keeps the full stall
+            return stall
+        return min(stall, GUEST_GONE_STALL) if gone else stall
 
     def _index_serving(self) -> bool:
         index = self.index

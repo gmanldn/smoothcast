@@ -45,13 +45,15 @@ def test_overdue_shutdown_is_named_in_the_error_log(monkeypatch):
     logged: list[str] = []
     import error_log
 
-    monkeypatch.setattr(error_log, "log", lambda message, **_kwargs: logged.append(message))
+    codes: list[str | None] = []
+    monkeypatch.setattr(error_log, "log", lambda message, **kw: (logged.append(message), codes.append(kw.get("code"))))
     release = threading.Event()
     rt = tr.Runtime()
     try:
         rt.submit("cpu", rt.scope(), lambda _scope: release.wait(5))
         time.sleep(0.15)
         assert rt.shutdown(budget=0.05) is False
+        assert codes == ["runtime.shutdown_budget_missed"]
         assert any("Task runtime shutdown budget missed" in line and "pool:cpu" in line
                    for line in logged), logged
     finally:
@@ -131,7 +133,7 @@ def test_coalescing_dispatcher_keeps_draining_after_a_callback_error():
     dispatcher(lambda: seen.append("still delivered"))
     scheduled.pop()()
     assert seen == ["still delivered"]
-    assert [str(error) for error in dispatcher.errors] == ["bad UI callback"]
+    assert list(dispatcher.errors) == [("ui-callback", "ValueError")]
 
 
 def test_errors_reach_the_owner_not_the_void():
@@ -225,6 +227,50 @@ def test_cancelled_scope_skips_pending_work_and_swallows_callbacks():
     rt.shutdown()
 
 
+def test_queued_task_past_deadline_delivers_cancelled_once():
+    now = [0.0]
+    got = []
+    rt = tr.Runtime(limits={"cpu": 1})
+    scope = tr.Scope(deadline=1.0, clock=lambda: now[0])
+    gate = threading.Event()
+    rt.submit("cpu", scope, lambda s: gate.wait(2))
+    queued = rt.submit("cpu", scope, lambda s: "late", lambda r, e: got.append((r, e)))
+    now[0] = 2.0
+    gate.set()
+    queued.result(2)
+    assert len(got) == 1 and got[0][0] is None and isinstance(got[0][1], tr.Cancelled)
+    rt.shutdown()
+
+
+def test_running_task_past_deadline_still_delivers_its_result_once():
+    now = [0.0]
+    got = []
+    rt = tr.Runtime(limits={"cpu": 1})
+    scope = tr.Scope(deadline=1.0, clock=lambda: now[0])
+
+    def work(s):
+        now[0] = 2.0
+        return "done"
+
+    rt.submit("cpu", scope, work, lambda r, e: got.append((r, e))).result(2)
+    assert got == [("done", None)]
+    rt.shutdown()
+
+
+def test_explicit_cancel_stays_silent_even_with_a_deadline():
+    got = []
+    rt = tr.Runtime(limits={"cpu": 1})
+    scope = tr.Scope(deadline=60.0)
+    gate = threading.Event()
+    rt.submit("cpu", scope, lambda s: gate.wait(2))
+    queued = rt.submit("cpu", scope, lambda s: "late", lambda r, e: got.append((r, e)))
+    scope.cancel()
+    gate.set()
+    queued.result(2)
+    assert got == []
+    rt.shutdown()
+
+
 def test_deadline_cancels_cooperatively():
     now = [0.0]
     scope = tr.Scope(deadline=1.0, clock=lambda: now[0])
@@ -234,15 +280,39 @@ def test_deadline_cancels_cooperatively():
         scope.check()
 
 
-def test_shutdown_returns_within_budget_even_with_a_hung_task():
-    rt = tr.Runtime()
-    release = threading.Event()
-    rt.submit("media", rt.scope(), lambda s: release.wait(5))
-    began = time.monotonic()
-    assert rt.shutdown(budget=0.2) is False
-    assert time.monotonic() - began < 1.0
-    release.set()
-    assert rt.submit("media", rt.scope(), lambda s: 1) is None   # closed
+@pytest.mark.parametrize("budget", [0.0, 0.2])
+def test_shutdown_returns_within_budget_even_with_a_hung_task(budget):
+    rt = tr.Runtime(limits={"media": 1})
+    release, started = threading.Event(), threading.Event()
+    running_scope, queued_scope = rt.scope(), rt.scope()
+    queued_ran = threading.Event()
+
+    def hang(_scope):
+        started.set()
+        release.wait(30)
+
+    try:
+        running = rt.submit("media", running_scope, hang)
+        # The worker must actually enter user code before shutdown. A pending
+        # task can be cancelled immediately; it is not evidence of a hang.
+        assert running is not None and started.wait(10)
+        queued = rt.submit("media", queued_scope, lambda _s: queued_ran.set())
+        assert queued is not None and not queued.running()
+        began = time.monotonic()
+        assert rt.shutdown(budget=budget) is False
+        assert time.monotonic() - began < 10.0  # waiting the task out costs 30 s
+        assert running.running() and not running.done()
+        assert running_scope.revoked and queued_scope.revoked
+        assert queued.cancelled() and not queued_ran.is_set()
+        assert rt.last_shutdown_overdue == ("pool:media",)
+        assert rt.submit("media", rt.scope(), lambda s: 1) is None
+        release.set()
+        running.result(timeout=5)
+        assert rt.shutdown(budget=1.0) is True
+        assert rt.last_shutdown_overdue == ()
+    finally:
+        release.set()
+        rt.shutdown(budget=1.0)
 
 
 def test_shutdown_treats_a_task_that_raised_timeout_error_as_finished():
@@ -294,10 +364,10 @@ def test_daemons_do_not_consume_pool_slots():
 def test_hung_daemon_is_reported_by_shutdown_within_budget():
     rt = tr.Runtime()
     stop = threading.Event()
-    rt.spawn_daemon("stuck", rt.scope(), lambda s: stop.wait(5))   # ignores cancellation
+    rt.spawn_daemon("stuck", rt.scope(), lambda s: stop.wait(30))   # ignores cancellation
     began = time.monotonic()
     assert rt.shutdown(budget=0.2) is False
-    assert time.monotonic() - began < 1.0
+    assert time.monotonic() - began < 10.0  # waiting the daemon out costs 30 s
     stop.set()
 
 
@@ -312,7 +382,7 @@ def test_dying_daemon_is_recorded_and_cancel_is_not_an_error():
 
     rt.spawn_daemon("boom", rt.scope(), boom).join(1)
     rt.spawn_daemon("polite", rt.scope(), polite).join(1)
-    assert [(n, type(e).__name__) for n, e in rt.errors] == [("boom", "ValueError")]
+    assert list(rt.errors) == [("boom", "ValueError")]
 
 
 def test_spawn_after_shutdown_or_cancel_is_refused():
@@ -343,7 +413,7 @@ def test_scope_wait_wakes_at_once_on_cancel_and_times_out_otherwise():
     assert scope.wait(0.01) is False
     threading.Timer(0.02, scope.cancel).start()
     began = time.monotonic()
-    assert scope.wait(5.0) is True and time.monotonic() - began < 1.0
+    assert scope.wait(30.0) is True and time.monotonic() - began < 10.0  # a missed wake costs 30 s
 
 
 def test_spawn_daemon_honours_an_explicit_thread_name():
@@ -450,3 +520,277 @@ def test_zero_budget_shutdown_ignores_completed_futures():
     assert future is not None
     future.result(2)
     assert rt.shutdown(budget=0.0)
+
+
+def test_shutdown_under_load_cancels_every_scope_within_budget():
+    """Window close: many running + queued tasks across scopes all end inside the budget."""
+    baseline = {t.ident for t in threading.enumerate()}
+    rt = tr.Runtime(limits={"network": 2, "disk": 2})
+    started, delivered, ran = threading.Event(), [], []
+    lock = threading.Lock()
+
+    def cooperative(scope):
+        with lock:
+            ran.append(1)
+        started.set()
+        while not scope.wait(0.05):  # wakes at once on cancel
+            pass
+        raise tr.Cancelled()
+
+    scopes = [rt.scope(deadline=30) for _ in range(10)]
+    futures = [rt.submit(cls, scope, cooperative, lambda r, e: delivered.append((r, e)))
+               for scope in scopes for cls in ("network", "disk") for _ in range(10)]
+    daemon_scope = rt.scope()
+    rt.spawn_daemon("loop", daemon_scope, lambda s: [None for _ in iter(lambda: s.wait(0.05), True)])
+    assert all(f is not None for f in futures)
+    assert started.wait(1)
+
+    t0 = time.monotonic()
+    assert rt.shutdown(budget=1.0)
+    assert time.monotonic() - t0 < 1.0
+    assert rt.last_shutdown_overdue == ()
+    assert all(s.cancelled for s in scopes) and daemon_scope.cancelled
+    assert all(f.done() for f in futures)
+    assert len(ran) <= 4  # queued work never started
+    assert rt.submit("network", rt.scope(), cooperative) is None
+    assert delivered == []  # nothing reaches the closed window
+
+    end = time.monotonic() + 1.0
+    while time.monotonic() < end and any(
+            t.ident not in baseline and t.is_alive() and t.name.startswith("sc-")
+            for t in threading.enumerate()):
+        time.sleep(0.01)
+    assert not [t.name for t in threading.enumerate()
+                if t.ident not in baseline and t.is_alive() and t.name.startswith("sc-")]
+
+
+def test_update_checks_and_network_work_have_independent_capacity():
+    """Real executors: a saturated network cannot delay checks, or vice versa."""
+    import threading
+    from types import SimpleNamespace
+    import task_runtime
+    import portal_update_status as pus
+
+    assert task_runtime.LIMITS["update"] == 1
+    rt = task_runtime.Runtime(limits={"network": 1, "update": 1})
+    network_entered, network_release = threading.Event(), threading.Event()
+    update_entered, update_release = threading.Event(), threading.Event()
+    calls = []
+
+    def network_work(_scope):
+        network_entered.set()
+        network_release.wait(10)
+
+    def check():
+        calls.append("check")
+        update_entered.set()
+        update_release.wait(10)
+
+    runner = SimpleNamespace(check=check)
+    try:
+        network = rt.submit("network", rt.scope(), network_work)
+        assert network_entered.wait(3)
+        assert pus.request_check(runner, {"state": "idle"}, manual=True, runtime=rt) == "scheduled"
+        assert update_entered.wait(3), "shared network saturation starved update work"
+        assert pus.request_check(runner, {"state": "idle"}, manual=True, runtime=rt) == "in_progress"
+        assert calls == ["check"]
+        # The update is still running, but ordinary network work must proceed.
+        network_release.set()
+        network.result(3)
+        ordinary = rt.submit("network", rt.scope(), lambda _scope: "network ready")
+        assert ordinary.result(3) == "network ready"
+        assert not runner._portal_check_request[1].done()
+        update_release.set()
+        runner._portal_check_request[1].result(3)
+    finally:
+        network_release.set()
+        update_release.set()
+        assert rt.shutdown(budget=3)
+
+
+def test_error_journal_releases_payloads_even_before_eviction():
+    import gc
+    import weakref
+
+    class Payload:
+        pass
+
+    class UnprintableError(Exception):
+        def __str__(self):
+            raise AssertionError("diagnostics must not format raw exceptions")
+
+    refs = []
+    rt = tr.Runtime()
+
+    def fail(_scope):
+        payload = Payload()
+        refs.append(weakref.ref(payload))
+        try:
+            raise ValueError(payload)
+        except ValueError as cause:
+            raise UnprintableError(payload) from cause
+
+    try:
+        thread = rt.spawn_daemon("payload", rt.scope(), fail)
+        thread.join(2)
+        assert not thread.is_alive()
+        gc.collect()
+        assert len(refs) == 1 and refs[0]() is None
+        assert rt.errors.snapshot() == (1, 0, (("payload", "UnprintableError"),))
+    finally:
+        rt.shutdown()
+
+
+def test_error_journal_bounds_concurrent_writers_and_consistent_snapshots():
+    from concurrent.futures import ThreadPoolExecutor
+
+    journal = tr.ErrorJournal()
+
+    def fail_many(worker):
+        for index in range(200):
+            journal.append((f"worker-{worker}", ValueError(index)))
+            total, dropped, recent = journal.snapshot()
+            assert dropped == total - len(recent)
+            assert len(recent) <= journal.CAPACITY
+            assert all(kind == "ValueError" for _, kind in recent)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(fail_many, range(4)))
+    assert journal.snapshot()[:2] == (800, 736)
+    assert len(journal) == 64
+    assert "800" in repr(journal)
+    journal.append(("x" * 10000, ValueError("private raw message")))
+    assert len(list(journal)[-1][0]) == 96
+    assert "private raw message" not in repr(journal)
+
+
+def test_dispatcher_releases_failed_callback_frames_and_bounds_diagnostics():
+    import gc
+    import weakref
+
+    class Payload:
+        pass
+
+    refs, scheduled, seen = [], [], []
+    dispatcher = CoalescingDispatcher(scheduled.append, clock=lambda: 0.0)
+
+    def fail():
+        payload = Payload()
+        refs.append(weakref.ref(payload))
+        raise RuntimeError(payload)
+
+    for _ in range(100):
+        dispatcher(fail)
+    dispatcher(lambda: seen.append("healthy"))
+    while scheduled:
+        scheduled.pop(0)()
+    gc.collect()
+    assert len(refs) == 100 and all(ref() is None for ref in refs)
+    assert seen == ["healthy"]
+    assert dispatcher.errors.snapshot() == (
+        100, 36, (("ui-callback", "RuntimeError"),) * 64)
+
+
+def test_runtime_error_journal_does_not_change_direct_error_delivery():
+    rt = tr.Runtime()
+    seen = []
+    original = ValueError("direct result")
+
+    def fail(_scope):
+        raise original
+
+    try:
+        rt.submit("cpu", rt.scope(), fail, lambda _result, error: seen.append(error)).result(2)
+        assert seen == [original]
+        assert not rt.errors
+    finally:
+        rt.shutdown()
+
+
+def test_managed_daemon_can_initiate_shutdown_without_joining_itself(monkeypatch):
+    import error_log
+
+    rt = tr.Runtime(limits={"cpu": 1})
+    reports, logged = [], []
+    monkeypatch.setattr(error_log, "log", lambda message, **kwargs: logged.append(kwargs["code"]))
+    entered, released = threading.Event(), threading.Event()
+
+    def cooperative(scope):
+        entered.set()
+        scope.wait(5)
+        released.set()
+
+    def close(_scope):
+        reports.append(rt.shutdown(budget=2))
+
+    try:
+        future = rt.submit("cpu", rt.scope(), cooperative)
+        assert future is not None and entered.wait(2)
+        daemon = rt.spawn_daemon("self-close", rt.scope(), close)
+        assert daemon is not None
+        daemon.join(5)
+        assert not daemon.is_alive()
+        assert reports == [False] and not rt.errors
+        assert released.is_set() and future.done()
+        assert rt.last_shutdown_overdue == ("thread:sc-daemon-self-close",)
+        assert logged == ["runtime.shutdown_budget_missed"]
+        # The first shutdown must also close the executor, not just refuse
+        # submissions through the wrapper's closed flag.
+        with pytest.raises(RuntimeError, match="shutdown"):
+            rt._pools["cpu"].submit(lambda: None)
+        assert rt.shutdown(budget=1)
+        assert rt.last_shutdown_overdue == ()
+    finally:
+        rt.shutdown(budget=1)
+
+
+@pytest.mark.parametrize("inline_delivery", [False, True])
+def test_shutdown_from_pool_never_waits_for_its_own_future(monkeypatch, inline_delivery):
+    """Skip the exact caller, still wait for unrelated work and cancel queued work."""
+    rt = tr.Runtime(limits={"cpu": 1, "disk": 1})
+    go, release, other_started = threading.Event(), threading.Event(), threading.Event()
+    waited, result = [], []
+    original_wait = tr._wait
+
+    def shutdown():
+        result.append((rt.shutdown(budget=0.5), rt.last_shutdown_overdue))
+
+    def work(_scope):
+        assert go.wait(2)
+        if not inline_delivery:
+            shutdown()
+
+    def independent(_scope):
+        other_started.set()
+        assert release.wait(3)
+
+    def wait(future, timeout):
+        waited.append(future)
+        if future is other:
+            release.set()
+        return original_wait(future, timeout)
+
+    try:
+        other = rt.submit("disk", rt.scope(), independent)
+        assert other is not None and other_started.wait(2)
+        scope = rt.scope()
+        caller = rt.submit("cpu", scope, work,
+                           (lambda _r, _e: shutdown()) if inline_delivery else None)
+        assert caller is not None
+        queued_scope = rt.scope()
+        queued = rt.submit("cpu", queued_scope, lambda _s: pytest.fail("queued job ran"))
+        assert queued is not None
+        monkeypatch.setattr(tr, "_wait", wait)
+        go.set()
+        caller.result(3)
+        assert result == [(False, ("pool:cpu",))]
+        assert caller not in waited and other in waited
+        assert other.done() and queued.cancelled()
+        assert scope.cancelled and queued_scope.cancelled
+        assert rt.submit("disk", rt.scope(), lambda _s: None) is None
+        assert rt.shutdown(budget=0.5)
+        assert rt.last_shutdown_overdue == ()
+    finally:
+        go.set()
+        release.set()
+        rt.shutdown(budget=1.0)

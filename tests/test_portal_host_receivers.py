@@ -16,7 +16,7 @@ KEY = "k" * 64
 
 def _window(**over):
     calls = []
-    server = SimpleNamespace(session_key_is_host=lambda key: key == KEY)
+    server = SimpleNamespace(session_key_has_capability=lambda key, cap: key == KEY or (key == "g" * 64 and cap == "room:write"))
     w = SimpleNamespace(
         _portal=SimpleNamespace(server=server), cfg={"cast_targets": ["192.168.1.9"]},
         session=None, busy=False, _cast_starting=False, external=None, devices=["TV"],
@@ -55,13 +55,15 @@ def test_saved_targets_discard_invalid_config_entries():
 
 def test_apply_refuses_guests_and_unknown_actions():
     w = _window()
-    for payload in ({"op": "scan"}, {"op": "scan", "_portal_auth_key": "g" * 64}):
+    for payload in ({"op": "scan"}, {"op": "add", "_portal_auth_key": "g" * 64}):
         with pytest.raises(PortalRequestError) as caught:
             receivers.apply(w, payload)
         assert caught.value.status == 403
     with pytest.raises(PortalRequestError) as caught:
         receivers.apply(w, {"op": "forget", "_portal_auth_key": KEY})
     assert caught.value.status == 400 and w.calls == []
+    assert receivers.apply(w, {"op": "scan", "_portal_auth_key": "g" * 64}) == {"scanning": True}
+    assert w.calls == ["scan"]
 
 
 def test_scan_and_add_use_the_owner_methods(monkeypatch):
@@ -136,12 +138,16 @@ def test_route_is_host_only_csrf_protected_and_forwards_a_narrow_payload(rig):
                                      cookie=f"sc_portal_session={token}", csrf=csrf)
         return status, json.loads(raw)
 
-    assert post({"op": "scan"}, guest_token, guest_csrf)[0] == 403
+    for op in ("add", "check", "check_film", "clear_activity"):
+        assert post({"op": op}, guest_token, guest_csrf)[0] == 403
     assert post({"op": "scan"}, host_token, "0" * 32)[0] == 403
     assert forwarded == []
     status, body = post({"op": "add", "address": "192.168.1.40", "path": "/etc"}, host_token, host_csrf)
     assert status == 200 and body == {"ok": True, "added": "192.168.1.40"}
     assert set(forwarded[0]) == {"op", "address", "_portal_auth_key"}
+    for op in ("scan", "list", "select"):
+        assert post({"op": op, "id": "fixture"}, guest_token, guest_csrf)[0] == 200
+        assert forwarded[-1]["op"] == op
     status, body = post({"op": "add", "address": "8.8.8.8"}, host_token, host_csrf)
     assert status == 400 and "private IPv4" in json.dumps(body)
     assert 'id="hostReceiversPanel"' in portal._HTML

@@ -154,3 +154,14 @@ def test_one_slot_means_a_second_job_is_refused(tmp_path):
     assert outcome == "refused" and rig.ledger.jobs[job2].state == "pending"
     rig.provider.release.set()
     rig.executor.join()
+
+
+def test_ticket_reads_results_under_the_lock(tmp_path):
+    ex = executor.RemoteExecutor(tmp_path / "w", object(), lambda *_a: {}, server=None)
+    done = threading.Event()
+    with ex._lock:
+        thread = threading.Thread(target=lambda: (ex.ticket("job-00000001", 1), done.set()))
+        thread.start()
+        assert not done.wait(0.2)  # blocked on the lock rather than racing the dict
+    thread.join(2)
+    assert done.is_set()

@@ -21,6 +21,9 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+import paths
+
 MAX_SECONDS = 20
 # The interaction benchmark is deliberately heavy (#627): 10 rounds of a
 # 1,000-item queue rebuild and removal with a 32-phone poll burst each. Its
@@ -69,7 +72,7 @@ def seed_isolated_state(scratch: Path, env: dict[str, str]) -> dict[str, Path]:
     The window must build without adopting the cast, scanning the LAN or
     consuming the timer; the seeded files must be left byte-identical.
     """
-    config_dir = Path(env["XDG_CONFIG_HOME"]) / "cast-control"
+    config_dir = Path(env["XDG_CONFIG_HOME"]) / paths.APP_DIR
     config_dir.mkdir(parents=True, exist_ok=True)
     config = config_dir / "config.json"
     config.write_text(
@@ -77,7 +80,7 @@ def seed_isolated_state(scratch: Path, env: dict[str, str]) -> dict[str, Path]:
         ' "sleep_timer_deadline": 1.0}\n',
         encoding="utf-8",
     )
-    session_dir = Path(env["HOME"]) / ".cache" / "cast-control"
+    session_dir = paths.hls_cache_dir(Path(env["HOME"]))
     session_dir.mkdir(parents=True, exist_ok=True)
     session = session_dir / "session.json"
     session.write_text(

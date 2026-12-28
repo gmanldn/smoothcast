@@ -18,14 +18,15 @@ from unittest import mock
 import pytest
 
 hypothesis = pytest.importorskip("hypothesis")
-from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+from hypothesis import HealthCheck, given, settings, strategies as st
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-import dlna  # noqa: E402
-import playlist_control  # noqa: E402
-import streamer  # noqa: E402
-import subtitle_encoding  # noqa: E402
+import dlna
+import media_probe_runner
+import playlist_control
+import streamer
+import subtitle_encoding
 
 FUZZ = settings(
     max_examples=150, deadline=None, derandomize=True,
@@ -177,7 +178,7 @@ class FfprobeFuzz(unittest.TestCase):
         completed = subprocess.CompletedProcess(
             ["ffprobe"], 0, stdout=payload if isinstance(payload, str) else json.dumps(payload),
             stderr="")
-        with mock.patch.object(streamer.subprocess, "run", return_value=completed):
+        with mock.patch.object(media_probe_runner, "_ffprobe_cancellable", return_value=completed):
             return streamer.ffprobe(Path("/nonexistent/film.mkv"))
 
     @FUZZ
@@ -252,6 +253,15 @@ class NumericFieldFuzz(unittest.TestCase):
         import command_receipt
         key = "position" if action == "seek" else "volume"
         self.assertIsInstance(command_receipt.satisfied(action, arg, {key: observed}), bool)
+
+    @FUZZ
+    @given(HUGE_NUMBERS, HUGE_NUMBERS)
+    def test_bookmark_clean_skips_any_number_without_raising(self, position, created):
+        import bookmarks
+        good = {"fingerprint": "a" * 64, "name": "n", "media": "m", "position": 1, "created": 2}
+        bad = dict(good, position=position, created=created)
+        out = bookmarks.clean([bad, good])
+        self.assertIn(good | {"position": 1.0, "created": 2.0}, out)
 
 
 if __name__ == "__main__":

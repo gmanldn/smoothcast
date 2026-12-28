@@ -2,16 +2,24 @@
 from __future__ import annotations
 
 import pathlib
-import textwrap
 from types import SimpleNamespace
+from unittest import mock
 
-import playback_state
-from gui_source import main_window_methods
+import pytest
+
+import cast_session
+
+_PATCHES: list = []
+
+
+@pytest.fixture(autouse=True)
+def _stop_patches():
+    yield
+    while _PATCHES:
+        _PATCHES.pop().stop()
 
 
 def _completion_controller():
-    methods = main_window_methods()
-    source = "\n".join(methods[name] for name in ("_maybe_finished", "_on_finished"))
     jobs = []
 
     class Async:
@@ -19,15 +27,19 @@ def _completion_controller():
         def run(work, done=None, failed=None, **kwargs):
             jobs.append((work, done, failed, kwargs))
 
-    namespace = {
-        "pathlib": pathlib,
-        "playback_state": playback_state,
-        "reliability_metrics": SimpleNamespace(finish_active=lambda *_a: None),
-        "Async": Async,
-        "settings": __import__("settings"),
-    }
-    exec("class CompletionController:\n" + textwrap.indent(source, "    "), namespace)
-    return namespace["CompletionController"], jobs
+    for name, fake in (
+        ("Async", Async),
+        ("reliability_metrics", SimpleNamespace(finish_active=lambda *_a: None)),
+    ):
+        patcher = mock.patch.object(cast_session, name, fake)
+        patcher.start()
+        _PATCHES.append(patcher)
+
+    class CompletionController(cast_session.SessionMixin):
+        def __init__(self):
+            pass  # state is assigned by the test, as the window would hold it
+
+    return CompletionController, jobs
 
 
 class Session:

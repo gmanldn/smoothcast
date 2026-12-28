@@ -31,17 +31,52 @@ def _candidate_label(data) -> str | None:
     return label if set(label) <= _IDENTITY_ALLOWED else None
 
 
+_MARKER_MAX = 65536
+
+
+def _read_marker(stage_root):
+    """The staged display marker as parsed JSON, or None when missing, oversized or corrupt."""
+    import json
+    try:
+        with open(Path(stage_root) / "staged.json", "rb") as stream:
+            raw = stream.read(_MARKER_MAX + 1)
+        return json.loads(raw) if len(raw) <= _MARKER_MAX else None
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+_PANE_KEY = __import__("re").compile(r"(?:\*|[A-Za-z0-9_]{1,32})\Z")
+_PANE_HASH = __import__("re").compile(r"[0-9a-f]{12}\Z")
+
+
+def candidate_panes_for(stage_root, commit: str) -> dict | None:
+    """The staged build's published ``{schema, panes}`` for exactly ``commit``, else None.
+
+    Display data for the not-joined page's silent roll; same bounds the writer enforces
+    (at most 6 panes, 12-hex fingerprints). Malformed or foreign data is dropped, never fixed.
+    """
+    data = _read_marker(stage_root)
+    if not isinstance(data, dict) or data.get("commit") != commit:
+        return None
+    found = data.get("candidate_panes")
+    if not isinstance(found, dict):
+        return None
+    schema, panes = found.get("schema"), found.get("panes")
+    if type(schema) is not int or not isinstance(panes, dict) or not 0 < len(panes) <= 6:
+        return None
+    if not all(isinstance(k, str) and _PANE_KEY.match(k) and isinstance(v, str) and _PANE_HASH.match(v)
+               for k, v in panes.items()):
+        return None
+    return {"schema": schema, "panes": dict(panes)}
+
+
 def candidate_label_for(stage_root, commit: str) -> str | None:
     """Staged candidate's identity label: the recorded marker, else composed from the checkout.
 
     Offline and never executes the staged tree; returns None when it cannot be
     determined rather than guessing.
     """
-    import json
-    try:
-        data = json.loads((Path(stage_root) / "staged.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = None
+    data = _read_marker(stage_root)
     if isinstance(data, dict) and data.get("commit") == commit:
         label = _candidate_label(data)
         if label is not None:
@@ -55,12 +90,8 @@ def candidate_label_for(stage_root, commit: str) -> str | None:
 
 def _staged_candidate(stage_root) -> tuple[str | None, bool | None, str | None, str | None]:
     """The last staged flat build: commit, verdict, restart scope and identity label."""
-    import json
     import re
-    try:
-        data = json.loads((Path(stage_root) / "staged.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None, None, None, None
+    data = _read_marker(stage_root)
     commit = data.get("commit") if isinstance(data, dict) else None
     if not isinstance(commit, str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit):
         return None, None, None, None
@@ -87,6 +118,8 @@ def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
     app = Path(root)
     active, previous, journal_state, journal_target = managed_snapshot(app)
     running = version.RUNNING_REVISION
+    import applied_identity
+    applied = applied_identity.confirmed_identity(app) if journal_state is not None else None
     installed = not (app / ".git").exists()
     scheduled = installed and prefs.channel == "develop" and cfg.get("auto_update_installed") is True
     staged = qualified = None
@@ -96,7 +129,7 @@ def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
             import paths
             stage_root = Path(paths.cache_dir()) / "staged-develop"
         staged, qualified, restart_scope, candidate_label = _staged_candidate(stage_root)
-        if staged == running:
+        if staged == running or (applied is not None and staged == applied["revision"]):
             staged = qualified = restart_scope = candidate_label = None  # a completed stage must not hide activation/rollback status
     return UpdateFacts(
         running_version=version.__version__,
@@ -108,7 +141,8 @@ def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
         candidate=staged, staged_commit=staged, pinned=staged is not None, qualified=qualified,
         restart_scope=restart_scope, candidate_label=candidate_label,
         phase="staged" if staged else "idle",
-        playing=bool(playing))
+        playing=bool(playing), applied_commit=applied["revision"] if applied else None,
+        applied_version=applied["version"] if applied else None)
 
 
 NOT_FOUND = ("No newer release was found on this channel, or this install cannot be "

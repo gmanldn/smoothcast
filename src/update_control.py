@@ -74,7 +74,7 @@ def _verified_update(repo: Path, branch: str, before: str, timeout: int) -> str 
     if not target:
         return None
     # Tags are verified only for the pinned branch SHA, never FETCH_HEAD.
-    _git(repo, ["fetch", "--quiet", "--tags", "origin"], timeout)
+    _git(repo, ["fetch", "--quiet", "--prune", "--tags", "origin"], timeout)
     if not target or target == before:
         return None
     if _git(repo, ["merge-base", "--is-ancestor", before, target], timeout) is None:
@@ -164,7 +164,7 @@ def find_candidate(repo: Path, timeout: int = 8, *, enabled: bool = False,
     if verify:
         # Tag signatures are checked against the pinned candidate SHA, never a
         # mutable FETCH_HEAD or a tag that targets a different commit.
-        _git(repo, ["fetch", "--quiet", "--tags", "origin"], timeout)
+        _git(repo, ["fetch", "--quiet", "--prune", "--tags", "origin"], timeout)
         signed = _signature_ok(repo, candidate, timeout)
     return candidate, release, signed
 

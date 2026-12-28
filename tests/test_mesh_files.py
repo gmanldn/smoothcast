@@ -611,7 +611,7 @@ def test_proxy_rejects_encoded_media_before_downstream_headers(
     ("http://[::1]:8080", "[::1]:8080"),
     ("http://[::1]", "[::1]"),
 ])
-def test_proxy_host_header_is_well_formed(url, host_header, monkeypatch):
+def test_proxy_host_header_is_well_formed(url, host_header):
     seen = {}
 
     class Connection:
@@ -627,7 +627,6 @@ def test_proxy_host_header_is_well_formed(url, host_header, monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(mesh_files.lan_guard, "is_lan_address", lambda _h: True)
     proxy = mesh_files.MeshFiles(lambda _k: None, lambda _k: [],
                                  lambda _k: None, connect=Connection)
     proxy._open(url, "qh:" + "b" * 32, None, False)
@@ -642,3 +641,29 @@ def test_key_from_path_rejects_hostile_keys(suffix):
     hostile = good + suffix if len(suffix) < 5 else "qh:" + suffix
     assert mesh_files.key_from_path("/mesh/file/" + hostile) is None
     assert mesh_files.key_from_path("/mesh/other/" + good) is None
+
+
+@pytest.mark.parametrize("url", ["http://10.0.0.5:abc/", "http://10.0.0.5:99999/",
+                                 "http://[::1/", "http://10.0.0.5:80\ud800/"])
+def test_malformed_peer_url_gives_404_not_a_server_error(url):
+    proxy = RoomHarness(count=1)
+    try:
+        key = "qh:" + "b" * 32
+        proxy.server.mesh_files = mesh_files.MeshFiles(lambda k: None, lambda k: ["p"], lambda o: url)
+        assert get(proxy, f"/mesh/file/{key}")[0] == 404
+    finally:
+        proxy.close()
+
+
+def test_decoder_source_reads_real_origin_ranges_without_local_copy(origin):
+    harness, _idx, key = origin
+    port = harness.server.server_address[1]
+    proxy = mesh_files.MeshFiles(lambda _key: None, lambda _key: ["origin"],
+                                lambda _origin: f"http://127.0.0.1:{port}/")
+    source = proxy.open_playback_source(key)
+    assert source is not None and source.total == len(DATA)
+    try:
+        assert source.read(0, 128) == DATA[:128]
+        assert source.read(len(DATA) - 128, 128) == DATA[-128:]
+    finally:
+        source.cancel()

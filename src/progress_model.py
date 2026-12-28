@@ -22,16 +22,33 @@ class ReceiverInfo(TypedDict, total=False):
     duration: float
     volume_level: float
     volume_muted: bool
-    stream_volume: bool  # volume_* is the stream's own volume, not receiver master
-    master_volume_level: float
-    master_volume_muted: bool
     content_id: str
     idle_reason: str
     media_session_id: int
     error_code: int
+    status_stamp: float  # when this media status arrived; same on redelivery
+    playback_rate: float  # the viewer's speed on the TV
     is_stand_by: bool
     is_active_input: bool
     app_id: str  # running Cast app; "" = none. Absent = backend cannot tell.
+    # Another sender's media (#3920); each absent when the receiver did not report it.
+    receiver_session_id: str  # Cast app session, distinct from media session
+    display_name: str  # the running Cast app's name
+    status_text: str  # bounded sender-provided app status
+    stream_type: str
+    content_type: str
+    supported_media_commands: int
+    media_metadata: dict
+    # Bounded, explicit-unit metadata facts, optional for every receiver.
+    width: int
+    height: int
+    size_bytes: int | float
+    bitrate_bps: int | float
+    frame_rate: int | float
+    sample_rate_hz: int | float
+    audio_channels: int | float
+    video_codec: str
+    audio_codec: str
 
 
 def _number(raw: object) -> float | None:
@@ -105,10 +122,23 @@ def progress_from_fields(fields: Mapping[str, str]) -> Progress:
 
 
 def parse_progress(text: str) -> Progress:
-    """Parse the tail of an ffmpeg progress file; the last value of a key wins."""
+    """Read the newest completed report, not a mixture of concurrent writes.
+
+    Before the first report marker, retain the startup fallback from complete
+    lines. An unfinished line cannot prove a timestamp or completion.
+    """
     fields: dict[str, str] = {}
-    for line in text.splitlines():
+    completed: dict[str, str] | None = None
+    for line in text.splitlines(keepends=True):
+        if not line.endswith("\n"):
+            continue
         key, sep, value = line.partition("=")
-        if sep:
-            fields[key.strip()] = value.strip()
-    return progress_from_fields(fields)
+        if not sep:
+            continue
+        key, value = key.strip(), value.strip()
+        fields[key] = value
+        if key == "progress":
+            if value in ("continue", "end"):
+                completed = fields
+            fields = {}
+    return progress_from_fields(completed if completed is not None else fields)

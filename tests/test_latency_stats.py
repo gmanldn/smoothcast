@@ -19,6 +19,18 @@ def test_over_range_sample_is_infinite_not_dropped():
     assert s.percentile("startup", 99) == float("inf")
 
 
+def test_summary_reports_an_overflow_percentile_as_json_safe_above_ms():
+    # An overflow percentile is inf, and json.dumps writes that as the invalid
+    # token Infinity, which a browser JSON.parse rejects. The diagnose bundle
+    # carries this summary, so name the bound instead of lying about the value.
+    s = L.Stats()
+    s.record("startup", 99999)
+    summary = s.summary()["startup"]
+    assert summary["p99"] == {"above_ms": L.BOUNDS_MS[-1]}
+    text = json.dumps(summary)
+    assert "Infinity" not in text and json.loads(text) == summary
+
+
 def test_bad_names_and_values_are_refused_and_metrics_bounded():
     s = L.Stats()
     for bad in [("", 1), ("Bad Name", 1), ("a" * 60, 1), ("ok", -1), ("ok", float("nan")), ("ok", True), ("ok", "5"), (None, 1)]:
@@ -95,3 +107,84 @@ def test_record_shutdown_folds_in_shared_samples(tmp_path):
     assert L.record_shutdown({"total_ms": 5, "steps": []}, tmp_path)
     saved = L.load(tmp_path).snapshot()["metrics"]["portal.request"]
     assert sum(saved) >= before + 1
+
+
+def test_portal_request_latency_excludes_keepalive_idle_gap(monkeypatch):
+    import http.client
+    import threading
+    import time
+    from http.server import ThreadingHTTPServer
+
+    from src import portal
+
+    stats = L.Stats()
+    monkeypatch.setattr(portal.latency_stats, "_SHARED", stats)
+
+    class H(portal._Handler):
+        def do_GET(self):  # noqa: N802
+            self._send(200, {"ok": True})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+        for _ in range(2):
+            c.request("GET", "/x")
+            c.getresponse().read()
+            time.sleep(0.4)
+        c.close()
+        time.sleep(0.2)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert stats.summary()["portal.request"]["count"] == 2
+    assert stats.percentile("portal.request", 99) < 250.0
+
+
+def test_mesh_sse_is_recorded_as_portal_stream_not_request(monkeypatch):
+    import http.client
+    import threading
+    import time
+    from http.server import ThreadingHTTPServer
+
+    from src import portal, portal_mesh_http
+
+    stats = L.Stats()
+    monkeypatch.setattr(portal.latency_stats, "_SHARED", stats)
+
+    class Stream:
+        closed = False
+        key = "k"
+
+        def poll(self):
+            self.closed = True  # one frame, then the stream ends
+            return [b"data: {}\n\n"]
+
+        def wait(self, _timeout):
+            return True
+
+        def close(self):
+            self.closed = True
+
+    class H(portal._Handler):
+        def do_GET(self):  # noqa: N802
+            self.server.session_key_active = lambda _key: True
+            portal_mesh_http._serve(self, Stream())
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+        c.request("GET", "/x")
+        resp = c.getresponse()
+        resp.read()
+        c.close()
+        deadline = time.monotonic() + 3
+        while not stats.summary().get("portal.stream") and time.monotonic() < deadline:
+            time.sleep(0.05)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    summary = stats.summary()
+    assert summary.get("portal.stream", {}).get("count") == 1
+    assert not summary.get("portal.request")

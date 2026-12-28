@@ -49,6 +49,22 @@ House PIN is enabled.
 - **Off-thread status.** `GET /api/status` reads a GTK-published snapshot, so a
   busy UI never makes phone polling block.
 
+## Local network survey (#710)
+
+The Room survey (`/api/survey`, `src/room_survey.py`, `src/lan_sweep.py`) is an owner-approved
+light active look at this computer's own subnet. Bounds: RFC1918 IPv4 only, own subnet capped
+to a /24; ICMP echo via a fixed-argv `ping`, at most 3 per second with jitter, shuffled, one
+sweep per 5-10 minutes plus passive neighbour-table reads; hard 7-minute sweep deadline;
+cancellable daemon on the task runtime; skipped while the host is busy, doubled back-off
+under load; entries cached 10 minutes and capped at 96 (256 raw rows). No TCP/UDP port
+probe, banner, external lookup or traffic content. The neighbour table's MAC is mapped to a
+device type in one expression and discarded; it is never returned, stored, logged or sent.
+Visibility: IPs, models and non-SmoothCast devices are host-only, enforced by an allow-list
+in `room_survey.redact`; guests get SmoothCast names and receiver names/types, with salted
+entry ids that cannot be reversed to an address. The host toggle (`POST /api/survey`,
+`room:host`, CSRF) defaults on and forgets results when turned off. The scanner never starts
+under `SMOOTHCAST_TEST_CONTEXT=1`.
+
 ## Residual risks (accepted)
 
 - The room is plain HTTP on a trusted LAN. Anyone on that LAN segment can see

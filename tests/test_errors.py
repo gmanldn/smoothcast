@@ -71,7 +71,7 @@ def test_every_code_used_at_a_raise_site_is_catalogued():
     """Slice B: sites tag failures with ``code=``; a typo must fail here, not in the field."""
     import ast
     used = set()
-    for path in (ROOT / "src").glob("*.py"):
+    for path in sorted((ROOT / "src").glob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call):
                 for kw in node.keywords:

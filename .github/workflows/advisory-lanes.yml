@@ -1,0 +1,138 @@
+name: Advisory lanes
+
+# Lanes without a first green hosted run. Kept out of the regression gate so they
+# cannot hold qualification, and so the gate keeps its one owner-approved
+# continue-on-error (native macOS). Move a job into the gate once it has proven itself.
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/advisory-lanes.yml
+      - packaging/container/**
+      - scripts/ci/run_gmediarender.sh
+      - src/dlna.py
+      - tests/test_dlna_real_renderer.py
+      - scripts/ci/platform_journey.py
+      - scripts/ci/vision_budgets.py
+      - scripts/ci/verify_installed_artifact.py
+
+permissions:
+  contents: read
+
+env:
+  SMOOTHCAST_TEST_CONTEXT: '1'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+
+concurrency:
+  group: smoothcast-advisory-lanes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Builds the container (#9942), starts it and asks for the room page. Never pushes an image.
+  container-image:
+    name: Container image serves the room
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Build the image locally
+        run: docker build -f packaging/container/Containerfile -t smoothcast:ci .
+      - name: Start it and fetch the room page within 10 seconds
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'docker logs smoothcast-ci; docker rm -f smoothcast-ci >/dev/null' EXIT
+          started=$SECONDS
+          docker run -d --name smoothcast-ci --network host smoothcast:ci
+          until url="$(docker logs smoothcast-ci 2>/dev/null | sed -n 's/^SmoothCast room: //p')" &&
+                [ -n "$url" ] && curl --noproxy '*' -fsS -m 1 -o room.html "$url"; do
+            [ $((SECONDS - started)) -lt 10 ] || { echo "Room page did not answer within 10 s"; exit 1; }
+            sleep 0.5
+          done
+          grep -qi smoothcast room.html
+          echo "Room page answered in $((SECONDS - started)) s" >> "$GITHUB_STEP_SUMMARY"
+
+  # A renderer the project did not write (#9204). Loopback-isolated namespace only.
+  dlna-software-renderer:
+    name: DLNA software renderer (gmediarender)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install gmediarender, its GStreamer decoders and FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gmediarender ffmpeg curl iproute2 \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+          # The package's own service would advertise on the runner network.
+          sudo systemctl disable --now gmediarender || true
+          python -m pip install 'setuptools>=77' 'pytest>=8,<10' 'pytest-timeout>=2.3,<3' -e '.[dev]'
+      - name: Drive gmediarender with SmoothCast's DLNA client
+        timeout-minutes: 5
+        run: |
+          sudo env "PATH=$PATH" CI=true GITHUB_ACTIONS=true SMOOTHCAST_TEST_CONTEXT=1 SMOOTHCAST_GMEDIARENDER_REQUIRED=1 \
+            scripts/ci/run_gmediarender.sh "$(command -v python)" -m pytest -q tests/test_dlna_real_renderer.py -p no:cacheprovider
+
+  # The core journey, budgets and packaged install on each system (#9438). Each system
+  # reports on its own; a failed step fails that system's lane only.
+  platform-journey:
+    name: Platform journey (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: linux, os: ubuntu-24.04}
+          - {system: macos, os: macos-15}
+          - {system: windows, os: windows-2025}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install dependencies, FFmpeg and a browser for the first-paint budget
+        shell: bash
+        run: |
+          python -m pip install 'setuptools>=77' 'packaging>=24.2' build wheel 'pytest>=8,<10' 'pytest-timeout>=2.3,<3' psutil -e '.[dev]'
+          python scripts/ci/ensure_ffmpeg.py
+          python -m playwright install chrome || echo "No Chrome: web first paint stays unmeasured"
+      - name: Daemon acceptance tests (for the skip count)
+        timeout-minutes: 12
+        shell: bash
+        run: python -m pytest -q -p no:cacheprovider -n 0 tests/test_headless_e2e_fakecast.py --junitxml=acceptance.xml
+      - name: Journey, budgets and packaged install
+        if: always()
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          python scripts/ci/platform_journey.py --runner "github-${{ matrix.os }}" \
+            --junit acceptance.xml --out "platform_status/${{ matrix.system }}.json" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+      - name: Keep the measurement
+        if: always() && hashFiles('platform_status/*.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: platform-status-${{ matrix.system }}
+          path: platform_status/${{ matrix.system }}.json
+          retention-days: 30

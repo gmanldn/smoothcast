@@ -100,7 +100,25 @@ class OwnerLoop:
 
     def source_remove(self, source_id: int) -> bool:
         with self._condition:
-            return self._sources.pop(source_id, None) is not None
+            if self._sources.pop(source_id, None) is None:
+                return False
+            if self._compact_cancelled():
+                # Recompute the sleep deadline when the heap head disappears.
+                self._condition.notify()
+            return True
+
+    def _compact_cancelled(self) -> bool:
+        """Called under the condition; amortise removal of dead timer tuples."""
+        if not self._heap:
+            return False
+        if not self._sources:
+            self._heap.clear()
+            return True
+        if len(self._heap) <= max(64, 2 * len(self._sources)):
+            return False
+        self._heap[:] = [entry for entry in self._heap if entry[2] in self._sources]
+        heapq.heapify(self._heap)
+        return True
 
     def is_owner_thread(self) -> bool:
         return threading.current_thread() is self._owner
@@ -140,6 +158,7 @@ class OwnerLoop:
                                                 next(self._order), source))
                 else:
                     del self._sources[source]
+                    self._compact_cancelled()
 
     def run(self) -> None:
         """Own the calling thread until ``quit``."""

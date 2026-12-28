@@ -1,4 +1,4 @@
-"""Portable M3U playlist I/O for local SmoothCast media files.
+"""Portable playlist I/O for local SmoothCast media files (M3U, PLS, XSPF in; M3U out).
 
 Never alter playback preferences when importing a playlist. Parsing is pure
 relative to the playlist location and does not probe media or invoke GTK.
@@ -9,23 +9,31 @@ import os
 import re
 from pathlib import Path
 
+import store
+
 
 class PlaylistError(ValueError):
     """Unable to read or save a local playlist."""
 
 
-def load_playlist(path: Path) -> tuple[list[str], int]:
-    """Return (unique existing local paths, skipped entries) from an M3U.
+MAX_ENTRIES = 10_000  # lines examined: each costs a resolve() and stat on the owner thread
 
-    Resolve relative entries against the playlist directory, not the current
-    working directory. Ignore metadata/comments, non-local URLs and missing
-    entries. Bound parsing size to avoid hanging the GTK event loop.
+
+def load_playlist(path: Path) -> tuple[list[str], int]:
+    """Return (unique existing local paths, skipped entries) from a playlist.
+
+    Reads M3U/M3U8, PLS and XSPF. Resolve relative entries against the
+    playlist directory, not the current working directory. Accept ``file://``
+    entries (VLC) and, off Windows, relative paths written with backslashes.
+    Ignore metadata/comments, non-local URLs and missing entries. Bound
+    parsing size to avoid hanging the GTK event loop.
     """
+    import playlist_formats
     path = Path(path).expanduser()
     try:
         if path.stat().st_size > 4 * 1024 * 1024:
             raise PlaylistError("Playlist is too large (maximum 4 MiB)")
-        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        entries = playlist_formats.entries(playlist_formats.decode_playlist(path), path.suffix.lower())
     except PlaylistError:
         raise
     except (OSError, UnicodeError) as exc:
@@ -34,21 +42,24 @@ def load_playlist(path: Path) -> tuple[list[str], int]:
     result: list[str] = []
     seen: set[str] = set()
     skipped = 0
-    for raw in lines:
-        entry = raw.strip()
-        if not entry or entry.startswith("#"):
+    examined = 0
+    for raw, is_uri in entries:
+        if not raw:
             continue
-        if "://" in entry or "\0" in entry:
+        examined += 1
+        if examined > MAX_ENTRIES:
+            skipped += 1        # surplus is reported as skipped, never resolved
+            continue
+        entry = playlist_formats.local(raw, is_uri)
+        if entry is None or not entry or "\0" in entry:
             skipped += 1
             continue
         try:
-            # expanduser raises RuntimeError for an unknown "~user"; Python 3.10
-            # also raises it from resolve() on a symlink loop. Skip such entries.
-            candidate = Path(entry).expanduser()
-            if not candidate.is_absolute():
-                candidate = path.parent / candidate
-            candidate = candidate.resolve()
-            if not candidate.is_file():
+            candidate = _resolve(path.parent, entry)
+            if candidate is None and os.sep == "/" and "\\" in entry and ":" not in entry[:3]:
+                # A playlist made on Windows: the same relative path, other separator.
+                candidate = _resolve(path.parent, entry.replace("\\", "/"))
+            if candidate is None:
                 skipped += 1
                 continue
         except (OSError, ValueError, RuntimeError):
@@ -61,19 +72,39 @@ def load_playlist(path: Path) -> tuple[list[str], int]:
     return result, skipped
 
 
+def _resolve(folder: Path, entry: str) -> Path | None:
+    """The existing file an entry names, relative to the playlist's folder."""
+    # expanduser raises RuntimeError for an unknown "~user"; Python 3.10
+    # also raises it from resolve() on a symlink loop. The caller skips such entries.
+    candidate = Path(entry)
+    # Test the raw entry: Path drops a leading "./", which anchors a
+    # literal "~name" file that must not be expanded as a home directory.
+    if entry.startswith("~"):
+        candidate = candidate.expanduser()
+    if not candidate.is_absolute():
+        candidate = folder / candidate
+    candidate = candidate.resolve()
+    return candidate if candidate.is_file() else None
+
+
 def save_playlist(path: Path, items: list[str]) -> None:
     """Atomically save a local M3U playlist so interrupted writes cannot lose it."""
     if not items:
         raise PlaylistError("Queue is empty")
-    path = Path(path).expanduser().resolve()
-    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        path = Path(path).expanduser().resolve()
+    except UnicodeEncodeError:
+        raise PlaylistError("Playlist path cannot be saved as UTF-8 text") from None
     entries: list[str] = []
     for item in items:
         # M3U is line-oriented: a newline in one source path would inject
         # an unrelated queued item into the exported playlist.
         if any(char in str(item) for char in ("\n", "\r", "\0")):
             raise PlaylistError("Media path contains an invalid line or null character")
-        media = Path(item).expanduser().resolve()
+        try:
+            media = Path(item).expanduser().resolve()
+        except UnicodeEncodeError:
+            raise PlaylistError("Media path cannot be saved as UTF-8 text") from None
         try:
             # Relocating a playlist and its sibling media tree should preserve
             # playback order without hand-editing paths.
@@ -82,15 +113,22 @@ def save_playlist(path: Path, items: list[str]) -> None:
             # On Windows, relpath across different drive letters is invalid.
             # Preserve an absolute path rather than failing to save the queue.
             entry = str(media)
+        if entry[:1] in ("#", "~") or entry[:1].isspace():
+            # load_playlist reads "#..." as a comment, expands "~..." as a home
+            # directory and strips leading whitespace: anchor the entry instead.
+            entry = os.path.join(os.curdir, entry)
         entries.append(entry)
     data = "#EXTM3U\n" + "".join(entry + "\n" for entry in entries)
     try:
-        temp.write_text(data, encoding="utf-8")
-        temp.replace(path)
+        # A non-UTF-8 file name reaches here as a lone surrogate; it cannot be written
+        # to a UTF-8 playlist, and must fail as a playlist error, not an uncaught crash.
+        payload = data.encode("utf-8")
+    except UnicodeEncodeError:
+        raise PlaylistError("Media path cannot be saved as UTF-8 text") from None
+    try:
+        store.replace_bytes(path, payload)
     except OSError as exc:
         raise PlaylistError(f"Cannot save playlist: {exc}") from exc
-    finally:
-        temp.unlink(missing_ok=True)
 
 
 _DIGITS = re.compile(r"(\d+)")

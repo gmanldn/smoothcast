@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import progress_model
 import errors
 import failure_boundary
+import pytest
 import streamer
 
 
@@ -223,6 +224,10 @@ class StreamerReliabilityTests(unittest.TestCase):
         stack = ExitStack()
         root = Path(stack.enter_context(TemporaryDirectory()))
         stack.enter_context(mock.patch.object(streamer, "ROOT", root))
+        # The real worker selection pins a snapshot under ROOT for the whole process
+        # lifetime, which keeps the temp ROOT undeletable on Windows.
+        stack.enter_context(mock.patch.object(streamer, "_hls_server_script",
+                                              return_value=str(root / "selected-server.py")))
         self.addCleanup(stack.close)
         return root
 
@@ -239,14 +244,24 @@ class StreamerReliabilityTests(unittest.TestCase):
     def test_existing_healthy_server_is_reused(self):
         self._server_env()
         session = streamer.Session()
+        # time.sleep is process-global: count only this thread's waits, so a
+        # background thread left by an earlier test cannot fail the reuse path.
+        caller, waits, real_sleep = threading.get_ident(), [], streamer.time.sleep
+
+        def sleep(seconds):
+            if threading.get_ident() == caller:
+                waits.append(seconds)
+            else:
+                real_sleep(seconds)
+
         with mock.patch.object(streamer, "_port_open", return_value=True), \
              mock.patch.object(streamer, "_server_probe",
                                return_value=(True, "192.168.1.23", 4321)), \
-             mock.patch.object(streamer.time, "sleep") as sleep, \
+             mock.patch.object(streamer.time, "sleep", sleep), \
              mock.patch.object(streamer.subprocess, "Popen") as popen:
             session._start_server("192.168.1.23", "192.168.1.50")
             popen.assert_not_called()
-            sleep.assert_not_called()
+            self.assertEqual(waits, [])
             self.assertIsNone(session.server)
 
     def test_stalled_health_probe_spends_only_its_share_then_checks_next_port(self):
@@ -265,7 +280,9 @@ class StreamerReliabilityTests(unittest.TestCase):
             @staticmethod
             def getheader(name, default=None):
                 return {"X-SmoothCast-Pid": "4321",
-                        "X-SmoothCast-Bind": "192.168.1.23"}.get(name, default)
+                        "X-SmoothCast-Bind": "192.168.1.23",
+                        "X-SmoothCast-Root": streamer.hls_server.root_fingerprint(
+                            streamer.ROOT)}.get(name, default)
 
         class Connection:
             def __init__(self, _host, port, *, timeout):
@@ -402,7 +419,10 @@ class StreamerReliabilityTests(unittest.TestCase):
     def test_failed_server_process_is_detected_immediately(self):
         self._server_env()
         session = streamer.Session()
+        # The real worker selection pins a snapshot under ROOT for the whole process
+        # lifetime, which keeps the temp ROOT undeletable on Windows.
         with mock.patch.object(streamer, "_port_open", return_value=False), \
+             mock.patch.object(streamer, "_hls_server_script", return_value=str(streamer.SERVER_SCRIPT)), \
              mock.patch.object(streamer, "_server_healthy", return_value=False), \
              mock.patch.object(streamer.subprocess, "Popen") as popen:
             popen.return_value.poll.return_value = 1
@@ -792,31 +812,246 @@ def test_receiver_confirmation_explains_missing_and_incomplete_status():
         assert calls == [8.0, 0.75]
 
 
-def test_direct_load_repeated_idle_is_rejected_before_confirmation_timeout():
-    import pytest
+def _idle_await(statuses, *, exit_code=None, timeout=40.0, output=None, **kwargs):
+    """Drive the confirmation wait on a fake clock: (error, status polls, elapsed).
 
+    *output* maps a poll number to a helper line or raw output bytes.
+    """
     session = streamer.Session()
-    session.caster = SimpleNamespace(poll=lambda: None, stdout=None)
+    session.caster = SimpleNamespace(poll=lambda: exit_code, stdout=None)
     clock = [0.0]
     calls = []
+    def emit(value):
+        helper = session._helper_output
+        if isinstance(value, bytes):
+            helper._consume_chunk(value)
+        else:
+            helper.feed(value)
+
+    if output is not None:
+        session._helper_output = streamer._HelperOutput(session.caster)
+        if 0 in output:
+            emit(output[0])
 
     def info(_device, *, timeout):
         calls.append(timeout)
-        return {"player_state": "IDLE"}
+        if output and len(calls) in output:
+            emit(output[len(calls)])
+        return statuses[min(len(calls), len(statuses)) - 1]
 
     with mock.patch.object(streamer.castctl, "supports_push_status", return_value=False), \
          mock.patch.object(streamer.castctl, "info", side_effect=info), \
          mock.patch.object(streamer.time, "monotonic", side_effect=lambda: clock[0]), \
          mock.patch.object(streamer.time, "sleep",
                            side_effect=lambda delay: clock.__setitem__(0, clock[0] + delay)):
-        with pytest.raises(streamer.DirectPlaybackRejected):
+        try:
             session._await_receiver(
-                "Living Room TV", lambda _status: False, timeout=40.0,
-                reject_repeated_idle=True,
-            )
+                "Living Room TV", lambda _status: False, timeout=timeout,
+                reject_repeated_idle=True, **kwargs)
+        except streamer.StreamPreparationError as exc:
+            return exc, len(calls), clock[0]
+    raise AssertionError("the wait cannot succeed: nothing matches")
 
-    assert len(calls) == 3
-    assert clock[0] == 0.5
+
+def test_direct_load_repeated_idle_is_rejected_before_confirmation_timeout():
+    error, polls, elapsed = _idle_await(
+        [{"player_state": "BUFFERING"}, {"player_state": "IDLE"}])
+
+    assert isinstance(error, streamer.DirectPlaybackRejected)
+    assert polls == 4
+    assert elapsed == 0.75
+
+
+def test_direct_load_idle_before_the_load_lands_is_not_a_rejection():
+    error, polls, elapsed = _idle_await([{"player_state": "IDLE"}], timeout=5.0)
+
+    assert not isinstance(error, streamer.DirectPlaybackRejected)
+    assert error.code == "cast.playback_unconfirmed"
+    assert polls == 20
+    assert elapsed == 5.0
+
+
+def test_direct_load_idle_after_the_helper_exits_cleanly_is_rejected():
+    error, polls, elapsed = _idle_await([{"player_state": "IDLE"}], exit_code=0)
+
+    assert isinstance(error, streamer.DirectPlaybackRejected)
+    assert polls == 3
+    assert elapsed == 0.5
+
+
+_LOAD_LINE = 'Playing "Film" on "Living Room TV"...\n'
+_IDLE = [{"player_state": "IDLE"}]
+
+
+def test_never_buffered_refusal_is_rejected_soon_after_the_load():
+    error, _polls, elapsed = _idle_await(_IDLE, output={0: _LOAD_LINE})
+
+    assert isinstance(error, streamer.DirectPlaybackRejected)
+    assert elapsed == streamer.DIRECT_IDLE_QUIET_SECONDS == 10.0
+
+
+def test_idle_without_a_sent_load_keeps_the_full_wait():
+    error, _polls, elapsed = _idle_await(
+        _IDLE, timeout=30.0, output={0: 'Casting local file film.mp4...\n'})
+
+    assert not isinstance(error, streamer.DirectPlaybackRejected)
+    assert elapsed == 30.0
+
+
+def test_pre_load_idle_then_buffering_is_not_rejected():
+    # IDLE for 15 s while catt connects, LOAD at poll 61, BUFFERING 5 s later.
+    error, _polls, elapsed = _idle_await(
+        _IDLE * 80 + [{"player_state": "BUFFERING"}], timeout=30.0, output={61: _LOAD_LINE})
+
+    assert not isinstance(error, streamer.DirectPlaybackRejected)
+    assert error.code == "cast.playback_unconfirmed"
+    assert elapsed == 30.0
+
+
+@pytest.mark.parametrize("interruption", [
+    {"player_state": "BUFFERING", "title": "Other film"}, {"player_state": "UNKNOWN"}, None,
+])
+def test_a_non_idle_or_missing_status_restarts_the_idle_window(interruption):
+    error, _polls, elapsed = _idle_await(
+        _IDLE * 20 + [interruption] + _IDLE, output={0: _LOAD_LINE},
+        own_load=lambda info: streamer.playback_state.direct_session_matches(info, "Film"))
+
+    assert isinstance(error, streamer.DirectPlaybackRejected)
+    assert elapsed == 15.25
+
+
+def test_helper_output_after_the_load_restarts_the_idle_window():
+    error, _polls, elapsed = _idle_await(
+        _IDLE, output={0: _LOAD_LINE, 33: '10.0.0.2 - - "GET /?loaded_from_catt" 206 -\n'})
+
+    assert isinstance(error, streamer.DirectPlaybackRejected)
+    assert elapsed == 18.0
+
+
+def test_an_earlier_helpers_load_does_not_arm_a_new_cast():
+    session = streamer.Session()
+    stale = streamer._HelperOutput(SimpleNamespace(stdout=None))
+    stale.feed(_LOAD_LINE)
+    session._helper_output = stale
+    session.caster = SimpleNamespace(poll=lambda: None, stdout=None)
+    clock = [0.0]
+    with mock.patch.object(streamer.castctl, "supports_push_status", return_value=False), \
+         mock.patch.object(streamer.castctl, "info", return_value=_IDLE[0]), \
+         mock.patch.object(streamer.time, "monotonic", side_effect=lambda: clock[0]), \
+         mock.patch.object(streamer.time, "sleep",
+                           side_effect=lambda delay: clock.__setitem__(0, clock[0] + delay)), \
+         pytest.raises(streamer.StreamPreparationError) as raised:
+        session._await_receiver("TV", lambda _: False, timeout=30.0, reject_repeated_idle=True)
+
+    assert stale.load_sent
+    assert not isinstance(raised.value, streamer.DirectPlaybackRejected)
+    assert clock[0] == 30.0
+
+
+def test_direct_cast_reads_the_load_line_from_its_helper_and_keeps_its_output(tmp_path):
+    read_end, write_end = os.pipe()
+    os.write(write_end, (_LOAD_LINE + "Error: playback failed").encode())
+    os.close(write_end)
+    media = SimpleNamespace(browser_source=None, path=tmp_path / "film.mp4", duration=10.0)
+    session = streamer.Session()
+    with os.fdopen(read_end) as stdout, \
+         mock.patch.object(streamer.castctl, "reset_status_route"), \
+         mock.patch.object(streamer.subprocess, "Popen",
+                           return_value=SimpleNamespace(pid=0, poll=lambda: 1, stdout=stdout)), \
+         mock.patch.object(session, "_await_receiver", side_effect=streamer.DirectPlaybackRejected), \
+         pytest.raises(streamer.DirectPlaybackRejected):
+        try:
+            session.start_direct(media, device="TV", title="Film", subs_file=None, subs_disabled=True)
+        finally:
+            detail = session._caster_output("fallback")
+    assert session._helper_output.load_sent
+    assert detail.endswith("Error: playback failed")
+
+
+def test_helper_output_never_blocks_on_a_live_helper_and_joins_split_lines():
+    read_end, write_end = os.pipe()
+    try:
+        with os.fdopen(read_end) as stdout:
+            output = streamer._HelperOutput(SimpleNamespace(stdout=stdout))
+            output.poll()  # nothing written yet: must return, not wait
+            os.write(write_end, _LOAD_LINE[:6].encode())
+            output.poll()
+            assert not output.load_sent
+            os.write(write_end, (_LOAD_LINE[6:] + "Error: playback failed").encode())
+            output.poll()
+            assert output.load_sent
+            assert output.text() == _LOAD_LINE + "Error: playback failed"
+    finally:
+        os.close(write_end)
+
+
+def test_helper_error_text_survives_where_the_pipe_cannot_be_made_non_blocking():
+    # Windows before Python 3.12 has no os.set_blocking for pipes.
+    session = streamer.Session()
+    session.caster = SimpleNamespace(
+        poll=lambda: 1, stdout=SimpleNamespace(fileno=lambda: 7, read=lambda: "Error: no route\n"))
+    with mock.patch.object(streamer.os, "set_blocking", side_effect=AttributeError):
+        session._helper_output = streamer._HelperOutput(session.caster)
+
+    assert session._caster_output("fallback") == "Error: no route"
+
+
+def test_partial_helper_output_restarts_the_idle_window():
+    error, _polls, elapsed = _idle_await(
+        _IDLE, output={0: _LOAD_LINE, 33: b"TV still fetching; no newline yet"})
+
+    assert isinstance(error, streamer.DirectPlaybackRejected)
+    assert elapsed == 18.0
+
+
+def test_helper_output_bounds_unterminated_activity_and_recovers_at_newline():
+    output = streamer._HelperOutput(SimpleNamespace(stdout=None))
+    limit = output.MAX_LINE_BYTES
+    for _ in range(64):
+        before = output.count
+        output._consume_chunk(b"x" * 65536)
+        assert len(output._partial) <= limit
+        assert output.count > before
+    assert len(output.text()) == limit
+    assert not output.load_sent
+
+    # Exactly the retained suffix starts with a fake announcement; it is
+    # still the middle of an oversized line, not a new LOAD announcement.
+    marker = _LOAD_LINE.encode().rstrip(b"\n")
+    output._consume_chunk(marker + b"x" * (limit - len(marker)) + b"\n")
+    assert not output.load_sent
+    assert len(output.text()) <= limit + 1
+
+    output._consume_chunk(_LOAD_LINE[:6].encode())
+    assert not output.load_sent
+    output._consume_chunk(_LOAD_LINE[6:].encode())
+    assert output.load_sent
+    assert output.text().endswith(_LOAD_LINE)
+
+
+def test_helper_output_retains_only_bounded_completed_diagnostics():
+    output = streamer._HelperOutput(SimpleNamespace(stdout=None))
+    limit = output.MAX_LINE_BYTES
+    for _ in range(30):
+        output._consume_chunk(b"x" * (limit + 100) + b"\n")
+    assert len(output._lines) == 20
+    assert len(output.text()) <= 20 * (limit + 1)
+    assert not output.load_sent
+
+
+@pytest.mark.parametrize("foreign", [
+    {"player_state": "BUFFERING", "title": "Other film"},
+    {"player_state": "PLAYING", "title": "Other film"},
+    {"player_state": "PAUSED", "title": "Other film"},
+    {"player_state": "IDLE", "title": "Film"},
+])
+def test_direct_load_is_not_armed_by_status_that_is_not_our_load(foreign):
+    error, _polls, elapsed = _idle_await(
+        [foreign, {"player_state": "IDLE"}], timeout=5.0,
+        own_load=lambda info: streamer.playback_state.direct_session_matches(info, "Film"))
+
+    assert not isinstance(error, streamer.DirectPlaybackRejected)
+    assert elapsed == 5.0
 
 
 def test_cancel_between_receiver_polls_ignores_late_ready_and_allows_retry():
@@ -897,7 +1132,7 @@ class CancelledPreparationTests(unittest.TestCase):
              mock.patch.object(session, "_first_segments_ready", return_value=False), \
              mock.patch.object(streamer.time, "sleep") as sleep:
             self.assertFalse(session._wait_for_segments(30, cancel=cancel))
-        cancel.wait.assert_called_once_with(0.25)
+        cancel.wait.assert_called_once_with(0.05)  # fast HLS poll remains interruptible
         sleep.assert_not_called()
 
     def test_cancelled_segment_wait_does_not_retry_or_dispatch_load(self):

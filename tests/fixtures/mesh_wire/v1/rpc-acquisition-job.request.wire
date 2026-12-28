@@ -1,0 +1,2 @@
+acquisition_job
+{"boot":"dddddddddddddddddddddddddddddddd","hello":{"app_version":"1.2.0","caps":["mesh.acquisition.assign.v1"],"min_proto":1,"proto":1},"msg":{"gen":1,"job":"jjjjjjjjjjjjjjjjjjjjjjjj","key":"d2ee10bcdb83d9b6f63c21cdf4c6da8d66a721543b7599072aade9e105486f6a","kind":"youtube","src":"abcdefghijk","t":"offer","v":1},"node":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","target":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","target_boot":"cccccccccccccccccccccccccccccccc"}

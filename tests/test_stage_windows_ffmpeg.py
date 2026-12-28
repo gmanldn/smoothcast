@@ -101,6 +101,13 @@ def test_lock_validation_rejects_unreviewed_or_malformed_locks():
         s.validate_lock([])
 
 
+def test_lock_validation_rejects_non_iterable_tools_and_dlls_with_stage_error():
+    ok = lock_for(make_zip(GOOD))
+    for bad in ({"tools": 5}, {"tools": None}, {"tools": [1, 2, 3]}, {"tools": "ffmpeg.exe"}, {"dlls": 5}, {"dlls": None}):
+        with pytest.raises(s.StageError):
+            s.validate_lock({**ok, **bad})
+
+
 def test_pe_detection():
     assert s.pe_is_x64(pe()) and not s.pe_is_x64(pe(0x014c)) and not s.pe_is_x64(b"") and not s.pe_is_x64(b"MZ" + b"\0" * 100)
     bad = bytearray(pe())

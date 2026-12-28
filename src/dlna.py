@@ -13,8 +13,7 @@ from concurrent.futures import Future, wait
 from dataclasses import dataclass
 import hashlib
 from http.client import HTTPConnection, HTTPException
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import ipaddress
+from http.server import BaseHTTPRequestHandler
 import logging
 import math
 import os
@@ -26,6 +25,7 @@ import socket
 import subprocess
 import tempfile
 import threading
+from http_listener import ThreadingHTTPServer
 import task_runtime
 import time
 from typing import IO, Iterable
@@ -34,11 +34,13 @@ import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
 import command_trace
+import egress
 import errors
 import audio_copy
 import audio_delay
 import audio_downmix
 import cache_policy
+import store
 import paths
 import process_priority
 import video_policy
@@ -129,14 +131,12 @@ class Renderer:
 
 
 def _private_host(host: str) -> bool:
-    try:
-        ip = ipaddress.IPv4Address(host)
-    except ipaddress.AddressValueError:
-        return False
-    return ip.is_private and not (
-        ip.is_loopback or ip.is_unspecified or ip.is_link_local
-        or ip.is_multicast or ip.is_reserved
-    )
+    """Renderer hosts are strict RFC 1918 IPv4 literals (shared egress predicate, #2890).
+
+    The previous ``is_private`` test also admitted documentation, benchmark and
+    other special-purpose ranges that are not a home LAN.
+    """
+    return egress.is_rfc1918(host)
 
 
 def _url(url: str, *, expected_host: str = "") -> tuple[str, int, str]:
@@ -194,7 +194,7 @@ def parse_renderer(xml: bytes, location: str, sender_host: str) -> Renderer:
         raise DlnaError("Renderer description exceeds safe size limit")
     try:
         root = ET.fromstring(xml)
-    except ET.ParseError as exc:
+    except (ET.ParseError, LookupError) as exc:
         raise errors.coded(DlnaError("Invalid DLNA receiver XML"), "dlna.description_invalid") from exc
     devices = [node for node in root.iter() if _local(node.tag) == "device"]
     device = next((d for d in devices
@@ -217,7 +217,11 @@ def parse_renderer(xml: bytes, location: str, sender_host: str) -> Renderer:
         control = _child_text(service, "controlURL")
         if not control:
             continue
-        endpoint = urljoin(base, control)
+        try:
+            endpoint = urljoin(base, control)
+        except ValueError as exc:  # e.g. "http://[" in a hostile controlURL
+            raise errors.coded(DlnaError("Renderer URL is malformed"),
+                               "dlna.renderer_malformed") from exc
         _url(endpoint, expected_host=sender_host)
         if service_type.startswith(SERVICE_PREFIX + "AVTransport:"):
             transport = (endpoint, service_type)
@@ -261,7 +265,7 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
     started = time.monotonic()
     deadline = started + budget
     ssdp_end = started + min(2.0, budget * 0.5)
-    # Plan: share bounded network workers, retain this scan deadline, cancel leftovers on return.
+    # Reserve description workers independently of the outer SSDP protocol probe.
     runtime = task_runtime.shared()
     scope = runtime.scope(deadline=budget)
 
@@ -313,7 +317,7 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
                         except Exception as exc:  # noqa: BLE001 - report only a sanitized failure count
                             return exc
 
-                    future = runtime.submit("network", scope, inspect_scoped)
+                    future = runtime.submit("discovery_detail", scope, inspect_scoped)
                     if future is not None:
                         pending[location] = future
     except OSError as exc:
@@ -364,7 +368,7 @@ def _upnp_fault(data: bytes) -> str:
     """Extract one bounded, human-readable UPnP fault; never expose raw XML."""
     try:
         root = ET.fromstring(data)
-    except ET.ParseError:
+    except (ET.ParseError, LookupError):  # LookupError: unknown declared encoding
         return ""
     error = next((node for node in root.iter() if _local(node.tag) == "UPnPError"), None)
     if error is None:
@@ -398,6 +402,20 @@ def _limit_status_socket(sock: socket.socket | None, deadline: float) -> None:
         sock.settimeout(timeout)
 
 
+_XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+def _xml_text(value: object) -> str:
+    """Escape text for an XML body, dropping characters XML 1.0 cannot carry.
+
+    Titles come from filenames, which may hold NUL, other control characters or
+    lone surrogates (non-UTF-8 names); those would make the envelope ill-formed
+    or raise UnicodeEncodeError when it is encoded.
+    """
+    text = str(value).encode("utf-8", "replace").decode("utf-8")
+    return escape(_XML_BAD.sub("", text))
+
+
 def _soap(renderer: Renderer, action: str, params: dict[str, str],
           *, rendering: bool = False, connection: bool = False,
           deadline: float | None = None) -> ET.Element:
@@ -410,7 +428,7 @@ def _soap(renderer: Renderer, action: str, params: dict[str, str],
     else:
         url, service = renderer.transport_url, renderer.transport_service
     host, port, target = _url(url, expected_host=renderer.host)
-    params_xml = "".join(f"<{k}>{escape(str(v))}</{k}>" for k, v in params.items())
+    params_xml = "".join(f"<{k}>{_xml_text(v)}</{k}>" for k, v in params.items())
     request_xml = (
         '<?xml version="1.0" encoding="utf-8"?>'
         '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
@@ -451,7 +469,7 @@ def _soap(renderer: Renderer, action: str, params: dict[str, str],
             if fault:
                 raise errors.coded(DlnaError(f"DLNA {action} failed ({fault})"), "dlna.command_failed")
             return root
-        except ET.ParseError as exc:
+        except (ET.ParseError, LookupError) as exc:
             raise DlnaError(f"DLNA {action} returned invalid XML") from exc
         except (OSError, HTTPException) as exc:
             if (attempt + 1 < attempts
@@ -751,15 +769,23 @@ class ProgressiveFileServer:
                                      "DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000")
                     self.end_headers()
                     if body:
-                        with source.open("rb") as media:
+                        media = source.open("rb")
+                        try:
                             media.seek(start)
                             remaining = end - start + 1
                             while remaining:
                                 data = media.read(min(CHUNK, remaining))
                                 if not data:
                                     break
-                                self.wfile.write(data)
                                 remaining -= len(data)
+                                if not remaining:
+                                    # Release the file before the last bytes leave: a client
+                                    # holding the whole body may delete or replace the file,
+                                    # which Windows refuses while it is open (#6137 pattern).
+                                    media.close()
+                                self.wfile.write(data)
+                        finally:
+                            media.close()
                 except (OSError, BrokenPipeError, ConnectionResetError):
                     return
 
@@ -848,6 +874,8 @@ def prepared_cache_key(media, *, muxer: str, audio_track: int, audio_profile: st
         muxer, str(int(audio_track)), audio_profile, str(int(audio_delay_ms)),
         "" if embedded_subtitle_index is None else str(int(embedded_subtitle_index)),
         str(int(subtitle_delay_ms)), aspect_override.normalize(aspect_mode), subtitle,
+        # make_plan reads these at prepare time, so they change the produced bytes (#2408).
+        "".join("1" if flag else "0" for flag in video_policy.load_flags()),
     ])
     digest = hashlib.sha256(f"{_source_stamp(Path(media.path))}\x1e{options}"
                             .encode("utf-8", "replace")).hexdigest()
@@ -885,6 +913,14 @@ def _touch(path: Path) -> None:
         logging.debug("DLNA prepared cache could not refresh %s: %s", path, exc)
 
 
+def prepared_cache_byte_cap() -> int:
+    """Prepared-cache byte bound: the user's cache cap (0 = unlimited) up to the fixed 8 GiB (#2409)."""
+    cap_mb = cache_policy.configured_cap_mb()
+    if cap_mb <= 0:
+        return MAX_PREPARED_CACHE_BYTES
+    return min(MAX_PREPARED_CACHE_BYTES, cap_mb * cache_policy.MB)
+
+
 def prune_prepared_cache(directory: Path, *, keep: Path | None = None,
                          max_entries: int | None = None,
                          max_bytes: int | None = None) -> None:
@@ -892,7 +928,7 @@ def prune_prepared_cache(directory: Path, *, keep: Path | None = None,
     if max_entries is None:
         max_entries = MAX_PREPARED_CACHE_ENTRIES
     if max_bytes is None:
-        max_bytes = MAX_PREPARED_CACHE_BYTES
+        max_bytes = prepared_cache_byte_cap()
     try:
         items = list(directory.iterdir())
     except OSError:
@@ -966,7 +1002,8 @@ def prepared_or_build(media, *, suffix: str, scratch_dir: Path, muxer: str,
     if not _is_complete_entry(built):
         raise DlnaError("DLNA preparation produced no output")
     try:
-        os.replace(built, cached)
+        # Cache entry, not state: no fsync, and a failed publish keeps the build (#2819).
+        store.promote_file(built, cached, durable=False, keep_source=True)
         result = cached
     except OSError:
         result = built

@@ -14,6 +14,7 @@ import secrets
 from pathlib import Path
 
 import store
+from name_key import name_key
 
 VERSION = 1
 MAX_RESIDENTS = 12
@@ -36,7 +37,7 @@ class Residents:
 
     def add(self, name: str, color: str = "#3584e4", kid: bool = False) -> str | None:
         name = (name or "").strip()[:30]
-        if not name or len(self.items) >= MAX_RESIDENTS or any(r["name"].lower() == name.lower() for r in self.items.values()):
+        if not name or len(self.items) >= MAX_RESIDENTS or any(name_key(r["name"]) == name_key(name) for r in self.items.values()):
             return None
         rid = "r" + secrets.token_hex(6)
         self.items[rid] = {"name": name, "color": color[:9], "kid": bool(kid), "pin": None}
@@ -45,7 +46,7 @@ class Residents:
 
     def rename(self, rid: str, name: str) -> bool:
         name = (name or "").strip()[:30]
-        if rid not in self.items or not name or any(k != rid and r["name"].lower() == name.lower() for k, r in self.items.items()):
+        if rid not in self.items or not name or any(k != rid and name_key(r["name"]) == name_key(name) for k, r in self.items.items()):
             return False
         self.items[rid]["name"] = name
         self._save()

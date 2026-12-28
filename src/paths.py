@@ -7,10 +7,13 @@ this module never moves a user's data.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
 APP_DIR = "cast-control"
+CONFIG_HOME_ENV = "XDG_CONFIG_HOME"  # name only: for code that inspects another process's environment
+MEDIA_WORKER_ENV = "SMOOTHCAST_MEDIA_WORKER"
 
 
 def _env_dir(name: str, fallback: Path) -> Path:
@@ -38,15 +41,25 @@ def cache_dir(home: Path | None = None) -> Path:
     return _env_dir("XDG_CACHE_HOME", home / ".cache") / APP_DIR
 
 
-def hls_cache_dir(home: Path | None = None) -> Path:
-    """Return the existing HLS root until active-stream migration is safe.
+def media_worker_id() -> str | None:
+    """Read the immutable launch namespace; a malformed value never means shared."""
+    value = os.environ.get(MEDIA_WORKER_ENV)
+    if value is not None and not re.fullmatch(r"[0-9a-f]{32}", value):
+        raise ValueError("invalid media worker namespace")
+    return value
 
-    The HLS server and streamer historically used ``~/.cache/cast-control``
-    directly, including on Windows and when ``XDG_CACHE_HOME`` is set. Keep
-    that exact location so a code update cannot strand an in-flight playlist.
+
+def hls_cache_dir(home: Path | None = None) -> Path:
+    """Keep the historical root unless an explicit worker namespace is supplied.
+
+    The launcher must assign the same unique namespace to the worker and all
+    its helpers before imports. It is a cache partition, not an ownership
+    credential. Never move an existing live stream into a new partition.
     """
     home = home or Path.home()
-    return home / ".cache" / APP_DIR
+    root = home / ".cache" / APP_DIR
+    worker = media_worker_id()
+    return root / "media-workers" / worker if worker is not None else root
 
 
 def legacy_cache_dir(home: Path | None = None) -> Path:

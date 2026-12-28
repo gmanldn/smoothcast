@@ -85,7 +85,7 @@ def test_known_upload_failures_have_stable_codes(tmp_path):
 def test_every_catalogue_style_code_literal_exists():
     """AST-based guard for stable dotted codes; internal client schema is separate."""
     seen = set()
-    for path in (ROOT / "src").glob("*.py"):
+    for path in sorted((ROOT / "src").glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
@@ -145,3 +145,11 @@ def test_house_cli_preserves_server_code_and_original_message(monkeypatch):
     assert raised.value.status == 409
     assert raised.value.code == "cast.playback_changed"
     assert str(raised.value) == "Playback changed before your command."
+
+
+def test_uncertain_command_requires_checking_playback_before_resubmission():
+    spec = errors.CATALOGUE["command.not_confirmed"]
+    assert spec.category in errors.CATEGORIES
+    assert spec.retryable is False
+    assert "check" in spec.steps[0].lower()
+    assert "new command" in spec.steps[-1].lower()

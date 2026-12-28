@@ -84,3 +84,136 @@ def test_valid_resume_returns_verified_file_and_closes_connection(tmp_path):
                     connect=lambda *a, **kw: conn, min_free=0)
     assert path == final and path.read_bytes() == b"abcdef"
     assert conn.closed
+
+
+def test_cancel_at_last_byte_recovers_complete_partial_without_retransmission(tmp_path):
+    source = tmp_path / "source"
+    source.write_bytes(b"complete fixture")
+    data = source.read_bytes()
+    key = fingerprint.quick_hash(source)
+    final = hf.cache_path(tmp_path, key, ".bin")
+    part = final.with_name(final.name + ".part")
+    conn = Connection(Reply(200, {"Content-Length": str(len(data))}, [data]))
+    stopped = []
+
+    def progress(have, total):
+        if have == total:
+            stopped.append(True)
+
+    with pytest.raises(hf.FetchError, match="Cancelled"):
+        hf.fetch("http://127.0.0.1:80/", key, tmp_path, min_free=0,
+                 connect=lambda *a, **kw: conn, progress=progress,
+                 cancelled=lambda: bool(stopped))
+    assert conn.closed and part.read_bytes() == data and not final.exists()
+
+    def offline(*args, **kwargs):
+        pytest.fail("complete partial recovery must not contact a peer")
+
+    assert hf.fetch("http://127.0.0.1:80/", key, tmp_path, min_free=0,
+                    connect=offline) == final
+    assert final.read_bytes() == data and not part.exists()
+
+
+def test_verified_cache_survives_lru_touch_failure(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.write_bytes(b"verified offline media")
+    key = fingerprint.quick_hash(source)
+    final = hf.cache_path(tmp_path, key, ".bin")
+    source.rename(final)
+
+    def denied(*args, **kwargs):
+        raise PermissionError("timestamp update denied")
+
+    def offline(*args, **kwargs):
+        pytest.fail("verified local media must not require a peer")
+
+    monkeypatch.setattr(hf.os, "utime", denied)
+    assert hf.fetch("http://127.0.0.1:80/", key, tmp_path, connect=offline) == final
+    assert final.read_bytes() == b"verified offline media"
+
+
+def test_cache_disappearance_during_lru_touch_is_a_miss(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.write_bytes(b"verified media")
+    key = fingerprint.quick_hash(source)
+    final = hf.cache_path(tmp_path, key, ".bin")
+    source.rename(final)
+
+    def vanished(path):
+        path.unlink()
+        raise FileNotFoundError("evicted concurrently")
+
+    monkeypatch.setattr(hf.os, "utime", vanished)
+    assert hf.cached(tmp_path, key, ".bin") is None
+    assert not final.exists()
+
+
+def test_corrupt_cache_is_not_rescued_by_lru_touch_failure(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.write_bytes(b"verified")
+    key = fingerprint.quick_hash(source)
+    final = hf.cache_path(tmp_path, key, ".bin")
+    final.write_bytes(b"corrupt!")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("unverified media must not be touched")
+
+    monkeypatch.setattr(hf.os, "utime", unexpected)
+    assert hf.cached(tmp_path, key, ".bin") is None
+    assert not final.exists()
+
+
+def test_marked_partial_cannot_resume_without_whole_file_verification(tmp_path):
+    import hashlib
+
+    data = b"abcdef"
+    source = tmp_path / "source"
+    source.write_bytes(data)
+    key = fingerprint.quick_hash(source)
+    final = hf.cache_path(tmp_path, key, ".bin")
+    part = final.with_name(final.name + ".part")
+    part.write_bytes(data[:3])
+    marker = hf.house_verify.marker(part)
+    marker.touch()
+    headers = {"Content-Length": "3", "Content-Range": "bytes 3-5/6"}
+    legacy = Connection(Reply(206, headers, [data[3:]]))
+
+    with pytest.raises(hf.Interrupted, match="cannot confirm"):
+        hf.fetch("http://127.0.0.1:80/", key, tmp_path, min_free=0,
+                 connect=lambda *a, **kw: legacy)
+    assert legacy.closed
+    assert marker.exists() and part.read_bytes() == data[:3]
+    assert not final.exists()
+
+    modern = Connection(Reply(206, {**headers, "X-SmoothCast-Digest": "sha256"}, [data[3:]]))
+    proof = Connection(Reply(200, {"X-SmoothCast-SHA256": hashlib.sha256(data).hexdigest()}))
+    connections = iter([modern, proof])
+    assert hf.fetch("http://127.0.0.1:80/", key, tmp_path, min_free=0,
+                    connect=lambda *a, **kw: next(connections)) == final
+    assert modern.closed and proof.closed
+    assert final.read_bytes() == data and not part.exists() and not marker.exists()
+
+
+def test_clean_legacy_restart_does_not_inherit_discarded_partial_marker(tmp_path):
+    data = b"abcdef"
+    source = tmp_path / "source"
+    source.write_bytes(data)
+    key = fingerprint.quick_hash(source)
+    final = hf.cache_path(tmp_path, key, ".bin")
+    part = final.with_name(final.name + ".part")
+    part.write_bytes(b"abc")
+    marker = hf.house_verify.marker(part)
+    marker.touch()
+    legacy = Connection(Reply(200, {"Content-Length": str(len(data))}, [data]))
+    assert hf.fetch("http://127.0.0.1:80/", key, tmp_path, min_free=0,
+                    connect=lambda *a, **kw: legacy) == final
+    assert legacy.closed and final.read_bytes() == data
+    assert not marker.exists() and not part.exists()
+
+
+def test_fresh_legacy_partial_can_resume_without_digest(tmp_path):
+    part = tmp_path / "media.part"
+    part.write_bytes(b"abc")
+    hf.house_verify.note(part, Reply(206, {}))
+    assert not hf.house_verify.marker(part).exists()
+    assert part.read_bytes() == b"abc"

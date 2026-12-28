@@ -12,7 +12,6 @@ import hashlib
 import ipaddress
 import json
 import math
-import os
 from pathlib import Path
 import re
 import store
@@ -22,6 +21,7 @@ from typing import Callable
 
 SCHEMA = 1
 MAX_AGE_SECONDS = 90 * 24 * 3600
+DIRECT_FAILURE_AGE_SECONDS = 24 * 3600
 MAX_RECEIVERS = 200
 MAX_SIGNATURES = 50
 MAX_OUTCOMES = 8
@@ -130,14 +130,10 @@ class ReceiverMemory:
         self._lock = threading.RLock()
 
     # Deliberate Store exemption: reads enforce MAX_FILE_BYTES before parsing
-    # and validate this nested, digest-only schema. Until Store can run those
-    # checks inside a bounded read-modify-write transaction, this paired
-    # quarantine and writer must remain together to preserve corrupt evidence.
+    # and validate this nested, digest-only schema; corrupt evidence is moved
+    # aside with the shared store.quarantine and writes use store.replace_bytes.
     def _quarantine(self) -> None:
-        try:
-            os.replace(self.path, self.path.with_name(self.path.name + ".corrupt"))
-        except OSError:
-            pass
+        store.quarantine(self.path, ".corrupt")  # best effort; False on failure is ignored
 
     def _read(self) -> Store:
         try:
@@ -218,7 +214,7 @@ class ReceiverMemory:
             return self._write(_trim(state, now))
 
     def advice(self, key: str, signature: str) -> str | None:
-        """A hint, never a codec override: two direct failures => HLS.
+        """A hint, never a codec override: two recent direct failures => HLS.
 
         Three consecutive confirmed direct successes => direct preference.
         HLS attempts do not count as evidence that direct casting works.
@@ -231,7 +227,8 @@ class ReceiverMemory:
         with self._lock:
             direct = [row for row in _trim(self._read(), now)
                       .get(key, {}).get(signature, []) if row.mode == "direct"]
-        if len(direct) >= 2 and not direct[-1].ok and not direct[-2].ok:
+        if len(direct) >= 2 and all(not row.ok and now - row.at < DIRECT_FAILURE_AGE_SECONDS
+                                    for row in direct[-2:]):
             return "hls"
         if len(direct) >= 3 and all(row.ok for row in direct[-3:]):
             return "direct"

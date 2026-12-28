@@ -62,6 +62,10 @@ def test_substantive_version_change_and_missing_history_run_checks(history):
 
 @pytest.mark.parametrize("path", ["scripts/ci/integration_queue.py",
                                   "tests/test_fleet_flow.py", "tests/conftest.py",
+                                  "tests/test_install_integration_service.py",
+                                  "tests/test_integration_queue_conflicts.py",
+                                  "tests/test_integration_queue_json.py",
+                                  "tests/test_batch_certify.py",
                                   ".github/workflows/agent-control-plane.yml"])
 def test_control_inputs_run_checks(history, path):
     root, commit = history

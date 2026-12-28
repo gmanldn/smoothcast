@@ -16,6 +16,8 @@ verdict only -- staging, the UI and activation wire it in elsewhere.
 from __future__ import annotations
 
 import ast
+import hashlib
+import re
 from dataclasses import dataclass
 from typing import Callable, Mapping
 
@@ -38,7 +40,9 @@ _IDENTITY_NAMES = frozenset({"MAJOR", "MINOR", "PATCH", "BUILD_ALLOCATION"})
 _IDENTITY_CONSTANT = "__smoothcast_identity__"
 # Conservative allowlist: a changed path is non-loaded ONLY when it matches one
 # of these. Everything else is loaded. Do not widen here without evidence.
-_NON_LOADED_PREFIXES = ("docs/", "tests/", ".github/", ".kilo/")
+_NON_LOADED_PREFIXES = ("docs/", "tests/", ".github/", ".kilo/", "scripts/ci/", "packaging/")
+# Owner ruling 28 Dec 2026 (#1973 item 4). test_restart_scope.py fails if the app starts using these.
+_NON_LOADED_FILES = frozenset({"LICENSE", ".dockerignore", "data/parity.yml", "data/mesh_basics.yml"})
 
 ReadBytes = Callable[[str], "bytes | None"]
 
@@ -85,14 +89,27 @@ def diff_manifests(old: Mapping, new: Mapping) -> list[Change]:
     return changed
 
 
-def _scrub_identity(tree: ast.Module) -> ast.Module:
-    """Replace identity constants with a fixed placeholder, in place."""
+def _scrub_identity(tree: ast.Module) -> ast.Module | None:
+    """Mask only canonical literal identity assignments, never executable expressions."""
+    seen: set[str] = set()
     for node in tree.body:
         if not isinstance(node, ast.Assign) or len(node.targets) != 1:
             continue
         target = node.targets[0]
-        if isinstance(target, ast.Name) and target.id in _IDENTITY_NAMES:
-            node.value = ast.Constant(value=_IDENTITY_CONSTANT)
+        if not isinstance(target, ast.Name) or target.id not in _IDENTITY_NAMES:
+            continue
+        if target.id in seen or not isinstance(node.value, ast.Constant):
+            return None
+        seen.add(target.id)
+        value = node.value.value
+        if target.id == "BUILD_ALLOCATION":
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", value):
+                return None
+        elif type(value) is not int or value < 0:
+            return None
+        node.value = ast.Constant(value=_IDENTITY_CONSTANT)
+    if not {"MAJOR", "MINOR", "PATCH"} <= seen:
+        return None
     return tree
 
 
@@ -112,15 +129,21 @@ def version_identity_only(old_source: bytes, new_source: bytes) -> bool:
         if len(raw) > MAX_VERSION_BYTES:
             return False
         try:
-            text = raw.decode("utf-8")
+            raw.decode("utf-8")
         except UnicodeError:
             return False
         try:
-            tree = ast.parse(text)
-        except (SyntaxError, ValueError, TypeError):
+            tree = ast.parse(raw)
+        except (SyntaxError, ValueError, TypeError, RecursionError):
             return False
-        trees.append(_scrub_identity(tree))
-    return ast.dump(trees[0]) == ast.dump(trees[1])
+        scrubbed = _scrub_identity(tree)
+        if scrubbed is None:
+            return False
+        trees.append(scrubbed)
+    try:
+        return ast.dump(trees[0]) == ast.dump(trees[1])
+    except RecursionError:
+        return False
 
 
 def _validated(entries: object) -> dict[str, tuple[int, str]] | None:
@@ -136,9 +159,16 @@ def _validated(entries: object) -> dict[str, tuple[int, str]] | None:
     return {name: (size, digest) for name, size, digest in planned}
 
 
+def _version_matches(raw: object, entry: tuple[int, str]) -> bool:
+    """Bound version bytes to the exact validated manifest entry."""
+    return (isinstance(raw, bytes) and len(raw) == entry[0]
+            and len(raw) <= MAX_VERSION_BYTES
+            and hashlib.sha256(raw).hexdigest() == entry[1])
+
+
 def _non_loaded(path: str) -> bool:
     """True only for the conservative non-loaded allowlist (case-sensitive)."""
-    if path == "LICENSE" or ("/" not in path and path.endswith(".md")):
+    if path in _NON_LOADED_FILES or ("/" not in path and path.endswith(".md")):
         return True
     return path.startswith(_NON_LOADED_PREFIXES)
 
@@ -179,11 +209,20 @@ def classify(old: Mapping, new: Mapping, *, read_old: ReadBytes,
             if change.kind != "modified":
                 core.append(change.path)
                 continue
-            old_source = read_old(_VERSION_PATH)
-            new_source = read_new(_VERSION_PATH)
+            try:
+                old_source = read_old(_VERSION_PATH)
+                new_source = read_new(_VERSION_PATH)
+            except (OSError, ValueError, TypeError, RecursionError):
+                old_source = new_source = None
             if old_source is None or new_source is None:
-                core.append(change.path)
-            elif not version_identity_only(old_source, new_source):
+                # Missing evidence is not proof of a necessary restart.
+                return _verdict(SCOPE_CORE, "unreadable_version", total,
+                                [change.path], [c.path for c in changes])
+            if (not _version_matches(old_source, old_map[change.path])
+                    or not _version_matches(new_source, new_map[change.path])):
+                return _verdict(SCOPE_CORE, "version_bytes_mismatch", total,
+                                [change.path], [c.path for c in changes])
+            if not version_identity_only(old_source, new_source):
                 core.append(change.path)
         elif not _non_loaded(change.path):
             core.append(change.path)

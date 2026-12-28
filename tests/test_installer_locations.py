@@ -23,13 +23,13 @@ class InstallLocationTests(unittest.TestCase):
         home = Path("/tmp/example home")
         env = {"LOCALAPPDATA": r"C:\Users\Example\AppData\Local"}
         self.assertEqual(install_location.default_directory("linux", home=home),
-                         home / ".local" / "opt" / "SmoothCast")
+                         home / ".local" / "opt" / "smoothcast")
         self.assertEqual(install_location.default_directory("macos", home=home),
-                         home / "Applications" / "SmoothCast")
+                         home / "Applications" / "smoothcast")
         self.assertIn("Programs", str(install_location.default_directory(
             "windows", home=home, env=env)))
-        self.assertIn("SmoothCast", str(install_location.default_directory(
-            "windows", home=home, env=env)))
+        self.assertEqual(install_location.default_directory(
+            "windows", home=home, env=env).name, "smoothcast")
 
     def test_destination_prompts_only_for_interactive_install(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -37,32 +37,39 @@ class InstallLocationTests(unittest.TestCase):
             expected = home / "My Media Apps" / "SmoothCast"
             with mock.patch.object(install_location.sys.stdin, "isatty", return_value=True):
                 actual = install_location.select_directory(
-                    "linux", home=home, input_fn=lambda _prompt: str(expected))
+                    "linux", home=home, env={}, input_fn=lambda _prompt: str(expected))
                 self.assertTrue(os.path.samefile(actual.parents[1], home))
                 self.assertEqual((actual.parent.name, actual.name),
                                  (expected.parent.name, expected.name))
                 unprompted = install_location.select_directory(
-                    "linux", home=home, yes=True,
+                    "linux", home=home, env={}, yes=True,
                     input_fn=lambda _: self.fail("--yes prompted"))
                 self.assertTrue(os.path.samefile(unprompted.parents[2], home))
-                self.assertEqual(unprompted.parts[-3:], (".local", "opt", "SmoothCast"))
+                self.assertEqual(unprompted.parts[-3:], (".local", "opt", "smoothcast"))
                 checked = install_location.select_directory(
-                    "linux", home=home, check=True,
+                    "linux", home=home, env={}, check=True,
                     input_fn=lambda _: self.fail("--check prompted"))
                 self.assertEqual(checked, unprompted)
 
     def test_remember_location_uses_private_atomic_file(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
+            # env={} keeps the pointer under this temporary home. The inherited
+            # XDG_CONFIG_HOME is the session-wide test home, and a pointer left
+            # there to this soon-deleted directory turned every later launcher
+            # routing test into a "registered installation missing" repair.
+            env: dict[str, str] = {}
             chosen = home / "My apps" / "SmoothCast"
-            install_location.remember_directory("linux", chosen, home=home)
-            self.assertEqual(install_location.previous_directory("linux", home=home),
+            install_location.remember_directory("linux", chosen, home=home, env=env)
+            self.assertEqual(install_location.previous_directory("linux", home=home, env=env),
                              None)  # not a valid install yet
+            self.assertEqual(install_location.saved_directory("linux", home=home, env=env),
+                             chosen.resolve())
             (chosen / "setup").mkdir(parents=True)
             (chosen / "setup" / "bootstrap.py").write_text("# app\n")
-            self.assertEqual(install_location.previous_directory("linux", home=home),
+            self.assertEqual(install_location.previous_directory("linux", home=home, env=env),
                              chosen.resolve())
-            self.assertEqual(install_location.select_directory("linux", home=home,
+            self.assertEqual(install_location.select_directory("linux", home=home, env=env,
                                                                 yes=True),
                              chosen.resolve())
 
@@ -101,6 +108,8 @@ class InstallLocationTests(unittest.TestCase):
                 self.assertFalse((destination / ".git").exists())
                 self.assertFalse((destination / "src" / "__pycache__").exists())
             self.assertTrue((destination / "setup" / "bootstrap.py").exists())
+            if os.name != "nt":
+                self.assertEqual(destination.stat().st_mode & 0o077, 0)
             self.assertTrue((source / ".git").exists())
 
     def test_update_failure_restores_old_code_and_keeps_venv_and_user_files(self):
@@ -178,7 +187,8 @@ class InstallLocationTests(unittest.TestCase):
                  mock.patch.object(install_location, "installed_sources") as copy, \
                  mock.patch.object(bootstrap, "install_linux", return_value=(Path(sys.executable), {})), \
                  mock.patch.object(bootstrap, "ensure_venv", return_value=root / ".venv/bin/python") as repair, \
-                 mock.patch.object(bootstrap.native_runtime, "save"):
+                 mock.patch.object(bootstrap, "install_link_search_tools"), \
+                 mock.patch.object(bootstrap.native_runtime, "save"):  # never sudo apt from pytest
                 self.assertEqual(bootstrap.main(["--target", "linux", "--yes", "--no-shortcuts"]), 0)
                 repair.assert_called_once()
                 copy.assert_not_called()
@@ -194,6 +204,153 @@ class InstallLocationTests(unittest.TestCase):
                 self.assertEqual(bootstrap.main(["--target", "linux", "--check"]), 1)
             copy.assert_not_called()
             runner.assert_not_called()
+
+
+    def test_pinned_in_place_bootstrap_refuses_before_native_provisioning(self):
+        import managed_retire
+
+        for explicit in (True, False):
+            for malformed in (True, False):
+                with self.subTest(explicit=explicit, malformed=malformed), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    (root / "setup").mkdir()
+                    (root / "setup/bootstrap.py").touch()
+                    (root / "pyproject.toml").write_text('name = "smoothcast"', encoding="utf-8")
+                    pins = root / managed_retire.PIN_DIRECTORY
+                    pins.mkdir()
+                    marker = pins / ("a" * 40)
+                    marker.write_text("invalid" if malformed else "", encoding="utf-8")
+                    args = ["--target", "linux", "--yes", "--no-shortcuts"]
+                    if explicit:
+                        args.append("--in-place")
+                    with mock.patch.object(bootstrap, "ROOT", root), \
+                         mock.patch.object(bootstrap, "VENV", root / ".venv"), \
+                         mock.patch.object(bootstrap.platform, "system", return_value="Linux"), \
+                         mock.patch.object(install_location, "select_directory", return_value=root), \
+                         mock.patch.object(install_location, "previous_directory", return_value=root), \
+                         mock.patch.object(bootstrap, "install_linux") as provision, \
+                         mock.patch.object(bootstrap, "ensure_venv") as runtime:
+                        self.assertEqual(bootstrap.main(args), 1)
+                        provision.assert_not_called()
+                        runtime.assert_not_called()
+                    self.assertTrue(marker.is_file())
+
+    def test_pinned_in_place_check_remains_read_only(self):
+        import managed_retire
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pins = root / managed_retire.PIN_DIRECTORY
+            pins.mkdir()
+            marker = pins / ("a" * 40)
+            marker.touch()
+            with mock.patch.object(bootstrap, "ROOT", root), \
+                 mock.patch.object(bootstrap, "VENV", root / ".venv"), \
+                 mock.patch.object(bootstrap.platform, "system", return_value="Linux"), \
+                 mock.patch.object(bootstrap, "install_linux", return_value=(Path(sys.executable), {})) as provision, \
+                 mock.patch.object(bootstrap, "ensure_venv", return_value=root / ".venv/bin/python") as runtime, \
+                 mock.patch.object(bootstrap, "initialize_install_state") as initialise, \
+                 mock.patch.object(bootstrap, "reconcile_managed_reference") as reconcile, \
+                 mock.patch.object(bootstrap.native_runtime, "save") as save, \
+                 mock.patch.object(bootstrap.install_summary, "report"):
+                self.assertEqual(bootstrap.main(["--target", "linux", "--in-place", "--check", "--no-shortcuts"]), 0)
+                provision.assert_called_once_with(check=True)
+                runtime.assert_called_once_with(Path(sys.executable), {}, check=True)
+                initialise.assert_not_called()
+                reconcile.assert_not_called()
+                save.assert_not_called()
+            self.assertTrue(marker.is_file())
+
+
+    def test_bootstrap_owns_provisioning_lock_through_reconciliation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            seen = []
+
+            def fenced(label, result):
+                def run(*args, **kwargs):
+                    with self.assertRaises(install_location.InstallBusy):
+                        with install_location.bootstrap_runtime_lock(root):
+                            self.fail("bootstrap released provisioning before " + label)
+                    seen.append(label)
+                    return result
+                return run
+
+            with mock.patch.object(bootstrap, "ROOT", root), \
+                 mock.patch.object(bootstrap, "VENV", root / ".venv"), \
+                 mock.patch.object(bootstrap.platform, "system", return_value="Linux"), \
+                 mock.patch.object(bootstrap, "install_linux", side_effect=fenced("native", (Path(sys.executable), {}))), \
+                 mock.patch.object(bootstrap, "ensure_venv", side_effect=fenced("runtime", root / ".venv/bin/python")), \
+                 mock.patch.object(bootstrap, "install_link_search_tools"), \
+                 mock.patch.object(bootstrap, "initialize_install_state", side_effect=fenced("state", None)), \
+                 mock.patch.object(bootstrap, "reconcile_managed_reference", side_effect=fenced("reconcile", None)), \
+                 mock.patch.object(bootstrap.native_runtime, "save", side_effect=fenced("manifest", None)), \
+                 mock.patch.object(bootstrap.install_summary, "report"):
+                # A legacy source-copy parent owns the runtime lock already.
+                with install_location.playback_runtime_lock(root):
+                    self.assertEqual(bootstrap.main(["--target", "linux", "--in-place", "--no-shortcuts"]), 0)
+            self.assertEqual(seen, ["native", "runtime", "manifest", "state", "reconcile"])
+            with install_location.playback_admission_lock(root):
+                pass
+
+    def test_busy_bootstrap_refuses_writes_but_not_read_only_check(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = ["--target", "linux", "--in-place", "--no-shortcuts"]
+            with mock.patch.object(bootstrap, "ROOT", root), \
+                 mock.patch.object(bootstrap, "VENV", root / ".venv"), \
+                 mock.patch.object(bootstrap.platform, "system", return_value="Linux"), \
+                 mock.patch.object(bootstrap, "install_linux", return_value=(Path(sys.executable), {})) as provision, \
+                 mock.patch.object(bootstrap, "ensure_venv", return_value=root / ".venv/bin/python") as runtime, \
+                 mock.patch.object(bootstrap.native_runtime, "save") as save, \
+                 mock.patch.object(bootstrap.install_summary, "report"):
+                with install_location.playback_admission_lock(root):
+                    self.assertEqual(bootstrap.main(args), 1)
+                    provision.assert_not_called()
+                    runtime.assert_not_called()
+                    self.assertEqual(bootstrap.main([*args, "--check"]), 0)
+                    provision.assert_called_once_with(check=True)
+                    runtime.assert_called_once_with(Path(sys.executable), {}, check=True)
+                    save.assert_not_called()
+
+
+    def test_registered_boot_service_refuses_direct_and_implicit_provisioning(self):
+        for explicit in (True, False):
+            for marker_bytes in (b"smoothcast-core-service-v1\n", b"malformed"):
+                with self.subTest(explicit=explicit, marker=marker_bytes), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory).resolve()
+                    (root / "setup").mkdir()
+                    (root / "setup/bootstrap.py").touch()
+                    (root / "pyproject.toml").write_text('name = "smoothcast"', encoding="utf-8")
+                    marker = root / install_location.BOOT_SERVICE_MARKER
+                    marker.write_bytes(marker_bytes)
+                    args = ["--target", "linux", "--yes", "--no-shortcuts"]
+                    if explicit:
+                        args.append("--in-place")
+                    with mock.patch.object(bootstrap, "ROOT", root), \
+                         mock.patch.object(bootstrap, "VENV", root / ".venv"), \
+                         mock.patch.object(bootstrap.platform, "system", return_value="Linux"), \
+                         mock.patch.object(install_location, "select_directory", return_value=root), \
+                         mock.patch.object(install_location, "previous_directory", return_value=root), \
+                         mock.patch.object(bootstrap, "install_linux", return_value=(Path(sys.executable), {})) as provision, \
+                         mock.patch.object(bootstrap, "install_link_search_tools"), \
+                         mock.patch.object(bootstrap, "ensure_venv", return_value=root / ".venv/bin/python") as runtime, \
+                         mock.patch.object(bootstrap, "initialize_install_state") as initialise, \
+                         mock.patch.object(bootstrap, "reconcile_managed_reference") as reconcile, \
+                         mock.patch.object(bootstrap.native_runtime, "save") as save, \
+                         mock.patch.object(bootstrap.install_summary, "report"):
+                        self.assertEqual(bootstrap.main(args), 1)
+                        provision.assert_not_called()
+                        runtime.assert_not_called()
+                        self.assertEqual(bootstrap.main([*args, "--check"]), 0)
+                        provision.assert_called_once_with(check=True)
+                        runtime.assert_called_once_with(Path(sys.executable), {}, check=True)
+                        initialise.assert_not_called()
+                        reconcile.assert_not_called()
+                        save.assert_not_called()
+                    self.assertEqual(marker.read_bytes(), marker_bytes)
+                    with install_location.bootstrap_runtime_lock(root):
+                        pass
 
 
 class VirginEntrypointTests(unittest.TestCase):
@@ -236,7 +393,7 @@ class VirginEntrypointTests(unittest.TestCase):
         section = project.split("dependencies = [", 1)[1].split("]", 1)[0]
         dependencies = re.findall('"([A-Za-z][^"]+)"', section)
         self.assertEqual(set(dependencies), set(bootstrap.PIP_PACKAGES))
-        for name in ("psutil", "zeroconf", "segno", "smoothcast"):
+        for name in ("psutil", "zeroconf", "segno", "dbus_fast", "smoothcast"):
             self.assertIn(name, bootstrap.PROJECT_DEPENDENCIES_CHECK)
 
     def test_project_runtime_version_ranges(self):
@@ -250,7 +407,7 @@ class VirginEntrypointTests(unittest.TestCase):
             ("8.0.0", "0.132.0", False),
             ("6.1.0", "1.0.0", False),
         ]
-        modules = {name: types.ModuleType(name) for name in ('psutil', 'zeroconf', 'segno')}
+        modules = {name: types.ModuleType(name) for name in ('psutil', 'zeroconf', 'segno', 'dbus_fast')}
         for psutil, zeroconf, accepted in cases:
             versions = {'smoothcast': '3.2.0', 'psutil': psutil, 'zeroconf': zeroconf, 'segno': '1.6.1'}
             with self.subTest(psutil=psutil, zeroconf=zeroconf), \
@@ -261,6 +418,28 @@ class VirginEntrypointTests(unittest.TestCase):
                     exec(compile(bootstrap.PROJECT_DEPENDENCIES_CHECK,
                                  '<runtime-check>', 'exec'), {})
                 self.assertEqual(result.exception.code == 0, accepted)
+    def test_mpris_dependency_is_linux_only_and_probe_matches(self):
+        import importlib.metadata
+        import types
+
+        versions = {'smoothcast': '3.2.0', 'psutil': '5.9.0',
+                    'zeroconf': '0.132.0', 'segno': '1.6.1'}
+        modules = {name: types.ModuleType(name) for name in ('psutil', 'zeroconf', 'segno')}
+        modules['dbus_fast'] = None
+        self.assertIn("dbus-fast>=2,<6; sys_platform == 'linux'", bootstrap.PIP_PACKAGES)
+        for platform_name in ("win32", "darwin", "linux"):
+            with self.subTest(platform=platform_name), \
+                 mock.patch.object(sys, 'platform', platform_name), \
+                 mock.patch.dict(sys.modules, modules), \
+                 mock.patch.object(importlib.metadata, 'version', side_effect=versions.__getitem__):
+                if platform_name == "linux":
+                    with self.assertRaises(ModuleNotFoundError):
+                        exec(bootstrap.PROJECT_DEPENDENCIES_CHECK, {})
+                else:
+                    with self.assertRaises(SystemExit) as result:
+                        exec(bootstrap.PROJECT_DEPENDENCIES_CHECK, {})
+                    self.assertEqual(result.exception.code, 0)
+
     def test_windows_icon_is_actual_ico_container(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
@@ -298,6 +477,15 @@ class VirginEntrypointTests(unittest.TestCase):
         self.assertIsNotNone(digest)
         self.assertEqual(commit.group(1), bootstrap.HOMEBREW_INSTALL_COMMIT)
         self.assertEqual(digest.group(1), bootstrap.HOMEBREW_INSTALL_SHA256)
+
+    def test_macos_script_removes_installer_temp_before_exec(self):
+        # exec replaces the shell, so an EXIT trap never fires on the success path.
+        script = (ROOT / "setup" / "macsetup.sh").read_text(encoding="utf-8")
+        run = script.index('NONINTERACTIVE=1 /bin/bash "$temp/install.sh"')
+        final = script.index('exec "$python"')
+        between = script[run:final]
+        self.assertIn('rm -rf "$temp"', between)
+        self.assertIn("trap - EXIT", between)
 
     def test_terminal_symlink_install_destination_is_rejected(self):
         if os.name == "nt":

@@ -1,0 +1,43 @@
+name: Replay qualified ticket notices
+
+on:
+  workflow_dispatch:
+    inputs:
+      promotion_pr:
+        description: Merged strict-promotion PR number
+        type: number
+        required: true
+      dry_run:
+        description: Read only; do not post or checkpoint
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: smoothcast-ticket-notice-replay
+  cancel-in-progress: false
+
+jobs:
+  replay:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Resume advisory delivery notices without running tests
+        env:
+          GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}
+          PROMOTION_PR: ${{ inputs.promotion_pr }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN"
+          flags=()
+          if [ "$DRY_RUN" = true ]; then flags+=(--dry-run); fi
+          python3 scripts/ci/replay_promotion_notices.py --promotion-pr "$PROMOTION_PR" "${flags[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

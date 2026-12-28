@@ -11,15 +11,27 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
+
+
+def _finite_number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 class PositionTracker:
-    def __init__(self) -> None:
+    def __init__(self, *, clock: Callable[[], float] | None = None) -> None:
+        self._clock = clock if clock is not None else lambda: time.monotonic()
         self.known = False
         self.duration = 0.0
         self.rate = 1.0
         self._base = 0.0
-        self._epoch = time.monotonic()
+        self._epoch = self._clock()
         self._playing = False
         self._paused_accum = 0.0
         self._pause_started: float | None = None
@@ -32,10 +44,11 @@ class PositionTracker:
     def start(self, base: float, duration: float, playing: bool = True, rate: float = 1.0) -> None:
         self.known = True
         # A new source must never inherit the previous source's duration.
-        self.duration = duration if math.isfinite(duration) and duration > 0 else 0.0
-        self.rate = max(0.05, float(rate)) if math.isfinite(rate) and rate > 0 else 1.0
-        self._base = max(0.0, base) if math.isfinite(base) else 0.0
-        now = time.monotonic()
+        valid_duration, valid_rate, valid_base = map(_finite_number, (duration, rate, base))
+        self.duration = valid_duration if valid_duration is not None and valid_duration > 0 else 0.0
+        self.rate = max(0.05, valid_rate) if valid_rate is not None and valid_rate > 0 else 1.0
+        self._base = max(0.0, valid_base) if valid_base is not None else 0.0
+        now = self._clock()
         self._epoch = now
         self._playing = playing
         self._paused_accum = 0.0
@@ -49,7 +62,7 @@ class PositionTracker:
     def set_state(self, playing: bool) -> None:
         if playing == self._playing:
             return
-        now = time.monotonic()
+        now = self._clock()
         if playing:
             if self._pause_started is not None:
                 self._paused_accum += now - self._pause_started
@@ -69,17 +82,19 @@ class PositionTracker:
     def device_update(
         self, current: float, duration: float | None, rate: float | None = None,
     ) -> None:
-        if not math.isfinite(current):
+        position = _finite_number(current)
+        if position is None or position < 0:
             return  # An invalid sample must not overwrite the last good clock.
         self.known = True
-        if duration is not None and math.isfinite(duration) and duration > 0:
-            self.duration = duration
-        if rate is not None and math.isfinite(rate) and rate > 0:
-            self.rate = max(0.05, float(rate))
+        valid_duration, valid_rate = map(_finite_number, (duration, rate))
+        if valid_duration is not None and valid_duration > 0:
+            self.duration = valid_duration
+        if valid_rate is not None and valid_rate > 0:
+            self.rate = max(0.05, valid_rate)
         # Record the device's authoritative position; play state governs whether
         # it advances between polls so a paused stream does not creep forward.
-        self._device_pos = max(0.0, current)
-        self._device_epoch = time.monotonic()
+        self._device_pos = position
+        self._device_epoch = self._clock()
 
     def rebase(self, value: float) -> None:
         self.start(value, self.duration, self._playing, self.rate)
@@ -87,7 +102,7 @@ class PositionTracker:
     def value(self, now: float | None = None) -> float | None:
         if not self.known:
             return None
-        now = time.monotonic() if now is None else now
+        now = self._clock() if now is None else now
         if self._device_pos is not None:
             value = self._device_pos
             if self._playing:
@@ -108,7 +123,7 @@ class PositionTracker:
         """Elapsed wall-clock pause time; zero when playing or unknown."""
         if not self.known or self._playing or self._pause_started is None:
             return 0.0
-        now = time.monotonic() if now is None else now
+        now = self._clock() if now is None else now
         return max(0.0, now - self._pause_started)
 
     def clear(self) -> None:

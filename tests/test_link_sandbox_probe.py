@@ -1,6 +1,7 @@
 """The qualifier must catch an unsafe launcher and pass a real isolating one (#588)."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import shutil
 import stat
@@ -50,12 +51,16 @@ def test_canary_is_removed_even_when_the_probe_leaks_it(tmp_path):
 
 @pytest.mark.skipif(not Path("/proc").is_dir(), reason="needs a /proc process inventory")
 def test_leaked_child_process_is_cleaned_up_after_detection(tmp_path):
-    result = probe.qualify(script(tmp_path, 'exec "$@"'))
+    # Record this run's probe spec: other workers' qualifications run in parallel.
+    spec = tmp_path / "spec.json"
+    result = probe.qualify(script(
+        tmp_path, f'for arg; do last="$arg"; done; printf %s "$last" > "{spec}"; exec "$@"'))
     assert result.checks["process_tree_terminated"] == "FAIL"
+    mine = f"time.sleep(60)  # {json.loads(spec.read_text())['tag']}".encode()
     time.sleep(0.1)
     # nothing the probe spawned survives the qualifier
     left = [p for p in Path("/proc").iterdir() if p.name.isdigit()
-            and b"time.sleep(60)  # smoothcast-qualify-" in _cmdline(p)
+            and mine in _cmdline(p)
             and b"python" in _cmdline(p).split(b"\0")[0]]
     assert not left
 
@@ -311,3 +316,10 @@ def test_failed_canary_creation_closes_prepared_listeners(tmp_path, monkeypatch)
     assert set(result.checks.values()) == {"not_run"}
     loop.close.assert_called_once_with()
     loop6.close.assert_called_once_with()
+
+
+def test_launcher_emitting_invalid_utf8_never_crashes_or_qualifies(tmp_path):
+    launcher = script(tmp_path, r"""printf '\377\376garbage\n'
+printf '%s\n' 'QUALIFY {"ran":true}'""")
+    result = probe.qualify(launcher, lan_ip=None)
+    assert not result.verified and set(result.checks.values()) == {"not_run"}

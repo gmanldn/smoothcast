@@ -4,8 +4,7 @@
 is **evidence per release and commit**, not another task list. It does not run
 or claim a GUI/device test; a missing entry means **PENDING**, never passing.
 
-Promotion to `main` is a release merge from `develop`; `main` is protected, so
-release commits never land there directly.
+CI promotes exact qualified develop commits to `test`; only the owner may integrate the reviewed test candidate into `main`. No automatic publication. See [release flow](RELEASE_FLOW.md).
 
 ## Use
 
@@ -59,9 +58,7 @@ also require a model and notes. Optional unsupported hardware may be set to
 marked unsupported. Unknown keys or invalid evidence cause an error rather than
 an optimistically green dashboard.
 
-**MAJOR releases (#2423):** `browser-journeys` is mandatory only when the
-release's MAJOR is greater than `--main-ref`'s (default `origin/main`; an
-unreadable ref makes it mandatory). Its `pass` needs the usual exact commit and
+**Browser journeys (#2423, #4377):** mandatory for the 2.7 series as well as qualifying MAJOR transitions; an unreadable comparison ref fails closed. Its `pass` needs the usual exact commit and
 dated HTTPS evidence, and `notes` must quote the clean-run line
 `major-browser-smoke: PASS sha=<commit>` from `scripts/ci/major_browser_smoke.py`;
 an UNQUALIFIED or FAIL run never qualifies.
@@ -77,21 +74,9 @@ Put this in the release's `known_failures` array; change `status` to
 
 ## Gates and coverage
 
-Mandatory: Python 3.10/3.13 portable CI, FFmpeg media integration, MKV and SRT
-samples, Linux/macOS/Windows setup contracts and installed wheels, isolated
-GTK smoke, and a real Chromecast play/seek/stop session. The report also tracks
-LG, Samsung, Sony DLNA; Apple TV AirPlay; and Roku separately as optional
-platform coverage, not implicitly supported protocols. An unresolved known
-failure or any reported check failure blocks qualification; required pending
-or stale checks prevent qualification. **QUALIFIED (required gates)** does
-not imply optional device coverage.
+For 2.7.0, mandatory software evidence includes Python 3.10/3.13 portable CI, native Linux/Windows regression suites, all applicable setup and installed-wheel checks, FFmpeg/media integration, browser journeys, headless fake-receiver reliability and continuity. Owner #4754 makes native macOS regression advisory only during 2.6.x preparation and exact 2.7.0; setup/wheel remain required, and the native regression gate returns at 2.7.1. Missing physical hardware does not block 2.7.0 (#4377); record actual observed failures and track interoperability separately. GTK is no longer a runtime or release requirement.
 
-[GitHub Verify workflow](https://github.com/gmanldn/smoothcast/actions/workflows/verify.yml)
-provides portable, codec, setup and wheel evidence from specific commit runs;
-it does **not** run GTK or physical receiver smoke. Use
-`python3 scripts/test_gui_isolated.py` only in its isolated Xvfb environment,
-never against the user's current desktop. For device results, test on
-actual consented equipment; do not infer a pass from a fake/mock.
+Use the [qualification workflow](https://github.com/gmanldn/smoothcast/actions/workflows/qualify-test.yml) and [Verify workflow](https://github.com/gmanldn/smoothcast/actions/workflows/verify.yml). Do not count skipped, cancelled, stale or missing mandatory evidence as passed. Fake receivers prove simulated scenarios only; real device tests require explicitly consented equipment.
 
 ## Tests
 

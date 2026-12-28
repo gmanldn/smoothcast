@@ -11,6 +11,17 @@ from __future__ import annotations
 DEFAULT_CEILING = 0.6
 DEFAULT_STEP = 0.05
 RATE_N, RATE_WINDOW_S = 5, 5.0
+GUEST_LIMIT = round(DEFAULT_CEILING * 100)
+
+
+def guest_percent(requested: int, current: int | None) -> int | None:
+    """Whole-percent level to send for a guest, or None to send nothing (owner 2026-12-25, #9668).
+
+    Above the limit a guest may only lower; ``current`` must be a fresh read, or None.
+    """
+    if requested <= GUEST_LIMIT or (current is not None and requested < current):
+        return requested
+    return None if current is not None and current > GUEST_LIMIT else GUEST_LIMIT
 
 
 class Guard:
@@ -32,7 +43,10 @@ class Guard:
         """(volume to send or None, reason). Host is never clamped."""
         if not receiver_id or not isinstance(requested, (int, float)) or requested != requested:
             return None, "Invalid volume."
-        requested = max(0.0, min(1.0, float(requested)))
+        try:
+            requested = max(0.0, min(1.0, float(requested)))
+        except OverflowError:  # an integer too large for a float is not a volume
+            return None, "Invalid volume."
         if role == "host":
             return requested, ""
         hits = [t for t in self._hits.get((receiver_id, actor), []) if now - t < RATE_WINDOW_S]

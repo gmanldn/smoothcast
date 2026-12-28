@@ -216,6 +216,76 @@ class PatchShipTests(unittest.TestCase):
 
 
 
+    def test_high_water_survives_historical_absent_version_path(self):
+        from check_version_history import first_parent_peak, recovery_version, VersionHistoryError
+        worker = self.worker1
+        path = worker / "src/version.py"
+        # Historical deletion must not erase the previous published high-water.
+        path.unlink()
+        self.git(worker, "add", "-u")
+        self.git(worker, "commit", "-m", "historical absent version")
+        missing = self.git(worker, "rev-parse", "HEAD")
+        path.write_text("MAJOR = 1\nMINOR = 2\nPATCH = 49\n", encoding="utf-8")
+        self.git(worker, "add", "src/version.py")
+        self.git(worker, "commit", "-m", "restore older version")
+        base = self.git(worker, "rev-parse", "HEAD")
+        previous_cwd = Path.cwd()
+        os.chdir(worker)
+        self.addCleanup(os.chdir, previous_cwd)
+        self.assertEqual(first_parent_peak(base), (1, 2, 51))
+        self.assertEqual(recovery_version(base), (1, 2, 52))
+        # #5535: historical blobs are parsed once per process; a repeat costs
+        # only the current revision, and still reports the same high-water.
+        import check_version_history
+        from unittest import mock
+        with mock.patch.object(check_version_history, "parse_version",
+                               wraps=check_version_history.parse_version) as parse:
+            self.assertEqual(first_parent_peak(base), (1, 2, 51))
+        self.assertEqual(parse.call_count, 1)
+        with self.assertRaises(VersionHistoryError):
+            first_parent_peak(missing)  # current base must still have a version
+        path.write_text("invalid version source!", encoding="utf-8")
+        self.git(worker, "commit", "-am", "malformed version")
+        path.write_text("MAJOR = 1\nMINOR = 2\nPATCH = 50\n", encoding="utf-8")
+        self.git(worker, "commit", "-am", "restore valid version")
+        with self.assertRaises(VersionHistoryError):
+            first_parent_peak(self.git(worker, "rev-parse", "HEAD"))
+
+    def test_serial_queue_recovers_above_published_peak_without_reusing_patch(self):
+        worker = self.worker1
+        version = worker / "src/version.py"
+        version.write_text("MAJOR = 1\nMINOR = 2\nPATCH = 52\n", encoding="utf-8")
+        self.git(worker, "commit", "-am", "previous published high-water")
+        version.write_text("MAJOR = 1\nMINOR = 2\nPATCH = 49\n", encoding="utf-8")
+        self.git(worker, "commit", "-am", "simulate bad integration")
+        base = self.git(worker, "rev-parse", "HEAD")
+        self.pending_code(worker, "recovery-source")
+        source = self.git(worker, "rev-parse", "HEAD")
+        previous_cwd = Path.cwd()
+        os.chdir(worker)
+        self.addCleanup(os.chdir, previous_cwd)
+        branch = "sc/issue-4725-recovery"
+        candidate = integration_queue.prepare(base, source, branch)
+        self.assertEqual(ship_patch.parsed(self.git(worker, "show", f"{candidate}:src/version.py")),
+                         (1, 2, 53))
+        self.assertEqual(self.git(worker, "show", "-s", "--format=%s", candidate),
+                         integration_queue.RECOVERY_SUBJECT)
+        self.assertEqual(integration_queue.prepare(base, candidate, branch), candidate)
+        self.assertTrue(integration_queue.ancestor(source, candidate))
+        self.assertEqual(self.git(worker, "rev-parse", "HEAD"), source)
+        from check_pr_identity import validate
+        from check_version_history import VersionHistoryError, check_integrated_tip
+        stale = ship_patch.shipment_source(version.read_text(), source)
+        version.write_text(stale, encoding="utf-8")
+        self.git(worker, "commit", "-am", integration_queue.SUBJECT)
+        ordinary = self.git(worker, "rev-parse", "HEAD")
+        with self.assertRaises(VersionHistoryError):
+            validate(base, ordinary, branch)
+        merged = integration_queue.commit_tree(
+            self.git(worker, "rev-parse", candidate + "^{tree}"),
+            [base, candidate], "integrated recovery")
+        check_integrated_tip(merged)
+
     def test_serial_queue_reallocates_stale_tail_without_rewriting_source(self):
         self.pending_code(self.worker1, "first")
         self.pending_code(self.worker2, "second")
@@ -281,6 +351,30 @@ class PatchShipTests(unittest.TestCase):
         self.assertEqual(integration_queue.prepare(base, head, branch), candidate)
         with self.assertRaisesRegex(integration_queue.Refused, "already integrated"):
             integration_queue.prepare(candidate, head, branch)
+
+
+    def test_serial_queue_requires_independent_visual_oracle_approval(self):
+        base = self.fetch(self.worker2)
+        contract = self.worker2 / "tests/visual_contract.json"
+        contract.parent.mkdir()
+        contract.write_text('{"pixel_baseline_status":"approved"}\n', encoding="utf-8")
+        self.git(self.worker2, "add", "tests/visual_contract.json")
+        self.git(self.worker2, "commit", "-m", "change visual oracle")
+        head = self.git(self.worker2, "rev-parse", "HEAD")
+        previous_cwd = Path.cwd()
+        os.chdir(self.worker2)
+        self.addCleanup(os.chdir, previous_cwd)
+        branch = "sc/issue-7553-visual-approval"
+        guard = integration_queue.visual_approval
+        delta = guard.protected_delta(integration_queue.git, base, head)
+        with mock.patch.dict(os.environ, {guard.APPROVAL_ENV: ""}):
+            with self.assertRaisesRegex(integration_queue.HandoffRefused, "owner approval required"):
+                integration_queue.prepare(base, head, branch)
+        with mock.patch.dict(os.environ, {guard.APPROVAL_ENV: guard.digest(delta)}):
+            candidate = integration_queue.prepare(base, head, branch)
+            self.assertEqual(self.git(self.worker2, "rev-parse", candidate + "^"), head)
+            self.assertEqual(integration_queue.prepare(base, candidate, branch), candidate)
+
 
 if __name__ == "__main__":
     unittest.main()

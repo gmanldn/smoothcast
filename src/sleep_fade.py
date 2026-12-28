@@ -81,7 +81,7 @@ class SleepFader:
              device: str, active: bool) -> None:
         try:
             deadline = float(deadline)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             deadline = 0.0
         fade = fade_seconds if valid_seconds(fade_seconds) is not None else 0
         remaining = deadline - now

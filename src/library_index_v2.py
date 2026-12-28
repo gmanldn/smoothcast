@@ -11,8 +11,8 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+import stat
 import subprocess
-import tempfile
 import threading
 import time
 from typing import Callable
@@ -20,19 +20,26 @@ from typing import Callable
 import fingerprint
 import library_folders
 import media_names
+import media_probe_facts
 import search_engine
+import sqlite_busy
+import media_probe_runner
 import media_tools
+import paths
 import task_runtime
 
-VIDEO_EXT = {".mkv", ".mp4", ".mov", ".avi", ".webm", ".m4v", ".ts", ".mpeg", ".mpg", ".wmv"}
-AUDIO_EXT = {".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav", ".aif", ".aiff", ".wma"}
+VIDEO_EXT = {".mkv", ".mp4", ".mov", ".avi", ".webm", ".m4v", ".ts", ".mpeg", ".mpg", ".wmv",
+             ".m2ts", ".mts", ".vob", ".flv", ".ogv", ".3gp", ".3g2"}
+AUDIO_EXT = {".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav", ".aif", ".aiff", ".wma",
+             ".oga", ".mka"}
 MAX_ENTRIES = 200_000
+SCAN_COMMIT_BATCH = 100  # each commit is a disk sync: a first scan must not pay one per file
 MAX_STRING = 512
 MISSING_GRACE_SECONDS = 24 * 3600
 CHANGELOG_KEEP_ROWS = 100_000
 CHANGELOG_KEEP_SECONDS = 7 * 24 * 3600
 SCHEMA = 1
-DEFAULT_DB = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "smoothcast" / "library_v2.sqlite3"
+DEFAULT_DB = paths.legacy_cache_dir() / "library_v2.sqlite3"
 
 ENTRY_COLUMNS = ("content_key", "folder_id", "rel_path", "kind", "title", "sort_title", "year",
                  "show", "season", "episode", "artist", "album_artist", "album", "disc", "track",
@@ -47,13 +54,21 @@ def _open(db: Path) -> sqlite3.Connection:
     db.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if db.is_symlink():
         raise RuntimeError("Refusing a symbolic link as the library database")
-    connection = sqlite3.connect(db, timeout=5, check_same_thread=False)
+    connection = sqlite_busy.connect_bounded(db, "background", check_same_thread=False)
+    try:
+        _db_schema(connection, db)
+    except BaseException:  # noqa: BLE001 - undo the partial work then re-raise
+        connection.close()
+        raise
+    return connection
+
+
+def _db_schema(connection: sqlite3.Connection, db: Path) -> None:
     if os.name == "posix":
         try:
             os.chmod(db, 0o600)
         except OSError:
             pass
-    connection.execute("PRAGMA busy_timeout=5000")
     connection.executescript("""
         CREATE TABLE IF NOT EXISTS entries (
             content_key TEXT PRIMARY KEY, folder_id TEXT NOT NULL, rel_path TEXT NOT NULL,
@@ -69,7 +84,10 @@ def _open(db: Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS folder_state (folder_id TEXT PRIMARY KEY, missing_since REAL);
         CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     """)
-    return connection
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(entries)")}
+    if "technical_facts" not in columns:
+        connection.execute("ALTER TABLE entries ADD COLUMN technical_facts TEXT")
+        connection.commit()
 
 
 def _clip(value: object) -> str | None:
@@ -89,20 +107,19 @@ def probe_tags(path: Path) -> dict:
         return {}
     args = [media_tools.resolve_media_tool("ffprobe"), "-v", "error", "-protocol_whitelist", "file,pipe",
             "-show_entries",
-            "format=duration:format_tags:stream=codec_type,width,height:stream_tags=language",
+            "format=duration,size,bit_rate,format_name:format_tags:"
+            "stream=index,codec_type,codec_name,profile,width,height,avg_frame_rate,"
+            "pix_fmt,color_space,color_transfer,color_primaries,color_range,field_order,"
+            "channels,channel_layout,sample_rate,sample_fmt,bit_rate,level,bits_per_raw_sample:"
+            "stream_tags=language,title:stream_disposition=default,forced,attached_pic",
             "-of", "json", "-i", str(path)]
     try:
-        with tempfile.TemporaryFile() as out:
-            result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=out,
-                                    stderr=subprocess.DEVNULL, timeout=12, check=False)
-            if result.returncode:
-                return {}
-            out.seek(0)
-            raw = out.read(256 * 1024 + 1)
-            if len(raw) > 256 * 1024:
-                return {}
-            data = json.loads(raw.decode("utf-8", "replace"))
-    except (OSError, subprocess.TimeoutExpired, ValueError):
+        result = media_probe_runner._ffprobe_cancellable(
+            args, threading.Event(), timeout=12, max_stdout=256 * 1024)
+        if result.returncode:
+            return {}
+        data = json.loads(result.stdout)
+    except (OSError, media_probe_runner.StreamError, subprocess.TimeoutExpired, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -141,7 +158,15 @@ def build_entry(folder: library_folders.LibraryFolder, rel: str, info: os.stat_r
         "duration": duration, "width": _num(video.get("width")), "height": _num(video.get("height")),
         "langs": ",".join(langs)[:MAX_STRING] or None, "size": info.st_size,
         "mtime_ns": info.st_mtime_ns, "ino": str(info.st_ino),
+        "technical_facts": json.dumps(media_probe_facts.extract(probe), separators=(",", ":")),
     }
+
+
+def _log_scan_failure() -> None:
+    import error_log
+    error_log.log_throttled("library.scan_file", error_log.site_tag("other")
+                            + "Library scan skipped a file after an unexpected error",
+                            code="runtime.background_job_failed")
 
 
 class LibraryIndexer:
@@ -150,9 +175,11 @@ class LibraryIndexer:
                  probe: Callable[[Path], dict] = probe_tags) -> None:
         self.db_path = Path(db)
         self.clock, self.busy, self.probe = clock, busy, probe
+        self.extra_databases: list[Path] = []   # other databases the worker upkeeps (#5766)
         self._lock = threading.RLock()
         self._conn = _open(self.db_path)
         self._folders: list[library_folders.LibraryFolder] = []
+        self._removed: set[str] = set()  # folder ids dropped while a scan may still hold them
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -215,12 +242,12 @@ class LibraryIndexer:
         folder = next((f for f in self._folders if entry and f.id == entry["folder_id"]), None)
         if entry is None or folder is None or not folder.shared:
             return None
-        root = Path(os.path.realpath(folder.path))
-        path = Path(os.path.realpath(root / entry["rel_path"]))
         try:
+            root = Path(os.path.realpath(folder.path))
+            path = Path(os.path.realpath(root / entry["rel_path"]))
             path.relative_to(root)
             info = path.stat()
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError):    # NUL bytes / non-text rel_path
             return None
         import stat as _stat
         return path if _stat.S_ISREG(info.st_mode) and os.access(path, os.R_OK) else None
@@ -252,10 +279,30 @@ class LibraryIndexer:
 
     # -- reads for replication / search ----------------------------------
     def entry(self, key: str) -> dict | None:
+        if not isinstance(key, str):
+            return None
+        try:
+            key.encode("utf-8")          # lone surrogates cannot be bound by sqlite
+        except UnicodeEncodeError:
+            return None
         with self._lock:
             row = self._conn.execute(
                 f"SELECT {','.join(ENTRY_COLUMNS)} FROM entries WHERE content_key=?", (key,)).fetchone()
         return dict(zip(ENTRY_COLUMNS, row)) if row else None
+
+    def technical_facts(self, key: str) -> dict:
+        """Local-only probe evidence; not included in peer snapshots or search."""
+        if not isinstance(key, str) or len(key) > 96:
+            return {}
+        try:
+            with self._lock:
+                row = self._conn.execute(
+                    "SELECT technical_facts FROM entries WHERE content_key=?", (key,)).fetchone()
+            raw = json.loads(row[0]) if row and row[0] else None
+            return (media_probe_facts.extract({"format": raw, "streams": raw.get("streams")})
+                    if isinstance(raw, dict) else {})
+        except (sqlite3.Error, ValueError, TypeError, UnicodeError, RecursionError):
+            return {}
 
     def changes_since(self, epoch: str, seq: int, limit: int = 5000) -> list[dict]:
         with self._lock:
@@ -299,6 +346,7 @@ class LibraryIndexer:
             before = {f.id: f.shared for f in self._folders}
             self._folders = list(folders)
             new = {f.id for f in folders}
+            self._removed = (self._removed | (set(before) - new)) - new
             for gone in set(before) - new:
                 self._drop_folder(gone)
             for folder in folders:
@@ -336,9 +384,20 @@ class LibraryIndexer:
         found: list[tuple[str, os.stat_result]] = []
         complete = True
         stack = [root]
+        visited: set[tuple[int, int]] = set()
         while stack:
             directory = stack.pop()
             try:
+                # A bind mount (or a Windows reparse point) can re-enter an
+                # ancestor as an ordinary directory: never walk the same
+                # directory twice, or the walk never ends. 0 means the
+                # filesystem reports no stable identity, so do not dedupe on it.
+                here = os.stat(directory)
+                if here.st_ino:
+                    identity = (here.st_dev, here.st_ino)
+                    if identity in visited:
+                        continue
+                    visited.add(identity)
                 with os.scandir(directory) as entries:
                     for item in entries:
                         try:
@@ -348,8 +407,13 @@ class LibraryIndexer:
                                 stack.append(Path(item.path))
                             elif item.is_file(follow_symlinks=False) and \
                                     Path(item.name).suffix.lower() in VIDEO_EXT | AUDIO_EXT:
-                                found.append((os.path.relpath(item.path, root).replace(os.sep, "/"),
-                                              item.stat(follow_symlinks=False)))
+                                # Windows DirEntry.stat omits inode/device identity.
+                                # Use the same stat contract as the post-hash/probe
+                                # checks, without following a replaced symlink.
+                                info = os.stat(item.path, follow_symlinks=False)
+                                if stat.S_ISREG(info.st_mode):
+                                    found.append((os.path.relpath(item.path, root).replace(os.sep, "/"),
+                                                  info))
                         except OSError:
                             complete = False
             except OSError:
@@ -361,6 +425,8 @@ class LibraryIndexer:
         root = Path(folder.path)
         now = self.clock()
         with self._lock:
+            if folder.id in self._removed:
+                return result
             if not root.is_dir():
                 row = self._conn.execute(
                     "SELECT missing_since FROM folder_state WHERE folder_id=?", (folder.id,)).fetchone()
@@ -372,38 +438,71 @@ class LibraryIndexer:
                 result["missing"] = 1
                 return result
             self._conn.execute("INSERT OR REPLACE INTO folder_state VALUES(?,NULL)", (folder.id,))
-            known = {(r[0]): (r[1], r[2], r[3], r[4]) for r in self._conn.execute(
-                "SELECT rel_path, size, mtime_ns, ino, content_key FROM entries WHERE folder_id=?",
+            known = {r[0]: tuple(r[1:]) for r in self._conn.execute(
+                "SELECT rel_path, size, mtime_ns, ino, content_key, technical_facts IS NOT NULL "
+                "FROM entries WHERE folder_id=?",
                 (folder.id,))}
         found, complete = self._walk(root)
         seen: set[str] = set()
+        pending = 0
+        total = self.count()  # cap check without a COUNT(*) per new file
         for rel, info in found:
             if self._stop.is_set():
+                with self._lock:
+                    self._conn.commit()  # a stopped scan keeps what it indexed
                 return result
-            seen.add(rel)
-            old = known.get(rel)
-            if old and old[:3] == (info.st_size, info.st_mtime_ns, str(info.st_ino)):
+            try:
+                rel.encode("utf-8")
+            except UnicodeEncodeError:  # non-UTF-8 filename: sqlite cannot store it
                 result["skipped"] += 1
                 continue
-            if self.count() >= MAX_ENTRIES:
+            seen.add(rel)
+            old = known.get(rel)
+            unchanged = bool(old and old[:3] == (info.st_size, info.st_mtime_ns, str(info.st_ino)))
+            if old is not None and unchanged and old[4]:
+                result["skipped"] += 1
+                continue
+            if not unchanged and total >= MAX_ENTRIES and (total := self.count()) >= MAX_ENTRIES:
                 break
             while self.busy() and not self._stop.wait(0.5):
                 pass
             path = root / rel
             try:
-                key = fingerprint.quick_hash(path)
+                key = old[3] if old is not None and unchanged else fingerprint.quick_hash(path)
                 after = path.stat()
-                if (after.st_size, after.st_mtime_ns) != (info.st_size, info.st_mtime_ns):
-                    continue  # changed while hashing; retry next pass
+                def signature(s):
+                    return (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+
+                if signature(after) != signature(info):
+                    continue
                 entry = build_entry(folder, rel, info, key, self.probe(path))
-            except OSError:
+                if signature(path.stat()) != signature(info):
+                    continue  # do not attach facts to bytes changed during probing
+            except Exception as exc:  # noqa: BLE001 - one bad file must not abort the folder scan
+                if not isinstance(exc, OSError):
+                    _log_scan_failure()
                 continue
             with self._lock:
-                self._upsert(entry, old[3] if old else None)
-            result["added"] += 1
+                if folder.id in self._removed:
+                    self._conn.commit()
+                    return result  # removed mid-scan: never resurrect its entries
+                if unchanged:
+                    self._conn.execute("UPDATE entries SET technical_facts=? WHERE content_key=?",
+                                       (entry["technical_facts"], key))
+                    pending += 1
+                else:
+                    self._upsert(entry, old[3] if old else None, batched=True)
+                    pending += 1
+                    total += 1
+                if pending >= SCAN_COMMIT_BATCH:
+                    self._conn.commit()
+                    pending = 0
+            result["skipped" if unchanged else "added"] += 1
         if complete:
             with self._lock:
-                for rel, (_s, _m, _i, key) in known.items():
+                if folder.id in self._removed:
+                    return result
+                for rel, (_s, _m, _i, key, _harvested) in known.items():
                     if rel not in seen:
                         self._conn.execute("DELETE FROM entries WHERE content_key=?", (key,))
                         self._log(key, "delete", folder.id)
@@ -411,14 +510,14 @@ class LibraryIndexer:
                 self._conn.commit()
         return result
 
-    def _upsert(self, entry: dict, old_key: str | None) -> None:
+    def _upsert(self, entry: dict, old_key: str | None, *, batched: bool = False) -> None:
         try:
-            self._upsert_locked(entry, old_key)
-        except BaseException:  # noqa: BLE001 - roll back then re-raise
+            self._upsert_locked(entry, old_key, batched=batched)
+        except BaseException:  # noqa: BLE001 - undo the partial work then re-raise
             self._conn.rollback()  # entry and changelog row commit together or not at all
             raise
 
-    def _upsert_locked(self, entry: dict, old_key: str | None) -> None:
+    def _upsert_locked(self, entry: dict, old_key: str | None, *, batched: bool = False) -> None:
         if old_key and old_key != entry["content_key"]:
             self._conn.execute("DELETE FROM entries WHERE content_key=?", (old_key,))
             self._log(old_key, "delete", entry["folder_id"])
@@ -426,14 +525,16 @@ class LibraryIndexer:
             "SELECT folder_id, rel_path FROM entries WHERE content_key=?", (entry["content_key"],)).fetchone()
         if incumbent and tuple(incumbent) != (entry["folder_id"], entry["rel_path"]) \
                 and tuple(incumbent) < (entry["folder_id"], entry["rel_path"]):
-            self._conn.commit()
+            if not batched:
+                self._conn.commit()
             return  # identical bytes elsewhere: the lowest path keeps the entry
         seq = self._log(entry["content_key"], "upsert", entry["folder_id"])
-        columns = (*ENTRY_COLUMNS, "updated_seq")
+        columns = (*ENTRY_COLUMNS, "updated_seq", "technical_facts")
         self._conn.execute(
             f"INSERT OR REPLACE INTO entries({','.join(columns)}) VALUES({','.join('?' * len(columns))})",
-            (*[entry[c] for c in ENTRY_COLUMNS], seq))
-        self._conn.commit()
+            (*[entry[c] for c in ENTRY_COLUMNS], seq, entry.get("technical_facts")))
+        if not batched:
+            self._conn.commit()
 
     # -- service ----------------------------------------------------------
     def start(self) -> None:
@@ -449,7 +550,10 @@ class LibraryIndexer:
             try:
                 self.scan_all()
             except Exception:  # Never let indexing take the app down.  # noqa: BLE001 - indexing must never take the app down
-                pass
+                import error_log
+                error_log.log_throttled("library.scan", error_log.site_tag("other")
+                                        + "Library scan failed", code="runtime.background_job_failed")
+            self.housekeep()
             waited = 0.0
             while (waited < self.rescan_seconds and not self._wake.is_set()
                    and not scope.cancelled and not self._stop.is_set()):
@@ -457,6 +561,21 @@ class LibraryIndexer:
                 waited += 1.0
             self._wake.clear()
         self._stop.set()
+
+    def housekeep(self) -> None:
+        """Bounded backup/maintenance on the worker thread; deferred under playback (#5766)."""
+        try:
+            import sqlite_housekeeping
+            sqlite_housekeeping.housekeep(
+                self.db_path, self.db_path.parent / "backups", busy=self.busy, wall=self.clock)
+            if self.extra_databases:
+                sqlite_housekeeping.housekeep_many(
+                    self.extra_databases, busy=self.busy, wall=self.clock)
+        except Exception:  # noqa: BLE001 - upkeep is best effort and must not stop indexing
+            import error_log
+            error_log.log_throttled("library.housekeep", error_log.site_tag("other")
+                                    + "Library backup/maintenance failed",
+                                    code="runtime.background_job_failed")
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop.set()

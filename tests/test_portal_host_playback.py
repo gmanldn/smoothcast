@@ -50,10 +50,13 @@ def test_bad_choices_are_refused_without_mutation(payload):
 
 
 def test_guests_cannot_change_playback_settings():
+    # Speed, sleep, bookmarks and shuffle are shared (#10007); the rest stays host-only.
     w, calls = _window(host=False)
     with pytest.raises(PortalRequestError) as denied:
-        _call(w, op="sleep_set", minutes=15)
+        _call(w, op="history_clear")
     assert denied.value.status == 403 and calls == []
+    _call(w, op="sleep_set", minutes=15)
+    assert len(calls) == 1
 
 
 def test_controls_are_served_in_the_settings_pane():
@@ -73,8 +76,8 @@ DIGEST = "a" * 64
 
 
 def test_bookmark_add_open_and_clear(monkeypatch):
-    import cast_widgets
-    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
     w, calls = _bookmark_window()
     target = _call(w, op="bookmark_target")["target"]
     assert target == {"path": "/films/a.mkv", "position": 12.5}
@@ -86,9 +89,20 @@ def test_bookmark_add_open_and_clear(monkeypatch):
     assert _call(w, op="bookmark_clear")["bookmarks"] == []
 
 
+@pytest.mark.parametrize("position", [10**400, -10**400, float("nan"), float("inf"), -1])
+def test_bookmark_add_rejects_hostile_positions_with_400(monkeypatch, position):
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
+    w, calls = _bookmark_window()
+    with pytest.raises(PortalRequestError) as refused:
+        _call(w, op="bookmark_add", name="x", path="/films/a.mkv", position=position, digest=DIGEST)
+    assert refused.value.status == 400
+    assert not w.cfg.get("bookmarks")
+
+
 def test_bookmark_refusals_never_seek_or_save(monkeypatch):
-    import cast_widgets
-    monkeypatch.setattr(cast_widgets, "save_config", lambda cfg: None)
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
     w, calls = _bookmark_window()
     _call(w, op="bookmark_add", name="x", path="/films/a.mkv", position=1, digest=DIGEST)
     for payload in (
@@ -120,9 +134,15 @@ def test_housekeeping_ops_call_the_same_methods_as_the_desktop_menu():
     assert _call(w, op="state")["favourites"] == ["a.mkv"]
     guest, gcalls = _window(host=False)
     guest._shuffle_queue = lambda: gcalls.append("shuffle")
-    with pytest.raises(PortalRequestError):
-        _call(guest, op="queue_shuffle")
-    assert gcalls == []
+    guest._clear_watch_history = lambda: gcalls.append("history")
+    guest.cfg.update(favourites=["/films/a.mkv"], recents=["/films/b.mkv"])
+    out = _call(guest, op="queue_shuffle")
+    assert gcalls == ["shuffle"] and out["favourites"] == [] == out["recents"]
+    for op in ("history_clear", "recents_clear", "favourites_clear", "bookmark_clear", "playlist_load",
+               "playlist_save", "recent_open", "screenshot"):
+        with pytest.raises(PortalRequestError):
+            _call(guest, op=op)
+    assert gcalls == ["shuffle"]
 
 
 def test_playlist_load_adds_only_new_entries_and_save_never_overwrites(tmp_path, monkeypatch):
@@ -150,6 +170,18 @@ def test_playlist_load_adds_only_new_entries_and_save_never_overwrites(tmp_path,
     w.queue = []
     with pytest.raises(PortalRequestError):
         _call(w, op="playlist_save", folder=str(tmp_path), name="empty")
+
+
+def test_playlist_save_of_unencodable_queue_path_is_a_400_not_a_crash(tmp_path, monkeypatch):
+    import portal_host_folders as hf
+    monkeypatch.setattr(hf.paths, "home", lambda: tmp_path)
+    monkeypatch.setattr(hf, "_MOUNT_ROOTS", ())
+    w, _ = _window()
+    w.queue = ["/films/bad\udc80name.mkv"]
+    with pytest.raises(PortalRequestError) as refused:
+        _call(w, op="playlist_save", folder=str(tmp_path), name="mine")
+    assert refused.value.status == 400
+    assert not (tmp_path / "mine.m3u").exists()
 
 
 def test_playlist_browse_lists_only_playlists(tmp_path, monkeypatch):
@@ -222,3 +254,15 @@ def test_desktop_only_shortcuts_are_served_with_the_player_scripts():
     for needle in ('key==="k"', 'key==="j"', 'key==="l"', 'key===","', 'key==="."', 'key==="Home"',
                    'key==="g"', 'key==="h"', 'key==="s"', 'shift&&key==="ArrowLeft"', 'shift&&key==="g"'):
         assert needle in html, needle
+
+
+@pytest.mark.parametrize("skipped", ["abc", "1e5", [1], {"n": 1}, float("inf"), float("nan"), 10**400, -3, True, 2.7])
+def test_playlist_load_hostile_skipped_count_is_clamped_not_a_server_error(skipped):
+    w, _ = _window()
+    added = []
+    w.queue = []
+    w._enqueue = added.extend
+    out = _call(w, op="playlist_load", items=["/films/a.mkv"], skipped=skipped)
+    # The count is advisory display text: never an exception after the queue was changed.
+    assert out["playlist"]["added"] == 1
+    assert out["playlist"]["skipped"] == 0

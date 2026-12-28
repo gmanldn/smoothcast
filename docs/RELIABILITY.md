@@ -17,7 +17,7 @@ over the network.
 | Playing time | Sum of poll-observed intervals whose previous state was `PLAYING` | Bounded by the first and last receiver state observations. |
 | Buffering time | Sum of poll-observed intervals whose previous state was `BUFFERING` | Divided by observed PLAYING + BUFFERING time for stall ratio; null if neither state was observed. |
 | Rebuffer count | Transition into `BUFFERING` after any `PLAYING` observation | The initial buffer does not count as a rebuffer. |
-| Seek latency | No value is currently emitted | Requires a confirmed post-seek PLAYING position before this indicator is meaningful. |
+| Seek latency | Request to first PLAYING status whose position is within about 3 s of the target (last 20 kept as `seek_latency_ms`) | In-place direct and DLNA seeks only; restart-seeks are excluded. Unconfirmed seeks time out after 15 s with no sample. |
 | Recovery time | No value is currently emitted | Will be populated with a chaos-suite recovery event and budget. |
 | CPU, RSS, disk and orphan count | No values are currently emitted | These need measured process sampling and leak-detector ownership before targets are set. |
 
@@ -31,7 +31,8 @@ time.
 
 `reliability_metrics.dashboard_summary()` provides the data-only hook for the
 release qualification dashboard (#59): bounded sample count, outcome/protocol/
-mode counts, and medians for confirmed-PLAYING latency and observed stall
+mode counts, `success_rate` (share of sessions not `failed` or
+`interrupted`; null when empty), and medians for confirmed-PLAYING latency and observed stall
 ratio. It contains no per-session rows or receiver/media identifiers.
 
 ## Mesh transfer benchmark
@@ -65,9 +66,13 @@ median nanoseconds per event and the measured delta; this is descriptive, not a
 gate, because hosted-runner scheduling noise makes small callback timings
 unstable. Persistence, diagnostics and disk I/O are outside the measured loop.
 
-The first matching-run artifact is the baseline source. Check in its profile
-and median as `docs/reliability-baseline-ubuntu-24.04.json`; do not substitute
-a developer workstation measurement. Targets for physical playback, recovery,
+The baseline is committed as `docs/reliability-baseline-ubuntu-24.04.json`
+(91 ms median, runner profile `ubuntu-24.04-py3.13`, taken from a hosted Verify
+run recorded in its `source_run`). Refresh it only from a later matching-run
+artifact; do not substitute a developer workstation measurement. Only a
+`regression` status fails the job (exit 1); `profile-mismatch`,
+`baseline-invalid` and `baseline-pending` are reported but do not gate.
+Targets for physical playback, recovery,
 resource cost and orphan count remain unset until the real-device and chaos
 fixtures produce dated evidence.
 
@@ -259,7 +264,9 @@ For an out-of-process supervisor (#1232/#692) the current beat is mirrored to
 (rename), owner-only (0600) and never fsynced, because a lost or torn mirror
 must read as not-alive rather than delay the beat. `core_liveness.read_beat()`
 returns `alive=False` for a missing, corrupt, oversized, foreign or stale
-record (older than three intervals).
+record. The in-memory beat stays at 1 s, but the disk mirror is refreshed at
+most every 10 s while idle and records `interval_s: 10`, so this staleness
+window is 30 s (#3626).
 
 `tests/test_core_liveness.py` covers a deliberately blocked main loop, a GUI that
 never posts, a failing mirror write, a bad clock tick, the file bounds and
@@ -314,3 +321,12 @@ does not qualify a public deployment. Reuse existing benchmark/telemetry
 paths rather than introduce duplicate instrumentation. Acceptance of #206
 still requires the existing checklist and a matching-run baseline; these
 targets alone do not close it.
+
+## Regression gate (#206)
+
+`benchmark.gate_regression(samples, baseline, tolerance, higher_is_better=...)`
+compares the median of N runs with a baseline inside a noise tolerance (default
+10%). Empty or invalid samples, a non-positive baseline or a bad tolerance fail
+closed. The committed baseline is `docs/reliability-baseline-ubuntu-24.04.json`
+(`median_playing_ms`, lower is better); `tests/test_benchmark.py` loads it and
+exercises the gate. Only compare runs from the same profile (runner, Python).

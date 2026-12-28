@@ -22,8 +22,10 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 
 from mesh_ports import Clock, TimerHandle
+from sqlite_busy import connect_bounded
 
 
 @dataclass(frozen=True)
@@ -143,12 +145,18 @@ class VoterConfig:
     voters: frozenset[str]
 
     def __post_init__(self) -> None:
-        if (not isinstance(self.room_id, str) or not self.room_id
+        if (not _valid_room_id(self.room_id)
                 or type(self.epoch) is not int or not 1 <= self.epoch <= 2**53 - 1
                 or not isinstance(self.voters, frozenset) or not self.voters
                 or len(self.voters) > 64
-                or any(not isinstance(v, str) or not v for v in self.voters)):
+                or any(not _valid_room_id(voter) for voter in self.voters)):
             raise ValueError("invalid voter configuration")
+
+
+def _valid_room_id(value: object) -> bool:
+    """Match the stable 128-bit, lowercase hex identity used on the wire."""
+    return (type(value) is str and len(value) == 32
+            and all(char in "0123456789abcdef" for char in value))
 
 
 @dataclass(frozen=True)
@@ -250,35 +258,33 @@ class VoterTransition:
     new_voters: frozenset[str]
 
     def __post_init__(self) -> None:
-        if (not isinstance(self.room_id, str) or not self.room_id
+        if (not _valid_room_id(self.room_id)
                 or type(self.old_epoch) is not int
                 or not 1 <= self.old_epoch < 2**53 - 1
                 or type(self.new_epoch) is not int
                 or self.new_epoch != self.old_epoch + 1
                 or not isinstance(self.old_voters, frozenset)
                 or not self.old_voters or len(self.old_voters) > 64
-                or any(not isinstance(v, str) or len(v) != 32
-                       or any(c not in "0123456789abcdef" for c in v)
-                       for v in self.old_voters)
+                or any(not _valid_room_id(voter) for voter in self.old_voters)
                 or not isinstance(self.new_voters, frozenset)
                 or not self.new_voters or len(self.new_voters) > 64
-                or any(not isinstance(v, str) or len(v) != 32
-                       or any(c not in "0123456789abcdef" for c in v)
-                       for v in self.new_voters)
+                or any(not _valid_room_id(voter) for voter in self.new_voters)
                 or self.old_voters == self.new_voters):
             raise ValueError("invalid voter transition")
 
 
 def begin_transition(committed: VoterConfig, *, new_voters: frozenset[str],
                      next_epoch: int, authorized_by: Iterable[str]) -> VoterTransition:
-    """Validate proposal against the exact committed old configuration.
+    """Validate proposal authorization by a majority of the committed voters.
 
-    Authorization must already be derived from authenticated, durably committed
-    old-config acknowledgements by the caller. This function cannot prove those
-    acknowledgements or make the proposal committed.
+    The caller must bind authenticated, durable old-config acknowledgements
+    to this exact proposal. Committing a transition separately requires the
+    joint quorum checked by transition_quorum.
     """
+    authorizers = frozenset(authorized_by)
     if (type(next_epoch) is not int or next_epoch != committed.epoch + 1
-            or frozenset(authorized_by) != committed.voters):
+            or not authorizers <= committed.voters
+            or len(authorizers) <= len(committed.voters) // 2):
         raise ValueError("transition is not authorized by the committed configuration")
     return VoterTransition(committed.room_id, committed.epoch, next_epoch,
                            committed.voters, new_voters)
@@ -290,6 +296,27 @@ def transition_quorum(transition: VoterTransition, acknowledgements: Iterable[st
     return (len(ack & transition.old_voters) > len(transition.old_voters) // 2
             and len(ack & transition.new_voters) > len(transition.new_voters) // 2)
 
+
+
+def fenced_recovery_config(committed: VoterConfig, *, survivors: Iterable[str],
+                           fenced_removed: Iterable[str], operator_approved: bool,
+                           next_epoch: int) -> VoterConfig:
+    """Explicit operator recovery after losing a voter majority (#1229).
+
+    Never automatic: heartbeat loss cannot shrink a quorum. The caller attests
+    that every removed voter is fenced (cannot vote or write in the old epoch)
+    and an operator approved. Returns the next-epoch config; a survivor must
+    still bootstrap a fresh durable vote for it, and old-epoch grants never
+    count (election_majority binds the epoch). Not a leader lease.
+    """
+    keep = frozenset(survivors)
+    removed = committed.voters - keep
+    if (operator_approved is not True or not keep or not keep <= committed.voters
+            or not removed or type(next_epoch) is not int
+            or next_epoch != committed.epoch + 1
+            or frozenset(fenced_removed) != removed):
+        raise ValueError("fenced recovery is not authorized for the committed configuration")
+    return VoterConfig(committed.room_id, next_epoch, keep)
 
 
 class DurableVoter:
@@ -311,11 +338,22 @@ class DurableVoter:
                          json.dumps(sorted(config.voters), separators=(",", ":")))
 
     def _connect(self) -> sqlite3.Connection:
-        if self.path.is_symlink():
+        try:
+            info = self.path.lstat()
+        except FileNotFoundError:
+            raise sqlite3.OperationalError("vote database is missing") from None
+        if stat.S_ISLNK(info.st_mode):
             raise ValueError("vote database must not be a symlink")
+        # SQLite's rollback journal is named from the database pathname.
+        # Hard-link aliases can use different journals for the same bytes;
+        # never grant a durable vote through that ambiguous configuration.
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("vote database must be a regular, unlinked file")
         # Never implicitly create or reset election state on restart.
-        db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True,
-                             isolation_level=None, timeout=0.25)
+        # Vote RPCs answer inside election timing: fail closed fast, never
+        # block on a locked ballot (#5758, interactive budget).
+        db = connect_bounded(self.path.as_uri() + "?mode=rw", "interactive",
+                             uri=True, isolation_level=None)
         try:
             db.execute("PRAGMA synchronous=EXTRA")
         except sqlite3.Error:
@@ -387,4 +425,5 @@ class DurableVoter:
 
 
 __all__ = ["Candidate", "PrimaryChanged", "PrimaryTracker", "choose_primary",
-           "VoterConfig", "VoteState", "VoteRequest", "consider_vote", "election_majority", "DurableVoter", "VoterTransition", "begin_transition", "transition_quorum"]
+           "VoterConfig", "VoteState", "VoteRequest", "consider_vote", "election_majority", "DurableVoter", "VoterTransition", "begin_transition", "transition_quorum",
+           "fenced_recovery_config"]

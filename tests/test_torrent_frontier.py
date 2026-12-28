@@ -47,3 +47,23 @@ def test_tail_ready_needs_every_covering_piece():
     assert not tf.tail_ready(control("10000001"), 0, 8000, 1500)
     assert not tf.tail_ready(control("11111110"), 0, 8000, 100)
     assert not tf.tail_ready(control("11111111"), 0, 0, 100)
+
+
+def test_arbitrary_range_checks_shared_piece_boundaries_and_sparse_holes():
+    ctl = control("01101001")
+    assert tf.piece_span(ctl, 1500, 6000, 400, 200) == range(1, 3)
+    assert tf.range_ready(ctl, 1500, 6000, 400, 200)
+    assert tf.range_ready(ctl, 1500, 6000, 2600, 100)
+    assert not tf.range_ready(ctl, 1500, 6000, 1400, 200)
+    assert tf.range_ready(ctl, 1500, 6000, 5500, 500)
+    assert not tf.range_ready(ctl, 1500, 6000, 5499, 501)
+
+
+def test_range_validation_fails_closed():
+    ctl = control("11111111")
+    for args in ((-1, 8000, 0, 1), (0, 8001, 0, 1), (0, 8000, -1, 1),
+                 (0, 8000, 7999, 2), (0, 8000, 0, 0), (0, 8000, False, 1)):
+        assert tf.piece_span(ctl, *args) is None
+        assert not tf.range_ready(ctl, *args)
+    assert not tf.tail_ready(ctl, -1000, 8000, 100)
+    assert tf.contiguous_prefix(tf.Control(0, 8000, b"\xff"), 0, 8000) == 0

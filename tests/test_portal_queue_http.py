@@ -84,6 +84,29 @@ def test_batch_rejects_duplicates_and_bad_direction_without_dispatch():
     assert not host.calls
 
 
+def test_batch_bounds_are_exact_and_rejected_before_dispatch():
+    bad = [
+        [f"q{i}" for i in range(1001)], [""], ["x" * 65], [True], [1], "q1",
+        None, {"q1": 1},
+    ]
+    for action in ("queue_remove", "queue_move"):
+        host = FakePortalHost()
+        for ids in bad:
+            body = {"ids": ids, "direction": "later"}
+            assert portal_queue_http.dispatch_queue_edit(
+                host, "p", action, body).status == 400, (action, str(ids)[:20])
+        for extra in ({"id": "q1"}, {"position": 0}):
+            assert portal_queue_http.dispatch_queue_edit(
+                host, "p", action, {"ids": ["q1"], "direction": "later", **extra}
+            ).status == 400
+        assert not host.calls
+        for ids in ([f"q{i}" for i in range(1000)], ["x" * 64]):
+            body = {"ids": ids, "direction": "later"}
+            assert portal_queue_http.dispatch_queue_edit(
+                host, "p", action, body).status == 202
+        assert len(host.calls) == 2
+
+
 def test_singular_remove_replay_bypasses_stale_queue_projection():
     from test_portal import PortalRig, decode, login
 
@@ -140,4 +163,46 @@ def test_add_key_rejects_a_malformed_search_key_before_host_dispatch():
             host, "participant", "queue_add_key",
             {"action": "queue_add_key", "key": bad})
         assert reply == portal_queue_http.QueueReply(400, "That search result is not valid"), bad
+    assert not host.calls
+
+
+def test_play_key_routes_through_the_receipt_and_rejects_a_malformed_key():
+    host = FakePortalHost()
+    body = {"action": "play_key", "key": "qh:" + "a" * 32,
+            "queue_revision": 2, "queue_command_id": "play-key-1"}
+    reply = portal_queue_http.dispatch_queue_edit(host, "participant", "play_key", body)
+    assert reply == portal_queue_http.QueueReply(202, "Queue updated", "play-key-1")
+    assert host.calls == [("participant", body, None)]
+    host = FakePortalHost()
+    reply = portal_queue_http.dispatch_queue_edit(
+        host, "participant", "play_key", {"action": "play_key", "key": "../x"})
+    assert reply == portal_queue_http.QueueReply(400, "That search result is not valid")
+    assert not host.calls
+
+
+def test_neighbour_move_needs_no_position_and_carries_moved():
+    for moved in (True, False):
+        host = FakePortalHost(result=(202, portal_queue_http.MoveNotice("reply", moved)))
+        reply = portal_queue_http.dispatch_queue_edit(
+            host, "p", "queue_move", {"id": "q1", "before_id": "q2", "queue_command_id": "c"})
+        assert (reply.status, reply.message, reply.moved) == (202, "reply", moved)
+
+
+def test_neighbour_choices_are_ordered_nearest_first():
+    neighbours = portal_queue_http.move_neighbours
+    assert neighbours({"id": "x", "before_id": "c", "prev_id": "b", "next_id": "d"}) == [
+        ("before", "c"), ("after", "b"), ("before", "d")]
+    assert neighbours({"id": "x", "after_id": "b", "prev_id": "a", "next_id": None}) == [
+        ("after", "b"), ("after", "a")]
+
+
+def test_malformed_neighbour_moves_are_rejected_before_dispatch():
+    host = FakePortalHost()
+    for fields in ({"before_id": "q2", "after_id": "q3"}, {"before_id": "q2", "position": 0},
+                   {"prev_id": "q2"}, {"before_id": None}, {"before_id": "q1"}, {"before_id": 2},
+                   {"after_id": ""}, {"after_id": "x" * 65}, {"after_id": "q2", "next_id": "q1"}):
+        assert portal_queue_http.dispatch_queue_edit(
+            host, "p", "queue_move", {"id": "q1", **fields}).status == 400, fields
+    assert portal_queue_http.dispatch_queue_edit(
+        host, "p", "queue_move", {"ids": ["q1"], "direction": "later", "before_id": "q2"}).status == 400
     assert not host.calls

@@ -8,7 +8,6 @@ without side effects, like ``cache_policy``.
 """
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import subprocess
@@ -29,10 +28,8 @@ def config_path() -> Path:
 
 def enabled(path: Path | None = None) -> bool:
     """True unless the user explicitly set the option to false."""
-    try:
-        raw = json.loads((path or config_path()).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RuntimeError):
-        return True
+    import config_read
+    raw = config_read.read_config(path or config_path())
     return not (isinstance(raw, dict) and raw.get(SETTING) is False)
 
 

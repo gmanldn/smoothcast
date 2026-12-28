@@ -3,53 +3,425 @@ name: Qualify develop and promote test
 # develop is never gated: nothing here blocks, delays or reverts a push.
 # This lazy pipeline qualifies the newest develop commit with every lane and,
 # only when all of them ran and passed, fast-forwards the CI-owned `test`
-# branch to that exact commit through an automatic promotion PR. Each open
-# ticket referenced by the commits that run covered is then marked tested.
-# Pushes during a run queue the newest head, which is qualified next.
-# main is owner-controlled and is never read or written by this workflow.
+# branch to that exact commit through an automatic promotion PR. "Passed" is
+# baseline-relative (#3697): lanes may be red only on test ids already listed in
+# docs/test-baseline.json at the test tip; any new failing id, crash, timeout or
+# missing JUnit blocks. Each open ticket the run covered is then marked tested.
+# Owner #6461: full qualification is explicitly dispatched, never a routine
+# develop push, cron tick or latest-head continuation. Admitted work is never
+# preempted. Promotion remains bound to the exact tested SHA.
 on:
-  push:
-    branches: [develop]
   workflow_dispatch:
+    inputs:
+      continuation:
+        description: Retired continuation flag; true is rejected (compatibility only)
+        type: boolean
+        default: false
+      seed_baseline:
+        description: Owner only; test has no baseline file, so trust the one in the snapshot
+        type: boolean
+        default: false
+      strict:
+        description: Require strict release qualification (automatic for 2.6.x–2.8.x)
+        type: boolean
+        default: false
+      requested_version:
+        description: Owner only; explicitly requested integrated version to qualify
+        type: string
+        default: ''
+      expected_sha:
+        description: Full immutable develop SHA for the explicit version request
+        type: string
+        default: ''
+      recovery_mode:
+        description: Owner only; lift a CI_BLOCKED hold for this develop tip (fix needs a descendant of the blocked commit)
+        type: choice
+        options: [none, fix, infra_retry]
+        default: none
+      confirmed_infrastructure:
+        description: Owner only; confirms the failure was infrastructure (infra_retry)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   actions: read
 
-# One qualification in flight and one pending. GitHub keeps only the newest
-# pending run, so a burst of pushes costs one more cycle, on the latest head.
-# A running qualification always finishes: cancelling it would starve `test`.
+# One non-preemptive slot. Explicit requests queue without cancelling admitted work.
 concurrency:
   group: smoothcast-qualify-test
   cancel-in-progress: false
+  queue: max
 
 jobs:
   plan:
     name: Plan qualification
-    if: github.repository == 'gmanldn/smoothcast' && github.ref == 'refs/heads/develop'
+    # Explicit owner/manual or release request may pin a branch or tag.
+    # Legacy continuation dispatches must never admit another snapshot.
+    if: >-
+      github.run_attempt == 1 && github.repository == 'gmanldn/smoothcast' &&
+      github.event_name == 'workflow_dispatch' && inputs.continuation != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
     outputs:
-      qualify: ${{ steps.plan.outputs.qualify }}
+      qualify: ${{ steps.reserve.outputs.qualify }}
       previous_test: ${{ steps.plan.outputs.previous_test }}
+      browser_weights: ${{ steps.browser-history.outputs.weights }}
+      reason: ${{ steps.plan.outputs.reason }}
+    steps:
+      - name: Authenticate privileged dispatch
+        env:
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+          RECOVERY_MODE: ${{ inputs.recovery_mode }}
+          SEED_BASELINE: ${{ inputs.seed_baseline }}
+          CONFIRMED_INFRASTRUCTURE: ${{ inputs.confirmed_infrastructure }}
+          REQUESTED_VERSION: ${{ inputs.requested_version }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$RECOVERY_MODE" != none ] || [ "$SEED_BASELINE" = true ] || [ "$CONFIRMED_INFRASTRUCTURE" = true ] ||
+             [ -n "$REQUESTED_VERSION" ] || [ -n "$EXPECTED_SHA" ]; then
+            if [ -z "$OWNER" ] || [ "$ACTOR" != "$OWNER" ] || [ "$TRIGGERING_ACTOR" != "$OWNER" ]; then
+              echo "::error::Privileged qualification inputs require authenticated repository owner"
+              exit 1
+            fi
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Verify explicit version request before admission
+        env:
+          REQUESTED_VERSION: ${{ inputs.requested_version }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$REQUESTED_VERSION" ] && [ -z "$EXPECTED_SHA" ]; then exit 0; fi
+          [[ "$REQUESTED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          test "$GITHUB_REF" = refs/heads/develop
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(canonical_version())')" = "$REQUESTED_VERSION"
+          test "$(git ls-remote --exit-code --refs origin refs/heads/develop)" = "$(printf '%s\trefs/heads/develop' "$EXPECTED_SHA")"
+      - name: Admit a new immutable snapshot without a cooldown
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SC_QUALIFICATION_CONTINUATION: ${{ inputs.continuation }}
+        run: |
+          set -euo pipefail
+          # Workflow-level concurrency owns the singleton; do not infer locks from paged API history.
+          python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" --cadence | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+
+      # An owner-dispatched recovery is admitted through the same durable state the
+      # reservation reads. A refusal fails this job, so the hold stays in place.
+      - name: Admit an authorised recovery attempt
+        id: recover
+        if: (inputs.recovery_mode == 'fix' || inputs.recovery_mode == 'infra_retry') && steps.plan.outputs.qualify == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.recovery_mode }}
+          CONFIRMED: ${{ inputs.confirmed_infrastructure == true && '--confirmed-infrastructure' || '' }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/promotion"
+          develop="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/develop | cut -f1)"
+          test -n "$develop"
+          version="$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(canonical_version())')"
+          python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" pull --dir "$dir"
+          python3 scripts/ci/promotion_cycle.py recover --state "$dir/promotion-state.json" \
+            --mode "$MODE" --sha "$GITHUB_SHA" --version "$version" --authorised-by "$ACTOR" \
+            --develop "$develop" --run-url "$RUN_URL" $CONFIRMED | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" push --dir "$dir"
+
+      # Reserve promotion capacity and publish the pinned SHA and version BEFORE any
+      # lane starts. While another cycle is reserved, or promotion is latched by
+      # CI_BLOCKED, the request is queued and this run does nothing further.
+      - name: Reserve promotion capacity and publish the status
+        id: reserve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANNED: ${{ steps.plan.outputs.qualify }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ "$PLANNED" != true ]; then
+            printf 'qualify=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version="$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(canonical_version())')"
+          out="$(python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" admit \
+            --sha "$GITHUB_SHA" --version "$version" --run-url "$RUN_URL")"
+          echo "$out" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$out" = admitted=true ]; then
+            printf 'qualify=true\n' >> "$GITHUB_OUTPUT"
+          else
+            echo "Promotion is reserved or latched; request queued. Fast checks and merges to develop remain open." >> "$GITHUB_STEP_SUMMARY"
+            printf 'qualify=false\n' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Load bounded historical browser timings (scheduling only)
+        id: browser-history
+        if: steps.reserve.outputs.qualify == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          weights='{}'
+          # Public repo artifacts are never executed. One bounded lookup/download,
+          # and any missing or malformed history simply retains round-robin.
+          previous="$(timeout 10s gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=browser-timing-profile&per_page=10" --jq '[.artifacts[] | select(.expired == false and .size_in_bytes <= 65536 and .workflow_run.head_branch == "develop")] | sort_by(.created_at) | last | .workflow_run.id // empty' || true)"
+          if [[ "$previous" =~ ^[0-9]+$ ]] && [ "$previous" != "$GITHUB_RUN_ID" ]; then
+            if timeout 15s gh run download "$previous" --repo "$GITHUB_REPOSITORY" --name browser-timing-profile --dir "$RUNNER_TEMP/browser-history"; then
+              weights="$(python3 -c 'import pathlib,sys,json; from scripts.ci.major_browser_smoke import timing_weights; p=pathlib.Path(sys.argv[1]); print(json.dumps(timing_weights(p.read_text(encoding="utf-8")) if p.stat().st_size <= 16384 else {},separators=(",",":")))' "$RUNNER_TEMP/browser-history/timings.json" || echo '{}')"
+            fi
+          fi
+          printf 'weights=%s\n' "$weights" >> "$GITHUB_OUTPUT"
+          echo "Browser timing estimates (seconds, scheduling only): $weights" >> "$GITHUB_STEP_SUMMARY"
+
+  # Close finished tickets from THIS snapshot's own evidence (#3766), once its suites
+  # finished, instead of the last promoted test tip (which may lag thousands of
+  # commits). A deferred receipt closes only when its own named tests passed on
+  # every platform in this run's exact-SHA JUnit; tickets a new failing test
+  # touches are held. Missing sibling lanes do not erase completed evidence;
+  # required missing selectors still block closure. Never gates promotion or writes a branch.
+  close-tested:
+    name: Close verified tickets (advisory)
+    needs: [plan, regressions, verify, browser-journeys]
+    if: >-
+      github.run_attempt == 1 && always() && !cancelled() && needs.plan.outputs.qualify == 'true'
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.sha }}
-      - name: Skip promoted or superseded heads; refuse a diverged test
-        id: plan
+      - name: Download every lane's JUnit evidence for this exact commit
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-${{ github.sha }}-*'
+          path: ${{ runner.temp }}/junit
+      - name: Download canonical browser failures when available
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: browser-journeys-${{ github.sha }}
+          path: ${{ runner.temp }}/junit/browser-journeys-${{ github.sha }}
+      - name: Sweep deferred acceptance receipts against this snapshot
+        env:
+          GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}
+          SC_AGENT: closure-${{ github.run_id }}-${{ github.run_attempt }}
+          PREVIOUS_TEST: ${{ needs.plan.outputs.previous_test }}
+          REGRESSIONS: ${{ needs.regressions.result }}
+          VERIFY: ${{ needs.verify.result }}
+          EVIDENCE: ${{ runner.temp }}/junit
         run: |
           set -euo pipefail
-          python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+          test -n "$GH_TOKEN" || { echo "::warning::SC_PATCH_TOKEN is not set; closure sweep skipped"; exit 0; }
+          # Fail closed: no readable held= line (or a scoping error) holds every ticket.
+          held=all
+          if scoped="$(python3 scripts/ci/promote_test.py held --partial-receipts --from "$PREVIOUS_TEST" --sha "$GITHUB_SHA" \
+              --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" \
+              --run-id "$GITHUB_RUN_ID" --evidence-dir "$EVIDENCE")"; then
+            printf '%s\n' "$scoped" >> "$GITHUB_STEP_SUMMARY"
+            if printf '%s\n' "$scoped" | grep -q '^held='; then
+              held="$(printf '%s\n' "$scoped" | sed -n 's/^held=//p' | tail -n 1)"
+            fi
+          fi
+          status=0
+          python3 scripts/agent.py reconcile --close-tested --limit 100 --tested-sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" --hold "$held" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          if [ "$status" != 0 ]; then echo "::warning::closure sweep incomplete (exit $status)"; fi
 
-  # The complete three-OS regression suite (real GTK on Linux), cumulative
-  # version history and Windows artifact qualification, forced for every class.
+  # Exact-SHA evidence for the opt-in real-browser journeys (#3595, #2354). The portable
+  # lanes always skip them; reconcile checks this JUnit for linux: receipts.
+  # Keep the real result: strict release qualification requires a clean pass.
+  browser-shards:
+    name: Browser shard (${{ matrix.shard }})
+    needs: plan
+    if: github.run_attempt == 1 && needs.plan.outputs.qualify == 'true'
+    runs-on: ubuntu-24.04
+    # Separate hosted machines, isolated profiles; retain evidence from every sibling.
+    # A stuck test must fail with diagnostics before the job's outer watchdog.
+    # Deadlines come from observed successful shards (scripts/ci/lane_deadlines.json):
+    # startup 5 + execution 10 + upload 3 min, with slack. The execution step ends
+    # early enough that the always-run, bounded uploads below leave a diagnostic record.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Only this immutable tree and HEAD identity are used by browser evidence.
+          fetch-depth: 1
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the application and test dependencies
+        run: |
+          python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' 'playwright>=1.49,<2' 'pytest-timeout>=2.3,<3' -e '.[dev]'
+      - name: Read the installed Playwright version
+        id: playwright
+        run: echo "version=$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
+      - name: Restore the Chromium browser download
+        # Keyed on the installed Playwright version, which pins the browser build. A miss
+        # downloads exactly as before; system packages below are always installed fresh.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install headless Chromium and its system packages
+        run: |
+          # --with-deps runs apt-get update over every source on the image. The unused Microsoft
+          # source returning 403 ("no longer signed") failed the whole shard before any test ran
+          # (#7250), so drop it, and retry the install a bounded number of times.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          for attempt in 1 2 3; do
+            python -m playwright install --with-deps chromium && exit 0
+            echo "playwright install attempt ${attempt} failed" >&2
+            sleep $((attempt * 20))
+          done
+          exit 1
+      - name: Install FFmpeg with bounded signed-mirror failover
+        # Guest upload journeys probe the uploaded file with the real ffprobe;
+        # without it every upload stalls at "Up Next requested" and the smoke
+        # asserts "Install FFmpeg first" (#3944, as #3604 for verify).
+        run: |
+          python scripts/ci/ensure_ffmpeg.py
+          command -v ffmpeg
+          command -v ffprobe
+      - name: Run one complete partition of browser journeys
+        timeout-minutes: 10
+        env:
+          # Signal interrupts stuck individual cases on Linux and records failure;
+          # the outer step deadline also catches a stuck teardown/native process.
+          PYTEST_ADDOPTS: '--timeout=300 --timeout-method=signal'
+          SMOOTHCAST_BROWSER_WEIGHTS: ${{ needs.plan.outputs.browser_weights }}
+          SMOOTHCAST_VISUAL_OUT: ${{ runner.temp }}/visual-gallery
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python scripts/ci/major_browser_smoke.py --shard "${{ matrix.shard }}" --junit "$RUNNER_TEMP/browser-journeys.xml" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Profile existing browser journey evidence
+        if: always()
+        run: |
+          python scripts/ci/junit_profile.py "$RUNNER_TEMP/browser-journeys.xml" >> "$GITHUB_STEP_SUMMARY" ||
+            echo "::warning::Browser journey cost profile unavailable"
+      - name: Preserve browser-journey evidence
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-piece-${{ github.sha }}.${{ github.run_attempt }}.${{ matrix.shard }}
+          path: ${{ runner.temp }}/browser-journeys.xml
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Preserve all-pane visual review evidence and diffs
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-gallery-${{ github.sha }}.${{ github.run_attempt }}.${{ matrix.shard }}
+          path: ${{ runner.temp }}/visual-gallery/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # Keep the existing named gate and exact-SHA canonical JUnit artifact. A
+  # missing shard, failed job, skipped case or mismatched report is never green.
+  browser-journeys:
+    name: Browser journeys (release evidence)
+    needs: [plan, browser-shards]
+    if: github.run_attempt == 1 && always() && !cancelled() && needs.plan.outputs.qualify == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Only this immutable tree and HEAD identity are used by browser evidence.
+          fetch-depth: 1
+          ref: ${{ github.sha }}
+      - name: Download only this run attempt's browser shards
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: browser-piece-${{ github.sha }}.${{ github.run_attempt }}.*
+          path: ${{ runner.temp }}/browser-pieces
+      - name: Require complete exact-SHA browser evidence
+        env:
+          SHARDS: ${{ needs.browser-shards.result }}
+          SMOOTHCAST_BROWSER_WEIGHTS: ${{ needs.plan.outputs.browser_weights }}
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/browser-journeys.xml" "$RUNNER_TEMP/browser-identity.txt"
+          status=0
+          python3 scripts/ci/major_browser_smoke.py --merge-shards "$RUNNER_TEMP/browser-pieces" --junit "$RUNNER_TEMP/browser-journeys.xml" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          # merge_shards writes XML only after validating all expected pieces.
+          # Bind the aggregate even on a normal red merge for independent closure.
+          if [ -s "$RUNNER_TEMP/browser-journeys.xml" ]; then
+            printf '%s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/browser-identity.txt"
+          fi
+          test "$status" = 0
+          test "$SHARDS" = success
+      - name: Profile combined browser evidence
+        if: always()
+        run: |
+          python3 scripts/ci/junit_profile.py "$RUNNER_TEMP/browser-journeys.xml" >> "$GITHUB_STEP_SUMMARY" ||
+            echo "::warning::Browser journey cost profile unavailable"
+      - name: Preserve canonical browser-journey evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-journeys-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/browser-journeys.xml
+            ${{ runner.temp }}/browser-identity.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+      - name: Export timing estimates from existing combined JUnit
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/browser-journeys.xml" ]; then
+            python3 scripts/ci/major_browser_smoke.py --export-timings "$RUNNER_TEMP/browser-journeys.xml" > "$RUNNER_TEMP/timings.json"
+          fi
+      - name: Preserve scheduling history (not test evidence)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-timing-profile
+          path: ${{ runner.temp }}/timings.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 30
+
+  # The complete three-OS regression suite (GTK-free on hosted runners; the isolated GTK lane is optional), cumulative
+  # version history and native artifact qualification, forced for every class.
   regressions:
     name: Regressions
     needs: plan
-    if: needs.plan.outputs.qualify == 'true'
+    if: github.run_attempt == 1 && needs.plan.outputs.qualify == 'true'
     uses: ./.github/workflows/develop-regressions.yml
     with:
       full: true
@@ -60,28 +432,157 @@ jobs:
   verify:
     name: Verify
     needs: plan
-    if: needs.plan.outputs.qualify == 'true'
+    if: github.run_attempt == 1 && needs.plan.outputs.qualify == 'true'
     uses: ./.github/workflows/verify.yml
     with:
       lane: full
       skip_native_suite: true
 
+  # Separate strict sign-off from ordinary baseline-relative staging. The verdict
+  # is bound to this run and SHA; a skipped mandatory subjob is not a pass.
+  strict-release:
+    name: Strict release qualification verdict
+    needs: [plan, regressions, verify, browser-journeys]
+    if: github.run_attempt == 1 && always() && needs.plan.outputs.qualify == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Download exact-SHA regression and Verify evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-${{ github.sha }}-*'
+          path: ${{ runner.temp }}/strict-junit
+      - name: Download exact-SHA browser JUnit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: browser-journeys-${{ github.sha }}
+          path: ${{ runner.temp }}/strict-browser
+      - name: Require exact-SHA three-platform, browser and fake receiver evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGRESSIONS: ${{ needs.regressions.result }}
+          VERIFY: ${{ needs.verify.result }}
+          BROWSER: ${{ needs.browser-journeys.result }}
+          EVIDENCE: ${{ runner.temp }}/strict-junit
+          BROWSER_JUNIT: ${{ runner.temp }}/strict-browser/browser-journeys.xml
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import os
+          from pathlib import Path
+          from scripts.ci import promote_test as pt
+          from scripts.ci import major_browser_smoke as browser
+          from scripts.ci import closure_evidence
+          from scripts.ci.release_qualification import canonical_version, macos_native_advisory
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+          run_id = int(os.environ["GITHUB_RUN_ID"])
+          attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+          endpoint = f"repos/{repo}/actions/runs/{run_id}"
+
+          def check_run_identity():
+              run = pt.api(endpoint)
+              if (run.get("id") != run_id or run.get("head_sha") != sha
+                      or run.get("head_branch") != os.environ["GITHUB_REF_NAME"]
+                      or run.get("run_attempt") != attempt):
+                  raise SystemExit("Strict release: run identity does not match candidate")
+
+          check_run_identity()
+          jobs = pt.strict_run_jobs(repo, run_id, attempt, sha)
+          advisory = macos_native_advisory(canonical_version())
+          if advisory:
+              print("Owner #4754: native macOS qualification deferred, not a pass; "
+                    f"advisory job conclusion={jobs.get(pt.qb.MACOS_ADVISORY_JOB, 'missing')}. "
+                    "See raw macOS logs and artifacts; setup/wheel remain required.")
+          failures = pt.qb.strict_required_failures(jobs, macos_advisory=advisory)
+          verdict = pt.qb.evaluate(jobs, pt.load_junit(jobs, sha, os.environ["EVIDENCE"],
+                                                       native_identity=(run_id, attempt)),
+                                   None, strict=True, macos_advisory=advisory)
+          failures.extend(verdict.reasons)
+          closure_evidence.require_browser_identity(
+              Path(os.environ["BROWSER_JUNIT"]).with_name(closure_evidence.BROWSER_IDENTITY),
+              sha, run_id, attempt)
+          counts = browser.parse_junit(Path(os.environ["BROWSER_JUNIT"]))
+          ok, detail = browser.verdict(0, counts)
+          if not ok:
+              failures.append(f"Browser JUnit: {detail}")
+          failures += [f"{key}: {os.environ.get(key, 'missing')}"
+                       for key in ("REGRESSIONS", "VERIFY", "BROWSER")
+                       if os.environ.get(key) != "success"]
+          check_run_identity()
+          if failures:
+              print(f"Strict release BLOCKED sha={sha}")
+              print("\n".join(failures))
+              raise SystemExit(1)
+          print(f"Strict release PASS sha={sha}" +
+                (" (required gates only; native macOS deferred #4754)" if advisory else ""))
+          PY
+
+      - name: Profile completed qualification jobs without rerunning tests
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if timeout 10s gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/qualification-jobs.json"; then
+            python3 scripts/ci/junit_profile.py --jobs "$RUNNER_TEMP/qualification-jobs.json" >> "$GITHUB_STEP_SUMMARY" ||
+              echo "::warning::Qualification cost profile unavailable"
+          else
+            echo "::warning::Qualification cost history unavailable"
+          fi
+
   promote:
     name: Promote test or record red
-    needs: [plan, regressions, verify]
+    needs: [plan, regressions, verify, browser-journeys, strict-release]
     # Cancelled or skipped lanes prove nothing: neither promote nor report.
     if: >-
-      always() && needs.plan.outputs.qualify == 'true' &&
+      github.run_attempt == 1 && always() && needs.plan.outputs.qualify == 'true' &&
       !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')
+    concurrency:
+      group: smoothcast-test-promotion-writer
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    outputs:
+      promoted: ${{ steps.promote.outputs.promoted }}
+      candidate_created: ${{ steps.promote.outputs.candidate_created }}
+      resolved_ticket: ${{ steps.promote.outputs.resolved_ticket }}
+      known_red: ${{ steps.promote.outputs.known_red }}
+      red_recorded: ${{ steps.promote.outputs.red_recorded }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.sha }}
+      - name: Download every lane's JUnit evidence for this exact commit
+        # Absent artefacts are evidence of nothing: promote_test.py then blocks.
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: regressions-${{ github.sha }}-*
+          path: ${{ runner.temp }}/junit
+      - name: Download Verify's full-suite JUnit evidence for this exact commit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: verify-${{ github.sha }}-*
+          path: ${{ runner.temp }}/junit
+      - name: Pull durable promotion state
+        id: pull
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" pull --dir "$RUNNER_TEMP/promotion"
       - name: Fast-forward test to the tested commit, or update the tracking issue
+        id: promote
         env:
           # The test ruleset admits only the owner token, so the job token stays
           # read-only and there is no fallback (proven in the #2123 rehearsal).
@@ -89,30 +590,142 @@ jobs:
           REGRESSIONS: ${{ needs.regressions.result }}
           VERIFY: ${{ needs.verify.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVIDENCE: ${{ runner.temp }}/junit
+          SEED: ${{ inputs.seed_baseline == true && '--seed-baseline' || '' }}
+          STRICT: ${{ (inputs.strict == true || inputs.requested_version != '') && '--strict' || '' }}
+          BROWSER: ${{ needs.browser-journeys.result }}
+          STRICT_RELEASE: ${{ needs.strict-release.result }}
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo "::error::SC_PATCH_TOKEN is not set; test cannot be promoted or reported"; exit 1; }
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           echo "Tested commit: $GITHUB_SHA; regressions=$REGRESSIONS verify=$VERIFY" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$REGRESSIONS" = success ] && [ "$VERIFY" = success ]; then
-            command=promote
-          else
-            command=red
+          # Owner release policy: strict staging cannot inherit baseline-red debt.
+          # Read version from the checked-out candidate; parse failure fails closed.
+          series="$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(".".join(canonical_version().split(".")[:2]))')"
+          # During the temporary exception, do not also inherit baseline-red debt.
+          if [ "$series" = "2.7" ] || [ "$series" = "2.6" ] || [ "$series" = "2.8" ]; then STRICT=--strict; fi
+          strict_lanes=()
+          if [ "$STRICT" = "--strict" ]; then
+            test -z "$SEED" || { echo "::error::strict qualification cannot seed a baseline"; exit 1; }
+            strict_lanes=(--lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE")
           fi
+          # Normal pre-2.7 staging retains the existing baseline-relative verdict.
+          # Required builds, the decision replay store and the reservation to release
+          # once test is confirmed at the tested SHA (a MAJOR also needs its candidate).
+          state_dir="$RUNNER_TEMP/promotion"
+          common=(--sha "$GITHUB_SHA" --run-url "$RUN_URL" --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY"
+                  --run-id "$GITHUB_RUN_ID" --evidence-dir "$EVIDENCE" $STRICT "${strict_lanes[@]}"
+                  --build "strict-release=$STRICT_RELEASE" --build "browser=$BROWSER"
+                  --decision-store "$state_dir/decisions.json" --promotion-state "$state_dir/promotion-state.json")
+          if [ "$STRICT" = "--strict" ] && { [ "$STRICT_RELEASE" != success ] ||
+               [ "$BROWSER" != success ] || [ "$REGRESSIONS" != success ] || [ "$VERIFY" != success ]; }; then
+            python3 scripts/ci/promote_test.py red "${common[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+            printf 'red_recorded=true\n' >> "$GITHUB_OUTPUT"
+            printf 'promoted=false\nknown_red=0\n' >> "$GITHUB_OUTPUT"
+            # A strict refusal is not a successful promotion receipt.
+            exit 1
+          fi
+          # The shrunken baseline rides develop-ward as a PR; test itself is never written to.
           status=0
-          python3 scripts/ci/promote_test.py "$command" --sha "$GITHUB_SHA" --run-url "$RUN_URL" \
-            --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          python3 scripts/ci/promote_test.py promote "${common[@]}" --baseline-pr $SEED | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          # 11 means new failures or missing evidence: record red, develop is untouched.
+          if [ "$status" = 11 ]; then
+            python3 scripts/ci/promote_test.py red "${common[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+            printf 'red_recorded=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # 10 means test already contains this commit: success, nothing to do.
           if [ "$status" != 0 ] && [ "$status" != 10 ]; then exit "$status"; fi
+
+      # Reopen admission only for a promotion read back at the tested SHA. Exit 10
+      # means develop has not moved since: wait, which is success. Refusal fails.
+      - name: Reopen admission after a confirmed promotion
+        id: reopen
+        if: steps.promote.outputs.promoted == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESOLVED: ${{ steps.promote.outputs.resolved_ticket }}
+          CANDIDATE: ${{ steps.promote.outputs.candidate_created }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/promotion"
+          url="https://github.com/$GITHUB_REPOSITORY"
+          develop="$(git ls-remote "$url" refs/heads/develop | cut -f1)"
+          test_tip="$(git ls-remote "$url" refs/heads/test | cut -f1)"
+          args=(--state "$dir/promotion-state.json" --decision-store "$dir/decisions.json"
+                --sha "$GITHUB_SHA" --test-tip "$test_tip" --develop "$develop")
+          if [ "$CANDIDATE" = true ]; then
+            version="$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(canonical_version())')"
+            args+=(--candidate-tip "$(git ls-remote "$url" "refs/heads/Candidate_$version" | cut -f1)")
+          fi
+          test -z "$RESOLVED" || args+=(--resolved-ticket "$RESOLVED")
+          status=0
+          python3 scripts/ci/promotion_cycle.py reopen "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY" || status=${PIPESTATUS[0]}
+          case "$status" in 0|10) ;; *) exit "$status" ;; esac
+
+      # The runner is ephemeral: persist whatever the promoter and reopen decided,
+      # even when they failed, so the next cycle reads the true state.
+      - name: Push durable promotion state
+        if: always() && steps.pull.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" push --dir "$RUNNER_TEMP/promotion"
+
+  # An admitted run without a promotion receipt is not a qualification.
+  # Also report infrastructure failure before the promoter recorded red.
+  # Never download missing artefacts or move a branch from this fallback.
+  report-incomplete:
+    name: Record incomplete qualification (no promotion)
+    needs: [plan, regressions, verify, browser-journeys, strict-release, promote]
+    if: >-
+      github.run_attempt == 1 && always() && !cancelled() && needs.plan.outputs.qualify == 'true' &&
+      (needs.promote.result == 'skipped' ||
+       (needs.promote.result == 'failure' && needs.promote.outputs.red_recorded != 'true'))
+    concurrency:
+      group: smoothcast-test-promotion-writer
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Record the actual incomplete lanes against the pinned candidate
+        env:
+          GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}
+          REGRESSIONS: ${{ needs.regressions.result }}
+          VERIFY: ${{ needs.verify.result }}
+          BROWSER: ${{ needs.browser-journeys.result }}
+          STRICT_RELEASE: ${{ needs.strict-release.result }}
+          PROMOTION: ${{ needs.promote.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "::error::SC_PATCH_TOKEN is not set; incomplete qualification not recorded"; exit 1; }
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          case "$PROMOTION" in skipped|failure) ;; *) exit 1 ;; esac
+          python3 scripts/ci/promote_test.py red --sha "$GITHUB_SHA" --run-url "$RUN_URL" \
+            --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" \
+            --lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE" \
+            --lane "promotion=$PROMOTION-before-report" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::error::Promotion job incomplete; inspect the recorded blocker and test ref"
+          exit 1
 
   # Every open ticket whose commits this green run covered is told so, once.
   # Only after the lanes passed and test was promoted; the run stays the evidence.
   mark:
     name: Mark covered tickets tested
+    continue-on-error: true
     needs: [plan, regressions, verify, promote]
+    # Delivery notice only. Red-cycle certification is exclusively the positive
+    # named-test receipt sweep above, not absence of an attributed failure.
     if: >-
-      needs.regressions.result == 'success' && needs.verify.result == 'success' &&
-      needs.promote.result == 'success'
+      github.run_attempt == 1 && always() && needs.plan.outputs.qualify == 'true' && needs.promote.result == 'success' &&
+      needs.promote.outputs.promoted == 'true' && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -126,14 +739,121 @@ jobs:
           # Same owner token as promotion; the job token stays read-only.
           GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}
           PREVIOUS_TEST: ${{ needs.plan.outputs.previous_test }}
+          KNOWN_RED: ${{ needs.promote.outputs.known_red }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo "::warning::SC_PATCH_TOKEN is not set; tickets were not marked"; exit 0; }
           status=0
           python3 scripts/ci/promote_test.py mark --from "$PREVIOUS_TEST" --sha "$GITHUB_SHA" \
-            --run-url "$RUN_URL" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+            --run-url "$RUN_URL" --known-red "${KNOWN_RED:-0}" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           # Marking is a notice: a comment failure must never turn a green qualification red.
           if [ "$status" != 0 ] && [ "$status" != 10 ]; then
             echo "::warning::some covered tickets were not marked (exit $status)"
           fi
+
+  # Independent audit record, not a promotion decision or incomplete-retry marker.
+  record-outcome:
+    name: Record qualification outcome
+    needs: [plan, regressions, verify, browser-journeys, strict-release, promote, report-incomplete]
+    if: github.run_attempt == 1 && always() && !cancelled() && needs.plan.outputs.qualify == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Record observed lane results and promotion receipt
+        env:
+          REGRESSIONS: ${{ needs.regressions.result }}
+          VERIFY: ${{ needs.verify.result }}
+          BROWSER: ${{ needs.browser-journeys.result }}
+          STRICT_RELEASE: ${{ needs.strict-release.result }}
+          PROMOTION: ${{ needs.promote.result }}
+          PROMOTED: ${{ needs.promote.outputs.promoted }}
+          RED_RECORDED: ${{ needs.promote.outputs.red_recorded }}
+          INCOMPLETE: ${{ needs.report-incomplete.result }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          fields = ("GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "REGRESSIONS", "VERIFY",
+                    "BROWSER", "STRICT_RELEASE", "PROMOTION", "PROMOTED", "RED_RECORDED", "INCOMPLETE")
+          receipt = {key.lower(): os.environ.get(key) or None for key in fields}
+          body = json.dumps(receipt, indent=2) + "\n"
+          Path("qualification-outcome.json").write_text(body, encoding="utf-8")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("## Observed qualification outcome (not independent acceptance)\n```json\n" + body + "```\n")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-outcome-${{ github.sha }}-${{ github.run_attempt }}
+          path: qualification-outcome.json
+          if-no-files-found: error
+          retention-days: 30
+
+  # Latch or release the reservation from the observed outcomes. Runs on cancel
+  # too (an admitted run that is cancelled blocks promotion). The first non-success
+  # lane, a failed or skipped promoter, or a recorded red latches ONE CI_BLOCKED
+  # P0 ticket; nothing here retries on a timer or clears the hold when develop
+  # changes. Only a confirmed promotion releases the reservation.
+  gatekeeper:
+    name: Latch or release promotion reservation
+    needs: [plan, regressions, verify, browser-journeys, strict-release, promote, report-incomplete]
+    if: github.run_attempt == 1 && always() && needs.plan.outputs.qualify == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      # Failing node IDs let a later automatic recovery prove exactly those tests
+      # green (#6861). Best effort: a lane without JUnit records no IDs.
+      - name: Download exact-SHA JUnit for failure identity
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-${{ github.sha }}*'
+          path: ${{ runner.temp }}/latch-junit
+      - name: Fetch job step results to tell install outages from test failures
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" > "$RUNNER_TEMP/run-jobs.json"
+      - name: Conclude the admitted cycle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGRESSIONS: ${{ needs.regressions.result }}
+          VERIFY: ${{ needs.verify.result }}
+          BROWSER: ${{ needs.browser-journeys.result }}
+          STRICT_RELEASE: ${{ needs.strict-release.result }}
+          PROMOTION: ${{ needs.promote.result }}
+          RED_RECORDED: ${{ needs.promote.outputs.red_recorded }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/promotion_github.py --repo "$GITHUB_REPOSITORY" conclude \
+            --sha "$GITHUB_SHA" --run-url "$RUN_URL" --junit-dir "$RUNNER_TEMP/latch-junit" --jobs-json "$RUNNER_TEMP/run-jobs.json" \
+            --no-blocker-ticket \
+            --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" \
+            --lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE" \
+            --promote "$PROMOTION" --red-recorded "${RED_RECORDED:-}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # A plan that declines to qualify (superseded snapshot, already promoted,
+  # unchanged, saturated history) skips every lane yet concludes success. Say so
+  # visibly; this changes no conclusion or branch-protection semantics.
+  plan-only:
+    name: Declare plan-only run
+    needs: plan
+    if: github.run_attempt == 1 && always() && needs.plan.outputs.qualify != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Mark this run as plan-only (no lane ran)
+        env:
+          REASON: ${{ needs.plan.outputs.reason }}
+        run: |
+          echo "::notice::plan-only: ${REASON:-no reason declared} (no test or build lane ran; not a qualification)"
+          echo "plan-only: ${REASON:-no reason declared}" >> "$GITHUB_STEP_SUMMARY"

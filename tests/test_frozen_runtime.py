@@ -230,7 +230,8 @@ class FrozenRuntimeTests(unittest.TestCase):
         spec = (repo / "packaging" / "SmoothCast.spec").read_text(encoding="utf-8")
         driver = (repo / "scripts" / "build_release.py").read_text(encoding="utf-8")
         self.assertIn('collect_all("catt")', spec)
-        self.assertIn('"gi.repository.Adw"', spec)
+        self.assertNotIn('"gi.repository.Adw"', spec)
+        self.assertIn('excludes=["gi"', spec)
         self.assertIn('console_exe = EXE(', spec)
         self.assertIn('BUNDLE(', spec)
         self.assertIn('verify(ROOT / "dist")', driver)
@@ -238,7 +239,11 @@ class FrozenRuntimeTests(unittest.TestCase):
         # MSYS2 UCRT64 cannot build upstream psutil from PyPI using pip's
         # native Windows extension toolchain: use the distro binary wheel.
         self.assertIn("mingw-w64-ucrt-x86_64-python-psutil", workflow)
-        self.assertIn("venv --system-site-packages", workflow)
+        self.assertEqual(workflow.count("venv --system-site-packages"), 1)
+        for legacy in ("python3-gi ", "gir1.2-gtk", "gir1.2-adw", "pygobject3",
+                       "mingw-w64-ucrt-x86_64-python-gobject", "mingw-w64-ucrt-x86_64-gtk4",
+                       "mingw-w64-ucrt-x86_64-libadwaita", "mingw-w64-ucrt-x86_64-gstreamer"):
+            self.assertNotIn(legacy, workflow)
 
 
 if __name__ == "__main__":

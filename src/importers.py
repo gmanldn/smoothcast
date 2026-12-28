@@ -18,7 +18,9 @@ import argparse
 from collections import defaultdict
 from collections.abc import Iterable
 import csv
+import io
 from dataclasses import dataclass, field
+import itertools
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -96,7 +98,7 @@ def parse_jellyfin(path: Path) -> list[Record]:
     """Jellyfin/Emby ``/Items`` JSON (``{"Items": [...]}`` or a bare list)."""
     try:
         payload = json.loads(_read_bounded(path).decode("utf-8-sig"))
-    except (UnicodeError, ValueError) as exc:
+    except (UnicodeError, ValueError, RecursionError) as exc:
         raise ImportError_(f"{path} is not Jellyfin JSON: {exc}") from exc
     items = payload.get("Items") if isinstance(payload, dict) else payload
     if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
@@ -141,7 +143,7 @@ def parse_plex(path: Path) -> list[Record]:
         text = _read_bounded(path).decode("utf-8-sig")
     except UnicodeError as exc:
         raise ImportError_(f"{path} is not UTF-8 CSV: {exc}") from exc
-    reader = csv.DictReader(text.splitlines())
+    reader = csv.DictReader(io.StringIO(text, newline=""))
     headers = {h.strip().lower(): h for h in (reader.fieldnames or []) if h}
     column = {key: next((headers[n] for n in names if n in headers), None)
               for key, names in _PLEX_COLUMNS.items()}
@@ -152,9 +154,11 @@ def parse_plex(path: Path) -> list[Record]:
         name = column[key]
         return str(row.get(name) or "").strip() if name else ""
     records: list[Record] = []
-    for row in reader:
-        if len(records) >= MAX_RECORDS:
-            break
+    try:
+        rows = list(itertools.islice(reader, MAX_RECORDS))
+    except csv.Error as exc:  # e.g. a field over the csv size limit
+        raise ImportError_(f"{path} is not a valid Plex CSV: {exc}") from exc
+    for row in rows:
         show = get(row, "show")
         kind = "episode" if show or get(row, "type").lower() == "episode" else "movie"
         count = get(row, "count").lower()
@@ -212,9 +216,13 @@ PARSERS = {"jellyfin": parse_jellyfin, "plex": parse_plex, "kodi": parse_kodi}
 
 
 # ------------------------------------------------------------------ matching
-def _norm(text: str) -> str:
-    text = re.sub(r"['\u2019`]", "", media_names.clean_title(text).casefold())  # It's == Its
+def _plain(text: str) -> str:
+    text = re.sub(r"['\u2019`]", "", text.casefold())  # It's == Its
     return re.sub(r"[^0-9a-z]+", " ", text.replace("&", " and ")).strip()
+
+
+def _norm(text: str) -> str:
+    return _plain(media_names.clean_title(text))
 
 
 def _basename(path: str) -> str:
@@ -238,10 +246,13 @@ def _keys(path: str) -> list[tuple]:
     return keys
 
 
-def _record_key(record: Record) -> tuple:
+def _record_keys(record: Record) -> list[tuple]:
     if record.kind == "episode" and record.season is not None and record.episode is not None:
-        return ("episode", _norm(record.show), record.season, record.episode)
-    return ("movie", _norm(record.title), record.year)
+        return [("episode", _norm(record.show), record.season, record.episode)]
+    # An exported title is the film's real name: its numbers belong to it
+    # ("Blade Runner 2049"). The file-name reading is kept as a second chance.
+    return list(dict.fromkeys([("movie", _plain(record.title), record.year),
+                               ("movie", _norm(record.title), record.year)]))
 
 
 class Library:
@@ -264,10 +275,13 @@ class Library:
             same = self.by_name.get(_basename(record.path).casefold(), [])
             if same:
                 return sorted(set(same)), "filename"
-        key = _record_key(record)
-        hits = self.by_key.get(key, [])
-        if not hits and key[0] == "movie" and key[2] is not None:
-            hits = self.by_key.get(("movie", key[1], None), [])  # Local file has no year.
+        hits: list[str] = []
+        for key in _record_keys(record):
+            hits = self.by_key.get(key, [])
+            if not hits and key[0] == "movie" and key[2] is not None:
+                hits = self.by_key.get(("movie", key[1], None), [])  # Local file has no year.
+            if hits:
+                break
         return sorted(set(hits)), "title"
 
 
@@ -336,10 +350,8 @@ def _save(config_file: Path, report: Report) -> int:
 
 
 def _library_folders(config_file: Path) -> list[Path]:
-    try:
-        raw = json.loads(config_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    import config_read
+    raw = config_read.read_config(config_file)
     folders = raw.get("library_folders") if isinstance(raw, dict) else None
     result = []
     for entry in folders if isinstance(folders, list) else []:
@@ -376,6 +388,12 @@ def run_upload(source: str, payload: bytes, *, apply_changes: bool = False,
     return result
 
 
+def _say(text: str) -> None:
+    """Print text that may hold lone surrogates (non-UTF-8 paths) without crashing."""
+    encoding = sys.stdout.encoding or "utf-8"
+    print(text.encode(encoding, "backslashreplace").decode(encoding))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="smoothcast import",
@@ -404,11 +422,11 @@ def main(argv: list[str] | None = None) -> int:
           f"{len(report.unmatched)} unmatched (of {len(records)} exported items)")
     if args.verbose:
         for record, path, how in report.matched:
-            print(f"  matched ({how}): {record.title} -> {path}")
+            _say(f"  matched ({how}): {record.title} -> {path}")
         for record, hits in report.ambiguous:
-            print(f"  ambiguous: {record.title} -> {len(hits)} files")
+            _say(f"  ambiguous: {record.title} -> {len(hits)} files")
         for record in report.unmatched:
-            print(f"  unmatched: {record.title}")
+            _say(f"  unmatched: {record.title}")
     if not args.apply:
         print("Dry run: nothing written. Re-run with --apply to import.")
         return 0

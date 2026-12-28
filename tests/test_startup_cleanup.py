@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import startup_cleanup as cleanup
 import streamer
+import paths
 
 
 def process(pid, kind):
@@ -125,6 +126,31 @@ class StartupCleanupTests(unittest.TestCase):
             self.assertEqual(report.files_removed, 4)
             self.assertTrue((root / "ffmpeg.log").exists())
             self.assertTrue((root / "init-user.mp4").exists())
+
+    def test_crash_leftover_font_directories_are_swept_but_not_look_alikes(self):
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            stale = root / ("fonts-" + "a" * 32)
+            stale.mkdir()
+            (stale / "font-0.ttf").write_text("font")
+            user = root / "fonts-user"
+            user.mkdir()
+            (user / "keep.ttf").write_text("keep")
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "keep.txt").write_text("keep")
+            link = root / ("fonts-" + "b" * 32)
+            link.symlink_to(outside, target_is_directory=True)
+            with mock.patch.object(cleanup, "discover", return_value=[]), \
+                 mock.patch.object(streamer, "load_session", return_value=None), \
+                 mock.patch.object(streamer, "ROOT", root), \
+                 mock.patch.object(streamer, "SESSION_FILE", root / "session.json"), \
+                 mock.patch.object(streamer, "PROGRESS_FILE", root / "progress.log"), \
+                 mock.patch.object(cleanup, "_stop_orphans"):
+                cleanup.cleanup_before_window(keep_streaming=False, temp_root=root)
+            self.assertFalse(stale.exists())
+            self.assertTrue((user / "keep.ttf").exists())
+            self.assertTrue((outside / "keep.txt").exists())
 
     def test_abandoned_staged_captions_cleaned_but_saved_direct_captions_kept(self):
         with TemporaryDirectory() as folder:
@@ -253,6 +279,10 @@ class StartupCleanupTests(unittest.TestCase):
             [call.kwargs["force"] for call in signal.call_args_list],
             [False, True],
         )
+        self.assertEqual(
+            [call.kwargs["expected_environment"] for call in signal.call_args_list],
+            [{paths.MEDIA_WORKER_ENV: None}, {paths.MEDIA_WORKER_ENV: None}],
+        )
 
     @unittest.skipIf(os.name == "nt", "POSIX user-id process ownership")
     def test_other_users_processes_are_never_inspected_or_signalled(self):
@@ -282,8 +312,10 @@ class StartupCleanupTests(unittest.TestCase):
             (location / "stat").write_text(
                 f"{pid} (ffmpeg (worker)) " + " ".join(fields)
             )
+            (location / "environ").write_bytes(b"A=1\0")
             found = cleanup.inspect_process(pid, root)
             self.assertIsNotNone(found)
+            self.assertTrue(found.scope_known)
             self.assertEqual(found.start_ticks, 7319)
             self.assertEqual(found.kind, "encoder")
 
@@ -312,32 +344,128 @@ class StartupCleanupTests(unittest.TestCase):
             self.assertFalse(fresh.exists())
             self.assertTrue(unrelated.exists())
 
-    def test_startup_cleanup_runs_off_thread_after_the_window_is_presented(self):
-        source = (Path(__file__).resolve().parents[1] / "src" / "cast_control.py").read_text()
-        startup = source.split("    def do_startup(self)", 1)[1].split(
-            "    def _register_actions(self)", 1
-        )[0]
-        self.assertIn("if not self.selftest and not demo_mode.active():", startup)
-        self.assertNotIn("startup_cleanup.cleanup_before_window(", startup)
-        activation = source.split("    def do_activate(self)", 1)[1].split(
-            "    def _watch_first_paint", 1
-        )[0]
-        # Presentation now follows the launch intent (#2100) but still precedes cleanup.
-        self.assertLess(activation.index("self._show_launch_window(window)"),
-                        activation.index("self._start_startup_cleanup(window)"))
-        lifecycle = (Path(__file__).resolve().parents[1] / "src" / "cast_app_lifecycle.py").read_text()
-        self.assertIn('window.present(minimised=(mode == "minimise"))',
-                      lifecycle.split("    def _show_launch_window", 1)[1])
-        worker = source.split("    def _start_startup_cleanup", 1)[1].split(
-            "    def _report_startup_cleanup", 1
-        )[0]
-        self.assertIn("runtime.spawn_daemon(\"startup-recovery\", runtime.scope(), recover", worker)
-        self.assertIn("startup_cleanup.cleanup_before_window(", worker)
-        self.assertIn("keep_streaming=keep_streaming", worker)
-        self.assertIn("GLib.idle_add(self._report_startup_cleanup, window)", worker)
-        self.assertIn("self._startup_cleanup_started", source)
-        self.assertIn("self._startup_reported = True", source)
-
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_explicit_cleanup_recognises_only_exact_previous_server_path(tmp_path):
+    old = str(tmp_path / "SmoothCast" / "src" / "server.py")
+    with mock.patch.object(cleanup, "EXTRA_SERVER_SCRIPTS", (old,)):
+        assert cleanup.process_kind(("python3", old)) == "server"
+        assert cleanup.process_kind(("python3", str(tmp_path / "unrelated" / "server.py"))) is None
+        assert cleanup.process_kind(("python3", "-c", "print(1)", old)) is None
+
+
+WORKER = "a" * 32
+
+
+def test_scope_read_from_environ_defaults_to_legacy():
+    raw = b"A=1\0" + f"SMOOTHCAST_MEDIA_WORKER={WORKER}".encode() + b"\0"
+    assert cleanup._scope_from_environ(raw) == WORKER
+    assert cleanup._scope_from_environ(b"A=1\0") is None
+
+
+def test_default_cleanup_preserves_scoped_worker_helpers_and_scratch(tmp_path, monkeypatch):
+    monkeypatch.delenv("SMOOTHCAST_MEDIA_WORKER", raising=False)
+    scoped = [cleanup.Process(200, "monitor", 1, ("ffmpeg", "-filter_complex",
+                                                   f"ametadata=mode=print:file={tmp_path}/cast-mon-w/in.txt"), WORKER),
+              cleanup.Process(201, "local", 1, ("ffplay",), WORKER)]
+    legacy = process(100, "local")
+    (tmp_path / "cast-mon-w").mkdir()
+    with mock.patch.object(cleanup, "discover", return_value=[legacy, *scoped]), \
+         mock.patch.object(streamer, "load_session", return_value=None), \
+         mock.patch.object(streamer, "ROOT", tmp_path / "root"), \
+         mock.patch.object(streamer, "PROGRESS_FILE", tmp_path / "root" / "progress.log"), \
+         mock.patch.object(cleanup, "_stop_orphans") as stop:
+        report = cleanup.cleanup_before_window(keep_streaming=False, temp_root=tmp_path)
+    assert [p.pid for p in stop.call_args.args[0]] == [100]
+    assert report.preserved == [200, 201]
+    assert (tmp_path / "cast-mon-w").exists()
+
+
+def test_scoped_cleanup_leaves_legacy_helpers_alone(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_MEDIA_WORKER", WORKER)
+    mine = cleanup.Process(300, "local", 1, ("ffplay",), WORKER)
+    with mock.patch.object(cleanup, "discover", return_value=[process(100, "local"), mine]), \
+         mock.patch.object(streamer, "load_session", return_value=None), \
+         mock.patch.object(streamer, "ROOT", tmp_path / "root"), \
+         mock.patch.object(streamer, "PROGRESS_FILE", tmp_path / "root" / "progress.log"), \
+         mock.patch.object(cleanup, "_stop_orphans") as stop:
+        cleanup.cleanup_before_window(keep_streaming=False, temp_root=tmp_path)
+    assert [p.pid for p in stop.call_args.args[0]] == [300]
+
+
+def test_malformed_namespace_stops_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_MEDIA_WORKER", "bad")
+    with mock.patch.object(cleanup, "_stop_orphans") as stop:
+        cleanup.cleanup_before_window(keep_streaming=False, temp_root=tmp_path)
+    stop.assert_not_called()
+
+
+
+def test_unreadable_proc_namespace_preserves_live_media(tmp_path, monkeypatch):
+    import pytest
+
+    if not hasattr(os, "getuid"):
+        pytest.skip("POSIX proc identity fixture")
+    monkeypatch.setattr(cleanup.platform, "system", lambda: "Linux")
+    monkeypatch.delenv("SMOOTHCAST_MEDIA_WORKER", raising=False)
+    pid = 54721
+    proc = tmp_path / "proc"
+    location = proc / str(pid)
+    location.mkdir(parents=True)
+    (location / "cmdline").write_bytes(b"ffmpeg\0-progress\0" + str(streamer.PROGRESS_FILE).encode() + b"\0")
+    (location / "stat").write_text(f"{pid} (ffmpeg) " + " ".join(["S"] + ["0"] * 18 + ["7319"]))
+    # No readable environ: do not downgrade it to verified legacy.
+    found = cleanup.inspect_process(pid, proc)
+    assert found is not None and not found.scope_known
+    playlist = tmp_path / streamer.HLS_NAME
+    playlist.write_text("still live")
+    monkeypatch.setattr(streamer, "ROOT", tmp_path)
+    with mock.patch.object(cleanup.os, "kill") as kill:
+        report = cleanup.cleanup_before_window(keep_streaming=False, proc_root=proc, temp_root=tmp_path)
+    kill.assert_not_called()
+    assert report.unresolved == [pid] and report.preserved == [pid]
+    assert playlist.exists() and report.files_removed == 0
+    (location / "environ").write_bytes(b"A=1\0")
+    assert cleanup.inspect_process(pid, proc).scope_known
+
+
+def test_malformed_and_duplicate_namespaces_are_not_legacy():
+    import pytest
+
+    for raw in (b"SMOOTHCAST_MEDIA_WORKER=\0",
+                b"SMOOTHCAST_MEDIA_WORKER=bad\0",
+                (f"SMOOTHCAST_MEDIA_WORKER={WORKER}\0" * 2).encode()):
+        with pytest.raises(ValueError):
+            cleanup._scope_from_environ(raw)
+
+
+def test_portable_unreadable_namespace_is_unknown(monkeypatch):
+    from types import SimpleNamespace
+
+    identity = SimpleNamespace(pid=400, argv=process(400, "encoder").argv, created_at=1.0)
+    monkeypatch.setattr(cleanup.process_identity, "snapshot", lambda _: identity)
+    fake = mock.Mock()
+    fake.Error = OSError
+    fake.Process.return_value.environ.side_effect = PermissionError("denied")
+    monkeypatch.setattr(cleanup.process_identity, "psutil", fake)
+    found = cleanup.inspect_portable(400)
+    assert found is not None and not found.scope_known
+
+
+def test_namespace_change_before_term_is_unresolved_and_never_signalled(monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(cleanup.platform, "system", lambda: "Linux")
+    old = process(100, "encoder")
+    for current in (replace(old, scope=WORKER), replace(old, scope_known=False)):
+        with mock.patch.object(cleanup, "inspect_process", return_value=current), \
+             mock.patch.object(cleanup.os, "kill") as kill:
+            report = cleanup.CleanupReport()
+            cleanup._stop_orphans([old], Path("/proc"), report, 0)
+        kill.assert_not_called()
+        assert report.unresolved == [old.pid]
+        assert report.scope_unverified
+        assert report.stopped == []

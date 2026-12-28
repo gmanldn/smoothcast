@@ -32,7 +32,7 @@ def registration_root(*, installer_target: bool = False) -> Path:
     try:
         saved = pointer.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
-        candidate = Path.home() / ".local" / "opt" / "SmoothCast"
+        candidate = Path.home() / ".local" / "opt" / "smoothcast"
         if not candidate.exists():
             return ROOT
     else:
@@ -48,6 +48,19 @@ def registration_root(*, installer_target: bool = False) -> Path:
     return candidate.resolve()
 
 
+def _web_arguments(root: Path) -> list[str]:
+    """Web-first launcher flag when ``root`` supports it (setup/web_first.py)."""
+    import importlib.util
+    module_path = ROOT / "setup" / "web_first.py"
+    try:
+        spec = importlib.util.spec_from_file_location("sc_web_first", module_path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.web_arguments(root)
+    except (AttributeError, ImportError, OSError):
+        return []
+
+
 def exec_argument(path: Path) -> str:
     """Quote an absolute Exec argument per the Desktop Entry specification."""
     value = str(path.resolve())
@@ -56,11 +69,32 @@ def exec_argument(path: Path) -> str:
     return f'"{value}"'
 
 
+def _startup_notify(root: Path) -> str:
+    """``false`` once the tree launches the windowless daemon by default, else ``true``.
+
+    A desktop shell with StartupNotify=true waits for a window that the web launch never
+    maps and shows a busy cursor. The mode is the single ``DEFAULT_MODE`` constant in
+    ``setup/daemon_default.py``, so the cutover flip changes this entry with no edit here.
+    """
+    try:
+        text = (Path(root) / "setup" / "daemon_default.py").read_text(encoding="utf-8")
+    except OSError:
+        return "true"
+    return "false" if 'DEFAULT_MODE = "daemon"' in text else "true"
+
+
 def desktop_entry(launcher: Path, *, legacy: bool = False) -> bytes:
     """Build a desktop entry whose Exec is the selected absolute launcher."""
     exec_value = exec_argument(launcher)
+    # Web-first (#2156): start the service and open the browser, not a GTK window.
+    web = _web_arguments(launcher.resolve().parent)
+    if web:
+        exec_value += " " + " ".join(web)
     try_exec = f"TryExec={launcher.resolve()}\n"
     path_line = f"Path={launcher.resolve().parent}\n"
+    notify = _startup_notify(launcher.resolve().parent)
+    # Daemon mode maps no window, so there is no WM class to match (#2007).
+    wm_class = f"StartupWMClass={APP_ID}\n" if notify == "true" else ""
     body = (
         "[Desktop Entry]\n"
         "Type=Application\n"
@@ -70,8 +104,8 @@ def desktop_entry(launcher: Path, *, legacy: bool = False) -> bytes:
         f"{try_exec}{path_line}"
         f"Icon={APP_ID}\n"
         "Terminal=false\n"
-        "StartupNotify=true\n"
-        f"StartupWMClass={APP_ID}\n"
+        f"StartupNotify={notify}\n"
+        f"{wm_class}"
         "Categories=AudioVideo;Video;Audio;\n"
         "Keywords=chromecast;cast;stream;video;audio;\n"
     )

@@ -3,7 +3,7 @@ import random
 import pytest
 
 from room_store import ADD, CLEAR, MOVE, REMOVE, Command, Replica, RoomStore, replay
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 
 def add(store, key, item, **kw):
@@ -94,6 +94,9 @@ def test_replica_rejoin_catches_up_and_ignores_duplicates_and_refuses_gaps():
 hypothesis = pytest.importorskip("hypothesis")
 from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
 
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
+
 _cmd = st.tuples(st.sampled_from([ADD, REMOVE, MOVE, CLEAR]), st.sampled_from("abcde"), st.integers(-1, 6),
                  st.one_of(st.none(), st.integers(0, 12)))
 
@@ -135,7 +138,112 @@ def test_a_rejected_key_stays_rejected_even_after_the_state_changes():
 def test_session_recovery_uses_the_room_queue_command():
     # Recovery is an adapter operation, but the resumed file must enter the
     # same event log as queue and portal commands.
-    method = main_window_methods()["_adopt_session"]
-    assert "self._room_service.submit_queue(" in method
-    assert '"add", [state.file]' in method
-    assert "self.queue.append(state.file)" not in method
+    from ast_lint import calls, parse_method, strings
+
+    tree = parse_method(main_window_methods()["_adopt_session"])
+    assert calls(tree, "self._room_service.submit_queue")
+    assert "add" in strings(tree)
+    assert not calls(tree, "self.queue.append")  # never bypass the room event log
+
+
+def test_headless_bulk_queue_edits_preserve_order_and_revision_fence():
+    import room_service
+
+    room = room_service.RoomService()
+    for path in ("a", "b", "c", "d", "e"):
+        assert room.command({"kind": "add", "key": "add-" + path, "item": path})["ok"]
+    revision = room.queue_revision()
+    assert not room.submit_queue("stale", "remove_many", ["a", "b"],
+                                 expected_revision=revision - 1)
+    assert not room.submit_queue("missing", "remove_many", ["a", "missing"],
+                                 expected_revision=revision)
+    assert room.queue_revision() == revision
+    events = room.submit_queue("move", "move_many", ["b", "d"], "earlier",
+                               expected_revision=revision)
+    assert len(events) == 2
+    assert [row["item"] for row in room.snapshot()["queue"]["items"]] == ["b", "a", "d", "c", "e"]
+    revision = room.queue_revision()
+    assert not room.submit_queue("move", "move_many", ["b", "d"], "later",
+                                 expected_revision=revision)
+    assert room.submit_queue("back", "move_many", ["b", "d"], "later",
+                             expected_revision=revision)
+    assert [row["item"] for row in room.snapshot()["queue"]["items"]] == ["a", "b", "c", "d", "e"]
+    assert room.submit_queue("remove", "remove_many", ["b", "d"],
+                             expected_revision=room.queue_revision())
+    assert [row["item"] for row in room.snapshot()["queue"]["items"]] == ["a", "c", "e"]
+
+
+def _churn(store, rounds):
+    for i in range(rounds):
+        assert store.submit(Command(ADD, f"a{i}", f"i{i}", "t")).ok
+        assert store.submit(Command(REMOVE, f"r{i}", f"i{i}")).ok
+
+
+def test_command_cost_does_not_grow_with_event_history(monkeypatch):
+    """A command folds only new events; it never replays the whole history (#5970)."""
+    import room_store
+    store = RoomStore()
+    _churn(store, 300)
+    calls = []
+    real = room_store.apply
+    monkeypatch.setattr(room_store, "apply", lambda q, e, *rest: calls.append(e.seq) or real(q, e, *rest))
+    assert store.submit(Command(ADD, "new", "keep", "t")).ok
+    assert store.snapshot().items == (("keep", "t"),) and store.snapshot().revision == 601
+    assert len(calls) <= 3, f"replayed {len(calls)} events"
+
+
+def test_incremental_queue_matches_full_replay_and_survives_event_list_replacement():
+    store = RoomStore()
+    _churn(store, 20)
+    store.submit(Command(ADD, "x", "x1", "tx"))
+    store.submit(Command(ADD, "y", "y1", "ty"))
+    store.submit(Command(MOVE, "m", "y1", index=0))
+    assert store.queue == replay(store.events) == [("y1", "ty"), ("x1", "tx")]
+    store.queue.append(("junk", "j"))  # a returned list is a copy, never the cache
+    assert store.queue == replay(store.events)
+    store.events = store.events[:-1]   # shortened/replaced history is rebuilt from scratch
+    assert store.queue == replay(store.events) == [("x1", "tx"), ("y1", "ty")]
+    store.events = store.events + [store.events[-1].__class__(len(store.events) + 1, CLEAR)]
+    assert store.queue == []
+
+
+class _Counted(str):
+    """An item id that counts how often it is compared against another id (#6029)."""
+    compares = 0
+
+    def __eq__(self, other):
+        type(self).compares += 1
+        return str.__eq__(self, other)
+
+    __hash__ = str.__hash__
+
+
+def test_queue_commands_do_not_rescan_the_whole_queue_for_membership():
+    _Counted.compares = 0
+    s = RoomStore()
+    for n in range(400):
+        assert add(s, f"k{n}", _Counted(f"/m/{n}.mp3")).ok
+    assert not add(s, "dup", _Counted("/m/7.mp3")).ok
+    assert not s.submit(Command(REMOVE, "gone", _Counted("/m/none.mp3"))).ok
+    assert s.submit(Command(MOVE, "mv", _Counted("/m/399.mp3"), index=0)).ok
+    assert s.submit(Command(REMOVE, "rm", _Counted("/m/5.mp3"))).ok
+    # A linear scan per command costs ~N*N/2 = 80000 comparisons here.
+    assert _Counted.compares < 400 * 20
+    assert [i for i, _ in s.queue][:2] == ["/m/399.mp3", "/m/0.mp3"]
+    assert len(s.queue) == 399
+
+
+def test_incremental_membership_survives_clear_remove_readd_and_replica_ingest():
+    s = RoomStore()
+    for n in range(5):
+        assert add(s, f"a{n}", f"i{n}").ok
+    assert s.submit(Command(REMOVE, "r", "i2")).ok
+    assert not s.submit(Command(REMOVE, "r2", "i2")).ok
+    assert add(s, "re", "i2").ok
+    assert not add(s, "d", "i2").ok
+    assert s.submit(Command(CLEAR, "c")).ok
+    assert s.queue == []
+    assert add(s, "again", "i0").ok
+    replica = Replica()
+    assert replica.ingest(s.events_since(0))
+    assert replica.queue == s.queue == [("i0", "I0")]

@@ -45,7 +45,7 @@ def cache_dir(root: Path, source: Path, interval: float) -> Path:
     """Per-file directory keyed by path, size, mtime and interval (stale-proof)."""
     info = Path(source).stat()
     key = f"{Path(source).resolve()}|{info.st_size}|{int(info.st_mtime)}|{interval}"
-    return Path(root) / "thumbs" / hashlib.sha256(key.encode()).hexdigest()[:20]
+    return Path(root) / "thumbs" / hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()[:20]
 
 
 def build_strip(source: Path, duration: float, root: Path, *, timeout: int = 90) -> list[Path]:
@@ -70,15 +70,22 @@ def build_strip(source: Path, duration: float, root: Path, *, timeout: int = 90)
     if not frames:
         _discard(tmp)
         return []
-    (tmp / "done").write_text("ok")
     try:
+        (tmp / "done").write_text("ok")
         tmp.rename(out)
-    except OSError:  # a concurrent worker finished first
+    except OSError:  # a concurrent worker finished first, or the disk is full or read-only
         _discard(tmp)
     return sorted(out.glob("t*.jpg")) if done.is_file() else []
 
 
 def _discard(path: Path) -> None:
-    for item in path.glob("*"):
-        item.unlink(missing_ok=True)
-    path.rmdir()
+    """Best-effort removal of a scratch folder; an error path must never raise a new error."""
+    try:
+        for item in path.glob("*"):
+            try:
+                item.unlink(missing_ok=True)
+            except OSError:
+                pass
+        path.rmdir()
+    except OSError:
+        pass

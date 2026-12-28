@@ -175,7 +175,7 @@ class ReceiverMemoryTests(unittest.TestCase):
     def test_write_failure_keeps_previous_state_and_no_temporary_files(self):
         self.store.record(self.key, self.sig, "direct", True)
         original = self.path.read_bytes()
-        with mock.patch.object(memory.os, "replace", side_effect=OSError("disk full")):
+        with mock.patch("os.replace", side_effect=OSError("disk full")):
             self.assertFalse(self.store.record(self.key, self.sig, "direct", False))
         self.assertEqual(self.path.read_bytes(), original)
         self.assertFalse(list(self.path.parent.glob("*.tmp")))

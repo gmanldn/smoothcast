@@ -11,11 +11,13 @@ import json
 import pathlib
 import subprocess
 import tempfile
+import threading
 from typing import TYPE_CHECKING
 
 from async_jobs import UserFacingError
 
 import subtitle_encoding
+import media_probe_runner
 import media_tools
 
 if TYPE_CHECKING:
@@ -189,15 +191,15 @@ def check_media(
         if size <= 0:
             raise PreflightError("MKV decoder check produced no media", code="ffmpeg.decoder_failed")
         try:
-            verify = subprocess.run(
+            verify = media_probe_runner._ffprobe_cancellable(
                 [media_tools.resolve_media_tool("ffprobe"), "-v", "error", "-select_streams", "v:0",
                  "-count_frames", "-show_entries", "stream=nb_read_frames",
                  "-of", "json", str(output)],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8,
+                threading.Event(), timeout=8, max_stdout=64 * 1024,
             )
             streams = (json.loads(verify.stdout or "{}").get("streams") or [])
             frames = int(streams[0].get("nb_read_frames") or 0) if streams else 0
-        except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, IndexError) as exc:
+        except (OSError, media_probe_runner.StreamError, subprocess.TimeoutExpired, ValueError, TypeError, IndexError) as exc:
             raise PreflightError("Could not verify decoded sample video frames", code="ffmpeg.decoder_failed") from exc
         if verify.returncode != 0 or frames < 1:
             raise PreflightError("MKV decoder check produced no video frames", code="ffmpeg.decoder_failed")

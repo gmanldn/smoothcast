@@ -15,10 +15,14 @@ class CastAdvertiser:
 
     def __init__(
         self, host: str, port: int, profile: str, *, identifier: str | None = None,
+        name: str | None = None,
     ) -> None:
         self.host = host
         self.port = port
         self.profile = profile
+        # Senders such as catt resolve this name, so it must be unique wherever
+        # two advertising fakes can run at once.
+        self.name = name or f"SmoothCast Test ({profile})"
         self.identifier = identifier or uuid.uuid4().hex
         self.service_name = f"{self.identifier}.{SERVICE_TYPE}"
         self.zeroconf: Zeroconf | None = None
@@ -41,7 +45,7 @@ class CastAdvertiser:
                 port=self.port,
                 properties={
                     b"id": self.identifier.encode("ascii"),
-                    b"fn": f"SmoothCast Test ({self.profile})".encode("utf-8"),
+                    b"fn": self.name.encode("utf-8"),
                     b"md": self.profile.encode("ascii"),
                     b"ve": b"1",
                     b"ca": b"0x7ff",

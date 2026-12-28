@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL = ROOT / "src" / "cast_control.py"
@@ -20,11 +20,14 @@ sys.path.insert(0, str(ROOT / "setup"))  # setup/launch.py is GTK-free by design
 
 def _reload_window():
     """A bare ``Window`` carrying the real ``reload_house_services`` method."""
-    import cast_portal_room
+    import functools
+
+    import portal_room_core
 
     class Window:
         def __init__(self):
-            self.reload_house_services = cast_portal_room.PortalRoomController(self).reload_house_services
+            # The GTK controller's method is a one-line delegation to this core function.
+            self.reload_house_services = functools.partial(portal_room_core.reload_house_services, self)
 
     return Window()
 
@@ -95,12 +98,14 @@ def _app_methods() -> dict[str, str]:
             for member in app.body if isinstance(member, ast.FunctionDef)}
 
 
+@requires_gui_modules("cast_portal.py")
 def test_refresh_portal_reuses_the_pin_stashed_by_a_bounce():
     refresh = main_window_methods()["_refresh_portal"]
     assert "_portal_reuse_pin" in refresh
     assert "pin=pin" in refresh
 
 
+@requires_gui_modules("cast_control.py")
 def test_command_line_parses_the_reload_flag_and_schedules_a_bounce():
     methods = _app_methods()
     command_line = methods["do_command_line"]
@@ -108,6 +113,7 @@ def test_command_line_parses_the_reload_flag_and_schedules_a_bounce():
     assert "self._reload_services" in command_line
 
 
+@requires_gui_modules("cast_control.py")
 def test_bounce_waits_for_started_services_and_restarts_mpris():
     reload_method = _app_methods()["_reload_services"]
     # A cold start has nothing to bounce: only act once timers (services) run.
@@ -116,6 +122,7 @@ def test_bounce_waits_for_started_services_and_restarts_mpris():
     assert "_restart_mpris" in reload_method
 
 
+@requires_gui_modules("cast_control.py")
 def test_launcher_and_app_agree_on_the_reload_flag():
     import launch  # setup/launch.py, GTK-free
 

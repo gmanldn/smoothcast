@@ -20,7 +20,7 @@ Build inputs passed to `wix build -arch x64 -d ...`:
 Rules this package keeps (checked by `tests/test_windows_msi_authoring.py` and
 `tests/test_build_windows_msi.py`):
 
-- Per-user install to `%LOCALAPPDATA%\Programs\SmoothCast`; nothing under Program
+- Per-user install to `%LOCALAPPDATA%\Programs\smoothcast`; nothing under Program
   Files or `HKLM`, no services, firewall rules, scheduled tasks or autostart.
 - No custom actions and no downloads: it installs only files already in the MSI.
 - `UpgradeCode` is permanent. Component ids and GUIDs come from each file's path

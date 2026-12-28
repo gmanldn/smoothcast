@@ -5,9 +5,9 @@ retired around every test so no thread or state file outlives a case.
 """
 from __future__ import annotations
 
-import ast
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -18,57 +18,74 @@ import sc_core
 from test_core_purity import CORE
 
 SRC = Path(__file__).resolve().parents[1] / "src"
-WAIT_S = 0.25          # a deliberately wedged main loop
-# 0.05 s beats (stale after 3 intervals = 150 ms) tolerate a loaded hosted runner;
-# 10 ms beats starved on macOS.
-AGE_LIMIT_MS = 200     # a current beat is far fresher than WAIT_S
+BEAT_S = 0.05          # beat age is counted on a test clock that moves this much per beat
+AGE_LIMIT_MS = 100     # a current beat is at most one interval old (stale after three)
+HANG_S = 30.0          # only stops a dead beat thread from hanging the run
 
 
-@pytest.fixture(autouse=True)
-def _retire_the_process_beat():
-    core_liveness.stop()
-    yield
-    core_liveness.stop()
+class _CountedBeat:
+    """A running beat on a clock that advances one interval per beat.
+
+    Sleeping a fixed time and expecting N beats measures the runner's scheduler:
+    hosted macOS delayed a 50 ms timer by more than 100 ms (run 51594839167).
+    Here the test waits for the beats themselves, and ages are counted in beats.
+    """
+
+    def __init__(self):
+        self.now = 1000.0
+        self.beaten = threading.Semaphore(0)
+        self.beat = core_liveness.CoreLiveness(interval_s=BEAT_S, path=None,
+                                               clock=lambda: self.now)
+        self.beat._publish = self._published        # runs on the beat thread, after each beat
+        self.beat.start()
+
+    def _published(self):
+        self.now += BEAT_S
+        self.beaten.release()
+
+    def wait(self, beats):
+        for _ in range(beats):
+            assert self.beaten.acquire(timeout=HANG_S), "the beat thread stopped beating"
 
 
 def test_heartbeat_stays_current_while_the_gui_loop_is_blocked():
-    beat = core_liveness.CoreLiveness(interval_s=0.05, path=None).start()
+    counted = _CountedBeat()
     try:
-        time.sleep(WAIT_S)                       # stand-in for a wedged GTK loop
-        snapshot = beat.snapshot()
+        counted.wait(3)                          # this thread stands in for a wedged GTK loop
+        snapshot = counted.beat.snapshot()
         assert snapshot["alive"] is True
         assert snapshot["beat_age_ms"] is not None
         assert snapshot["beat_age_ms"] < AGE_LIMIT_MS
-        assert snapshot["seq"] >= 3              # it kept beating while blocked (250 ms / 50 ms, with slack)
+        assert snapshot["seq"] >= 3              # it kept beating while blocked
         assert snapshot["uptime_s"] >= 0
     finally:
-        beat.stop()
+        counted.beat.stop()
 
 
 def test_snapshot_stays_current_when_the_gui_never_posts_a_beat():
-    beat = core_liveness.CoreLiveness(interval_s=0.05, path=None).start()
+    counted = _CountedBeat()
     try:
         for _ in range(3):
-            time.sleep(0.05)
-            snapshot = beat.snapshot()
+            counted.wait(1)
+            snapshot = counted.beat.snapshot()
             assert snapshot["alive"] is True
             assert snapshot["gui_age_ms"] is None     # never inferred without a post
             assert snapshot["beat_age_ms"] < AGE_LIMIT_MS
     finally:
-        beat.stop()
+        counted.beat.stop()
 
 
 def test_a_stalled_gui_is_visible_while_the_core_stays_current():
-    beat = core_liveness.CoreLiveness(interval_s=0.05, path=None).start()
+    counted = _CountedBeat()
     try:
-        beat.post_gui_beat()
-        time.sleep(WAIT_S)                       # the GTK loop stops posting
-        snapshot = beat.snapshot()
+        counted.beat.post_gui_beat()
+        counted.wait(5)                          # the GTK loop stops posting
+        snapshot = counted.beat.snapshot()
         assert snapshot["alive"] is True
         assert snapshot["beat_age_ms"] < AGE_LIMIT_MS
         assert snapshot["gui_age_ms"] >= 150     # "core alive, GUI busy"
     finally:
-        beat.stop()
+        counted.beat.stop()
 
 
 def test_a_failing_mirror_never_ages_the_beat():
@@ -118,6 +135,28 @@ def test_mirror_file_is_bounded_atomic_and_owner_only(tmp_path):
     assert leftovers == [], "an atomic publish must not leave temp files behind"
 
 
+def test_idle_mirror_is_throttled_to_one_write_per_ten_seconds(monkeypatch, tmp_path):
+    """#3626: the in-memory beat is 1 Hz but the disk mirror is at most 0.1 Hz."""
+    path = tmp_path / "state" / core_liveness.FILE_NAME
+    writes = []
+    monkeypatch.setattr(core_liveness, "_replace_atomically",
+                        lambda target, payload: writes.append(json.loads(payload)))
+    now = [1000.0]
+    beat = core_liveness.CoreLiveness(path=path, interval_s=0.05,
+                                      clock=lambda: now[0], wall=lambda: now[0])
+    beat.beat()                                   # the first beat mirrors at once
+    assert len(writes) == 1
+    assert writes[0]["interval_s"] == core_liveness.MIRROR_INTERVAL_S
+    for step in range(1, 200):                    # up to +9.95 s of 1 Hz idle beats
+        now[0] = 1000.0 + step / 20.0
+        beat.beat()
+    assert len(writes) == 1, "an idle run must not rewrite once per beat"
+    now[0] = 1000.0 + 200 / 20.0                  # exactly +10 s: the mirror point
+    beat.beat()
+    assert len(writes) == 2
+    assert beat.seq == 201                        # the in-memory beat still advanced
+
+
 def test_stale_missing_and_corrupt_reads_report_not_alive(tmp_path):
     path = tmp_path / core_liveness.FILE_NAME
     assert core_liveness.read_beat(path)["reason"] == "missing"
@@ -128,8 +167,12 @@ def test_stale_missing_and_corrupt_reads_report_not_alive(tmp_path):
     fresh = core_liveness.read_beat(path, now=1_700_000_000.4)
     assert (fresh["alive"], fresh["reason"], fresh["seq"]) == (True, "current", 1)
     assert fresh["age_ms"] == 400
+    assert fresh["interval_s"] == core_liveness.MIRROR_INTERVAL_S
 
-    stale = core_liveness.read_beat(path, now=1_700_000_030.0)
+    # The mirror interval, not the 1 s in-memory beat, sets the cycle length, so
+    # the staleness window is 3 x 10 s; a just-beaten record is live at +29 s.
+    assert core_liveness.read_beat(path, now=1_700_000_029.0)["alive"] is True
+    stale = core_liveness.read_beat(path, now=1_700_000_030.5)
     assert stale["alive"] is False and stale["reason"] == "stale"
     assert stale["seq"] == 1                      # reported, but never as alive
 
@@ -220,13 +263,49 @@ def test_sc_core_retains_the_beat_while_a_generation_cannot_stop(monkeypatch):
 
 
 def test_the_module_is_gtk_and_transport_free_and_declared_core():
-    source = (SRC / "core_liveness.py").read_text(encoding="utf-8")
-    imported: set[str] = set()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            imported.update(alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            imported.add(node.module.split(".")[0])
+    from import_purity import modules_loaded_by_import
     banned = {"gi", "socket", "subprocess", "http", "urllib", "ssl", "asyncio"}
-    assert not imported & banned, sorted(imported & banned)
+    # Python <= 3.11's pathlib itself imports urllib.parse (string helpers, no transport), so
+    # judge only what core_liveness adds above pathlib's own floor in the same interpreter.
+    loaded = modules_loaded_by_import("core_liveness") - modules_loaded_by_import("pathlib")
+    assert not loaded & banned, sorted(loaded & banned)
     assert "core_liveness" in CORE, "declare the new core module in the purity ratchet"
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("schema", True), ("schema", 2), ("seq", False), ("seq", 0),
+    ("seq", core_liveness.MAX_SEQ + 1), ("seq", "1"), ("pid", 0),
+    ("pid", True), ("epoch", "nothex!!"), ("epoch", ""), ("at", "100"),
+    ("at", float("nan")), ("at", float("inf")), ("at", 10 ** 350),
+    ("interval_s", False), ("interval_s", -1), ("interval_s", 3601),
+    ("interval_s", float("nan")), ("interval_s", float("inf")),
+])
+def test_malformed_mirror_never_reports_alive(tmp_path, key, value):
+    path = tmp_path / core_liveness.FILE_NAME
+    record = {"schema": core_liveness.FILE_SCHEMA, "epoch": "abcdef01",
+              "seq": 1, "pid": os.getpid(), "at": 100.0, "interval_s": 1.0}
+    record[key] = value
+    path.write_text(json.dumps(record), encoding="utf-8")
+    result = core_liveness.read_beat(path, now=100.1)
+    assert result["alive"] is False
+    assert result["reason"] == "corrupt"
+
+
+@pytest.mark.parametrize("now", [float("nan"), float("inf"), 10 ** 350, True])
+def test_invalid_reader_clock_is_not_alive(tmp_path, now):
+    path = tmp_path / core_liveness.FILE_NAME
+    beat = core_liveness.CoreLiveness(path=path, wall=lambda: 100.0)
+    beat.beat()
+    result = core_liveness.read_beat(path, now=now)
+    assert result["alive"] is False
+    assert result["reason"] == "corrupt"
+
+
+def test_extreme_finite_age_is_bounded(tmp_path):
+    path = tmp_path / core_liveness.FILE_NAME
+    beat = core_liveness.CoreLiveness(path=path, wall=lambda: 100.0)
+    beat.beat()
+    result = core_liveness.read_beat(path, now=1e300)
+    assert result["alive"] is False
+    assert result["reason"] == "stale"
+    assert result["age_ms"] == core_liveness.MAX_AGE_MS

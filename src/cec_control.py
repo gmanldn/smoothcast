@@ -54,7 +54,8 @@ class Waker:
     """Wake the TV once per cast; remember a TV that ignores CEC so the log isn't spammed."""
 
     def __init__(self, send_fn=send, log=None) -> None:
-        self.send, self.log, self.ignored = send_fn, log or (lambda m: None), set()
+        self.send, self.log = send_fn, log or (lambda m: None)
+        self.ignored: set = set()
 
     def wake_for_cast(self, room: str, tv_state: str, has_cec_node: bool, address: int = 0) -> dict:
         if not has_cec_node:
@@ -66,9 +67,8 @@ class Waker:
         r1 = self.send(f"on {address}")
         r2 = self.send("as") if r1["ok"] else r1
         if not (r1["ok"] and r2["ok"]):
-            if r1["reason"] in ("absent", "busy", "timeout"):
-                return {"acted": False, "why": r1["reason"]}  # transient/absent: no user-facing error
-            return {"acted": False, "why": r1["reason"]}
+            failed = r2 if r1["ok"] else r1  # report the command that failed, not the one that worked (#3241)
+            return {"acted": False, "why": failed["reason"]}  # absent/busy/timeout stay silent to the user
         st = power_status(r1["out"])
         if st in ("standby",):
             self.ignored.add(room)

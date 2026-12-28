@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 import progress_model
 import stream_watchdog
 
@@ -156,6 +156,7 @@ def test_gui_wiring_never_restarts_completed_or_paused_movie():
     w._restart_at.assert_not_called()
 
 
+@requires_gui_modules("cast_av.py", "cast_control.py", "cast_discovery.py", "cast_lifecycle_actions.py", "cast_portal.py", "cast_portal_host.py", "cast_queue.py", "cast_settings.py", "playlist_ui.py", "queue_row_ui.py", "queue_selection.py")
 def test_existing_ui_tick_calls_watchdog_without_new_timer_or_cast():
     source = main_window_methods()["_tick"]
     assert "stream_watchdog.recover_window(self, snapshot, position)" in source

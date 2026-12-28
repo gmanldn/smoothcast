@@ -42,7 +42,7 @@ _HOST_TYPES = frozenset({"report", "finished", "failed"})
 
 class AcquisitionBridge:
     def __init__(self, *, clock, rpc, members, record, own, version: str,
-                 call_soon: Callable[[Callable[[], None]], None],
+                 call_soon: Callable[[Callable[[], None]], bool | None],
                  on_loop: Callable[[], bool] = lambda: False,
                  disabled=lambda _node: frozenset(),
                  accept: Callable[[], bool] = lambda: False,
@@ -89,6 +89,8 @@ class AcquisitionBridge:
             return None
         message = body.get("msg")
         kind = message.get("t") if isinstance(message, dict) else None
+        if not isinstance(kind, str):  # unhashable/non-text type: refuse, never raise
+            return None
         if kind in _SEARCH_TYPES:
             if not self._agrees(body.get("hello"), peer.node_id, SEARCH_CAPABILITY):
                 return None
@@ -106,7 +108,8 @@ class AcquisitionBridge:
         """One bounded background search; never block the mesh event loop."""
         kind, request = message.get("t"), message.get("id")
         keys = {"t", "id", "q"} if kind == "search_start" else {"t", "id"}
-        if set(message) != keys or not isinstance(request, str) or not _SEARCH_ID.fullmatch(request):
+        optional = {"offset"} if kind == "search_start" else set()
+        if set(message) - optional != keys or not isinstance(request, str) or not _SEARCH_ID.fullmatch(request):
             return {"ok": False, "verdict": "invalid"}
         owner = (peer.node_id, peer.boot_id, request)
         job = self._search_job
@@ -137,11 +140,13 @@ class AcquisitionBridge:
             return {"ok": False, "verdict": "unavailable"}
         try:
             query = links._search_text(message["q"])
+            offset = links._search_offset(message.get("offset"))
         except links.LinkError:
             return {"ok": False, "verdict": "invalid"}
         runtime = task_runtime.shared()
-        scope = runtime.scope(deadline=links.SEARCH_SECONDS + 6.0)
-        job = {"owner": owner, "expires": self.clock.monotonic() + _SEARCH_TTL,
+        seconds = links.page_seconds(offset)
+        scope = runtime.scope(deadline=seconds + 6.0)
+        job = {"owner": owner, "expires": self.clock.monotonic() + _SEARCH_TTL + seconds - links.SEARCH_SECONDS,
                "cancel": threading.Event(), "done": threading.Event(),
                "reply": {"ok": False, "verdict": "failed"}, "scope": scope}
         self._search_job = job
@@ -149,12 +154,14 @@ class AcquisitionBridge:
         def run(task_scope: task_runtime.Scope) -> None:
             try:
                 results = provider.search_youtube(
-                    query, lambda: job["cancel"].is_set() or task_scope.cancelled)
+                    query, lambda: job["cancel"].is_set() or task_scope.cancelled,
+                    **({"offset": offset} if offset else {}))
                 raw = b"\n".join(json.dumps(row, allow_nan=False).encode("utf-8")
                                   for row in results[:links.SEARCH_LIMIT])
                 if not job["cancel"].is_set() and not task_scope.cancelled:
                     job["reply"] = {"ok": True, "verdict": "ready",
-                                    "results": links.youtube_results(raw)}
+                                    "results": links.youtube_results(raw),
+                                    **({"more": True} if getattr(results, "more", False) else {})}
             except links.LinkError as exc:
                 if exc.status == 429:
                     job["reply"] = {"ok": False, "verdict": "busy"}
@@ -209,7 +216,10 @@ class AcquisitionBridge:
             outcome.append((value, error))
             done.set()
 
-        self.call_soon(lambda: self.rpc.call(peer.endpoint, RPC_KIND, body, replied, timeout=TIMEOUT))
+        admitted = self.call_soon(
+            lambda: self.rpc.call(peer.endpoint, RPC_KIND, body, replied, timeout=TIMEOUT))
+        if admitted is False:
+            raise ConnectionError("mesh loop refused acquisition dispatch")
         if not done.wait(TIMEOUT + 1.0) or not outcome:
             raise ConnectionError("no answer from peer")
         value, error = outcome[0]

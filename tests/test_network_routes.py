@@ -214,3 +214,30 @@ def test_report_names_topology_when_route_missing():
     result = nr.report("192.168.1.50", socket_factory=no_route, connect=no_route,
                        open_url=no_route, run=no_route, os_name="Linux")
     assert result["topology"] == "no_route" and result["topology_advice"]
+
+
+def test_route_source_for_picks_family_from_receiver():
+    import socket as _s
+    import network_routes as nr
+
+    class Fake:
+        def __init__(self, fam, _t):
+            self.fam = fam
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def connect(self, addr): self.addr = addr
+        def getsockname(self):
+            return ("2001:db8::5", 0, 0, 0) if self.fam == _s.AF_INET6 else ("192.168.1.5", 0)
+
+    assert nr.route_source_for("192.168.1.9", socket_factory=Fake) == ("192.168.1.5", None)
+    assert nr.route_source_for("[2001:db8::9]", socket_factory=Fake) == ("2001:db8::5", None)
+    assert nr.route_source_for("fe80::1%eth0", socket_factory=Fake)[0] == "2001:db8::5"
+
+
+def test_choose_advertised_host_dual_stack_preference():
+    import network_routes as nr
+    addrs = ["fe80::1%eth0", "2001:db8::9", "192.168.1.9", "::1"]
+    assert nr.choose_advertised_host(addrs) == "192.168.1.9"
+    assert nr.choose_advertised_host(addrs, prefer_ipv6=True) == "[2001:db8::9]"
+    assert nr.choose_advertised_host(["fd00::2"]) == "[fd00::2]"
+    assert nr.choose_advertised_host(["fe80::1", "127.0.0.1"]) is None

@@ -1,8 +1,8 @@
-"""Host-only playback preferences for the web Settings pane (#2094).
+"""Playback preferences for the web Settings pane (#2094, guests #10007).
 
-The desktop Playback menu offers a speed list and a sleep timer. The browser
-gets the same two controls for the host session only: the choices are validated
-here and then applied by the app owner through the desktop's own methods.
+The browser gets the desktop Playback menu's controls. Speed, the sleep timer,
+bookmarks and shuffle are shared with guests; everything else is for the host.
+Choices are validated here and applied by the app owner.
 """
 from __future__ import annotations
 
@@ -21,9 +21,17 @@ OWNER_CALLS = {
     "screenshot": "_screenshot",
 }
 
+# Shared with every joined guest (owner 2026-12-27). Anything not listed is host-only:
+# files on the host, other people's history, clearing and saving.
+GUEST_OPS = frozenset({"state", "queue_shuffle", "speed_set", "sleep_set",
+                       "bookmark_target", "bookmark_add", "bookmark_open"})
+
 
 def _value(cfg: dict, key: str):
     return cfg.get(key)
+
+
+MAX_SKIPPED = 100_000
 
 
 class PlaybackChoiceError(ValueError):
@@ -49,13 +57,29 @@ def state(cfg: dict) -> dict:
 
 
 def apply(w, payload: dict) -> dict:
-    """Run one playback operation on the app owner; returns the new state."""
+    """Run one playback operation on the app owner; returns the new state.
+
+    A guest never sees the host's recent or favourite files.
+    """
     from portal_errors import PortalRequestError
     current = getattr(w, "_portal", None)
     key = payload.get("_portal_auth_key")
-    if current is None or key is None or not current.server.session_key_is_host(key):
-        raise PortalRequestError(403, "Only the host computer can change playback settings")
+    if current is None or key is None:
+        raise PortalRequestError(403, "Join the room to change playback settings")
+    host = current.server.session_key_is_host(key)
     op = payload.get("op")
+    if not host and not (isinstance(op, str) and op in GUEST_OPS):
+        raise PortalRequestError(403, "Only the host computer can do that")
+    if not isinstance(op, str):
+        raise PortalRequestError(400, "Unknown playback action.")
+    result = _run(w, op, payload)
+    if not host:
+        result.update(recents=[], favourites=[])
+    return result
+
+
+def _run(w, op: str, payload: dict) -> dict:
+    from portal_errors import PortalRequestError
     try:
         if op == "state":
             pass
@@ -64,6 +88,10 @@ def apply(w, payload: dict) -> dict:
             if type(value) not in (int, float) or not 0.05 <= value <= 40:
                 raise PlaybackChoiceError("Choose a speed between 0.05x and 40x.")
             w._set_speed(float(value))
+            if getattr(w, "speed_applies_live", True) is False:
+                # No faked readiness: a windowless host only saves the speed for the next cast.
+                return {**state(w.cfg), "speed_applied": "next_session",
+                        "speed_note": "Saved. This speed applies to the next cast, not the current one."}
         elif op == "sleep_set":
             minutes = payload.get("minutes")
             if type(minutes) is not int or minutes not in SLEEP_MINUTES:
@@ -84,7 +112,10 @@ def apply(w, payload: dict) -> dict:
             if additions:
                 w._enqueue(additions)
             result = state(w.cfg)
-            result["playlist"] = {"added": len(additions), "skipped": int(payload.get("skipped") or 0)}
+            skipped = payload.get("skipped")  # advisory display count from the client: never trust its type
+            if type(skipped) is not int or not 0 <= skipped <= MAX_SKIPPED:
+                skipped = 0
+            result["playlist"] = {"added": len(additions), "skipped": skipped}
             return result
         elif op == "playlist_save":
             result = state(w.cfg)
@@ -121,7 +152,7 @@ def apply(w, payload: dict) -> dict:
 
 
 def _save(w) -> None:
-    from cast_widgets import save_config
+    from config_persistence import save_config
     save_config(w.cfg)
     button = getattr(w, "menu_button", None)
     if button is not None:
@@ -147,7 +178,7 @@ def _bookmark_change(w, op: str, payload: dict) -> None:
             raise PlaybackChoiceError("Enter a bookmark name and use a valid playback position.")
         try:
             w.cfg["bookmarks"] = bookmarks.add(_value(w.cfg, "bookmarks"), digest, name,
-                                               pathlib.Path(path).name, float(position), time.time())
+                                               pathlib.Path(path).name, position, time.time())  # bookmarks validates; float() overflows on huge ints
         except ValueError as exc:
             raise PlaybackChoiceError("Enter a bookmark name and use a valid playback position.") from exc
         _save(w)
@@ -180,6 +211,8 @@ def _save_playlist(w, folder: object, name: object) -> str:
         raise PlaybackChoiceError(f"{name} already exists there; choose another name.")
     try:
         playlist_control.save_playlist(target, list(w.queue))
+    except playlist_control.PlaylistError as exc:
+        raise PlaybackChoiceError(str(exc)) from exc
     except OSError as exc:
         raise PlaybackChoiceError(f"Could not save the playlist ({exc.strerror or 'denied'}).") from exc
     return name

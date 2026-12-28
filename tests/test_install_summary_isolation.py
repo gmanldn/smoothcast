@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from install_fixture import identity_modules
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("install_summary_under_test", ROOT / "setup" / "install_summary.py")
 assert SPEC is not None and SPEC.loader is not None
@@ -20,13 +22,14 @@ class InstallSummaryIsolationTests(unittest.TestCase):
     def test_two_installations_have_independent_build_identity(self):
         with tempfile.TemporaryDirectory() as temp:
             original_path = list(sys.path)
-            original_modules = {key: sys.modules.get(key) for key in ("version", "commit_identity")}
+            modules = identity_modules()
+            original_modules = {Path(name).stem: sys.modules.get(Path(name).stem) for name in modules}
             for name, sha, stamp in (("first", "a" * 40, "2026-11-28 1234"),
                                      ("second", "b" * 40, "2026-11-29 2345")):
                 root = Path(temp) / name
                 src = root / "src"
                 src.mkdir(parents=True)
-                for module in ("version.py", "commit_identity.py"):
+                for module in modules:
                     shutil.copyfile(ROOT / "src" / module, src / module)
                 (src / ".smoothcast-build").write_text(sha + "\n" + stamp + "\n", encoding="ascii")
                 result = summary.facts(root)
