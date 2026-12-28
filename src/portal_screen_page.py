@@ -146,6 +146,9 @@ html[__SC_MOTION_ATTR__] .bars i,html[__SC_MOTION_ATTR__] .dot{animation:none}
 #karaokeNext{font-size:clamp(1rem,2.6vw,1.8rem);opacity:.85}
 #karaokeLine .sung{color:var(--accent);text-decoration:underline;text-underline-offset:.12em}
 #karaokeControls{display:flex;align-items:center;gap:var(--sc-space-xs);flex-wrap:wrap;justify-content:flex-end}
+#karaokePitchView{position:absolute;inset:16% 5% auto;text-align:center;pointer-events:none}
+#karaokePitchView output{display:inline-block;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs) var(--sc-space-lg);font-size:clamp(1rem,3vw,1.8rem);font-variant-numeric:tabular-nums}
+#karaokePitchGuide{width:6rem;max-width:100%;font:inherit}
 #karaokeStatus{font-size:.85rem;background:var(--media-surface);color:var(--media-text);padding:var(--sc-space-xs)}
 #hud{position:absolute;left:0;right:0;bottom:0;padding:var(--sc-space-lg) max(var(--sc-space-xl),env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(var(--sc-space-xl),env(safe-area-inset-left));background:var(--media-surface);color:var(--media-text);transition:opacity .3s}
 #hud.hide{opacity:0;pointer-events:none}
@@ -203,10 +206,10 @@ a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 
 <div id="player" hidden><video id="video" playsinline preload="auto"></video>
 <div id="audioArt" hidden><div class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><p class="big" id="audioTitle"></p></div>
-<div id="karaokeView" hidden aria-label="Karaoke lyrics"><p id="karaokeLine"></p><p id="karaokeNext"></p></div>
+<div id="karaokePitchView" hidden><output id="karaokePitchReadout" aria-label="Estimated live vocal pitch"></output></div><div id="karaokeView" hidden aria-label="Karaoke lyrics"><p id="karaokeLine"></p><p id="karaokeNext"></p></div>
 <div id="banner" role="status" aria-live="polite" hidden></div>
 <div id="tools"><button class="ghost" id="karaokeLoad" type="button" title="Load a timed LRC lyric file on this screen only">Karaoke…</button><input type="file" id="karaokeFile" accept=".lrc,text/plain" hidden>
-<div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeAlign" type="button" title="Align the next displayed lyric to this exact playback position (within five seconds)">Align next line</button><button class="ghost" id="karaokeSave" type="button" title="Download a separate LRC copy with the corrected line and word timings">Save timing…</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
+<div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeAlign" type="button" title="Align the next displayed lyric to this exact playback position (within five seconds)">Align next line</button><button class="ghost" id="karaokeSave" type="button" title="Download a separate LRC copy with the corrected line and word timings">Save timing…</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="karaokePitchToggle" type="button" title="Use this browser’s microphone for local pitch analysis only; no recording or monitoring">Pitch tuner…</button><label id="karaokePitchReference" hidden>Guide Hz <input id="karaokePitchGuide" type="number" min="75" max="1000" step="0.1" placeholder="Auto note" title="Optional fixed reference frequency, not the song melody"></label><span id="karaokePitchStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
 <div id="hud"><div class="title" id="hudTitle"></div><div class="bar"><i id="hudBar"></i></div>
 <div class="meta"><span id="hudState"></span><span id="hudTime"></span></div></div></div>
 
@@ -571,6 +574,45 @@ function karaokeExport(lines,delay){
   if(new TextEncoder().encode(text).length>524288)return null;
   return text;
 }
+// Bounded monophonic fundamental estimator (YIN-style cumulative difference).
+// A low periodicity error is evidence of a periodic signal, not a singer identity.
+function karaokePitch(samples,rate){
+  if(!samples||samples.length>4096||samples.length<256||!Number.isFinite(rate)||rate<8000||rate>96000)return null;
+  const stride=Math.max(1,Math.floor(rate/12000)),hz=rate/stride;
+  const n=Math.floor(samples.length/stride),x=new Float64Array(n);
+  let mean=0;
+  for(let i=0;i<n;i++){
+    let sum=0;for(let j=0;j<stride;j++){const v=samples[i*stride+j];if(!Number.isFinite(v))return null;sum+=v}
+    x[i]=sum/stride;mean+=x[i];
+  }
+  mean/=n;let energy=0;
+  for(let i=0;i<n;i++){x[i]-=mean;energy+=x[i]*x[i]}
+  if(Math.sqrt(energy/n)<0.006)return null;
+  const lo=Math.max(2,Math.floor(hz/1000)),hi=Math.min(Math.ceil(hz/75),Math.floor(n/2)-1);
+  if(hi<=lo+2)return null;
+  const span=n-hi,d=new Float64Array(hi+1);let running=0;
+  d[0]=1;
+  for(let lag=1;lag<=hi;lag++){
+    let diff=0;for(let j=0;j<span;j++){const delta=x[j]-x[j+lag];diff+=delta*delta}
+    running+=diff;d[lag]=running>0?diff*lag/running:1;
+  }
+  let best=-1;
+  for(let lag=lo;lag<hi;lag++)if(d[lag]<0.15){
+    while(lag+1<hi&&d[lag+1]<d[lag])lag++;
+    best=lag;break;
+  }
+  if(best<=1||best>=hi)return null;
+  const a=d[best-1],b=d[best],c=d[best+1],curve=a-2*b+c;
+  const delta=curve>1e-12?Math.max(-0.5,Math.min(0.5,0.5*(a-c)/curve)):0;
+  const frequency=hz/(best+delta);
+  return frequency>=75&&frequency<=1000?{hz:frequency,periodicity:1-b}:null;
+}
+function karaokePitchNote(hz,reference){
+  if(!Number.isFinite(hz)||hz<75||hz>1000)return null;
+  const midi=Math.round(69+12*Math.log2(hz/440)),names=["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"];
+  const target=Number.isFinite(reference)&&reference>=75&&reference<=1000?reference:440*2**((midi-69)/12);
+  return {note:names[midi%12]+(Math.floor(midi/12)-1),cents:1200*Math.log2(hz/target)};
+}
 function karaokeAt(lines,pos,delay=0){
   if(!Number.isFinite(pos)||!Number.isFinite(delay))return {line:-1,word:-1};
   const t=pos-Math.max(-5,Math.min(5,delay));
@@ -588,6 +630,7 @@ function karaokeAt(lines,pos,delay=0){
     controls.hidden=true;view.hidden=true;line.textContent="";next.textContent="";message("");
   }
   function sync(){
+    globalThis.scKaraokePitchSync?.();
     if(owner!==current||session!==csrf){clear();owner=current;session=csrf}
     if(!owner||!session||!lines.length||video.ended){view.hidden=true;return}
     const at=karaokeAt(lines,position(),delay),key=at.line+":"+at.word;
@@ -640,6 +683,69 @@ function karaokeAt(lines,pos,delay=0){
   $("karaokeClear").addEventListener("click",e=>{e.stopPropagation();clear()});
   for(const event of ["timeupdate","seeking","seeked","loadedmetadata","playing","pause","ended","emptied"])video.addEventListener(event,sync);
   sync();
+})();
+// Explicit opt-in pitch practice, independent of playback and the lyric file.
+(()=>{
+  if(typeof navigator==="undefined"||typeof window==="undefined")return;
+  const toggle=$("karaokePitchToggle"),view=$("karaokePitchView"),readout=$("karaokePitchReadout"),
+    guide=$("karaokePitchGuide"),reference=$("karaokePitchReference"),status=$("karaokePitchStatus");
+  if(!toggle||!view||!readout||!guide||!reference||!status)return;
+  let active=null;
+  const message=text=>{status.textContent=text;status.hidden=!text};
+  const stopTracks=stream=>{for(const track of stream?.getTracks()||[])track.stop()};
+  function stop(text=""){
+    const run=active;active=null;
+    if(run){clearInterval(run.timer);stopTracks(run.stream);if(run.context)void run.context.close().catch(()=>{})}
+    toggle.textContent="Pitch tuner…";reference.hidden=true;view.hidden=true;readout.textContent="";message(text);
+  }
+  function owns(run){return active===run&&run.item===current&&run.session===csrf&&!document.hidden&&!video.ended}
+  function sync(){if(active&&!owns(active))stop()}
+  globalThis.scKaraokePitchSync=sync;
+  function sample(run){
+    if(!owns(run)){sync();return}
+    try{
+      const track=run.stream.getAudioTracks()[0];
+      if(!track||track.readyState!=="live"){stop("Audio input ended.");return}
+      if(track.muted||run.context.state!=="running"){readout.textContent="Input unavailable";return}
+      run.analyser.getFloatTimeDomainData(run.samples);
+      const pitch=karaokePitch(run.samples,run.context.sampleRate);
+      if(!pitch){readout.textContent="No clear note";return}
+      const target=guide.valueAsNumber, note=karaokePitchNote(pitch.hz,target);
+      const fixed=Number.isFinite(target)&&target>=75&&target<=1000;
+      if(!note)return;
+      const cents=Math.round(note.cents);
+      readout.textContent=note.note+" · "+pitch.hz.toFixed(1)+" Hz · "+(cents>0?"+":"")+cents+" cents "+(fixed?"to guide":"to nearest note");
+    }catch(_){stop("Pitch analysis stopped.")}
+  }
+  toggle.addEventListener("click",async event=>{
+    event.stopPropagation();sync();
+    if(active){stop("Pitch tuner stopped.");return}
+    if(!current||!csrf||document.hidden||video.ended)return;
+    const Audio=window.AudioContext||window.webkitAudioContext;
+    if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia||!Audio){
+      message("Pitch tuner needs a secure browser with microphone access.");return;
+    }
+    const run={item:current,session:csrf};active=run;toggle.textContent="Cancel pitch tuner";
+    message("Waiting for microphone permission. Audio stays on this device.");
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false},video:false});
+      if(!owns(run)){stopTracks(stream);if(active===run)stop();return}
+      run.stream=stream;run.context=new Audio();
+      await run.context.resume();
+      if(!owns(run)){if(active===run)stop();return}
+      const analyser=run.analyser=run.context.createAnalyser();
+      analyser.fftSize=run.context.sampleRate>48000?4096:2048;
+      run.samples=new Float32Array(analyser.fftSize);
+      run.source=run.context.createMediaStreamSource(stream);run.source.connect(analyser); // never connect to destination
+      for(const track of stream.getAudioTracks())track.addEventListener("ended",()=>{if(active===run)stop("Audio input ended.")});
+      toggle.textContent="Stop pitch tuner";reference.hidden=false;view.hidden=false;
+      message("Local pitch only. Choose a fixed guide or use the nearest note.");
+      sample(run);if(active===run)run.timer=setInterval(()=>sample(run),100);
+    }catch(_){if(active===run)stop("Microphone unavailable or permission declined.")}
+  });
+  document.addEventListener("visibilitychange",sync);
+  window.addEventListener("pagehide",()=>stop());
+  for(const event of ["ended","emptied"])video.addEventListener(event,sync);
 })();
 </script></body></html>
 """
