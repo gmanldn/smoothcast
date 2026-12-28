@@ -83,6 +83,11 @@ class AnalysisProgress:
         self.warm = False
         self.valid = True
 
+    def begin_full_stage(self) -> None:
+        """Keep coverage, but wait for fresh throughput after lifting look-ahead."""
+        self.rates.clear()
+        self.warm = False  # The first result may already have been in flight.
+
     @staticmethod
     def _number(value: object) -> bool:
         return type(value) in (int, float) and -MAX_ANALYSIS_SECONDS <= value <= MAX_ANALYSIS_SECONDS

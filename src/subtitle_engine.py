@@ -360,6 +360,8 @@ class SpeechEngine:
     def keep_whole(self) -> None:
         """The host wants the full transcript: read to the end, whatever the TV needs."""
         with self._lock:
+            if not self._full and self._child is not None and self._analysis is not None:
+                self._analysis.begin_full_stage()
             self._full = self._child is not None
         if self._full:
             self.read_whole_film()
