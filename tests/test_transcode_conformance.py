@@ -23,6 +23,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(600)]
 
+
+
+@pytest.fixture(autouse=True)
+def _name_the_system(record_property):
+    """A conformance result only counts for the system it ran on, so the report names it."""
+    record_property("system", corpus.corpus_maker.system())
+
+
 VIDEO_FILES = (
     "h264_high40_1080p30_aac.mp4", "h264_high42_1080p60_aac.mkv",
     "hevc_main10_2160p24_hdr10_eac3.mkv", "hevc_main_1080p30_ac3.mp4",
