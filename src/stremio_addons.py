@@ -450,12 +450,14 @@ def _titles(text: str, named, addons, fetch, at_once, stopped) -> tuple[list[Tit
     return (exact or [title for _, _, title in ranked[:1]])[:MAX_TITLES], all(a is not None for a in answers)
 
 
-def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_once=_sequential) -> tuple[list[dict], bool]:
+def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_once=_sequential,
+           on_answer=None) -> tuple[list[dict], bool]:
     """Find rows for a title search and whether every addon asked gave an answer.
 
     Stremio's own order: catalogue addons name the work, stream addons list its
     torrents. A show with no episode named is asked for its first episode, which is
-    where season packs are listed too.
+    where season packs are listed too. ``on_answer`` gets copies of each stream
+    addon's rows as it answers, on the asking thread and before they are merged.
     """
     named = episode(text)
     streamers = [addon for addon in addons if addon["manifest"]["stream"] is not None]
@@ -473,10 +475,13 @@ def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_on
         if stopped():
             return None
         try:
-            return parse_streams(fetch(stream_url(addon["url"], title.type, video), MAX_STREAM_BYTES),
-                                 title, addon["manifest"]["name"])
+            found = parse_streams(fetch(stream_url(addon["url"], title.type, video), MAX_STREAM_BYTES),
+                                  title, addon["manifest"]["name"])
         except (OSError, ValueError):
             return None
+        if on_answer is not None and found:
+            on_answer([row.copy() for row, _ in sorted(found, key=lambda item: -item[1]["reported"])])
+        return found
 
     rows: dict[str, dict] = {}
     reported: dict[str, int] = {}
