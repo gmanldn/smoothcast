@@ -289,6 +289,7 @@ class PortalController:
             service = getattr(w, "_portal_service", None)
             if service is not None:
                 service.prefetch_sync()  # the host setting may have changed
+            w._publish_portal_status()  # other open pages learn of the change now (#10336)
             if guest_keys is not None:
                 return {k: v for k, v in result.items() if k in guest_keys}
             return result

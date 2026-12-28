@@ -551,3 +551,20 @@ def test_the_guest_audio_keys_are_exactly_the_audio_group_and_the_page_knows_the
     with open(source, encoding="utf-8") as handle:
         pattern = re.compile(re.search(r"const GUEST_AUDIO_KEY=/(.*)/;", handle.read()).group(1))
     assert {key for key in settings_catalog.HOST_CONTROLS if pattern.match(key)} == settings_catalog.AUDIO_KEYS
+
+
+def test_a_saved_sound_setting_is_announced_in_the_room_status_at_once():
+    """#10336: every other open page learns of it from the status it already reads."""
+    window = _window()
+    window._publish_portal_status()
+
+    def save(key, value):
+        window._portal_handle("settings_update", {"_portal_auth_key": "a" * 64, "key": key, "value": value})
+        version, published = window._portal_status.peek()
+        return version, published["audio_revision"]
+
+    before, first = window._portal_status.peek()[0], window._portal_status.peek()[1]["audio_revision"]
+    version, revision = save("compressor_preset", "warm")
+    assert version > before and revision != first
+    assert save("density", "compact")[1] == revision, "only the sound settings feed a token guests can see"
+    assert save("eq_bypass", True)[1] not in {first, revision}
