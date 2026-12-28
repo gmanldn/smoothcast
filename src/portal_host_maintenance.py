@@ -64,6 +64,7 @@ _READINESS_TEXT = {
     "ready": "Isolation qualified and this room can now download links.",
     "owner_off": "Isolation qualified, but link downloads are off in Settings. "
                  "Turn them on there; SmoothCast will not change it for you.",
+    "deferred": "Isolation qualified. The new worker will be rechecked when current downloads finish; playback is not interrupted.",
     "restart_needed": "Isolation qualified, but this room is still running with the old worker. "
                       "Restart SmoothCast on the host at a quiet moment to use it.",
     "search_only": "Isolation qualified, but this room can search only; downloads are not ready. "
@@ -82,6 +83,9 @@ def _peer_room_message(room) -> str:
     jobs = getattr(room, "link_jobs", None)
     if jobs is not None and jobs.capabilities().get("magnet") is True:
         return "BitTorrent worker qualified and available in this room."
+    if "magnet" in getattr(room, "link_deferred_kinds", ()):
+        return ("BitTorrent worker qualified. Current downloads are still using the existing worker. "
+                "The new worker will be rechecked when they finish; no restart is needed while waiting.")
     if "magnet" in getattr(room, "link_restart_kinds", ()):
         return ("BitTorrent worker qualified, but downloads are not available in this room: it is still "
                 "running with its earlier worker. Existing jobs were preserved. "
@@ -221,11 +225,13 @@ def _run_benchmark(handler, payload: dict) -> dict | None:
 
 def playback_response(handler) -> None:
     """Answer ``POST /api/update {action: playback, op, ...}`` through the app owner."""
-    if not _is_host(handler):
-        handler._error(403, "Only the host computer can use this")
-        return
+    import portal_host_playback
     from portal_errors import PortalRequestError
     body = handler._body_cache
+    op = body.get("op")
+    if not _is_host(handler) and not (isinstance(op, str) and op in portal_host_playback.GUEST_OPS):
+        handler._error(403, "Only the host computer can use this")
+        return
     if not isinstance(body.get("op"), str):
         handler._error(400, "Unknown playback action.")
         return
@@ -372,16 +378,18 @@ def panel_html() -> str:
     return _PANEL
 
 
-_PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-labelledby="hostMaintenanceHeading">
+_PANEL = r"""<section id="roomPlayback" class="preference-map" hidden aria-labelledby="roomPlaybackHeading">
+<h4 id="roomPlaybackHeading">Playback for everyone</h4></section>
+<section id="hostMaintenance" class="preference-map" hidden aria-labelledby="hostMaintenanceHeading">
 <h4 id="hostMaintenanceHeading">Maintenance</h4>
 <div class="host-setting"><strong>Current version</strong>
 <span id="hostUpdateStatus" class="field-hint" role="status">Not checked yet.</span>
 <span><button id="hostUpdateCheck" type="button" class="secondary">Check now</button>
 <button id="hostUpdateApply" type="button" hidden>Update and restart</button></span></div>
-<div class="host-setting"><strong>Playback speed</strong>
+<div class="host-setting" data-shared><strong>Playback speed</strong>
 <span class="field-hint">Changing speed during a cast restarts it at the same position.</span>
 <select id="hostSpeed" aria-label="Playback speed"></select></div>
-<div class="host-setting"><strong>Bookmarks</strong>
+<div class="host-setting" data-shared><strong>Bookmarks</strong>
 <span id="hostBookmarkStatus" class="field-hint" role="status"></span>
 <ul id="hostBookmarkList" class="host-folder-list"></ul>
 <span><input id="hostBookmarkName" type="text" maxlength="100" aria-label="Bookmark name" placeholder="Bookmark name">
@@ -403,17 +411,20 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <div class="host-setting"><strong>Screenshot</strong>
 <span class="field-hint">Saves the current frame in the host's Pictures folder. Nothing is sent to this browser.</span>
 <button id="hostScreenshot" type="button" class="secondary">Take screenshot</button></div>
+<div class="host-setting" data-shared><strong>Shuffle Up Next</strong>
+<span id="hostShuffleStatus" class="field-hint" role="status"></span>
+<span><button id="hostQueueShuffle" type="button" class="secondary">Shuffle queue</button></span></div>
 <div class="host-setting"><strong>Queue and history</strong>
-<span id="hostHousekeepStatus" class="field-hint" role="status">Shuffling reorders the queue; clearing never deletes files.</span>
+<span id="hostHousekeepStatus" class="field-hint" role="status">Clearing never deletes files.</span>
 <span><button id="hostReceiverPin" type="button" class="secondary">Pin or unpin receiver</button>
-<button id="hostQueueShuffle" type="button" class="secondary">Shuffle queue</button>
 <button id="hostRecentsClear" type="button" class="secondary">Clear recent files</button>
 <button id="hostHistoryClear" type="button" class="secondary">Clear watch history</button></span></div>
-<div class="host-setting"><strong>Sleep timer</strong>
+<div class="host-setting" data-shared><strong>Sleep timer</strong>
 <span id="hostSleepStatus" class="field-hint" role="status"></span>
 <select id="hostSleep" aria-label="Sleep timer"></select></div>
 <div class="host-setting"><strong>Set up link isolation</strong>
-<span id="hostLinkSetupStatus" class="field-hint" role="status">Installs the bundled launcher and attack-tests it. Nothing is enabled for guests.</span>
+<span id="hostLinkLiveStatus" class="field-hint" role="status">Local downloads: checking…</span>
+<span class="field-hint">Last setup: <span id="hostLinkSetupStatus" role="status">Installs the bundled launcher and attack-tests it. Nothing is enabled for guests.</span></span>
 <span><button id="hostLinkSetup" type="button" class="secondary">Set up</button>
 <button id="hostPeerSetup" type="button" class="secondary">Set up BitTorrent worker (Linux)</button></span></div>
 <div class="host-setting"><strong>Save diagnostics bundle</strong>
@@ -471,7 +482,22 @@ async function loadUpdate(shared=false){
 var playbackStarted=false;
 // Not at parse time: the room script that defines post() runs after this panel.
 function startPlayback(){if(playbackStarted)return;playbackStarted=true;void loadPlayback()}
-function sync(){box.hidden=gate.hidden;if(!gate.hidden){void loadUpdate(true);startPlayback()}}
+// A guest gets the shared rows in their own section; the host keeps them under Maintenance.
+const shared=document.getElementById("roomPlayback");
+const sharedRows=[...box.querySelectorAll("[data-shared]")].map(row=>{const home=document.createComment("shared");row.before(home);return{row,home}});
+function place(guest){
+  if(shared.hidden!==guest)return;
+  shared.hidden=!guest;
+  for(const {row,home} of sharedRows){if(guest)shared.append(row);else home.after(row)}
+  document.getElementById("hostBookmarkClear").hidden=guest;
+}
+function sync(){
+  box.hidden=gate.hidden;
+  const guest=gate.hidden&&typeof lastRoom!=="undefined"&&lastRoom?.can_rename===false;
+  place(guest);
+  if(!gate.hidden){void loadUpdate(true);startPlayback()}
+  else if(guest)startPlayback();
+}
 new MutationObserver(sync).observe(gate,{attributes:true,attributeFilter:["hidden"]});sync();
 upCheck.addEventListener("click",async()=>{
   upCheck.disabled=true;upStatus.textContent="Checking for updates… playback is not interrupted.";
@@ -526,7 +552,7 @@ async function loadPlayback(){
       go.textContent=b.name+" — "+b.media+" ("+fmt(b.position)+")";go.addEventListener("click",()=>run({op:"bookmark_open",index:b.index},"Jumping to the bookmark…"));li.append(go);return li}));
     if(!d.bookmarks.length){const li=document.createElement("li");li.className="empty";li.textContent="No bookmarks yet.";marks.append(li)}
   };
-  const run=async(body,done)=>{mnote.textContent=done||"";try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawMarks(d);drawFavs(d);drawRecents(d);note2(done);if(d.speed_note)mnote.textContent=d.speed_note}catch(error){note.textContent=error.message||"Could not change that.";mnote.textContent=error.message||"Could not change that."}};
+  const run=async(body,done)=>{mnote.textContent=done||"";try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawMarks(d);drawFavs(d);drawRecents(d);note2(done);if(d.speed_note)mnote.textContent=d.speed_note;return true}catch(error){note.textContent=error.message||"Could not change that.";mnote.textContent=error.message||"Could not change that.";return false}};
   const note2=done=>{if(done)mnote.textContent=done.replace("…",".")};
   const favs=document.getElementById("hostFavouriteList"),hk=document.getElementById("hostHousekeepStatus");
   const recents=document.getElementById("hostRecentList");
@@ -561,7 +587,7 @@ async function loadPlayback(){
   document.getElementById("hostFavouriteToggle").addEventListener("click",()=>housekeep("favourite_toggle","Favourites updated."));
   document.getElementById("hostFavouriteClear").addEventListener("click",()=>housekeep("favourites_clear","Favourites cleared.","Clear all favourites?"));
   document.getElementById("hostReceiverPin").addEventListener("click",()=>housekeep("receiver_pin_toggle","Receiver pin updated."));
-  document.getElementById("hostQueueShuffle").addEventListener("click",()=>housekeep("queue_shuffle","Queue shuffled."));
+  document.getElementById("hostQueueShuffle").addEventListener("click",()=>run({op:"queue_shuffle"}).then(ok=>{document.getElementById("hostShuffleStatus").textContent=ok?"Queue shuffled.":"Could not shuffle the queue."}));
   document.getElementById("hostRecentsClear").addEventListener("click",()=>housekeep("recents_clear","Recent files cleared.","Clear the recent files list?"));
   document.getElementById("hostHistoryClear").addEventListener("click",()=>housekeep("history_clear","Watch history cleared.","Clear watch history?"));
   document.getElementById("hostBookmarkAdd").addEventListener("click",()=>{const name=document.getElementById("hostBookmarkName");run({op:"bookmark_add",name:name.value||"Bookmark"},"Saving bookmark…").then(()=>{name.value=""})});
@@ -640,18 +666,27 @@ function addAbRepeat(){
   // Literal ids, so the parity ratchet can see them in the served page.
   markA.id="abMarkA";markB.id="abMarkB";clear.id="abClear";
   box.append(markA,markB,clear);
+  const note=document.createElement("p");note.id="abNote";note.className="field-hint";note.hidden=true;box.append(note);
+  // One rule for offering a button and for sending it: an offered mark is never dropped silently.
+  const canSend=state=>Boolean(!busy&&!stalePage&&csrf&&state&&state.active&&typeof state.session_id==="string"&&Number.isSafeInteger(state.revision));
   const send=op=>{
     const state=shortcutState;
-    if(busy||stalePage||!csrf||!state||!state.active||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+    if(!canSend(state))return;
     void act("ab_repeat",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
       expected_session_id:state.session_id,expected_revision:state.revision,payload:{op}});
   };
   markA.addEventListener("click",()=>send("mark_a"));markB.addEventListener("click",()=>send("mark_b"));clear.addEventListener("click",()=>send("clear"));
   row.after(box);
-  const sync=()=>{const ab=shortcutState&&shortcutState.ab_repeat,ok=Boolean(shortcutState&&shortcutState.active)&&!busy;
-    box.hidden=!shortcutState||!shortcutState.active;
-    markA.textContent=ab&&ab.a_label?ab.a_label:"Mark A";markB.textContent=ab&&ab.b_label?ab.b_label:"Mark B";
-    markA.disabled=markB.disabled=!ok;clear.disabled=!ok||!ab||(ab.a===null&&ab.b===null)};
+  // Writing text, even the same text, makes the browser restyle the whole page: only write a change (#9370).
+  const put=(el,text)=>{if(el.textContent!==text)el.textContent=text};
+  // A host with no A-B state (the headless room, #9600) refuses every mark: offer none.
+  const sync=()=>{const ab=shortcutState&&shortcutState.ab_repeat,ok=Boolean(shortcutState&&shortcutState.active&&ab)&&!busy;
+    box.hidden=!shortcutState||!shortcutState.active;box.title=ab?"":"A–B loop is not available for this room";
+    put(markA,ab&&ab.a_label?ab.a_label:"Mark A");put(markB,ab&&ab.b_label?ab.b_label:"Mark B");
+    // The room refuses both marks until the TV or speaker is playing or paused: say so.
+    const wait=ok&&(shortcutState.starting||shortcutState.state==="BUFFERING")?"Still buffering. Mark A and B once it is playing or paused.":"";
+    if(note.textContent!==wait){note.textContent=wait;note.hidden=!wait;}
+    markA.disabled=markB.disabled=!ok||!canSend(shortcutState)||Boolean(wait);clear.disabled=!ok||!canSend(shortcutState)||!ab||(ab.a===null&&ab.b===null)};
   setInterval(sync,1000);sync();
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addAbRepeat);else addAbRepeat();

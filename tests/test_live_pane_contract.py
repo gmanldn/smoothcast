@@ -385,3 +385,103 @@ def test_idle_preview_stays_visible_and_playback_precedes_onboarding(pane):
     pane.page.emulate_media(reduced_motion="reduce")
     assert brand.evaluate("(e)=>getComputedStyle(e).animationName") == "none"
     assert pane.page.locator("#timelineStart").inner_text() == "—"
+
+
+@pytest.mark.parametrize("width", [1280, 760, 390, 320])
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_live_output_strip_uses_available_width_without_overflow(pane, width, scheme):
+    page = pane.page
+    page.set_viewport_size({"width": width, "height": 900})
+    page.emulate_media(color_scheme=scheme)
+    # Apply fixture state and measure synchronously, so a status poll cannot
+    # overwrite the sample between mutation and measurement.
+    measure = """state => {
+      document.getElementById('masterLevels').hidden=state.hidden;
+      document.getElementById('levelsClip').hidden=!state.clip;
+      document.getElementById('levelsText').textContent=state.text;
+      const box = id => {
+        const el = document.querySelector(id), r=el.getBoundingClientRect();
+        return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,
+                overflow:el.scrollWidth-el.clientWidth};
+      };
+      return {deck:box('.np-control-deck'), meter:box('#masterLevels'),
+              audio:box('.np-audio'), volume:box('#volume'), pair:box('.np-levels-pair'),
+              clip:box('#levelsClip'), text:box('#levelsText'),
+              scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth};
+    }"""
+    m = page.evaluate(measure, {"hidden": False, "clip": False, "text": "Metering unavailable"})
+    assert abs(m["meter"]["w"] - m["deck"]["w"]) <= 1
+    assert m["volume"]["h"] >= 44
+    assert m["clip"]["h"] == 0
+    assert m["pair"]["w"] > 0
+    assert m["scroll"] <= m["client"] + 1
+    m = page.evaluate(measure, {"hidden": False, "clip": True,
+                                "text": "Estimated source level · Left -12 dB, right -30 dB · clipping"})
+    assert m["clip"]["h"] > 0
+    assert m["text"]["overflow"] <= 1
+    assert m["text"]["right"] <= m["meter"]["right"] + 1
+    assert m["scroll"] <= m["client"] + 1
+    m = page.evaluate(measure, {"hidden": True, "clip": False, "text": "Metering unavailable"})
+    assert m["meter"]["h"] == 0
+
+
+def test_main_transport_reads_and_tabs_previous_play_stop_next(pane):
+    """Owner: the main buttons are ordered Prev, Play, Stop, Next, to the eye and to the keyboard."""
+    buttons = pane.page.locator("#playback .np-transport button")
+    wanted = ["previous", "play_pause", "stop", "next"]
+    for width in (1440, 1000, 390, 320):
+        pane.page.set_viewport_size({"width": width, "height": 900})
+        seen = buttons.evaluate_all("""all => all.map(b => { const r = b.getBoundingClientRect();
+          return {action: b.dataset.action, x: r.x, y: Math.round(r.y)}; })""")
+        assert [b["action"] for b in seen] == wanted, (width, seen)
+        assert [b["action"] for b in sorted(seen, key=lambda b: (b["y"], b["x"]))] == wanted, (width, seen)
+    buttons.evaluate_all("all => all.forEach(b => b.disabled = false)")
+    buttons.first.focus()
+    tabbed = []
+    for _ in wanted:
+        tabbed.append(pane.page.evaluate("document.activeElement.dataset.action"))
+        pane.page.keyboard.press("Tab")
+    assert tabbed == wanted
+
+
+def test_wide_live_pane_puts_room_status_beside_the_player(pane):
+    """Historical test ID. Owner, 27 December (issue 9992): no second column; the invitation
+    is the last row inside Now Playing, and everything else follows underneath."""
+    probe = """() => { const r = id => document.getElementById(id).getBoundingClientRect();
+      const p = r('playback'), i = r('homeInviteSlot'), x = r('livePlaybackExtras'), h = r('homePanel');
+      const below = ['glance', 'companionOffer', 'getStarted', 'homeFooter'].map(r).filter(b => b.width);
+      return {playerWidth: p.width, paneWidth: h.width, playerBottom: p.bottom, belowTop: below.map(b => b.top),
+              inviteLeft: i.left, inviteRight: i.right, inviteTop: i.top, inviteBottom: i.bottom,
+              inviteHeight: i.height, playerLeft: p.left, playerRight: p.right, extrasBottom: x.bottom,
+              overflow: document.documentElement.scrollWidth - innerWidth}; }"""
+    for width in (1920, 1440, 1200, 820, 390):
+        pane.page.set_viewport_size({"width": width, "height": 900})
+        seen = pane.page.evaluate(probe)
+        assert seen["overflow"] <= 0, (width, seen)
+        assert abs(seen["playerWidth"] - seen["paneWidth"]) <= 2, (width, seen)
+        assert seen["belowTop"] and min(seen["belowTop"]) >= seen["playerBottom"], (width, seen)
+        assert seen["playerLeft"] < seen["inviteLeft"] and seen["inviteRight"] < seen["playerRight"], (width, seen)
+        assert seen["extrasBottom"] <= seen["inviteTop"] < seen["inviteBottom"] <= seen["playerBottom"], (width, seen)
+        assert seen["inviteHeight"] <= (90 if width >= 820 else 150), (width, seen)
+
+
+def test_pressing_the_small_invite_code_enlarges_it_for_the_room(pane):
+    page = pane.page
+    page.route("**/join-info.json", lambda route: route.fulfill(json={"url": "http://room.local/"}))
+    page.route("**/join-qr.png?*", lambda route: route.fulfill(
+        content_type="image/svg+xml",
+        body='<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144"><rect width="144" height="144"/></svg>'))
+    page.evaluate("window.dispatchEvent(new Event('online'))")
+    zoom, code = page.locator("#inviteQrZoom"), page.locator("#inviteQr")
+    code.wait_for(state="visible")
+    small = code.bounding_box()["width"]
+    zoom.click()
+    assert zoom.get_attribute("aria-expanded") == "true"
+    assert code.bounding_box()["width"] >= 3 * small
+    assert zoom.get_attribute("aria-label") == "Shrink the QR code"
+    zoom.press("Enter")
+    assert zoom.get_attribute("aria-expanded") == "false" and code.bounding_box()["width"] == small
+    # A failed picture leaves nothing to enlarge.
+    code.dispatch_event("error")
+    assert zoom.is_disabled()
+

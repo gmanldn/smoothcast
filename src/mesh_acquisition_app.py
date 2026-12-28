@@ -34,7 +34,7 @@ import mesh_membership as membership
 import mesh_upload_cache
 
 POLL_SECONDS = 0.5
-MAX_WAIT_SECONDS = links.MAX_SECONDS + 600
+MAX_WAIT_SECONDS = links.MAX_JOB_SECONDS + 600
 _STAGE = {"resolving": "resolving", "metadata": "resolving", "downloading": "downloading",
           "verifying": "verifying", "transfer": "verifying"}
 
@@ -146,20 +146,21 @@ class RemoteAcquisition:
                 if bridge_mod.SEARCH_HINT in getattr(self.bridge.record(offer.node_id), "capabilities", ())
                 and bridge_mod.SEARCH_CAPABILITY not in self.bridge.disabled(offer.node_id)]
 
-    def search_youtube(self, value, cancelled):
-        query = links._search_text(value)
+    def search_youtube(self, value, cancelled, offset=0):
+        query, offset = links._search_text(value), links._search_offset(offset)
         offers = sorted(self.search_offers(), key=lambda offer: offer.node_id)
         if not offers:
             raise links.LinkError(503, guest_messages.YOUTUBE_OFF)
         bridge = self._bridge()
         request = secrets.token_hex(16)
         node = offers[0].node_id
-        deadline = self._clock() + links.SEARCH_SECONDS + 10
+        deadline = self._clock() + links.page_seconds(offset) + 10
         finished = False
         try:
             if cancelled():
                 raise links.LinkError(403, "YouTube search cancelled.")
-            reply = bridge.send(node, {"t": "search_start", "id": request, "q": query})
+            reply = bridge.send(node, {"t": "search_start", "id": request, "q": query,
+                                       **({"offset": offset} if offset else {})})
             while True:
                 if cancelled():
                     raise links.LinkError(403, "YouTube search cancelled.")
@@ -169,17 +170,22 @@ class RemoteAcquisition:
                     if not isinstance(rows, list) or len(rows) > links.SEARCH_LIMIT:
                         raise links.LinkError(502, "Invalid YouTube search response.")
                     raw = b"\n".join(json.dumps(row, allow_nan=False).encode("utf-8") for row in rows)
-                    result = links.youtube_results(raw)
+                    result = links.SearchRows(links.youtube_results(raw))
+                    result.more = reply.get("more") is True
                     finished = True
                     return result
                 if verdict == "busy":
                     raise links.LinkError(429, "YouTube search is busy. Try again shortly.")
+                if offset and verdict == "invalid":  # an older worker knows first pages only
+                    raise links.LinkError(503, "The mesh search worker cannot fetch more results yet.")
                 if reply.get("ok") is not True or verdict != "pending":
                     raise links.LinkError(503, guest_messages.YOUTUBE_OFF)
                 if self._clock() >= deadline:
                     raise links.LinkError(504, "YouTube search timed out. Try again.")
                 self._sleep(POLL_SECONDS)
                 reply = bridge.send(node, {"t": "search_poll", "id": request})
+        except links.LinkError:  # a ValueError, but already worded for the guest
+            raise
         except (ConnectionError, TypeError, ValueError) as exc:
             raise links.LinkError(502, guest_messages.YOUTUBE_OFF) from exc
         finally:
@@ -336,10 +342,10 @@ class CompositeProvider:
     def search_available(self) -> bool:
         return bool(self._local_search_available() or self.remote.search_offers())
 
-    def search_youtube(self, value, cancelled):
-        if self._local_search_available():
-            return self.local.search_youtube(value, cancelled)
-        return self.remote.search_youtube(value, cancelled)
+    def search_youtube(self, value, cancelled, offset=0):
+        provider = self.local if self._local_search_available() else self.remote
+        page = {"offset": offset} if offset else {}
+        return provider.search_youtube(value, cancelled, **page)
 
     def acquire(self, source, directory, stage, progress, cancelled, frontier=None, metadata=None,
                 byte_cap=None, arrival=None):

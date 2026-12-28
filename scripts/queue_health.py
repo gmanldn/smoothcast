@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from ci import hold_ledger
+import queue_explain
 
 LABEL = "sc-integration-ready"
 STALL_MINUTES = 15
@@ -59,13 +60,13 @@ def coordinator_reason() -> str | None:
     return re.sub(r"^.*?\w+\[\d+\]:\s*", "", text[-1]).strip()[:160] or None
 
 
-def lines(health: Health, reason: str | None) -> list[str]:
+def lines(health: Health, reason: str | None, explained: bool = False) -> list[str]:
     if not health.count:
         out = ["integration queue: empty"]
     else:
         age = f", oldest {int(health.oldest_minutes)} min" if health.oldest_minutes is not None else ""
         out = [f"integration queue: {health.count} ready PR{'s' * (health.count != 1)}{age}"]
-    if health.stalled:
+    if health.stalled and not explained:  # explained reports judge only unblocked PRs (#10012)
         out.append(f"WARNING: oldest queued PR has waited over {STALL_MINUTES} min; "
                    "the coordinator may be stalled (CPU load or crashed)")
     if reason:
@@ -73,6 +74,7 @@ def lines(health: Health, reason: str | None) -> list[str]:
     return out
 
 
+UNEXPLAINED = "queued; coordinator outcome not established"
 CONFLICTS_NAME = "sc-integration-conflicts.json"  # integration_queue's own memo (#3544)
 DUPLICATES_NAME = "sc-integration-duplicates.json"
 
@@ -128,17 +130,26 @@ def conflict_lines(now: datetime, path: Path | None = None) -> list[str]:
     return _format_conflicts(now, memo)
 
 
-def report(fetch, now: datetime | None = None) -> list[str]:
-    """``fetch(path)`` returns decoded GitHub JSON (agent.py's ``gh``)."""
+def report(fetch, now: datetime | None = None, *, explain: bool = False) -> list[str]:
+    """``fetch(path)`` returns decoded GitHub JSON (agent.py's ``gh``).
+
+    ``explain`` spends a few more reads per unexplained PR to say whose turn it is (#10012);
+    fleet and board keep the cheap report, the standalone command explains.
+    """
     try:
         rows = fetch(f"repos/gmanldn/smoothcast/issues?labels={LABEL}&state=open&per_page=100")
         if not isinstance(rows, list):
             raise ValueError("unexpected response")
         now = now or datetime.now(timezone.utc)
         health = summarize(rows, now)
-        recovery, conflicts, blocked = _recovery_snapshot(fetch, now)
-        return (lines(health, coordinator_reason() if health.count else None)
-                + conflicts + recovery + blocked + latency_lines(fetch, now))
+        explainer = queue_explain.Explainer(fetch, now.timestamp()) if explain else None
+        recovery, conflicts, blocked = _recovery_snapshot(fetch, now, explainer=explainer)
+        explained = bool(explainer and explainer.turns)
+        turns = queue_explain.summary(explainer.turns, explainer.waits, STALL_MINUTES) if explained else []
+        if explainer and explainer.skipped:
+            turns.append(f"  {explainer.skipped} more queued PRs were not explained (read budget)")
+        return (lines(health, coordinator_reason() if health.count else None, explained)
+                + turns + conflicts + recovery + blocked + latency_lines(fetch, now))
     except Exception as exc:  # noqa: BLE001 - diagnostics must never break fleet/board
         return [f"integration queue: unavailable ({type(exc).__name__})"]
 
@@ -165,8 +176,8 @@ def _duplicate_matches(entry, branch, head, base, row, labels):
             and "auto_merge" in row and row["auto_merge"] is None and LABEL in labels)
 
 
-def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pages: int = 10
-                       ) -> tuple[list[str], list[str], list[str]]:
+def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pages: int = 10,
+                       explainer=None) -> tuple[list[str], list[str], list[str]]:
     """One bounded open-PR read for both the inventory and exact-head conflict lines."""
     try:
         path = path or _memo_path()
@@ -228,7 +239,7 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
                 elif isinstance(hold, dict) and hold.get("head") == sha and LABEL in labels:
                     reason = "queued; " + hold_ledger.describe(hold, now.timestamp())
                 elif LABEL in labels:
-                    reason = "queued; coordinator outcome not established"
+                    reason = UNEXPLAINED
                 else:
                     reason = "not queued; review handoff (missing sc-integration-ready)"
                 try:
@@ -236,7 +247,10 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
                     age = max(0, int((now - made).total_seconds() // 60))
                 except (KeyError, ValueError, TypeError):
                     age = None
-                if (age is not None and (not valid_branch
+                if explainer is not None and reason == UNEXPLAINED:
+                    reason = explainer(n, sha) or reason
+                explained = explainer is not None and n in explainer.turns
+                if (age is not None and not explained and (not valid_branch
                         or reason.startswith(("not queued;", "exact-head conflict;", "queued;",
                                               "exact-head/base duplicate proven;")))):
                     # PR creation age is a triage signal, not the age of this exact head.
@@ -253,6 +267,11 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
         for age, n, sha, reason in sorted(found, key=lambda item: (-(item[0] if item[0] is not None else -1), item[1])):
             age_text = f"{age} min" if age is not None else "age unknown"
             out.append(f"  #{n} {sha[:12]} {age_text}: {reason}")
+        owner = sorted(n for _age, n, sha, _reason in found
+                       if hold_ledger.awaits_owner(holds.get(str(n))) and holds[str(n)].get("head") == sha)
+        if owner:  # last, so the per-PR rows keep their positions (#10026)
+            out.append("  needs the owner: " + " ".join(f"#{n}" for n in owner)
+                       + " (python3 scripts/approve_visual.py <number>)")
         return out, _format_conflicts(now, memo, current_conflicts), blocked_age_lines(found)
     except Exception as exc:  # diagnostics must not interrupt dispatch
         return [f"PR recovery inventory: unavailable ({type(exc).__name__})"], [], []
@@ -263,7 +282,7 @@ def blocked_age_lines(found: list[tuple]) -> list[str]:
     groups: dict[str, list[int]] = {}
     for age, _n, _sha, reason in found:
         if age is not None:
-            groups.setdefault(re.sub(r"^[A-Z]+: ", "", reason), []).append(age)
+            groups.setdefault(re.sub(r"^[A-Z]+: | \(this head for \d+ min\)$", "", reason), []).append(age)
     if not groups:
         return []
     out = ["blocked age by reason (open PRs, since creation):"]
@@ -322,9 +341,9 @@ def _gh_api(path: str) -> object:
     return json.loads(out.stdout) if out.stdout.strip() else None
 
 
-def main(fetch=None, out=print) -> int:
-    """Standalone entry: print the same report fleet/board embed (it used to print nothing)."""
-    out("\n".join(report(fetch or _gh_api)))
+def main(fetch=None, out=print, *, explain: bool = True) -> int:
+    """Standalone entry: the fleet/board report, plus whose turn each unexplained PR is."""
+    out("\n".join(report(fetch or _gh_api, explain=explain)))
     return 0
 
 

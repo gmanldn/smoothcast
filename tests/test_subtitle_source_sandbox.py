@@ -7,6 +7,7 @@ import random
 from unittest import mock
 
 import pytest
+import subtitle_charset
 import subtitle_encoding
 
 
@@ -124,7 +125,7 @@ def test_malformed_srt_parser_corpus_is_bounded_without_undecodable_output():
             result, codec = subtitle_encoding.decode_srt(payload)
         except subtitle_encoding.SubtitleEncodingError:
             continue
-        assert codec in {"utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "cp1252"}
+        assert codec in {"utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be"} | subtitle_charset.CODECS
         assert 0 < len(result) <= subtitle_encoding.MAX_SUBTITLE_BYTES
         result.decode("utf-8", errors="strict")
 

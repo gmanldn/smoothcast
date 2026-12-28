@@ -7,6 +7,8 @@ from __future__ import annotations
 import time
 
 import castctl
+import native_youtube
+import playback_state
 
 
 class CastReceiverExternalMixin:
@@ -41,6 +43,24 @@ class CastReceiverExternalMixin:
         the process-wide ``castctl`` route only when the backend lacks it."""
         method = getattr(self._backend, name, None)
         return method if callable(method) else getattr(castctl, name)
+
+    def still_ours(self) -> bool:
+        """A fresh read says the receiver's current media is the one we loaded (#9611).
+        An unreadable or unidentified receiver is not."""
+        if not self._loaded.is_set() or not self._device:
+            return False
+        try:
+            info = self._own_backend("info")(self._device, timeout=2) or {}
+        except Exception:  # noqa: BLE001 - unknown never authorises an automatic command
+            return False
+        if self._youtube_session is not None:
+            return native_youtube.session(info) == self._youtube_session
+        state = getattr(self._session, "state", None)
+        if state is None:
+            return False
+        if state.mode == "direct":
+            return playback_state.direct_owned_matches(info, state.title, state.direct_content_id)
+        return bool(state.stream_url) and info.get("content_id") == state.stream_url
 
     def control_external(self, command: str, value: object = None) -> bool:
         """pause / resume / stop / seek / volume (0..1) / mute the receiver's current media,

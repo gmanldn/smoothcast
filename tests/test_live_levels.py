@@ -1,5 +1,10 @@
 """Live master-output meters: bounded payload, peak-hold, clip, staleness (#5042)."""
+import shutil
+import subprocess
+import time
 from types import SimpleNamespace
+
+import pytest
 
 import live_levels
 
@@ -79,7 +84,7 @@ class _FakeMonitor:
         self.sample = None
         self.stopped = False
 
-    def start(self, path, chain, *, offset=0.0, audio_track_index=0):
+    def start(self, path, chain, *, offset=0.0, audio_track_index=0, reference=None):
         self.started.append((str(path), tuple(chain), offset, audio_track_index))
 
     def sample_at(self, position):
@@ -258,6 +263,11 @@ def test_dynamics_and_output_never_survive_source_or_chain_change():
     assert "dynamics" not in levels.resting(now=2)
     assert levels.start("b.mkv", [])
     assert levels.payload(1, now=2.1) is None
+    levels._sampler.monitor.sample = sample
+    assert levels.payload(1, now=3) is not None
+    assert levels.start("c.mkv", [])
+    # Paused right after the change, before any new window: no invented silence.
+    assert levels.resting(now=3.1) is None
 
 
 def test_held_peak_does_not_refresh_clip_latch_on_quiet_windows():
@@ -309,6 +319,7 @@ def test_stage_is_declared_only_for_compressor_only_chains():
         ["acompressor=threshold=-24.0dB:ratio=3.00:makeup=2.000:mix=1.00", "volume=3.0dB",
          "alimiter=limit=0.89:level=disabled"])
     assert round(stage["makeup_db"], 1) == 6.0 and stage["output_gain_db"] == 3.0
+    assert live_levels.compressor_stage(["aformat=sample_fmts=dbl", "acompressor=makeup=2.000", "volume=3.0dB"]) == stage
     assert live_levels.compressor_stage([]) is None
     assert live_levels.compressor_stage("acompressor") is None
     assert live_levels.compressor_stage(["acompressor=ratio=2", "equalizer=f=1000:g=3"]) is None
@@ -374,3 +385,59 @@ def test_invalid_playhead_never_samples_or_republishes_old_window():
         assert levels.payload(invalid, now=0.1) is None
         assert monitor.sample_calls == calls
     assert levels.payload(3, now=0.2)["l"] == -8
+
+
+def test_frames_stop_at_an_unanalysed_first_window():
+    sampler = live_levels.Sampler(live_levels.Meter())
+    sampler.monitor = SimpleNamespace(series=lambda *_args: [None, _sample(-12.0, -12.0, -6.0)])
+
+    assert sampler.frames(0.0) == []
+
+
+def test_the_meter_rises_at_once_holds_and_falls_as_its_constants_say():
+    """#9395: step, impulse and decay, against the constants rather than copied numbers."""
+    meter, floor, step = live_levels.Meter(), live_levels.FLOOR_DB, live_levels.FRAME_S
+    meter.update(_sample(), now=0.0)
+    loud = _sample(-12.0, -18.0)
+    loud.out_peak_l, loud.out_peak_r = -12.0, -18.0
+    meter.update(loud, now=step)                                        # step: no slow rise
+    row = meter.payload(now=step)
+    assert (row["l"], row["r"], row["peak_l"], row["peak_r"]) == (-12.0, -18.0, -12.0, -18.0)
+    frames = round(live_levels.PEAK_HOLD_S / step)
+    ticks = []
+    for n in range(2, frames + 4):                                      # one loud window, then silence
+        meter.update(_sample(), now=n * step)
+        row = meter.payload(now=n * step)
+        assert (row["l"], row["r"]) == (floor, floor)                   # the bar itself does not linger
+        ticks.append(row["peak_l"])
+    assert ticks == sorted(ticks, reverse=True) and set(ticks) == {-12.0, floor}
+    assert ticks.count(-12.0) * step == pytest.approx(live_levels.PEAK_HOLD_S, abs=2 * step)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+@pytest.mark.parametrize("right, expected", [("c0", (-18.0, -21.0)), ("0", None)])
+def test_real_ffmpeg_reads_a_known_tone_within_half_a_decibel(tmp_path, right, expected):
+    """#9395: a 1 kHz sine at -18 dBFS peak is -21 dBFS RMS; a left-only one leaves right at rest."""
+    import audio_monitor
+
+    tone = tmp_path / "tone.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                    "aevalsrc=0.125893*sin(2*PI*1000*t):s=48000:d=2",
+                    "-af", f"pan=stereo|c0=c0|c1={right if right != '0' else '0*c0'}",
+                    str(tone)], check=True, timeout=60)
+    monitor = audio_monitor.AudioMonitor()
+    try:
+        monitor.start(tone, [])
+        deadline = time.monotonic() + 30
+        while monitor.analyzed_until < 1.0 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        sample = monitor.sample_at(0.5)
+    finally:
+        monitor.stop()
+    assert sample is not None, monitor.stderr_tail()
+    meter = live_levels.Meter()
+    meter.update(sample, now=0.0)
+    row = meter.payload(now=0.0)
+    assert (row["peak_l"], row["l"]) == pytest.approx((-18.0, -21.0), abs=0.5)
+    floor = live_levels.FLOOR_DB
+    assert (row["peak_r"], row["r"]) == (pytest.approx(expected, abs=0.5) if expected else (floor, floor))

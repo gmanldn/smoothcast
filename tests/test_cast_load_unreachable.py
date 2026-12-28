@@ -26,7 +26,7 @@ import portal_page_js
 import streamer
 from headless_takeover import Caster
 from portal_errors import PortalRequestError
-from test_headless_cast_helper_connect import fake_pychromecast
+from test_headless_cast_helper_connect import app_ready, fake_pychromecast
 
 ARGS = ["127.0.0.1:8009", "-d", "TV", "cast", "http://host/movie.m3u8"]
 
@@ -58,6 +58,7 @@ class Helper:
                 callback_function(True, {"type": reply})
 
             return SimpleNamespace(
+                **app_ready(),
                 wait=wait, disconnect=lambda timeout: self.events.append("disconnect"),
                 start_app=lambda *_a: self.events.append("app"),
                 media_controller=SimpleNamespace(play_media=play,
@@ -317,7 +318,7 @@ def test_a_cast_from_the_page_by_a_named_person_says_it_and_can_be_tried_twice()
         assert state["cast_feedback"]["message"] == ASKS
         assert state["cast_recovery"]["label"] == "Try again"
         owner.recover(state["cast_recovery"]["token"])
-    assert tv.loads == ["/m/a.wav"] * 3
+    assert tv.loads == [str(Path("/m/a.wav"))] * 3     # the queue stores native paths
 
 
 def test_a_refused_load_keeps_its_own_words():

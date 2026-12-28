@@ -27,7 +27,7 @@ _PANEL = r"""
 #roomSurvey .sv-dot.away{background:transparent;border:2px dashed var(--dim)}
 #roomSurvey .sv-name{font-weight:650;overflow-wrap:anywhere}
 #roomSurvey .sv-meta,#roomSurvey .sv-what{grid-column:2;font-size:.78rem;color:var(--muted);overflow-wrap:anywhere}
-#roomSurvey .sv-badge{font-size:.68rem;font-weight:650;border:var(--hair);border-radius:var(--sc-radius-pill);padding:1px 8px;margin-left:6px;white-space:nowrap}
+#roomSurvey .sv-badge{font-size:.69rem;font-weight:650;border:var(--hair);border-radius:var(--sc-radius-pill);padding:1px 8px;margin-left:6px;white-space:nowrap}
 #roomSurvey .sv-empty{margin:0;font-size:.84rem;color:var(--muted)}
 </style>
 <script>

@@ -15,7 +15,7 @@ import pytest
 import castctl
 import server as hls_server
 from fakecast import FakeCastReceiver
-from fakecast.media import HlsFetcher, MediaFetchError
+from fakecast.media import FetchResult, HlsFetcher, MediaFetchError
 from pychromecast_backend import PyChromecastBackend
 
 
@@ -318,3 +318,47 @@ def test_cancel_during_real_playlist_read_never_publishes_fetch_evidence(media_e
         fetcher.fetch(media_endpoint)
     assert fetcher.requests == [] and fetcher.bytes_received == 0
     assert fetcher.segment_count == 0 and fetcher.duration == 0.0
+
+
+@pytest.mark.parametrize("ended", [False, True])
+def test_fetch_progress_and_completion_never_undo_an_acknowledged_pause(monkeypatch, ended):
+    receiver = FakeCastReceiver()
+    sent = []
+    monkeypatch.setattr(receiver, "_send", lambda _client, _request, _ns, data: sent.append(data))
+
+    def command(kind, **data):
+        receiver._media_command(None, None, {"type": kind, **data})
+        return sent[-1]["status"][0]
+
+    def fetch(_self, _url, on_segment):
+        on_segment(0.5, 1)
+        return FetchResult(1.25, 2, 15, ended, (), ())
+
+    monkeypatch.setattr(HlsFetcher, "fetch", fetch)
+    command("LOAD", media={"contentId": "http://127.0.0.1/movie.mp4"})
+    command("SEEK", currentTime=0.25)
+    command("PAUSE")
+    sent.clear()
+
+    receiver._fetch_media(None, None, "unused", receiver._fetch_cancelled)
+
+    statuses = [event["status"][0] for event in sent]
+    assert [(s["playerState"], s["currentTime"]) for s in statuses] == [("PAUSED", 0.25)] * 2
+    resumed = command("PLAY")
+    assert (resumed["playerState"], resumed.get("idleReason")) == (
+        ("IDLE", "FINISHED") if ended else ("PLAYING", None))
+
+
+@pytest.mark.parametrize("follow, played", [(True, [0.5, 1.25, 1.75]), (False, [0.5, 1.25])])
+def test_a_live_playlist_is_followed_only_when_asked(media_endpoint, tmp_path, monkeypatch, follow, played):
+    playlist, = tmp_path.glob("movie-*.m3u8")
+    whole = playlist.read_text("utf-8")
+    segment = next(line for line in whole.splitlines() if line.endswith(".ts"))
+    playlist.write_text(whole.replace("#EXT-X-ENDLIST\n", ""), "utf-8")
+    grown = whole.replace("#EXT-X-ENDLIST", f"#EXTINF:0.5,\n#EXT-X-BYTERANGE:5@15\n{segment}\n#EXT-X-ENDLIST")
+    fetcher = HlsFetcher(follow=follow)
+    monkeypatch.setattr(fetcher, "_pause", lambda _seconds: playlist.write_text(grown, "utf-8"))
+    positions = []
+    result = fetcher.fetch(media_endpoint, lambda position, _count: positions.append(position))
+    assert positions == pytest.approx(played)       # nothing is played twice
+    assert result.ended is follow

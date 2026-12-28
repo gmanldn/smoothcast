@@ -1,0 +1,1 @@
+{"boot":"cccccccccccccccccccccccccccccccc","hello":{"app_version":"1.2.0","caps":["mesh.share.revocation.v1"],"min_proto":1,"proto":1},"node":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","reply":{"ok":true,"request":"tttttttttttttttttttttttttttttttt","verdict":"ticket"}}

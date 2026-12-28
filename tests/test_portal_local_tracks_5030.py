@@ -4,6 +4,7 @@ Synthetic and deterministic: no receiver, no network, no real encoder unless a
 test explicitly proves the selected stream with FFmpeg.
 """
 from pathlib import Path
+import js_slice
 import shutil
 import subprocess
 import tempfile
@@ -549,6 +550,7 @@ function node(id){return nodes[id]??(nodes[id]={id,value:"",textContent:"",disab
 const document={getElementById:id=>node(id),
   createElement:()=>({value:"",textContent:"",disabled:false,dataset:{}})};
 const audioPick=node("localPreviewAudio"),audioRow=node("localPreviewAudioRow");
+const root=node("localPreview"),queueViewSwitch=node("localPreviewViewSwitch");
 let running=true,source={id:"sample",kind:"video"},session="csrf",epoch=1,playlist=[],
     metadataReady=false,startAt=3,video={currentTime:0},preparedAttempted=false,
     nativeGeneration=null;
@@ -613,7 +615,7 @@ def test_soundtrack_picker_rules_and_requests():
     block = script[script.index("let audioTracks="):script.index("function clear(){")]
     # loadTracks calls shared helpers declared elsewhere in the script.
     helpers = (script[script.index("const validGeneration="):].split("\n", 1)[0] + "\n"
-               + script[script.index("function waitPoll("):script.index("function failLocal(")])
+               + js_slice.functions(script, "waitPoll"))
     block = helpers + "\n" + block
     result = subprocess.run(["node", "-"], input=JS_HARNESS + block + JS_SCENARIO,
                             capture_output=True, text=True, timeout=20)

@@ -32,6 +32,13 @@ the volume slider coalesces changes into at most one request per 150 ms and
 commits the final value when released; while a slider is being edited, live
 receiver updates do not move its thumb.
 
+The slider and mute act on the TV's or speaker's own volume, for host and
+guests, and the slider shows the level the TV reports, including changes made
+with its remote. Nothing sets a volume on cast start, page load or reconnect,
+and an unreported level reads as unavailable. Guests have the full range, with
+no guest ceiling. Any attenuation left on the cast stream is returned to full
+when the volume or mute is changed.
+
 The room also shows live presence and a bounded activity feed. An open room
 refreshes about every two seconds while visible, backs off if the host stops
 responding, and refreshes again when you return to the tab. Votes are a
@@ -99,6 +106,27 @@ port. Demotion and shutdown cancel pending retries. Diagnostics distinguish
 `entry.mdns.unavailable`, `entry.mdns.init_failed` and
 `entry.mdns.registration_failed`; repeated identical failures in a primary
 session are logged once. Numeric node access remains available during recovery.
+
+### SuperQuiz at `superquiz.local`
+
+The computer that holds `smoothcast.local` also publishes `superquiz.local`
+with the same address, a few seconds after start. `http://superquiz.local/`
+redirects to `http://superquiz.local:666/`, then to `/superquiz/`, with no PIN.
+It uses the same port-80 and port-666 listeners, so Linux needs only the helper
+below, once: `python3 ~/.local/opt/smoothcast/setup/lan80_install.py`. Nothing
+else is installed; quitting withdraws the name.
+
+Under this name only `/superquiz` answers; portal pages and APIs return 404.
+That is scoping by `Host`, not a second security boundary: the numeric address
+and `smoothcast.local` on the same port remain the portal with its usual rules.
+
+If another device already answers for the name it is left alone, logged as
+`entry.superquiz_conflict`, and retried every 30 seconds; there is no
+numbered fallback. If port 666 is unavailable the redirect uses the port the
+room bound (`entry.superquiz_port`). If port 80 is unavailable, open
+`http://superquiz.local:666/`. Publishing does not need Avahi. Opening the name
+does need mDNS on the client: Apple devices have it, Linux needs
+`libnss-mdns`, and Windows and Android vary by version and browser.
 
 ### Receiver catalogue and real-LAN homepage acceptance
 
@@ -321,8 +349,10 @@ parameters are discarded. BitTorrent metadata is acquired first via DHT,
 matched to the requested infohash, checked for unsafe paths and aggregate
 size, and the largest supported audio/video file is selected. Private,
 v2-only, unsafe or oversized torrents are rejected. No post-download seeding
-is requested. The per-job maximum is 2 GiB, with a 512 MiB disk reserve and a
-30-minute time budget. Only completed readable audio/video is offered to Up
+is requested. Free disk space is the only size limit: a download starts when the
+file fits with 2 GiB to spare, and stops if free space falls below 512 MiB.
+The time budget is 30 minutes for files up to 2 GiB and grows with the size,
+to 12 hours at most. Only completed readable audio/video is offered to Up
 Next; acquisition does not bypass DRM or access controls. Acquire only media
 you are entitled to download.
 
@@ -351,10 +381,9 @@ unfinished jobs require a new authorised submission; ambiguous queue
 delivery is preserved and never automatically replayed. Previously accepted
 jobs are historical receipts, not proof that the recovered queue still
 contains the media. Damaged or busy recovery storage disables acquisition
-without disabling playback. The retained-cache budget is 8 GiB with a
-reservation for each new 2 GiB job and a bounded directory count. Files
-that might still be queued or playing are never automatically evicted;
-owner review is required when the cache is full.
+without disabling playback. Retained downloads are bounded by free
+disk space and by a count of 128 jobs. Files that might still be queued or
+playing are never automatically evicted; owner review is required at 128.
 
 **Remaining work:** authenticated remote assignment and verified node-to-node
 delivery, engine-verified resume and safe cache reuse/eviction, secure worker provisioning. Follow
@@ -638,7 +667,7 @@ root containment and durable-write checks remain authoritative.
 
 ## Find: openly licensed torrents (issue #633)
 
-The browser Find pane searches the house immediately. Opt in to **Search open torrents as I type** to send debounced queries to the Internet Archive; manual search is also available. The qualified local magnet worker must have curl installed. Discovery searches the Archive's public Advanced Search API for movies/audio with explicit Creative Commons open/public-domain licence metadata, ranks bounded candidates by title terms and Archive download counts (not seeders), fetches bounded .torrent metadata and validates its exact BitTorrent v1 infohash and media using the existing acquisition inspector. It strips all ancillary tracker and webseed URLs. Source licence claims are not legal verification; users must check the source and confirm download authority before submitting an existing link job. Typing alone never starts a payload download. Up to eight ranked metadata candidates are checked for at most four distinct compatible results within the existing deadline. Single-valued licence arrays are accepted; ambiguous arrays are rejected. A provider failure with no verified results is reported as an error rather than an empty catalogue; verified partial results are preserved. Other public providers and remote discovery are not yet implemented; real API/worker and torrent swarm availability require qualification.
+The browser Find pane searches the house immediately. A magnet search asks the Stremio-protocol addons the host installed in Settings; SmoothCast ships no torrent source of its own. The qualified local magnet worker must have curl installed. Each result is identified by its BitTorrent v1 infohash only: when a download is requested, torrent metadata is fetched for that infohash and validated by the existing acquisition inspector, and guest-supplied tracker and webseed parameters are discarded. Searching never starts a payload download. One addon failing does not fail the search; the page says the answer is incomplete. When no addon answers, that is reported as an error rather than an empty result. See [magnet discovery](MAGNET_DISCOVERY.md).
 
 API references: https://archive.org/advancedsearch.php and https://archivesupport.zendesk.com/hc/en-us/articles/360004715251-Archive-BitTorrents.
 

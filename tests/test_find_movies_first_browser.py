@@ -10,6 +10,8 @@ import pytest
 
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
 
+expect = pytest.importorskip("playwright.sync_api").expect
+
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 
@@ -144,9 +146,15 @@ def test_a_typo_with_no_downloads_still_leads_after_the_title_is_searched(find):
     page.route("**/api/search/magnets/stream", answer)
     page.locator("#findInput").fill("godfahter")
     page.locator("#magnetSearch").click()
-    page.wait_for_function("document.querySelector('#findInput').value === 'The Godfather'")
+    # expect() polls from outside the page; a string predicate needs eval, which the CSP blocks.
+    expect(page.locator("#findInput")).to_have_value("The Godfather")
     page.locator(".find-work-group").first.wait_for()
     assert _leads(page)
+
+
+def _frames(page) -> None:
+    """Let the page finish the frame: the row hold corrects the scroll position as each frame is laid out."""
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
 def test_painted_videos_do_not_move_under_the_pointer(find):
@@ -156,13 +164,17 @@ def test_painted_videos_do_not_move_under_the_pointer(find):
     first = page.locator("#youtubeResults li").first
     first.wait_for()
     first.hover()
+    _frames(page)
     before = first.bounding_box()["y"]
     page.route("**/api/search/magnets/stream",
                lambda route: _answer(route, _works({"title": "Alien", "match_rank": 2})))
     page.locator("#magnetSearch").evaluate("el => el.click()")  # the pointer stays on the video
     page.locator(".find-work-group").first.wait_for()
     assert not _leads(page)
-    assert first.bounding_box()["y"] == before
+    # Magnet results now grow above the videos (#10131): the page scrolls by the same amount,
+    # to the nearest whole pixel, and the pointer stays on the same row.
+    _frames(page)
+    assert abs(first.bounding_box()["y"] - before) <= 0.5
 
 
 _HELD_STREAM = """() => {

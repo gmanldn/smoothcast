@@ -9,6 +9,7 @@ import subprocess
 import re
 from types import MethodType, SimpleNamespace
 import sys
+import tempfile
 import threading
 import json
 import time
@@ -17,6 +18,8 @@ from unittest import mock
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import error_log
+import js_slice
 import portal
 from gui_source import requires_gui_modules
 from portal_url_contract import assert_no_literal_http_destination
@@ -33,8 +36,19 @@ _TRANSIENT_CONNECTION_ERRORS = (ConnectionAbortedError, ConnectionResetError,
                                 BrokenPipeError, ConnectionRefusedError, TimeoutError)
 
 
+def _keep_out_of_the_users_log():
+    """Probe and screenshot scripts run this rig in the user's HOME, without conftest (#9809)."""
+    if "PYTEST_CURRENT_TEST" not in os.environ and not isinstance(error_log.LOG, _ProbeLog):
+        error_log.LOG = _ProbeLog(Path(tempfile.mkdtemp(prefix="smoothcast-probe-")) / error_log.FILENAME)
+
+
+class _ProbeLog(error_log.ErrorLog):
+    pass
+
+
 class PortalRig:
     def __init__(self, uploads=None, clock=None, queue=None):
+        _keep_out_of_the_users_log()
         self.calls = []
         self.queue = list(queue or [])
         self.settings = portal.settings_catalog.host_setting_values({})
@@ -262,19 +276,19 @@ def test_portal_stop_overlaps_the_mdns_goodbye_with_the_server_stop(monkeypatch)
 def test_up_next_render_preserves_focus_and_labels_queue_actions():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
     script = source[source.index("let queueRenderKey=null,queuePressed="):source.index("let statusRequest=null")]
-    script += source[source.index("function queueTransferFacts("):source.index("function paintIncoming(){")]
-    script += source[source.index("function fileUnits("):source.index("function transferView(")]
-    script += source[source.index("function clock(s)"):source.index("// Format only recognisable dot-separated")]
+    script += js_slice.functions(source, "queueTransferFacts", "appendQueueFacts")
+    script += js_slice.functions(source, "fileUnits")
+    script += js_slice.functions(source, ("clock", "s"))
     harness = r"""
 const assert = require("node:assert/strict");
 let textWrites=0,attributeWrites=0,replacements=0;
 class Element {
   get textContent(){return this._text||""}
   set textContent(value){textWrites++;this._text=value}
-  constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.listeners={};this.parentElement=null;this.className="";this.textContent="";this.classList={add:name=>{this.className+=(this.className?" ":"")+name}}}
+  constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.listeners={};this.parentElement=null;this.className="";this.textContent="";this.classList={add:name=>{this.className+=(this.className?" ":"")+name},contains:name=>this.className.split(" ").includes(name)}}
   append(...items){for(const item of items){if(item.parentElement){const siblings=item.parentElement.children;const i=siblings.indexOf(item);if(i>=0)siblings.splice(i,1)}item.parentElement=this;this.children.push(item)}}
   replaceChildren(...items){replacements++;this.children=[];this.append(...items)}
-  addEventListener(name,handler){this.listeners[name]=handler}
+  addEventListener(name,handler){const earlier=this.listeners[name];this.listeners[name]=earlier?event=>{earlier(event);handler(event)}:handler} // like the DOM, keep every listener
   setAttribute(name,value){attributeWrites++;this.attributes[name]=String(value)}
   getAttribute(name){return this.attributes[name]??null}
   closest(selector){const field=selector==="[data-queue-id]"?"queueId":selector==="[data-queue-action]"?"queueAction":null;if(!field)return null;for(let node=this;node;node=node.parentElement)if(node.dataset[field])return node;return null}
@@ -362,7 +376,7 @@ assert.equal(facts.Status,"Accepted by queue");
 renderQueue([{id:"crawl",title:"Prepared film",crawl:{state:"indexing"}}]);
 const crawlRow=queue.children[0];
 assert.match(crawlRow.children[0].children[1].textContent,/Indexing/);
-assert.equal(crawlRow.dataset.expanded,"true");
+assert.equal(crawlRow.dataset.expanded,"false");
 renderQueue([{id:"crawl",title:"Prepared film",crawl:{state:"ready"}}]);
 assert.equal(queue.children[0],crawlRow);
 assert.match(crawlRow.children[0].children[1].textContent,/Ready/);
@@ -2091,7 +2105,7 @@ const pendingControls=new Map(),messages=[],requests=[];
 const showError=(id,value)=>messages.push(value);
 // The served script registers its play-to-device listener and confirms on window.
 const window={addEventListener:()=>{},confirm:()=>true};
-let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,statusFailures=0,queueRevision=0,queueCommandSeq=0;
+let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,statusFailures=0,roomUnconfirmed=false,queueRevision=0,queueCommandSeq=0;
 let statusRequest=null;
 let release=null,refreshes=0;
 const refresh=()=>refreshes++;
@@ -2367,7 +2381,7 @@ def test_concurrent_upload_completion_never_acknowledges_unaccepted_action(tmp_p
         calls.append(action)
         if len(calls) == 1:
             entered.set()
-            if not release.wait(2):
+            if not release.wait(60):
                 raise RuntimeError("test did not release dispatch")
             raise portal.PortalRequestError(503, "Receiver is temporarily unavailable")
         return original(action, payload)
@@ -2390,12 +2404,14 @@ def test_concurrent_upload_completion_never_acknowledges_unaccepted_action(tmp_p
 
         worker = threading.Thread(target=complete, daemon=True)
         worker.start()
-        assert entered.wait(1)
+        # As PortalRig.request: completing an upload hashes and fsyncs, which is slow on
+        # loaded Windows runners. These waits only bound a hang.
+        assert entered.wait(30), responses
         status, raw, _ = rig.request("POST", path + "/complete", {}, **auth)
         assert status == 409 and "still processing" in decode(raw)["error"]
         assert decode(rig.request("GET", path, cookie=cookie)[1])["dispatch_state"] == "pending"
         release.set()
-        worker.join(3)
+        worker.join(30)
         assert responses[0][0] == 503
         assert decode(rig.request("GET", path, cookie=cookie)[1])["dispatch_state"] == "not_submitted"
 
@@ -2407,7 +2423,7 @@ def test_concurrent_upload_completion_never_acknowledges_unaccepted_action(tmp_p
     finally:
         release.set()
         if worker is not None:
-            worker.join(3)
+            worker.join(30)
         rig.close()
         uploads.close()
 
@@ -2422,7 +2438,7 @@ def test_play_now_timeout_unblocks_controls_and_prioritises_stop():
     harness = r"""
 const assert=require("node:assert/strict");
 const pendingControls=new Map(),messages=[],requests=[],timers=new Map();
-let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,statusFailures=0,queueRevision=0,queueCommandSeq=0;
+let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,statusFailures=0,roomUnconfirmed=false,queueRevision=0,queueCommandSeq=0;
 let statusRequest=null,refreshes=0,sequence=0,respond=null;
 const clientHeaders={},showError=(_id,value)=>messages.push(value),$=()=>({textContent:""});
 const window={addEventListener:()=>{},confirm:()=>true};
@@ -2496,8 +2512,7 @@ assert.equal(writes,3);assert.equal(focuses,1);
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_room_events_recover_render_failure_and_ignore_closed_source():
     source = portal._HTML
-    script = source[source.index("function makeRoomEvents(env)"):
-                    source.index("const roomEvents=makeRoomEvents(")]
+    script = js_slice.functions(source, "makeRoomEvents")
     harness = r"""
 const assert=require("node:assert/strict");
 const streams=[],timers=new Map(),intervals=new Map();
@@ -2624,13 +2639,11 @@ def test_concurrent_guest_uploads_visible_before_completion_without_private_hand
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_seek_preview_timestamp_survives_playhead_and_room_updates():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    paint = source[source.index("function paintPlayhead()"):
-                   source.index("let queueRenderKey=")]
-    status = source[source.index("function applyStatus(d)"):
-                    source.index("let homePeopleKey=null;")]
+    paint = js_slice.functions(source, "paintPlayhead", "playheadPosition")
+    status = js_slice.functions(source, "applyStatus")
     identity_start = source.index("function renderNowIdentity(")
     identity = source[identity_start:source.index("\n}", identity_start) + 2]
-    origin = source[source.index("function sourceResumeStart(s)"):source.index("function liveSnapshotOf(")]
+    origin = js_slice.functions(source, "sourceResumeStart", "renderTimelineStart")
     harness = r"""
 const nodes=new Map();
 const $=id=>{if(!nodes.has(id))nodes.set(id,{value:0,textContent:"",dataset:{},scrollTop:0,clientHeight:0,scrollHeight:0,replaceChildren:()=>{}});return nodes.get(id)};
@@ -2753,15 +2766,15 @@ def test_magnet_settings_are_host_only_csrf_validated_and_persistent(rig, tmp_pa
     assert status == 200 and decode(body)["policy"] == policy
     status, body, _ = rig.request("GET", path, cookie=host_cookie)
     assert status == 200 and decode(body)["policy"] == policy
-    assert set(decode(body)["health"]) == {"archive", "archive_texts", "webtorrent"}
+    assert "health" not in decode(body) and [a["name"] for a in decode(body)["addons"]["addons"]] == ["Cinemeta"]
     # The dedicated host route accepts the entire bounded tracker list, even
     # when its JSON exceeds the generic action body limit.
-    many = [f"https://tracker{i}.example.org/" + "a" * 60 for i in range(32)]
+    many = [f"https://tracker{i}.example.org/" + "a" * 60 for i in range(100)]
     full = {**policy, "trackers": many}
     status, body, _ = rig.request("POST", path, full, cookie=host_cookie,
                                   csrf=host_csrf, origin=origin)
     assert status == 200 and decode(body)["policy"] == full
-    assert decode(body)["tracker_limit"] == 32
+    assert decode(body)["tracker_limit"] == 100
     status, _, _ = rig.request("POST", path, {**full, "trackers": many + ["https://extra.example.org/announce"]},
                                cookie=host_cookie, csrf=host_csrf, origin=origin)
     assert status == 400
@@ -3052,7 +3065,6 @@ def test_find_metadata_survives_missing_magnet_adapter(rig, monkeypatch, stream)
     rig.server.link_jobs = None
     rig.server.link_readiness_provider = None
     rig.server.find_lookup = lambda name: [{"kind": "film", "title": name, "year": 1996}]
-    monkeypatch.setattr(portal.link_acquisition.magnet_catalogue, "cached_results", lambda *args: [])
     token, csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
     cookie, origin = f"sc_portal_session={token}", f"http://{rig.host}"
     path = "/api/search/magnets" + ("/stream" if stream else "")
@@ -3107,8 +3119,8 @@ def test_progressive_magnet_stream_reports_failure_after_successful_source(rig):
             return True
 
         def search_magnets(self, query, cancelled, on_source=None):
-            on_source("archive", [{"id": "a" * 40, "title": query}])
-            raise portal.link_acquisition.LinkError(503, "WebTorrent is unavailable.")
+            on_source("addons", [{"id": "a" * 40, "title": query}])
+            raise portal.link_acquisition.LinkError(502, "Your addons did not answer. Try again shortly.")
 
     rig.server.link_readiness_provider = Discovery()
     token, csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
@@ -3121,7 +3133,69 @@ def test_progressive_magnet_stream_reports_failure_after_successful_source(rig):
     text = body.decode("utf-8")
     assert status == 200
     assert headers.get("Content-Type", "").startswith("text/event-stream")
-    assert "event: source\n" in text and '"source":"archive"' in text
-    assert "event: final\n" in text and '"discovery_error"' in text
-    assert "Incomplete search. Try again." in text or "Magnet discovery could not complete" in text
+    assert "event: source\n" in text and '"source":"addons"' in text
+    assert "event: final\n" in text and '"discovery_error":"Your addons did not answer. Try again shortly."' in text
     assert "event: done\n" in text
+
+
+def test_guest_may_write_audio_controls_over_http_and_nothing_else(rig, monkeypatch):
+    """#9361: the route's room:host capability must not refuse a guest's audio edit."""
+    status, data, cookie = login(rig)
+    assert status == 200
+    monkeypatch.setattr(rig.server, "session_is_host", lambda _token: False)
+    seen = []
+    monkeypatch.setattr(rig.server, "dispatch",
+                        lambda action, payload: seen.append((action, payload.get("key"))) or {})
+    for key, value, expected in (("eq_bypass", True, 200), ("autonext", True, 403)):
+        status, _body, _ = rig.request("POST", "/api/settings", {"key": key, "value": value},
+                                       cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+        assert status == expected, key
+    assert seen == [("settings_update", "eq_bypass")]
+
+
+def test_language_overrides_dict_is_refused_over_http_and_text_still_reaches_the_owner(rig, monkeypatch):
+    """#9361: a dict can name a series the text form cannot round-trip, so only text is taken."""
+    import portal_host_ops
+
+    status, data, cookie = login(rig)
+    assert status == 200
+    seen = []
+    monkeypatch.setattr(rig.server, "dispatch",
+                        lambda action, payload: seen.append(payload["value"]) or {})
+    for value, expected in (({"a|b": {"audio": ["fr"]}}, 400), ("show: audio=fr", 200)):
+        status, _body, _ = rig.request("POST", "/api/settings", {"key": "language_overrides", "value": value},
+                                       cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+        assert status == expected, str(value)[:40]
+    assert seen == [{"show": {"audio": ["fra"]}}]
+    cfg = {}
+    portal_host_ops.settings_update(cfg, {"key": "language_overrides", "value": seen[0]}, save=lambda _c: None)
+    assert cfg["language_overrides"] == seen[0]  # the owner accepts the normalised form
+
+
+def test_guest_audio_write_needs_a_live_session(rig):
+    """#9361: a key that is merely not the host's (expired, revoked, unknown) writes nothing."""
+    import portal_host_ops
+
+    token, _csrf, _ = rig.server.create_session("Guest", is_host=False)
+    payload = {"key": "eq_bypass", "value": True}
+    live = rig.server._session_key(token)
+    assert portal_host_ops.authorise_settings(rig.server, live, "settings_update", payload)
+    with pytest.raises(portal_host_ops.PortalRequestError) as refused:
+        portal_host_ops.authorise_settings(rig.server, "a" * 64, "settings_update", payload)
+    assert refused.value.status == 403
+
+
+@pytest.mark.parametrize("requested", [100, 0])
+def test_guest_volume_reaches_the_owner_exactly_as_requested(rig, monkeypatch, requested):
+    """Owner 2026-12-25 (#9668, replacing #9361): guests are capped at 60%, decided by the owner side."""
+    monkeypatch.setattr(rig.server, "is_host_client", lambda _client: False)  # before joining
+    status, data, cookie = login(rig)
+    assert status == 200
+    monkeypatch.setattr(rig.server, "status_peek", lambda: (1, {"volume": 20}))
+    seen = []
+    execute = rig.server.commands.execute
+    monkeypatch.setattr(rig.server.commands, "execute",
+                        lambda envelope, **kw: seen.append(envelope.payload) or execute(envelope, **kw))
+    rig.request("POST", "/api/action", {"action": "volume", "value": requested},
+                cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+    assert seen == [{"value": requested, "guest": True}]

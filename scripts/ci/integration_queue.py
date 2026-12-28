@@ -25,8 +25,8 @@ import stuck_prs
 import promotion_boundary
 import visual_approval
 import hold_ledger
-from check_pr_identity import InvalidTestSource, TestRemoval, validate
-from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
+from check_pr_identity import InvalidTestSource, RETIREMENT_ENV, TestRemoval, validate
+from check_version_history import RECOVERY_SUBJECT, parse_version, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
 from temp_base import configured_temp
 from ship_patch import MARKER, VERSION_PATH, PatchAllocationError, shipment_source
@@ -108,6 +108,14 @@ class RuntimeReload(Refused):
 
 class MutationUncertain(Refused):
     """A remote write may have landed; stop the sweep and reobserve."""
+
+
+class SourceRefused(Refused):
+    """The PR's own commits make it unmergeable and only a push can change that (#10172).
+
+    Unlike a transient refusal these must reach the PR: logged only on this host, the
+    PR waited for ever with nothing on GitHub saying why.
+    """
 
 
 class Conflict(Refused):
@@ -219,36 +227,37 @@ def _blob_text(entry):
 
 
 def _resolved_tree(tree, resolved):
-    """*tree* with each ``path: (mode, text)`` stored in place of its conflict markers."""
+    """Replace selected paths with exact (mode, blob) entries."""
     with tempfile.TemporaryDirectory() as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "index")}
         git("read-tree", tree, env=env)
-        for path, (mode, text) in sorted(resolved.items()):
-            blob = git("hash-object", "-w", "--stdin", data=text)
+        for path, (mode, blob) in sorted(resolved.items()):
             git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}", env=env)
         return git("write-tree", env=env)
 
 
-def merge_tree(base, source):
+def merge_tree(base, source, *, version=None):
     """Object-only merge. Conflicts that need no judgement are resolved; the rest name their paths."""
     code, out = git("merge-tree", "--write-tree", "--no-messages", base, source, codes=(0, 1))
     lines = out.split()
+    resolved = {VERSION_PATH: ("100644", version)} if version else {}
     if code == 1 and lines and SHA.fullmatch(lines[0]):
         stages = _stages(out)
-        resolved = {}
         for path, entries in stages.items():
+            if path in resolved:
+                continue
             if 2 not in entries or 3 not in entries or entries[2][0] != entries[3][0]:
                 continue  # deleted on one side, or the file mode changed: owner decides
             text = conflict_resolver.resolve(path, _blob_text(entries.get(1)), _blob_text(entries[2]), _blob_text(entries[3]))
             if text is not None:
-                resolved[path] = (entries[2][0], text)
+                resolved[path] = (entries[2][0], git("hash-object", "-w", "--stdin", data=text))
         unresolved = sorted(set(stages) - set(resolved))
         if stages and not unresolved:
             return identity(_resolved_tree(lines[0], resolved))
         raise Conflict(unresolved or ["(unnamed path)"])
     if code or not lines:
         raise Refused(f"git merge-tree failed ({code}): {out[:240]}")
-    return identity(lines[0])
+    return identity(_resolved_tree(lines[0], resolved) if resolved else lines[0])
 
 
 def rebase_comment(number, branch, head, paths):
@@ -340,21 +349,28 @@ def commit_tree(tree, parents, message):
     return identity(git(*args, "-m", message, env=env))
 
 
-def published_allocation(commit):
-    """True only for an exact generated PATCH commit: an earlier candidate's, not a source edit (#8842).
+def version_blob(revision):
+    """Exact canonical regular-file entry, or no eligible version blob."""
+    entry = git("ls-tree", revision, "--", VERSION_PATH)
+    match = re.fullmatch(r"100644 blob ([0-9a-f]{40})\tsrc/version\.py", entry)
+    return match[1] if match else None
 
-    A conflict repair keeps that candidate in the ticket branch so it can be published without a
-    force push. The net version file is still required to equal develop's.
-    """
+
+def published_allocation(commit):
+    """Return the exact version blob of a valid source-bound PATCH."""
     parents = git("show", "-s", "--format=%P", commit).split()
     if (len(parents) != 1 or git("show", "-s", "--format=%s", commit) != SUBJECT
             or git("diff", "--name-only", parents[0], commit) != VERSION_PATH):
-        return False
+        return None
+    old, new = version_blob(parents[0]), version_blob(commit)
+    if not old or not new:
+        return None
     try:
-        expected = shipment_source(git("show", f"{parents[0]}:{VERSION_PATH}"), parents[0])
+        original = subprocess.check_output(["git", "cat-file", "blob", old], text=True)
+        expected = shipment_source(original, parents[0])
     except PatchAllocationError:
-        return False
-    return git("show", f"{commit}:{VERSION_PATH}") == expected.strip()
+        return None
+    return new if git("hash-object", "--stdin", data=expected) == new else None
 
 
 def source_merge_base(base, source):
@@ -363,17 +379,39 @@ def source_merge_base(base, source):
     # If either input is an ancestor of the other, it is the unique best
     # merge base. This avoids two additional merge-base --is-ancestor calls.
     if common == source:
-        raise Refused("source is already integrated; no duplicate PATCH")
+        raise SourceRefused("source is already integrated; no duplicate PATCH")
     paths = (VERSION_PATH, "CHANGELOG.md")
     # Full history is essential: a subsequent revert must not hide an edit.
     edits = git("log", "--full-history", "--no-merges", "--format=%H",
                 f"{base}..{source}", "--", *paths).split()
-    if not all(published_allocation(commit) for commit in edits):
-        raise Refused("source history changes generated metadata: version or changelog")
+    allocations = set()
+    for commit in reversed(edits):
+        blob = published_allocation(commit)
+        if not blob:
+            touched = git("show", "--name-only", "--format=", commit, "--", *paths).split()
+            raise SourceRefused("source history changes generated metadata: version or changelog."
+                                f" First offending commit: {commit[:12]} ({', '.join(touched)})."
+                                " Neither a later commit restoring develop's copy nor merging develop clears this."
+                                " Rebuild the branch from develop without editing src/version.py or CHANGELOG.md")
+        tree = git("rev-parse", commit + "^{tree}")
+        parent = git("rev-parse", commit + "^")
+        if commit_tree(tree, [parent], SUBJECT) == commit:
+            allocations.add(blob)
     # Also catch metadata introduced solely through a merge commit.
-    if git("diff", "--name-only", common, source, "--", *paths):
-        raise Refused("source tree changes generated metadata: version or changelog")
-    return common
+    changed = git("diff", "--name-only", common, source, "--", *paths).split()
+    if changed == [VERSION_PATH] and allocations:
+        stale, canonical = version_blob(source), version_blob(base)
+        if (stale in allocations and canonical
+                and parse_version(git("cat-file", "blob", stale)) <= parse_version(git("cat-file", "blob", canonical))):
+            return common, canonical
+    if changed:
+        last = git("log", "-1", "--format=%H", source, "--", *changed)
+        raise SourceRefused("source tree changes generated metadata: version or changelog."
+                            f" {', '.join(changed)} differs from develop, last set by {last[:12]}."
+                            " Merge a newer develop and take its copy inside that merge commit; a separate commit"
+                            " restoring it is refused for good."
+                            " Or rebuild the branch from develop without editing src/version.py or CHANGELOG.md")
+    return common, None
 
 
 _RAW_DELTA = re.compile(r":[0-7]{6} [0-7]{6} [0-9a-f]{40} [0-9a-f]{40} [AMD]")
@@ -421,21 +459,21 @@ def prepare(base, head, branch):
     if subject in (SUBJECT, RECOVERY_SUBJECT):
         parents = git("show", "-s", "--format=%P", head).split()
         if len(parents) != 1:
-            raise Refused("allocation is not single-parent")
+            raise SourceRefused("allocation is not single-parent")
         source = parents[0]
         if subject == RECOVERY_SUBJECT:
             validate_recovery(head, source)
         elif (git("diff", "--name-only", source, head) != VERSION_PATH
                 or git("show", f"{head}:{VERSION_PATH}") !=
                 shipment_source(git("show", f"{source}:{VERSION_PATH}"), source).strip()):
-            raise Refused("not an exact generated allocation")
-    common = source_merge_base(base, source)
-    if common == base:
+            raise SourceRefused("not an exact generated allocation")
+    common, version = source_merge_base(base, source)
+    if common == base and version is None:
         rebased = source
     else:
         # Object-only merge preserves source ancestry and never checks out
         # candidate files. Git refuses real conflicts, including add/add.
-        tree = merge_tree(base, source)
+        tree = merge_tree(base, source, version=version) if version else merge_tree(base, source)
         rebased = commit_tree(tree, [base, source], "chore(integration): merge current develop into source")
     # Trusted coordinator, final rebased source tree; never execute PR code.
     delta = visual_approval.protected_delta(git, base, rebased)
@@ -456,11 +494,12 @@ def prepare(base, head, branch):
         rebased = commit_tree(git("rev-parse", source + "^{tree}"), [base, source],
                               "chore(integration): preserve develop high-water ancestry")
     if git("show", f"{rebased}:{VERSION_PATH}") != old:
-        raise Refused("source merge changed version metadata")
+        raise SourceRefused("source merge changed version metadata."
+                            " Rebuild the branch from develop without editing src/version.py or CHANGELOG.md")
     if not git("diff", "--name-only", base, rebased):
         if equivalent_source_delta(common, base, source):
             raise EquivalentSource("exact nonempty source object delta already present; no duplicate PATCH")
-        raise Refused("source has no remaining change")
+        raise SourceRefused("source has no remaining change")
     # Reuse the exact current candidate without changing its check identity.
     if source == rebased and head != source:
         validate(base, head, branch)
@@ -666,12 +705,17 @@ def _holds_path():
     return state.with_name(hold_ledger.HOLDS_NAME) if state else None
 
 
-def note_hold(number, reason, *, head=None, hosted=None):
-    """File an author-only refusal (#8387); tell the PR owner once it keeps repeating."""
+def note_hold(number, reason, *, head=None, hosted=None, retirements=None, at_once=False):
+    """File an author-only refusal (#8387); tell the PR owner once it keeps repeating.
+
+    ``at_once`` tells at the first refusal: a verdict that only a push can change (#10172).
+    """
     head, path = head or _heads.get(number), _holds_path()
-    entry = (hold_ledger.record(path, number, head, reason, time.time(), hosted=hosted)
+    entry = (hold_ledger.record(path, number, head, reason, time.time(), hosted=hosted,
+                                retirements=retirements, certain=at_once)
              if head else None)
-    if not hold_ledger.needs_owner(entry):
+    first = at_once and bool(entry) and not entry.get("notified")
+    if not first and not hold_ledger.needs_owner(entry):
         return
     try:
         gh("pr", "comment", str(number), "--body", hold_ledger.owner_comment(number, entry, _branches.get(number, "")))
@@ -684,6 +728,8 @@ def hold_lifted(held, head):
     """True once something other than a push can change a held verdict; retry now."""
     if "approvals" in held:  # the owner reconfigured visual approval and restarted us (#9014)
         return held["approvals"] != os.environ.get(visual_approval.APPROVAL_ENV, "")
+    if "retirements" in held:  # likewise an approved test retirement (#8387)
+        return held["retirements"] != os.environ.get(RETIREMENT_ENV, "")
     # A hosted hold lifts at once when someone reruns the red check.
     return "hosted" in held and hosted_identity_state(head) != "fail"
 
@@ -726,17 +772,17 @@ def post_conflict_notice(number, branch, head, entry):
 
 
 def visual_approval_notice(number, head, reason, *, path=None):
-    """Best-effort durable, exact-head notice; never grants approval."""
+    """Best-effort durable, exact-head notice; never grants approval. True when newly posted."""
     if path is None:
         state = _conflicts_path()
         if state is None:
-            return
+            return False
         path = state.with_name("sc-integration-visual-approval-notices.json")
     memo = conflicts_load(path)
     key = str(number)
     notice = {"head": head, "reason": reason}
     if memo.get(key) == notice:
-        return
+        return False
     body = (
         f"Integration paused for source head `{head}`: {reason}.\n\n"
         "The protected visual acceptance oracle cannot be changed by ordinary "
@@ -752,6 +798,31 @@ def visual_approval_notice(number, head, reason, *, path=None):
         conflicts_store(dict(list(memo.items())[-256:]), path)
     except (Refused, OSError, subprocess.SubprocessError) as exc:
         print(f"PR #{number}: visual approval notice not recorded ({exc})", flush=True)
+        return False
+    return True
+
+
+def tell_owner_approval_needed(number, head):
+    """Raise a new approval wait at once, where the owner looks (#10026); best effort, once per head.
+
+    The PR notice above is written with the owner's own token, so GitHub never notifies them of
+    it, and the desktop notice used to wait two hours. Neither message grants approval.
+    """
+    command = f"python3 scripts/approve_visual.py {number}"
+    try:
+        stuck_prs.notify(f"SmoothCast PR #{number} needs your visual approval", command)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"PR #{number}: approval desktop notice not shown ({exc})", flush=True)
+    ticket = re.match(r"sc/issue-([1-9][0-9]*)-", _branches.get(number, ""))
+    if not ticket:
+        return
+    try:
+        gh("issue", "comment", ticket[1], "--body",
+           f"PR #{number} at `{head}` is waiting for the owner's visual approval, not for an agent: "
+           f"it changes the protected visual acceptance files. Owner: `{command}`. "
+           "Agents: do not adopt or redo this ticket for that reason alone.")
+    except (Refused, OSError, subprocess.SubprocessError) as exc:
+        print(f"PR #{number}: ticket approval notice not posted ({exc})", flush=True)
 
 
 def retry_conflict_notice(number, branch, head):
@@ -882,8 +953,9 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
                   flush=True)
         raise
     except VisualApprovalRequired as exc:
+        if apply and visual_approval_notice(number, head, str(exc)):
+            tell_owner_approval_needed(number, head)
         if apply:
-            visual_approval_notice(number, head, str(exc))
             # Back off only: that notice is the one comment, so never note_hold.
             hold_ledger.record(_holds_path(), number, head, str(exc), time.time(),
                                approvals=os.environ.get(visual_approval.APPROVAL_ENV, ""))
@@ -1548,8 +1620,12 @@ def sweep(apply, limit, holder=None, rows=None, *, wait=0.0, boundary=None):
             continue
         except (Refused, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             print(f"PR #{number}: preserved; {exc}", flush=True)
+            if apply and isinstance(exc, SourceRefused):
+                note_hold(number, str(exc), at_once=True)
             if apply and isinstance(exc, VersionHistoryError):
-                note_hold(number, str(exc))  # test removal, unregistered suite: only the author can fix
+                # Unregistered suite: only the author can fix. Test removal: the owner may also approve.
+                note_hold(number, str(exc), retirements=os.environ.get(RETIREMENT_ENV, "")
+                          if isinstance(exc, TestRemoval) else None)
             attempted += 1
         else:
             attempted += 1

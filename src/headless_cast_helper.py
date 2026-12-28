@@ -252,6 +252,11 @@ def main(argv: list[str]) -> int:
         content_type = "application/vnd.apple.mpegurl" if ".m3u8" in url else "video/mp4"
 
         def load(callback_function):
+            # Until the app is up, PyChromecast defers the LOAD to its socket thread,
+            # where a reconnect's NotConnected is only logged and the LOAD is lost (#9746).
+            if (getattr(cast.status, "app_id", None) != DEFAULT_APP
+                    or MEDIA_NAMESPACE not in cast.socket_client.app_namespaces):
+                raise NotConnected("the media receiver app is not ready")
             if target is not None:
                 verify_target_uuid(host, target)
             return controller.play_media(url, content_type, title=title, stream_type=stream_type,

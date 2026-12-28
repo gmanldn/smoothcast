@@ -1,4 +1,5 @@
 """Audio meter memory and incremental pairing regression tests."""
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -27,19 +28,29 @@ class AudioMonitorAudioSelectionTests(unittest.TestCase):
     def test_stop_cancels_and_joins_the_owned_sampler(self):
         from task_runtime import Runtime
 
-        monitor = AudioMonitor()
-        runtime = Runtime()
-        with mock.patch.object(audio_monitor.subprocess, "Popen") as popen, \
-             mock.patch.object(audio_monitor.task_runtime, "shared", return_value=runtime):
-            popen.return_value.poll.return_value = None
-            monitor.start("unused.mkv", [])
-            thread, scope = monitor._thread, monitor._scope
-            self.assertIsNotNone(thread)
-            self.assertIsNotNone(scope)
-            monitor.stop()
-            self.assertTrue(scope.cancelled)
-            self.assertFalse(thread.is_alive())
-        self.assertTrue(runtime.shutdown())
+        # On Windows stop() first tree-kills through taskkill, which needs the real
+        # subprocess.Popen that this test replaces; stand in for it on every platform.
+        for tree_killed in (True, False):
+            with self.subTest(tree_killed=tree_killed):
+                monitor = AudioMonitor()
+                runtime = Runtime()
+                with mock.patch.object(audio_monitor.subprocess, "Popen") as popen, \
+                     mock.patch.object(audio_monitor.task_runtime, "shared", return_value=runtime):
+                    child = popen.return_value
+                    child.poll.return_value = None
+                    monitor.start("unused.mkv", [])
+                    thread, scope = monitor._thread, monitor._scope
+                    self.assertIsNotNone(thread)
+                    self.assertIsNotNone(scope)
+                    # After start(), which installs the real one on Windows.
+                    kill_tree = monitor._kill_tree = mock.Mock(return_value=tree_killed)
+                    monitor.stop()
+                    self.assertTrue(scope.cancelled)
+                    self.assertFalse(thread.is_alive())
+                    kill_tree.assert_called_once_with(child.pid)
+                    self.assertEqual(child.terminate.call_count, 0 if tree_killed else 1)
+                    child.wait.assert_called_once_with(timeout=2)
+                self.assertTrue(runtime.shutdown())
 
 
 class AudioMonitorPairingTests(unittest.TestCase):
@@ -407,3 +418,127 @@ def test_selected_audio_track_is_the_one_measured(tmp_path):
         assert sample is not None, f"track {track}: no sample"
         peaks[track] = sample.in_peak
     assert peaks[0] - peaks[1] == pytest.approx(20.0, abs=0.7), peaks
+
+
+def test_real_ffmpeg_analysis_keeps_no_readings_in_the_temp_dir(tmp_path, monkeypatch):
+    """#9836: the temp dir is often RAM (tmpfs); readings must not pile up there."""
+    import shutil
+    import subprocess
+    import time
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    wav = tmp_path / "long.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=300:sample_rate=44100",
+                    str(wav)], check=True, timeout=60)
+    scratch = tmp_path / "cast-mon-x"
+    scratch.mkdir()
+    monkeypatch.setattr(audio_monitor.tempfile, "mkdtemp", lambda prefix="": str(scratch))
+    monitor = AudioMonitor()
+    try:
+        monitor.start(wav, ["volume=-6dB"], reference=["anull"])
+        deadline = time.monotonic() + 60
+        while monitor.analyzed_until < 299.5 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        stored = sum(p.stat().st_size for p in scratch.iterdir())
+        sample = monitor.sample_at(299.0)
+    finally:
+        monitor.stop()
+    assert sample is not None and sample.out_peak_l is not None and sample.ref_rms is not None
+    # Only POSIX has FIFOs. Without os.mkfifo (Windows) ffmpeg writes the readings to
+    # files by design, so there the guarantee is that stop() removes them.
+    if hasattr(os, "mkfifo"):
+        assert stored < 4096, f"{stored} bytes left in the temp dir"
+    assert not scratch.exists()
+
+
+def test_without_fifos_the_reading_files_stay_bounded(tmp_path, monkeypatch):
+    """#9836: with no FIFOs (Windows) the readings are files; they must not pile up."""
+    import shutil
+    import subprocess
+    import time
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    wav = tmp_path / "long.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=300:sample_rate=44100",
+                    str(wav)], check=True, timeout=60)
+    scratch = tmp_path / "cast-mon-z"
+    scratch.mkdir()
+    cap = 512 * 1024
+    monkeypatch.setattr(audio_monitor.tempfile, "mkdtemp", lambda prefix="": str(scratch))
+    monkeypatch.setattr(audio_monitor, "_open_pipe", lambda path: None)
+    monkeypatch.setattr(audio_monitor, "_MAX_SCRATCH_BYTES", cap)
+    monitor = AudioMonitor()
+    largest = 0
+    try:
+        monitor.start(wav, ["volume=-6dB"], reference=["anull"])
+        deadline = time.monotonic() + 60
+        while monitor.analyzed_until < 299.5 and time.monotonic() < deadline:
+            stored = 0
+            for path in scratch.iterdir():
+                try:
+                    stored += path.stat().st_size
+                except FileNotFoundError:
+                    pass
+            largest = max(largest, stored)
+            time.sleep(0.005)
+        times = list(monitor._times)
+        segments = monitor._segment
+    finally:
+        monitor.stop()
+    assert segments >= 2 and times[-1] >= 299.5, (segments, times[-1:])
+    steps = [later - earlier for earlier, later in zip(times, times[1:])]
+    assert 0 < min(steps) and max(steps) < 0.2, (min(steps), max(steps))  # no gap at a seam
+    assert largest < 4 * cap, f"{largest} bytes of readings on disk"
+    assert not scratch.exists()
+
+
+def test_stopping_mid_analysis_is_prompt_and_leaves_nothing(tmp_path, monkeypatch):
+    """#9836: a decoder blocked on an unread pipe must not stall stop()."""
+    import shutil
+    import time
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    scratch = tmp_path / "cast-mon-y"
+    scratch.mkdir()
+    monkeypatch.setattr(audio_monitor.tempfile, "mkdtemp", lambda prefix="": str(scratch))
+    wav = tmp_path / "long.wav"
+    import subprocess
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=900:sample_rate=44100",
+                    str(wav)], check=True, timeout=60)
+    monitor = AudioMonitor()
+    monitor.start(wav, [])
+    proc = monitor._proc
+    assert proc is not None
+    deadline = time.monotonic() + 30
+    while monitor.analyzed_until <= 0 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    began = time.monotonic()
+    monitor.stop()
+    assert time.monotonic() - began < 1.5
+    assert proc.poll() is not None and not scratch.exists()
+
+
+def test_quieter_astats_reports_the_same_readings_as_the_full_one(tmp_path):
+    """#9836: trimming unused astats keys leaves every parsed record identical."""
+    import shutil
+    import subprocess
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    records = []
+    for index, astats in enumerate(("astats=metadata=1:reset=1", audio_monitor._ASTATS)):
+        target = tmp_path / f"{index}.txt"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=2:seed=1:amplitude=0.5",
+                        "-af", f"aformat=channel_layouts=stereo,asetnsamples=4096,{astats},"
+                        f"ametadata=mode=print:file={audio_monitor._filter_path(target)}",
+                        "-f", "null", "-"], check=True, timeout=60)
+        reader = audio_monitor._Reader(target)
+        while reader.poll():
+            pass
+        reader.finish()
+        reader.close()
+        records.append(reader.records)
+    assert records[0] == records[1] and set(records[0][0]) == {"pts", "rms", "peak", "l", "r", "pl", "pr"}

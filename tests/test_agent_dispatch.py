@@ -4,6 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import agent_dispatch as d
 
@@ -109,3 +111,87 @@ def test_release_log_round_trips_and_expires(tmp_path):
     assert d.load_released(log, now=1000.0 + 601) == {}
     log.write_text("not json")
     assert d.load_released(log, now=1.0) == {}
+
+
+# #9357: the merged sentence that closed a ticket, verbatim. GitHub ignores the negation.
+_HELD_OPEN = "This does not close #9062: it stays open for the private runner.\n\nRefs #9062"
+
+
+def test_negated_sentence_is_not_landed_anywhere(monkeypatch):
+    import agent
+    import agent_pick
+    closers, refs = d.parse_log(log(("6" * 40, 200, _HELD_OPEN)))
+    assert closers == {} and refs == {9062: 200.0}
+    assert agent_pick.landed_numbers(_HELD_OPEN) == set()
+    monkeypatch.setattr(agent, "git", lambda *a, **k: f"{'6' * 40}\x1f{_HELD_OPEN}\x1e\n")
+    assert agent.closing_commits(9062, "a..b") == set()
+
+
+@pytest.mark.parametrize("text", [
+    *(f"{word} #5" for word in ("close", "closes", "closed", "fix", "fixes", "fixed",
+                                "resolve", "resolves", "Resolved")),
+    "Not a refactor: fixes #5", "does not regress and fixes #5", "not only fixes #5",
+    "kept or not\n\nFixes #5", "This does not close #6. Fixes #5",
+])
+def test_real_closing_references_are_still_detected(text, monkeypatch):
+    import agent
+    import agent_pick
+    assert set(d.parse_log(log(("c" * 40, 200, text)))[0]) == {5}
+    assert agent_pick.landed_numbers(text) == {5}
+    monkeypatch.setattr(agent, "git", lambda *a, **k: f"{'c' * 40}\x1f{text}\x1e\n")
+    assert agent.closing_commits(5, "a..b") == {"c" * 40}
+
+
+@pytest.mark.parametrize("text", [
+    "doesn't fix #5", "will never resolve #5", "cannot close #5", "not yet fixed #5",
+    "does **not** close #5", "this does not\nclose #5", "lands without closes #5",
+])
+def test_negated_forms_are_not_landed(text):
+    assert d.parse_log(log(("c" * 40, 200, text)))[0] == {}
+
+
+@pytest.mark.parametrize("text", [
+    _HELD_OPEN, "fix: #5 crash", "Closes: #5", "FIXES owner/repo#5", "resolve\n#5",
+    "closed https://github.com/owner/repo/issues/5",
+])
+def test_ship_guard_refuses_what_github_acts_on(text, monkeypatch, capsys):
+    import agent
+    monkeypatch.setattr(agent, "git", lambda *a, **k: f"abc1234\x1f{text}\x1e\n")
+    assert agent.closing_text_refused() is True
+    assert "commit abc1234" in capsys.readouterr().out
+    assert agent.closing_text_refused({"PR body": text}, commits=False) is True
+
+
+def test_ship_guard_passes_plain_references(monkeypatch):
+    import agent
+    text = "fix: a prefix #5 and hotfix (Refs #5)\n\nRefs #5\nFast-gate: fixtures #5"
+    monkeypatch.setattr(agent, "git", lambda *a, **k: f"abc1234\x1f{text}\x1e\n")
+    assert agent.closing_text_refused({"PR title": "fix: x", "PR body": None}) is False
+
+
+@pytest.mark.parametrize("subject", ["test: gate it\n\nThis does not close #5.", "fix: #5 crash"])
+def test_queued_submission_refuses_before_any_push(subject, monkeypatch):
+    import agent
+    source = "a" * 40
+    branch = "sc/issue-5-x"
+    task = {"issue": 5, "branch": branch}
+    answers = {("branch", "--show-current"): branch, ("status", "--porcelain"): "",
+               ("rev-parse", "HEAD"): source}
+    monkeypatch.setattr(agent, "queued_receipt",
+                        lambda t: {"sha": source, "remote_sha": "", "pr": None})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda *a: True)
+    monkeypatch.setattr(agent, "branch_diff", lambda: [])
+    monkeypatch.setattr(agent, "queue_json", lambda *a: [])
+    monkeypatch.setattr(agent, "git", lambda *a, **k: (
+        f"abc1234\x1f{subject}\x1e\n" if "origin/develop..HEAD" in a else
+        subject.split("\n")[0] if a[0] == "log" else answers.get(a, "")))
+
+    def publish(*_args, **_kwargs):
+        raise AssertionError("published despite a closing keyword")
+
+    real_run = agent.subprocess.run
+    monkeypatch.setattr(agent.subprocess, "run", lambda cmd, *a, **k: (
+        publish() if "ls-remote" in cmd else real_run(cmd, *a, **k)))
+    monkeypatch.setattr(agent.agent_network, "remote_command", publish)
+    monkeypatch.setattr(agent, "gh_cli", publish)
+    assert agent.resume_queued_shipment(task) == 2

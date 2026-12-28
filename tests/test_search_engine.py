@@ -61,7 +61,7 @@ def test_filters_kind_year_artist(tmp_path):
     assert "Dancing Queen" in titles(idx.search("artist:abba"))
     assert titles(idx.search("kind:film")) == ["Alien"]
     groups = {g["type"] for g in idx.search("kind:show")["groups"]}
-    assert groups == {"shows"}
+    assert groups == {"shows", "episodes"}      # one show matched, so its episodes are listed too (#9328)
 
 
 def test_hostile_fts_syntax_never_raises(tmp_path):

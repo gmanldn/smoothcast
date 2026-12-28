@@ -11,6 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import library_folders as lf
 import library_index_v2 as li
+import js_slice
 import portal
 from cast_portal_queue import PortalQueueMixin
 from test_room_conformance import RoomHarness
@@ -159,12 +160,27 @@ def test_find_has_explicit_sources_and_recovery_controls():
         assert html.count(f'id="{ident}"') == 1
     assert 'role="search" aria-label="Search shared libraries"' in html
     assert 'id="youtubeSearch" type="button"' in html
-    assert 'SmartFind searches shared libraries, YouTube and configured torrent catalogues in parallel' in html
+    assert 'SmartFind searches shared libraries, configured torrent catalogues and YouTube in parallel' in html
     assert 'input.dispatchEvent(new Event("input"));run()' in html
     assert 'if(ul.children.length)out.append(h,ul)' in html
     assert 'if(current!==generation||csrf!==session)return;' in html
     assert 'No currently available matches. Turn off Available now' in html
 
+
+def test_shared_library_commands_explicitly_use_canonical_primary_style():
+    html = page()
+    for markup in (
+        'id="findBrowse" data-entry-action="true"',
+        'href="#uploadCard" data-entry-action="true"',
+        'href="#linkAcquisition" data-entry-action="true"',
+        'id="findPlaylistOpen" type="button" data-entry-action="true"',
+    ):
+        assert markup in html
+    renderer = html.split("  function item(it,type){", 1)[1].split("  // Open a playlist file", 1)[0]
+    for command in ("play", "add", "go", "all"):
+        assert f'{command}.dataset.entryAction="true"' in renderer
+    assert renderer.count('go.dataset.entryAction="true"') == 2
+    assert 'choice.className="tiny secondary"' in renderer
 
 
 def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
@@ -172,12 +188,15 @@ def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
     for ident in ("magnetSearch", "magnetResultsPanel"):
         assert html.count(f'id="{ident}"') == 1
     assert '<p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite">' in html
+    assert html.index('id="magnetLiveSummary"') < html.index('id="magnetResults"')
+    assert "Manual website searches" not in html and "magnetSearchLinks" not in html   # addons replaced them (#9462)
     assert 'id="magnetAuto"' not in html
     assert 'sc_magnet_fallback' not in html
     assert 'id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button>' in html
-    assert html.index('id="findInput"') < html.index('id="findSubmit"') < html.index('id="youtubeSearch"') < html.index('id="magnetSearch"')
-    assert 'id="youtubeSearch" type="button" class="secondary" aria-describedby=' in html
-    assert 'id="magnetSearch" type="button" class="secondary" aria-describedby=' in html
+    # Owner order (#10131): library, Magnet, YouTube; the two sources are compact pills.
+    assert html.index('id="findInput"') < html.index('id="findSubmit"') < html.index('id="magnetSearch"') < html.index('id="youtubeSearch"')
+    assert 'id="youtubeSearch" type="button" class="tiny secondary" aria-describedby=' in html
+    assert 'id="magnetSearch" type="button" class="tiny secondary" aria-describedby=' in html
     assert html.count('input.addEventListener("sc-find-external",request)') == 2
     assert 'sc-youtube-miss' not in html and 'sc-local-miss' not in html
     assert 'input.dispatchEvent(new Event("sc-find-external"))' in html
@@ -189,8 +208,7 @@ def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
 def test_explicit_smartfind_completion_once_and_magnet_cascade():
     html = page()
-    start = html.index("  function submitFind(){")
-    source = html[start:html.index("  if(form)form.addEventListener", start)]
+    source = js_slice.functions(html, "submitFind")
     harness = r"""
 const assert=require("node:assert/strict");
 let csrf="paired",events=[],local=0,kind="film",availableOnly=true;
@@ -257,7 +275,7 @@ async function post(url,body){
     if(mode==="delay")return new Promise(resolve=>{resolveOld=resolve});
   }
   return {results:[{id:"a".repeat(40),title:"Open film",kind:"film"}],
-          ...(url.endsWith("magnets")&&mode==="error"?{unavailable_sources:["archive"]}:{})};
+          ...(url.endsWith("magnets")&&mode==="error"?{incomplete:true}:{})};
 }
 async function postMagnetStream(body,signal,onSource){
   if(mode==="delayed-stream"){
@@ -265,11 +283,13 @@ async function postMagnetStream(body,signal,onSource){
     return new Promise(resolve=>{resolveMagnetStream=resolve});
   }
   calls.push(["/api/search/magnets",body.q]);
-  onSource({results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive"}]});
-  return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive"}],
-          ...(mode==="error"?{unavailable_sources:["archive"]}:{})};
+  onSource({results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Fixture Streams"}]});
+  return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Fixture Streams"}],
+          ...(mode==="error"?{incomplete:true}:{}),
+          ...(mode==="held"?{incomplete:true,discovery_error:"Magnet search is busy. Try again shortly."}:{})};
 }
 const input=$("findInput"),tick=()=>new Promise(resolve=>setImmediate(resolve));
+const copiedMagnets=[];async function copyField(field){copiedMagnets.push(field.value);return true}
 const event=type=>input.dispatchEvent(new Event(type));
 """
     checks = r"""
@@ -278,12 +298,14 @@ const event=type=>input.dispatchEvent(new Event(type));
   event("sc-find-submit");event("sc-find-external");await tick();
   assert.deepEqual(calls.map(c=>c[0]),["/api/search/youtube","/api/search/magnets"]);
   assert.equal($("magnetResults").querySelectorAll(".queue-item").length,1);
+  mode="held";event("sc-find-submit");event("sc-find-external");await tick();
+  assert.match($("magnetSearchStatus").textContent,/^1 magnet result\. .*Incomplete search: Magnet search is busy/);
   for(const next of ["hit","error","unavailable"]){
     calls=[];mode=next;linkCapabilities.youtube_search=next!=="unavailable";
     event("sc-find-submit");event("sc-find-external");await tick();
     const expected=next==="unavailable"?["/api/search/magnets"]:["/api/search/youtube","/api/search/magnets"];
     assert.deepEqual(calls.map(c=>c[0]),expected);
-    if(next==="error")assert.match($("magnetSearchStatus").textContent,/Incomplete search: Internet Archive unavailable/);
+    if(next==="error")assert.match($("magnetSearchStatus").textContent,/Incomplete search: one of the addons did not answer/);
     if(next==="unavailable")assert.doesNotMatch($("magnetSearchStatus").textContent,/Incomplete search/);
     if(next==="hit"){
       assert.equal($("youtubeResults").children.length,1);
@@ -321,7 +343,25 @@ const event=type=>input.dispatchEvent(new Event(type));
   assert.match($("magnetSearchStatus").textContent,/1 result found/,"progress is announced while later sources are still pending");
   const progressiveList=created.find(element=>element.className.includes("find-progress-results"));
   assert.equal(progressiveList.children.length,1);
+  const sameRow=progressiveList.children[0];
+  staleSource({results:[{id:"c".repeat(40),title:"First streamed result"}]});
+  assert.equal(progressiveList.children.length,1,"repeated source event must not duplicate a row");
+  assert.equal(progressiveList.children[0],sameRow,"do not replace a streamed row");
+  const firstCopy=progressiveList.children[0].children[1].children[0];
+  assert.deepEqual(progressiveList.children[0].children[1].children.map(button=>button.textContent),["Copy magnet"],
+    "a row still arriving can be copied, never queued or cast");
+  firstCopy.dispatchEvent(new Event("click"));await tick();
+  assert.deepEqual(copiedMagnets,["magnet:?xt=urn:btih:"+"c".repeat(40)]);
+  assert.equal(firstCopy.textContent,"Copied");
+  staleSource({results:Array.from({length:50},(_,i)=>({id:i.toString(16).padStart(40,"0"),title:"Fixture "+i}))});
+  const budget=50-$("magnetResults").querySelectorAll(".queue-item").length;
+  assert.equal(progressiveList.children.length,budget,"previous and incoming rows share one cap");
+  staleSource({results:[{id:"c".repeat(40),title:"Updated existing row"},{id:"not-a-hash",title:"Invalid"}]});
+  assert.equal(progressiveList.children.length,budget);
+  assert.equal(progressiveList.children[0]._title.textContent,"Updated existing row");
   input.value="Replacement query";event("input");
+  firstCopy.dispatchEvent(new Event("click"));await tick();
+  assert.equal(copiedMagnets.length,1,"superseded rows cannot copy");
   assert.equal(streamSignal.aborted,true,"superseded stream is cancelled");
   staleSource({results:[{id:"c".repeat(40),title:"Stale result"}]});
   assert.equal(progressiveList.children.length,0,"supersession clears partial results and the old stream cannot repaint them");
@@ -446,6 +486,8 @@ const document={createElement:()=>new Element(),activeElement:null};
 const input=$("findInput"),search=$("magnetSearch"),panel=$("magnetResultsPanel"),status=$("magnetSearchStatus"),out=$("magnetResults");
 let csrf="paired",linkCapabilities={magnet_search:true,magnet:true},linkStorageAvailable=true,calls=[],fail=true,refreshes=0;
 const clock=()=>"90 seconds",groupOpen={},kindFilter="",lastStatus="",staleNote="";
+// Harvest follow-ups (#9183) wait up to minutes: record them so a test fires them itself.
+const timers=[],setTimeout=(fn,ms)=>timers.push({fn,ms}),clearTimeout=()=>{};
 async function refresh(){refreshes++}
 async function post(url,body){calls.push({url,body});if(fail){fail=false;throw Error("response lost")}return {message:"Download accepted; Up Next updates when ready"}}
 async function postMagnetStream(){return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}]}}
@@ -480,7 +522,7 @@ def test_magnet_find_add_retries_the_same_up_next_request_without_consent():
                    text=True, check=True, timeout=30)
 
 
-def _run_find(script: str) -> None:
+def _check_find(script: str) -> None:
     html = page()
     start = html.index('(()=>{\n  const input=$("findInput"),button=$("magnetSearch")')
     end = html.index("\n})();", start) + len("\n})();")
@@ -490,7 +532,7 @@ def _run_find(script: str) -> None:
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
 def test_search_dropped_by_a_restart_rejoins_and_shows_results():
-    _run_find(r"""
+    _check_find(r"""
 let sent=0,rejoined=0;
 postMagnetStream=async()=>{if(++sent===1)throw Object.assign(Error("Session expired"),{status:401});
   return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}]}};
@@ -507,7 +549,7 @@ async function rejoinForSearch(){rejoined++;csrf="rejoined";return true}
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
 def test_title_named_with_extra_words_is_searched_for_downloads():
-    _run_find(r"""
+    _check_find(r"""
 const sent=[];
 postMagnetStream=async body=>{sent.push(body.q);return sent.length===1
   ?{results:[],works:[{kind:"film",title:"Open film",year:2009,match_rank:0},
@@ -563,36 +605,10 @@ def test_find_kind_chip_shows_reason_and_overrides_in_session_only():
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
-def test_cached_magnet_source_link_updates_without_untrusted_urls():
-    html = page()
-    start = html.index("  function catalogueId(result){")
-    source = html[start:html.index("  function retainUnavailableRows", start)]
-    checks = r"""
-const assert=require("node:assert/strict");
-const anchor={};
-updateSourceLink(anchor,{source:"Cached archive",provider:"archive",archive_id:"open-film"});
-assert.equal(anchor.href,"https://archive.org/details/open-film");
-assert.equal(anchor.hidden,false);
-updateSourceLink(anchor,{source:"Cached archive",provider:"archive",archive_id:"../unsafe"});
-assert.equal(anchor.href,"");assert.equal(anchor.hidden,true);
-updateSourceLink(anchor,{source:"Cached webtorrent",provider:"webtorrent"});
-assert.equal(anchor.href,"https://webtorrent.io/free-torrents");
-assert.equal(anchor.hidden,false);
-updateSourceLink(anchor,{source:"Cached archive",provider:"webtorrent",archive_id:"open-film"});
-assert.equal(anchor.hidden,true);
-updateSourceLink(anchor,{source:"Internet Archive",archive_id:"new-film"});
-assert.equal(anchor.href,"https://archive.org/details/new-film");
-assert.equal(anchor.hidden,false);
-"""
-    subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
-    assert "updateSourceLink(entry.source,result)" in html
-
-
-@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
 def test_related_results_do_not_masquerade_as_matching_work():
     html = page()
     start = html.index("  const groupKind=result=>")
-    source = html[start:html.index("  function catalogueId", start)]
+    source = html[start:html.index("  function boundedMagnetRows", start)]
     checks = r"""
 const assert=require("node:assert/strict");
 const kindNames={film:"Film",show:"TV show",book:"Book",music:"Music"};
@@ -607,21 +623,20 @@ assert.equal(workSummary(null),"");
 """
     subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
     assert 'box.open=groupOpen[kind]??(kind!=="related")' in html
-    assert 'workSummary(response.work)+relatedOnly' in html
+    assert 'matched+relatedOnly' in html
+    assert 'summary.textContent=workSummary(response?.work)' in html
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
-def test_catalogue_outage_marks_previous_rows_stale_and_reports_failure():
+def test_addon_outage_marks_previous_rows_stale_and_reports_failure():
     html = page()
-    start = html.index("  function retainUnavailableRows")
-    retain = html[start:html.index("  // #8070:", start)]
-    start = html.index("  function coverageNote")
-    coverage = html[start:html.index("  // #8070:", start)]
+    retain = js_slice.functions(html, "retainUnavailableRows")
+    coverage = js_slice.functions(html, "coverageNote")
     checks = r"""
 const assert=require("node:assert/strict");
 const magnetResultLimit=50;
-const row={remove(){throw Error("reviewed row should survive outage")}};
-const entry={row,provider:"archive",kind:"film",meta:{},freshMeta:"Original observation"};
+const row={remove(){throw Error("a shown row should survive an addon outage")}};
+const entry={row,kind:"film",meta:{},freshMeta:"Original observation"};
 const rows=new Map([["a",entry]]),seen=new Set(),groups={film:[]};
 const response={discovery_error:"Magnet discovery could not complete. Try again."};
 assert.equal(retainUnavailableRows(rows,seen,groups,response),1);
@@ -629,7 +644,37 @@ assert.equal(groups.film[0],row);
 assert.match(entry.meta.textContent,/Previous result; seed count not refreshed/);
 assert.match(coverageNote(response),/Incomplete search/);
 assert.equal(coverageNote({}),"");
+const partial=coverageNote({incomplete:true});
+assert.match(partial,/one of the addons did not answer. The others may have more results/);
+for(const reason of ["Magnet search is busy. Try again shortly.","Your addons did not answer. Try again shortly."]){
+  assert.equal(coverageNote({incomplete:true,discovery_error:reason}),"Incomplete search: "+reason);
+}
 """
     subprocess.run(["node", "-"], input=retain + coverage + checks,
                    text=True, check=True, timeout=30)
-    assert 'response.discovery_error?"No fresh catalogue results."' in html
+    assert 'response.discovery_error&&!results.length?"No fresh results."' in html
+
+
+def test_find_header_is_one_field_with_clear_info_and_smartfind():
+    """#10131: SmartFind and Clear are the only header buttons; the rest fold in."""
+    html = page()
+    start = html.index('<div class="find-field">')
+    field = html[start:html.index("</form>", start)]
+    order = [field.index(f'id="{ident}"') for ident in ("findInput", "findClear", "findSubmit")]
+    assert order == sorted(order) and field.count("<button") == 2
+    assert 'id="findClear" type="button" class="find-icon" aria-label="Clear search and filters" title="Clear (Esc)" hidden>' in field
+    assert '<label for="findInput" class="sr-only">' in html
+    assert "find-sources" not in html[html.index('id="findPanel"'):html.index('id="peoplePanel"')]
+    pills = html[html.index('<div class="find-pills">'):html.index('id="magnetAvailability"')]
+    assert pills.index('id="findSourcePills"') < pills.index('id="magnetSearch"') < pills.index('id="youtubeSearch"') < pills.index('id="findChips"') < pills.index('id="findInfo"')
+    assert 'id="findInfo" type="button" class="find-icon" aria-label="Online sources and what SmartFind sends" aria-expanded="false" aria-controls="findInfoPop">' in pills
+    # The popover holds the two source choices and the privacy note (#10133).
+    popover = pills[pills.index('<div id="findInfoPop" class="find-popover" hidden>'):]
+    assert popover.index('id="findUseMagnet" type="checkbox" checked') < popover.index('id="findUseYoutube" type="checkbox" checked') < popover.index('<p id="smartFindHint" class="field-hint">')
+    assert 'aria-pressed="true">Magnet</button>' in pills and 'aria-pressed="true">YouTube</button>' in pills
+
+
+def test_find_result_sections_run_library_magnet_youtube():
+    html = page()
+    order = [html.index(f'id="{ident}"') for ident in ("findResults", "magnetResultsPanel", "youtubeResultsPanel", "findOnlineOffers")]
+    assert order == sorted(order)

@@ -1,4 +1,7 @@
+import pytest
+
 import headless_owner as ho
+from headless_takeover import Caster
 
 
 class FakeReceiver:
@@ -165,7 +168,7 @@ def test_finish_with_autonext_plays_the_next_queue_item():
 
 
 def test_finish_without_a_next_item_goes_idle_and_keeps_the_receiver():
-    o, r, status, rw = watched_owner()  # desktop default: autonext off
+    o, r, status, rw = watched_owner(settings=lambda: {"autonext": False})
     o.handle("play", {"media": "a"})
     status.on_event(rw.WatchEvent(rw.FINISHED, "a"))
     pb = o.snapshot()["playback"]
@@ -670,3 +673,216 @@ def test_confirmed_relinquishment_cannot_offer_retry_before_external_observation
         assert ("load", "b") not in r.calls and ("stop",) not in r.calls
         assert r.calls.count(("retire",)) == 1
         assert w.feed(sample) is None
+
+
+def _loading_owner():
+    class Audio(FakeReceiver):
+        muted = False
+
+        def set_muted(self, muted):
+            self.muted = muted
+            return self._do("muted", muted)
+
+        volume = 50
+
+        def set_volume(self, level):
+            self.volume = round(level * 100)
+            return self._do("volume", level)
+
+        def audio(self):
+            return {"muted": self.muted, "volume": self.volume}
+
+        def refresh_audio(self):
+            return self.audio()
+
+    work, r = [], Audio()
+    o = ho.HeadlessOwner(port=r, spawn=work.append)
+    assert o.handle("play", {"media": "a"})["accepted"]  # LOAD queued, not yet run
+    return o, r, work
+
+
+def test_volume_and_mute_during_a_load_are_held_and_the_latest_applies_after_it():
+    """#9579: an EQ or compressor restream must not answer "still starting this"."""
+    o, r, work = _loading_owner()
+    for level in (0.2, 0.3, 0.4):
+        assert o.handle("volume", {"level": level}) == {"accepted": True, "command": "volume"}
+    assert o.handle("mute", {"muted": None}) == {"accepted": True, "command": "mute"}
+    assert r.calls == []  # nothing races the LOAD
+    work.pop()()
+    assert r.calls == [("load", "a"), ("muted", True), ("volume", 0.4)]  # mute on goes first
+    assert not o.loading()
+
+
+def test_two_mute_toggles_during_a_load_cancel_and_a_value_then_toggle_inverts():
+    o, r, work = _loading_owner()
+    o.handle("mute", {"muted": None})
+    o.handle("mute", {"muted": None})
+    work.pop()()
+    assert r.calls == [("load", "a"), ("muted", False)]  # latest wins, as an explicit value
+    o, r, work = _loading_owner()
+    o.handle("mute", {"muted": True})
+    o.handle("mute", {"muted": None})
+    work.pop()()
+    assert r.calls == [("load", "a"), ("muted", False)]
+
+
+def test_a_held_volume_is_dropped_on_detach_and_a_refusal_is_reported():
+    o, r, work = _loading_owner()
+    o.handle("volume", {"level": 0.5})
+    o.detach()
+    work.pop()()
+    assert not [call for call in r.calls if call[0] == "volume"]
+    o, r, work = _loading_owner()
+    o.handle("volume", {"level": 0.5})
+    r.set_volume = lambda level: False
+    work.pop()()
+    assert "volume change" in o.last_error and not o.loading()
+
+
+def test_stop_and_a_failed_load_forget_held_audio():
+    o, r, work = _loading_owner()
+    o.handle("volume", {"level": 0.9})
+    assert o.handle("stop", {})["accepted"]
+    work.pop()()
+    assert not [call for call in r.calls if call[0] == "volume"]
+    o, r, work = _loading_owner()
+    o.handle("volume", {"level": 0.9})
+    r.ok = False
+    work.pop()()
+    assert r.calls == [("load", "a")]
+
+
+def test_a_superseding_cast_forgets_held_audio_but_a_restream_keeps_it():
+    for media, applied in (("b", []), ("a", [("volume", 0.9)])):
+        o, r, work = _loading_owner()
+        o.handle("volume", {"level": 0.9})
+        assert o.handle("play", {"media": media})["accepted"]
+        work.pop()()
+        assert [call for call in r.calls if call[0] == "volume"] == applied
+
+
+def test_held_mute_on_goes_first_and_unmute_goes_last():
+    for muted, order in ((True, ["muted", "volume"]), (False, ["volume", "muted"])):
+        o, r, work = _loading_owner()
+        o.handle("volume" if muted else "mute", {"level": 0.3} if muted else {"muted": muted})
+        o.handle("mute" if muted else "volume", {"muted": muted} if muted else {"level": 0.3})
+        work.pop()()
+        assert [call[0] for call in r.calls[1:]] == order
+
+
+def test_a_stale_or_overtaken_volume_is_not_applied_and_an_earlier_error_survives():
+    o, r, work = _loading_owner()
+    o.handle("volume", {"level": 0.9})
+    r.volume = 10  # turned down on the TV
+    work.pop()()
+    assert r.calls == [("load", "a")]
+    o, r, work = _loading_owner()
+    now = [0.0]
+    o._clock = lambda: now[0]
+    o.handle("volume", {"level": 0.3})
+    now[0] = 1000.0
+    work.pop()()
+    assert r.calls == [("load", "a")]
+    o, r, work = _loading_owner()
+    o.handle("volume", {"level": 0.3})
+    o.last_error = "earlier"
+    r.set_volume = lambda level: False
+    work.pop()()
+    assert o.last_error == "earlier"
+
+
+def test_the_cast_session_survives_restarts_and_ends_with_the_cast():
+    class Port(FakeReceiver):
+        forgotten = 0
+
+        def forget_generated(self):
+            self.forgotten += 1
+
+        def load(self, media, start=0.0):
+            return True
+
+        def reload_at_seek(self, _position):
+            return True
+
+        def position(self):
+            return 42.0
+
+        def choose_subtitle(self, _media, **_kw):
+            return True
+
+    port = Port()
+    owner = ho.HeadlessOwner(port=port)
+    owner.handle("play", {"media": "a"})
+    first, forgot = owner.cast_session, port.forgotten
+    assert owner.handle("subtitles", {"index": 0})["accepted"]
+    assert owner.handle("seek", {"position": 9.0})["accepted"]
+    assert (owner.cast_session, port.forgotten) == (first, forgot)
+    assert owner.handle("stop", {})["accepted"]
+    assert owner.cast_session == first + 1
+    owner.handle("play", {"media": "a"})
+    assert owner.cast_session == first + 2 and port.forgotten == forgot + 2
+    owner.detach()
+    assert owner.cast_session == first + 3
+
+
+def test_a_subtitle_change_restarts_where_the_film_is_not_at_the_last_report():
+    class Port(FakeReceiver):
+        starts = []
+
+        def load(self, media, start=0.0):
+            self.starts.append(start)
+            return True
+
+        def position(self):
+            return 40.0  # the only report so far: the LOAD's
+
+        def playback_display(self, _media):
+            return 81.0, 1.0, "PLAYING"
+
+        def choose_subtitle(self, _media, **_kw):
+            return True
+
+    port = Port()
+    owner = ho.HeadlessOwner(port=port)
+    owner.handle("play", {"media": "a"})
+    assert owner.handle("subtitles", {"index": 0})["accepted"]
+    assert port.starts[-1] == 81.0
+
+
+def test_a_casters_recast_of_a_removed_item_forgets_its_old_successor():
+    """#9835: the web page plays with a caster, which skips ``_receiver_command``."""
+    o, r, status, rw = watched_owner(settings=lambda: {"autonext": True})
+    caster = Caster("session-1", "Bob")
+    assert o.handle("play", {"media": "a"}, caster=caster)["accepted"]
+    assert o.room.command({"kind": "remove", "key": "rm", "item": "a"})["ok"]
+    assert o.handle("play", {"media": "a"}, caster=caster)["accepted"]
+    status.on_event(rw.WatchEvent(rw.FINISHED, "a"))
+    assert ("load", "b") not in r.calls
+
+
+@pytest.mark.parametrize("before,command,args", [
+    ((), "resume", {}), ((), "pause", {}), ((), "seek", {"position": 5.0}),
+    (("pause",), "pause", {}), (("pause",), "resume", {})])
+def test_the_queue_advances_again_after_a_refused_stop_and_a_later_command(before, command, args):
+    """#9835: whoever plays, pauses or seeks after a refused Stop is watching on."""
+    o, r, status, rw = watched_owner(settings=lambda: {"autonext": True})
+    assert o.handle("play", {"media": "a"})["accepted"]
+    for first in before:
+        assert o.handle(first, {})["accepted"]
+    r.ok = False
+    assert not o.handle("stop", {})["accepted"]
+    r.ok = True
+    assert o.handle(command, args)["accepted"]
+    status.on_event(rw.WatchEvent(rw.FINISHED, "a"))
+    assert ("load", "b") in r.calls
+
+
+def test_a_refused_stop_and_refused_later_command_still_do_not_advance():
+    o, r, status, rw = watched_owner(settings=lambda: {"autonext": True})
+    assert o.handle("play", {"media": "a"})["accepted"]
+    r.ok = False
+    assert not o.handle("stop", {})["accepted"]
+    assert not o.handle("seek", {"position": 5.0})["accepted"]
+    r.ok = True
+    status.on_event(rw.WatchEvent(rw.FINISHED, "a"))
+    assert ("load", "b") not in r.calls

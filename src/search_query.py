@@ -6,9 +6,9 @@ import re
 import unicodedata
 
 MAX_QUERY = 200
-FILTER_KEYS = ("kind", "on", "year", "artist", "album")
+FILTER_KEYS = ("kind", "on", "year", "artist", "album", "show")
 KINDS = {"film", "show", "music", "video", "photo"}
-_FILTER = re.compile(r"(?i)\b(kind|on|year|artist|album):(\"[^\"]*\"|\S+)")
+_FILTER = re.compile(r"(?i)\b(kind|on|year|artist|album|show):(\"[^\"]*\"|\S+)")
 
 
 @dataclass
@@ -42,12 +42,22 @@ def normalise(text: object) -> str:
     return " ".join(value.split())
 
 
+def show_key(name: object) -> str:
+    """The form a show name is compared in: whitespace collapsed, double quotes dropped.
+
+    ``show:"Name"`` cannot carry a double quote, so both sides drop them.
+    """
+    return " ".join(str(name or "").replace('"', "").split())
+
+
 def parse(text: object) -> Query:
     raw = unicodedata.normalize("NFKC", str(text or ""))[:MAX_QUERY]
     filters: dict[str, str] = {}
 
     def take(match: re.Match) -> str:
-        filters[match.group(1).lower()] = normalise(match.group(2).strip('"'))
+        key, value = match.group(1).lower(), match.group(2).strip('"')
+        # A show is matched by its exact stored name (see show_key), so keep its accents and case.
+        filters[key] = show_key(value) if key == "show" else normalise(value)
         return " "
 
     rest = _FILTER.sub(take, raw)

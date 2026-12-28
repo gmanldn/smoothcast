@@ -17,8 +17,6 @@ GAPS: dict[str, dict[str, str]] = {
             'Fails on the Windows lane (test assumes POSIX paths, HOME or file semantics, or a networked fixture); cause tracked in #7134.',
         'test_external_cover.py::test_browser_external_view_retains_opaque_cover_token':
             'Fails on the Windows lane (test assumes POSIX paths, HOME or file semantics, or a networked fixture); cause tracked in #7134.',
-        'test_selective_mutation.py::test_baseline_passes_and_every_mutant_is_killed':
-            'Fails on the Windows lane (test assumes POSIX paths, HOME or file semantics, or a networked fixture); cause tracked in #7134.',
         'test_apt_publish.py::test_interrupted_publish_never_exposes_a_partial_tree':
             'Fails on the Windows lane (test assumes POSIX paths, HOME or file semantics, or a networked fixture); cause tracked in #7134.',
         'test_apt_publish.py::test_publish_switches_atomically_and_keeps_last_known_good':

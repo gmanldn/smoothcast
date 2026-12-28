@@ -103,6 +103,10 @@ class MeshModelError(ValueError):
     """Untrusted mesh data is malformed, oversized or from an unknown version."""
 
 
+class UnsupportedProtocolError(MeshModelError):
+    """A peer speaks a newer mesh protocol than this build (#9320)."""
+
+
 # ---------------------------------------------------------------------------
 # Field validators
 
@@ -486,7 +490,7 @@ def parse_record(raw: object) -> NodeRecord:
     data = _obj(raw, "record")
     version = _int(data.get("v"), "protocol version", 1, 65535)
     if version not in SUPPORTED_PROTOCOLS:
-        raise _fail(f"unsupported mesh protocol version {version}")
+        raise UnsupportedProtocolError(f"unsupported mesh protocol version {version}")
     protocols = sorted(set(_int(item, "protocol", 1, 65535)
                            for item in _list(data.get("protocols", [version]),
                                              "protocols", MAX_PROTOCOLS)))

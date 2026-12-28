@@ -143,6 +143,21 @@ class MeshLibrary:
         with self._lock:
             return {o["origin_id"]: o for o in self.store.origins()}
 
+    def playlist(self, text: object, hint: str = "") -> dict:
+        """A visitor's playlist file matched to this computer's shared folders (#8199)."""
+        import playlist_match
+        shared = [f.id for f in self.indexer._folders if f.shared]
+        with self.indexer._lock:
+            return playlist_match.match(self.indexer._conn, shared, text, hint)
+
+    def recent(self, now: float | None = None) -> dict:
+        """Recently added on this computer, from its shared folders only (#9329)."""
+        import library_recent
+        shared = [f.id for f in self.indexer._folders if f.shared]
+        with self.indexer._lock:
+            found = library_recent.rows(self.indexer._conn, shared, time.time() if now is None else now)
+        return {"days": library_recent.DAYS, "items": library_recent.items(found)}
+
     # -- browsing "Libraries on the network" ------------------------------
     def libraries(self) -> dict:
         shared = [f for f in self.indexer._folders if f.shared]
@@ -309,6 +324,11 @@ class MeshLibrary:
                               "duration": row[2]})
         return found
 
+    def computer_name(self, origin: str) -> str:
+        """The name a person knows that computer by, or "" when it has none."""
+        with self._lock:
+            return (self.store.origin(origin) or {}).get("name") or ""
+
     def remote_source(self, key: str) -> dict | None:
         sources = self.remote_sources(key)
         return sources[0] if sources else None
@@ -370,7 +390,8 @@ class MeshLibrary:
                 continue
             with self._lock:
                 self.store.touch_origin(pid, str(peer.get("name", "")), now)
-                due = now - self._poll_times.get(pid, 0.0) >= 30.0
+                # With the manager's 10 s tick this stays inside the 30 s one-library budget (#9317).
+                due = now - self._poll_times.get(pid, 0.0) >= 10.0
                 if due:
                     self._poll_times[pid] = now
             if due:

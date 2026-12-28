@@ -29,7 +29,7 @@ _PANEL = r"""<section id="hostFolders" class="preference-map" hidden aria-labell
 <button id="hostSubtitleFileChoose" type="button" class="secondary">Choose file…</button>
 <button id="hostSubtitleFileClear" type="button" class="secondary">Back to Auto</button></section>
 <section aria-label="Playlist settings"><h5>Playlists</h5>
-<p class="field-hint">Load an .m3u playlist into the queue, or save the queue as one. Saving never replaces an existing file.</p>
+<p class="field-hint">Load a playlist (.m3u, .pls or .xspf) into the queue, or save the queue as an .m3u. Saving never replaces an existing file.</p>
 <label for="hostPlaylistName">Playlist file name</label>
 <input id="hostPlaylistName" type="text" maxlength="120" value="smoothcast_playlist.m3u">
 <button id="hostPlaylistLoad" type="button" class="secondary">Load playlist…</button>

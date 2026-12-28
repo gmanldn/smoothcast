@@ -1,4 +1,4 @@
-"""The auto-trim volumedetect measurement is cached (issue #235); no real ffmpeg."""
+"""The volumedetect measurement is cached (issue #235) and casting never runs it; no real ffmpeg."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -146,7 +146,7 @@ class VolumeCacheTests(unittest.TestCase):
                     audio_profile="dialogue", subs_file=None, burn_subs=False, title="Film")
             self.assertTrue(session.used_software_fallback)
             self.assertEqual(popen.call_count, 3)   # VAAPI attempt, libx264 retry, catt
-            self.assertEqual(len(volume_runs), 1, "retry must reuse the measurement")
+            self.assertEqual(volume_runs, [], "casting must not measure or boost the soundtrack")
 
 
 if __name__ == "__main__":

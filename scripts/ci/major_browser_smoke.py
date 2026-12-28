@@ -33,17 +33,22 @@ ROOT = Path(__file__).resolve().parents[2]
 JOURNEYS = "tests/test_major_browser_journeys*.py"
 # The existing real-browser suites join the gate whole: every case must pass, none may skip.
 EXISTING_BROWSER_SUITES = (
+    "tests/test_portal_update_reserve_9799.py",
     "tests/test_compact_video_audio_panes.py",
     "tests/test_portal_queue_browser.py",
+    "tests/test_portal_button_tags_browser.py",
+    "tests/test_portal_guest_playback_browser.py",
     "tests/test_portal_refresh_browser.py",
     "tests/test_portal_screens_browser.py",
     "tests/test_portal_guest_upload_smoke.py",
     "tests/test_portal_live_poster.py",
     "tests/test_live_pane_contract.py",
+    "tests/test_resume_timeline_browser.py",
     "tests/test_portal_live_external.py",
     "tests/test_portal_audio_tab_browser.py",
     "tests/test_portal_mix_projects_ui.py",
     "tests/test_add_queue_find_controls.py",
+    "tests/test_live_link_box.py",
     "tests/test_portal_local_listening_6382.py",
     "tests/test_sender_companion.py",
     "tests/test_external_identify.py",
@@ -66,10 +71,20 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_pane_brand_frames.py",
     "tests/test_guest_cast_now_confirm.py",
     "tests/test_web_controls_browser.py",
+    "tests/test_album_browser.py",
+    "tests/test_playlist_browser.py",
+    "tests/test_library_recent_browser.py",
+    "tests/test_show_episodes_browser.py",
     "tests/test_portal_blade_rail_browser.py",
     "tests/test_portal_local_preview_first_frame_4410.py",
     "tests/test_update_restart_now_9048.py",
     "tests/test_resume_timeline_marker.py",
+    "tests/test_youtube_more_results_browser.py",
+    "tests/test_youtube_captions_browser.py",
+    "tests/test_find_movies_first_browser.py",
+    "tests/test_portal_home_dialogs.py",
+    "tests/test_portal_mute_state.py",
+    "tests/test_donate.py",
 )
 BROWSER_SHARDS = 8
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"

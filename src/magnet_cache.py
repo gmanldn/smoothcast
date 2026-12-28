@@ -46,6 +46,10 @@ class Cache:
             while len(self._rows) > self.size:
                 self._rows.popitem(last=False)
 
+    def discard(self, key: tuple) -> None:
+        with self._lock:
+            self._rows.pop(key, None)
+
     def lookup(self, identity: str) -> dict | None:
         """Copy an exact, unexpired public search result without retaining a new query."""
         with self._lock:

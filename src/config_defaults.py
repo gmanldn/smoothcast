@@ -46,7 +46,8 @@ DEFAULTS: dict = {
     "burn_subs": False,
     "jank_watchdog": False,  # opt-in main-loop stall diagnostics (#442)
     "direct": True,
-    "autonext": False,
+    "autonext": True,  # == settings.DEFAULT_AUTO_NEXT (tested); importing it here is a cycle.
+    "skip_intro_auto": False,  # Skip chapter-marked intros and recaps without a press (#9330).
     "idle_join_slate": False,  # opt-in join QR on the TV after playback ends (#420)
     "auto_shutdown": False,
     "notifications": True,  # In-app toasts and console; no OS dock counters (#543)

@@ -20,6 +20,7 @@ import review_tripwires as review
      "@pytest.mark.parametrize('kind', ['new'])\ndef test_a():\n assert x\n",
      {"test-parameterization-changed"}),
     ("def test_a():\n assert x\n", "def test_a():\n pytest.skip('later')\n assert x\n", {"test-disabled"}),
+    ("def test_a():\n assert x\n", "@SKIP_UNLESS_PERF\ndef test_a():\n assert x\n", {"test-disabled"}),
     ("class TestA:\n def test_a(self):\n  assert x\n", "@pytest.mark.skip\nclass TestA:\n def test_a(self):\n  assert x\n", {"test-disabled"}),
     ("def test_a():\n assert x\n", "def test_a():\n assert x\ndef test_a():\n assert x\n", {"test-scope-shadowed"}),
     ("def test_a():\n with pytest.raises(ValueError): work()\n", "def test_a():\n work()\n", {"assertion-count-reduced"}),

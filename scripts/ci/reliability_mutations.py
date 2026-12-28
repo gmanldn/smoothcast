@@ -7,6 +7,7 @@ This is a bounded diagnostic, not a substitute for exact-SHA qualification.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -14,6 +15,9 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+
+import process_budget
+import pytest_permit
 
 
 @dataclass(frozen=True)
@@ -30,9 +34,9 @@ MUTATIONS = (
              "cfg = {**self._cfg, **live}",
              "cfg = dict(self._cfg)",
              "tests/test_cast_receiver_port_switch.py::test_live_room_audio_settings_reach_each_new_headless_encoder"),
-    Mutation("audio-compressor-preset-ignored", "src/streamer.py",
-             "return dialogue_compressor.settings_for(name) if name in dialogue_compressor.PRESETS else None",
-             "return None",
+    Mutation("audio-compressor-preset-ignored", "src/settings.py",
+             "            return dialogue_compressor.settings_for(self.compressor_preset)",
+             "            return None",
              "tests/test_audio_compressor_routing.py::test_catalogued_compressor_presets_select_real_dsp_and_keep_legacy_default"),
     Mutation("audio-source-change-keeps-stale-meter", "src/live_levels.py",
              "        self.meter.reset()  # a prior source/chain/track must never appear live\n",
@@ -55,7 +59,7 @@ MUTATIONS = (
              "return chain + [LIMITER] if limiter else chain",
              "tests/test_audio_chain.py::test_neutral_settings_emit_no_filter_at_all"),
     Mutation("rendition-cleanup-no-retry", "src/portal_local_rendition_cache.py",
-             "for delay in (.025, .05, None):",
+             "for delay in (.025, .05, .1, .2, .4, .8, None):",
              "for delay in (None,):",
              "tests/test_rendition_cleanup.py::test_cancelled_output_cleanup_is_bounded_and_does_not_hold_cache_lock"),
     Mutation("rendition-cleanup-holds-mutex", "src/portal_local_rendition_cache.py",
@@ -67,12 +71,12 @@ MUTATIONS = (
              "                self._pending = None\n                if not published and path is not None and path.parent.parent == self._root:",
              "tests/test_rendition_cleanup.py::test_cancelled_output_cleanup_is_bounded_and_does_not_hold_cache_lock"),
     Mutation("rendition-cleanup-hides-failure", "src/portal_local_rendition_cache.py",
-             "    error_log.log_throttled(\"local-rendition-cleanup\", \"Unpublished local rendition cleanup failed\",\n                            code=\"runtime.background_job_failed\")",
+             '    error_log.log_throttled("local-rendition-cleanup",\n                            error_log.site_tag("rendition_cleanup") + "Unpublished local rendition cleanup failed",\n                            code="runtime.background_job_failed")',
              "    return",
              "tests/test_rendition_cleanup.py::test_cancelled_output_cleanup_is_bounded_and_does_not_hold_cache_lock"),
     Mutation("queue-stale-revision", "src/room_store.py",
-             "if key in self._seen or (expected_revision is not None and expected_revision != self.revision):",
-             "if key in self._seen:",
+             "if (key in self._seen or key in self._durable_seen\n                or (expected_revision is not None and expected_revision != self.revision)):",
+             "if (key in self._seen or key in self._durable_seen):",
              "tests/test_room_store.py::test_headless_bulk_queue_edits_preserve_order_and_revision_fence"),
     Mutation("mesh-stale-generation", "src/mesh_acquisition_assignment.py",
              "if assignment is not None and assignment != (job.node, job.generation):",
@@ -139,12 +143,12 @@ MUTATIONS = (
              "if False:",
              "tests/test_external_metadata_cache.py::test_conflicting_provider_id_cannot_own_an_existing_exact_alias"),
     Mutation("metadata-stale-v1-overwrites-v2", "src/external_metadata_cache.py",
-             "WHERE external_metadata_v2.metadata_revision<=excluded.metadata_revision",
-             "WHERE 1=1",
+             "WHERE external_metadata_v2.metadata_revision<excluded.metadata_revision",
+             "WHERE 1=1 OR external_metadata_v2.metadata_revision<excluded.metadata_revision",
              "tests/test_external_metadata_cache.py::test_stale_v1_write_cannot_replace_v2_identity"),
     Mutation("metadata-legacy-alias-ignores-title", "src/external_metadata_cache.py",
-             "if (_search_text(record.get(\"title\")) != _search_text(name)\n                    or record.get(\"year\") != first):",
-             "if record.get(\"year\") != first:",
+             'if (merge.search_text(record.get("title")) != merge.search_text(name)\n                    or record.get("year") != first):',
+             'if record.get("year") != first:',
              "tests/test_external_metadata_cache.py::test_legacy_promotion_requires_query_title_and_year"),
     Mutation("metadata-receiver-app-session-ignored", "src/headless_external.py",
              "            or current.get(\"receiver_session_id\") != previous.get(\"receiver_session_id\")\n",
@@ -163,8 +167,8 @@ MUTATIONS = (
              "if len(candidates) > 1:",
              "tests/test_media_knowledge.py::test_bare_title_success_is_persisted_and_remakes_rejected"),
     Mutation("artwork-conflicting-poster", "src/portal_catalogue_art.py",
-             "return next(iter(urls)) if len(urls) == 1 else None",
-             "return next(iter(urls)) if urls else None",
+             "if len(urls) > 1 or cancelled():",
+             "if cancelled():",
              "tests/test_portal_catalogue_art.py::test_almost_famous_bare_title_art_and_runtime_use_unique_release"),
     Mutation("runway-ignore-cold-evidence", "src/stream_runway.py",
              "if warm is not True or any(", "if any(",
@@ -266,7 +270,7 @@ MUTATIONS = (
              "requires_preflight: bool = False",
              "tests/test_mesh_route_contract.py::test_independent_freshness_boundaries_and_preflight"),
     Mutation("mesh-route-retain-ineligible", "src/mesh_cast_planner.py",
-             "if any(plan == current for _cost, _rtt, _node, plan in eligible):",
+             "if any(item[4] == current for item in eligible):",
              "if True:",
              "tests/test_mesh_route_contract.py::test_ineligible_sticky_route_fails_over_or_refuses"),
     Mutation("mesh-route-unmeasured-transcode", "src/mesh_cast_planner.py",
@@ -278,12 +282,12 @@ MUTATIONS = (
              "else None)",
              "tests/test_mesh_route_contract.py::test_remote_processing_requires_measured_link_but_local_does_not"),
     Mutation("mesh-route-latency-before-cost", "src/mesh_cast_planner.py",
-             "key=lambda item: item[:3]",
-             "key=lambda item: (item[1], item[0], item[2])",
+             "key=lambda item: item[:4]",
+             "key=lambda item: (item[2], item[0], item[1], item[3])",
              "tests/test_mesh_route_contract.py::test_route_preference_is_cost_then_latency_then_id_with_stickiness"),
     Mutation("mesh-route-reversed-tie", "src/mesh_cast_planner.py",
-             "key=lambda item: item[:3]",
-             "key=lambda item: (item[0], item[1], -ord(item[2][0]))",
+             "key=lambda item: item[:4]",
+             "key=lambda item: (item[0], item[1], item[2], -ord(item[3][0]))",
              "tests/test_mesh_route_contract.py::test_route_preference_is_cost_then_latency_then_id_with_stickiness"),
     Mutation("cast-cleanup-sends-remote-stop", "src/cast_receiver_port.py",
              "session.stop(self._device, send_stop=send_stop)",
@@ -310,19 +314,19 @@ MUTATIONS = (
              "or not upload.receipt_saved",
              "tests/test_upload_receipt_contract.py::test_receipt_requires_each_fact_and_exact_identity"),
     Mutation("upload-receipt-unsynced", "src/portal_upload_activity.py",
-             "or not upload.directory_synced or upload.committed != upload.size):",
-             "or upload.committed != upload.size):",
+             "or not upload.directory_synced or upload.committed != upload.size\n",
+             "or upload.committed != upload.size\n",
              "tests/test_upload_receipt_contract.py::test_receipt_requires_each_fact_and_exact_identity"),
     Mutation("upload-receipt-incomplete", "src/portal_upload_activity.py",
-             "or not upload.directory_synced or upload.committed != upload.size):",
-             "or not upload.directory_synced):",
+             "or not upload.directory_synced or upload.committed != upload.size\n",
+             "or not upload.directory_synced\n",
              "tests/test_upload_receipt_contract.py::test_receipt_requires_each_fact_and_exact_identity"),
     Mutation("upload-receipt-wrong-identity", "src/portal_upload_activity.py",
              "if queue_id in queue_ids:",
              "if True:",
              "tests/test_upload_receipt_contract.py::test_receipt_requires_each_fact_and_exact_identity"),
     Mutation("upload-completion-uncommitted", "src/portal_upload_activity.py",
-             "received == committed == upload.size",
+             "received == durable == upload.size",
              "received == upload.size",
              "tests/test_upload_receipt_contract.py::test_storage_completion_requires_every_durable_fact"),
     Mutation("upload-completion-no-path", "src/portal_upload_activity.py",
@@ -342,8 +346,8 @@ MUTATIONS = (
              "and True",
              "tests/test_upload_receipt_contract.py::test_storage_completion_requires_every_durable_fact"),
     Mutation("upload-summary-overclaim-offset", "src/portal_upload_activity.py",
-             "committed = min(received, upload.committed)",
-             "committed = upload.committed",
+             "committed = min(received, durable)",
+             "committed = durable",
              "tests/test_upload_receipt_contract.py::test_summary_never_reports_more_durable_bytes_than_received"),
     Mutation("upload-room-expire-pending-receipt", "src/portal_upload_activity.py",
              "and not receipt_pending and not upload.dispatch_pending:",
@@ -358,12 +362,12 @@ MUTATIONS = (
              "if upload.cancelled or (upload.cast_submitted and upload.receipt_saved):",
              "tests/test_upload_receipt_contract.py::test_pending_receipt_outlives_ttl_without_leaking_private_identity"),
     Mutation("upload-room-premature-acceptance-unsynced", "src/portal_upload_activity.py",
-             "(\"verifying\" if not upload.directory_synced or not upload.media_catalogued",
-             "(\"verifying\" if not upload.media_catalogued",
+             "and upload.complete_path is not None and upload.directory_synced\n                       and upload.media_catalogued)",
+             "and upload.complete_path is not None\n                       and upload.media_catalogued)",
              "tests/test_upload_receipt_contract.py::test_room_row_not_awaiting_acceptance_before_durable_facts"),
     Mutation("upload-room-premature-acceptance-uncatalogued", "src/portal_upload_activity.py",
-             "(\"verifying\" if not upload.directory_synced or not upload.media_catalogued",
-             "(\"verifying\" if not upload.directory_synced",
+             "and upload.complete_path is not None and upload.directory_synced\n                       and upload.media_catalogued)",
+             "and upload.complete_path is not None and upload.directory_synced)",
              "tests/test_upload_receipt_contract.py::test_room_row_not_awaiting_acceptance_before_durable_facts"),
     Mutation("upload-room-overclaim-offset", "src/portal_upload_activity.py",
              "\"committed\": min(received, upload.committed),",
@@ -446,6 +450,18 @@ def verdict(baseline_code, baseline, mutant_code, mutant):
     return "invalid"
 
 
+@contextmanager
+def _host_permit(tree, test):
+    """Queue for the host test permit here, so queueing never spends a case's run timeout."""
+    if pytest_permit.skip_reason() is not None:
+        yield {}
+        return
+    slots = process_budget.default_slots()
+    weight = 1 + (pytest_permit.daemon_extra() if pytest_permit.daemon_files([test], tree) else 0)
+    with process_budget.acquire(slots, pytest_permit.wait_seconds(), weight=min(weight, slots)):
+        yield {pytest_permit.HELD: "1"}
+
+
 def _pytest(tree, test, report):
     env = os.environ.copy()
     for key in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH"):
@@ -464,9 +480,10 @@ def _pytest(tree, test, report):
     env.update(SMOOTHCAST_TEST_CONTEXT="1", PYTHONDONTWRITEBYTECODE="1",
                PYTHONPATH=os.pathsep.join(python_path))
     # Avoid inherited xdist/last-failed options and cached bytecode.
-    proc = subprocess.run(
-        [sys.executable, "-m", "scripts.ci.mutation_pytest", "-o", "addopts=", "-q", test,
-         "--junitxml", str(report)], cwd=tree, env=env, timeout=180, check=False)
+    with _host_permit(tree, test) as held:
+        proc = subprocess.run(
+            [sys.executable, "-m", "scripts.ci.mutation_pytest", "-o", "addopts=", "-q", test,
+             "--junitxml", str(report)], cwd=tree, env={**env, **held}, timeout=180, check=False)
     return proc.returncode, evidence(report, test)
 
 
@@ -496,7 +513,8 @@ def run(root: Path, mutations=MUTATIONS) -> int:
                     path.write_bytes(source.encode("utf-8"))
                     mutant_code, mutant = _pytest(tree, mutation.test, scratch / "mutant.xml")
                     results[mutation.name] = verdict(baseline_code, baseline, mutant_code, mutant)
-                except (OSError, ValueError, KeyError, ET.ParseError, SyntaxError, subprocess.SubprocessError) as exc:
+                except (OSError, ValueError, KeyError, ET.ParseError, SyntaxError, subprocess.SubprocessError,
+                        process_budget.BudgetWaitExceeded) as exc:
                     print(f"{mutation.name}: invalid evidence: {exc}", flush=True)
                     results[mutation.name] = "invalid"
                 finally:

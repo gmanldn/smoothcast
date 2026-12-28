@@ -21,7 +21,8 @@ from test_fakecast_protocol import wait_for
 
 PROFILE_IDS = (
     "generic", "chromecast-gen1", "chromecast-gen2", "chromecast-gen3",
-    "chromecast-ultra", "chromecast-with-google-tv", "google-tv-streamer",
+    "chromecast-ultra", "chromecast-with-google-tv", "nest-hub", "nest-hub-max",
+    "google-tv-streamer",
 )
 READ_ONLY = {
     (NS_CONNECTION, "CONNECT"), (NS_CONNECTION, "CLOSE"),

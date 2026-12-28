@@ -25,6 +25,9 @@ JS = r"""(function(){
   }
   function name(text,detail){btn.textContent=text;const b=btn.dataset.build,full=detail?text+". "+detail:text;btn.setAttribute?.("aria-label",b?full+". Host version "+b:full)}
   function show(d){
+    // The pending page refresh owns this control until navigation. Do not replace
+    // it with an install action or claim the new version is loaded early.
+    if(btn.dataset.pageRollPending==="1")return;
     if(!d||!d.ok){
       // The host drops while it installs: keep saying so (calm), not "unavailable" (#3987).
       const last=window.scUpdateSnapshot?.d,going=last&&(last.state==="updating"||last.state==="restarting");
@@ -217,6 +220,10 @@ JS = r"""(function(){
     return load();
   }
   btn.addEventListener("click",async()=>{
+    if(btn.dataset.pageRollPending==="1"){
+      if(!btn.disabled&&!btn.hidden)window.scRequestPageReload?.();
+      return;
+    }
     if(!csrf||stalePage||busy||btn.disabled||btn.hidden)return;
     const session=csrf;
     busy=true;btn.disabled=true;
@@ -262,6 +269,11 @@ JS = r"""(function(){
       await refreshAfterCommand(session);
     }
   });
+  // Every answer ends with this control shown, so hold its place as the joined
+  // room appears: the header must not grow when the first answer lands (#9799).
+  const room=document.getElementById("dashboard");
+  function reserve(){if(room.hidden||!btn.hidden)return;btn.hidden=false;btn.disabled=true;btn.textContent="Checking updates…"}
+  if(room&&typeof MutationObserver==="function"){new MutationObserver(reserve).observe(room,{attributes:true,attributeFilter:["hidden"]});reserve()}
   // Visible healthy status every 5 s; failed responses retain 20/40/60 s backoff.
   let last=-Infinity,lastSession=null;
   window.updateTick=function(){
@@ -290,7 +302,7 @@ JS = r"""(function(){
     if(t?.matches?.('#advancedPanel input,#advancedPanel select,#advancedPanel textarea')&&
         !["settingsFilter","settingsGroupSelect","linkInput","hostAccessPin"].includes(t.id))window.scMarkDraft(t);
   });
-  window.scHasDrafts=()=>dirty.size>0||!!$("linkInput")?.value?.trim();
+  window.scHasDrafts=()=>dirty.size>0||!!$("linkInput")?.value?.trim()||!!$("liveLinkInput")?.value?.trim();
   window.scSaveDrafts=()=>{
     try{sessionStorage.setItem(key,JSON.stringify({find:(find?.value||"").slice(0,512),
       hash:location.hash,scroll:Math.max(0,window.scrollY||0)}))}catch(_){}

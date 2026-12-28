@@ -73,6 +73,18 @@ def server():
     srv.server_close()
 
 
+# Line boxes per tagline word; anything above one is a mid-word break.
+_WORD_LINES = """tag => {
+    const node = tag.firstChild;
+    return [...node.textContent.matchAll(/\\S+/g)].map(word => {
+        const range = document.createRange();
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        return range.getClientRects().length;
+    });
+}"""
+
+
 def _get(server, path: str) -> tuple[int, str]:
     port = server.server_address[1]
     conn = HTTPConnection("127.0.0.1", port, timeout=5)
@@ -207,7 +219,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                 document.getElementById("barTransferProgress").textContent = "12 MB/s";
                 document.getElementById("barNowTitle").textContent = "A deliberately long currently playing title to exercise truncation";
             }""")
-            for width in (320, 360, 361, 390, 559, 560, 561, 759, 760, 761, 959, 960, 961,
+            for width in (320, 360, 361, 390, 399, 400, 401, 406, 410, 411, 430, 559, 560, 561, 759, 760, 761, 959, 960, 961,
                           1024, 1025, 1099, 1100, 1440, 1920):
                 page.set_viewport_size({"width": width, "height": 900})
                 for state in range(8):
@@ -225,7 +237,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                         };
                         const mark = bar.querySelector(".site-mark");
                         const title = bar.querySelector("h1");
-                        const visible = [...bar.querySelectorAll(".site-mark,h1,#scVersion,.site-tagline,#homeButton,#updateBtn,#barTransfers,#barNow")]
+                        const visible = [...bar.querySelectorAll(".site-mark,h1,#scVersion,.site-tagline,#donateButton,#homeButton,#updateBtn,#barTransfers,#barNow")]
                             .filter(n => !n.hidden && getComputedStyle(n).display !== "none");
                         const tagline = bar.querySelector(".site-tagline");
                         const text = document.createRange();
@@ -233,6 +245,9 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                         return {bar:rect(bar), mark:rect(mark), title:rect(title),
                                 taglineText:tagline.textContent,
                                 home:rect(bar.querySelector("#homeButton")),
+                                donate:rect(bar.querySelector("#donateButton")),
+                                donateLabel:getComputedStyle(bar.querySelector(".donate-label")).display,
+                                donateHeart:getComputedStyle(bar.querySelector(".donate-heart")).display,
                                 now:rect(bar.querySelector("#barNow")),
                                 taglineLines:[...text.getClientRects()].map(r=>({
                                     left:r.left,right:r.right,top:r.top,bottom:r.bottom})),
@@ -264,13 +279,24 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                         assert abs(result["home"]["top"] - result["mark"]["top"]) <= 8, case
                         assert result["now"]["top"] >= result["home"]["bottom"] - 1, case
                     # Independent, owner-approved geometry, not derived from CSS.
-                    expected_height = (112 if (width <= 960 and (update or transfer))
-                                       or (width <= 760 and playing)
+                    second_row = (width <= 960 and (update or transfer)) or (width <= 760 and playing)
+                    expected_height = ((100 if width <= 560 else 112) if second_row
                                        else 76 if width <= 560 else 92)
                     assert abs(result["bar"]["height"] - expected_height) <= 1, (case, result["bar"])
                     assert result["token"] == expected_height, case
                     assert result["taglineFont"] < result["font"]
-                    assert result["tagline"]["left"] >= result["title"]["right"] - 1, (case, result["tagline"], result["title"])
+                    assert "donateButton" in result["visible"], case
+                    if width <= 560:  # heart only, still a full touch target
+                        assert result["donateLabel"] == "none" and result["donateHeart"] != "none", case
+                        assert result["donate"]["width"] >= 44 and result["donate"]["height"] >= 44, case
+                    if width <= 410:
+                        # Owner, 27 Dec (issue 10075): the tagline sits under the wordmark, words whole.
+                        assert result["tagline"]["top"] >= result["title"]["bottom"] - 1, (case, result["tagline"], result["title"])
+                        assert result["tagline"]["left"] >= result["mark"]["right"] - 1, case
+                        words = page.locator("#appBar .site-tagline").evaluate(_WORD_LINES)
+                        assert words == [1, 1], (case, words)
+                    else:
+                        assert result["tagline"]["left"] >= result["title"]["right"] - 1, (case, result["tagline"], result["title"])
                     assert result["tagline"]["width"] > 0
                     assert result["tagline"]["top"] >= result["bar"]["top"] - 1
                     assert result["tagline"]["bottom"] <= result["bar"]["bottom"] + 1
@@ -445,7 +471,7 @@ def test_masthead_tagline_has_equal_dash_gaps_and_optical_alignment(server, sche
                 document.getElementById("scBoot").hidden = true;
                 document.getElementById("dashboard").hidden = false;
             }""")
-            for width in (320, 360, 361, 390, 760, 761, 1024, 1440):
+            for width in (320, 360, 361, 390, 400, 401, 406, 410, 411, 760, 761, 1024, 1440):
                 page.set_viewport_size({"width": width, "height": 900})
                 result = page.locator("#appBar").evaluate("""bar => {
                     const tag=bar.querySelector(".site-tagline"), title=bar.querySelector("h1");
@@ -459,7 +485,7 @@ def test_masthead_tagline_has_equal_dash_gaps_and_optical_alignment(server, sche
                     tag.style.top="0px";
                     const neutral=tag.getBoundingClientRect(), neutralBar=bar.getBoundingClientRect();
                     tag.style.top=original;
-                    return {beforeGap,afterGap,gap:parseFloat(getComputedStyle(brand).columnGap),
+                    return {beforeGap,afterGap,under:r.top-t.bottom,indent:r.left-t.left,gap:parseFloat(getComputedStyle(brand).columnGap),
                             offset:r.top-neutral.top,font:parseFloat(style.fontSize),
                             content:dash.content,text:tag.textContent,
                             height:h.height,neutralHeight:neutralBar.height,
@@ -467,15 +493,180 @@ def test_masthead_tagline_has_equal_dash_gaps_and_optical_alignment(server, sche
                             overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth};
                 }""")
                 case = (scheme, width, result)
-                assert result["content"] == '"-"' and result["text"] == "Media, Automatically", case
+                assert result["text"] == "Media, Automatically", case
                 assert result["gap"] > 0, case
-                assert abs(result["beforeGap"] - result["gap"]) <= 1, case
-                assert abs(result["afterGap"] - result["gap"]) <= 1, case
-                assert abs(result["beforeGap"] - result["afterGap"]) <= 1, case
+                if width <= 410:
+                    # Stacked under the wordmark: aligned with it, no leading dash, words whole.
+                    assert result["content"] == "none", case
+                    assert result["under"] >= -1 and abs(result["indent"]) <= 1, case
+                    words = page.locator("#appBar .site-tagline").evaluate(_WORD_LINES)
+                    assert words == [1, 1], (case, words)
+                else:
+                    assert result["content"] == '"-"', case
+                    assert abs(result["beforeGap"] - result["gap"]) <= 1, case
+                    assert abs(result["afterGap"] - result["gap"]) <= 1, case
+                    assert abs(result["beforeGap"] - result["afterGap"]) <= 1, case
                 expected_offset = .2 * result["font"] if width > 760 else 0
                 assert abs(result["offset"] - expected_offset) <= .5, case
                 assert result["height"] == result["neutralHeight"], case
                 assert result["fits"] and result["overflow"] <= 1, case
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_enlarged_text_keeps_the_stacked_wordmark_clear_of_donate(server, scheme):
+    """At 200% text the title and whole tagline words fit beside Donate (#10174)."""
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(color_scheme=scheme, java_script_enabled=False,
+                                    service_workers="block", reduced_motion="reduce")
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                document.getElementById("dashboard").hidden = false;
+                document.documentElement.style.fontSize = "200%";
+            }""")
+            for width in (320, 360, 361, 390, 400, 401, 406, 410, 411, 430, 480, 559, 560, 561):
+                page.set_viewport_size({"width": width, "height": 900})
+                result = page.locator("#appBar").evaluate("""bar => {
+                    const box = s => bar.querySelector(s).getBoundingClientRect();
+                    const title = document.createRange();
+                    title.selectNodeContents(bar.querySelector("h1"));
+                    return {titleRight: title.getBoundingClientRect().right,
+                            taglineRight: box(".site-tagline").right,
+                            donateLeft: box("#donateButton").left,
+                            brandHeight: box(".brand").height, barHeight: bar.getBoundingClientRect().height,
+                            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+                }""")
+                case = (scheme, width, result)
+                assert result["titleRight"] <= result["donateLeft"] + 1, case
+                assert result["taglineRight"] <= result["donateLeft"] + 1, case
+                assert result["overflow"] <= 1, case
+                assert result["brandHeight"] <= result["barHeight"], case
+                words = page.locator("#appBar .site-tagline").evaluate(_WORD_LINES)
+                assert words == [1, 1], (case, words)
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+def test_masthead_layout_follows_the_text_size_not_only_the_screen_width(server):
+    """Issue 10174: enlarged text stacks the tagline at any width that has no room beside the wordmark."""
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(java_script_enabled=False, service_workers="block",
+                                    reduced_motion="reduce")
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                document.getElementById("dashboard").hidden = false;
+            }""")
+
+            def measure(width, percent):
+                page.set_viewport_size({"width": width, "height": 900})
+                page.evaluate("size => {document.documentElement.style.fontSize = size + '%'}", percent)
+                result = page.locator("#appBar").evaluate("""bar => {
+                    const box = s => bar.querySelector(s).getBoundingClientRect();
+                    const text = document.createRange();
+                    text.selectNodeContents(bar.querySelector("h1"));
+                    const title = text.getBoundingClientRect(), tagline = box(".site-tagline");
+                    const frame = bar.getBoundingClientRect();
+                    return {stacked: tagline.left <= title.left + 1, height: frame.height,
+                            brand: box(".brand").height, titleRight: title.right, taglineRight: tagline.right,
+                            donateLeft: box("#donateButton").left,
+                            above: frame.top - Math.min(box("h1").top, tagline.top),
+                            below: Math.max(box("h1").bottom, tagline.bottom) - frame.bottom,
+                            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+                }""")
+                result["words"] = page.locator("#appBar .site-tagline").evaluate(_WORD_LINES)
+                return result
+
+            for width in (411, 430, 480, 559, 560, 561, 680, 760):
+                usual = measure(width, 100)
+                assert not usual["stacked"], (width, usual)  # the default header is unchanged
+                for percent in (130, 150, 200):
+                    result = measure(width, percent)
+                    case = (width, percent, result)
+                    assert result["words"] == [1, 1], case
+                    assert result["titleRight"] <= result["donateLeft"] + 1, case
+                    assert result["taglineRight"] <= result["donateLeft"] + 1, case
+                    assert result["overflow"] <= 1, case
+                    assert result["height"] == usual["height"], case
+                    assert result["brand"] <= result["height"], case
+                    assert result["above"] <= 1 and result["below"] <= 1, case
+                assert result["stacked"], case
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+def test_enlarged_text_never_scrolls_a_desktop_room_sideways(server):
+    """Issue 10229: from 761px up, enlarged text must fit the header instead of widening the page."""
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(java_script_enabled=False, service_workers="block", reduced_motion="reduce")
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                const dashboard = document.getElementById("dashboard");
+                dashboard.hidden = false;
+                dashboard.setAttribute("data-room-blade", "queuePanel");
+                document.getElementById("updateBtn").textContent = "Update available";
+                document.getElementById("barNowTitle").textContent = "A long currently playing title";
+            }""")
+            for percent in (150, 200):
+                page.evaluate("size => {document.documentElement.style.fontSize = size + '%'}", percent)
+                for update, playing in ((False, False), (True, False), (False, True), (True, True)):
+                    page.evaluate("""([update, playing]) => {
+                        document.getElementById("updateBtn").hidden = !update;
+                        document.getElementById("barNow").hidden = !playing;
+                    }""", [update, playing])
+                    for width in (761, 800, 900, 960, 961, 1024, 1200, 1300, 1440):
+                        page.set_viewport_size({"width": width, "height": 900})
+                        result = page.locator("#appBar").evaluate("""bar => {
+                            const rect = n => {const r = n.getBoundingClientRect();
+                                return {left:r.left, right:r.right, top:r.top, bottom:r.bottom}};
+                            const text = document.createRange();
+                            text.selectNodeContents(bar.querySelector("h1"));
+                            const controls = [...bar.querySelectorAll("#donateButton,#homeButton,#updateBtn,#barNow")]
+                                .filter(n => !n.hidden && getComputedStyle(n).display !== "none");
+                            return {title: rect(text), tagline: rect(bar.querySelector(".site-tagline")),
+                                controls: controls.map(rect),
+                                overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+                        }""")
+                        case = (percent, update, playing, width, result)
+                        assert result["overflow"] <= 1, case
+                        for text in (result["title"], result["tagline"]):
+                            for control in result["controls"]:
+                                assert (text["right"] <= control["left"] + 1 or control["right"] <= text["left"] + 1
+                                        or text["bottom"] <= control["top"] + 1
+                                        or control["bottom"] <= text["top"] + 1), case
         finally:
             browser.close()
 
@@ -614,5 +805,62 @@ def test_update_control_geometry_is_state_invariant(server, scheme, forced):
                     if before is None:
                         before = geometry
                     assert geometry == before, case
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("projects", [False, True])
+@pytest.mark.parametrize("busy", [False, True])
+def test_now_playing_label_stays_whole_beside_a_long_tv_name(server, projects, busy):
+    """#9788: at 1280 px a long TV name squeezed the chip to "Now pl..."."""
+    from playwright.sync_api import sync_playwright
+    from portal_receiver_chip import CSS as CHIP_CSS
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 800}, service_workers="block",
+                                    java_script_enabled=False)
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            result = page.evaluate("""([css, projects, busy]) => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                const dashboard = document.getElementById("dashboard");
+                dashboard.hidden = false;
+                dashboard.setAttribute("data-room-blade", "queuePanel");
+                const style = document.createElement("style");
+                style.textContent = css;
+                document.head.append(style);
+                const chip = document.createElement("button");
+                chip.id = "receiverChip";
+                chip.className = "receiver-chip";
+                chip.textContent = "TV: Living Room Chromecast with Google TV Ultra HD";
+                document.getElementById("appBar").append(chip);
+                document.getElementById("projectHeaderControl").hidden = !projects;
+                for (const node of document.querySelectorAll("#projectHeaderSelect"))
+                    { node.hidden = !projects; node.options[0].textContent = "Family film night 2026"; }
+                if (busy) {
+                    document.getElementById("updateBtn").textContent = "Update available";
+                    document.getElementById("updateBtn").hidden = false;
+                    document.getElementById("barTransferCount").textContent = "2 transfers";
+                    document.getElementById("barTransferProgress").textContent = "12 MB/s";
+                    document.getElementById("barTransfers").hidden = false;
+                }
+                document.getElementById("barNow").hidden = false;
+                document.getElementById("barNowTitle").textContent = "A long currently playing title";
+                const label = document.querySelector(".bar-now-label").getBoundingClientRect();
+                const text = document.querySelector(".bar-now-text").getBoundingClientRect();
+                const now = document.getElementById("barNow").getBoundingClientRect();
+                const root = document.documentElement;
+                return {label: label.width, labelRight: label.right, textRight: text.right, now: now.width,
+                        chip: chip.getBoundingClientRect().width,
+                        overflow: root.scrollWidth - root.clientWidth};
+            }""", [CHIP_CSS, projects, busy])
+            # Room for the whole label and the ellipsis of a shortened title after it.
+            assert result["textRight"] >= result["labelRight"] + 12, result
+            assert result["overflow"] <= 0, result
         finally:
             browser.close()

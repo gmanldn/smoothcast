@@ -97,7 +97,7 @@ def test_every_pane_has_a_visible_semantic_heading_contract():
 REQUIRED = {
     "homePanel": ("playback", "title", "receiver", "livePoster", "nowArt", "progress",
                   "seek", "elapsed", "duration", "volume", "quickCastCard",
-                  "subtitlesDialog", "pictureDialog", "streamHealth", "glance"),
+                  "subtitlesDialog", "pictureDialog", "liveDiagnosticsLink", "homeFooter", "glance"),
     "projectsPanel": ("projectCreateForm", "projectCreateName", "projectSelect", "projectOpenButton",
                        "projectRenameForm", "projectSaveButton", "projectSaveChoicesButton",
                        "projectApplyChoicesButton", "projectStatus", "projectDetails"),
@@ -116,6 +116,8 @@ REQUIRED = {
                    "audioShaping", "audioShapingGuest", "audioShapingStatus"),
     "videoPanel": ("videoLocalHeading", "videoLocalStats", "videoAdjustmentsHeading", "videoReset", "videoSettingsStatus"),
     "meshPanel": ("meshAvailability", "localLivePanel", "activity", "peers",
+                  "meshStreamDiagnostics", "streamHealth", "meshPlaybackActivity", "activityLog",
+                  "healthThroughput", "healthLatency", "healthDecoder", "healthSegments", "healthRecoveries",
                   "networkActivity", "netMap", "netMachines", "meshDetails",
                   "meshTargets", "meshNodes", "meshAcquisitions", "screensPanel",
                   "screensPanelHeading", "screensCount", "screensList", "screensMsg"),

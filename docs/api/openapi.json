@@ -6,11 +6,40 @@
           "action": {
             "type": "string"
           },
+          "after_id": {
+            "description": "queue_move: land directly below this item; no queue_revision needed",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "before_id": {
+            "description": "queue_move: land directly above this item; no queue_revision needed",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
           "key": {
             "pattern": "^qh:[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "next_id": {
+            "description": "queue_move fallback: the item below the drop",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "position": {
+            "description": "queue_move by place; needs queue_revision",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "prev_id": {
+            "description": "queue_move fallback: the item above the drop",
+            "maxLength": 64,
+            "minLength": 1,
             "type": "string"
           },
           "queue_command_id": {
@@ -83,6 +112,23 @@
         },
         "required": [
           "query"
+        ],
+        "type": "object"
+      },
+      "FindPlaylist": {
+        "properties": {
+          "name": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 262144,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
         ],
         "type": "object"
       },
@@ -210,12 +256,12 @@
               "portal_screens",
               "preferred_audio_languages",
               "preferred_subtitle_languages",
-              "prefetch_next_item",
               "quality",
               "quality_auto",
               "release_check_verify",
               "rotation",
               "show_cover_art",
+              "skip_intro_auto",
               "sleep_fade_seconds",
               "strip_bass",
               "strip_mid",
@@ -350,51 +396,61 @@
       },
       "MagnetSettings": {
         "additionalProperties": false,
+        "description": "Either every setting (dht, result_limit, trackers) or one addon action alone.",
         "properties": {
-          "archive": {
-            "type": "boolean"
-          },
-          "archive_texts": {
-            "type": "boolean"
+          "addon": {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "enum": [
+                  "install",
+                  "remove",
+                  "switch",
+                  "test"
+                ],
+                "type": "string"
+              },
+              "on": {
+                "type": "boolean"
+              },
+              "url": {
+                "maxLength": 2048,
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "url"
+            ],
+            "type": "object"
           },
           "dht": {
             "type": "boolean"
           },
-          "result_limit": {
-            "maximum": 8,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "tracker_lists": {
+          "find_features": {
             "additionalProperties": {
               "type": "boolean"
             },
-            "maxProperties": 8,
+            "maxProperties": 12,
             "type": "object"
+          },
+          "result_limit": {
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "test_trackers": {
+            "type": "boolean"
           },
           "trackers": {
             "items": {
               "maxLength": 256,
               "type": "string"
             },
-            "maxItems": 32,
+            "maxItems": 100,
             "type": "array"
-          },
-          "use_harvested_trackers": {
-            "type": "boolean"
-          },
-          "webtorrent": {
-            "type": "boolean"
           }
         },
-        "required": [
-          "archive",
-          "webtorrent",
-          "archive_texts",
-          "dht",
-          "result_limit",
-          "trackers"
-        ],
         "type": "object"
       },
       "MixProjects": {
@@ -810,6 +866,45 @@
         ],
         "type": "object"
       },
+      "Transcript": {
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "status",
+              "cues",
+              "whole",
+              "rename",
+              "start",
+              "stop",
+              "install",
+              "tv_on",
+              "tv_off"
+            ],
+            "type": "string"
+          },
+          "since": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "speaker": {
+            "maximum": 99,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "token": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
       "UploadAnnounce": {
         "properties": {
           "files": {
@@ -934,6 +1029,11 @@
       },
       "YouTubeSearch": {
         "properties": {
+          "offset": {
+            "maximum": 90,
+            "minimum": 0,
+            "type": "integer"
+          },
           "q": {
             "maxLength": 200,
             "minLength": 1,
@@ -1445,6 +1545,81 @@
         "summary": "Search film and TV catalogues for a typed title of the unrecognised stream now playing",
         "tags": [
           "room"
+        ]
+      }
+    },
+    "/api/find/links": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List-search switches and new release titles for anyone who may search",
+        "tags": [
+          "search"
+        ]
+      }
+    },
+    "/api/find/playlist": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FindPlaylist"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Match an M3U, PLS or XSPF playlist to the shared library; nothing is fetched",
+        "tags": [
+          "search"
         ]
       }
     },
@@ -3562,7 +3737,7 @@
             "csrf": []
           }
         ],
-        "summary": "Update one allowlisted host appearance setting",
+        "summary": "Update one allowlisted setting; guests with room:write may change Audio keys, every other key is host-only",
         "tags": [
           "settings"
         ]
@@ -3593,7 +3768,7 @@
             "session": []
           }
         ],
-        "summary": "Read host magnet discovery policy and provider health",
+        "summary": "Read host magnet settings: addons, trackers and their measurements",
         "tags": [
           "settings"
         ]
@@ -3635,7 +3810,7 @@
             "csrf": []
           }
         ],
-        "summary": "Save host magnet discovery policy",
+        "summary": "Save host magnet settings, or install, switch or remove one addon",
         "tags": [
           "settings"
         ]
@@ -4021,6 +4196,50 @@
         "summary": "Turn the light local-network scan on or off (host only)",
         "tags": [
           "mesh"
+        ]
+      }
+    },
+    "/api/transcript": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Transcript"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Read the live transcript (local speech or YouTube captions); start, stop, TV captions and install are host only",
+        "tags": [
+          "room"
         ]
       }
     },
@@ -4441,6 +4660,35 @@
         "summary": "The SmoothCast Companion browser extension, unpacked",
         "tags": [
           "companion"
+        ]
+      }
+    },
+    "/donate": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Blank donation holding page (HTML)",
+        "tags": [
+          "room"
         ]
       }
     },

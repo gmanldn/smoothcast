@@ -25,8 +25,8 @@ def test_filter_args_cut_only_has_no_limiter_and_boost_has():
     cut = tk.filter_args({"bass": -3})
     assert cut == ["-af", "bass=g=-3.0:f=100:w=0.7"]
     both = tk.filter_args({"bass": -3, "mid": 2.5, "treble": 12})[1].split(",")
-    assert both[:3] == ["bass=g=-3.0:f=100:w=0.7", "equalizer=f=1000:t=q:w=0.8:g=2.5", "treble=g=12.0:f=10000:w=0.7"]
-    assert both[3] == "alimiter=limit=0.89:level=disabled" and len(both) == 4
+    assert both[:4] == [tk.HEADROOM_FORMAT, "bass=g=-3.0:f=100:w=0.7", "equalizer=f=1000:t=q:w=0.8:g=2.5", "treble=g=12.0:f=10000:w=0.7"]
+    assert both[4] == "alimiter=limit=0.89:level=disabled" and len(both) == 5
 
 
 def test_compose_precedence():

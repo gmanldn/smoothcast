@@ -1,5 +1,8 @@
 """#8137: measured seeders sort magnet results; repeat searches come from a bounded cache."""
 import hashlib
+import threading
+
+import pytest
 
 import find_schema
 import magnet_cache
@@ -8,6 +11,15 @@ import tracker_probe as tp
 
 def _scrape(infohash: bytes, seeds: int, leeches: int = 1) -> bytes:
     return (b"d5:filesd20:" + infohash + b"d8:completei%de10:incompletei%deeee" % (seeds, leeches))
+
+
+def _addon_rows(monkeypatch, la, answer):
+    """Stand in for the host's addons: every magnet search is answered with ``answer()``."""
+    addon = {"url": "https://streams.example.org/manifest.json", "on": True, "manifest": {
+        "id": "x", "name": "Fixture", "version": "", "search": [], "stream": {"types": ["movie"], "prefixes": []}}}
+    monkeypatch.setattr(la.stremio_addons.Registry, "active", lambda self: [addon])
+    monkeypatch.setattr(la.CommandProvider, "_addon_lane",
+                        lambda self, text, addons, cancelled, on_source, cap: lambda: (answer(), True))
 
 
 def test_seeders_come_from_the_first_tracker_that_answers_and_count_only_seeds():
@@ -56,20 +68,20 @@ def test_provider_sorts_by_measured_seeders_and_answers_repeats_from_cache(monke
     monkeypatch.setattr(la, "_MAGNET_CACHE", magnet_cache.Cache())
     monkeypatch.setattr(tracker_book.paths, "state_dir", lambda: tmp_path)
     provider = object.__new__(la.CommandProvider)
-    provider.launcher, provider.archive_curl = "/bin/true", "/bin/true"
+    provider.launcher, provider.search_curl = "/bin/true", "/bin/true"
     monkeypatch.setattr(la.CommandProvider, "magnet_search_available", lambda self: True)
     monkeypatch.setattr(la.CommandProvider, "_refresh_trackers", lambda self: None)
     calls = []
     hashes = [hashlib.sha1(bytes([i])).hexdigest() for i in range(3)]
 
-    def search(*args, **kwargs):
+    def search():
         calls.append(1)
-        return la.MagnetSearchResults([{"id": h, "title": f"t{i}", "seeders": None, "seed_provenance": "unknown"}
-                                       for i, h in enumerate(hashes)])
+        return [{"id": h, "title": f"t{i}", "seeders": None, "seed_provenance": "unknown"} for i, h in enumerate(hashes)]
 
     seeds = {hashes[0]: 2, hashes[1]: None, hashes[2]: 90}
-    monkeypatch.setattr(la, "_archive_search_command", search)
-    monkeypatch.setattr(la.tracker_probe, "seeders", lambda fetch, trackers, h, **kw: seeds[h])
+    _addon_rows(monkeypatch, la, search)
+    monkeypatch.setattr(la.tracker_probe, "seeders_many", lambda fetch, trackers, asked, **kw: {
+        h: seeds[h] for h in asked if seeds[h] is not None})
     monkeypatch.setattr(la.magnet_sources.Policy, "read", lambda self: dict(magnet_sources.DEFAULT_POLICY))
     first = provider.search_magnets("Sintel film", lambda: False)
     assert [row["id"] for row in first] == [hashes[2], hashes[0], hashes[1]]
@@ -141,11 +153,11 @@ def test_late_seed_probe_cannot_mutate_returned_results(monkeypatch):
     import link_acquisition as la
 
     class Book:
-        def enabled(self):
-            return False
+        def owner_ranked(self, owner, schemes=("https",)):
+            return [url for url in owner if url.startswith("https://")]
 
     provider = object.__new__(la.CommandProvider)
-    provider.launcher, provider.archive_curl = "fixture", "fixture"
+    provider.launcher, provider.search_curl = "fixture", "fixture"
     monkeypatch.setattr(la.tracker_book, "Book", Book)
     started, release = threading.Event(), threading.Event()
     rows = [{"id": "a" * 40, "seeders": None, "seed_provenance": "unknown"}]
@@ -156,13 +168,13 @@ def test_late_seed_probe_cannot_mutate_returned_results(monkeypatch):
     def probe(*args):
         started.set()
         assert release.wait(5)
-        return 99
+        return {"a" * 40: 99}
 
     def timeout(pending, *, timeout):
         assert started.wait(5)
         return set(), set(pending)
 
-    monkeypatch.setattr(la.tracker_probe, "seeders", probe)
+    monkeypatch.setattr(la.tracker_probe, "seeders_many", probe)
     monkeypatch.setattr(la, "wait", timeout)
     with ThreadPoolExecutor(max_workers=1) as pool:
         class Runtime:
@@ -192,8 +204,8 @@ def test_measured_zero_ranks_above_unknown_and_bad_observations(monkeypatch):
     import link_acquisition as la
 
     class Book:
-        def enabled(self):
-            return False
+        def owner_ranked(self, owner, schemes=("https",)):
+            return [url for url in owner if url.startswith("https://")]
 
     class Runtime:
         def scope(self, deadline):
@@ -207,11 +219,12 @@ def test_measured_zero_ranks_above_unknown_and_bad_observations(monkeypatch):
             return future
 
     provider = object.__new__(la.CommandProvider)
-    provider.launcher, provider.archive_curl = "fixture", "fixture"
+    provider.launcher, provider.search_curl = "fixture", "fixture"
     monkeypatch.setattr(la.tracker_book, "Book", Book)
     monkeypatch.setattr(la.task_runtime, "shared", Runtime)
     observations = {"a": None, "b": 0, "c": -1, "d": 14, "e": True}
-    monkeypatch.setattr(la.tracker_probe, "seeders", lambda fetch, trackers, h: observations[h[0]])
+    monkeypatch.setattr(la.tracker_probe, "seeders_many",
+                        lambda fetch, trackers, hashes: {h: observations[h[0]] for h in hashes})
     rows = [{"id": c * 40, "seeders": None, "seed_provenance": "unknown"} for c in observations]
     provider._measure_seeds(rows, {"trackers": ["https://tracker.example.org/announce"]}, lambda: False)
     assert [row["id"][0] for row in rows] == ["d", "b", "a", "c", "e"]
@@ -227,14 +240,13 @@ def test_cancelled_query_never_returns_or_caches_seed_results(monkeypatch):
     monkeypatch.setattr(la, "_MAGNET_CACHE", cache)
     monkeypatch.setattr(la.CommandProvider, "magnet_search_available", lambda self: True)
     monkeypatch.setattr(la.CommandProvider, "_refresh_trackers", lambda self: None)
-    monkeypatch.setattr(la.CommandProvider, "_warm_public_catalogue", lambda self, policy: None)
     monkeypatch.setattr(la.magnet_sources.Policy, "read", lambda self: dict(la.magnet_sources.DEFAULT_POLICY))
-    monkeypatch.setattr(la, "_archive_search_command", lambda *args, **kwargs: la.MagnetSearchResults([
-        {"id": "a" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}]))
+    _addon_rows(monkeypatch, la, lambda: [
+        {"id": "a" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}])
     cancelled = [False]
     monkeypatch.setattr(la.CommandProvider, "_measure_seeds", lambda *args: cancelled.__setitem__(0, True))
     provider = object.__new__(la.CommandProvider)
-    provider.launcher, provider.archive_curl = "fixture", "fixture"
+    provider.launcher, provider.search_curl = "fixture", "fixture"
     with pytest.raises(la.LinkError) as exc:
         provider.search_magnets("Sintel", lambda: cancelled[0])
     assert exc.value.status == 403
@@ -255,3 +267,225 @@ def test_seed_observations_expire_independently_of_the_cached_answer():
     expired = {"id": "a" * 40, "seeders": None, "seeders_observed_at": None, "seed_provenance": "unknown"}
     assert cache.get(("q",)) == [expired, rows[1]]
     assert cache.lookup("a" * 40) == expired
+
+
+def _scrape_reply(url):
+    from urllib.parse import unquote_to_bytes
+    asked = [unquote_to_bytes(part.split("=", 1)[1]) for part in url.split("?", 1)[1].split("&")]
+    files = b"".join(b"20:" + h + b"d8:completei7ee" for h in sorted(asked))
+    return b"d5:filesd" + files + b"ee"
+
+
+def test_every_row_is_scraped_with_one_request_per_batch(monkeypatch):
+    import link_acquisition as la
+
+    class Book:
+        def owner_ranked(self, owner, schemes=("https",)):
+            return [url for url in owner if url.startswith("https://")]
+
+    urls = []
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline):
+        urls.append(url)
+        return _scrape_reply(url)
+
+    provider = object.__new__(la.CommandProvider)
+    provider.launcher, provider.search_curl = "fixture", "fixture"
+    monkeypatch.setattr(la.tracker_book, "Book", Book)
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    rows = [{"id": f"{n:040x}", "seeders": None, "seed_provenance": "unknown"} for n in range(95)]
+    provider._measure_seeds(rows, {"trackers": ["https://tracker.example.org/announce"]}, lambda: False)
+    assert [row["seeders"] for row in rows] == [7] * 95
+    assert len(urls) == 3
+
+
+def test_a_batch_the_trackers_barely_know_costs_no_more_than_the_tries():
+    import tracker_probe
+
+    hashes = [f"{n:040x}" for n in range(1, 41)]
+    asked = []
+
+    def fetch(url, limit):
+        asked.append(url)
+        return _scrape(bytes.fromhex(hashes[0]), 4)
+
+    trackers = [f"https://{n}.example.org/announce" for n in range(3)]
+    assert tracker_probe.seeders_many(fetch, trackers, hashes) == {hashes[0]: 4}
+    assert len(asked) == 2
+
+
+def _warm(monkeypatch, la, tmp_path):
+    """A provider whose next streamed search finds one title already held."""
+    held = {"policy": dict(la.magnet_sources.DEFAULT_POLICY, trackers=[]), "cancelled": False,
+            "answer": ([{"id": "a" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}], True),
+            "during": lambda: None, "events": []}
+    now = [0.0]
+    monkeypatch.setattr(la, "_MAGNET_CACHE", magnet_cache.Cache(clock=lambda: now[0]))
+    monkeypatch.setattr(la.stremio_addons.paths, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr(la.CommandProvider, "magnet_search_available", lambda self: True)
+    monkeypatch.setattr(la.CommandProvider, "_refresh_trackers", lambda self: None)
+    monkeypatch.setattr(la.CommandProvider, "_measure_seeds", lambda *args: None)
+    monkeypatch.setattr(la.magnet_sources.Policy, "read", lambda self: dict(held["policy"]))
+    _addon_rows(monkeypatch, la, lambda: [])
+
+    def lane(self, text, addons, cancelled, on_source, cap):
+        def join():
+            held["events"].append(("asked",))
+            held["during"]()
+            return held["answer"]
+        return join
+
+    monkeypatch.setattr(la.CommandProvider, "_addon_lane", lane)
+    provider = object.__new__(la.CommandProvider)
+    provider.launcher, provider.search_curl = "fixture", "fixture"
+    provider.search_magnets("Sintel", lambda: False)
+    held["events"].clear()
+    held["clock"] = now
+    held["plain"] = lambda: provider.search_magnets("Sintel", lambda: False)
+    held["search"] = lambda: provider.search_magnets(
+        "Sintel", lambda: held["cancelled"],
+        on_source=lambda source, rows: held["events"].append((source, [r["id"] for r in rows])))
+    return held
+
+
+def test_streamed_refresh_shows_held_rows_first_and_the_new_answer_replaces_them(monkeypatch, tmp_path):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    warm["answer"] = ([{"id": "b" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}], True)
+    found = warm["search"]()
+    assert warm["events"] == [("retained", ["a" * 40]), ("asked",)]
+    assert [r["id"] for r in found] == ["b" * 40] and found.complete is True
+
+
+@pytest.mark.parametrize("failure", ["busy", "silent"])
+def test_streamed_refresh_that_cannot_run_keeps_held_rows_as_incomplete(monkeypatch, tmp_path, failure):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    warm["answer"] = ([], False)
+    if failure == "busy":
+        monkeypatch.setattr(la, "_MAGNET_SEARCH_SLOT", threading.BoundedSemaphore(1))
+        assert la._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+    found = warm["search"]()
+    assert [r["id"] for r in found] == ["a" * 40] and found.complete is False
+    payload = la.magnet_search_response(found)
+    assert payload["incomplete"] is True
+    assert ("busy" if failure == "busy" else "did not answer") in payload["discovery_error"]
+
+
+@pytest.mark.parametrize("change", ["policy", "expiry", "revoked"])
+def test_streamed_refresh_failure_never_returns_rows_no_longer_allowed(monkeypatch, tmp_path, change):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    warm["answer"] = ([], False)
+    warm["during"] = {
+        "policy": lambda: warm["policy"].update(result_limit=1),
+        "expiry": lambda: warm["clock"].__setitem__(0, magnet_cache.TTL),
+        "revoked": lambda: warm.__setitem__("cancelled", True)}[change]
+    with pytest.raises(la.LinkError) as refused:
+        warm["search"]()
+    assert refused.value.status == (403 if change == "revoked" else 502)
+
+
+def test_held_rows_are_not_shown_once_the_host_s_magnet_search_is_off(monkeypatch, tmp_path):
+    """#9443: this 503 is the permission and sandbox gate, not an outage, so nothing held is replayed."""
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    monkeypatch.setattr(la.CommandProvider, "magnet_search_available", lambda self: False)
+    with pytest.raises(la.LinkError) as refused:
+        warm["search"]()
+    assert refused.value.status == 503 and warm["events"] == []
+
+
+def test_revoked_or_reconfigured_streamed_search_emits_no_held_rows(monkeypatch, tmp_path):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    warm["policy"]["result_limit"] = 1
+    warm["search"]()
+    assert warm["events"] == [("asked",)]
+    warm["events"].clear()
+    warm["cancelled"] = True
+    with pytest.raises(la.LinkError) as gone:
+        warm["search"]()
+    assert gone.value.status == 403 and warm["events"] == []
+
+
+def test_a_complete_empty_refresh_stops_the_held_rows_being_replayed(monkeypatch, tmp_path):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    warm["answer"] = ([], True)
+    assert warm["search"]() == []
+    warm["events"].clear()
+    warm["search"]()
+    assert warm["events"] == [("asked",)]
+    warm["events"].clear()
+    assert warm["plain"]() == [] and warm["events"] == [("asked",)]
+
+
+def test_an_incomplete_refresh_does_not_evict_the_held_answer(monkeypatch, tmp_path):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    warm["answer"] = ([{"id": "b" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}], False)
+    warm["search"]()
+    assert [r["id"] for r in warm["plain"]()] == ["a" * 40]
+
+
+def test_a_partial_answer_carries_no_whole_search_failure(monkeypatch, tmp_path):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    warm["answer"] = ([{"id": "b" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}], False)
+    payload = la.magnet_search_response(warm["search"]())
+    assert payload["incomplete"] is True and "discovery_error" not in payload
+
+
+@pytest.mark.parametrize("stage", ["lane", "seeds"])
+def test_successful_refresh_rejects_changed_policy(monkeypatch, tmp_path, stage):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    fresh = {"id": "b" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}
+    warm["answer"] = ([fresh], True)
+
+    def change_policy():
+        warm["policy"]["result_limit"] = 1
+
+    if stage == "lane":
+        warm["during"] = change_policy
+    else:
+        monkeypatch.setattr(la.CommandProvider, "_measure_seeds", lambda *args: change_policy())
+    with pytest.raises(la.LinkError) as refused:
+        warm["search"]()
+    assert refused.value.status == 409
+    assert la._MAGNET_CACHE.lookup(fresh["id"]) is None
+    assert la._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+    la._MAGNET_SEARCH_SLOT.release()
+
+
+def test_refresh_does_not_emit_addon_rows_after_policy_change(monkeypatch, tmp_path):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    fresh = {"id": "b" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}
+
+    def lane(self, text, addons, cancelled, on_source, cap):
+        def join():
+            warm["policy"]["result_limit"] = 1
+            on_source("addons", [fresh])
+            return [fresh], True
+        return join
+
+    monkeypatch.setattr(la.CommandProvider, "_addon_lane", lane)
+    with pytest.raises(la.LinkError) as refused:
+        warm["search"]()
+    assert refused.value.status == 409
+    assert warm["events"] == [("retained", ["a" * 40])]
+    assert la._MAGNET_CACHE.lookup(fresh["id"]) is None
+    assert la._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+    la._MAGNET_SEARCH_SLOT.release()

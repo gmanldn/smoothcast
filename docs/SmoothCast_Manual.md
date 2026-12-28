@@ -6,6 +6,8 @@
 
 Text snapshot: [c6112848ed8f](https://github.com/gmanldn/smoothcast/commit/c6112848ed8f), the reconciliation of the annotated tag `v2.8.0` into develop (SemVer; the linked SHA identifies the reviewed release text). **Edition status:** the PDF and loopback screenshots were regenerated for the v2.9.x edition on 23 December 2026 from the develop build `v2.8.489` at [SHA 109bfc7e82371d3d7c878f5a483ac587773992e6](https://github.com/gmanldn/smoothcast/commit/109bfc7e82371d3d7c878f5a483ac587773992e6). The prose below describes the released 2.8.0; this prepared edition does not claim a 2.9 release or qualification. The `v2.8.0` tag carries the exhaustive qualification receipt (1592 tests); later develop commits are covered by the CI2 snapshot cycle. `main` publication is owner-directed. See [release flow](RELEASE_FLOW.md) and [platform evidence](PLATFORM_STATUS.md). The installed launcher starts or attaches to the GTK-free daemon and opens the web UI. Implemented means code exists; verified means recorded evidence; qualified means the applicable exact-build checks passed. Physical-device results are separate.
 
+**Revision note (25 December 2026):** passages on the Live pane, volume and guest sound controls, the queue, Find, trackers, your own indexer, live transcripts, restarts, subtitles and SuperQuiz also describe behaviour implemented on develop at 1555b3d00, after 2.8.0. It is not qualified.
+
 The 2.8.0 programme (#5056) is released as the annotated tag `v2.8.0`; 2.9.0 is now in development. Its goals include transfer recovery, seamless audio/subtitle synchronisation, richer media identity and artwork, receiver simulation, more capable mesh routing and reliable native packages. Individual source changes already on develop are distinguished from unqualified end-to-end outcomes.
 
 ## PART I — The experience
@@ -71,7 +73,7 @@ Choose **Open media**, preview the film, pick a receiver from the menu above **C
 
 #### Invite the room
 
-Open the **Room** pane for the address and QR code. Anyone on the same Wi-Fi scans it, enters a name and joins. The terminal also prints the room address at launch. Where the computer allows it, the short address `http://smoothcast.local/` works with no port number; otherwise the numeric address always does (see *A private address that is easy to say*).
+The invitation is the last row of **Now Playing** in the **Live** pane: the address, **Copy link** and a small QR code. Press the code to enlarge it for the room. Anyone on the same Wi-Fi scans it, enters a name and joins. The terminal also prints the room address at launch. Where the computer allows it, the short address `http://smoothcast.local/` works with no port number; otherwise the numeric address always does (see *A private address that is easy to say*).
 
 > **Status today.** Linux is the working reference platform for managed updates. Windows and macOS have native setup and packaging paths, but their full managed-update lifecycle and physical receiver interoperability are not established. Evidence is specific to the tested version, OS and scenario.
 
@@ -90,6 +92,16 @@ The host shares a link such as `smoothcast-lounge.local`, the stable `smoothcast
 #### Build Up Next together
 
 Everyone can add music and films, vote, play now, play next, move items earlier or later, and remove them. Votes are a visible signal and never silently reorder the queue. Clearing Up Next asks for confirmation and never stops the film that is already playing.
+
+#### What plays next
+
+- When a YouTube video from the queue ends, the next queued item follows even if **Autoplay next queue item** is off. Other films and music follow when it is on (the default). Existing saved choices are retained. With nothing left, the YouTube app is closed so that it does not pick its own.
+- After a YouTube video loads, SmoothCast asks the TV's YouTube app to switch its own autoplay off. The request is best-effort and the TV sends no receipt. SmoothCast never switches it back on, so it may stay off when you next use YouTube on that TV.
+- Items added to play next keep the order in which they were added.
+- If the queue's own next item is refused, it is skipped and the one after is tried, giving up after three failures in a row. Something you played yourself is reported, not skipped.
+- Removing the playing item does not strand **Next**: it goes to whatever followed it.
+
+Limits: following relies on what the TV reports. If another app or video takes over the TV, the queue does not advance. A video whose length SmoothCast does not know and which lasts 60 seconds or less could be an advert, so the queue will not move on from it by itself.
 
 #### Stay in step
 
@@ -113,7 +125,7 @@ The room is one responsive page served by the host with local interface assets. 
 | --- | --- |
 | **Live** | Now Playing, the selected target, transport, ±10 s, mute, subtitles, picture and volume, plus one place to cast or add media |
 | **Queue** | The shared Up Next: vote, play now, play next, move, remove, and add files or links |
-| **Find** | Search shared libraries first, then optional YouTube and openly licensed torrent sources |
+| **Find** | SmartFind searches shared libraries, YouTube and openly licensed torrent sources together |
 | **Media** | One pool of everything this room knows about: shared libraries, earlier uploads and unfinished shares |
 | **Mesh** | A live map of this room, nearby SmoothCast computers, receivers, transfers and network health |
 | **Screens** | Turn any browser into a screen or speaker and control it |
@@ -123,6 +135,18 @@ The room is one responsive page served by the host with local interface assets. 
 #### More than transport
 
 From the browser you can choose the soundtrack, pick an embedded subtitle track, toggle captions, nudge subtitle timing, fix lip-sync in 50 ms steps, jump between chapters and adjust brightness, contrast, saturation and hue. Each control appears only when the current film and receiver can honour it.
+
+#### On the Live pane
+
+- **Paste a link.** A box under Now Playing takes one YouTube video or magnet link; **Go** or Enter adds it to Up Next. Downloading needs the host's acquisition setting and a qualified worker.
+- **Skips.** **−10 s** and **+10 s** sit under Previous, Play / pause, Stop and Next. Each browser can choose 5, 10, 15, 20, 30 or 60 seconds in Settings.
+- **Looper.** A fold-out holding **−30 s** and **+30 s**, **Picture**, and chapter and soundtrack pickers when the film offers them.
+- **Floating bar.** While something is playing, paused or buffering, **Prev**, **Stop** and **Next** stay in reach on every pane for anyone allowed to change playback. They act exactly like the Live pane buttons.
+- **Captions.** For a YouTube video that SmoothCast is playing on the TV, **Smart Subtitles** → **Toggle captions** asks the TV to show or hide them. The TV sends no receipt, and a video may have none.
+
+#### Live transcript for YouTube
+
+While a YouTube video is casting, the host can open **Smart Subtitles** and press **Start transcript**. SmoothCast then fetches YouTube's own caption text, without downloading audio or video, and shows it on the web page; guests can read it. It is never translated or burned into the TV picture. It needs **Look up external video duration** (on by default), link isolation set up and yt-dlp. This is an unofficial fetch: YouTube offers no official interface for it, its terms restrict such access, and it may stop working.
 
 #### Settings you can find
 
@@ -135,6 +159,39 @@ The Room pane's survey combines the receivers SmoothCast already knows, the othe
 #### Honest feedback
 
 The header always shows the build that is actually running. Taps show a waiting state until the host answers, and a compact transfer status stays visible as you move between panes. Dragging the volume slider sends at most one request every 150 ms and commits the final value on release. Volume and mute work for Cast and DLNA receivers with the state the receiver acknowledged.
+
+The **TV or speaker volume** slider and mute change the television's or speaker's own volume, for host and guests. The host has no limit. Guests can set at most 60%; if the TV is already louder than that, a guest can only turn it down. They work before the first cast, the slider shows the level the TV reports (including changes made with its remote), and an unreported level reads as unavailable. Mute is shown in Now Playing. Nothing sets a volume on cast start, page load or reconnect.
+
+Guests can also change the sound controls in the Audio pane (tone, compressor, dialogue and language settings). Every other host setting stays host-only.
+
+**Who can do what.** Guests can use each room action in this table, with or without the host computer's browser open; a removed guest or someone who has not joined can use none of them. The 60% volume limit above still applies.
+
+| Action | Host | Guest | Removed guest | Not joined |
+|---|---|---|---|---|
+| Play or pause | Yes | Yes | No | No |
+| Stop | Yes | Yes | No | No |
+| Seek | Yes | Yes | No | No |
+| Audio track | Yes | Yes | No | No |
+| Subtitle track | Yes | Yes | No | No |
+| Picture | Yes | Yes | No | No |
+| Volume | Yes | Yes | No | No |
+| Mute | Yes | Yes | No | No |
+| Next in queue | Yes | Yes | No | No |
+| Previous in queue | Yes | Yes | No | No |
+| Play a queue item now | Yes | Yes | No | No |
+| Remove a queue item | Yes | Yes | No | No |
+| Move a queue item | Yes | Yes | No | No |
+| Play a queue item next | Yes | Yes | No | No |
+| Clear the queue | Yes | Yes | No | No |
+| Vote for a queue item | Yes | Yes | No | No |
+| Add a search result to Up Next | Yes | Yes | No | No |
+| Play a search result now | Yes | Yes | No | No |
+| Subtitle timing | Yes | Yes | No | No |
+| Toggle captions | Yes | Yes | No | No |
+| Audio timing | Yes | Yes | No | No |
+| A–B loop | Yes | Yes | No | No |
+| Recover a failed cast | Yes | Yes | No | No |
+| Normalise audio-only tracks | Yes | Yes | No | No |
 
 > **Status today.** The browser is a client of the headless service. Local preview and room/device playback have distinct control paths. Available controls depend on session authority, media and receiver capabilities; former GTK menu and preference descriptions are historical, not operating instructions.
 
@@ -166,7 +223,7 @@ Sources: docs/WEB_TRANSFER_JOURNEY.md; docs/UPLOAD_ARCHITECTURE.md; src/portal_u
 
 ### Find & Play
 
-*Your own shared collection comes first. One explicit search can fall back to external catalogues.*
+*Your own shared collection comes first. One explicit search also asks external catalogues.*
 
 #### The house library
 
@@ -174,15 +231,23 @@ Search the folders the host has chosen to share, by title, artist or type, and a
 
 #### One Find, three discovery routes [unique]
 
-Type a title and press **Find** or Enter. Typing alone searches locally. If the completed local search has no match, SmoothCast tries YouTube, then reviewed open-torrent catalogues when **Magnet auto** is checked (the default for a new browser). Manual YouTube and Magnet buttons remain available. External searches send your search terms to the relevant providers; turn Magnet auto off to stop the automatic magnet fallback. Discovery requires a qualified search worker, and downloading is a separate, explicit action.
+Type a title and press **SmartFind** or Enter. It searches the shared libraries, YouTube and the host's installed addons in parallel; **YouTube** and **Magnet** search one source on their own. External searches send your search terms to those providers. Discovery requires a qualified search worker, and downloading is a separate, explicit action.
 
-#### Openly licensed films and music
+**More YouTube results** adds further videos, up to 600 ranked entries, though YouTube usually runs out first; deeper pages take longer. Live and upcoming streams are left out.
 
-SmoothCast queries reviewed open catalogues, the Internet Archive and a curated WebTorrent open-film list, for titles carrying Creative Commons or public-domain licence metadata. Results can be copied as canonical magnet links even when no torrent download worker is available. An unmeasured seed count is shown as unverified. A public BitTorrent v1 magnet can also be pasted directly when a torrent-capable worker is available.
+A magnet search asks each installed addon once. The page shows at most 50 results and says when one of the addons did not answer; search again to ask it again.
 
-#### Configure magnet discovery
+#### Where magnet results come from
 
-The host's Settings pane controls the two catalogues, maximum results (1–8), DHT and additional announce trackers (up to eight public HTTP or HTTPS URLs, HTTPS preferred). Refresh provider health without losing unsaved edits. Restore defaults includes a public HTTPS tracker; existing explicitly empty lists remain empty. Trackers find peers for a selected infohash, not titles, and are contacted only by the qualified acquisition worker. UDP is not yet supported.
+Magnet results come from **addons**, the same ones Stremio uses. SmoothCast ships no torrent source of its own. One kind of addon names the film or show; Cinemeta, Stremio's own, is installed from the start. The other kind lists the torrents for that title, and Find needs at least one of those before a magnet search returns anything. SmoothCast does not choose or check what an addon lists, so make sure you may use anything you pick. A search that names an episode, such as `Show name S02E05`, asks for that episode; a show with no episode named is asked for its first episode, which is also where season packs are listed. Nothing is downloaded until you add a result to the queue. When a search names a show, choose a season and episode above the results and press **Find episode**.
+
+#### Copying and pasting magnets
+
+Results can be copied as canonical magnet links even when no torrent download worker is available. A seed count this computer measured on your own trackers is shown as tracker-reported; otherwise the addon's own figure is shown, labelled as reported by the addon. A public BitTorrent v1 magnet can also be pasted directly when a torrent-capable worker is available.
+
+#### Magnet settings
+
+The host's Settings pane has four parts. **Addons**: paste an addon's install link (it ends with `/manifest.json`, or starts with `stremio://`) and press **Add addon**; each addon can be switched off, removed or tested (**Test** checks that it answers right now), and up to 16 can be installed. An install link can hold your own key, so guests never see it. **My trackers** is one box for up to 100 addresses: paste lines, comma- or space-separated lists, or whole magnet links. Repeats are merged and refused lines are named with the reason. Every tracker you save is given to each download, ordered by measured peers and speed where measured, followed by any trackers the addon listed for that torrent. HTTPS is preferred. UDP trackers need an explicit port and cannot be measured from this computer, so they show as not measured. Private addresses, sign-in details and address parameters are refused, and each tracker learns your IP address and the torrent you chose. **DHT** finds peers without a tracker and is on by default. **Maximum search results** is 1 to 50. Restore defaults brings back the bundled public trackers (a mix of UDP, HTTP and HTTPS; only the HTTPS ones can be measured); an explicitly empty list stays empty until you do.
 
 #### From request to ready
 
@@ -238,6 +303,8 @@ Chapters appear with their titles. Bookmarks save named positions and survive a 
 
 #### Queue, playlists and sleep
 
+Guests share playback speed, the sleep timer, bookmarks and queue shuffle from **Playback for everyone** in their settings. Clearing bookmarks, opening recent files and loading or saving playlist files on the computer stay with the host; a guest opens their own playlist file on the Find page instead.
+
 Search the queue with **Ctrl+F**, reorder by drag or arrow buttons, loop one title, and save or load the order as an M3U playlist. A sleep timer (15 to 60 minutes) fades a Google Cast receiver's volume down before it stops, then restores it.
 
 #### At home on the desktop
@@ -256,7 +323,7 @@ Keeps the film's own sound profile when you want no dynamic processing. The deli
 
 #### Dialogue
 
-Automatic input trim, compression and limiting keep speech audible over action. On 5.0, 5.1, 6.1, 7.1 and quad soundtracks the centre channel is lifted about 5 dB over the standard mix, the surrounds are lowered and the LFE is dropped, with no clipping.
+Compression and limiting keep speech audible over action. There is no automatic loudness boost; if a film is still too quiet, raise the **Dialogue loudness boost** setting. On 5.0, 5.1, 6.1, 7.1 and quad soundtracks the centre channel is lifted about 5 dB over the standard mix, the surrounds are lowered and the LFE is dropped, with no clipping.
 
 #### Night
 
@@ -292,7 +359,7 @@ Brightness, contrast, saturation and hue, with neutral defaults and a preset rem
 
 #### Subtitles done properly
 
-Load SRT, WebVTT, TTML, ASS or SSA files; same-name sidecars are matched automatically. Choose embedded text tracks, or PGS, VobSub and DVB bitmap tracks. Send captions to the receiver or burn them into the picture, shift their timing by up to ±30 s, and pick a large, high-contrast or raised style. Language preferences choose the right audio and subtitle tracks for every film, with separate handling of forced captions.
+Load SRT, WebVTT, TTML, ASS or SSA files; same-name sidecars are matched automatically. Choose embedded text tracks, or PGS, VobSub and DVB bitmap tracks. From the web room, a film cast from the host computer has its subtitles drawn into the picture: a file beside the film loads according to the subtitle setting, embedded tracks can be chosen under **Smart Subtitles**, and choosing **Subtitles off** or another track restarts the picture at the same point (a paused film stays paused). Shift their timing by up to ±30 s, and pick a large, high-contrast or raised style. Language preferences choose the right audio and subtitle tracks for every film, with separate handling of forced captions.
 
 > **Status today.** Converting needs a capable host: on a small laptop, software HDR tone-mapping can run slower than real time. A DLNA film that needs conversion is fully prepared before it starts. Subtitle placement, HDR appearance and bitmap captions have not been qualified on physical receivers.
 
@@ -352,7 +419,7 @@ Sixty-one catalogued failures each have a stable code, a plain message and order
 
 #### A clean start, every time
 
-A new launch recovers a crashed session before opening or attaching to the web room, stopping only SmoothCast's own verified leftovers. A cast you deliberately left playing is kept and re-adopted.
+A new launch recovers a crashed session before opening or attaching to the web room, stopping only SmoothCast's own verified leftovers. The queue comes back after a restart. After a short restart (under 10 minutes), a queued YouTube video still on the same TV is followed again without loading it a second time; if it finished meanwhile it is held, and **Next** carries on. A file added through the web room that was playing resumes from its saved place only within 30 minutes and only when the TV is shown to be free. When SmoothCast cannot be sure, it sends the TV nothing.
 
 Sources: docs/CAST_RECOVERY.md; docs/RECEIVER_LEARNING.md; docs/ERRORS.md; docs/INVARIANTS.md
 
@@ -379,6 +446,10 @@ Guests see opaque queue IDs, never file paths. They cannot request arbitrary fil
 #### Know the limits
 
 The room uses plain HTTP, not end-to-end encryption, so anyone on the same network segment could observe it. A House PIN limits who can join; it is not a substitute for network isolation. On shared office, student or guest networks, put SmoothCast on its own VLAN or do not run it there.
+
+#### SuperQuiz
+
+**SuperQuiz**, an easter egg in Settings, needs no sign-in or PIN. The computer that holds `smoothcast.local` also publishes `superquiz.local`: `http://superquiz.local/` leads to the quiz, and only the quiz answers under that name. It needs mDNS on the client, and on Linux the same port-80 helper as `smoothcast.local`; if port 80 is unavailable, open `http://superquiz.local:666/`. If another device already answers for the name, SmoothCast leaves it alone. Once someone uses the quiz, SmoothCast may fetch more questions from public question services in the background. This is on by default. Only a browser on the computer running SmoothCast can turn it off or on, with the page's **Live sources** switch; setting `SMOOTHCAST_SUPERQUIZ_ONLINE=0` forces it off.
 
 #### Nothing phones home
 
@@ -514,7 +585,7 @@ Sources: README.md; docs/PLAYBACK_MATRIX.md; docs/LOW_END.md; docs/PLATFORM_STAT
 
 #### Audio chain
 
-Dialogue and Night use automatic input trim, `acompressor` and `alimiter`. Recognised 5.0, 5.1, 6.1, 7.1 and quad layouts use a centre-weighted stereo downmix (about +5 dB centre over FFmpeg's default matrix, lowered surrounds, no LFE); the auto-trim level is measured on that same mix. Original, stereo, mono and unrecognised layouts use the plain stereo downmix. The trim measurement is cached per file and audio track.
+By default Dialogue and Night use a three-band `mcompand` compressor and `alimiter`, after your **Dialogue loudness boost** setting; choosing a Dialog Compressor preset or Custom values replaces Dialogue's `mcompand` with `acompressor`. There is no automatic input trim. Recognised 5.0, 5.1, 6.1, 7.1 and quad layouts use a centre-weighted stereo downmix (about +5 dB centre over FFmpeg's default matrix, lowered surrounds, no LFE). Original, stereo, mono and unrecognised layouts use the plain stereo downmix.
 
 #### Metering
 
@@ -530,7 +601,7 @@ Seek offsets and 0.5×–2× speed are mapped back to source seconds, so the see
 
 #### Subtitles
 
-External SRT, WebVTT and TTML can be sent as a receiver track; ASS and SSA always burn in. SRT input is recognised as UTF-8, UTF-16 or Windows-1252 and staged as a private UTF-8 copy; files over 16 MiB are refused before playback. Embedded text and PGS, VobSub and DVB bitmap tracks are burned in, bitmap tracks on the software path. Style presets (`large`, `high-contrast`, `raised`) apply to plain-text subtitles only.
+The command line can send external SRT, WebVTT and TTML as a receiver track; ASS and SSA always burn in, and casts made from the web room burn in every subtitle. SRT input is recognised as UTF-8, UTF-16 or Windows-1252 and staged as a private UTF-8 copy; files over 16 MiB are refused before playback. Embedded text and PGS, VobSub and DVB bitmap tracks are burned in, bitmap tracks on the software path. Style presets (`large`, `high-contrast`, `raised`) apply to plain-text subtitles only.
 
 #### Picture
 
@@ -554,7 +625,7 @@ Google Cast uses mDNS through the catt backend, with manual private IPv4 as a fa
 
 #### Session fences
 
-Receiver identity, session object and generation are captured before dispatch; late callbacks for a replaced session or device are discarded. Ambiguous or missing receiver identity never silently retargets the selection. A saved direct cast is re-attached only when the receiver still reports compatible playback.
+Receiver identity, session object and generation are captured before dispatch; late callbacks for a replaced session or device are discarded. Ambiguous or missing receiver identity never silently retargets the selection. A saved direct cast is re-attached only when the receiver still reports compatible playback. The daemon follows a queued YouTube video again only with a marker under 10 minutes old and a matching receiver, app, video and app session; it resumes a saved web-room file only within 30 minutes and after a fresh read shows the TV free.
 
 #### Confirmation
 
@@ -644,7 +715,7 @@ A growing upload may start casting when its container is progressively readable 
 
 #### Limits
 
-Three active uploads, a 512 MiB free-space reserve, staging in a mode-0700 directory with mode-0600 partial files. Audio uploads are limited to 512 MiB and 24 hours and must probe as a readable audio-only stream. Partials older than 24 hours are removed.
+Three active uploads, a 512 MiB free-space reserve, staging in a mode-0700 directory with mode-0600 partial files. Audio uploads are limited to 512 MiB and 24 hours and must probe as a readable audio-only stream. Partials older than seven days are removed. A finished file that a guest uploaded is deleted overnight, after 04:00 on this computer, unless it is still in Up Next or playing. Files uploaded by the host, and guest files from versions that did not record who uploaded them, are not part of this; they go after 14 days without use, unless queued or playing.
 
 > **Qualification.** Queue-only uploads persist a private sidecar at each durable checkpoint, but re-binding a browser to its upload after a full host restart is not yet wired (#568). A RAM-backed benchmark is recorded; disk-backed and real Wi-Fi throughput are unmeasured. The next-generation mesh transfer contract (`transfer_session.py`) is defined but not yet the live API (#569).
 
@@ -680,7 +751,7 @@ Media is addressed only by opaque queue IDs, and only items currently in the que
 | Queue, Find and link acquisition | Present |
 | Chapters | Present |
 | Target selection, room activity and mesh health | Present |
-| Host settings and display name | Present (host session writes; guests read) |
+| Host settings and display name | Present (host session writes; guests read, and may also change the Audio settings) |
 | Soundtrack, lip-sync and volume | Partial (#635) |
 | Subtitle track, toggle and timing | Partial (#635) |
 | Colour adjustments | Capability-dependent; see current controls (#635) |
@@ -754,11 +825,11 @@ Sources: docs/LIBRARY_INDEX.md; docs/MESH_PROTOCOL.md; docs/MESH_SEARCH.md; src/
 
 #### Job contract
 
-A guest confirms acquisition authority with each request. The room host executes: one active worker and at most four outstanding jobs per room, with the same canonical source coalesced. Stages are pending, resolving, downloading, verifying, queueing and ready, or a failure or cancellation. A job is limited to 2 GiB and 30 minutes with a 512 MiB disk reserve; the retained cache is 8 GiB. The feed never publishes a source URL, tracker, infohash, host path or peer address.
+A guest confirms acquisition authority with each request. The room host executes: one active worker and at most four outstanding jobs per room, with the same canonical source coalesced. Stages are pending, resolving, downloading, verifying, queueing and ready, or a failure or cancellation. Free disk space is the only size limit: a download starts when the file fits with 2 GiB to spare and stops if free space falls below 512 MiB. It may take 30 minutes, or longer for files over 2 GiB, up to 12 hours. The feed never publishes a source URL, tracker, infohash, host path or peer address.
 
 #### Sources
 
-HTTPS single-video YouTube links (no playlists or live streams) and v1 public magnet infohashes. Guest tracker and webseed parameters are discarded. Torrent metadata is matched to the requested infohash and checked for unsafe paths and size; the largest supported media file is selected, and no seeding is requested. The host's Settings pane enables each reviewed search catalogue, caps results at 1–8, and sets DHT and up to eight additional public HTTP(S) announce endpoints (default ports 80/443, no credentials or query parameters) for new acquisitions on that node. Policy is persisted atomically; provider health is separate from trust and keeps bounded per-provider failure backoff. Discovery and acquisition have separate readiness gates: a qualified HTTPS worker can search without a peer-capable download worker. Canonical magnet copy does not contact a tracker. YouTube search is metadata-only: 1–200 character query, up to ten results, one process, a 20-second deadline and a 512 KiB output budget. UDP tracker support and live peer-capable isolation qualification remain outstanding.
+HTTPS single-video YouTube links (no playlists or live streams) and v1 public magnet infohashes. Guest tracker and webseed parameters are discarded. Torrent metadata is matched to the requested infohash and checked for unsafe paths and size; the largest supported media file is selected, and no seeding is requested. The host's Settings pane lists the installed addons, caps results at 1–50, and sets DHT and up to 100 of your own announce trackers (no credentials or query parameters) for new acquisitions on that node. When an addon names a file inside a pack, that file is taken if it is supported media; otherwise the largest is. Discovery and acquisition have separate readiness gates: a qualified HTTPS worker can search without a peer-capable download worker. Canonical magnet copy does not contact a tracker. YouTube search is metadata-only: 1–200 character query, ten results a page (**More YouTube results** reaches at most 600 ranked entries), one process, and a deadline and output budget that start at 20 seconds and 512 KiB and grow with depth. UDP trackers need an explicit port and cannot be measured from the host; live peer-capable isolation qualification remains outstanding.
 
 #### Sandbox
 

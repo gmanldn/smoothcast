@@ -268,6 +268,22 @@ def _update(path: Path | None, change: Callable[[dict], dict]) -> dict:
         return updates
 
 
+def _update_unlocked(path: Path | None, change: Callable[[dict], dict],
+                     skipped: set[str] | None = None) -> dict:
+    """:func:`_update` for a slow ``change`` (git/gh per entry, #9614): it runs on an unlocked
+    snapshot, and the lock covers only re-read, re-validate and write. ``change`` must decide each
+    entry from that entry alone. A decision applies only if its entry is still what was judged;
+    an entry changed or added meanwhile is left as written (named in *skipped*) for the next pass."""
+    snapshot = _load(path, strict=True)
+    planned = change(snapshot)
+
+    def apply(data: dict) -> dict:
+        if skipped is not None:
+            skipped.update(sha for sha, entry in data.items() if snapshot.get(sha) != entry)
+        return {sha: new for sha, new in planned.items() if sha in data and data[sha] == snapshot[sha]}
+    return _update(path, apply) if planned or skipped is not None else {}
+
+
 def record_deferral(sha: str, tests: list[str], ledger: Path | None = None, files: list[str] | None = None,
                     *, issue: int | None = None, unverified: list[str] | None = None) -> None:
     """Durable note that a cheap ship check left *tests* for the batch certifier.
@@ -452,9 +468,10 @@ def waive_major_only(entry: dict, is_major: Callable[[str], bool], tip: str, now
 
 def reconcile_hosted(ledger: Path | None, runs: list[HostedRun], *, is_ancestor: Callable[[str, str], bool],
                      exists: Callable[[str, str], bool], dry_run: bool = False,
-                     is_major: Callable[[str], bool] | None = None, waiver_tip: str = "") -> dict[str, dict]:
-    """Drain every pending deferral against *runs*. The read-compute-write happens under the
-    ledger lock, so a ship deferral recorded meanwhile is never lost."""
+                     is_major: Callable[[str], bool] | None = None, waiver_tip: str = "",
+                     skipped: set[str] | None = None) -> dict[str, dict]:
+    """Drain every pending deferral against *runs*. Computed outside the ledger lock; an entry a
+    ship wrote meanwhile is not overwritten (see :func:`_update_unlocked`)."""
     now = int(time.time())
 
     def change(data: dict) -> dict:
@@ -483,31 +500,34 @@ def reconcile_hosted(ledger: Path | None, runs: list[HostedRun], *, is_ancestor:
         return out
     if dry_run:
         return change(_load(ledger))
-    return _update(ledger, change)
+    return _update_unlocked(ledger, change, skipped)
 
 
 def supersede_orphans(ledger: Path | None, *, is_on_develop: Callable[[str], bool],
                       pr_state: Callable[[str], str | None], branch_gone: Callable[[str], bool],
-                      now: int | None = None) -> dict[str, dict]:
-    """Reclassify deferrals of abandoned branch commits as ``superseded`` (entry kept).
+                      now: int | None = None, skip: set[str] = frozenset()) -> dict[str, dict]:
+    """Reclassify deferrals and suspects of abandoned branch commits as ``superseded`` (entry kept).
 
-    Only a deferral that is NOT on develop, has no open pull request (``pr_state`` is
+    Only a ``deferred`` or ``suspect`` entry that is NOT on develop, has no open pull request (``pr_state`` is
     ``merged``/``closed``, or unknown while the branch is gone) is touched. ``pr_state``
     returns ``open``, ``merged``, ``closed`` or None when unknown; an open PR always wins.
+    A suspect whose PR merged stays: its code landed, so the red is not abandoned.
+    *skip* names entries not yet reconciled this pass; they wait for the next one.
     """
     now = int(time.time()) if now is None else now
 
     def change(data: dict) -> dict:
         out = {}
         for sha, entry in data.items():
-            if not (isinstance(entry, dict) and entry.get("verdict") == "deferred") or is_on_develop(sha):
+            was = entry.get("verdict") if isinstance(entry, dict) else None
+            if sha in skip or was not in ("deferred", "suspect") or is_on_develop(sha):
                 continue
             state = pr_state(sha)
-            if state == "open" or not (state in ("merged", "closed") or (state is None and branch_gone(sha))):
+            if state == "open" or (state == "merged" and was == "suspect") or not (state in ("merged", "closed") or (state is None and branch_gone(sha))):
                 continue
-            out[sha] = {**entry, "verdict": "superseded", "was": "deferred", "superseded_ts": now}
+            out[sha] = {**entry, "verdict": "superseded", "was": was, "superseded_ts": now}
         return out
-    return _update(ledger, change)
+    return _update_unlocked(ledger, change)
 
 
 # ---------------------------------------------------------------- local run of uncovered files (F4b)
@@ -612,6 +632,29 @@ def run_local_uncovered(ledger: Path | None, owed: list[str], *, runner, tip: st
     return result
 
 
+def ancestry(root: Path) -> Callable[[str, str], bool]:
+    """``git merge-base --is-ancestor old new``, from one history walk per *new* instead of one process per pair.
+
+    The walk skips the commit-graph, so its success proves every commit is readable. If it fails, or
+    either name is not a full SHA, git answers each pair as before: a failed walk must never read as
+    "nothing is on this tip", which would let every deferral be superseded.
+    """
+    @functools.lru_cache(maxsize=None)
+    def reachable(tip: str) -> frozenset[str] | None:
+        res = subprocess.run(["git", "-c", "core.commitGraph=false", "rev-list", tip], cwd=root,
+                             capture_output=True, text=True, timeout=120)
+        return frozenset(map(sys.intern, res.stdout.split())) if res.returncode == 0 else None
+
+    @functools.lru_cache(maxsize=None)
+    def is_ancestor(old: str, new: str) -> bool:
+        history = reachable(new) if _SHA40.match(old) and _SHA40.match(new) else None
+        if history is not None:
+            return old in history
+        return subprocess.run(["git", "merge-base", "--is-ancestor", old, new], cwd=root,
+                              capture_output=True, timeout=60).returncode == 0
+    return is_ancestor
+
+
 def _local_cli(args) -> int:
     ledger = ledger_path()
     subprocess.run(["git", "fetch", "-q", "origin", "develop"], cwd=ROOT, timeout=300, check=False)
@@ -630,9 +673,10 @@ def _local_cli(args) -> int:
         return sources[path]
     tree = frozenset(_git("ls-tree", "-r", "--name-only", tip, "--", "tests").splitlines())
 
+    is_ancestor = ancestry(ROOT)
+
     def on_develop(sha: str) -> bool:
-        return subprocess.run(["git", "merge-base", "--is-ancestor", sha, tip], cwd=ROOT,
-                              capture_output=True, timeout=60).returncode == 0
+        return is_ancestor(sha, tip)
     owed = uncovered_owed(_load(ledger), runs, exists=tree.__contains__, is_major=major, is_on_develop=on_develop)
     print(f"local certification: {len(owed)} uncovered file(s) owed; this pass runs at most {args.max_files}")
     if args.dry_run:
@@ -737,7 +781,8 @@ def fetch_hosted_runs(repo: str, cache: Path, limit: int = HOSTED_RUNS) -> list[
     return sorted(out, key=lambda r: r.run_id, reverse=True)
 
 
-def _supersede_cli(ledger: Path | None, cache: Path, repo: str, develop: str) -> int:
+def _supersede_cli(ledger: Path | None, cache: Path, repo: str, on_develop: Callable[[str], bool],
+                   skip: set[str]) -> int:
     """Wire :func:`supersede_orphans` to git and GitHub. Only terminal PR states are cached,
     so an open PR is re-asked, and an unreadable answer leaves the entry deferred."""
     path = cache / "pr-state.json"
@@ -745,10 +790,6 @@ def _supersede_cli(ledger: Path | None, cache: Path, repo: str, develop: str) ->
         known = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         known = {}
-
-    def on_develop(sha: str) -> bool:
-        return subprocess.run(["git", "merge-base", "--is-ancestor", sha, develop], cwd=ROOT,
-                              capture_output=True, timeout=60).returncode == 0
 
     def pr_state(sha: str) -> str | None:
         if sha in known:
@@ -768,7 +809,8 @@ def _supersede_cli(ledger: Path | None, cache: Path, repo: str, develop: str) ->
                              capture_output=True, text=True, timeout=60)
         return res.returncode == 0 and not res.stdout.strip()
 
-    out = supersede_orphans(ledger, is_on_develop=on_develop, pr_state=pr_state, branch_gone=branch_gone)
+    out = supersede_orphans(ledger, is_on_develop=on_develop, pr_state=pr_state, branch_gone=branch_gone,
+                            skip=skip)
     try:
         path.write_text(json.dumps(known), encoding="utf-8")
     except OSError:
@@ -792,11 +834,13 @@ def _reconcile_hosted_cli(args) -> int:
         return 1
     develop = _git("rev-parse", "origin/develop").strip()
 
-    @functools.lru_cache(maxsize=None)
+    is_ancestor = ancestry(ROOT)
+
+    def on_develop(sha: str) -> bool:
+        return is_ancestor(sha, develop)
+
     def ancestor(old: str, new: str) -> bool:
-        return all(subprocess.run(["git", "merge-base", "--is-ancestor", a, b], cwd=ROOT,
-                                  capture_output=True, timeout=60).returncode == 0
-                   for a, b in ((old, new), (new, develop)))
+        return on_develop(new) and is_ancestor(old, new)
 
     trees: dict[str, frozenset] = {}
 
@@ -810,12 +854,13 @@ def _reconcile_hosted_cli(args) -> int:
         if path not in sources:  # membership is read from the marker in the file at develop
             sources[path] = is_major_only(_show(f"{develop}:{path}"))
         return sources[path]
+    skipped: set[str] = set()
     out = reconcile_hosted(ledger, runs, is_ancestor=ancestor, exists=exists, dry_run=args.dry_run,
-                           is_major=major, waiver_tip=develop)
+                           is_major=major, waiver_tip=develop, skipped=skipped)
     if not args.dry_run:
-        moved = _supersede_cli(ledger, cache, args.repo, develop)
+        moved = _supersede_cli(ledger, cache, args.repo, on_develop, skipped)
         if moved:
-            print(f"superseded {moved} deferral(s) of abandoned branch commits (entries kept)")
+            print(f"superseded {moved} deferral(s)/suspect(s) of abandoned branch commits (entries kept)")
     verb = "would update" if args.dry_run else "updated"
     certified = sorted(s for s, v in out.items() if v["verdict"] == "certified")
     print(f"hosted evidence: {len(runs)} run(s) " + " ".join(f"{r.run_id}@{r.sha[:12]}" for r in runs))

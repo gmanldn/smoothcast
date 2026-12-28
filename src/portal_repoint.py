@@ -35,10 +35,17 @@ class Repoint:
         import task_runtime
         runtime, owner = task_runtime.shared(), target.__self__
         # One drain at a time (_running), on the bounded shared "disk" pool with a deadline; a
-        # drain that never starts (closed runtime, expired deadline) frees the slot.
-        if runtime.submit("disk", runtime.scope(deadline=300.0), lambda _scope: target(),
-                          lambda _r, error: error and owner._abandon(error)) is None:
+        # drain that does not finish (closed runtime, shutdown, expired deadline) frees the slot.
+        finished: list[bool] = []
+        future = runtime.submit("disk", runtime.scope(deadline=300.0),
+                                lambda _scope: finished.append(target()))
+        if future is None:
             owner._abandon(RuntimeError("task runtime is closed"))
+            return
+        # Not submit's on_done: it is skipped for a cancelled scope, and never runs for a
+        # future that shutdown cancels while still queued (#9066).
+        future.add_done_callback(
+            lambda _f: finished or owner._abandon(RuntimeError("drain was cancelled or failed")))
 
     def _abandon(self, error: BaseException) -> None:
         with self._lock:

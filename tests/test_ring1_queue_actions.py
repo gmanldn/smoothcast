@@ -6,7 +6,10 @@ implementation; the same category contract applies to YouTube and BitTorrent.
 """
 from __future__ import annotations
 
+import js_slice
 import json
+import portal
+import re
 import shutil
 import subprocess
 
@@ -83,8 +86,8 @@ def _seed(jobs, url, stage, owner, interrupted=False):
 
 
 def _client_program():
-    start = JS.index("function renderLinkJobs(")
-    render = JS[start:JS.index("if(linkForm&&", start)]
+    # renderLinkJobs calls the readiness helpers defined just above it; run the real ones.
+    render = js_slice.functions(JS, "hostLinkReadiness", "renderHostLinkReadiness", "renderLinkJobs")
     return DOM + _script() + """
 let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkSignature="";
 const updateLinkControls=()=>{};
@@ -439,8 +442,7 @@ def test_acquisition_action_family_times_out_and_releases_real_queue_controls():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js unavailable; transport UI contract is unverified")
-    start = JS.index("async function post(path,body){")
-    transport = JS[start:JS.index("\nconst keepScreenOn=", start)]
+    transport = js_slice.functions(JS, "post", "postWhenAllowed", "postMagnetStream")
     fake_post = "async function post(path,body){posts.push([path,body]);return postImpl(path,body)}"
     program = _client_program()
     assert program.count(fake_post) == 1
@@ -640,7 +642,6 @@ def test_acquisition_projection_handles_missing_service_and_policy_changes(room)
     assert not scheduled and not delivered
 
 
-
 def test_clear_queue_file_draft_is_local_and_never_clears_a_transfer():
     """Ring1: real review state and discard handler, deterministic file/DOM fakes."""
     from portal_page_upload_js import JS as UPLOAD_JS
@@ -654,8 +655,7 @@ def test_clear_queue_file_draft_is_local_and_never_clears_a_transfer():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js unavailable; draft review behaviour is unverified")
-    start = UPLOAD_JS.index("function updateUploadControls(){")
-    controls = UPLOAD_JS[start:UPLOAD_JS.index("let batchCastTarget=", start)]
+    controls = js_slice.functions(UPLOAD_JS, "updateUploadControls")
     start = UPLOAD_JS.index("function clearUploadSelection(){")
     clear = UPLOAD_JS[start:UPLOAD_JS.index("function announceBatch(", start)]
     harness = r"""
@@ -669,7 +669,7 @@ const elements={videoFile:picker,uploadQueue:{checked:false},uploadButton:{},
   uploadSelectionSummary:{},transferDestination:{},uploadCard:{dataset:{}},
   pauseUpload:{},cancelUpload:{},queueFeedback:{},linkInput:linkDraft,
   openUploadEntry:{disabled:false,focus(){focused="opener"}},
-  reloadNow:{focus(){focused="reload"}}};
+  updateBtn:{focus(){focused="reload"}}};
 const $=id=>elements[id],endQuickCastFlow=()=>ended++,
   setLocalUploads=files=>{assert.deepEqual(files,[]);localClears++},
   transferView=(...args)=>views.push(args),showError=(id,msg)=>{assert.equal(id,"uploadStatus");assert.equal(msg,"");feedbacks++};
@@ -712,9 +712,9 @@ def test_accepted_queue_classic_actions_survive_state_updates():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js unavailable; accepted queue contract is unverified")
-    start = JS.index("function renderQueue(")
-    render = JS[start:JS.index("let statusRequest=", start)]
+    render = js_slice.functions(JS, "queueWithMoves", "renderQueue")
     harness = r"""
+const queueMoves=new Map();let queueRows=[];
 let queuePressed=false,deferredQueue=null,queueRevision=0,queueState=[];
 let queuePlayingId=null,queueLimit=100,queueRenderKey=null,queueBulkRemoving=false;
 let pendingQueueAnnouncement=null;
@@ -746,7 +746,7 @@ assert.equal(original[1].children[1].children[0].textContent,"Voted");
 assert.equal(original[1].children[1].children[0].getAttribute("aria-pressed"),"true");
 queuePlayingId="b";
 renderQueue(rows,3);
-assert.equal(original[1].dataset.expanded,"true");
+assert.equal(original[1].dataset.expanded,"false");
 assert.deepEqual(queue.children.map(row=>row.dataset.queueId),["b","a","c"]);
 assert.deepEqual(queueState.map(row=>row.id),["a","b","c"]);
 assert.equal(original[1].children[0].children[4].textContent,"02");
@@ -779,15 +779,17 @@ def test_adaptive_queue_disclosure_css_contract():
     collapsed = '#queuePanel #queue>.queue-item>.queue-row-inspect'
     active = '#queuePanel #queue>.queue-item[data-expanded="true"]>.queue-row-inspect'
     hover = '#queuePanel #queue:not([data-dragging="true"])>.queue-item:hover>.queue-row-inspect'
-    focus = '#queuePanel #queue:not([data-dragging="true"])>.queue-item:focus-within>.queue-row-inspect'
+    focus = '#queuePanel #queue:not([data-dragging="true"])>.queue-item:focus-within:not([data-pointer])>.queue-row-inspect'
     assert collapsed + "{" in page
     hidden_rule = page.split(collapsed + "{", 1)[1].split("}", 1)[0]
+    assert "display:none" in hidden_rule  # no implicit tracks even with additional links
     assert "grid-template-rows:0fr" in hidden_rule
     assert "visibility:hidden" in hidden_rule
     assert "opacity:0" in hidden_rule
     expanded_rule = page.split(active + "," + hover + "," + focus + "{", 1)
     assert len(expanded_rule) == 2
     declarations = expanded_rule[1].split("}", 1)[0]
+    assert "display:grid" in declarations
     assert "grid-template-rows:1fr" in declarations
     assert "visibility:visible" in declarations
     assert "opacity:1" in declarations
@@ -828,7 +830,7 @@ def test_queue_contribution_dialog_actions_preserve_review_and_active_transfers(
     if node is None:
         pytest.skip("Node.js unavailable; contribution dialog contract is unverified")
     start = JS.index('const linkShortcut=$("openLinkAcquisition");')
-    controls = JS[start:JS.index('$("openFindEntry").addEventListener', start)]
+    controls = JS[start:JS.index('document.querySelectorAll("[data-home-link]")', start)]
     start = UPLOAD_JS.index("function chooseQueueUpload(){")
     upload = UPLOAD_JS[start:UPLOAD_JS.index("function recoverUnstartedCast(", start)]
     harness = r"""
@@ -906,7 +908,7 @@ const dialog={open:true,close(){assert(this.open);this.open=false;closes++}};
 const files={files:[]},opener={disabled:false};
 const elements={queueAddDialog:dialog,videoFile:files,openUploadEntry:opener,
   updateNotice:{hidden:true,querySelector(){return null}},login:{hidden:false},
-  reloadNow:{addEventListener(){},focus(){if(!dialog.open)focuses++}},
+  reloadNow:{addEventListener(){}},updateBtn:{dataset:{},focus(){if(!dialog.open)focuses++}},
   dashboard:{getAttribute(){return "queuePanel"}}};
 const document={getElementById:id=>elements[id]},location={reload(){reloads++}},
   sessionStorage={setItem(){}},window={scHasDrafts:()=>drafts},roomEvents={stop(){}};
@@ -923,7 +925,8 @@ timers[0]();assert(elements.updateNotice.hidden);
 dialog.open=true;const selection=[{name:"draft.mp4"}];files.files=selection;
 uploading=true;drafts=true;showUpdateNotice();
 assert.equal(closes,2);assert(!dialog.open);assert(opener.disabled);
-assert.equal(focuses,1);assert(!elements.updateNotice.hidden);
+assert.equal(focuses,1);assert(elements.updateNotice.hidden);
+assert.equal(elements.updateBtn.dataset.pageRollPending,"1");
 assert.equal(reloads,1);assert.equal(files.files,selection);
 assert.equal(watches.length,2);showUpdateNotice();assert.equal(watches.length,2);
 uploading=false;watches[1]();assert.equal(reloads,1);
@@ -978,6 +981,20 @@ def test_windows_node_fixture_accepts_absolute_executable_and_preserves_utf8(exe
     assert not Path(calls[0][1]).exists()
 
 
+@pytest.mark.parametrize(("asked", "given"), [(30, 120), (600, 600), (None, None)])
+def test_windows_node_fixture_only_lengthens_a_hang_guard(asked, given):
+    from conftest import _run_node_from_file
+
+    seen = []
+
+    def run(argv, **kwargs):
+        seen.append(kwargs.get("timeout"))
+        return subprocess.CompletedProcess(argv, 0)
+
+    _run_node_from_file(run, ["node", "-e", "0"], timeout=asked)
+    assert seen == [given]
+
+
 def test_windows_node_fixture_does_not_rewrite_other_programs():
     from conftest import _run_node_from_file
 
@@ -999,10 +1016,8 @@ def test_upload_recovery_does_not_clear_room_announcements():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js unavailable; upload recovery contract is unverified")
-    restore = upload[upload.index("async function restoreUpload()"):
-                     upload.index("function updateUploadControls()")]
-    finish = upload[upload.index("function finishUpload("):
-                    upload.index("async function discardUpload()")]
+    restore = js_slice.functions(upload, "restoreUpload")
+    finish = js_slice.functions(upload, "finishUpload")
     harness = r"""
 const assert=require("node:assert/strict");
 let csrf="session",uploading=false,pendingUpload=null,batchFiles=null,cancelUpload=false;
@@ -1156,8 +1171,7 @@ def test_quick_cast_admission_does_not_wait_for_optional_duration_and_bounds_pro
         pytest.skip("Node.js unavailable; fast cast admission unverified")
     probe = upload[upload.index("const SC_PROBE_BUDGET_MS="):
                    upload.index("// Redeem through the authorised")]
-    start = upload.index("async function prepareUploadAdmission(")
-    prepare = upload[start:upload.index("async function matchesPendingFile(", start)]
+    prepare = js_slice.functions(upload, "prepareUploadAdmission")
     harness = r"""
 const assert=require("node:assert/strict"),KEY="qh:"+"a".repeat(32);
 let now=0,csrf="token",cancelUpload=false,clientHeaders={},fetches=[],hashes=[],timers=[];
@@ -1219,8 +1233,7 @@ def test_quick_cast_warms_local_identity_before_confirmation_and_reuses_only_mat
         pytest.skip("Node.js unavailable; quick cast warm path unverified")
     probe = upload[upload.index("const SC_PROBE_BUDGET_MS="):
                    upload.index("// Redeem through the authorised")]
-    start = upload.index("function warmQuickCastIdentity(")
-    prepare = upload[start:upload.index("async function matchesPendingFile(", start)]
+    prepare = js_slice.functions(upload, "warmQuickCastIdentity", "walkMp4Boxes", "startMp4Boxes", "mp4BoxesWithin", "prepareUploadAdmission")
     start = upload.index('const queueIntent=pendingUpload?.queueOnly??$("uploadQueue").checked;')
     target = upload[start:upload.index("batchFiles=selected;", start)]
     harness = r"""
@@ -1381,7 +1394,8 @@ def test_smartfind_starts_both_provider_requests_without_waiting_for_local_or_ot
     submit = excerpt("  function submitFind(){", "  if(form)form.addEventListener")
     yt = JS.index('const input=$("findInput"),search=$("youtubeSearch")')
     mag = JS.index('const input=$("findInput"),button=$("magnetSearch")')
-    youtube_request = excerpt("  function request(){", "  async function drain(){", yt)
+    # Includes the page's own More-button reset and result invalidation, not stand-ins.
+    youtube_request = excerpt("  function showMore(label,busy){", "  async function drain(){", yt)
     magnet_request = excerpt("  function request(){", "  const groupOpen=", mag)
     yt_listeners = excerpt('  search.addEventListener("click",()=>request());', "\n})();", yt)
     mag_listeners = excerpt('  input.addEventListener("input",invalidate);', "\n})();", mag)
@@ -1391,13 +1405,11 @@ let csrf="paired",youtubeSearchBusy=false;
 const linkCapabilities={youtube_search:true,magnet_search:true};
 const input={value:"Example title",focus(){},addEventListener(type,fn){(listeners[type]??=[]).push(fn)},
   dispatchEvent(e){events.push(e.type);for(const fn of listeners[e.type]||[])fn(e)}};
-const button=input,search=input,panel={},status={},out={replaceChildren(){}};
+const button=input,search=input,panel={},status={},out={replaceChildren(){}},moreButton={hidden:true};
 const $=()=>({textContent:"Unavailable"});
 function run(){calls.push("local");return new Promise(()=>{})}
 function initYoutube(){
-  let generation=0,pending=null;
-  function invalidate(){generation++;pending=null}
-  input.addEventListener("sc-find-submit",invalidate);
+  let generation=0,pending=null,paging=null;
   function drain(){if(!pending)return;calls.push("youtube:"+pending.q);return new Promise(()=>{})}
 """
     middle = r"""
@@ -1417,7 +1429,8 @@ function initMagnets(){
 initYoutube();initMagnets();
 assert.deepEqual(calls,[]);
 submitFind();assert.deepEqual(calls,["youtube:Example title","magnets:Example title","local"]);
-calls.length=0;input.value="Another title";submitFind();
+moreButton.hidden=false;  // a previous search offered a further page
+calls.length=0;input.value="Another title";submitFind();assert.equal(moreButton.hidden,true);
 assert.deepEqual(calls,["youtube:Another title","magnets:Another title","local"]);
 calls.length=0;linkCapabilities.youtube_search=false;submitFind();
 assert.deepEqual(calls,["magnets:Another title","local"]);
@@ -1432,85 +1445,6 @@ console.log("ok");
                             text=True, capture_output=True, check=False, timeout=15)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
-
-
-@pytest.mark.parametrize("mode", ["both", "archive_error", "cancel"])
-def test_magnet_catalogues_run_concurrently_and_keep_independent_results(monkeypatch, mode):
-    import threading
-    from concurrent.futures import ThreadPoolExecutor
-    import task_runtime
-
-    # All configured adapters must enter before any returns. No external I/O.
-    barrier = threading.Barrier(3, timeout=2)
-    seen, health = [], []
-    revoked = threading.Event()
-    duplicate = "a" * 40
-    unique = "b" * 40
-    book_hash = "c" * 40
-
-    def web(launcher, curl, text, cancelled, deadline):
-        seen.append("webtorrent")
-        barrier.wait()
-        if mode == "cancel":
-            revoked.set()
-        return [{"id": duplicate, "source": "webtorrent"}]
-
-    def archive(launcher, curl, text, cancelled, deadline):
-        seen.append("archive")
-        barrier.wait()
-        if mode == "archive_error":
-            raise links.LinkError(502, "unavailable")
-        return [{"id": duplicate, "source": "archive"}, {"id": unique, "source": "archive"}]
-
-    def books(launcher, curl, text, cancelled, deadline):
-        seen.append("archive_texts")
-        barrier.wait()
-        return [{"id": book_hash, "source": "Internet Archive books", "kind": "book"}]
-
-    class Registry:
-        def ready(self, provider):
-            return True
-
-        def record(self, provider, *, success):
-            health.append((provider, success))
-
-    class Runtime:
-        def __init__(self, pool):
-            self.pool = pool
-
-        def scope(self, deadline):
-            return task_runtime.Scope(deadline)
-
-        def submit(self, lane, scope, fn):
-            assert lane == "catalogue"
-            return self.pool.submit(fn, scope)
-
-    monkeypatch.setattr(links, "_webtorrent_results", web)
-    monkeypatch.setattr(links, "_archive_search_results", archive)
-    monkeypatch.setattr(links, "_archive_texts_search_results", books)
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        monkeypatch.setattr(task_runtime, "shared", lambda: Runtime(pool))
-        if mode == "cancel":
-            with pytest.raises(links.LinkError) as error:
-                links._archive_search_command("launcher", "curl", "Sintel", revoked.is_set,
-                                              registry=Registry())
-            assert error.value.status == 403
-            assert not health
-        else:
-            rows = links._archive_search_command("launcher", "curl", "Sintel", revoked.is_set,
-                                                 registry=Registry())
-            assert rows[0] == {"id": duplicate, "source": "webtorrent"}
-            assert [row["id"] for row in rows] == (
-                [duplicate, book_hash] if mode == "archive_error" else [duplicate, unique, book_hash])
-            assert health == [("webtorrent", True), ("archive", mode == "both"), ("archive_texts", True)]
-            payload = links.magnet_search_response(rows)
-            assert payload["results"] == rows
-            assert payload.get("unavailable_sources", []) == (
-                ["archive"] if mode == "archive_error" else [])
-            assert links.magnet_search_response(list(rows)) == {"results": list(rows)}
-    assert sorted(seen) == ["archive", "archive_texts", "webtorrent"]
-    assert links._MAGNET_SEARCH_SLOT.acquire(blocking=False)
-    links._MAGNET_SEARCH_SLOT.release()
 
 
 def test_smartfind_repeat_preserves_magnet_rows_only_for_same_query_and_session():
@@ -1530,6 +1464,7 @@ const $=()=>({textContent:"Unavailable"});
 const requests=[];
 function drain(){requests.push(pending);pending=null}
 function applyKind(){status.textContent="Existing results. "+staleNote}
+function clearOnlineOffers(){}
 """
     checks = r"""
 const row={requestId:"same-request"};
@@ -1568,7 +1503,7 @@ def test_magnet_filter_preserves_pending_search_feedback():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js unavailable; Find progress feedback unverified")
-    start = JS.index("  function applyKind(){", JS.index('const input=$("findInput"),button=$("magnetSearch")'))
+    start = JS.index("  function paintMagnetSummary(", JS.index('const input=$("findInput"),button=$("magnetSearch")'))
     source = JS[start:JS.index('  input.addEventListener("sc-find-kind"', start)]
     harness = r"""
 const assert=require("node:assert/strict");
@@ -1578,6 +1513,7 @@ const groups=[{dataset:{kind:"film"},hidden:false,querySelectorAll:()=>[{},{}]},
   {dataset:{kind:"music"},hidden:false,querySelectorAll:()=>[{}]}];
 const out={querySelectorAll:s=>s===".find-group"?groups:[{},{},{}]};
 const applyWorkKind=()=>{}; // work-identity sections are outside this slice
+const $=()=>null,magnetIncomplete=false,progressBox=null,progressRows=new Map();
 """
     checks = r"""
 searchNote="Searching trusted open-media sources…";
@@ -1598,104 +1534,6 @@ staleNote="Previous counts.";applyKind();
 assert.equal(status.textContent,lastStatus+" "+staleNote);
 out.querySelectorAll=()=>[];searchNote="Searching open torrents…";staleNote="";
 applyKind();assert.equal(status.textContent,searchNote);
-console.log("ok");
-"""
-    result = subprocess.run([node, "-"], input=harness + source + checks,
-                            text=True, capture_output=True, check=False, timeout=15)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "ok"
-
-
-def test_partial_magnet_coverage_warning_survives_filter_changes():
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js unavailable; partial Find feedback unverified")
-    start = JS.index("  function coverageNote(response){")
-    note = JS[start:JS.index("  async function drain(){", start)]
-    start = JS.index("  function applyKind(){", JS.index('const input=$("findInput"),button=$("magnetSearch")'))
-    apply_kind = JS[start:JS.index('  input.addEventListener("sc-find-kind"', start)]
-    harness = r"""
-const assert=require("node:assert/strict");
-let kindFilter="",lastStatus="3 compatible open torrents.",staleNote="",searchNote="";
-const status={textContent:""};
-const groups=[{dataset:{kind:"film"},hidden:false,querySelectorAll:()=>[{},{}]},
-  {dataset:{kind:"music"},hidden:false,querySelectorAll:()=>[{}]}];
-const out={querySelectorAll:s=>s===".find-group"?groups:[{},{},{}]};
-const applyWorkKind=()=>{}; // work-identity sections are outside this slice
-"""
-    checks = r"""
-assert.equal(coverageNote({}),"");
-assert.equal(coverageNote({unavailable_sources:"archive"}),"");
-assert.equal(coverageNote({unavailable_sources:["unknown"]}),"");
-staleNote=coverageNote({unavailable_sources:["archive","archive","unknown"]});
-assert.equal(staleNote,"Incomplete search: Internet Archive unavailable. Other sources may have more results.");
-applyKind();assert.ok(status.textContent.endsWith(staleNote));
-kindFilter="film";applyKind();assert.ok(status.textContent.startsWith("2 of 3"));
-assert.ok(status.textContent.endsWith(staleNote));
-kindFilter="book";applyKind();assert.ok(status.textContent.endsWith(staleNote));
-searchNote="Searching…";applyKind();assert.ok(status.textContent.endsWith(staleNote));
-assert.match(coverageNote({unavailable_sources:["archive","webtorrent"]}),/Internet Archive and WebTorrent/);
-searchNote="";staleNote=coverageNote({unavailable_sources:[]});kindFilter="";
-applyKind();assert.equal(status.textContent,lastStatus);
-console.log("ok");
-"""
-    result = subprocess.run([node, "-"], input=harness + note + apply_kind + checks,
-                            text=True, capture_output=True, check=False, timeout=15)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "ok"
-
-
-def test_partial_magnet_refresh_retains_only_missing_unavailable_source_rows():
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js unavailable; partial Find retention unverified")
-    start = JS.index("  function catalogueId(result){")
-    source = JS[start:JS.index("  function coverageNote(response){", start)]
-    harness = r"""
-const assert=require("node:assert/strict");
-const magnetResultLimit=8; // small cap so the shared-cap case stays tiny (page value: 50)
-function fixture(){
-  const rows=new Map(),groups={film:[],music:[]};
-  function add(id,source,kind="film"){
-    const entry={kind,provider:catalogueId({source}),freshMeta:id+" · 10 seeds",
-      meta:{textContent:id+" · 10 seeds"},row:{removed:false,remove(){this.removed=true}}};
-    rows.set(id,entry);return entry;
-  }
-  return {rows,groups,add};
-}
-"""
-    checks = r"""
-{
-  const {rows,groups,add}=fixture();
-  const fresh=add("fresh","Internet Archive"),stale=add("stale","WebTorrent · Blender Foundation");
-  const absent=add("absent","Internet Archive"),unknown=add("unknown","Other");
-  const seen=new Set(["fresh"]);groups.film.push(fresh.row);
-  assert.equal(retainUnavailableRows(rows,seen,groups,{unavailable_sources:["webtorrent","unknown"]}),1);
-  assert.deepEqual(groups.film,[fresh.row,stale.row]);
-  assert.equal(rows.get("stale"),stale);
-  assert.equal(stale.row.removed,false);assert.equal(absent.row.removed,true);assert.equal(unknown.row.removed,true);
-  assert.equal(stale.meta.textContent,"stale · 10 seeds · Previous result; seed count not refreshed");
-  const previous=stale.meta.textContent;
-  groups.film=[fresh.row];
-  assert.equal(retainUnavailableRows(rows,new Set(["fresh"]),groups,{unavailable_sources:["webtorrent"]}),1);
-  assert.equal(stale.meta.textContent,previous);
-  assert.equal(retainUnavailableRows(rows,new Set(["fresh"]),{film:[fresh.row],music:[]},{}),0);
-  assert.equal(stale.row.removed,true);assert.equal(rows.has("stale"),false);
-}
-{
-  const {rows,groups,add}=fixture(),seen=new Set();
-  for(let n=0;n<7;n++){const id="new"+n;groups.film.push(add(id,"Internet Archive").row);seen.add(id)}
-  const first=add("old1","WebTorrent · Blender Foundation","music"),second=add("old2","WebTorrent · Blender Foundation");
-  assert.equal(retainUnavailableRows(rows,seen,groups,{unavailable_sources:["webtorrent"]}),1);
-  assert.equal(seen.size,8);assert.equal(rows.size,8);assert.deepEqual(groups.music,[first.row]);assert.equal(second.row.removed,true);
-}
-{
-  const {rows,groups,add}=fixture();
-  const fresh=add("same","WebTorrent · Blender Foundation");
-  groups.film.push(fresh.row);
-  assert.equal(retainUnavailableRows(rows,new Set(["same"]),groups,{unavailable_sources:["webtorrent"]}),0);
-  assert.equal(groups.film.length,1);assert.equal(fresh.meta.textContent,fresh.freshMeta);
-}
 console.log("ok");
 """
     result = subprocess.run([node, "-"], input=harness + source + checks,
@@ -1864,8 +1702,7 @@ def test_mesh_search_terminal_feedback_distinguishes_incomplete_from_empty():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js unavailable; Find terminal feedback unverified")
-    start = JS.index("  function renderMeshStatus(d,n,settled=false){")
-    source = JS[start:JS.index("  function stop(){searchGeneration++", start)]
+    source = js_slice.functions(JS, "renderMeshStatus")
     harness = r"""
 const assert=require("node:assert/strict");
 const status={textContent:""},input={value:"film"};
@@ -1959,7 +1796,13 @@ def test_accepted_queue_layout_uses_action_identity_not_primary_paint():
     assert CSS.count(".queue-actions>[data-queue-action]") >= 2
     assert ".queue-actions>[data-entry-action]" not in CSS
     assert 'button[data-queue-action="remove"]:not(:disabled)' in CSS
-    assert "background:var(--card);color:var(--danger);border:1px solid var(--danger)" in CSS
+    assert CSS.count(".queue-item.pinned .queue-actions>button.queue-remove-action:not(:disabled)") == 2
+    assert "background:linear-gradient(135deg,var(--negative-fill),var(--negative-fill-end))" in CSS
+    assert "color:var(--negative-text);border:1px solid var(--negative-line)" in CSS
+    assert "#dashboard #queuePanel :is(#removeSelectedQueue,#clearQueue):not(:disabled)" in CSS
+    assert "background:var(--negative-fill);color:var(--negative-text)" in CSS
+    assert "@media(prefers-contrast:more),(forced-colors:active)" in CSS
+    assert "#clearQueueSelection):not(:disabled)" not in CSS
 
 
 def test_remove_paused_external_playback_is_view_only_and_session_scoped():
@@ -1971,6 +1814,7 @@ const button=()=>queue.children[0].children[1].children[2];
 poll(paused);
 assert.equal(button().hidden,false);
 assert.equal(button().textContent,"Remove");
+assert.ok(button().className.split(" ").includes("queue-remove-action"));
 els.openUploadEntry=new El("button");
 els.openUploadEntry.focus=options=>{
   assert.deepEqual(options,{preventScroll:true});
@@ -1995,3 +1839,44 @@ assert.equal(button().hidden,true);
 assert.deepEqual(posts,[]);
 console.log(JSON.stringify(queue.children[0].getAttribute("aria-current")));
 """, []) == "true"
+
+
+SHOWN_ONCE = r"""
+const text=node=>[node.textContent,...(node.children||[]).map(text)].join(" ");
+const output=[];
+$("linkAcquisition").hidden=true;$("queueTransferDiagnostics").hidden=true;
+for(const fixture of CASES){
+  renderLinkJobs({link_jobs:[]});paintIncoming();
+  for(const stage of ["resolving","downloading","verifying","failed"]){
+    for(const received of [10,20]){
+      renderLinkJobs({link_jobs:[{...fixture,stage,received,total:100}]});paintIncoming();paintIncoming();
+      output.push({rows:queue.children.length,
+        elsewhere:Object.entries(els).filter(([,node])=>text(node).includes(fixture.title)).map(([id])=>id),
+        summary:els.queueTransferSummary.textContent.includes("1 pending item"),
+        opened:["linkAcquisition","queueTransferDiagnostics"].filter(id=>!$(id).hidden||$(id).open)});
+    }
+  }
+}
+console.log(JSON.stringify(output));
+"""
+
+
+def test_a_transfer_is_one_queue_row_and_appears_nowhere_else(room):
+    """#7365: no Downloads list or summary repeats the queue row, and progress opens no form or panel."""
+    snapshots = []
+    for url in SOURCES:
+        _seed(room[0], url, "downloading", OWNER)
+        snapshots.append(room[0].snapshot(OWNER)[0])
+    shown = _run_client(SHOWN_ONCE, snapshots)
+    assert shown == [{"rows": 1, "elsewhere": [], "summary": True, "opened": []}] * (8 * len(SOURCES))
+
+
+def test_the_queue_pane_has_no_second_list_of_transfers():
+    page = portal._page().decode("utf-8")
+    pane = re.split(r'<section id="\w+Panel"', page.split('<section id="queuePanel"', 1)[1])[0]
+    assert 'id="queueManagement"' in pane
+    assert re.findall(r'<(?:ul|ol|table)\b[^>]*\bid="([^"]+)"', pane) == ["transferSteps", "queue"]
+    diagnostics = pane.split('<details id="queueTransferDiagnostics"', 1)[1]
+    assert "hidden" in diagnostics.split(">", 1)[0] and 'id="transferSteps"' in diagnostics.split("</details>", 1)[0]
+    assert re.search(r'<p id="queueTransferSummary" class="sr-only"', pane), "the count is for screen readers"
+    assert not re.search(r"<(?:h\d|summary)\b[^>]*>\s*(?:Downloads|Transfers)\b", pane)

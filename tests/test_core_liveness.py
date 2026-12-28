@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -17,57 +18,74 @@ import sc_core
 from test_core_purity import CORE
 
 SRC = Path(__file__).resolve().parents[1] / "src"
-WAIT_S = 0.25          # a deliberately wedged main loop
-# 0.05 s beats (stale after 3 intervals = 150 ms) tolerate a loaded hosted runner;
-# 10 ms beats starved on macOS.
-AGE_LIMIT_MS = 200     # a current beat is far fresher than WAIT_S
+BEAT_S = 0.05          # beat age is counted on a test clock that moves this much per beat
+AGE_LIMIT_MS = 100     # a current beat is at most one interval old (stale after three)
+HANG_S = 30.0          # only stops a dead beat thread from hanging the run
 
 
-@pytest.fixture(autouse=True)
-def _retire_the_process_beat():
-    core_liveness.stop()
-    yield
-    core_liveness.stop()
+class _CountedBeat:
+    """A running beat on a clock that advances one interval per beat.
+
+    Sleeping a fixed time and expecting N beats measures the runner's scheduler:
+    hosted macOS delayed a 50 ms timer by more than 100 ms (run 51594839167).
+    Here the test waits for the beats themselves, and ages are counted in beats.
+    """
+
+    def __init__(self):
+        self.now = 1000.0
+        self.beaten = threading.Semaphore(0)
+        self.beat = core_liveness.CoreLiveness(interval_s=BEAT_S, path=None,
+                                               clock=lambda: self.now)
+        self.beat._publish = self._published        # runs on the beat thread, after each beat
+        self.beat.start()
+
+    def _published(self):
+        self.now += BEAT_S
+        self.beaten.release()
+
+    def wait(self, beats):
+        for _ in range(beats):
+            assert self.beaten.acquire(timeout=HANG_S), "the beat thread stopped beating"
 
 
 def test_heartbeat_stays_current_while_the_gui_loop_is_blocked():
-    beat = core_liveness.CoreLiveness(interval_s=0.05, path=None).start()
+    counted = _CountedBeat()
     try:
-        time.sleep(WAIT_S)                       # stand-in for a wedged GTK loop
-        snapshot = beat.snapshot()
+        counted.wait(3)                          # this thread stands in for a wedged GTK loop
+        snapshot = counted.beat.snapshot()
         assert snapshot["alive"] is True
         assert snapshot["beat_age_ms"] is not None
         assert snapshot["beat_age_ms"] < AGE_LIMIT_MS
-        assert snapshot["seq"] >= 3              # it kept beating while blocked (250 ms / 50 ms, with slack)
+        assert snapshot["seq"] >= 3              # it kept beating while blocked
         assert snapshot["uptime_s"] >= 0
     finally:
-        beat.stop()
+        counted.beat.stop()
 
 
 def test_snapshot_stays_current_when_the_gui_never_posts_a_beat():
-    beat = core_liveness.CoreLiveness(interval_s=0.05, path=None).start()
+    counted = _CountedBeat()
     try:
         for _ in range(3):
-            time.sleep(0.05)
-            snapshot = beat.snapshot()
+            counted.wait(1)
+            snapshot = counted.beat.snapshot()
             assert snapshot["alive"] is True
             assert snapshot["gui_age_ms"] is None     # never inferred without a post
             assert snapshot["beat_age_ms"] < AGE_LIMIT_MS
     finally:
-        beat.stop()
+        counted.beat.stop()
 
 
 def test_a_stalled_gui_is_visible_while_the_core_stays_current():
-    beat = core_liveness.CoreLiveness(interval_s=0.05, path=None).start()
+    counted = _CountedBeat()
     try:
-        beat.post_gui_beat()
-        time.sleep(WAIT_S)                       # the GTK loop stops posting
-        snapshot = beat.snapshot()
+        counted.beat.post_gui_beat()
+        counted.wait(5)                          # the GTK loop stops posting
+        snapshot = counted.beat.snapshot()
         assert snapshot["alive"] is True
         assert snapshot["beat_age_ms"] < AGE_LIMIT_MS
         assert snapshot["gui_age_ms"] >= 150     # "core alive, GUI busy"
     finally:
-        beat.stop()
+        counted.beat.stop()
 
 
 def test_a_failing_mirror_never_ages_the_beat():

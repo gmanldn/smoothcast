@@ -17,8 +17,12 @@ import settings_catalog
 
 
 class _HostServer:
-    def __init__(self, is_host=True):
+    def __init__(self, is_host=True, capabilities=("room:write",)):
         self.is_host = is_host
+        self.capabilities = set(capabilities)
+
+    def session_key_has_capability(self, _key, capability):
+        return capability in self.capabilities
 
     @staticmethod
     def session_key_active(_key):
@@ -434,3 +438,116 @@ def test_sleep_fade_seconds_is_a_bounded_writable_web_control():
         settings_catalog.host_controls_html())
     assert key not in settings_catalog.HOST_LOCAL_ONLY
     assert "Sleep timer fade" not in settings_catalog.host_local_html()
+
+
+@pytest.mark.parametrize("name,value", [
+    ("strip_mode", "manual"), ("strip_bass", 2.0), ("strip_mid", -1.5),
+    ("strip_top", 1.0), ("strip_trim", -3.0),
+])
+def test_guest_writes_the_live_master_eq_and_trim(name, value):
+    window = _window(is_host=False)
+    values = window._portal_handle("settings_update", {
+        "_portal_auth_key": "a" * 64, "key": name, "value": value,
+    })
+    assert window.saved[-1][name] == value and values[name] == value
+    assert set(values) <= settings_catalog.AUDIO_KEYS  # includes the switch to manual
+    if name not in ("strip_mode",):
+        assert values["strip_mode"] == "manual"
+
+
+def test_guest_writes_every_audio_control_and_nothing_else():
+    window = _window(is_host=False)
+    key = "a" * 64
+    values = window._portal_handle("settings_update", {
+        "_portal_auth_key": key, "key": "eq_bypass", "value": True,
+    })
+    assert window.saved[-1]["eq_bypass"] is True
+    # The reply must not hand a guest the host's ports, update or mesh settings.
+    assert set(values) <= settings_catalog.AUDIO_KEYS and "eq_bypass" in values
+
+    writes = len(window.saved)
+    for operation, payload in (
+            ("settings_update", {"key": "autonext", "value": True}),
+            ("settings_update", {"key": "portal_port", "value": 9000}),
+            ("settings_update", {"key": "picture_brightness", "value": 1}),
+            ("settings_update", {"settings": {"mix": {}, "subtitle": {}}, "key": "eq_bypass"}),
+            ("settings_read", {}), ("room_rename", {"name": "Mine"})):
+        with pytest.raises(portal_host_ops.PortalRequestError) as refused:
+            window._portal_handle(operation, {"_portal_auth_key": key, **payload})
+        assert refused.value.status == 403, (operation, payload)
+    assert len(window.saved) == writes
+
+
+@pytest.mark.parametrize("server", [
+    _HostServer(False, capabilities=("room:read",)),
+    SimpleNamespace(session_key_active=lambda _key: True, session_key_is_host=lambda _key: False),
+], ids=["without-room-write", "cannot-check-capability"])
+def test_guest_audio_write_needs_room_write(server):
+    window = _window(is_host=False)
+    window._portal = SimpleNamespace(server=server)
+    with pytest.raises(portal_host_ops.PortalRequestError) as refused:
+        window._portal_handle("settings_update", {
+            "_portal_auth_key": "a" * 64, "key": "eq_bypass", "value": True,
+        })
+    assert refused.value.status == 403 and not window.saved
+
+
+@pytest.mark.parametrize("preset", ["house_guest", "view_only"])
+def test_each_setting_under_each_room_preset_a_guest_can_hold(preset):
+    """#9396: house guests write every audio setting and no other; view-only guests write none."""
+    import room_policy
+    window = _window(is_host=False)
+    window._portal = SimpleNamespace(server=_HostServer(False, room_policy.capabilities_for(preset)))
+    written, refused = set(), set()
+    for name, value in settings_catalog.host_setting_values({}).items():
+        saves = len(window.saved)
+        try:
+            window._portal_handle("settings_update", {"_portal_auth_key": "a" * 64, "key": name, "value": value})
+        except portal_host_ops.PortalRequestError as denied:
+            assert denied.status == 403 and len(window.saved) == saves, (name, denied)
+            refused.add(name)
+        else:
+            assert len(window.saved) > saves, name
+            written.add(name)
+    assert written == (settings_catalog.AUDIO_KEYS if preset == "house_guest" else set())
+    assert written | refused == set(settings_catalog.HOST_CONTROLS)
+
+
+def test_the_guest_audio_keys_are_exactly_the_audio_group_and_the_page_knows_them_all():
+    import re
+
+    import portal_page_js
+    # Exact: a new Audio-group setting must not widen guest rights without a decision.
+    assert settings_catalog.AUDIO_KEYS == {
+        "audio",
+        "audio_gain",
+        "audio_loudness",
+        "audio_sync_ms",
+        "compressor_attack_ms",
+        "compressor_knee_db",
+        "compressor_makeup_db",
+        "compressor_mix",
+        "compressor_output_gain_db",
+        "compressor_preset",
+        "compressor_ratio",
+        "compressor_release_ms",
+        "compressor_threshold_db",
+        "ducking_db",
+        "eq_bands",
+        "eq_bypass",
+        "eq_preset",
+        "language_overrides",
+        "music_autogain",
+        "preferred_audio_languages",
+        "strip_bass",
+        "strip_mid",
+        "strip_mode",
+        "strip_top",
+        "strip_trim",
+        "subtitle_boost_db",
+    }
+    assert not settings_catalog.AUDIO_KEYS & settings_catalog.HOST_ADMIN_KEYS
+    source = portal_page_js.__file__
+    with open(source, encoding="utf-8") as handle:
+        pattern = re.compile(re.search(r"const GUEST_AUDIO_KEY=/(.*)/;", handle.read()).group(1))
+    assert {key for key in settings_catalog.HOST_CONTROLS if pattern.match(key)} == settings_catalog.AUDIO_KEYS

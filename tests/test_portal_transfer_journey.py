@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import pytest
+import js_slice
 import portal
 import portal_pool_panel
 
@@ -215,13 +216,10 @@ def test_live_monitor_separates_sender_progress_from_host_ack_and_records_failur
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
     monitor = script[script.index("let transferEvents=[];"):
                      script.index("async function sendChunk(")]
-    formatter = script[script.index("function fileUnits("):
-                       script.index("function transferView(")]
-    validator = script[script.index("function validUploadProgress("):
-                       script.index("function validSavedUpload(")]
+    formatter = js_slice.functions(script, "fileUnits")
+    validator = js_slice.functions(script, "validUploadProgress")
     # uploadRequest reads Retry-After through the page-level 429 helpers.
-    retry = script[script.index("function retryAfterSeconds("):
-                   script.index("const STALE_PAGE_COPY=")]
+    retry = js_slice.functions(script, "retryAfterSeconds", "waitCopy")
     harness = """
 const assert=require("node:assert/strict");
 const elements={};
@@ -289,8 +287,7 @@ def test_batch_announcement_does_not_own_live_upload_controller():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for headless browser contract")
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    helper = script[script.index("function announceBatch("):
-                    script.index("function finishUpload(")]
+    helper = js_slice.functions(script, "announceBatch")
     harness = """
 const assert=require("node:assert/strict");
 let csrf="session",batchQueueOnly=false;
@@ -318,8 +315,7 @@ def test_status_poll_applies_queue_snapshot_during_transport_command():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for headless browser contract")
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    helper = script[script.index("async function refresh()"):
-                    script.index("function initials(")]
+    helper = js_slice.functions(script, "refresh")
     harness = """
 const assert=require("node:assert/strict");
 let csrf="session",stalePage=false,busy=true,statusRequest=null,statusTimer=null;
@@ -348,8 +344,7 @@ def test_accepted_and_skipped_upload_placeholders_retire_without_shifting_batch(
     if not shutil.which("node"):
         pytest.skip("Node.js needed for headless browser contract")
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    helper = script[script.index("function setLocalUploads("):
-                    script.index("function paintIncomingSoon(")]
+    helper = js_slice.functions(script, "setLocalUploads", "retireLocalUpload", "localUploadProgress")
     harness = """
 const assert=require("node:assert/strict");
 let localUploads=[],localUploadIndex=0,paints=0;
@@ -380,8 +375,7 @@ def test_browser_range_source_serves_only_requested_file_bytes():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for the headless JS contract")
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    helper = script[script.index("async function runBrowserRangeSource("):
-                    script.index("async function uploadRequest(")]
+    helper = js_slice.functions(script, "runBrowserRangeSource")
     harness = """
 const assert=require("node:assert/strict");
 let csrf="authenticated",stalePage=false,clientHeaders={};
@@ -424,8 +418,7 @@ def test_browser_range_source_rejects_out_of_bounds_and_expired_session():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for the headless JS contract")
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    helper = script[script.index("async function runBrowserRangeSource("):
-                    script.index("async function uploadRequest(")]
+    helper = js_slice.functions(script, "runBrowserRangeSource")
     harness = """
 const assert=require("node:assert/strict");
 let csrf="authenticated",stalePage=false,clientHeaders={};
@@ -459,10 +452,7 @@ def test_fully_received_queue_upload_recovers_without_source_file():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for browser upload recovery contract")
     script = portal._HTML
-    start = script.index("function savedUploadMatchesStatus(")
-    end = script.index("async function restoreUpload(", start)
-    progress = script[script.index("function validUploadProgress("):
-                      script.index("function validSavedUpload(")]
+    progress = js_slice.functions(script, "validUploadProgress")
     harness = r"""
 const assert=require("node:assert/strict");
 let csrf="session",calls=[],fail=false,change=false;
@@ -499,7 +489,7 @@ async function uploadRequest(method,path){calls.push([method,path]);return resul
   assert.equal(calls.length,1);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
-    subprocess.run(["node", "-"], input=harness+progress+script[start:end]+checks,
+    subprocess.run(["node", "-"], input=harness+progress+js_slice.functions(script, "savedUploadMatchesStatus", "savedUploadReceipt", "recoverFullQueueUpload")+checks,
                    text=True, check=True, timeout=30)
 
 
@@ -559,8 +549,7 @@ def test_status_401_reconciles_cookie_without_masking_joined_room():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for headless browser contract")
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    helper = script[script.index("async function refresh()"):
-                    script.index("function initials(")]
+    helper = js_slice.functions(script, "refresh")
     harness = r"""
 const assert=require("node:assert/strict");
 let csrf="session",stalePage=false,busy=false,statusRequest=null,statusTimer=null;
@@ -605,8 +594,7 @@ def test_byte_formatter_never_shows_1024_of_a_unit():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for the headless JS contract")
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    start = script.index("function fileUnits(")
-    helper = script[start:script.index("function transferView(", start)]
+    helper = js_slice.functions(script, "fileUnits")
     checks = """
 const assert=require("node:assert/strict");
 assert.equal(fileUnits(1048500),"1.0 MiB");
@@ -627,8 +615,7 @@ def test_dropping_the_same_file_twice_selects_it_once_and_says_so():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for the headless JS contract")
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    helper = script[script.index("function selectQueueFiles("):
-                    script.index("uploadPanel.addEventListener(\"dragover\"")]
+    helper = js_slice.functions(script, "selectQueueFiles")
     harness = """
 const assert=require("node:assert/strict");
 class DataTransfer{constructor(){this._f=[];this.items={add:f=>this._f.push(f)}}get files(){return this._f}}

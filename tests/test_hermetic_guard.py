@@ -117,3 +117,17 @@ def test_file_backed_fake_is_executable_without_exempting_native_catt(tmp_path, 
     assert fake.calls("scan") == [["scan"]]
     with pytest.raises(PermissionError, match="native catt refused"):
         sys.audit("subprocess.Popen", "catt", ["catt", "scan"], None, None)
+
+
+def test_child_fence_costs_no_stdlib_imports_at_startup():
+    """A cold ``-O`` child compiled these from source before its script ran (#9306)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import receiver_test_fence\n"
+            "receiver_test_fence.install()\n"
+            "print([m for m in ('ipaddress', 'socket', 'pathlib') if m in sys.modules])")
+    result = subprocess.run([sys.executable, "-S", "-c", code, str(Path(__file__).parent)],
+                            capture_output=True, text=True, timeout=30, check=True)
+    assert result.stdout.strip() == "[]"

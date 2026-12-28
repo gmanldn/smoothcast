@@ -3,6 +3,7 @@ import shutil
 import subprocess
 
 import pytest
+import js_slice
 import portal
 from test_portal_pane_contract import _tree
 
@@ -26,6 +27,9 @@ def test_idle_transfer_panels_start_hidden_and_link_disclosure_is_present():
     assert tree.parent["linkAcquisition"] == "queueContribution"
     assert tree.tags["linkHeading"] == "h3"
     assert tree.parent["linkHeading"] == "linkAcquisition"
+    assert tree.parent["linkDismiss"] == "linkAcquisition"
+    assert tree.tags["linkDismiss"] == "button"
+    assert tree.attrs["linkDismiss"]["type"] == "button"
     assert tree.attrs["linkInput"]["aria-describedby"] == "linkAvailability"
     assert 'panel.hidden=!rows?.some(row=>row.stage!=="copying"&&row.stage!=="ready")' in page
     assert "linkJobPanel" not in tree.attrs
@@ -47,9 +51,15 @@ const elements={
     addEventListener(name,fn){this.listeners[name]=fn},setAttribute(name,value){this.attrs[name]=value}},
   queueAddDialog:{open:true,close(){this.open=false}},
   linkAcquisition:{hidden:true},
-  linkInput:{focused:false,focus(){this.focused=true}}
+  linkInput:{value:"https://youtu.be/abcdefghijk",focused:false,focus(){this.focused=true}},
+  linkFeedback:{textContent:"Retry safely"},
+  linkDismiss:{listeners:{},addEventListener(name,fn){this.listeners[name]=fn}},
+  openUploadEntry:{focuses:0,focus(){this.focuses++}}
 };
 const $=id=>elements[id];
+let linkPosting=false,linkAttempt={url:elements.linkInput.value,id:"original-attempt"};
+const location={hash:"#linkAcquisition"};
+const history={state:{keep:true},writes:0,replaceState(state,title,hash){assert.equal(state,this.state);this.writes++;location.hash=hash}};
 """
     checks = r"""
 elements.openLinkAcquisition.listeners.click();
@@ -57,6 +67,31 @@ assert.equal(elements.queueAddDialog.open,false);
 assert.equal(elements.linkAcquisition.hidden,false);
 assert.equal(elements.openLinkAcquisition.attrs["aria-expanded"],"true");
 assert.equal(elements.linkInput.focused,true);
+linkPosting=true;
+elements.linkDismiss.listeners.click();
+assert.equal(elements.linkAcquisition.hidden,false);
+assert.equal(history.writes,0);
+assert.equal(elements.openUploadEntry.focuses,0);
+linkPosting=false;
+elements.linkDismiss.listeners.click();
+assert.equal(elements.linkAcquisition.hidden,true);
+assert.equal(elements.openLinkAcquisition.attrs["aria-expanded"],"false");
+assert.equal(location.hash,"#queuePanel");
+assert.equal(history.writes,1);
+assert.equal(elements.openUploadEntry.focuses,1);
+assert.equal(elements.linkInput.value,"https://youtu.be/abcdefghijk");
+assert.equal(elements.linkFeedback.textContent,"Retry safely");
+assert.equal(linkAttempt.id,"original-attempt");
+elements.linkDismiss.listeners.click();
+assert.equal(history.writes,1);
+elements.openLinkAcquisition.listeners.click();
+assert.equal(elements.linkAcquisition.hidden,false);
+assert.equal(elements.openLinkAcquisition.attrs["aria-expanded"],"true");
+location.hash="#findPanel";
+elements.linkDismiss.listeners.click();
+assert.equal(location.hash,"#findPanel");
+assert.equal(history.writes,1);
+assert.equal(elements.linkInput.value,"https://youtu.be/abcdefghijk");
 """
     _check_node(harness + controls + checks)
 
@@ -72,6 +107,8 @@ const elements={linkInput:{value:"https://youtu.be/dQw4w9WgXcQ"}};const $=id=>el
 """
     checks = """
 assert.equal(updateLinkControls(),false);assert($("linkAvailability").textContent.includes("enable guest downloads"));assert.equal($("linkInput").disabled,false);linkOwnerEnabled.youtube=true;updateLinkControls();assert($("linkAvailability").textContent.includes("check the acquisition worker"));linkCapabilities.youtube=true;assert.equal(updateLinkControls(),true);linkStorageAvailable=false;assert.equal(updateLinkControls(),false);
+linkPosting=true;updateLinkControls();assert.equal($("linkDismiss").disabled,true);
+linkPosting=false;updateLinkControls();assert.equal($("linkDismiss").disabled,false);
 """
     _check_node(harness + controls + checks)
 
@@ -80,12 +117,11 @@ assert.equal(updateLinkControls(),false);assert($("linkAvailability").textConten
 def test_link_row_visibility_distinguishes_cancellation_interruption_and_authority():
     """Mixed host snapshots, independent of DOM layout or a preceding row transition."""
     page = portal._HTML
-    start = page.index("function renderLinkJobs(")
-    render = page[start:page.index("if(linkForm&&", start)]
+    render = js_slice.functions(page, "hostLinkReadiness", "renderHostLinkReadiness", "renderLinkJobs")
     harness = r"""
 const assert=require("node:assert/strict");
 let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkSignature="",queueLinkJobs=[];
-const updateLinkControls=()=>{},paintIncomingSoon=()=>{};
+const updateLinkControls=()=>{},paintIncomingSoon=()=>{},$=()=>null;
 """
     checks = r"""
 for(const kind of ["youtube","magnet"]){
@@ -117,7 +153,7 @@ def test_download_progress_preserves_pending_cancel_control():
     from test_queue_cancel_transferring import DOM, _script
 
     page = portal._HTML
-    render = page[page.index("function renderLinkJobs("):
+    render = page[page.index("function hostLinkReadiness("):
                   page.index("if(linkForm&&", page.index("function renderLinkJobs("))]
     harness = r"""
 let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkSignature="";

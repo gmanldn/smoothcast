@@ -10,6 +10,7 @@ produces numbered, replayable events. State is only ever changed by
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Protocol
 from dataclasses import dataclass, replace, field
 
@@ -86,6 +87,18 @@ def apply(state: QueueState, event: Event) -> None:
     else:
         state.items.clear()
     state.revision = event.seq
+
+
+def index_beside(items: Iterable[str], item: str, beside) -> int | None:
+    """Where ``item`` lands next to the first neighbour still queued; None if none is.
+
+    The index is counted without ``item``, which is how every store applies a move.
+    """
+    others = [entry for entry in items if entry != item]
+    for side, neighbour in beside:
+        if neighbour in others:
+            return others.index(neighbour) + (side == "after")
+    return None
 
 
 def replay(events) -> QueueState:

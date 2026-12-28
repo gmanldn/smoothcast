@@ -22,6 +22,13 @@ OWNER_LABELS = {
     "needs-hardware": "needs real hardware",
 }
 _CLOSER = re.compile(r"\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s+#(\d+)", re.IGNORECASE)
+_GAP = r"(?:[ \t*_]+(?:\r?\n[ \t*_]*)?|\r?\n[ \t*_]*)"  # at most one line wrap
+_NEGATED = re.compile(rf"(?:\bnot|\bnever|\bcannot|\bwithout|\bno{_GAP}longer|n['\u2019]t){_GAP}"
+                      rf"(?:(?:yet|actually|fully|automatically|entirely|completely){_GAP})*\Z", re.IGNORECASE)
+# What GitHub itself acts on; it ignores negation, so the ship guard must too (#9357).
+_GITHUB_CLOSING = re.compile(
+    r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)(?:\s*:\s*|\s+)"
+    r"(?:(?:[\w.-]+/[\w.-]+)?#\d+|https?://github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/\d+)", re.IGNORECASE)
 _REF = re.compile(r"\brefs?\s+#(\d+)", re.IGNORECASE)
 _OWNER_ONLY = re.compile(
     r"\b(hardware|real (?:receivers?|devices?|speakers?|tv)|physical (?:device|receiver)s?|"
@@ -48,6 +55,17 @@ def _ts(value: object) -> float:
         return 0.0
 
 
+def closing_matches(pattern: re.Pattern, text: str) -> list[re.Match]:
+    """Matches of a closing *pattern* that are not negated ("does not ..."): landed detection only."""
+    return [m for m in pattern.finditer(text) if not _NEGATED.search(text[max(0, m.start() - 80):m.start()])]
+
+
+def closing_text_hits(texts: dict[str, str]) -> list[str]:
+    """``where: matched text`` for every GitHub closing reference, negated or not."""
+    return [f"{where}: {' '.join(m.group().split())!r}"
+            for where, text in texts.items() for m in _GITHUB_CLOSING.finditer(text or "")]
+
+
 def parse_log(text: str) -> tuple[dict[int, tuple[float, str]], dict[int, float]]:
     """``git log --format=%H%x1f%ct%x1f%B%x1e`` -> (closers, refs): newest commit per issue."""
     closers: dict[int, tuple[float, str]] = {}
@@ -57,7 +75,7 @@ def parse_log(text: str) -> tuple[dict[int, tuple[float, str]], dict[int, float]
         if len(parts) != 3 or not parts[1].isdigit():
             continue
         sha, when, body = parts[0], float(parts[1]), parts[2]
-        for n in map(int, _CLOSER.findall(body)):
+        for n in (int(m[1]) for m in closing_matches(_CLOSER, body)):
             if when > closers.get(n, (0.0, ""))[0]:
                 closers[n] = (when, sha[:10])
         for n in map(int, _REF.findall(body)):

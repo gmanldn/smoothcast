@@ -549,3 +549,77 @@ def test_finished_magnet_keeps_its_name_after_restart_and_says_when_the_file_is_
         assert "magnet-" + ident not in {row["id"] for row in portal_pool._magnet_rows(server)}
     finally:
         server.link_jobs.close()
+
+
+def test_finished_magnets_stay_listed_after_their_receipts_are_evicted(tmp_path, monkeypatch):
+    """#9122: like uploads, a finished magnet does not vanish because newer jobs came."""
+    monkeypatch.setattr(link_acquisition, "MAX_RECORDS", 2)
+
+    class Done:
+        def capabilities(self):
+            return {"magnet": True, "youtube": True}
+
+        def acquire(self, source, directory, stage, progress, cancelled):
+            path = directory / f"Film {source.identity[0]}.mp4"
+            path.write_bytes(b"moviebytes")
+            return path
+
+    def jobs():
+        return link_acquisition.LinkJobs(tmp_path / "links", Done(), lambda *_: None, lambda _o: True)
+
+    def add(links, link, request):
+        ident = links.submit("owner", link, request)
+        deadline = time.monotonic() + 5
+        while (next(r for r in links.snapshot() if r["id"] == ident)["stage"] != "ready"
+               and time.monotonic() < deadline):
+            time.sleep(0.02)
+        return ident
+
+    def reopen(links):
+        links.close()
+        deadline = time.monotonic() + 5
+        while links._journal is not None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return jobs()
+
+    def titles():
+        return [(row["title"], row["state"]) for row in portal_pool._magnet_rows(server)]
+
+    server = SimpleNamespace(link_jobs=jobs())
+    try:
+        first = add(server.link_jobs, "magnet:?xt=urn:btih:" + "1" * 40, "request-0001")
+        add(server.link_jobs, "magnet:?xt=urn:btih:" + "2" * 40, "request-0002")
+        add(server.link_jobs, "https://youtu.be/abcdefghijk", "request-0003")
+        add(server.link_jobs, "magnet:?xt=urn:btih:" + "4" * 40, "request-0004")
+        expected = [("Film 1.mp4", "ready"), ("Film 2.mp4", "ready"), ("Film 4.mp4", "ready")]
+        assert titles() == expected
+        assert first not in {row["id"] for row in server.link_jobs.snapshot()}  # guests see no more
+
+        server.link_jobs = reopen(server.link_jobs)
+        assert titles() == expected
+        journal = tmp_path / "links" / "acquisition-journal.json"
+        saved = journal.read_text()
+        assert "Film" not in saved and str(tmp_path) not in saved
+
+        (tmp_path / "links" / first / "Film 1.mp4").unlink()
+        assert titles() == expected[1:]  # no name is left to show for an evicted, deleted file
+
+        # A damaged history costs only those rows, never the download service.
+        server.link_jobs.close()
+        data = json.loads(journal.read_text())
+        data["history"] = [None, {"id": "../x"}]
+        journal.write_text(json.dumps(data))
+        server.link_jobs = jobs()
+        assert server.link_jobs.storage_available() and titles() == [("Film 4.mp4", "ready")]
+
+        # The fullest journal still reloads within its byte limit.
+        journal_log = server.link_jobs._journal
+        journal_log.history = [{"id": f"{n:024x}", "identity": f"{n:040x}",
+                                "size": link_acquisition.MAX_BYTES, "home": f"{n:024x}"}
+                               for n in range(link_acquisition.MAX_CACHE_DIRECTORIES)]
+        assert server.link_jobs._save()
+        assert journal.stat().st_size + 24 * 1024 < link_acquisition.JOURNAL_BYTES
+        server.link_jobs = reopen(server.link_jobs)
+        assert len(server.link_jobs._journal.history) == link_acquisition.MAX_CACHE_DIRECTORIES
+    finally:
+        server.link_jobs.close()

@@ -342,3 +342,9 @@ def test_unittest_runs_never_write_the_real_error_log(monkeypatch):
     assert redirected != real and redirected.name == error_log.FILENAME
     monkeypatch.setattr(error_log.sys, "argv", ["smoothcast"])
     assert error_log.ErrorLog()._path == real
+
+
+def test_exc_info_outside_an_except_block_adds_no_nonetype_line(tmp_path):
+    log = error_log.ErrorLog(tmp_path / "errors.log")
+    log.add("MPRIS disabled", exc_info=True)
+    assert "NoneType" not in (tmp_path / "errors.log").read_text()

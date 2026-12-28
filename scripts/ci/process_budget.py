@@ -370,14 +370,15 @@ class _Ticket:
     removed by whoever finds it; no waiter can be blocked behind a dead one.
     """
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, since: int | None = None):
+        """*since* (ns) keeps the FIFO place of a waiter that arrived earlier and stepped out."""
         # Between open() and the lock a new ticket looks exactly like a dead waiter's, so a
         # concurrent is_head() may lock it and unlink it (#3598). Losing that race either
         # fails our lock (the reaper holds it) or leaves us holding an unlinked file; both
         # only mean "take a fresh ticket". Never queue on a file nobody else can see.
         with _ticket_namespace(root):
             for _ in range(_TICKET_ATTEMPTS):
-                path = root / f"q-{time.time_ns():020d}-{os.getpid()}-{random.randrange(10**6):06d}"
+                path = root / f"q-{since or time.time_ns():020d}-{os.getpid()}-{random.randrange(10**6):06d}"
                 handle = open(path, "a+b")
                 if not _try_lock(handle):
                     handle.close()
@@ -544,7 +545,7 @@ def _acquire_in_order(ticket: _Ticket, slots: int, weight: int, deadline: float,
 
 
 class Result(NamedTuple):
-    status: str        # ok | failed | timeout | budget-wait (the last two are UNVERIFIED)
+    status: str        # ok | failed, else UNVERIFIED: timeout | budget-wait | interrupted | memory-cap
     returncode: int | None
     output: str
 
@@ -562,6 +563,20 @@ def _kill_group(proc: subprocess.Popen) -> None:
         proc.kill()
     except OSError:
         pass
+
+
+_live_lock = threading.Lock()
+_live: set[subprocess.Popen] = set()
+_stopping = threading.Event()
+
+
+def stop_all() -> None:
+    """The owner is being interrupted: start no more children and kill every live group."""
+    with _live_lock:
+        _stopping.set()
+        procs = list(_live)
+    for proc in procs:
+        _kill_group(proc)
 
 
 def _drain_after_kill(proc: subprocess.Popen, partial: bytes | str | None) -> str:
@@ -613,28 +628,38 @@ def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: in
     with guard:
         flags = {"start_new_session": True} if os.name == "posix" else {
             "creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
-        proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, env={**temp_base.child_env(), PERMIT_HELD_ENV: "1"}, **flags)
-        capped = threading.Event()
-        capped_detail: list[str] = []
-        if rss_cap_mib is not None:
-            threading.Thread(target=_watch_rss, args=(proc, rss_cap_mib, capped, capped_detail),
-                             daemon=True).start()
+        with _live_lock:
+            if _stopping.is_set():
+                return Result("interrupted", None, "")
+            proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, env={**temp_base.child_env(), PERMIT_HELD_ENV: "1"}, **flags)
+            _live.add(proc)
         try:
-            out, _ = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            _kill_group(proc)
-            return Result("timeout", None, _drain_after_kill(proc, exc.output))
-        except BaseException:
-            _kill_group(proc)
-            raise
-        # A finished leader may leave background children; reap the group too.
-        if os.name == "posix":
-            _kill_group(proc)
-        if capped.is_set():
-            detail = capped_detail[0] if capped_detail else f"process tree exceeded {rss_cap_mib} MiB"
-            return Result("memory-cap", None, (out or "") + f"\n{detail}\n")
-        return Result("ok" if proc.returncode == 0 else "failed", proc.returncode, out or "")
+            capped = threading.Event()
+            capped_detail: list[str] = []
+            if rss_cap_mib is not None:
+                threading.Thread(target=_watch_rss, args=(proc, rss_cap_mib, capped, capped_detail),
+                                 daemon=True).start()
+            try:
+                out, _ = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                _kill_group(proc)
+                return Result("timeout", None, _drain_after_kill(proc, exc.output))
+            except BaseException:
+                _kill_group(proc)
+                raise
+            # A finished leader may leave background children; reap the group too.
+            if os.name == "posix":
+                _kill_group(proc)
+            if _stopping.is_set():  # swept by stop_all: not a verdict on the command
+                return Result("interrupted", None, out or "")
+            if capped.is_set():
+                detail = capped_detail[0] if capped_detail else f"process tree exceeded {rss_cap_mib} MiB"
+                return Result("memory-cap", None, (out or "") + f"\n{detail}\n")
+            return Result("ok" if proc.returncode == 0 else "failed", proc.returncode, out or "")
+        finally:
+            with _live_lock:
+                _live.discard(proc)
 
 
 def _watch_rss(proc: subprocess.Popen, cap_mib: int, capped: threading.Event,
@@ -719,7 +744,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("wait must be finite and nonnegative; timeout must be finite and positive")
     result = run_bounded(cmd, timeout=args.timeout, wait=args.wait, slots=args.slots, weight=args.weight)
     sys.stdout.write(result.output)
-    if result.status in ("timeout", "budget-wait"):
+    if result.status in ("timeout", "budget-wait", "interrupted"):
         print(f"UNVERIFIED: {result.status}", file=sys.stderr)
         return 124
     return result.returncode or 0

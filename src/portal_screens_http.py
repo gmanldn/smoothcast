@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from ipaddress import IPv4Address
 import re
+import sys
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -17,11 +18,12 @@ from urllib.parse import parse_qs, urlsplit
 import portal_join
 import portal_media
 import portal_local_preview_http
+import portal_screen_lyrics
 import portal_screen_page
 import portal_screens
 import portal_routing
 
-_SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command))?$")
+_SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command|lyrics))?$")
 _MEDIA_ROUTE = re.compile(r"^/api/media/([A-Za-z0-9_-]{1,64})$")
 _PATH_TTL = 3.0
 _PATH_CAPACITY = 64
@@ -123,7 +125,12 @@ def route(handler, method: str, path: str) -> bool:
             handler._send(200, png, content_type="image/png")
         return True
     if path == "/screen" and method == "GET":
-        handler._send(200, portal_screen_page.screen_page(pin_required=handler.server.pin_required),
+        # The handler's own module owns the page identity; reading it there avoids an import cycle.
+        owner = sys.modules[type(handler).__module__]
+        handler._send(200, portal_screen_page.screen_page(
+            pin_required=handler.server.pin_required,
+            client_schema=getattr(owner, "CLIENT_SCHEMA", 0),
+            client_build=owner.page_build() if hasattr(owner, "page_build") else ""),
                       content_type="text/html; charset=utf-8")
         return True
     if path == "/api/screens" and method in {"GET", "POST"}:
@@ -136,6 +143,8 @@ def route(handler, method: str, path: str) -> bool:
         screen_id, verb = match.groups()
         if verb == "poll" and method == "GET":
             _guarded(handler, lambda: _poll(handler, screen_id), method=method, path=path)
+        elif verb == "lyrics" and method == "GET":
+            _guarded(handler, lambda: _lyrics(handler, screen_id), method=method, path=path)
         elif verb == "report" and method == "POST":
             _guarded(handler, lambda: _report(handler, screen_id), method=method,
                      path=path, csrf=True)
@@ -285,6 +294,29 @@ def _resolve(handler, item: str, *, allow_cached: bool = True, cache_result: boo
     return info
 
 
+def _lyrics(handler, screen_id: str) -> None:
+    """Only the owning screen can ask for lyrics of its exact loaded item."""
+    owner = _key(handler)
+    args = _query(handler)
+    item, seq = args.get("item"), args.get("play_seq")
+    if not item or not seq or not re.fullmatch(r"[0-9]{1,16}", seq[0]):
+        raise portal_screens.ScreenError(400, "Current item and playback generation required")
+    generation = int(seq[0])
+
+    def check():
+        screen = handler.server.screens.get(screen_id)
+        if screen is None or screen.owner_key != owner:
+            raise portal_screens.ScreenError(404, "This screen is no longer registered")
+        if not screen.item or screen.item != item[0] or screen.play_seq != generation:
+            raise portal_screens.ScreenError(409, "Playback changed; find lyrics again")
+
+    check()
+    info = _resolve(handler, item[0], allow_cached=False, cache_result=False)
+    result = portal_screen_lyrics.local_lyrics(info["path"])
+    check()
+    handler._send(200, {"ok": True, "item": item[0], "play_seq": generation, **result})
+
+
 def _advance(handler, screen_id: str, finished: str, expected_play_seq: int) -> None:
     """A following screen finished an item: start the next one in the queue."""
     try:
@@ -352,7 +384,8 @@ def _command(handler, screen_id: str) -> None:
     else:
         receipt = handler.server.screens.command(
             screen_id, action if isinstance(action, str) else "",
-            command_id=command_id, value=body.get("value"))
+            command_id=command_id, value=body.get("value"),
+            guest=not handler.server.session_is_host(handler._cookie_token()))
     handler.server.room.record(_participant(handler), "screen",
                                {"action": action, "screen": screen_id})
     handler._send(202, receipt)
@@ -382,6 +415,12 @@ def _media(handler, item: str, head: bool) -> None:
     if not local and set(query) & {"prepare", "rendition", "generation", "retry"}:
         raise portal_media.MediaError(400, "Local preview flag required")
     info = _resolve(handler, item, allow_cached=not local, cache_result=not local)
+    import guest_upload_tidy  # first use: keep it off the start-up import path
+    with guest_upload_tidy.serving(getattr(handler.server, "uploads", None), info["path"]):
+        _send_media(handler, info, query, local, head)
+
+
+def _send_media(handler, info: dict, query: dict, local: bool, head: bool) -> None:
     path = info["path"]
     suffix = portal_media.safe_suffix(path)
     mode = (query.get("mode") or [""])[0]

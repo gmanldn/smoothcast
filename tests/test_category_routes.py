@@ -14,6 +14,7 @@ KNOWN_METHODS = {"GET"} | MUTATING
 ALLOW_PUBLIC = {
     "/": "app shell", "/index.html": "app shell", "/nodes": "node list page",
     "/screen": "cast screen page", "/companion": "companion download page",
+    "/donate": "blank holding page with no data, form or link out",
     "/companion/smoothcast-companion.zip": "companion download",
     "/api/config": "pre-login client config", "/api/openapi.json": "published contract",
     "/share/": "unguessable, revocable Smart Share bearer links on the home LAN",

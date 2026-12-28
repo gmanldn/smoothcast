@@ -10,6 +10,7 @@ and it supplies its own disposable Xvfb session and credentials.
 from __future__ import annotations
 
 import atexit
+import importlib
 import os
 import shutil
 import tempfile
@@ -247,6 +248,17 @@ def _agent_viewer_login_forgotten():
 
 
 @pytest.fixture(autouse=True)
+def _store_set_aside_notices_forgotten():
+    """``store`` remembers set-aside files for the whole run, so one test's corrupt or future file
+    would put the host banner above Live in a later test's portal (#9276)."""
+    yield
+    store = sys.modules.get("store")
+    if store is not None:
+        store.QUARANTINED.clear()
+        store.FUTURE_SET_ASIDE.clear()
+
+
+@pytest.fixture(autouse=True)
 def _never_touch_real_runtime_dir():
     """Fail a test whose IPC endpoint or core lock resolved into the real runtime dir (#3593)."""
     _real_runtime_hits.clear()
@@ -258,8 +270,9 @@ def _never_touch_real_runtime_dir():
                     f"private XDG_RUNTIME_DIR: {hits[:5]}", pytrace=False)
 
 
-# Only this module exercises the real FFmpeg version probe (#242).
-_REAL_FFMPEG_PROBE_MODULES = {"test_ffmpeg_version_guard", "test_streamer_startup_window"}
+# Only these modules use the real FFmpeg version probe (#242, real encodes #9203).
+_REAL_FFMPEG_PROBE_MODULES = {"test_ffmpeg_version_guard", "test_streamer_startup_window",
+                              "test_transcode_conformance"}
 
 
 def leak_snapshot() -> tuple[frozenset[str], dict[str, str]]:
@@ -304,12 +317,23 @@ def pytest_sessionfinish(session, exitstatus):
         session.exitstatus = 1
 
 
+def loaded_module(name: str):
+    """An already-imported module, fully initialised, or None; never a first import.
+
+    A thread left running by an earlier test can be halfway through importing it, so
+    ``sys.modules`` alone may hand back a module still missing its globals (#9690).
+    ``import_module`` waits on that import's lock.
+    """
+    return importlib.import_module(name) if name in sys.modules else None
+
+
 @pytest.fixture(autouse=True)
 def _magnet_answer_cache_forgotten():
     """The ten-minute magnet answer cache is per-process; one test's search must not feed the next (#8137)."""
-    module = sys.modules.get("link_acquisition")
+    module = loaded_module("link_acquisition")
     if module is not None:
         module._MAGNET_CACHE.clear()
+        module.stremio_addons.forget_hints()
     yield
 
 
@@ -317,6 +341,26 @@ def _magnet_answer_cache_forgotten():
 def _no_real_owner_checkout_sync(monkeypatch):
     """Lifecycle tests must never fast-forward the developer's real checkout (#2961)."""
     monkeypatch.setenv("SMOOTHCAST_NO_OWNER_SYNC", "1")
+
+
+@pytest.fixture(autouse=True)
+def _private_ship_slot_pool(monkeypatch):
+    """``agent.cmd_ship`` takes a host-wide ship slot; a test must never queue behind real
+    ships or hold one of their slots (#9478). Only the ship slot root moves: the pytest
+    permit pool is untouched. A test that sets the budget dir itself still steers it."""
+    scripts = str(Path(__file__).resolve().parents[1] / "scripts")
+    if scripts not in sys.path:
+        sys.path.append(scripts)
+    from ci import ship_slots
+
+    real, outer = ship_slots.ship_root, os.environ.get("SMOOTHCAST_PROCESS_BUDGET_DIR")
+
+    def private(root=None):
+        if root is None and os.environ.get("SMOOTHCAST_PROCESS_BUDGET_DIR") == outer:
+            root = Path(_HOME) / "ship-slots"
+        return real(root)
+
+    monkeypatch.setattr(ship_slots, "ship_root", private)
 
 
 @pytest.fixture(autouse=True)
@@ -645,6 +689,12 @@ def pytest_make_collect_report(collector):
         report.longrepr = (str(getattr(collector, "path", collector.name)), 0, f"Skipped: {_GTK_SKIP_REASON}")
 
 
+# Node starting on a loaded hosted Windows runner has passed 30 s for scripts that
+# finish in milliseconds. A caller's timeout there only guards against a hang, and
+# this stays inside pytest-timeout's 180 s.
+_WINDOWS_NODE_TIMEOUT_FLOOR = 120
+
+
 def _run_node_from_file(real_run, args, *a, **kw):
     """Windows Node stdin workaround; recognise bare and absolute executables."""
     import ntpath
@@ -666,6 +716,8 @@ def _run_node_from_file(real_run, args, *a, **kw):
         return real_run(args, *a, **kw)
     if isinstance(source, bytes):
         source = source.decode("utf-8")
+    if kw.get("timeout") is not None:
+        kw["timeout"] = max(kw["timeout"], _WINDOWS_NODE_TIMEOUT_FLOOR)
     with tempfile.TemporaryDirectory() as directory:
         script = os.path.join(directory, "script.js")
         with open(script, "w", encoding="utf-8", newline="\n") as handle:

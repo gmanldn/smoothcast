@@ -1,0 +1,86 @@
+# The mesh basics contract (#9315). docs/MESH_BASICS.md is generated from this file:
+#   python3 scripts/ci/render_mesh_basics.py
+# status: proven   = a named test runs whole daemons end to end and asserts the budget
+#         partial  = named tests prove part of it (simulator, one process, or no timing)
+#         unproven = no test proves it
+# measured: the day the statuses below were last reviewed; the scoreboard prints it
+measured: "2026-12-28"
+promises:
+  - id: find
+    name: Find each other
+    promise: Two computers on the same LAN see each other with no settings.
+    budget: Visible on every computer within 1 s typically, 3 s at p99.
+    budget_source: docs/VISION.md, Engineering bar; docs/MESH_DESIGN.md, Budgets
+    status: partial
+    tests:
+      - tests/test_mesh_service.py::test_two_services_find_each_other_sync_targets_and_see_departures
+    gap: Real multicast, timed. Seeded daemons on loopback are timed within 3 s by tests/test_mesh_end_to_end.py (Linux only).
+  - id: library
+    name: One library
+    promise: A file added on one computer is listed on the others.
+    budget: Listed on every other computer within 30 s of being indexed (proposed).
+    budget_source: proposed
+    status: partial
+    tests:
+      - tests/test_federated_search.py::test_two_real_nodes_search_each_others_libraries
+    gap: A listed proof. tests/test_mesh_end_to_end.py covers it on Linux loopback; it skips elsewhere, so it is not listed as proof.
+  - id: play
+    name: Play anywhere
+    promise: A file held only on computer B starts on a TV chosen from computer A.
+    budget: First frame within 2 s (direct play) or 4 s (transcode) at p95.
+    budget_source: docs/VISION.md, Engineering bar
+    status: partial
+    tests:
+      - tests/test_mesh_cast_routing.py::test_cast_now_loads_eligible_peer_before_copy_worker_runs
+    gap: >-
+      The budget. tests/test_mesh_play_end_to_end.py plays B's film on A's fake receiver with
+      real daemons on Linux loopback (it skips elsewhere, so it is not listed as proof), but the
+      first segment took 5 to 12 s on a busy 4-core host, over the 4 s transcode budget (#9319).
+  - id: exact
+    name: Copies are exact
+    promise: A copied file is byte-identical, and an interrupted copy resumes without starting again.
+    budget: Identical SHA-256 every time; a resume sends no chunk that was already saved (proposed).
+    budget_source: proposed
+    status: partial
+    tests:
+      - tests/test_mesh_range_resume.py::test_full_get_resumes_byte_identically_at_any_offset
+      - tests/test_mesh_share_transfer.py::test_peer_receive_resumes_from_last_fsynced_chunk
+    gap: A listed proof. tests/test_mesh_copy_end_to_end.py cuts, restarts and corrupts real daemon copies on Linux loopback; it skips elsewhere, so it is not listed as proof.
+  - id: loss
+    name: Loss is survivable
+    promise: >-
+      If the computer holding the file disappears mid-playback, playback continues from
+      another copy, or stops with a plain message. It never keeps saying Playing.
+    budget: >-
+      A graceful leave hands streams off within 3 s with no playback gap over 1 s. After a
+      crash, continue or show the message within 10 s (proposed).
+    budget_source: docs/VISION.md, Engineering bar (graceful leave); crash limit proposed
+    status: partial
+    tests:
+      - tests/test_mesh_playback_source.py::test_lost_peer_fails_over_to_a_peer_with_identical_bytes
+      - tests/test_mesh_playback_source.py::test_all_peers_gone_ends_cleanly
+    gap: >-
+      Takeover by another copy with whole daemons, and a holder that goes silent instead of
+      refusing connections. tests/test_mesh_play_end_to_end.py kills the only daemon holding the
+      film on Linux loopback; it skips elsewhere, so it is not listed as proof.
+  - id: leave
+    name: Leaving is clean
+    promise: >-
+      A computer that stops or crashes leaves the others' lists promptly, never lingers as a
+      ghost, and returns without duplicates.
+    budget: Removed within 500 ms after a clean stop, 7 s after a silent loss.
+    budget_source: docs/MESH_DESIGN.md, Budgets
+    status: partial
+    tests:
+      - tests/test_mesh_membership.py::test_a_clean_goodbye_removes_the_node_within_half_a_second
+      - tests/test_mesh_membership.py::test_a_silent_crash_is_declared_dead_everywhere_within_budget
+      - tests/test_mesh_membership.py::test_sleeping_node_is_marked_down_by_others_and_rejoins_without_duplicates
+    gap: A listed proof of the stop, kill and restart with real daemons. tests/test_mesh_end_to_end.py covers it on Linux loopback; it skips elsewhere, so it is not listed as proof.
+  - id: undisturbed
+    name: Never interrupts
+    promise: Mesh sync and copying never stall a cast that is already playing.
+    budget: No playback gap over 1 s while a sync or a copy runs (proposed).
+    budget_source: proposed
+    status: unproven
+    tests: []
+    gap: Play on one daemon while another syncs and copies from it, and measure gaps.

@@ -82,6 +82,39 @@ def test_the_limit_releases_the_restart_even_as_newer_builds_arrive(logged):
     assert logged.count("Update bounce no longer deferred: reason=page_open_limit") == 1
 
 
+def test_playback_and_transfers_pause_the_page_hold(logged):
+    """#9045, owner 28 Dec: a page keeps its idle hour when a film ends, and gets no more than that."""
+    clock, live = Clock(), [False]
+    runner, inner, quits = _runner(clock, lambda: True, busy=lambda: live[0])
+
+    def run(seconds):
+        for _ in range(seconds // 60):
+            clock.now += 60
+            runner.check()
+
+    runner.check()
+    run(1800)
+    for _ in range(2):  # two films: each pauses the hour, neither refills it
+        live[0] = True
+        runner.check()
+        run(3 * 3600)
+        live[0] = False
+        runner.check()
+        run(600)
+        assert quits == []
+    inner.check = lambda: {"discovery_failed": True}  # nothing advances, the page still waits
+    live[0] = True
+    run(3 * 3600)
+    live[0] = False
+    run(60)
+    inner.check = lambda: None
+    run(480)
+    assert quits == []
+    run(120)
+    assert quits == [TIP]
+    assert logged.count("Update bounce no longer deferred: reason=page_open_limit") == 1
+
+
 def test_the_limit_never_restarts_over_a_cast():
     clock, casting = Clock(), [False]
     runner, _, quits = _runner(clock, lambda: True, busy=lambda: casting[0])
@@ -196,6 +229,25 @@ def test_a_page_seen_closed_gives_the_next_page_a_full_hold():
     assert quits == []
 
 
+def test_a_page_closed_while_a_newer_build_waits_for_the_cast_still_ends_its_hold(logged):
+    """A build that arrives mid-cast cannot be prepared yet; the closed page must be noticed anyway."""
+    clock, opened, casting = Clock(), [True], [False]
+    runner, inner, quits = _runner(clock, lambda: opened[0], busy=lambda: casting[0])
+    runner._prepare = lambda tip: True
+    assert runner.check()["bounce_blocked"] == "page_open"
+    casting[0], inner.tip = True, "d" * 40
+    opened[0] = False
+    runner.check()
+    assert any("reason=prepare_busy" in line for line in logged)
+    clock.now += 2 * LIMIT
+    opened[0], casting[0] = True, False
+    assert runner.check()["bounce_blocked"] == "page_open"
+    assert quits == []
+    clock.now += LIMIT  # the new page's hold is bounded too
+    runner.check()
+    assert quits == ["d" * 40]
+
+
 @pytest.mark.parametrize("blocked, interval", [("page_open", 30), ("uptime", 10)])
 def test_a_long_page_hold_does_not_recheck_the_update_server_fast(monkeypatch, blocked, interval):
     monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
@@ -213,3 +265,42 @@ def test_a_long_page_hold_does_not_recheck_the_update_server_fast(monkeypatch, b
     assert ask() == "backoff"
     clock.now += 1
     assert ask() == "scheduled"
+
+
+def _press_during_check(runner, inner):
+    """The check holds the operation lock, so a press inside it is a press during a check."""
+    replies = []
+    inner.check = lambda: replies.append(runner.apply())
+    runner.check()
+    inner.check = lambda: None
+    return replies[0]
+
+
+def test_a_press_during_a_check_restarts_after_it_despite_the_page():
+    runner, inner, quits = _runner(Clock(), lambda: True)
+    runner.check()
+    reply = _press_during_check(runner, inner)
+    assert reply["armed"] is True and reply["restarted"] is False
+    assert quits == [TIP]
+
+
+def test_a_press_during_a_check_never_restarts_over_a_cast():
+    casting = [False]
+    runner, inner, quits = _runner(Clock(), lambda: True, busy=lambda: casting[0])
+    runner.check()
+    casting[0] = True
+    assert _press_during_check(runner, inner)["armed"] is True
+    assert quits == []
+    casting[0] = False
+    runner.check()
+    assert quits == [TIP]
+
+
+def test_a_press_during_a_check_with_nothing_waiting_does_not_arm():
+    runner, inner, quits = _runner(Clock(), lambda: True)
+    inner.snapshot = lambda: {"state": "current"}
+    reply = _press_during_check(runner, inner)
+    assert "armed" not in reply and reply["restarted"] is False
+    inner.snapshot = lambda: {"state": "available"}
+    runner.check()
+    assert quits == []  # the page hold still applies to a later candidate

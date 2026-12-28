@@ -72,6 +72,22 @@ def observe_ladder(media: object, model: object, *, direct: bool) -> dict | None
         return None
 
 
+def delivered_step(media: object, session: object, *, direct: bool) -> dict:
+    """What actually started, for the room to read (#8200); the ladder only predicts.
+
+    HLS always re-encodes audio, and video unless the session says it copied it.
+    """
+    if direct:
+        rung, reason = "direct", decoder_fallback.REASONS["direct"]
+    elif getattr(media, "is_audio_only", False):
+        rung, reason = "transcode", "Re-encoding the audio; quality may be reduced."
+    elif getattr(session, "video_copied", False) is True:
+        rung, reason = "selective", "Video is copied unchanged; audio is re-encoded."
+    else:
+        rung, reason = "transcode", decoder_fallback.REASONS["transcode"]
+    return {"media": media, "rung": rung, "reason": reason}
+
+
 def _ladder_fields(host: object, media: object) -> dict:
     ladder = getattr(host, "_decoder_ladder", None)
     if isinstance(ladder, dict) and ladder.get("media") is media:
@@ -189,8 +205,10 @@ class CastPathMixin:
         if not getattr(self, "_retry_in_flight", False):
             self._cast_tried = []  # a fresh user-initiated cast starts a new attempt history
         self._retry_in_flight = False
+        lost_previous = False
+
         def work():
-            nonlocal resolved_subs
+            nonlocal resolved_subs, lost_previous
             if cancel.is_set():
                 raise streamer.StreamError("Cast cancelled before handoff to the TV or speaker")
             enhancement_filters: tuple[str, ...] = ()
@@ -343,7 +361,12 @@ class CastPathMixin:
                     queue_metadata.file_fingerprint(path) != prewarm_fingerprint):
                 raise UserFacingError("The queued film changed. Try casting it again.", code="media.changed")
             trace_stage("fenced")  # media and target checks completed before handoff
-            if previous is not None:
+            # Direct playback needs its original caster until the next LOAD wins.
+            defer_direct = (
+                previous is not None and renderer is None and previous.mode == "direct"
+                and previous.state is not None and previous.state.device == device
+            )
+            if previous is not None and not defer_direct:
                 previous_state = previous.state
                 if (previous.mode == "transcode" and previous_state is not None
                         and previous_state.device == device):
@@ -357,6 +380,8 @@ class CastPathMixin:
             title = queue_metadata.media_title(path, media, display_name, fallback=pretty_title(path))
 
             def stop_if_cancelled_after_start():
+                if defer_direct:
+                    previous.stop(device, send_stop=False, replaced=True)
                 if cancel.is_set():
                     send_stop = renderer is not None
                     if renderer is None and session.mode == "transcode":
@@ -377,6 +402,7 @@ class CastPathMixin:
                     session.stop(device, send_stop=send_stop)
                     raise streamer.StreamError("Cast cancelled during handoff to the TV or speaker")
 
+            self._decoder_ladder = None
             try:
                 if renderer is not None:
                     audio_choice = streamer.preferred_audio_track(media, audio_track)
@@ -419,7 +445,6 @@ class CastPathMixin:
                     and (aspect_mode == "original" or getattr(media, "is_audio_only", False)))
                 ladder = observe_ladder(media, model, direct=direct_eligible)
                 if ladder is not None:
-                    self._decoder_ladder = {"media": media, **ladder}
                     install_store.record_event(
                         "decoder_rung", {"result": ladder["rung"], "reason": "observed"})
                 if receiver_memory.should_try_direct(
@@ -465,6 +490,7 @@ class CastPathMixin:
                         stop_if_cancelled_after_start()
                         if outcome == "accepted" and receiver_key and direct_id:
                             learned.record(receiver_key, codec_key, "direct", True)
+                        self._decoder_ladder = delivered_step(media, session, direct=True)
                         return session, media
                 try:
                     session.start_transcode(
@@ -498,6 +524,7 @@ class CastPathMixin:
                 stop_if_cancelled_after_start()
                 if receiver_key:
                     learned.record(receiver_key, codec_key, "hls", True)
+                self._decoder_ladder = delivered_step(media, session, direct=False)
                 return session, media
             except Exception:  # noqa: BLE001 - cleanup must not mask the primary cast-start failure
                 # Preserve the startup failure; cleanup must not replace it.
@@ -506,6 +533,10 @@ class CastPathMixin:
                         session.stop(device, send_stop=False)
                     except Exception:  # noqa: BLE001 - cleanup cannot mask startup failure
                         pass
+                if defer_direct and previous is self.session and previous.active():
+                    if not previous.retain_direct_after_failed_load(device):
+                        lost_previous = True
+                        previous.stop(device, send_stop=False)
                 raise
 
         def done(result):
@@ -604,9 +635,13 @@ class CastPathMixin:
                 gain = session.state.audio_gain_db if session.state else 0.0
                 chain, hint = streamer.monitor_summary(
                     profile, gain, streamer.state_loudness(session.state))
+                # Meter the chain the encoder really runs (compressor preset included).
+                emitted = getattr(session, "audio_chain", None)
+                if isinstance(emitted, list) and emitted:
+                    chain = list(emitted)
+                elif master_filters:
+                    chain = chain + master_filters
                 if master_filters:
-                    emitted = getattr(session, "audio_chain", None)
-                    chain = list(emitted) if isinstance(emitted, list) else chain + master_filters
                     hint += " · Manual master EQ"
             else:
                 chain = []
@@ -663,6 +698,10 @@ class CastPathMixin:
                 self.busy = False
                 self._finish_delayed_close()
                 return
+            if lost_previous and previous is self.session:
+                self.now_playing = None
+                self.media = None
+                self._rebuild_queue()
             # Preserve the prior session on preflight failure.
             if previous is not None and previous is self.session and previous.active():
                 self.busy = False

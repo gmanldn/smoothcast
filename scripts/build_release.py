@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.metadata
+import os
 import re
 from pathlib import Path
 import subprocess
@@ -15,6 +16,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "packaging" / "SmoothCast.spec"
+BUILD_COMMIT = ROOT / "build" / "pyinstaller" / "build_commit.txt"
 ICONS = ROOT / "build" / "pyinstaller" / "icons"
 sys.path.insert(0, str(ROOT / "src"))
 from version import __version__ as CANONICAL_VERSION
@@ -64,8 +66,23 @@ def make_icons() -> None:
         )
 
 
+def write_build_commit() -> None:
+    """Record the source commit for the bundle, so ``--version`` can name it."""
+    try:
+        revision = subprocess.run(
+            [os.environ.get("SMOOTHCAST_GIT") or "git", "rev-parse", "--verify", "HEAD"],
+            cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        revision = os.environ.get("GITHUB_SHA", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise BuildError("Cannot identify the full Git source revision")
+    BUILD_COMMIT.parent.mkdir(parents=True, exist_ok=True)
+    BUILD_COMMIT.write_text(revision + "\n", encoding="ascii")
+
+
 def build() -> None:
     check_environment()
+    write_build_commit()
     if sys.platform in {"win32", "darwin"}:
         make_icons()
     command = [

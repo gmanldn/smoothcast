@@ -120,6 +120,10 @@ def save_checkpoint(host, default_file) -> bool:
             or getattr(host, "_portal", None) is None):
         return False
     checkpoint = getattr(host, "_room_checkpoint_file", default_file)
+    room = getattr(getattr(host, "owner", None), "room", None)  # only a headless host has one
+    flush = getattr(room, "flush", None)
+    if flush is not None:
+        flush()  # never save an edit its writer could still be told failed (#9375)
     items = tuple(host.queue)
     names = room_checkpoint.queue_display_names(
         items, getattr(host, "_portal_queue_display_names", {}))
@@ -133,7 +137,8 @@ def save_checkpoint(host, default_file) -> bool:
     if not items and not checkpoint.exists():
         return True
     try:
-        room_checkpoint.write_checkpoint(checkpoint, items, display_names=dict(names), resume=resume)
+        room_checkpoint.write_checkpoint(checkpoint, items, display_names=dict(names), resume=resume,
+                                         journaled=bool(getattr(room, "journaled", False)))
     except (OSError, ValueError) as exc:
         if not getattr(host, "_room_checkpoint_error_shown", False):
             host._room_checkpoint_error_shown = True

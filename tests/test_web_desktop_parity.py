@@ -6,13 +6,17 @@ tracking reference, so the parity table cannot silently drift.
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import textwrap
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 import source_scan
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -129,6 +133,7 @@ def test_chapter_metadata_is_bounded_and_absent_for_external_playback(tmp_path):
     import settings
     scope = {
         "RoomSettings": settings.RoomSettings,
+        "PlaybackSettings": settings.PlaybackSettings,
         "paths": SimpleNamespace(cache_dir=lambda: tmp_path),
         "portal_room": SimpleNamespace(clean_room_name=lambda value: str(value or "Room")),
         "Async": SimpleNamespace(run=lambda *_args, **_kw: None),
@@ -224,7 +229,10 @@ def test_stream_health_is_wired_to_the_primary_player():
     page = PORTAL.read_text(encoding="utf-8")
     assert page.index('id="playback"') < page.index('id="quickCastCard"') < page.index('id="streamHealth"')
     player = page[page.index('id="playback"'):page.index("</section>", page.index('id="playback"'))]
-    assert 'id="streamHealth"' in player and 'id="quickCastCard"' in player
+    assert 'id="streamHealth"' not in player and 'id="quickCastCard"' in player
+    mesh = page[page.index('<section id="meshPanel"'):]
+    assert mesh.count('id="streamHealth"') == 1
+    assert 'href="#meshStreamDiagnostics"' in player
     script = portal_page_js.JS
     assert "renderStreamHealth(s.stream_health);" in script
     for ident in ("healthThroughput", "healthLatency", "healthDecoder", "healthSegments",
@@ -288,3 +296,40 @@ assert.equal(fields.healthThroughput,"Not measured");
 assert.equal(fields.healthDecoder,"Not measured");
 """
     subprocess.run(["node", "-e", harness], check=True, timeout=10)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is required")
+def test_web_desktop_keys_seek_like_the_desktop(tmp_path):
+    """k, comma, full stop and 1 to 9 drive the room page as on the desktop (#3186)."""
+    import portal
+    page = portal._HTML
+    start = page.index("function addDesktopShortcuts(){")
+    end = page.index("addDesktopShortcuts();", start)
+    script = tmp_path / "keys.js"
+    script.write_text("""
+const sent=[],clicked=[],passed=[];let handler;
+class Element{constructor(within){this.within=within}closest(list){return list.split(",").includes(this.within)?this:null}}
+const window={addEventListener:(_type,fn)=>{handler=fn}};
+const document={querySelector:s=>s==="dialog[open]"?null:{disabled:false,click:()=>clicked.push(s)},
+  getElementById:()=>({value:"100"})};
+let busy=false,stalePage=false,csrf="t",extraTransportClient="c",extraTransportSequence=0;
+let shortcutState={active:true,can_seek:true,duration:1000,session_id:"s",revision:3};
+const act=(action,_value,extra)=>sent.push([action,extra.payload.value]);
+const press=(key,more={})=>{let taken=false;handler({key,target:null,preventDefault(){taken=true},
+  stopImmediatePropagation(){},...more});if(!taken)passed.push(key)};
+""" + page[start:end] + """
+addDesktopShortcuts();
+for(const key of ["1","2","3","4","5","6","7","8","9",",",".","k"])press(key);
+press("0");                                   // not bound
+press("4",{target:new Element("input")});     // typing a digit is typing
+press("6",{ctrlKey:true});                    // the browser's own tab switch
+shortcutState={...shortcutState,can_seek:false};
+press("5");                                   // cannot seek: nothing is sent
+console.log(JSON.stringify({sent,clicked,passed}));
+""", encoding="utf-8")
+    result = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30,
+                            stdin=subprocess.DEVNULL, check=True)
+    assert json.loads(result.stdout) == {
+        "sent": [["seek", tenth * 100] for tenth in range(1, 10)] + [["seek", 99], ["seek", 101]],
+        "clicked": ['[data-action="play_pause"]'],
+        "passed": ["0", "4", "6"]}

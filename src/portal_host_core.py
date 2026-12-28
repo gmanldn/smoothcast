@@ -73,7 +73,8 @@ def finish_shutdown(host) -> None:
     report = plan.report()
     if not report["within_budget"]:
         error_log.log(f"Shutdown took {report['total_ms']:.0f} ms (budget "
-                      f"{report['budget_ms']:.0f} ms); slow steps: {', '.join(report['overruns']) or 'none'}",
+                      f"{report['budget_ms']:.0f} ms); slow steps: {', '.join(report['overruns']) or 'none'}"
+                      f"; longest: {report.get('longest') or 'none'}",
                       code="runtime.shutdown_slow")
     shutdown_plan.ShutdownLedger().end(report)
     try:

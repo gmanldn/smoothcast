@@ -12,7 +12,10 @@ import headless_owner
 import headless_portal
 from headless_portal_youtube import HeadlessYouTubeMixin
 import native_youtube as yt
+import youtube_captions as captions
+import portal_commands
 import portal
+from portal_errors import PortalRequestError
 import receiver_watch as rw
 import room_checkpoint
 from queue_metadata import portal_queue_id
@@ -78,6 +81,7 @@ def test_native_watch_does_not_advance_on_an_ad_or_unrelated_finish():
     watch = rw.ReceiverWatch(events.append)
     watch.feed(status(video=OTHER))
     watch.arm(ITEM, generation=7)
+    watch.note_length(ITEM, 25.0)  # a short clip of unknown length could be an advert
     watch.feed(status(video=OTHER))
     watch.feed(status("IDLE", video=OTHER, idle_reason="FINISHED"))
     assert not events
@@ -126,6 +130,7 @@ def test_exact_native_finish_advances_to_following_local_media():
         assert owner.handle("queue.add", {"media": item})["accepted"]
     assert owner.handle("play", {"media": ITEM})["accepted"]
     watch = statuses[0].watch
+    watch.note_length(ITEM, 25.0)  # as the room status does
     watch.feed(status(video=OTHER))
     watch.feed(status("IDLE", video=OTHER, idle_reason="FINISHED"))
     assert owner.snapshot()["playback"]["item"] == ITEM
@@ -308,3 +313,243 @@ def test_queue_watch_url_reveal_requires_exact_authenticated_queue_identity():
     handler.server.dispatch = lambda *_: "https://untrusted.example/private"
     portal._Handler._watch_link(handler, path)
     assert responses[-1][0] >= 400
+
+
+CAPTIONS = "/api/action"
+
+
+@pytest.mark.parametrize("preferred,code", [([], "en"), (["fre"], "fr"), (["pt-BR"], "pt"), (["klingon"], "en")])
+def test_caption_language_is_the_rooms_first_preference_or_english(preferred, code):
+    assert captions.caption_language(preferred) == code
+
+
+def test_captions_request_reports_failure_and_never_reaches_a_real_tv_in_tests():
+    sent = []
+    assert captions.set_captions("tv", VIDEO, "en", send=lambda *args: sent.append(args)) == captions.CAPTIONS_SENT
+    assert sent == [("tv", VIDEO, "en")]
+    def refuse(*args):
+        raise OSError("lounge refused")
+    assert captions.set_captions("tv", VIDEO, "en", send=refuse) == captions.CAPTIONS_FAILED
+    assert captions.set_captions("tv", VIDEO, "en") == captions.CAPTIONS_FAILED  # no injected sender in a test
+
+
+def test_a_captions_request_still_running_is_unconfirmed_and_blocks_a_second_one():
+    release, finished, sent = threading.Event(), threading.Event(), []
+
+    def slow(*args):
+        release.wait(5)
+        finished.set()
+
+    try:
+        assert captions.set_captions("tv", VIDEO, "en", send=slow, timeout=0.01) == captions.CAPTIONS_UNCONFIRMED
+        # Another video is refused; the same video's press waits its turn instead of being dropped.
+        assert captions.set_captions("tv", OTHER, "", send=lambda *args: sent.append(args)) == captions.CAPTIONS_BUSY
+        assert captions.set_captions("tv", VIDEO, "", send=lambda *args: sent.append(args)) == captions.CAPTIONS_UNCONFIRMED
+        assert not sent
+    finally:
+        release.set()
+    assert finished.wait(5)
+    assert captions._captions_in_flight.acquire(timeout=5)
+    captions._captions_in_flight.release()
+    assert sent == [("tv", VIDEO, "")]
+
+
+def test_no_screen_id_is_a_failure_and_posts_nothing():
+    class Cast:
+        def register_handler(self, handler):
+            handler.start_session_if_none = lambda: None  # PyChromecast's silent 10 s timeout
+
+        def unregister_handler(self, handler):
+            pass
+
+    # The first pychromecast import can outlast the default wait on a loaded host.
+    assert captions.set_captions(Cast(), VIDEO, "en", send=captions._send_captions,
+                           timeout=30) == captions.CAPTIONS_FAILED
+
+
+def test_caption_command_wire_format_leaves_the_playing_queue_alone():
+    from casttube import YouTubeSession  # PyChromecast 13 has no session class of its own
+    posts = []
+
+    class Session(YouTubeSession):
+        def _start_session(self):
+            self._lounge_token, self._sid, self._gsession_id = "token", "sid", "gsid"
+
+        def _do_post(self, url, data=None, params=None, headers=None, session_request=False):
+            posts.append((data, params))
+
+    class Cast:
+        handlers = set()
+
+        def register_handler(self, handler):
+            self.handlers.add(handler)
+            handler._screen_id = "screen"
+            handler.start_session_if_none = lambda: setattr(handler, "_session", Session("screen"))
+
+        def unregister_handler(self, handler):
+            self.handlers.discard(handler)
+
+    cast = Cast()
+    captions._send_captions(cast, VIDEO, "en")
+    (data, params), = posts
+    assert data == {"req0__sc": "setSubtitlesTrack", "req0_videoId": VIDEO,
+                    "req0_languageCode": "en", "count": 1}
+    assert params["SID"] == "sid" and params["gsessionid"] == "gsid"
+    assert not cast.handlers
+
+
+def test_receiver_toggles_captions_only_on_its_own_playing_video(monkeypatch):
+    # Name kept for test retention; captions are now set explicitly (#9530).
+    requests, live, outcome = [], [status()], [captions.CAPTIONS_SENT]
+    def fake(cast, video, language, on_sent):
+        requests.append((video, language))
+        if outcome[0] == captions.CAPTIONS_SENT:
+            on_sent()
+        return outcome[0]
+
+    monkeypatch.setattr(captions, "set_captions", fake)
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:8009")
+    port._own_backend = lambda name: lambda *args, **kw: live[0]
+    assert port.youtube_captions() is None and port.set_youtube_captions(True) is None
+    port._youtube_session = yt.session(status())
+    # "Off" first is sent as off: the TV may already be showing captions.
+    assert port.set_youtube_captions(False) == captions.CAPTIONS_SENT
+    assert port.set_youtube_captions(True) == captions.CAPTIONS_SENT and port.youtube_captions() is True
+    outcome[0] = captions.CAPTIONS_UNCONFIRMED
+    assert port.set_youtube_captions(False) == captions.CAPTIONS_UNCONFIRMED
+    assert port.youtube_captions() is True  # nothing confirmed, nothing recorded
+    assert requests == [(VIDEO, ""), (VIDEO, "en"), (VIDEO, "")]
+    live[0] = status(video=OTHER)
+    assert port.set_youtube_captions(True) is None and len(requests) == 3
+
+
+def test_the_room_page_can_switch_youtube_captions_on_and_off(monkeypatch):
+    receiver = NativeReceiver()
+    receiver.shown, asked, outcome = None, [], ["sent"]
+    receiver.youtube_captions = lambda: receiver.shown
+    receiver.set_youtube_captions = lambda on: asked.append(on) or outcome[0]
+    owner = headless_owner.HeadlessOwner(port=receiver)
+    host = headless_portal.HeadlessPortalHost(owner, cfg={}, save=lambda _: None)
+    monkeypatch.setattr(host, "_publish_portal_status", lambda: None)
+    assert owner.handle("play", {"media": ITEM})["accepted"]
+    assert host.status()["can_set_captions"] is False
+
+    def press(**value):
+        return host._portal_handle("subtitle_toggle", {"action": "subtitle_toggle", **value})
+
+    with pytest.raises(PortalRequestError) as refused:
+        press(value=True)
+    assert refused.value.status == 409
+    receiver.shown = False
+    assert host.status()["can_set_captions"] is True
+    with pytest.raises(PortalRequestError, match="Captions on or Captions off"):
+        press()
+    assert "captions on" in press(value=True) and "captions off" in press(value=False)
+    assert asked == [True, False]
+    outcome[0] = "unconfirmed"
+    assert "not confirmed" in press(value=True)
+    outcome[0] = "busy"
+    with pytest.raises(PortalRequestError, match="still being sent"):
+        press(value=False)
+    outcome[0] = "failed"
+    with pytest.raises(PortalRequestError, match="did not accept"):
+        press(value=False)
+    parsed = portal_commands.parse_envelope({"action": "subtitle_toggle", "payload": {"value": False},
+                                             "client_id": "c", "command_id": "d",
+                                             "expected_session_id": "a" * 32, "expected_revision": 0})
+    assert parsed.payload == {"value": False}
+    with pytest.raises(portal_commands.CommandError):
+        portal_commands.parse_envelope({"action": "subtitle_toggle", "payload": {"value": "on"},
+                                        "client_id": "c", "command_id": "e",
+                                        "expected_session_id": "a" * 32, "expected_revision": 0})
+
+
+def test_captions_refused_runtime_sends_nothing_and_frees_the_slot(monkeypatch):
+    import task_runtime
+
+    monkeypatch.setattr(task_runtime.shared(), "spawn_daemon", lambda *a, **k: None)
+    sent = []
+    assert captions.set_captions("tv", VIDEO, "en", send=lambda *args: sent.append(args)) == captions.CAPTIONS_FAILED
+    assert not sent
+    assert captions._captions_in_flight.acquire(blocking=False)
+    captions._captions_in_flight.release()
+
+
+def test_caption_track_choice_and_missing_captions(monkeypatch):
+    monkeypatch.setattr(captions, "_tracks", {})
+    assert captions.choose_captions(VIDEO, ["en"]) is None
+    captions.remember_captions(VIDEO, {"subtitles": {}})
+    assert captions.choose_captions(VIDEO, ["en"]) is None  # half a record is not "none"
+    captions.remember_captions(VIDEO, {"language": "ja", "subtitles": {"ja": [], "de-DE": [], "live_chat": []},
+                                 "automatic_captions": {"ja-orig": [], "fr": [], "de": []}})
+    assert captions.choose_captions(VIDEO, ["de"]) == "de-DE"  # creator beats automatic
+    assert captions.choose_captions(VIDEO, ["pt", "de"]) == "de-DE"
+    assert captions.choose_captions(VIDEO, ["pt"]) == "ja"  # original
+    assert captions.choose_captions(VIDEO, ["fre"]) != "fr"  # a translation of the Japanese original
+
+    requests = []
+    monkeypatch.setattr(captions, "set_captions", lambda cast, video, language, on_sent: requests.append(language)
+                        or on_sent() or captions.CAPTIONS_SENT)
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:8009")
+    port._own_backend = lambda name: lambda *args, **kw: status()
+    port._youtube_session = yt.session(status())
+    monkeypatch.setattr(captions, "_tracks", {})
+    for empty in ({}, {"live_chat": []}):  # unknown, never "no captions": On is still sent
+        captions.remember_captions(VIDEO, {"subtitles": empty, "automatic_captions": {}})
+        assert not captions.known(VIDEO)
+        assert port.set_youtube_captions(True) == captions.CAPTIONS_SENT
+    assert requests == ["en", "en"] and port.youtube_captions() is True
+    assert port.set_youtube_captions(False) == captions.CAPTIONS_SENT and requests[-1] == ""
+    assert port.youtube_captions() is False
+
+
+def test_named_creator_track_beats_translation_and_is_sent_without_its_id(monkeypatch):
+    monkeypatch.setattr(captions, "_tracks", {})
+    captions.remember_captions(VIDEO, {"language": "en", "subtitles": {"en-eEY6OEpapPo": []},
+                                       "automatic_captions": {"en-orig": [], "de": []}})
+    assert captions.choose_captions(VIDEO, ["de"]) == "en"
+    captions.remember_captions(VIDEO, {"subtitles": {}, "automatic_captions": {"de": [], "fr": []}})
+    assert captions.choose_captions(VIDEO, ["de"]) is None  # original unknown: could all be translated
+
+
+def test_off_pressed_while_on_is_in_flight_is_sent_after_it():
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+    sent, taken = [], []
+
+    def send(cast, video, language):
+        sent.append(language)
+        if language == "en":
+            started.set()
+            assert release.wait(10)
+
+    assert captions.set_captions("tv", VIDEO, "en", send=send, timeout=0.01,
+                                 on_sent=lambda: taken.append(True)) == captions.CAPTIONS_UNCONFIRMED
+    assert started.wait(5)
+    assert captions.set_captions("tv", OTHER, "", send=send) == captions.CAPTIONS_BUSY
+    for language in ("de", ""):  # newest only
+        assert captions.set_captions("tv", VIDEO, language, send=send,
+                                     on_sent=lambda: (taken.append(False), finished.set())
+                                     ) == captions.CAPTIONS_UNCONFIRMED
+    release.set()
+    assert finished.wait(5)
+    assert sent == ["en", ""] and taken == [True, False]
+    assert captions._captions_in_flight.acquire(timeout=5)
+    captions._captions_in_flight.release()
+
+
+def test_exact_lookup_keeps_caption_tags_from_a_large_record(monkeypatch):
+    import link_acquisition as acquisition
+
+    record = json.dumps({"id": VIDEO, "title": "Big", "duration": 9, "language": "en", "subtitles": {},
+                         "automatic_captions": {"en": [{"url": "x" * acquisition.SEARCH_OUTPUT_LIMIT}]}})
+
+    def launch(command, **kwargs):
+        kwargs["stdout"].write(record.encode())
+        kwargs["stdout"].flush()
+        return SimpleNamespace(poll=lambda: 0, returncode=0)
+
+    monkeypatch.setattr(captions, "_tracks", {})
+    monkeypatch.setattr(acquisition.subprocess, "Popen", launch)
+    rows = acquisition._youtube_search_command("launch", "yt-dlp", VIDEO, lambda: False, exact_video=True)
+    assert rows[0]["duration"] == 9
+    assert captions.choose_captions(VIDEO, []) == "en"

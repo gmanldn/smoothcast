@@ -7,11 +7,14 @@ is random, per source, and never sent to the browser.
 """
 from __future__ import annotations
 
+from collections import deque
 from http.server import BaseHTTPRequestHandler
 import re
 import secrets
+import selectors
 import socket
 import threading
+import time
 
 from growing_file import Cancelled, Stalled, Superseded
 from http_listener import ThreadingHTTPServer
@@ -19,12 +22,17 @@ import task_runtime
 
 _RANGE = re.compile(r"bytes=(\d{0,15})-(\d{0,15})\Z")
 CHUNK = 1024 * 1024
-# The accepted socket's timeout bounds one blocking send, and Python applies it
-# to a whole ``sendall``. Write small slices through a small send buffer so the
-# read wait bounds a reader that stopped, not one that is merely slower than
-# CHUNK per wait (low-bitrate media under ``-readrate``) (#3042).
-SEND_SLICE = 64 * 1024
+# The read wait bounds a reader that stopped, not one that is merely slow
+# (low-bitrate media under ``-readrate``), so every accepted byte restarts it
+# (#3042). A socket timeout cannot express that: it waits for the socket to be
+# *writable*, which Linux reports only once about a third of the send buffer is
+# free, so a steady reader below that rate looked stopped (#9916).
 SEND_BUFFER = 128 * 1024
+# Windows accepts a whole buffer in one ``send`` and refuses the next until the
+# backlog is under SEND_BUFFER again, so progress is only seen a slice at a time:
+# the slowest reader kept is about SEND_SLICE per read wait (#9887, #9954).
+SEND_SLICE = 16 * 1024
+SEND_RETRY_SECONDS = 0.05  # retry a full buffer even while not yet "writable"
 READ_WAIT_SECONDS = 20.0
 MAX_READERS = 8
 # A sequential upload cannot deliver bytes this far past its frontier within
@@ -112,6 +120,8 @@ class _Handler(BaseHTTPRequestHandler):
         if head:
             return
         pos = start
+        self._accepted, self._refusals, self._recent = 0, 0, deque(maxlen=4)
+        self._last_accept = time.monotonic()
         try:
             while pos <= end:
                 data = src.read(pos, min(CHUNK, end - pos + 1),
@@ -120,16 +130,56 @@ class _Handler(BaseHTTPRequestHandler):
                     # The advertised range is not complete. Close the socket
                     # immediately; keeping HTTP/1.1 alive strands the client
                     # waiting for bytes (or lets another response corrupt it).
+                    self._record_give_up("source returned no data")
                     self.close_connection = True
                     return
-                view = memoryview(data)
-                for at in range(0, len(view), SEND_SLICE):
-                    self.wfile.write(view[at:at + SEND_SLICE])
+                self._send_body(memoryview(data))
                 pos += len(data)
-        except (Stalled, Cancelled, Superseded, OSError):
+        except (Stalled, Cancelled, Superseded, OSError) as exc:
             # Short body with a fixed Content-Length: the client sees a clean
             # failure it can retry/reconnect, never silently truncated media.
+            self._record_give_up(repr(exc))
             self.close_connection = True
+
+    def _record_give_up(self, reason: str) -> None:
+        """Keep why a body was cut short; the client only ever sees EOF (#9954)."""
+        try:
+            send_buffer = self.connection.getsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF)
+        except OSError:
+            send_buffer = None
+        self.server.give_ups.append({
+            "reason": reason, "body_accepted": self._accepted,
+            "since_last_accept": round(time.monotonic() - self._last_accept, 3),
+            "refusals": self._refusals, "recent_accepts": list(self._recent),
+            "at": time.monotonic(),
+            "send_buffer": send_buffer})
+
+    def _send_body(self, view: memoryview) -> None:
+        """Send all of *view*; fail only after a full read wait with no byte accepted."""
+        # Headers are already flushed: wfile is unbuffered.
+        conn = self.connection
+        conn.setblocking(False)
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(conn, selectors.EVENT_WRITE)
+                deadline = time.monotonic() + self.server.wait
+                while view:
+                    try:
+                        sent = conn.send(view[:SEND_SLICE])
+                    except BlockingIOError:
+                        self._refusals += 1
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError("reader stopped") from None
+                        selector.select(min(remaining, SEND_RETRY_SECONDS))
+                    else:
+                        view = view[sent:]
+                        self._accepted += sent
+                        self._recent.append(sent)
+                        self._last_accept = time.monotonic()
+                        deadline = self._last_accept + self.server.wait
+        finally:
+            conn.settimeout(self.server.wait)
 
 
 class GrowingServer(ThreadingHTTPServer):
@@ -138,6 +188,7 @@ class GrowingServer(ThreadingHTTPServer):
     def __init__(self, *, wait: float = READ_WAIT_SECONDS, stall: float = 30.0) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.sources: dict[str, object] = {}
+        self.give_ups: deque[dict] = deque(maxlen=8)  # newest short bodies, for diagnosis
         self.wait, self.stall = wait, stall
         self._scope: task_runtime.Scope | None = None
         self._readers = threading.BoundedSemaphore(MAX_READERS)
@@ -204,7 +255,6 @@ class PartialFile:
 
     def __init__(self, path, total: int, progress, cancelled=lambda: False, *,
                  changed: threading.Condition | None = None, clock=None) -> None:
-        import time
         self.path, self.total = str(path), int(total)
         self._progress, self._cancelled = progress, cancelled
         self._changed = changed
@@ -214,7 +264,6 @@ class PartialFile:
         self.index = None
 
     def read(self, pos: int, n: int, *, wait: float = 10.0, stall: float = 30.0) -> bytes:
-        import time
         n = max(1, min(int(n), 8 * 1024 * 1024))
         deadline = time.monotonic() + wait
         while True:

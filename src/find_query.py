@@ -61,6 +61,20 @@ def archive_clause(field: str, term: str) -> str:
     return f'{field}:"{term}"'
 
 
+def title_order(query: str, title: object) -> int:
+    """Sort key: same title, every word in the title, a near title, some word, then no word."""
+    wanted = set(re.findall(r"[^\W_]+", query.casefold()))
+    identity = title_identity_rank(query, title)
+    if identity == 2:
+        return 0
+    words = set(re.findall(r"[^\W_]+", title.casefold())) if isinstance(title, str) else set()
+    if wanted and wanted <= words:
+        return 1
+    if identity:
+        return 2
+    return 4 if wanted and not wanted & words else 3
+
+
 def title_identity_rank(query: object, title: object) -> int:
     """2: same normalised title; 1: possible edition/typo; 0: related only.
 
@@ -147,7 +161,7 @@ def work_order(rows, query: str = ""):
     then the better-known film (Wikidata sitelinks, where the reply carried them).
     Music lists declared copies last and earlier releases first (#9188): a cover
     never predates its original. Other kinds list newest first."""
-    known = {}
+    known: dict[tuple[str, object], int] = {}
     for row in rows:
         if isinstance(row, dict) and type(row.get("sitelinks")) is int and isinstance(row.get("title"), str):
             edition = (_normal(row["title"]), row.get("year"))

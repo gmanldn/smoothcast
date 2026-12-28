@@ -69,7 +69,7 @@ html[data-sc-reduce-motion] #appBar .home-btn:active{transform:none}
 #dashboard nav a:focus-visible{outline:3px solid var(--button-focus);outline-offset:-3px}
 #dashboard nav a[aria-current="page"]{background:var(--nav-selected);border-color:var(--nav-active);color:var(--nav-active);box-shadow:inset 0 -2px var(--nav-active),0 0 5px var(--nav-active),0 0 12px color-mix(in srgb,var(--button-glow) 40%,transparent)}
 #dashboard>section,#login,.invite,#advancedPanel{border-radius:var(--sc-radius-sm);box-shadow:none}
-/* #5492: the masthead blue frames every pane and marks its sections; --accent stays on actions and selections. */
+/* issue 5492: the masthead blue frames every pane and marks its sections; --accent stays on actions and selections. */
 :root{--pane-edge:color-mix(in srgb,var(--nav-outline) 58%,var(--line));--pane-rule:color-mix(in srgb,var(--info) 22%,var(--line));--pane-tint:color-mix(in srgb,var(--info) 6%,var(--card))}
 #dashboard>section:not(#homePanel){background:linear-gradient(180deg,var(--pane-tint),var(--card) 9rem);border-color:var(--pane-edge);box-shadow:inset 0 2px var(--nav-outline)}
 #dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2{font-size:1.4rem;font-weight:800;letter-spacing:-.028em;color:var(--info)}
@@ -148,8 +148,8 @@ CSS += r"""
 CSS += r"""
 #queuePanel #queue>.queue-item{min-width:0;margin:2px;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input)}
 #queuePanel #queue>.queue-item[data-expanded="true"]{border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 5%,var(--input))}
-#queuePanel #queue>.queue-item>.queue-row-inspect{grid-column:1/-1;min-width:0;display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows .18s ease,opacity .18s ease,visibility 0s linear .18s}
-#queuePanel #queue>.queue-item[data-expanded="true"]>.queue-row-inspect,#queuePanel #queue:not([data-dragging="true"])>.queue-item:hover>.queue-row-inspect,#queuePanel #queue:not([data-dragging="true"])>.queue-item:focus-within>.queue-row-inspect{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}
+#queuePanel #queue>.queue-item>.queue-row-inspect{grid-column:1/-1;min-width:0;display:none;grid-template-rows:0fr;opacity:0;visibility:hidden}
+#queuePanel #queue>.queue-item[data-expanded="true"]>.queue-row-inspect,#queuePanel #queue:not([data-dragging="true"])>.queue-item:hover>.queue-row-inspect,#queuePanel #queue:not([data-dragging="true"])>.queue-item:focus-within:not([data-pointer])>.queue-row-inspect{display:grid;grid-template-rows:1fr;opacity:1;visibility:visible}
 #queuePanel #queue[data-dragging="true"]>.queue-item>.queue-row-inspect{transition:none}
 #queuePanel .queue-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));gap:var(--sc-space-sm);margin:0;min-height:0;overflow:hidden}
 #queuePanel .queue-facts>div{min-width:0;border-top:var(--hair);padding:var(--sc-space-xs) 0;overflow-wrap:anywhere}
@@ -236,7 +236,7 @@ CSS += r"""
    states, rather than pushing the timeline and transport down on every refresh. */
 @media(max-width:480px){
   #playback .room-heading{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.65fr);align-items:center}
-  #playback #state{min-width:0;min-block-size:calc(2.6em + 2 * var(--sc-space-xs));line-height:1.3;display:flex;align-items:center;justify-content:flex-end;text-align:right;overflow-wrap:anywhere}
+  #playback #state{justify-self:end;min-width:0;min-block-size:calc(2.6em + 2 * var(--sc-space-xs));line-height:1.3;display:flex;align-items:center;justify-content:flex-end;text-align:right;overflow-wrap:anywhere}
 }
 """
 
@@ -247,6 +247,10 @@ CSS += r"""
 #dashboard #homePanel #playback .np-overview #livePoster[data-idle="false"],#dashboard #homePanel #playback .np-overview #nowArt{order:-1;width:min(100%,360px);max-width:360px;max-height:none;aspect-ratio:16/9;height:auto;margin:0 auto;justify-self:center;object-fit:contain}
 #dashboard #homePanel #playback .np-overview:has(#livePoster[data-idle="false"]:not([hidden]),#nowArt:not([hidden]))>.np-description{width:100%;text-align:center;min-width:0;box-sizing:border-box}
 @media(max-width:480px){
+ #dashboard #homePanel #playback .np-overview #livePoster[data-idle="false"],#dashboard #homePanel #playback .np-overview #nowArt{width:min(100%,240px);max-width:240px}
+}
+/* issue 4155: short wide windows keep the centred lead small enough for Play to stay on screen. */
+@media(min-width:768px) and (max-height:880px){
  #dashboard #homePanel #playback .np-overview #livePoster[data-idle="false"],#dashboard #homePanel #playback .np-overview #nowArt{width:min(100%,240px);max-width:240px}
 }
 """
@@ -264,11 +268,11 @@ CSS += r"""
 #queuePanel #uploadCard>.toggle{grid-column:1;margin:0;min-width:0}
 #queuePanel #uploadCard>.actions{grid-column:2;margin:0;display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);justify-content:flex-end;min-width:0}
 #queuePanel #uploadCard>.actions>button{flex:0 1 auto;min-height:44px;width:auto;max-width:100%;white-space:normal}
-#queuePanel #queueTransferDiagnostics,#queuePanel #queueContribution>#linkAcquisition,#queuePanel #queueContribution>#queueHelp{margin:0;padding:0;min-width:0;border:0;background:transparent;box-shadow:none}
+#queuePanel #queueTransferDiagnostics,#queuePanel #queueContribution>#linkAcquisition,#queuePanel #queueAddToolbar #queueHelp{margin:0;padding:0;min-width:0;border:0;background:transparent;box-shadow:none}
 #queuePanel #queueTransferDiagnostics>summary,#queuePanel #queueContribution>details>summary{min-height:44px;align-content:center;font-size:.85rem;color:var(--muted)}
 #queuePanel #queueContribution details summary{min-height:44px;align-content:center;overflow-wrap:anywhere}
 #queuePanel #queueContribution :is(p,dd,li,summary,button){min-width:0;overflow-wrap:anywhere}
-#queuePanel #queueContribution #musicFolderPick{min-height:44px;max-width:100%;white-space:normal}
+#queuePanel #queueHelp #musicFolderPick{min-height:44px;max-width:100%;white-space:normal}
 #queuePanel #queueContribution #transferEvents{max-width:100%;overflow:auto}
 #queuePanel #queueContribution>details[open],#queuePanel #queueContribution>.queue-transfer-summary{grid-column:1/-1}
 @media(max-width:640px){
@@ -297,6 +301,13 @@ CSS += r"""
 #queuePanel #linkForm>.toggle{margin:0;min-width:0}
 #queuePanel #linkForm>#linkSubmit{width:auto;min-height:44px;margin:0}
 #queuePanel #queueHelp #musicFolderImport{margin:var(--sc-space-xs) 0;min-width:0}
+/* Queue help takes one compact action slot until the user expands it. */
+#queuePanel #queueAddToolbar #queueHelp{flex:0 0 auto;max-width:100%;box-sizing:border-box}
+#queuePanel #queueAddToolbar #queueHelp>summary{display:flex;justify-content:center;width:max-content;min-width:44px;min-height:44px;box-sizing:border-box;padding:0 var(--sc-space-sm);border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--card);font-size:.8rem;line-height:1.25;color:var(--text)}
+#queuePanel #queueAddToolbar #queueHelp>summary:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+#queuePanel #queueAddToolbar #queueHelp[open]{flex-basis:100%}
+#queuePanel #queueAddToolbar #queueHelp>.help-body{max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+#queuePanel #queueContribution:not(:has(>#uploadCard:not([hidden]),>#linkAcquisition:not([hidden]))){margin:0;padding:0;border:0}
 @media(max-width:640px){
  #queuePanel #queueContribution{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
  #queuePanel #queueContribution>#uploadCard[data-review="active"]{grid-template-columns:minmax(0,1fr)}
@@ -378,13 +389,13 @@ CSS += r"""
   color:var(--entry-text);border:2px solid var(--entry-outline);
   border-radius:var(--sc-radius-button);font-weight:800;font-size:1.0625rem;line-height:1.15;
   white-space:normal;overflow-wrap:anywhere;
-  box-shadow:0 0 0 1px color-mix(in srgb,var(--button-glow) 22%,transparent),
-             0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent);
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--button-glow) 45%,transparent),
+             0 0 14px 1px color-mix(in srgb,var(--button-glow) 55%,transparent);
   cursor:pointer;transition:filter 160ms ease,transform 160ms ease,box-shadow 160ms ease;
 }
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):hover:not(:disabled):not([aria-disabled="true"]),#localFileRecovery [data-entry-action]:hover:not(:disabled):not([aria-disabled="true"]){
   filter:brightness(1.07);border-color:var(--entry-outline);
-  box-shadow:0 0 12px color-mix(in srgb,var(--button-glow) 40%,transparent);
+  box-shadow:0 0 20px 2px color-mix(in srgb,var(--button-glow) 70%,transparent);
 }
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active:not(:disabled):not([aria-disabled="true"]),#localFileRecovery [data-entry-action]:active:not(:disabled):not([aria-disabled="true"]){transform:scale(.99);filter:brightness(.98)}
 @media(prefers-reduced-motion:reduce){
@@ -398,7 +409,7 @@ html[data-sc-reduce-motion] #dashboard :is([data-entry-action], #homePanel #play
 }
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):is(:disabled,[aria-disabled="true"]):not([data-entry-paint="persistent"]),#localFileRecovery [data-entry-action]:is(:disabled,[aria-disabled="true"]):not([data-entry-paint="persistent"]){
   background:var(--button-disabled);color:var(--button-disabled-text);
-  box-shadow:none;opacity:1;cursor:default;filter:none;
+  box-shadow:0 0 9px color-mix(in srgb,var(--button-glow) 30%,transparent);opacity:1;cursor:default;filter:none;
 }
 /* Persistent primary paint is independent of command availability. Native
    disabled/ARIA semantics and the shared hover/active fences still apply.
@@ -438,7 +449,35 @@ CSS += r"""
 #dashboard #findPanel .find-source{padding:0;border:0;background:transparent;box-shadow:none;min-width:0}
 #dashboard #findPanel .find-source button{width:100%;min-height:44px;padding-inline:var(--sc-space-xs);white-space:normal;overflow-wrap:anywhere}
 #dashboard #findPanel .find-source p{overflow-wrap:anywhere}
-#dashboard #findPanel #smartFindHint{margin:var(--sc-space-xs) 0 var(--sc-space-sm);font-size:.8rem}
+#dashboard #findPanel .find-field{display:flex;align-items:center;gap:var(--sc-space-xs);position:relative;padding:var(--sc-space-xs);padding-inline-start:var(--sc-space-sm);background:var(--card);border:1px solid var(--entry-outline);border-radius:var(--sc-radius-md)}
+#dashboard #findPanel .find-field:focus-within{border-color:var(--accent)}
+#dashboard #findPanel #findInput{flex:1 1 0;min-width:0;min-height:44px;border:0;background:transparent;box-shadow:none}
+#dashboard #findPanel #findInput::-webkit-search-cancel-button{display:none}
+#dashboard #findPanel .find-icon{flex:none;display:inline-grid;place-items:center;width:44px;min-width:44px;min-height:44px;padding:0;border:0;background:transparent;color:var(--muted);box-shadow:none}
+#dashboard #findPanel .find-icon:hover,#dashboard #findPanel .find-icon[aria-expanded="true"]{color:var(--text)}
+#dashboard #findPanel .find-icon[hidden]{display:none}
+#dashboard #findPanel #findSubmit{flex:none;min-height:44px;padding-inline:var(--sc-space-md)}
+#dashboard #findPanel #findInfoPop{position:absolute;top:100%;right:0;z-index:21;width:min(360px,100%);margin:var(--sc-space-xs) 0 0;padding:var(--sc-space-sm) var(--sc-space-md);background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-sm);box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:.8rem}
+#dashboard #findPanel #findInfoPop[hidden]{display:none}
+#dashboard #findPanel #smartFindHint{margin:0;font-size:.8rem}
+#dashboard #findPanel #findSourceChoices{margin:0 0 var(--sc-space-xs);padding:0;border:0;min-width:0}
+#dashboard #findPanel #findSourceChoices legend{padding:0;font-weight:700;font-size:.85rem;color:var(--text)}
+#dashboard #findPanel #findSourceChoices label{display:flex;align-items:center;gap:var(--sc-space-sm);min-height:44px;margin:0;font-size:.9rem;color:var(--text)}
+#dashboard #findPanel #findSourceChoices input{min-height:0;width:20px;height:20px;margin:0;padding:0}
+#dashboard #findPanel .find-pills{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:var(--sc-space-sm)}
+#dashboard #findPanel #findSourcePills{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);padding-inline-end:var(--sc-space-sm);border-inline-end:1px solid var(--line)}
+#dashboard #findPanel #findSourcePills button{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:var(--sc-space-sm) 13px;border-radius:var(--sc-radius-pill)}
+#dashboard #findPanel #findSourcePills button::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent);border:1px solid var(--accent)}
+#dashboard #findPanel #findSourcePills button[aria-pressed="false"]{color:var(--muted);border-style:dashed;background:transparent}
+#dashboard #findPanel #findSourcePills button[aria-pressed="false"]::before{background:transparent;border-color:currentColor}
+#dashboard #findPanel #findSourcePills button[data-state="unavailable"]::before{background:var(--warn);border-color:var(--warn)}
+#dashboard #findPanel #findSourcePills button[data-note]::after{content:attr(data-note);font-weight:500;font-variant-numeric:tabular-nums}
+@media(max-width:400px){#dashboard #findPanel #findSourcePills button[data-state="unavailable"]::after{content:none}}
+#dashboard #findPanel #findChips{display:contents}
+#dashboard #findPanel #findInfo{margin-inline-start:auto}
+@media(max-width:520px){#dashboard #findPanel #findSubmit{padding-inline:var(--sc-space-sm)}}
+@media(max-width:400px){#dashboard #findPanel .find-field{padding-inline-start:var(--sc-space-xs);gap:0}#dashboard #findPanel #findInput{padding-inline:var(--sc-space-xs)}}
+@media(max-width:340px){#dashboard #findPanel .find-field{flex-wrap:wrap;padding-inline:var(--sc-space-xs)}#dashboard #findPanel #findSubmit{flex:1 1 100%}}
 #dashboard #findPanel #findEmpty{padding:0;border:0;background:transparent;box-shadow:none}
 """
 
@@ -452,7 +491,7 @@ CSS += r"""
   padding:var(--sc-space-sm) 0;border:0;background:none;box-shadow:none
 }
 #dashboard #roomIdentityPrefix{flex:none;font-size:1rem;font-weight:400;color:var(--on-nav);white-space:nowrap}
-# Shared title typography applied last. Keep the Live geometry.
+/* Shared title typography applied last. Keep the Live geometry. */
 #dashboard #homePanel #homeHeading{margin:0;min-width:0;line-height:1.2;overflow-wrap:anywhere}
 /* One pane-title style: the Live room name is the reference. Every pane header and the
    navigation labels (smaller) share this weight, colour and glow; only the size differs. */
@@ -494,7 +533,7 @@ CSS += r"""
  /* Reserve the rail gutter for every main child, including branding and status. */
  main:has(#dashboard:not([hidden])){padding-inline-start:calc(136px + clamp(var(--sc-space-md),2vw,28px))}
  #dashboard>nav{position:fixed;top:var(--bar-h);inset-inline-start:0;bottom:0;z-index:20;box-sizing:border-box;width:136px;max-width:136px;margin:0;display:flex;flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:var(--sc-space-xs);padding:var(--sc-space-sm);overflow-x:hidden;overflow-y:auto;border-radius:0;border-width:0 1px 0 0}
- #dashboard>nav a{flex:1 0 89px;justify-content:flex-start;align-items:center;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm);font-size:1rem;white-space:normal;overflow-wrap:anywhere}
+ #dashboard>nav a{flex:1 1 48px;justify-content:flex-start;align-items:center;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm);font-size:1rem;white-space:normal;overflow-wrap:anywhere}
  #dashboard>nav .sc-rail-toggle{display:flex;flex:none;align-items:center;justify-content:flex-start;gap:var(--sc-space-sm);min-width:0;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm);border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);font:inherit;cursor:pointer}
  #dashboard>nav .sc-rail-toggle:hover{border-color:var(--entry-outline);box-shadow:0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent)}
  #dashboard>nav .sc-rail-toggle:focus-visible{outline:3px solid var(--button-focus);outline-offset:1px}
@@ -554,10 +593,20 @@ CSS += r"""
 #playback .np-time-labels>span{display:block;min-width:0;font-variant-numeric:tabular-nums}
 #playback .np-time-labels>span:first-child{grid-column:1;grid-row:1;font-size:.82em}
 #playback .np-time-labels>span:nth-child(2){grid-column:2;grid-row:1;text-align:left}
+#playback:not([data-mirror="true"]) .np-time-labels>span:first-child{border-inline-end:1px solid var(--line);padding-inline-end:var(--sc-space-sm)}
+#playback:not([data-mirror="true"]) .np-time-labels #timelineStart{color:var(--muted);font-weight:500}
 #playback .np-time-labels>span:last-child{grid-column:4;grid-row:1;text-align:right}
 #playback .np-time-labels small{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-#playback .np-timeline>:is(#progress,#seek){grid-column:3;grid-row:1;width:100%;margin:0;min-width:0}
-#playback .np-timeline>:is(#progress,#seek)[hidden]{display:none}
+#playback .np-timeline>#timelineTrack{grid-column:3;grid-row:1;width:100%;margin:0;min-width:0}
+#playback #timelineTrack>:is(#progress,#seek){width:100%;margin:0;min-width:0}
+#playback #timelineTrack>:is(#progress,#seek)[hidden]{display:none}
+#playback #timelineTrack>#progress:not([hidden])~#timelineResumeMarker{top:50%}
+"""
+
+# Short labels stay on one line in the looper's three narrow columns (#9626).
+CSS += r"""
+#playback #abRepeatRow button{white-space:nowrap;padding-inline:var(--sc-space-xs)}
+#playback #abRepeatRow #abNote{grid-column:1/-1;margin:0}
 """
 
 # Final queue layer retains the exact owner-approved cascade order.
@@ -577,8 +626,7 @@ CSS += r"""
 #playback[data-mirror="true"] .np-time-labels>span:nth-child(2){text-align:center}
 #playback[data-mirror="true"] .np-time-labels>span:last-child{grid-column:3;text-align:right}
 #playback[data-mirror="true"] .np-time-labels small{position:static;width:auto;height:auto;clip-path:none;white-space:normal;overflow:visible}
-#playback[data-mirror="true"] .np-timeline>:is(#progress,#seek){grid-column:1/-1;grid-row:2}
-#playback[data-mirror="true"] .np-timeline>:is(#progress,#seek)[hidden]{display:none}
+#playback[data-mirror="true"] .np-timeline>#timelineTrack{grid-column:1/-1;grid-row:2}
 #playback[data-mirror="true"][data-source-clock="false"] .np-time-labels>span:nth-child(2){display:none}
 #playback[data-mirror="true"] #seekHelp,#playback[data-mirror="true"] #sourceTabHint{margin:2px 0}
 @media(max-width:480px){
@@ -661,7 +709,10 @@ CSS += r"""
 # One owner of update-control geometry and connection notice presentation (#8870).
 # Status attributes affect text, never the size, radius, border or base fill.
 CSS += r"""
-#appBar #updateBtn{order:4;flex:0 0 auto;width:11.25rem;max-width:100%;height:48px;min-width:44px;min-height:44px;margin:0;padding:3px var(--sc-space-sm);box-sizing:border-box;border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);font-size:.76rem;font-weight:650;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:none;animation:none}
+#appBar #updateBtn{order:4;flex:0 0 auto;width:11.25rem;max-width:100%;min-width:44px;margin:0;padding:3px var(--sc-space-sm);box-sizing:border-box;border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);font-size:.76rem;font-weight:650;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:none;animation:none}
+/* One border-box height for blue masthead actions; widths follow their content. */
+#appBar{--masthead-action-h:48px}
+#appBar :is(#homeButton,#projectHeaderEdit,#projectHeaderSelect,#updateBtn){box-sizing:border-box;height:var(--masthead-action-h);min-height:var(--masthead-action-h);max-height:var(--masthead-action-h)}
 #appBar #updateBtn:not([hidden]){display:block}
 #appBar #updateBtn[hidden]{display:none}
 #appBar #updateBtn::before,#appBar #updateBtn::after{display:block;height:11px;line-height:11px;font-size:.67rem;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -689,6 +740,72 @@ CSS += r"""
 .recovery-strip .help-body{padding:0 0 var(--sc-space-sm)}
 .recovery-strip #recoveryDetail{overflow-wrap:anywhere}
 #scBoot .recovery-strip{margin:var(--sc-space-md) auto 0;width:min(88vw,26rem)}
+"""
+
+# Shared Settings density: consistent rows, compact group framing, accessible touch sizes.
+CSS += r"""
+#advancedPanel .preference-catalog{gap:var(--sc-space-sm)}
+#advancedPanel .preference-catalog>.preference-map{padding:var(--sc-space-sm) var(--sc-space-md)}
+#advancedPanel #hostSettingsControls>section{margin-top:var(--sc-space-xs);padding:var(--sc-space-sm);background:var(--card)}
+#advancedPanel #hostSettingsControls>section>section{padding:0 var(--sc-space-sm);margin:var(--sc-space-xs) 0;background:transparent}
+#advancedPanel #hostSettingsControls h5{margin:var(--sc-space-sm) 0 var(--sc-space-xs);color:var(--info)}
+#advancedPanel .settings-jump-links a{padding:6px var(--sc-space-sm);min-height:32px;display:flex;align-items:center;box-sizing:border-box}
+@media(min-width:481px){
+ #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting{min-height:36px;padding:3px 0}
+ #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting>:is(select,input:not([type="checkbox"],[type="radio"])){min-height:30px;padding:3px var(--sc-space-sm)}
+}
+#advancedPanel #magnetSettingsPanel .tracker-heading{margin:0;gap:var(--sc-space-xs)}
+#advancedPanel #magnetSettingsPanel .tracker-manager{margin-top:var(--sc-space-sm);padding-top:var(--sc-space-sm)}
+#advancedPanel .settings-jump{top:calc(var(--bar-h) + var(--sc-space-sm))}
+@media(max-width:480px){
+ #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting{min-height:44px}
+ #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting>:is(select,input:not([type="checkbox"],[type="radio"])){min-height:44px}
+}
+"""
+
+# Live control deck: use the full width for telemetry, not an orphaned grid cell.
+CSS += r"""
+#playback .np-control-deck .np-audio{
+ display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));
+ align-items:center;gap:0 var(--sc-space-sm);min-width:0
+}
+#playback .np-control-deck .np-audio>.row{
+ min-width:0;align-items:center;flex-wrap:wrap;gap:var(--sc-space-xs);
+}
+#playback .np-control-deck .np-audio #volume{
+ width:100%;min-width:0;min-height:44px;margin:0
+}
+#playback .np-control-deck .np-audio #volumeHelp:not([hidden]){grid-column:1/-1}
+#playback .np-control-deck #masterLevels{
+ grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;
+ gap:var(--sc-space-xs) var(--sc-space-sm);margin:0;min-width:0;
+ padding-block-start:var(--sc-space-xs);border-top:var(--hair)
+}
+#playback .np-control-deck #masterLevels[hidden],
+#playback .np-control-deck #levelsClip[hidden]{display:none}
+#playback #masterLevels .np-levels-pair{flex:1 1 8rem;min-width:min(100%,6rem);max-width:none}
+#playback #masterLevels .np-levels-label{flex:0 0 auto}
+#playback #masterLevels .np-levels-text{
+ flex:0 1 auto;min-width:0;overflow-wrap:anywhere;line-height:1.35;
+ font-variant-numeric:tabular-nums
+}
+"""
+
+# Settings: shared visual hierarchy, compact navigation and readable group guidance.
+CSS += r"""
+#advancedPanel :is(.preference-map>h4,#hostSettingsControls>section>h4){font-size:1rem;font-weight:700;letter-spacing:normal;text-transform:none;color:var(--text);line-height:1.3;margin:0 0 var(--sc-space-sm)}
+#advancedPanel #hostSettingsControls .settings-group{padding:var(--sc-space-xs) var(--sc-space-sm);margin:var(--sc-space-sm) 0;border:var(--hair);border-radius:var(--sc-radius-sm);min-width:0}
+#advancedPanel #hostSettingsControls .settings-group>h5{font-size:.88rem;letter-spacing:normal;text-transform:none;font-weight:700;line-height:1.3;margin:var(--sc-space-xs) 0}
+#advancedPanel .settings-group-description{font-size:.78rem;line-height:1.4;color:var(--muted);margin:0 0 var(--sc-space-sm);overflow-wrap:anywhere}
+#advancedPanel .settings-group>.host-setting-grid{margin:0}
+#advancedPanel .settings-jump-links{gap:2px}
+#advancedPanel .settings-jump-links a{border-color:transparent;background:transparent;border-radius:var(--sc-radius-sm);border-inline-start:3px solid transparent}
+#advancedPanel .settings-jump-links a[aria-current="true"]{background:var(--card);border-color:var(--line);border-inline-start-color:var(--accent)}
+#advancedPanel .settings-jump-links a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#advancedPanel .settings-jump #settingsFilterStatus:empty{display:none}
+@media(max-width:480px){
+ #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting:has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) auto}
+}
 """
 
 # The queue fragment stays last: tests pin that the finish CSS ends with it.

@@ -229,3 +229,23 @@ Measure queue dwell time, integration throughput and audit overhead before
 and after activation. Stop or roll back a defective new gate, not the
 existing safety fences. See [Granite 1](GRANITE_1.md),
 [release flow](RELEASE_FLOW.md), [workflow](agents/workflow.md).
+
+## Retiring tests on purpose (#9462)
+
+The retention guard (`scripts/ci/check_pr_identity.py`) refuses a PR whose changed test
+files lose a test scope. When the owner has decided that the code under test is removed,
+the tests go with it by owner approval only, in the same way as a change to the visual
+oracle:
+
+1. The refusal names a digest: `test scopes removed from changed test files (owner approval
+   digest <64 hex>): <names>`. The digest is the SHA-256 of that exact list of names, so it
+   approves this set of removals and no other.
+2. The owner reviews the list and adds the digest to `SC_TEST_RETIREMENT_DIGESTS`
+   (whitespace-separated) in the coordinator's environment, and to the repository variable
+   of the same name for the hosted identity check.
+3. The next sweep admits the PR. Removing one more test changes the list and the digest.
+
+A comment, a label, the PR description or a `retired_tests` declaration grants nothing;
+agents never set the variable. A malformed value refuses every PR rather than admitting
+any. A type change or an unreadable test file is never excused. Remove a digest once its
+PR has merged.

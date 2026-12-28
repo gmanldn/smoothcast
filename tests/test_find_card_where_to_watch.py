@@ -20,7 +20,7 @@ def _functions():
 
 def _open_card(reply, opens=1):
     script = f"""
-const make=()=>({{dataset:{{}},kids:[],textContent:"",setAttribute(){{}},
+const make=()=>({{dataset:{{}},kids:[],isConnected:true,textContent:"",setAttribute(){{}},
   append(x){{this.kids.push(x)}},get childElementCount(){{return this.kids.length}}}});
 globalThis.document={{createElement:make}};
 const watchOffer={{subscription:"Stream",free:"Free",rent:"Rent",buy:"Buy"}};

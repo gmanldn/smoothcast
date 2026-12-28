@@ -37,15 +37,17 @@ class HeadlessMeshCastMixin:
         if house_fetch.cached(mesh.cache_dir, key, suffix) is not None:
             return None
         if mesh is not getattr(self, "_mesh_library", None):
-            raise StreamPreparationError("Mesh source changed; try again.", code="media.probe_failed")
+            raise StreamPreparationError("The libraries on your network changed. Try again.", code="media.probe_failed")
         source = mesh.files.open_playback_source(key)
         if source is None:
             # Replication may have published a verified cache during the
             # peer HEAD attempts. Recover before any receiver LOAD is sent.
             if self._verified_mesh_cache(media):
                 return None
-            raise StreamPreparationError("Mesh source unavailable; retry after its copy is ready.",
+            raise StreamPreparationError("The computer holding this film is not answering. "
+                                         "Check that it is on and connected, then try again.",
                                          code="media.probe_failed")
+        source.holder_name = getattr(mesh, "computer_name", None)
         return source
 
     def _try_cast_mesh_now(self, payload: dict, contributor: str | None) -> str | None:

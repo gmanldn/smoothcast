@@ -15,7 +15,7 @@ import time
 
 from msi_install_contract import InstallerError, verify_candidate
 from smoke_windows_msi import (
-    ROOT, _verified_payload_manifest, candidate_from, check_installed_payload,
+    ROOT, _verified_payload_manifest, candidate_from, check_installed_payload, version_line,
 )
 from verify_frozen_artifact import check_project_legal
 
@@ -210,7 +210,10 @@ def smoke(directory: Path, report: Path, local: bool = False,
                         executable = windows_path(cli, env, root)
                         for args, expected in ((["--version"], "SmoothCast v" + version),
                                                (["--_smoothcast-package-check"], icon_hash)):
-                            if run(["wine", executable, *args], env, root) != expected:
+                            output = run(["wine", executable, *args], env, root)
+                            if args == ["--version"]:
+                                output = version_line(output)
+                            if output != expected:
                                 raise InstallerError(f"Wine CLI {args[0]} output mismatch")
                         if step == "install":
                             cli.unlink()

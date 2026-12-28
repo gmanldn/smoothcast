@@ -238,19 +238,35 @@ class Service:
         self.sandbox.close()
 
 
-def own_processes(root: Path, name: str) -> list[str]:
-    """Inspect real sandbox encoder processes on Linux, macOS and Windows."""
-    found = []
+def _own(root: Path, name: str):
+    """(process, argv) of sandbox encoder processes on Linux, macOS and Windows."""
     marker = os.path.normcase(str(root))
     for process in psutil.process_iter(["cmdline"]):
         try:
             argv = process.info["cmdline"] or []
             if (argv and Path(argv[0]).name.casefold().removesuffix(".exe") == name.casefold()
                     and any(marker in os.path.normcase(arg) for arg in argv)):
-                found.append(" ".join(argv))
+                yield process, argv
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
-    return found
+
+
+def own_processes(root: Path, name: str) -> list[str]:
+    return [" ".join(argv) for _process, argv in _own(root, name)]
+
+
+def process_facts(process: psutil.Process) -> str:
+    """Who a leftover is: a shim's child, an orphan and a slow exit look different here."""
+    def fact(read):
+        try:
+            return read()
+        except (psutil.Error, OSError):
+            return "?"
+
+    parent = fact(process.parent)
+    owner = "gone" if parent is None else parent if parent == "?" else f"{parent.pid} {fact(parent.name)}"
+    return (f"pid={process.pid} parent=[{owner}] status={fact(process.status)} "
+            f"age={fact(lambda: round(time.time() - process.create_time(), 1))}s exe={fact(process.exe)}")
 
 
 # How long a daemon's ffmpeg children may outlive its stop. Slack covers slow process
@@ -262,9 +278,10 @@ def assert_no_ffmpeg(root: Path, wait: float = FFMPEG_EXIT_WAIT) -> None:
     began = time.monotonic()
     if until(lambda: not own_processes(root, "ffmpeg"), wait):
         return
-    alive = own_processes(root, "ffmpeg")
+    alive = [f"{process_facts(process)} argv={' '.join(argv)[:300]}"
+             for process, argv in _own(root, "ffmpeg")]
     raise AssertionError(f"ffmpeg leaked: waited {time.monotonic() - began:.1f}s of {wait}s; "
-                         f"{len(alive)} still alive: {[a[:300] for a in alive]}")
+                         f"{len(alive)} still alive: {alive}")
 
 
 @pytest.fixture(scope="module")
@@ -404,7 +421,8 @@ def test_scenario3_pause_resume_seek_volume_reach_the_fake(main):
         assert reply["ok"] and reply["result"]["accepted"] is True, (
             command, reply, _transport_failure(main, wire, before))
         assert until(lambda: len(main.calls(wire)) > before), _transport_failure(main, wire, before)
-    assert main.receiver._volume == pytest.approx(0.25)
+    # The receiver, not the daemon's cache, has to hold what was asked for.
+    assert until(lambda: main.receiver._volume == pytest.approx(0.25)), main.receiver._volume
 
 
 class PacedPortalStatus:
@@ -576,7 +594,7 @@ def test_guest_scrub_outside_the_retained_hls_window_restarts_there_and_plays(au
 
     assert until(seekable, LOAD_WAIT), (seen[-3:], service.status()["room"]["playback"])
 
-    def scrub(value, *, loads, seeks, settles=True):
+    def scrub(value, *, loads, seeks, settles=True, states=("PLAYING", "BUFFERING")):
         before = len(service.calls("LOAD")), len(service.calls("SEEK"))
         room_before, facts_before = service.status()["room"]["playback"], _stream_facts(service)
         guest.action("seek", value=value)
@@ -591,9 +609,11 @@ def test_guest_scrub_outside_the_retained_hls_window_restarts_there_and_plays(au
             if doc:
                 seen.append({key: doc.get(key) for key in ("state", "starting", "position",
                                                            "duration", "can_seek", "last_error")})
-            return (doc.get("state") in ("PLAYING", "BUFFERING") and not doc.get("starting")
+            return (doc.get("state") in states and not doc.get("starting")
                     and abs(doc.get("position", -99.0) - value) < 20
-                    and doc.get("can_seek") and doc.get("duration", 0) > 80)
+                    # A restarted stream keeps the whole 90 s axis and names its origin.
+                    and doc.get("source_start") == value
+                    and doc.get("can_seek") and abs(doc.get("duration", 0) - 90.0) < 1)
 
         assert until(settled, LOAD_WAIT), (value, seen[-3:])
 
@@ -609,7 +629,8 @@ def test_guest_scrub_outside_the_retained_hls_window_restarts_there_and_plays(au
     scrub(60.0, loads=1, seeks=0)   # ahead of the encoder: restart at 60 s and play
     guest.action("play_pause")
     assert until(lambda: state().get("state") == "PAUSED", TRANSPORT_WAIT), service.status()["room"]["playback"]
-    scrub(20.0, loads=1, seeks=0)   # scrubbed while paused, before this stream: plays from 20 s
+    # Scrubbed while paused, before this stream: restarts at 20 s and stays paused.
+    scrub(20.0, loads=1, seeks=0, states=("PAUSED",))
     assert until(lambda: encoded() >= 12.0, LOAD_WAIT), _stream_facts(service)
     # Already encoded and retained: an instant in-place seek, no restart. (The fake fetches
     # its short stream once and then finishes, so only the wire command is asserted.)
@@ -714,15 +735,15 @@ def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(refuse
     assert main.status()["room"]["playback"]["owner"] is None
 
 
-def kill_own_encoders(root: Path) -> None:
-    """Kill the sandbox's FFmpeg processes, on Linux, macOS and Windows."""
+def kill_own_encoders(root: Path, politely: bool = False) -> None:
+    """Kill the sandbox's FFmpeg processes, on Linux, macOS and Windows; politely sends SIGTERM."""
     for process in psutil.process_iter(["cmdline"]):
         try:
             argv = process.info["cmdline"] or []
             if (argv and Path(argv[0]).name.casefold().removesuffix(".exe") == "ffmpeg"
                     and any(os.path.normcase(str(root)) in os.path.normcase(a)
                             for a in argv)):
-                process.kill()
+                (process.terminate if politely else process.kill)()
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
 
@@ -777,6 +798,27 @@ def test_encoder_death_after_playing_is_reported(auto_advance_service):
     kill_own_encoders(service.sandbox.root)
     assert until(lambda: status().get("last_error") == "The media converter stopped unexpectedly.",
                  TRANSPORT_WAIT), service.failure()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot ask FFmpeg to finish its playlist")
+def test_an_encoder_ended_politely_mid_play_is_not_a_finished_item(auto_advance_service):
+    """#8953: on SIGTERM FFmpeg closes the playlist, so the receiver plays out and reports FINISHED."""
+    service = auto_advance_service
+    service.receiver.follow_live = True   # play on to the end of the playlist, as a TV does
+    clip = e2e.tiny_wav(service.sandbox.media / "polite.wav", 3600.0, rate=8000)
+    assert service.play(clip)["accepted"] is True
+    assert until(lambda: service.calls("LOAD"), LOAD_WAIT)
+    portal = service.client
+    portal.login()
+    status = PacedPortalStatus(portal)
+    assert until(lambda: (lambda doc: doc.get("state") == "PLAYING" and not doc.get("starting"))(status()),
+                 LOAD_WAIT), service.failure()
+    assert own_processes(service.sandbox.root, "ffmpeg"), "the encoder had already finished"
+    kill_own_encoders(service.sandbox.root, politely=True)
+    assert until(lambda: not own_processes(service.sandbox.root, "ffmpeg"), TRANSPORT_WAIT)
+    assert until(lambda: status().get("last_error", "").startswith("Playback ended early"),
+                 TRANSPORT_WAIT), service.failure()
+    assert until(lambda: status().get("cast_recovery"), TRANSPORT_WAIT), "nothing offers the rest"
 
 
 # -- 4: authenticated portal: runs today ---------------------------------------------------
@@ -924,9 +966,13 @@ def test_scenario8_sigterm_mid_play_stops_saves_state_and_restart_offers_checkpo
     assert term.status()["room"].get("checkpoint"), "restart did not offer the checkpoint"
 
 
-def test_scenario8_update_restart_scope_none_does_not_interrupt_live_playback(main):
+def test_scenario8_update_restart_scope_none_does_not_interrupt_live_playback(auto_advance_service):
+    # Own daemon: on a shared one, this play can supersede an earlier test's LOAD still in
+    # flight, whose cleanup STOP then lands after the baseline and reads as the restart's (#9922).
+    main = auto_advance_service
     import restart_scope
     assert main.play(main.media[0])["accepted"] is True
+    assert until(lambda: main.calls("LOAD"), LOAD_WAIT), main.failure()
     stops = len(main.calls("STOP"))
     reply = main.api("restart", {"scope": restart_scope.SCOPE_NONE})
     assert reply["ok"] and reply["result"]["accepted"] is True, reply
@@ -935,11 +981,13 @@ def test_scenario8_update_restart_scope_none_does_not_interrupt_live_playback(ma
     assert main.status()["room"]["playback"]["status"] in ("playing", "buffering")
 
 
-def test_update_restart_never_interrupts_live_playback_or_hides_the_queue(main):
+def test_update_restart_never_interrupts_live_playback_or_hides_the_queue(auto_advance_service):
     """Ring 2 guard (#7903): whatever an update does with a core restart while a cast is live,
     the stream must not be stopped, the daemon must stay up, and the queued row stays visible."""
     import restart_scope
+    main = auto_advance_service  # no earlier cast to supersede: any STOP is the restart's (#9922)
     assert main.play(main.media[0])["accepted"] is True
+    assert until(lambda: main.calls("LOAD"), LOAD_WAIT), main.failure()  # the TV has our stream
     assert main.api("queue.add", {"media": str(main.media[1])})["ok"]
     stops = len(main.calls("STOP"))
     before = list(main.status()["room"]["queue"])
@@ -1032,3 +1080,22 @@ def test_failure_report_names_daemon_state_and_live_sandbox_processes(tmp_path):
     assert "--- daemon ---\nexited with 3" in report
     assert "sandbox processes:\n(none)" in report
     assert e2e.live_processes(tmp_path) == []
+
+
+def test_leftover_ffmpeg_report_names_pid_parent_age_and_executable(tmp_path):
+    fake = tmp_path / "ffmpeg"
+    code = "import sys; sys.stdin.read()"
+    # The running interpreter image, not sys.executable: a macOS framework python is a
+    # launcher that re-execs and overwrites argv[0], so the stand-in loses its name.
+    child = subprocess.Popen([str(fake), "-c", code, str(tmp_path)],
+                             executable=psutil.Process().exe(), stdin=subprocess.PIPE)
+    try:
+        assert until(lambda: own_processes(tmp_path, "ffmpeg")), (
+            f"stand-in never appeared: status={child.poll()} "
+            f"cmdline={psutil.Process(child.pid).cmdline()}")
+        with pytest.raises(AssertionError) as red:
+            assert_no_ffmpeg(tmp_path, wait=0.0)
+        for fact in (f"pid={child.pid} ", f"parent=[{os.getpid()} ", "age=", "exe=", "argv="):
+            assert fact in str(red.value)
+    finally:
+        child.communicate(timeout=30)

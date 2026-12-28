@@ -892,7 +892,7 @@ function clearUploadSelection(){
   if(feedback)feedback.textContent="File selection cleared. Nothing was sent.";
   const opener=$("openUploadEntry");
   if(opener&&!opener.disabled)opener.focus({preventScroll:true});
-  else $("reloadNow")?.focus({preventScroll:true});
+  else $("updateBtn")?.focus({preventScroll:true});
 }
 $("clearUploadSelection")?.addEventListener("click",clearUploadSelection);
 function announceBatch(files,from){

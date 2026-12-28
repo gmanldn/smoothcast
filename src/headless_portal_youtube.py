@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import guest_messages
-import link_acquisition
 import native_youtube
 from cast_portal_queue import PortalQueueController
 from portal_errors import PortalRequestError
@@ -20,6 +19,7 @@ class HeadlessYouTubeMixin:
     def _queue_youtube(self, payload: dict) -> str:
         if not self.youtube_queue_enabled():
             raise PortalRequestError(409, "Select a compatible Cast TV and enable YouTube in room settings.")
+        import link_acquisition
         try:
             source = link_acquisition.parse_link(payload.get("url"))
         except link_acquisition.LinkError as exc:

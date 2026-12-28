@@ -114,7 +114,7 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_tag_match_main_ancestry_and_checksums_are_enforced(self):
         for needle in ("release_artifacts.py check-tag", 'git("merge-base", "--is-ancestor"',
-                       "release_artifacts.py checksums dist", "--verify-tag",
+                       "release_artifacts.py checksums dist", "--verify-tag", "--draft",
                        "python -m build", "verify_installed_artifact.py"):
             self.assertIn(needle, self.workflow)
 

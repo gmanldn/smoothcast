@@ -42,8 +42,9 @@ documented codec, level, resolution and frame-rate limits summarized in
 They model rejection behavior with the Cast `LOAD_FAILED` error code
 `MEDIA_SRC_NOT_SUPPORTED`; they do not certify a physical receiver or display.
 
-Available profiles: `chromecast-gen2`, `chromecast-gen3`, `chromecast-ultra`,
-`chromecast-with-google-tv`, and `google-tv-streamer`. mDNS is opt-in for an
+Available profiles: `chromecast-gen1`, `chromecast-gen2`, `chromecast-gen3`,
+`chromecast-ultra`, `chromecast-with-google-tv`, `nest-hub`, `nest-hub-max`,
+and `google-tv-streamer`, plus the permissive `generic`. mDNS is opt-in for an
 in-process receiver (`advertise=True`) and enabled by the standalone CLI. It
 advertises `_googlecast._tcp.local.` on loopback only with Cast TXT fields. The
 discovery test is marked `multicast` and skips cleanly when local multicast is
@@ -79,6 +80,10 @@ from documented receiver specifications. A fake stream is passed through
 and an out-of-spec stream; the latter receives a `LOAD_FAILED` response.
 Record physical discrepancies through [#208](https://github.com/gmanldn/smoothcast/issues/208).
 Do not infer device qualification from a passing fake test.
+
+The evidence-led variation register is [VIRTUAL_HARDWARE_EVIDENCE.md](VIRTUAL_HARDWARE_EVIDENCE.md).
+`tests/test_virtual_receiver_variations.py` adds 16 reproducible SOAP fault
+combinations, with every duration/position pair covered.
 
 Fault injection is available through `answer_heartbeats`, `delay_command()`,
 `error_command()`, `drop_connection_on()`, `stale_media_session`,

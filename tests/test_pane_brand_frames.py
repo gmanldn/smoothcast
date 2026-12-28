@@ -49,6 +49,11 @@ def test_live_frames_its_player_card_because_the_pane_itself_is_frameless():
         assert f"#dashboard #homePanel {part}" in FINISH.split("{border-color:var(--pane-rule)}")[1]
 
 
+def test_no_python_style_comment_swallows_a_css_rule():
+    """CSS has no '#' comments: one joins the next selector and the browser drops that rule (#10053)."""
+    assert not re.findall(r"(?m)^[ \t]*#[ \t].*$", CSS)
+
+
 def test_pane_headings_use_the_masthead_blue():
     assert "color:var(--info)" in _rule("#dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2")
     assert _rule("#dashboard>section>.row>h2") == "color:var(--info)"
@@ -66,7 +71,7 @@ def test_sub_sections_get_a_blue_rule_and_a_heading_marker():
 
 
 def test_actions_and_selection_keep_the_room_accent():
-    added = FINISH[FINISH.index("/* #5492"):FINISH.index("#dashboard>section section,#dashboard .room-card")]
+    added = FINISH[FINISH.index("/* issue 5492"):FINISH.index("#dashboard>section section,#dashboard .room-card")]
     added += FINISH[FINISH.index("#dashboard>section>.row>h2"):FINISH.index("#dashboard details.help>summary:hover")]
     assert "--accent" not in added.replace("--accent stays", "")
 
@@ -115,6 +120,7 @@ def rooms():
             page.locator("#dashboard").wait_for()
             return page
 
+        open_room.server_room = room.rig.server.room  # for tests that rename through the host
         yield open_room
         browser.close()
     room.close()
@@ -282,12 +288,12 @@ def test_live_room_identity_snaps_to_visible_nav_and_wraps(rooms, scheme, width)
     page = rooms(scheme, width=width)
     try:
         _show(page, "homePanel")
-        # Exercise the same DOM label that both room snapshot renderers update.
-        probe = """async name => {
+        # Rename on the host: status renders repaint the heading, so a DOM-only name can be overwritten.
+        probe = """async () => {
           const box=document.getElementById('roomIdentityBox'),heading=document.getElementById('homeHeading');
           const prefix=document.getElementById('roomIdentityPrefix');
           const nav=document.querySelector('#dashboard > nav');
-          nav.scrollLeft=0;heading.textContent=name;
+          nav.scrollLeft=0;
           await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
           const b=box.getBoundingClientRect(),n=nav.getBoundingClientRect(),s=getComputedStyle(nav);
           const links=[...nav.querySelectorAll('a')].map(a=>({r:a.getBoundingClientRect(),a}));
@@ -304,8 +310,13 @@ def test_live_room_identity_snaps_to_visible_nav_and_wraps(rooms, scheme, width)
             fits:heading.scrollWidth<=heading.clientWidth+1,
             overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth};
         }"""
-        short = page.evaluate(probe, "Widget")
-        long = page.evaluate(probe, "W" * 40)
+        def measure(name):
+            rooms.server_room.set_name(name)
+            page.wait_for_function("n => document.getElementById('homeHeading').textContent === n", arg=name)
+            return page.evaluate(probe)
+
+        short = measure("Widget")
+        long = measure("W" * 40)
         for result in (short, long):
             assert result["prefix"] == "In Room:" and result["bold"] >= 850
             assert abs(result["prefixCenter"] - result["headingCenter"]) <= 1.5, result
@@ -319,10 +330,11 @@ def test_live_room_identity_snaps_to_visible_nav_and_wraps(rooms, scheme, width)
         if width <= 390:
             assert long["height"] > short["height"], (short, long)
         page.set_viewport_size({"width": 1024 if width < 500 else 390, "height": 900})
-        resized = page.evaluate(probe, "Widget")
+        resized = measure("Widget")
         assert any(abs(resized["right"] - edge) <= 1.5 for edge in resized["edges"]), resized
     finally:
         page.close()
+        rooms.server_room.set_name("Your room")  # the fake room is shared by the module
 
 
 def test_room_identity_rename_hit_target_is_host_only(rooms):  # noqa: F811 - copy kept: the PR gate counts same-named tests

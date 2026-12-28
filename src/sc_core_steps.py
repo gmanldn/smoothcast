@@ -8,6 +8,7 @@ tear everything down. Nothing here opens a receiver connection itself.
 from __future__ import annotations
 
 import sys
+from types import SimpleNamespace
 from typing import Any
 
 import app_supervisor
@@ -122,14 +123,28 @@ class ProfileCheckpoint:
         return self.inner.offer if self.owned else None
 
     def restore(self) -> dict | None:
-        return self.inner.restore() if self.owned else None
+        if not self.owned:
+            return None
+        offer = self.inner.restore()
+        # Until the portal binds, a save must keep the restored labels, not write none (#9687).
+        self.inner._names_source = SimpleNamespace(_portal_queue_display_names=self.restored_names)
+        return offer
 
     def resume_playback(self) -> bool:
         return self.inner.resume_playback() if self.owned else False
 
+    @property
+    def restored_names(self) -> dict[str, str]:
+        """Labels of restored uploads; the portal needs them before its first publish."""
+        return dict(self.inner._recovered_names) if self.owned else {}
+
     def save(self) -> bool:
         """The inner durability result; a core that does not own the profile owes no save."""
         return self.inner.save() if self.owned else True
+
+    def note_youtube(self) -> None:
+        if self.owned:
+            self.inner.note_youtube()
 
     def bind_portal(self, portal_host) -> None:
         portal_host.queue_delivery_authorised = self.owned
@@ -228,6 +243,9 @@ def wait_for_stop(stop, hosted, owner, owns_profile: bool, env) -> None:
         if daemon_service.consume_stop_request():  # graceful stop where no signal can arrive
             stop.set()
             continue
+        tick = getattr(owner, "on_tick", None)
+        if tick is not None:
+            tick()
         now = time.monotonic()
         if migration is not None and now >= next_network_check:
             next_network_check = now + network_recovery.POLL_SECONDS
@@ -240,6 +258,10 @@ def wait_for_stop(stop, hosted, owner, owns_profile: bool, env) -> None:
                 import portal_update_status
                 portal_update_status.start_first_check(runner, runner.snapshot())
 
+def _no_marker() -> None:
+    pass
+
+
 def shutdown(owner, hosted, server, core, checkpoint) -> None:
     """Signal exit: stop a live cast and save the queue, then drop the endpoint and stop
     MPRIS, portals, receiver, API and core."""
@@ -249,20 +271,25 @@ def shutdown(owner, hosted, server, core, checkpoint) -> None:
     # pins) is still up.
     host = headless_lifecycle.shutdown(owner, save_state=checkpoint.save, stop_core=core.stop,
                                        defer_ledger=True)
+    getattr(checkpoint, "note_youtube", _no_marker)()  # our own STOP may have followed the save
     daemon_launch.clear_endpoint()
-    mpris_service.stop()
-    for portal_host in hosted:
-        portal_host.close()
+    # These stages run after the ordered plan but inside the same exit budget:
+    # time them under their own names so a slow exit says which one it was.
+    measure = host._plan.measure
+    measure("mpris", mpris_service.stop)
+    measure("portals", lambda: [portal_host.close() for portal_host in hosted], deadline=1.5)
     # Do not race a LOAD or an outstanding STOP; an incomplete exit remains
     # unclean instead of claiming teardown or issuing a second receiver STOP.
     if host.complete:
-        port = getattr(owner, "_port", None)
-        owner.detach()
-        if port is not None:
-            close_idle = getattr(port, "close_idle", None)
-            if close_idle is not None:
-                close_idle()
-    core.stop()
+        def detach() -> None:
+            port = getattr(owner, "_port", None)
+            owner.detach()
+            if port is not None:
+                close_idle = getattr(port, "close_idle", None)
+                if close_idle is not None:
+                    close_idle()
+        measure("receiver_detach", detach, deadline=0.5)
+    measure("core", core.stop, deadline=0.4)
     # Record the clean exit BEFORE releasing the per-user singleton: closing the server
     # frees the lock, and a successor (restart-for-update, service restart) that claims it
     # and calls begin() while this ledger still says 'running' would count this finished

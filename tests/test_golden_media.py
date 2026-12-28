@@ -140,7 +140,7 @@ def test_golden_artwork_is_served_by_the_host_and_only_with_lookups_on(example, 
 def test_golden_film_shows_its_poster_when_a_tmdb_key_is_saved(monkeypatch):
     """No keyless catalogue reply carries the Dogma film poster; TMDB (stubbed here) does."""
     address = "https://image.tmdb.org/t/p/w500/dogma.jpg"
-    tmdb = SimpleNamespace(configured=lambda: True, film_details=lambda works: [
+    tmdb = SimpleNamespace(configured=lambda: True, search_films=lambda *args: [], film_details=lambda works: [
         {**work, "poster_url": address} if (work["kind"], work["title"], work.get("year"))
         == ("film", "Dogma", 1999) else work for work in works])
     asked = _stub_pictures(monkeypatch)

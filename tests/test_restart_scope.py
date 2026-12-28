@@ -1,8 +1,10 @@
 """Restart-scope classifier: a pure diff verdict that fails safe to core (#1971)."""
 from __future__ import annotations
 
+import ast
 import hashlib
 from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -76,6 +78,10 @@ VERSION_IDENTITY_NEW = VERSION_OLD.replace("PATCH = 39", "PATCH = 40").replace(
     '"1c56bf789c853f51dd7bd97589625d9ef8edbf03"', '"' + "c" * 40 + '"')
 
 
+def version_entry(raw: bytes) -> dict:
+    return entry(hashlib.sha256(raw).hexdigest(), len(raw))
+
+
 def test_identical_manifests_need_no_restart():
     files = manifest(**{"src/app.py": DIG_A, "README.md": DIG_A})
     verdict = classify(files, dict(files))
@@ -94,25 +100,28 @@ def test_docs_and_tests_and_root_readme_are_non_loaded():
     added = classify(old, {**old, "tests/test_x.py": entry(DIG_B)})
     assert added.scope == rs.SCOPE_NONE
 
+    before, after = VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode()
     combo = classify(
-        manifest(**{"docs/a.md": DIG_A, "tests/t.py": DIG_A, "src/version.py": DIG_A}),
-        manifest(**{"docs/a.md": DIG_B, "tests/t.py": DIG_B, "src/version.py": DIG_B}),
-        VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode())
+        {**manifest(**{"docs/a.md": DIG_A, "tests/t.py": DIG_A}), VERSION_PATH: version_entry(before)},
+        {**manifest(**{"docs/a.md": DIG_B, "tests/t.py": DIG_B}), VERSION_PATH: version_entry(after)},
+        before, after)
     assert combo.scope == rs.SCOPE_NONE
     assert combo.reason == "non_loaded_only"
 
 
 def test_identity_only_version_bump_is_non_loaded():
-    old = manifest(**{VERSION_PATH: DIG_A})
-    new = manifest(**{VERSION_PATH: DIG_B})
-    verdict = classify(old, new, VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode())
+    before, after = VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode()
+    old = {VERSION_PATH: version_entry(before)}
+    new = {VERSION_PATH: version_entry(after)}
+    verdict = classify(old, new, before, after)
     assert verdict.scope == rs.SCOPE_NONE
     assert verdict.reason == "non_loaded_only"
 
 
 @pytest.mark.parametrize("path", [
     "src/app.py", "setup/install.py", "data/cast-control.png", "sc.py", "bounce.py",
-    "scripts/x.py", "packaging/x", "fakecast/x.py", "smoothcast", "SmoothCast.bat",
+    "scripts/x.py", "scripts/cid.py", "setup/packaging/x.py", "packaging", "fakecast/x.py",
+    "data/parity.yaml", "data/other.yml", "data/sub/parity.yml", "src/.dockerignore", "smoothcast", "SmoothCast.bat",
     "pyproject.toml", "setup.py",
 ])
 def test_loaded_paths_force_core(path):
@@ -120,6 +129,65 @@ def test_loaded_paths_force_core(path):
     assert verdict.scope == rs.SCOPE_CORE
     assert verdict.reason == "loaded_path_changed"
     assert verdict.core_paths == (path,)
+
+
+# Owner ruling 28 Dec 2026 (#1973 item 4): updates to these alone need no restart.
+UNUSED_BY_THE_APP = ("scripts/ci/x.py", "packaging/flatpak/x.json", ".dockerignore",
+                     "data/parity.yml", "data/mesh_basics.yml")
+
+
+@pytest.mark.parametrize("path", UNUSED_BY_THE_APP)
+def test_build_only_paths_need_no_restart_but_never_excuse_a_loaded_one(path):
+    for old, new in (({path: DIG_A}, {path: DIG_B}), ({"LICENSE": DIG_A}, {"LICENSE": DIG_A, path: DIG_A})):
+        verdict = classify(manifest(**old), manifest(**new))
+        assert (verdict.scope, verdict.reason) == (rs.SCOPE_NONE, "non_loaded_only")
+    mixed = classify(manifest(**{path: DIG_A, "src/app.py": DIG_A}), manifest(**{path: DIG_B, "src/app.py": DIG_B}))
+    assert mixed.scope == rs.SCOPE_CORE and mixed.core_paths == ("src/app.py",)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+_BUILD_ONLY = re.compile(r"scripts[\\/.]+ci\b|(?:^|[\s\\/\"'])packaging[\\/]|^packaging$|^ci$|\.dockerignore"
+                         r"|parity\.ya?ml|mesh_basics|\*\.ya?ml")
+
+
+def _build_only_uses(name: str, source: str) -> list[str]:
+    """Code (not comments or docstrings) that names a path an update may change without a restart."""
+    if not name.endswith(".py"):
+        lines = (line for line in source.splitlines() if not re.match(r"\s*(?:#|::|rem\b|//)", line, re.I))
+        return [line.strip() for line in lines if _BUILD_ONLY.search(line)]
+    tree = ast.parse(source)
+    prose = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}
+    named = [node.value for node in ast.walk(tree)
+             if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in prose]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            named += [alias.name for alias in node.names if alias.name.startswith("scripts.")]
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "scripts":
+            named += [f"{node.module}.{alias.name}" for alias in node.names]
+    return [text for text in named if _BUILD_ONLY.search(text)]
+
+
+@pytest.mark.parametrize("source", [
+    'open(ROOT / "data" / "parity.yml")', 'open("data/mesh_basics.yml")', 'ROOT / "packaging" / "x"',
+    'run(["python3", "scripts/ci/x.py"])', 'ROOT / "scripts" / "ci"', "from scripts.ci import x",
+    "from scripts import ci", "import scripts.ci.x", 'f"{ROOT}/packaging/x"', '(ROOT / "data").glob("*.yml")',
+    'read(".dockerignore")',
+])
+def test_the_use_detector_catches_each_way_of_reaching_a_build_only_path(source):
+    assert _build_only_uses("x.py", source)
+    assert not _build_only_uses("x.py", f"'''Doc: {source}'''\n# {source}\n")
+    assert _build_only_uses("x.sh", "cp packaging/x .") and not _build_only_uses("x.sh", "# cp packaging/x .")
+
+
+def test_the_app_never_uses_a_path_that_updates_without_a_restart():
+    """If this fails, the app now loads the file: take it off the list in setup/restart_scope.py."""
+    files = [ROOT / "sc.py", *(ROOT / "src").rglob("*"), *(ROOT / "setup").rglob("*")]
+    code = [path for path in files if path.suffix in {".py", ".sh", ".bat", ".ps1"}
+            and path != ROOT / "setup" / "restart_scope.py"]
+    assert len(code) > 100
+    found = {str(path.relative_to(ROOT)): uses for path in code
+             if (uses := _build_only_uses(path.name, path.read_text(encoding="utf-8", errors="replace")))}
+    assert not found
 
 
 def test_removed_source_is_core():
@@ -149,8 +217,9 @@ def test_removed_and_added_version_is_core():
 ])
 def test_non_identity_version_edits_are_core(mutated):
     assert mutated != VERSION_OLD
-    verdict = classify(manifest(**{VERSION_PATH: DIG_A}), manifest(**{VERSION_PATH: DIG_B}),
-                       VERSION_OLD.encode(), mutated.encode())
+    before, after = VERSION_OLD.encode(), mutated.encode()
+    verdict = classify({VERSION_PATH: version_entry(before)}, {VERSION_PATH: version_entry(after)},
+                       before, after)
     assert verdict.scope == rs.SCOPE_CORE
 
 
@@ -507,3 +576,20 @@ def test_mixed_scope_shared_dependency_and_invalid_candidate():
         ss.MixedServicePlan((), ())
     assert ss.plan_loaded(loaded, {}, new_view=None, read_new=lambda _: None) == \
         ss.MixedServicePlan((), ss.SERVICES)
+
+
+@pytest.mark.parametrize("side", ["old", "new"])
+@pytest.mark.parametrize("defect", ["size", "digest"])
+def test_identity_only_restart_requires_exact_version_manifest_bytes(side, defect):
+    before, after = VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode()
+    old = {VERSION_PATH: version_entry(before)}
+    new = {VERSION_PATH: version_entry(after)}
+    suspect = (old if side == "old" else new)[VERSION_PATH]
+    if defect == "size":
+        suspect["size"] += 1
+    else:
+        suspect["sha256"] = DIG_A
+    verdict = classify(old, new, before, after)
+    assert verdict.scope == rs.SCOPE_CORE
+    assert verdict.reason == "version_bytes_mismatch"
+    assert verdict.core_paths == (VERSION_PATH,)

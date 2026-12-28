@@ -39,6 +39,8 @@ class ControlsHost(RoomHost):
         self.offer = None
         self.recovered: list[int] = []
         self.takeover: dict = {}  # cast_takeover status fields (#8818)
+        self.skip_marks: list = []  # chapter-named intro marks (#9330)
+        self.skip_auto = False
 
     def dispatch(self, action, payload):
         if action == "ab_repeat":
@@ -65,6 +67,8 @@ class ControlsHost(RoomHost):
         out["ab_repeat"] = ab_repeat_marks.view(self.repeat)
         out["cast_recovery"] = self.offer
         out.update(self.takeover)
+        if self.skip_marks:
+            out["skip_marks"], out["skip_auto"] = self.skip_marks, self.skip_auto
         return out
 
 
@@ -99,7 +103,7 @@ def test_skip_30_buttons_send_the_fenced_seek(room):
         g = Guest(browser, room, "Ann", (1280, 900))
         g.open("homePanel")
         g.page.locator("#title").filter(has_text="a-rather-long").wait_for(timeout=8000)
-        g.page.locator("#npFine > summary").click()  # the 30 s buttons live under Playback options
+        g.page.locator("#npFine > summary").click()  # the 30 s buttons live in the Looper
         back, fwd = g.page.locator("#seekBackThirty"), g.page.locator("#seekForwardThirty")
         wait_until(fwd.is_enabled, "+30 s enabled", pump=g.page)
         expect(g.page.locator("#seek")).to_have_value(re.compile(r"^(9[7-9]|10[0-2])(\.|$)"), timeout=15000)
@@ -115,11 +119,85 @@ def test_skip_30_buttons_send_the_fenced_seek(room):
         g.assert_clean()
 
 
+INTRO = [{"kind": "intro", "label": "Skip intro", "start": 60.0, "end": 150.0}]
+
+
+def test_skip_intro_shows_only_inside_the_intro_and_one_press_seeks_to_its_end(room):
+    room.app.skip_marks = INTRO
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (1280, 900))
+        g.open("homePanel")
+        button = g.page.locator("#skipMark")
+        expect(button).to_be_visible(timeout=8000)          # the room starts at 100 s, inside the intro
+        expect(button).to_have_text("Skip intro")
+        box = button.bounding_box()
+        assert box["height"] >= 44 and box["x"] >= 0 and box["x"] + box["width"] <= 1280
+        before = room.app.actions.count("seek")
+        button.click()
+        wait_until(lambda: room.app.actions.count("seek") == before + 1, "one seek on host",
+                   timeout=15.0, pump=g.page)
+        assert abs(room.app.position - 150.0) < 0.01, room.app.position
+        expect(button).to_be_hidden(timeout=8000)           # past the intro: nothing left to skip
+        assert room.app.actions.count("seek") == before + 1, "exactly one seek for one press"
+        room.app.position = 20.0
+        room.app._changed()
+        expect(g.page.locator("#elapsed")).to_have_text(re.compile(r"^0:2\d$"), timeout=8000)
+        expect(button).to_be_hidden()                       # before the intro: not offered either
+        room.app.position = 61.0
+        room.app._changed()
+        expect(button).to_be_visible(timeout=8000)          # and offered again on the way back in
+        assert room.app.actions.count("seek") == before + 1
+        g.assert_clean()
+
+
+def test_skip_intro_runs_by_itself_only_when_the_room_setting_is_on(room):
+    room.app.skip_marks = INTRO
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (390, 844))
+        g.open("homePanel")
+        expect(g.page.locator("#skipMark")).to_be_visible(timeout=8000)
+        overlap = g.page.evaluate("""() => {
+          const b = document.getElementById('skipMark').getBoundingClientRect();
+          return ['title', 'nowSummary', 'seek', 'seekBackTen'].filter(id => {
+            const e = document.getElementById(id); if (!e || !e.getClientRects().length) return false;
+            const range = document.createRange(); range.selectNodeContents(e);
+            const r = id === 'title' || id === 'nowSummary' ? range.getBoundingClientRect() : e.getBoundingClientRect();
+            return r.width && r.height && r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom;
+          });
+        }""")
+        assert overlap == [], f"Skip intro covers {overlap} on a phone"
+        # Pretend the button has been on screen for five seconds, then deliver a fresh status.
+        aged = "() => { skipMarkSince = Date.now() - 5000; return skipMarkKey.length > 0; }"
+        assert g.page.evaluate(aged) is True
+        room.app.position = 110.0
+        room.app._changed()
+        expect(g.page.locator("#elapsed")).to_have_text(re.compile(r"^1:5\d$"), timeout=8000)
+        assert room.app.actions.count("seek") == 0 and room.app.position == 110.0, "off by default"
+        room.app.skip_auto = True
+        room.app._changed()
+        wait_until(lambda: room.app.actions.count("seek") == 1, "automatic skip", timeout=15.0, pump=g.page)
+        assert abs(room.app.position - 150.0) < 0.01
+        expect(g.page.locator("#skipMark")).to_be_hidden(timeout=8000)
+        # Someone steps back into the same intro on purpose: it is offered, never skipped again.
+        g.page.locator("#seekBackTen").click()
+        wait_until(lambda: room.app.actions.count("seek") == 2, "the person's own seek", timeout=15.0, pump=g.page)
+        back = room.app.position
+        assert abs(back - 140.0) < 2.0, back                # the page estimates position between updates
+        expect(g.page.locator("#skipMark")).to_be_visible(timeout=8000)
+        assert g.page.evaluate(aged) is True
+        room.app.volume = 55                                # the volume readout proves a fresh status landed
+        room.app._changed()
+        expect(g.page.locator("#volumeText")).to_have_text("55%", timeout=8000)
+        expect(g.page.locator("#skipMark")).to_be_visible()
+        assert room.app.actions.count("seek") == 2 and room.app.position == back, "once per intro"
+        g.assert_clean()
+
+
 def test_ab_loop_buttons_mark_and_clear(room):
     with chromium() as browser:
         g = Guest(browser, room, "Ann", (1280, 900))
         g.open("homePanel")
-        g.page.locator("#npFine > summary").click()  # the A-B loop lives under Playback options
+        g.page.locator("#npFine > summary").click()  # the A-B loop lives in the Looper
         mark_a, mark_b, clear = (g.page.locator(i) for i in ("#abMarkA", "#abMarkB", "#abClear"))
         wait_until(mark_a.is_enabled, "Mark A enabled", pump=g.page)
         mark_a.click()
@@ -302,7 +380,94 @@ def test_queue_has_visible_order_and_compact_header(room, size):
             assert len(g.page.locator("#" + ident).get_attribute("title")) > 25
         assert rows.nth(1).locator('[data-queue-action="play"]').is_visible()
         assert rows.nth(1).locator('[data-queue-action="next"]').is_visible()
-        assert rows.nth(1).locator('[data-queue-action="remove"]').is_visible()
+        remove = rows.nth(1).locator('[data-queue-action="remove"]')
+        assert remove.is_visible()
         assert rows.nth(1).locator(".queue-select").is_visible()
+        # Check rendered colours, not just presence of a rule: later CSS must
+        # never repaint the semantic removal controls with the blue palette.
+        paint = """e => {
+            const c = getComputedStyle(e);
+            return [c.backgroundImage, c.color, c.borderTopColor];
+        }"""
+        for scheme in ("dark", "light"):
+            g.page.emulate_media(color_scheme=scheme)
+            for negative in (remove, g.page.locator("#clearQueue")):
+                expect(negative).to_be_enabled()
+                gradient, ink, outline = negative.evaluate(paint)
+                assert "rgb(240, 165, 92)" in gradient
+                assert "rgb(227, 147, 66)" in gradient
+                assert ink == "rgb(43, 20, 8)"
+                assert outline == "rgb(122, 53, 8)"
+            for action in ("play", "next", "move-earlier"):
+                assert "rgb(227, 147, 66)" not in rows.nth(1).locator(
+                    f'[data-queue-action="{action}"]').evaluate(paint)[0]
         assert g.page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+        g.assert_clean()
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_queue_mesh_targets_signature_sweep_rendered(room, scheme):
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (390, 844))
+        g.open("queuePanel")
+        g.page.emulate_media(color_scheme=scheme)
+        # Exercise paint independently of live mesh availability; the existing
+        # showNetworkNavigation contract owns discovery and link visibility.
+        paint = g.page.locator("#queueMeshLink").evaluate("""e => {
+            const wasHidden = e.hidden;
+            try {
+                e.hidden = true;
+                const hiddenDisplay = getComputedStyle(e).display;
+                e.hidden = false;
+                const c = getComputedStyle(e);
+                return [hiddenDisplay, c.backgroundImage, c.color,
+                        c.borderTopColor, e.getBoundingClientRect().height];
+            } finally {
+                e.hidden = wasHidden;
+            }
+        }""")
+        assert paint[0] == "none"
+        assert "rgb(36, 227, 237)" in paint[1]
+        assert "rgb(80, 173, 255)" in paint[1]
+        assert paint[2] == "rgb(7, 27, 45)"
+        assert paint[3] == ("rgb(66, 166, 255)" if scheme == "dark" else "rgb(20, 105, 188)")
+        assert paint[4] >= 44
+        g.assert_clean()
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_queue_select_all_shown_signature_sweep_rendered(room, scheme):
+    room.app.queue.extend(["/private/web-controls/second.mp3",
+                           "/private/web-controls/third.mp3"])
+    room.app._changed()
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (390, 844))
+        g.open("queuePanel")
+        g.page.emulate_media(color_scheme=scheme)
+        select = g.page.locator("#selectVisibleQueue")
+        clear = g.page.locator("#clearQueueSelection")
+        paint = """e => {
+            const c = getComputedStyle(e);
+            return [c.backgroundImage, c.color, c.borderTopColor,
+                    c.backgroundColor, e.getBoundingClientRect().height];
+        }"""
+
+        def assert_primary():
+            expect(select).to_be_enabled()
+            gradient, ink, outline, _, height = select.evaluate(paint)
+            assert "rgb(36, 227, 237)" in gradient
+            assert "rgb(80, 173, 255)" in gradient
+            assert ink == "rgb(7, 27, 45)"
+            assert height >= 44
+
+        assert_primary()
+        select.click()
+        expect(select).to_be_disabled()
+        gradient, ink, _, fill, _ = select.evaluate(paint)
+        assert gradient == "none"
+        assert fill == "rgb(40, 93, 140)"
+        assert ink == "rgb(244, 247, 251)"
+        expect(clear).to_be_enabled()
+        clear.click()
+        assert_primary()
         g.assert_clean()

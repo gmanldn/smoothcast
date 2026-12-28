@@ -197,6 +197,11 @@ class ReplicaStore:
                               (fails, now + wait, origin_id))
             return wait
 
+    def clear_backoff(self, origin_id: str) -> None:
+        with self.lock, self.conn:
+            self.conn.execute("UPDATE origins SET fail_count=0, backoff_until=0 WHERE origin_id=?",
+                              (origin_id,))
+
     def delete_origin(self, origin_id: str) -> None:
         with self.lock, self.conn:
             self.conn.execute("DELETE FROM rentries WHERE origin_id=?", (origin_id,))

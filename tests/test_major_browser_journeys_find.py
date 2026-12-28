@@ -7,13 +7,17 @@ fixture, so no catalogue, peer, tracker or download is ever contacted. Run throu
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import re
 import time
 
 import pytest
 
+import find_extras
+import magnet_sources
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
+from store import Store
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
@@ -84,8 +88,10 @@ def _group(page, name: str):
 
 def _search(ann: Guest) -> None:
     ann.page.locator("#magnetSearch").click()
-    ann.page.locator("#magnetSearchStatus").filter(has_text="catalogue results").wait_for(timeout=8000)
-    assert "Search limited to reviewed Internet Archive and curated WebTorrent catalogues" in ann.page.locator("#magnetSearchStatus").inner_text()
+    ann.page.locator("#magnetSearchStatus").filter(has_text="magnet results").wait_for(timeout=8000)
+    # #9521 (owner, 25 Dec) removed the search-scope prose; the status still counts the magnet results.
+    assert "magnet results. Copy a magnet; no qualified download worker available." \
+        in ann.page.locator("#magnetSearchStatus").inner_text()
 
 
 def test_find_torrent_groups_work_by_keyboard_on_a_320px_phone():
@@ -205,7 +211,7 @@ def test_find_kind_chips_filter_loaded_torrent_groups_without_a_new_query():
 
             page.locator("#findChips button[data-kind='video']").click()  # off again: All
             assert _visible_heads(page) == ["Books (1)", "Films (3)", "Music (1)", "TV Shows (1)"]
-            status.filter(has_text="6 catalogue results").wait_for(timeout=8000)
+            status.filter(has_text="6 magnet results").wait_for(timeout=8000)
             assert _group(page, "Music").evaluate("el => el.open") is False, "filtering keeps collapse state"
             assert provider.queries == ["sherlock homes"], "a filter change must not query providers again"
             assert local, "the local library search still ran"
@@ -483,10 +489,294 @@ def test_find_successful_film_lane_opens_film_and_keeps_empty_categories_collaps
             # it a title that wraps on a phone no longer fits the compact row.
             title = catalogue.locator("details[data-kind=film] summary strong").first
             assert title.evaluate("el => [getComputedStyle(el).fontSize, getComputedStyle(el).lineHeight]") \
-                == ["14.4px", "18px"]
+                == ["14px", "17.5px"]  # .9rem snapped to the 14px step (#9854)
             title.evaluate("el => el.innerHTML = 'Example film<br>(1999)'")  # any font: two lines
             assert rows.first.bounding_box()["height"] <= heights[0] + 1
             assert page.evaluate("document.documentElement.scrollWidth") <= viewport[0]
             ann.assert_clean()
     finally:
         room.close()
+
+
+class YouTubeFixtureProvider(FixtureProvider):
+    """Also answers YouTube search with one video per title; nothing leaves the host."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.youtube: list[str] = []
+
+    def search_youtube(self, value, cancelled) -> list[dict]:
+        self.youtube.append(value)
+        return [{"id": f"video{len(self.youtube):06d}", "title": f"{value} (top)"}]
+
+
+@contextmanager
+def _host_lists(tmp_path, monkeypatch, releases=(), *, host_client=True):
+    """A host, or a guest, at 320 px with the Find list tools open and a native YouTube TV."""
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
+    if releases:
+        Store(tmp_path / "find-daily.json").write({"releases": list(releases)})
+    room, provider = Room([]), YouTubeFixtureProvider()
+    room.server.link_readiness_provider = provider
+    room.server.is_host_client = lambda client: host_client
+    room.server.youtube_queue_enabled = lambda: True
+    added: list[tuple[str, str]] = []
+    dispatch = room.server.dispatch
+
+    def record(action, *args, **kwargs):
+        if action != "queue_youtube":
+            return dispatch(action, *args, **kwargs)
+        added.append((args[0]["url"], args[0]["title"]))
+        return "Added to Up Next"
+
+    room.server.dispatch = record
+    try:
+        with chromium() as browser:
+            host = Guest(browser, room, "Host", (320, 640))
+            host.open("findPanel")
+            host.page.locator("#findLists > summary").click()
+            yield host, provider, added
+            assert host.page.evaluate("document.documentElement.scrollWidth") <= 320
+            host.assert_clean()
+    finally:
+        room.close()
+
+
+def _list_done(page, text: str) -> None:
+    page.wait_for_function("text => document.getElementById('findListStatus').textContent === text",
+                           arg=text, timeout=20000)
+
+
+@pytest.mark.parametrize("host_client", [True, False], ids=["host", "guest"])
+def test_season_search_asks_for_each_episode_in_turn(host_client, tmp_path, monkeypatch):
+    with _host_lists(tmp_path, monkeypatch, host_client=host_client) as (host, provider, added):
+        page = host.page
+        page.locator("#findSeasonShow").fill("Sherlock")
+        page.locator("#findSeasonNumber").fill("2")
+        page.locator("#findSeasonEpisodes").fill("2")
+        page.locator("#findSeasonSearch").click()
+        _list_done(page, "2 of 2 titles searched.")
+        assert provider.queries == ["Sherlock S02E01", "Sherlock S02E02"]
+        assert page.locator("#findListRows .queue-item strong").all_inner_texts() == provider.queries
+        assert added == []
+
+
+@pytest.mark.parametrize("host_client", [True, False], ids=["host", "guest"])
+def test_new_releases_from_the_daily_check_are_searched(host_client, tmp_path, monkeypatch):
+    rows = [{"title": "Fixture Release", "date": "2026-12-01"}]
+    with _host_lists(tmp_path, monkeypatch, rows, host_client=host_client) as (host, provider, added):
+        page = host.page
+        page.locator("#findReleasesSearch").click()
+        _list_done(page, "1 of 1 titles searched.")
+        assert provider.queries == ["Fixture Release"]
+        assert added == []
+
+
+@pytest.mark.parametrize("host_client", [True, False], ids=["host", "guest"])
+def test_song_list_adds_the_top_youtube_result_of_each_song(host_client, tmp_path, monkeypatch):
+    with _host_lists(tmp_path, monkeypatch, host_client=host_client) as (host, provider, added):
+        page = host.page
+        page.locator("#findListText").fill("#EXTM3U\n#EXTINF:1,First Song\na.mp3\n#EXTINF:2,Second Song\nb.mp3")
+        page.locator("#findListSongs").click()
+        _list_done(page, "2 of 2 songs handled.")
+        assert provider.youtube == ["First Song", "Second Song"] and provider.queries == []
+        assert added == [("https://www.youtube.com/watch?v=video000001", "First Song (top)"),
+                         ("https://www.youtube.com/watch?v=video000002", "Second Song (top)")]
+
+
+def test_a_listed_title_adds_its_top_youtube_result_on_request(tmp_path, monkeypatch):
+    with _host_lists(tmp_path, monkeypatch) as (host, provider, added):
+        page = host.page
+        page.locator("#findListText").fill("Nosferatu")
+        page.locator("#findListSearch").click()
+        _list_done(page, "1 of 1 titles searched.")
+        assert added == [], "searching a list adds nothing by itself"
+        page.get_by_role("button", name="Add top YouTube result for Nosferatu").click()
+        page.locator("#findListRows").get_by_text("Added to Up Next: Nosferatu (top)").wait_for(timeout=8000)
+        assert added == [("https://www.youtube.com/watch?v=video000001", "Nosferatu (top)")]
+
+
+@pytest.mark.parametrize(("host_client", "taken"), [(True, 25), (False, 20)], ids=["host", "guest"])
+def test_a_pasted_list_is_capped_at_twenty_titles_for_guests_only(host_client, taken, tmp_path, monkeypatch):
+    # Listing with automatic search off shows the cap without waiting out 2 s per title.
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
+    find_extras.Features().save({"auto_search": False})
+    with _host_lists(tmp_path, monkeypatch, host_client=host_client) as (host, provider, added):
+        page = host.page
+        assert page.get_by_text("Guests can list up to 20 titles at a time.").is_visible() is not host_client
+        page.locator("#findListText").fill("\n".join(f"Film {n}" for n in range(25)))
+        page.locator("#findListSearch").click()
+        note = "" if host_client else " Only the first 20 were taken."
+        _list_done(page, f"{taken} titles listed.{note}")
+        assert page.locator("#findListRows .queue-item").count() == taken
+        assert provider.queries == [] and added == []
+
+
+@pytest.mark.parametrize("viewport", [(320, 640), (1280, 900)])
+@pytest.mark.parametrize("finish_mode", ["final", "error"])
+def test_progressive_find_keeps_the_visible_result_anchored(viewport, finish_mode):
+    """#9452: actual SSE waves and final reconciliation must not move the reader."""
+    import threading
+
+    class Waves(FixtureProvider):
+        def __init__(self):
+            super().__init__()
+            self.more = threading.Event()
+            self.finish = threading.Event()
+            self.rows = [_row(n, "Sintel", "film", None)
+                         for n in range(1, 41)]
+
+        def search_magnets(self, value, cancelled, on_source=None):
+            self.queries.append(value)
+            assert on_source is not None
+            on_source("archive", self.rows[:24])
+            assert self.more.wait(15), "fixture did not release the second wave"
+            if cancelled():
+                return []
+            on_source("archive_texts", self.rows[24:])
+            assert self.finish.wait(15), "fixture did not release the final answer"
+            if finish_mode == "error":
+                from link_acquisition import LinkError
+                raise LinkError(409, "Magnet settings changed. Search again.")
+            return self.rows
+
+    provider = Waves()
+    room = Room([])
+    room.server.link_readiness_provider = provider
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Ann", viewport)
+            guest.open("findPanel")
+            page = guest.page
+            page.locator("#findInput").fill("Sintel")
+            page.locator("#magnetSearch").click()
+            page.wait_for_function(
+                "() => document.querySelectorAll('.find-progress-results .queue-item').length === 24")
+            if finish_mode == "error":
+                # Exercise our anchor rather than Chromium's automatic scroll anchoring.
+                # A compact summary forces the incomplete-search copy to reflow.
+                page.add_style_tag(content="html{overflow-anchor:none}"
+                                   "#magnetLiveSummary{width:150px;font:16px monospace;line-height:20px}")
+            # Scroll away from the search field before the later providers answer.
+            # Select the visible row nearest the sticky masthead, as a reader would.
+            anchor = page.evaluate("""() => {
+                const top = document.getElementById('appBar').getBoundingClientRect().bottom;
+                const rows = [...document.querySelectorAll('.find-progress-results .queue-item')];
+                const target = rows[9];
+                window.scrollTo(0, window.scrollY + target.getBoundingClientRect().top - top - 8);
+                const candidates = rows.filter(el => {
+                    const r = el.getBoundingClientRect();
+                    return r.bottom > top && r.top < innerHeight;
+                }).sort((a,b) => Math.abs(a.getBoundingClientRect().top-top)
+                                 - Math.abs(b.getBoundingClientRect().top-top));
+                const row = candidates[0];
+                return {key: row.dataset.findAnchor, y: row.getBoundingClientRect().top};
+            }""")
+            assert anchor["key"].startswith("magnet:")
+            assert page.evaluate("window.scrollY") > 0
+
+            def position():
+                return page.evaluate("""key => new Promise(resolve =>
+                    requestAnimationFrame(() => requestAnimationFrame(() => {
+                        const row = [...document.querySelectorAll('[data-find-anchor]')]
+                            .find(el => el.dataset.findAnchor === key && el.getClientRects().length);
+                        resolve(row ? row.getBoundingClientRect().top : null);
+                    })))""", anchor["key"])
+
+            provider.more.set()
+            page.wait_for_function(
+                "() => document.querySelectorAll('.find-progress-results .queue-item').length === 40")
+            assert position() == pytest.approx(anchor["y"], abs=1)
+            summary = page.locator("#magnetLiveSummary")
+            summary_height = summary.bounding_box()["height"]
+            provider.finish.set()
+            if finish_mode == "error":
+                summary.filter(has_text="Search incomplete").wait_for(timeout=8000)
+                assert page.locator(".find-progress-results").is_visible()
+                assert page.locator(".find-progress-results .queue-item").count() == 40
+                assert summary.bounding_box()["height"] != summary_height, "fixture must cause reflow"
+            else:
+                page.wait_for_function(
+                    "() => document.querySelectorAll('#magnetResults .queue-item').length === 40")
+                assert page.locator(".find-progress-results").is_hidden()
+            assert position() == pytest.approx(anchor["y"], abs=1)
+            assert page.evaluate("window.scrollY") > 0
+            assert provider.queries == ["Sintel"]
+            assert room.app.queue == []
+            guest.assert_clean()
+    finally:
+        provider.more.set()
+        provider.finish.set()
+        room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_magnet_result_count_is_visible_and_manual_searches_are_not_results(width):
+    from playwright.sync_api import expect
+    room = Room([])
+    room.server.link_readiness_provider = FixtureProvider()
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Find result truth", (width, 844))
+            guest.open("findPanel")
+            page = guest.page
+            page.route("**/api/search/magnets/stream",
+                       lambda route: _final_event(route, {"results": [FIXTURE[0]]}))
+            page.locator("#findInput").fill("Open film")
+            page.locator("#magnetSearch").click()
+            expect(page.locator("#magnetLiveSummary")).to_have_text("1 magnet result")
+            expect(page.locator("#magnetLiveSummary")).to_be_visible()
+            expect(page.locator("#magnetResults .queue-item")).to_have_count(1)
+            expect(page.locator("#magnetResults button").filter(has_text="Copy magnet")).to_be_visible()
+            page.unroute("**/api/search/magnets/stream")
+            page.route("**/api/search/magnets/stream", lambda route: _final_event(route, {"results": []}))
+            page.locator("#findInput").fill("No fixture match")
+            page.locator("#magnetSearch").click()
+            expect(page.locator("#magnetLiveSummary")).to_have_text("No magnets found")
+            expect(page.locator("#magnetResults .queue-item")).to_have_count(0)
+            guest.assert_clean()
+    finally:
+        room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_magnet_panel_never_contains_online_metadata_even_when_no_hashes_return(width):
+    from playwright.sync_api import expect
+    room = Room([])
+    room.server.link_readiness_provider = FixtureProvider()
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Separate discovery lanes", (width, 844))
+            guest.open("findPanel")
+            page = guest.page
+            works = [{"kind": "film", "title": "Example catalogue film", "match_rank": 1}]
+            def reply(route):
+                q = route.request.post_data_json["q"]
+                _final_event(route, {"results": [FIXTURE[0]] if q == "mixed fixture" else [],
+                                     "works": works, "metadata_coverage": {"film": "searched"}})
+            page.route("**/api/search/magnets/stream", reply)
+            panel = page.locator("#magnetResultsPanel")
+            for query, count in (("metadata only", 0), ("mixed fixture", 1)):
+                page.locator("#findInput").fill(query)
+                page.locator("#magnetSearch").click()
+                expect(page.locator(".find-work-catalogue")).to_be_visible()
+                expect(panel.locator("#magnetResults .queue-item")).to_have_count(count)
+                expect(panel.locator(".find-work-catalogue,.find-work-group,.find-watch,.find-kind")).to_have_count(0)
+                expect(page.locator("#magnetLiveSummary")).to_have_text(
+                    "1 magnet result" if count else "No magnets found")
+                assert page.locator(".find-work-catalogue").evaluate(
+                    "el => !document.getElementById('magnetResultsPanel').contains(el)")
+            page.locator("#findInput").fill("New unsubmitted query")
+            expect(page.locator(".find-work-catalogue")).to_be_hidden()
+            expect(page.locator("#findOnlineOffers")).to_be_hidden()
+            guest.assert_clean()
+    finally:
+        room.close()
+
+

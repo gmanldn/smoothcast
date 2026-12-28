@@ -1,9 +1,11 @@
 """Portal room layout and truthful target/link state (headless)."""
 from html.parser import HTMLParser
+import re
 import shutil
 import subprocess
 
 import pytest
+import js_slice
 import portal
 from test_portal_pane_contract import PANES
 from test_portal_pane_navigation import _hidden_by_css
@@ -46,6 +48,27 @@ def test_queue_is_first_and_links_remain_discoverable():
     assert "No screen selected. Choose one before casting, or add your file to Up Next instead." in html
     for section in ("Your profile", "This browser only"):
         assert section in html
+
+
+def test_queue_select_all_shown_uses_signature_sweep():
+    page = Layout()
+    page.feed(portal._HTML)
+    button = page.ids["selectVisibleQueue"]
+    assert button["data-entry-action"] == "true"
+    assert button["type"] == "button"
+    assert "disabled" in button
+    assert "secondary" not in button.get("class", "").split()
+    assert "data-entry-action" not in page.ids["clearQueueSelection"]
+
+
+def test_queue_mesh_targets_uses_signature_sweep():
+    page = Layout()
+    page.feed(portal._HTML)
+    link = page.ids["queueMeshLink"]
+    assert link["data-entry-action"] == "true"
+    assert link["href"] == "#meshPanel"
+    assert "hidden" in link
+    assert "Open Mesh" in link["title"]
 
 
 def test_room_heading_and_rename_controls_follow_host_permission():
@@ -94,8 +117,8 @@ def test_destination_and_link_controls_without_receiver_or_provider():
     html = portal._HTML
     # Only the destination renderer is exercised; stop before the transport rollback
     # helpers (they call playhead/toggle helpers this harness never defines).
-    target = html[html.index("function playbackFeedback("):
-                  html.index("let networkActivityKey")]
+    target = js_slice.functions(html, "playbackFeedback", "quickCastDestinationCopy", "roomTimelineCopy", "renderQueueDestination")
+    origin = js_slice.functions(html, "sourceResumeStart")
     links = html[html.index("function updateLinkControls("):
                  html.index("function renderLinkJobs(")]
     harness = """
@@ -131,7 +154,7 @@ updateLinkControls();
 assert.equal($("linkInput").disabled,true);
 assert.equal($("linkSubmit").disabled,true);
 """
-    subprocess.run(["node", "-"], input=harness + target + links + checks,
+    subprocess.run(["node", "-"], input=harness + "const clock=String;\n" + origin + target + links + checks,
                    text=True, check=True, timeout=30)
 
 
@@ -239,7 +262,9 @@ def test_queue_workspace_consolidates_controls_without_losing_routes():
     assert ids.index("queueManagement") < ids.index("queueMeshLink") < ids.index("queueFeedback")
     assert ids.index("queueHeading") < ids.index("queueAddToolbar") < ids.index("openUploadEntry") < ids.index("queue")
     assert ids.index("queueContribution") < ids.index("uploadCard")
-    assert ids.index("uploadCard") < ids.index("linkAcquisition") < ids.index("queueTransferSummary") < ids.index("queueHelp") < ids.index("queue")
+    assert ids.index("openFindEntry") < ids.index("queueShareFolder") < ids.index("queueHelp") < ids.index("queueContribution")
+    assert ids.index("uploadCard") < ids.index("linkAcquisition") < ids.index("queueTransferSummary") < ids.index("queue")
+    assert 'aria-label="Queue help">Help</summary>' in html
     assert "open" not in page.ids["queueHelp"]
     assert "How uploads and Play now work" not in html
     assert 'class="upload-view-queue"' not in html
@@ -301,3 +326,46 @@ def test_queue_rows_have_lighter_masthead_blue_in_both_states():
     assert ('#queuePanel #queue>.queue-item[data-expanded="true"]{border-left:3px solid var(--info);'
             'background:color-mix(in srgb,var(--info) 30%,var(--input))}') in html
     assert '#queuePanel #queue>.queue-item.now{border-left:3px solid var(--accent)}' in html
+
+
+def test_current_queue_tint_and_link_layout_follow_visible_state():
+    from portal_page_queue_finish_css import CSS
+
+    # Final fragment, not an obsolete details[open] rule or a hard-coded colour.
+    current = '#queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)[aria-current="true"]'
+    pinned = '#queuePanel #queue>.queue-item.pinned[aria-current="true"]'
+    lead = ('#queuePanel #queue:not(:has(>.queue-item[aria-current="true"]))>'
+            '.queue-item[data-queue-id]:not(.pinned):nth-child(1 of .queue-item[data-queue-id]:not(.pinned))')
+    assert current + ",\n" + pinned + ",\n" + lead + "{\n" in CSS
+    assert 'background:color-mix(in srgb,var(--info) 16%,var(--input));' in CSS
+    assert 'background:color-mix(in srgb,var(--info) 34%,var(--input));' in CSS
+    assert '#queuePanel #linkAcquisition[hidden]{display:none}' in CSS
+    assert '#queuePanel #queueContribution>#linkAcquisition:not([hidden]){\n  grid-column:1/-1;' in CSS
+    assert '#queuePanel #linkAcquisition #linkForm{grid-template-columns:auto minmax(0,1fr) auto}' in CSS
+    assert '#queueAddDialog{width:min(94vw,64rem);' in CSS
+    assert '#queueAddDialog .queue-add-options{grid-template-columns:repeat(2,minmax(0,1fr))}' in CSS
+    assert portal._HTML.index(current + ",\n") > portal._HTML.index(
+        'background:color-mix(in srgb,var(--info) 34%,var(--input));')
+
+def test_closed_queue_help_is_one_button_in_the_row_of_queue_actions():
+    """#10048: closed help never takes a row of its own; only opening it may widen it.
+
+    The painted size at 320, 768 and 1280 px is measured in
+    ``test_empty_up_next_explains_itself_and_disables_bulk_actions``.
+    """
+    html = portal._HTML
+    row = html.split('class="queue-add-links"', 1)[1].split("</details>", 1)[0]
+    assert "</div>" not in row.split('id="queueHelp"', 1)[0], "help left the row of action buttons"
+    css = re.sub(r"/\*.*?\*/", "", "".join(re.findall(r"<style[^>]*>(.*?)</style>", html, re.S)), flags=re.S)
+    closed, summary, opened = {}, {}, {}
+    for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        rules = dict(re.sub(r"\s*!important", "", part).split(":", 1) for part in body.split(";") if ":" in part)
+        for selector in selectors.split(","):
+            for target, found in (("#queueHelp", closed), ("#queueHelp>summary", summary), ("#queueHelp[open]", opened)):
+                if selector.strip().endswith(target):
+                    found.update({name.strip(): value.strip() for name, value in rules.items()})
+    assert closed["flex"] == "0 0 auto", "closed help keeps its own size"
+    assert not {"width", "min-height", "flex-basis", "grid-column", "display"} & set(closed), closed
+    assert closed["min-width"] == closed["margin"] == closed["padding"] == "0"
+    assert summary["width"] == "max-content" and summary["min-width"] == summary["min-height"] == "44px"
+    assert opened["flex-basis"] == "100%", "opened help may use the whole row"

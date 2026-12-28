@@ -24,7 +24,7 @@ def _qualify_builtin(provider, launcher: str, *, require_peer=False) -> tuple[bo
         name: (path, flag) for name, path, flag in (
             ("yt-dlp", provider.tools["youtube"], "--version"),
             ("ffprobe", provider.probe, "-version"),
-            ("curl", provider.archive_curl, "--version"),
+            ("curl", provider.search_curl, "--version"),
         ) if path
     }
     peer = link_provision.is_peer_launcher(launcher)
@@ -100,6 +100,10 @@ def setup_and_qualify(*, peer=None) -> tuple[bool, str]:
     if peer is True and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
         return False, "Custom isolation launcher configured; qualify its BitTorrent worker separately."
     with _LOCK:
+        if peer is True:
+            missing = link_acquisition.peer_engine_preflight(link_acquisition.CommandProvider())
+            if missing:
+                return False, missing
         ok, message = link_provision.install(peer=True) if peer is True else link_provision.install()
         if not ok:
             return False, message

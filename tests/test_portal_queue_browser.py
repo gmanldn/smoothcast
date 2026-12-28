@@ -84,6 +84,9 @@ class _RealQueueRig(PortalRig):
             def _rebuild_queue(self):
                 pass
 
+            def _remove_queue(self, index, expected_revision=None):
+                self.queue.pop(index)
+
         self.host_obj = host = Host()
         host.queue = list(paths)
         self.calls = []
@@ -554,7 +557,7 @@ def test_queue_title_drag_reorders_and_file_drop_selects_without_casting():
             page.mouse.down()
             try:
                 page.mouse.move(x + 12, y + 4, steps=4)
-                page.wait_for_function("document.querySelector('#queue').dataset.dragging === 'true'")
+                page.wait_for_function("() => document.querySelector('#queue').dataset.dragging === 'true'")
                 # Recompute after dragstart collapses hover-only details.
                 target_handle.scroll_into_view_if_needed()
                 target = target_handle.bounding_box()
@@ -568,7 +571,7 @@ def test_queue_title_drag_reorders_and_file_drop_selects_without_casting():
                 page.wait_for_function("!!document.querySelector('#queue .drag-target')")
             finally:
                 page.mouse.up()
-            page.wait_for_function("document.querySelector('#queue').dataset.dragging !== 'true'")
+            page.wait_for_function("() => document.querySelector('#queue').dataset.dragging !== 'true'")
             page.wait_for_function(
                 "(expected) => JSON.stringify([...document.querySelectorAll('#queue [data-queue-id] strong')].map(x=>x.textContent)) === JSON.stringify(expected)",
                 arg=[before[i] for i in (1, 2, 0, 3)])
@@ -661,7 +664,7 @@ def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(w
                 page.go_forward()
                 page.wait_for_function("document.getElementById('dashboard').dataset.roomBlade==='advancedPanel'")
                 page.evaluate("location.hash='#nonexistent-pane'")
-                page.wait_for_function("!document.getElementById('dashboard').dataset.roomBlade")
+                page.wait_for_function("() => !document.getElementById('dashboard').dataset.roomBlade")
                 assert page.locator("#homePanel").is_visible()
                 assert not page.locator("#queuePanel").is_visible()
                 page.evaluate("document.getElementById('errorDash').textContent = ''")
@@ -766,6 +769,17 @@ def test_active_queue_details_expand_and_accepted_rows_are_compact(width):
                 details = accepted.locator(".queue-row-inspect")
                 expect(details).to_be_hidden()
                 compact = accepted.bounding_box()["height"]
+                if width == 1440:
+                    assert compact <= 76, compact
+                # YouTube links create a second inspector child. A collapsed
+                # inspector must not leave an implicit grid track for that child.
+                page.evaluate("""() => {
+                    const detail = document.querySelector('#queue [data-queue-id="accepted"] .queue-row-inspect');
+                    const extra = document.createElement('div'); extra.id = 'inspection-probe';
+                    extra.style.height = '100px'; detail.append(extra);
+                }""")
+                assert abs(accepted.bounding_box()["height"] - compact) <= 1
+                page.locator("#inspection-probe").evaluate("el => el.remove()")
                 neighbour = page.locator('#queue [data-queue-id="neighbour"]')
                 neighbour_details = neighbour.locator(".queue-row-inspect")
                 expect(neighbour_details).to_be_hidden()
@@ -816,12 +830,23 @@ def test_active_queue_details_expand_and_accepted_rows_are_compact(width):
                     renderRoomTransfers({room_transfers:[{id:'transfer', title:'Incoming clip', stage:'receiving', received:5000000, committed:4000000, size:10000000, media_kind:'video', intent:'queue'}]});
                     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
                     const e = document.querySelector('#queue [data-incoming-id="stransfer"]');
-                    return e && {expanded: e.dataset.expanded, text: e.textContent,
-                                 inspect: !!e.querySelector('.queue-row-inspect'),
-                                 progress: e.querySelector('progress') && e.querySelector('progress').value};
+                    if(!e)return null;
+                    const inspect=e.querySelector('.queue-row-inspect');
+                    const compact=e.getBoundingClientRect().height;
+                    const closed=getComputedStyle(inspect).display==='none';
+                    e.focus({preventScroll:true});
+                    const open=getComputedStyle(inspect).display==='grid';
+                    const expandedHeight=e.getBoundingClientRect().height;
+                    document.getElementById('queueHeading').focus({preventScroll:true});
+                    return {expanded: e.dataset.expanded, text: e.textContent,
+                            closed, open, compact, expandedHeight,
+                            restored:e.getBoundingClientRect().height,
+                            progress: e.querySelector('progress') && e.querySelector('progress').value};
                 }""")
                 assert row, "the injected transfer row did not render"
-                assert row["expanded"] == "true" and row["inspect"], row
+                assert row["expanded"] == "false" and row["closed"] and row["open"], row
+                assert row["expandedHeight"] > row["compact"], row
+                assert abs(row["restored"] - row["compact"]) <= 1, row
                 for part in ("50%", "Durable bytes", "Time left"):
                     assert part in row["text"], (part, row["text"])
                 assert row["progress"] == 5000000, row
@@ -1082,12 +1107,16 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                         const a=lum(rgb(foreground,background)), b=lum(rgb(background));
                         return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
                       }
-                      return els.map(row => {
+                      return els.map((row, index) => {
                         const bounds = row.getBoundingClientRect();
                         const style = getComputedStyle(row);
                         const rail = row.querySelector('.queue-actions');
                         const probe = document.createElement('span');
-                        probe.style.backgroundColor = 'color-mix(in srgb,var(--info) 34%,var(--input))';
+                        const active = row.getAttribute('aria-current') === 'true';
+                        const hasCurrent = !!row.parentElement.querySelector(':scope > .queue-item[aria-current="true"]');
+                        const lead = active || (!hasCurrent && index === 0);
+                        const mix = lead ? 16 : row.dataset.expanded === 'true' ? 38 : 34;
+                        probe.style.backgroundColor = 'color-mix(in srgb,var(--info) '+mix+'%,var(--input))';
                         row.append(probe);
                         const expected = getComputedStyle(probe).backgroundColor;
                         probe.remove();
@@ -1150,7 +1179,26 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                 expect(selection).to_be_checked()
                 expect(rows.nth(1).locator(".queue-row-inspect")).to_be_visible()
                 selected_tint = rows.nth(1).evaluate("row => getComputedStyle(row).backgroundColor")
-                assert selected_tint == rows.first.evaluate("row => getComputedStyle(row).backgroundColor")
+                assert selected_tint == rows.last.evaluate("row => getComputedStyle(row).backgroundColor")
+                # Exercise the final CSS against an explicit idle/current transition
+                # using the same DOM; production identity/order is tested separately.
+                assert rows.evaluate_all("""els => {
+                  const queue=els[0].parentElement;
+                  const pinned=[...queue.querySelectorAll(':scope > .pinned[aria-current="true"]')];
+                  const originals=els.map(el=>el.getAttribute('aria-current'));
+                  const tint=el=>getComputedStyle(el).backgroundColor;
+                  try {
+                    pinned.forEach(el=>el.setAttribute('aria-current','false'));
+                    els.forEach(el=>el.setAttribute('aria-current','false'));
+                    const idle=tint(els[0]), waiting=tint(els[2]);
+                    els[2].setAttribute('aria-current','true');
+                    return idle!==waiting && tint(els[2])===idle && tint(els[0])===waiting;
+                  } finally {
+                    els.forEach((el,i)=>originals[i]===null?el.removeAttribute('aria-current'):
+                      el.setAttribute('aria-current',originals[i]));
+                    pinned.forEach(el=>el.setAttribute('aria-current','true'));
+                  }
+                }""")
             finally:
                 context.close()
                 browser.close()
@@ -1205,10 +1253,38 @@ def test_queue_chooser_groups_and_clear_file_review_without_submitting(width, sc
                         children[0].height>=44 && children[0].bottom<=children[1].top+1;
                     }""")
                 assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                if width >= 1440:
+                    assert dialog.evaluate("""el => {
+                      const box=el.getBoundingClientRect(), groups=el.querySelectorAll('.queue-add-option');
+                      const a=groups[0].getBoundingClientRect(), b=groups[1].getBoundingClientRect();
+                      return box.width>=900 && box.height<box.width/2 &&
+                        Math.abs(a.top-b.top)<=1 && a.right<=b.left;
+                    }""")
                 page.locator("#openLinkAcquisition").click()
                 link = page.locator("#linkInput")
                 expect(link).to_be_visible()
+                assert page.locator("#linkAcquisition").evaluate("""el => {
+                  const box=el.getBoundingClientRect(), parent=el.parentElement.getBoundingClientRect();
+                  const field=el.querySelector('#linkInput').getBoundingClientRect();
+                  const submit=el.querySelector('#linkSubmit').getBoundingClientRect();
+                  return box.width>=parent.width*.94 && box.right<=innerWidth+1 &&
+                    field.height>=44 && submit.height>=44 && el.scrollWidth<=el.clientWidth+1 &&
+                    (innerWidth>=1440 ? Math.abs(field.top-submit.top)<=1 && field.right<=submit.left :
+                      field.bottom<=submit.top+1);
+                }""")
                 link.fill("https://youtu.be/abcdefghijk")
+                dismiss = page.locator("#linkDismiss")
+                expect(dismiss).to_be_visible()
+                assert dismiss.bounding_box()["height"] >= 44
+                dismiss.click()
+                expect(page.locator("#linkAcquisition")).to_be_hidden()
+                expect(opener).to_be_focused()
+                assert page.evaluate("location.hash") == "#queuePanel"
+                expect(page.locator("#openLinkAcquisition")).to_have_attribute("aria-expanded", "false")
+                opener.click()
+                page.locator("#openLinkAcquisition").click()
+                expect(link).to_be_visible()
+                expect(link).to_have_value("https://youtu.be/abcdefghijk")
                 picker = page.locator("#videoFile")
                 picker.set_input_files({"name": "draft.mp4", "mimeType": "video/mp4",
                                         "buffer": b"review only"})
@@ -1248,3 +1324,386 @@ def test_queue_chooser_groups_and_clear_file_review_without_submitting(width, sc
                 browser.close()
     finally:
         rig.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_whole_bar_drags_and_clicking_across_rows_does_not_miss():
+    from playwright.sync_api import sync_playwright
+
+    rig = _RealQueueRig([f"/private/song{i}.mp3" for i in range(5)])
+    rig.host_obj.now_playing = "/private/current-film.mkv"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 800}, service_workers="block")
+            page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
+            page.locator("#name").fill("Sam")
+            page.locator("#loginForm button").click()
+            page.locator('nav a[href="#queuePanel"]').click()
+            rows = page.locator("#queue [data-queue-id]")
+            rows.nth(4).wait_for()
+
+            def order():
+                return rows.locator("strong").all_text_contents()
+
+            # An action on row 1, then one on row 4: the second click must land.
+            first = order()
+            rows.nth(0).locator('[data-queue-action="move-later"]').click()
+            page.wait_for_function("name => document.querySelectorAll('#queue [data-queue-id] strong')[1].textContent === name", arg=first[0])
+            before = order()
+            rows.nth(3).locator('[data-queue-action="move-earlier"]').click(timeout=5000)
+            page.wait_for_function("name => document.querySelectorAll('#queue [data-queue-id] strong')[2].textContent === name", arg=before[3])
+
+            # Drag from an empty part of the bar (not the title or the grip), hover-expanded.
+            before = order()
+            # A real pointer: rest on the bar until it has opened, press there, and drag.
+            box = rows.nth(3).bounding_box()
+            title = rows.nth(3).locator("strong").bounding_box()
+            x, y = title["x"] + title["width"] + 60, box["y"] + box["height"] / 2
+            page.mouse.move(x, y)
+            rows.nth(3).locator(".queue-row-inspect").wait_for(state="visible")
+            assert page.evaluate("([x,y])=>{const e=document.elementFromPoint(x,y);return !e.closest('strong,button,input,.queue-position')&&e.closest('[data-queue-id] strong,[data-queue-id]').querySelector('strong').textContent}", [x, y]) == before[3]
+            page.mouse.down()
+            page.mouse.move(x, y - 12, steps=4)
+            target = rows.nth(1).bounding_box()
+            page.mouse.move(x, target["y"] + target["height"] / 2, steps=10)
+            page.mouse.up()
+            page.wait_for_function("name => document.querySelectorAll('#queue [data-queue-id] strong')[1].textContent === name", arg=before[3])
+        finally:
+            browser.close()
+
+
+def _reorder_page(browser, rig, width, touch=False):
+    page = browser.new_page(viewport={"width": width, "height": 800}, service_workers="block",
+                            has_touch=touch, is_mobile=touch)
+    page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
+    page.locator("#name").fill("Mover")
+    page.locator("#loginForm button").click()
+    page.locator('nav a[href="#queuePanel"]').first.click()
+    page.locator("#queue [data-queue-id]").nth(5).wait_for()
+    return page
+
+
+def _centre(locator):
+    locator.scroll_into_view_if_needed()
+    box = locator.bounding_box()
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def _wait_order(rig, expected):
+    deadline = time.monotonic() + 10
+    while rig.host_obj.queue != expected and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert rig.host_obj.queue == expected
+
+
+def _touch(session, kind, x=None, y=None):
+    points = [] if x is None else [{"x": x, "y": y}]
+    session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+
+@pytest.mark.parametrize("pointer", ("mouse", "touch", "keyboard"))
+def test_row_five_moves_to_position_two_with_every_pointer(pointer):
+    """Issue 9370: Up Next reorders by mouse, by touch at 375 px and by keyboard alone."""
+    from playwright.sync_api import sync_playwright
+
+    paths = [f"/private/song{i}.mp3" for i in range(6)]
+    rig = _RealQueueRig(list(paths))
+    expected = [paths[i] for i in (0, 4, 1, 2, 3, 5)]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = _reorder_page(browser, rig, 375 if pointer == "touch" else 1280, pointer == "touch")
+            rows = page.locator("#queue [data-queue-id]")
+            handle = rows.nth(4).locator(".queue-position")
+            if pointer == "keyboard":
+                handle.focus()
+                page.keyboard.press("Space")
+                assert "Position 5 of 6." in page.locator("#queueFeedback").inner_text()
+                for _ in range(3):
+                    page.keyboard.press("ArrowUp")
+                assert page.locator("#queueFeedback").inner_text() == "Moved to position 2 of 6."
+                page.keyboard.press("Enter")
+            elif pointer == "mouse":
+                page.mouse.move(*_centre(handle))
+                page.mouse.down()
+                x, y = _centre(handle)
+                page.mouse.move(x, y - 10, steps=3)
+                page.mouse.move(*_centre(rows.nth(1).locator(".queue-position")), steps=8)
+                page.mouse.up()
+            else:
+                session = page.context.new_cdp_session(page)
+                rows.nth(2).evaluate("row => row.scrollIntoView({block:'center'})")
+                start, box = handle.bounding_box(), rows.nth(1).bounding_box()
+                x = start["x"] + start["width"] / 2
+                _touch(session, "touchStart", x, start["y"] + start["height"] / 2)
+                page.wait_for_function("() => document.querySelector('#queue').dataset.dragging === 'true'")
+                box = rows.nth(1).bounding_box()
+                _touch(session, "touchMove", x, box["y"] + box["height"] / 2)
+                _touch(session, "touchEnd")
+            _wait_order(rig, expected)
+        finally:
+            browser.close()
+
+
+ORDER = "() => [...document.querySelectorAll('#queue [data-queue-id]')].map(row => row.dataset.queueId)"
+
+
+def _lift_row(page, source, target):
+    """Pick a row up with the mouse and hold it over another, without letting go."""
+    rows = page.locator("#queue [data-queue-id]")
+    handle = rows.nth(source).locator(".queue-position")
+    for _ in range(10):  # the bar left behind closes as the pointer goes, which moves the others
+        x, y = _centre(handle)
+        page.mouse.move(x, y)
+        page.evaluate(SETTLED)
+        if (x, y) == _centre(handle):
+            break
+    page.mouse.down()
+    page.mouse.move(x, y + (10 if target > source else -10), steps=3)
+    page.mouse.move(*_centre(rows.nth(target).locator(".queue-position")), steps=6)
+    page.wait_for_function("at => document.querySelectorAll('#queue [data-queue-id]')[at]"
+                           ".classList.contains('drag-target')", arg=target)
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("pointer", ("mouse", "keyboard"))
+def test_a_drop_lands_beside_its_row_while_someone_else_edits(pointer):
+    """Issue 9371: B removes row 1 and a new row arrives while A is dragging row 6 above row 2."""
+    from playwright.sync_api import sync_playwright
+
+    from cast_portal_queue import portal_queue_id
+
+    paths = [f"/private/song{i}.mp3" for i in range(7)]
+    rig = _RealQueueRig(list(paths))
+    ids = [portal_queue_id(path) for path in paths]
+    new = "/private/new.mp3"
+    expected = [new] + [paths[i] for i in (5, 1, 2, 3, 4, 6)]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            ann, ben = _reorder_page(browser, rig, 1280), _reorder_page(browser, rig, 1280)
+            if pointer == "mouse":
+                _lift_row(ann, 5, 1)
+            else:
+                ann.locator("#queue [data-queue-id]").nth(5).locator(".queue-position").focus()
+                ann.keyboard.press("Space")
+                for _ in range(4):
+                    ann.keyboard.press("ArrowUp")
+            ben.on("dialog", lambda dialog: dialog.accept())
+            ben.locator("#queue [data-queue-id]").nth(0).locator('[data-queue-action="remove"]').click()
+            ben.wait_for_function("id => !document.querySelector(`#queue [data-queue-id=\"${id}\"]`)", arg=ids[0])
+            rig.host_obj.queue.insert(0, new)
+            for page in (ann, ben):
+                page.wait_for_function("([gone, came]) => { const at = id => document.querySelector("
+                                       "`#queue [data-queue-id=\"${id}\"]`); return !at(gone) && at(came) }",
+                                       arg=[ids[0], portal_queue_id(new)])
+            assert ann.locator("#queue").get_attribute("data-dragging") == "true", "the drag was cancelled"
+            assert ann.locator("#queue .drag-target").get_attribute("data-queue-id") == ids[1]
+            if pointer == "mouse":
+                ann.mouse.up()
+            else:
+                ann.keyboard.press("Enter")
+            _wait_order(rig, expected)
+            shown = [portal_queue_id(path) for path in expected]
+            for page in (ann, ben):
+                page.wait_for_function(f"order => JSON.stringify(({ORDER})()) === JSON.stringify(order)", arg=shown)
+            moves = [payload for action, payload in rig.calls if action == "queue_move"]
+            assert len(moves) == 1 and moves[0]["before_id"] == ids[1]
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_a_dropped_row_rests_at_once_however_slow_the_room_is():
+    """Issue 9371: median drop-to-rest under 50 ms, each time before the room has answered."""
+    from playwright.sync_api import sync_playwright
+
+    paths = [f"/private/song{i}.mp3" for i in range(6)]
+    rig = _RealQueueRig(list(paths))
+    answer = rig.server.dispatch
+    rested = threading.Event()
+
+    def slow(action, payload):
+        if action == "queue_move":
+            rested.wait(10)  # the room answers only once the row has been seen at rest
+        return answer(action, payload)
+
+    rig.server.dispatch = slow
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = _reorder_page(browser, rig, 1280)
+            page.evaluate("""() => {
+                window.rests = [];
+                document.addEventListener('pointerup', () => {
+                    const row = document.querySelector('#queue .drag-lifted'), began = performance.now();
+                    if (!row) return;
+                    const place = () => [...document.querySelectorAll('#queue [data-queue-id]')].indexOf(row);
+                    const from = place();
+                    const look = () => {
+                        const still = getComputedStyle(row).transform === 'none' && !row.getAnimations().length;
+                        if (place() !== from && still)
+                            rests.push({ms: performance.now() - began, pending: row.getAttribute('aria-busy')});
+                        else requestAnimationFrame(look);
+                    };
+                    requestAnimationFrame(look);
+                }, true);
+            }""")
+            for turn in range(7):
+                rested.clear()
+                _lift_row(page, 4, 1)
+                page.mouse.up()
+                page.wait_for_function("count => rests.length === count", arg=turn + 1)
+                rested.set()
+                page.wait_for_function("() => !document.querySelector('#queue [aria-busy=true]')")
+            rests = page.evaluate("rests")
+            assert all(rest["pending"] == "true" for rest in rests), rests  # before any acknowledgement
+            assert sorted(rest["ms"] for rest in rests)[3] < 50, rests
+        finally:
+            rested.set()
+            browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_a_refused_or_unanswered_drop_goes_back_and_says_why():
+    from playwright.sync_api import sync_playwright
+
+    import portal_queue_http
+
+    paths = [f"/private/song{i}.mp3" for i in range(6)]
+    rig = _RealQueueRig(list(paths))
+    link = {"action": True, "stale": None}
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = _reorder_page(browser, rig, 1280)
+
+            def gate(route):
+                url = route.request.url
+                if link["stale"] and "/api/status" in url:
+                    route.fulfill(content_type="application/json", body=link["stale"])
+                elif ("/api/action" in url and not link["action"]) or (link["stale"] and "/api/events" in url):
+                    route.abort()
+                else:
+                    route.continue_()
+
+            page.route("**/api/**", gate)
+            before = page.evaluate(ORDER)
+            # No answer at all.
+            link["action"] = False
+            _lift_row(page, 4, 1)
+            page.mouse.up()
+            page.locator("#queueFeedback").filter(has_text="went back because the room did not confirm").wait_for()
+            assert page.evaluate(ORDER) == before and rig.host_obj.queue == paths
+            assert page.locator("#queue [aria-busy=true]").count() == 0
+            # Every row around the drop has gone, and this page has not heard yet.
+            link["action"] = True
+            link["stale"] = page.evaluate("async () => (await fetch('/api/status')).text()")
+            page.evaluate("roomEvents.stop()")
+            page.evaluate(SETTLED)
+            _lift_row(page, 4, 1)
+            rig.host_obj.queue[:] = paths[3:]
+            page.mouse.up()
+            page.locator("#queueFeedback").filter(has_text=portal_queue_http.MOVE_KEPT_PLACE).wait_for()
+            assert page.evaluate(ORDER) == before and rig.host_obj.queue == paths[3:]
+        finally:
+            browser.close()
+
+
+def test_cancelled_and_swiped_gestures_move_nothing():
+    """Escape and pointer cancel send no command; a swipe off the handle scrolls the page."""
+    from playwright.sync_api import sync_playwright
+
+    paths = [f"/private/song{i}.mp3" for i in range(20)]
+    rig = _RealQueueRig(list(paths))
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = _reorder_page(browser, rig, 375, touch=True)
+            rows = page.locator("#queue [data-queue-id]")
+            session = page.context.new_cdp_session(page)
+            rows.nth(4).evaluate("row => row.scrollIntoView({block:'center'})")
+            x, y = _centre(rows.nth(4).locator("strong"))
+            before = page.evaluate("scrollY")
+            # Input.synthesizeScrollGesture does nothing in headless Chromium, so swipe by hand.
+            _touch(session, "touchStart", x, y)
+            for step in range(1, 12):
+                _touch(session, "touchMove", x, y - step * 20)
+                page.evaluate("() => new Promise(requestAnimationFrame)")  # one painted frame
+            _touch(session, "touchEnd")
+            page.wait_for_function("y => scrollY > y", arg=before)
+            assert page.locator("#queue").get_attribute("data-dragging") is None
+            handle = rows.nth(4).locator(".queue-position")
+            handle.focus()
+            page.keyboard.press("Space")
+            page.keyboard.press("ArrowUp")
+            page.keyboard.press("Escape")
+            assert page.locator("#queueFeedback").inner_text() == "Cancelled."
+            x, y = _centre(handle)
+            _touch(session, "touchStart", x, y)
+            page.wait_for_function("() => document.querySelector('#queue').dataset.dragging === 'true'")
+            _touch(session, "touchMove", x, y - 80)
+            _touch(session, "touchCancel")
+            page.wait_for_function("() => !document.querySelector('#queue').dataset.dragging")
+            assert page.locator("#queue .drag-lifted, #queue .drag-target").count() == 0
+            assert not [action for action, _ in rig.calls if action == "queue_move"]
+            assert rig.host_obj.queue == paths
+        finally:
+            browser.close()
+
+
+def test_phone_bars_rest_thin_and_a_tap_opens_one_without_moving_it():
+    """Issue 7791: thin at 375 px; a tap opens one bar, and every button under a finger lands."""
+    from playwright.sync_api import sync_playwright, expect
+
+    paths = [f"/private/song{i}.mp3" for i in range(6)]
+    paths[2] = "/private/A very long title that cannot fit on one phone line at all.mp3"
+    rig = _RealQueueRig(list(paths))
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = _reorder_page(browser, rig, 375, touch=True)
+            rows = page.locator("#queue [data-queue-id]")
+            assert max(row.bounding_box()["height"] for row in rows.all()) <= 76
+            expect(page.locator("#queue [data-queue-action]:visible")).to_have_count(0)
+
+            def open_bar(index):
+                row = rows.nth(index)
+                row.locator("strong").scroll_into_view_if_needed()
+                # Read the top at the press itself: tap() may scroll the page first.
+                row.evaluate("""el => el.addEventListener('pointerdown',
+                    () => { window.pressedTop = el.getBoundingClientRect().top }, {once: true})""")
+                row.locator("strong").tap()
+                expect(row.locator(".queue-actions")).to_be_visible()
+                top = page.evaluate("window.pressedTop")
+                # A page already scrolled to its top cannot scroll further to make up the difference.
+                assert abs(row.bounding_box()["y"] - top) <= 1 or page.evaluate("scrollY") == 0, \
+                    "the tapped bar stays under the finger"
+                expect(page.locator("#queue [data-queue-id][data-open]")).to_have_count(1)
+
+            # A stuck touch hover must not keep a long title unwrapped after its bar closes.
+            long_bar = rows.nth(2)
+            rest = long_bar.bounding_box()["height"]
+            long_bar.locator(".queue-select").tap()
+            assert abs(long_bar.bounding_box()["height"] - rest) <= 1
+            open_bar(2)
+            long_bar.locator("strong").tap()
+            expect(long_bar.locator(".queue-actions")).to_be_hidden()
+            assert abs(long_bar.bounding_box()["height"] - rest) <= 1
+            # Open a bar, then one below it: the one above closes and the tapped one holds still.
+            open_bar(1)
+            open_bar(3)
+            rows.nth(3).locator('[data-queue-action="move-earlier"]').tap()
+            _wait_order(rig, [paths[i] for i in (0, 1, 3, 2, 4, 5)])
+            expect(rows.nth(2).locator("strong")).to_contain_text("song3")  # repainted
+            open_bar(4)
+            open_bar(1)
+            rows.nth(1).locator('[data-queue-action="move-later"]').tap()
+            _wait_order(rig, [paths[i] for i in (0, 3, 1, 2, 4, 5)])
+            expect(rows.nth(2).locator("strong")).to_contain_text("song1")  # repainted
+            # Tapping the open bar again closes it.
+            page.locator("#queue [data-queue-id][data-open] strong").tap()
+            expect(page.locator("#queue [data-queue-action]:visible")).to_have_count(0)
+        finally:
+            browser.close()

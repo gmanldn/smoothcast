@@ -46,6 +46,8 @@ const root=el("localPreview"),video=el("localPreviewVideo"),play=el("localPrevie
       previous=el("localPreviewPrevious"),nextItem=el("localPreviewNext"),picker=el("localPreviewItem"),
       audioRow=el("localPreviewAudioRow"),audioPick=el("localPreviewAudio"),
       replay=el("localDialogueReplay"),picture=el("localPicture");
+const queueViewSwitch=el("localPreviewViewSwitch"),queueTitle=el("localPreviewTitle"),
+      queueAudioCard=el("localPreviewAudioCard");
 const rates=new Set([.25,.5,.75,1,1.25,1.5,1.75,2]);
 audioPick.select=true;
 Object.assign(video,{paused:false,ended:false,error:null,currentTime:0,duration:600,volume:1,muted:false,
@@ -72,7 +74,7 @@ const fetch=async url=>{
 
 # The switch machinery: control synchronisation, the audio choice and preparation.
 SLICE_START = "function syncControls(){"
-SLICE_END = "async function begin(){"
+SLICE_END = "async function begin("
 
 PREAMBLE = r"""
 const settle=()=>new Promise(resolve=>setTimeout(resolve,25));

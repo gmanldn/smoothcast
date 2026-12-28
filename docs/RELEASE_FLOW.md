@@ -221,6 +221,11 @@ Local `batch_certify.py` and `result_cache.py` reuse proven passing files using 
 3. If and only if the owner requests a published release, inspect and tag the
    intended main commit and invoke the separate Release SmoothCast workflow.
    Signing and native package/receiver qualification remain independent gates.
+4. The workflows only ever create a **draft** release (#9226): the sdist, wheel
+   and `SHA256SUMS` from Release SmoothCast, then the Linux, macOS and Windows
+   packages and their `.sha256` files from Package SmoothCast release tag. Notes
+   come from `docs/release/vMAJOR.MINOR-notes.md` when present. The owner reads
+   the draft, checks the notes against what was verified, and publishes it.
 
 Historical helpers (`scripts/ci/promote_release.py`) are not scheduled by
 the current Verify workflow. `sync-main.yml` is manual-dispatch only and

@@ -254,9 +254,9 @@ def candidate_art(value, provider, cancelled):
     if not url or cancelled() or not _CANDIDATE_ART_SLOTS.acquire(blocking=False):
         return None
     try:
-        from link_acquisition import _archive_fetch
+        from link_acquisition import _https_fetch
         verified = getattr(provider, "_read_only_verified", None)
-        curl = getattr(provider, "archive_curl", None)
+        curl = getattr(provider, "search_curl", None)
         isolated = bool(callable(verified) and verified("curl", curl))
         if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
             return None
@@ -267,7 +267,7 @@ def candidate_art(value, provider, cancelled):
             end = min(deadline, time.monotonic() + 2)
             try:
                 if isolated:
-                    data = _archive_fetch(provider.launcher, curl, variant,
+                    data = _https_fetch(provider.launcher, curl, variant,
                                           portal_cover.MAX_ART_BYTES, cancelled, end)
                 else:
                     data = _pinned_image(variant, cancelled, end)
@@ -332,9 +332,9 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
     if hit is not None:
         return hit if not cancelled() else None
     try:
-        from link_acquisition import _archive_fetch
+        from link_acquisition import _https_fetch
         verified = getattr(provider, "_read_only_verified", None)
-        curl = getattr(provider, "archive_curl", None)
+        curl = getattr(provider, "search_curl", None)
         isolated = bool(callable(verified) and verified("curl", curl))
         if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
             return None
@@ -347,7 +347,7 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
             if cancelled() or time.monotonic() >= end:
                 return None
             if isolated:
-                return json.loads(_archive_fetch(provider.launcher, curl, url,
+                return json.loads(_https_fetch(provider.launcher, curl, url,
                                   catalogue_https.MAX_BYTES, cancelled, end,
                                   **({"user_agent": catalogue_https.USER_AGENT} if url.startswith((
                                       "https://www.wikidata.org/", "https://commons.wikimedia.org/")) else {})))
@@ -361,7 +361,7 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
             commons = url.startswith("https://upload.wikimedia.org/")
             end = min(deadline, time.monotonic() + (5 if commons else 2))
             if isolated:
-                return _archive_fetch(provider.launcher, curl, url,
+                return _https_fetch(provider.launcher, curl, url,
                                       portal_cover.MAX_ART_BYTES, cancelled, end,
                                       **({"user_agent": catalogue_https.USER_AGENT} if commons else {}))
             return _pinned_image(url, cancelled, end)

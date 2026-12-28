@@ -37,6 +37,8 @@ MARKER = "install-marker.json"  # written by the installer (#3106)
 TERMINAL = {"acked", "settled", "rolled_back", "aborted"}
 MAX_JSON = 1 << 20
 DEFAULT_ACK_SECONDS = 300.0
+# Marks a lease taken under the boot service's lifetime locks (``install_location.boot_service_lock``).
+SERVICE_OWNED = "boot_service"
 # No lease this module writes outlives this; a lease expiring further ahead was stamped by a
 # wrong (later corrected) clock and must not wedge activation and recovery.
 MAX_LEASE_SECONDS = 3600.0
@@ -320,6 +322,14 @@ def _lease_live(root: Path, now: float) -> bool:
             and lease["expires"] - now <= MAX_LEASE_SECONDS)
 
 
+def _holds_lifetime_locks(root: Path) -> bool:
+    try:
+        import install_location
+    except ImportError:  # loaded alone, outside the installer's modules: never the supervisor
+        return False
+    return install_location.holds_boot_service_lock(root)
+
+
 def _take_lease(root: Path, txn: str, now: float, ttl: float, hook) -> None:
     """Exclusive acquire: a complete lease file is hard-linked into place, so
     exactly one concurrent caller wins and no reader sees a partial lease. An
@@ -327,6 +337,8 @@ def _take_lease(root: Path, txn: str, now: float, ttl: float, hook) -> None:
     if ttl > MAX_LEASE_SECONDS:
         raise ActivationError("Invalid activation lease duration or clock")
     lease = {"txn": txn, "uid": os.getuid() if os.name != "nt" else 0, "expires": now + ttl}
+    if _holds_lifetime_locks(root):
+        lease[SERVICE_OWNED] = True  # lets the next supervisor prove this owner is gone (#10165)
     scratch = root / f".{LEASE}.{secrets.token_hex(6)}.tmp"
     _atomic_write(scratch, lease, hook)
     lock_fd = _lock_takeover(root)
@@ -390,7 +402,7 @@ def _finish(root: Path, journal: dict, state: str, hook) -> str:
     return state
 
 
-def _rollback(root: Path, journal: dict, hook) -> str:
+def _rollback(root: Path, journal: dict, hook, outcome: str = "rolled_back") -> str:
     """Idempotent: restore the pre-activation reference, keep every release."""
     active = read_active(root)
     if active["current"] == journal["to"]:
@@ -398,7 +410,7 @@ def _rollback(root: Path, journal: dict, hook) -> str:
                                       "previous": journal["prev_before"],
                                       "seq": active["seq"] + 1,
                                       "runtime": _runtime_record(journal.get("runtime_before"))}, hook)
-    return _finish(root, journal, "rolled_back", hook)
+    return _finish(root, journal, outcome, hook)
 
 
 def _equivalent_release(root: Path, baseline: str, candidate: str) -> bool:
@@ -633,9 +645,47 @@ def recover(root: Path, *, clock: Callable[[], float] = time.time,
     return journal["state"] if terminal else _settle(root, journal, hook)
 
 
+def reclaim_service_lease(root: Path, *, clock: Callable[[], float] = time.time,
+                          hook: Callable[[str], None] = _noop) -> str:
+    """Settle the activation a dead boot supervisor left behind, before its lease expires (#10165).
+
+    The lease rule stands: a live lease means a live owner, never judged by PID. A lease marked
+    ``SERVICE_OWNED`` was taken inside the lifetime locks, which the kernel drops only when that
+    process ends its supervision, so a caller holding them now is proof that its owner is gone.
+    Any other live lease (a manual launch, an updater) carries no such proof and is left alone.
+    The caller also proves no daemon still runs: one could be using the candidate.
+
+    A switched candidate had its start and never acknowledged, so it is rolled back like any
+    failed start. Returns idle|released|aborted|rolled_back; idempotent, safe to crash inside.
+    """
+    root = Path(root)
+    if not _holds_lifetime_locks(root):
+        raise ActivationError("Reclaiming a service activation requires the lifetime locks")
+    lock_fd = _lock_takeover(root)  # nobody can replace the lease between judging and settling
+    try:
+        lease = _validated_lease(root)
+        if lease is None or lease.get(SERVICE_OWNED) is not True or not _lease_live(root, clock()):
+            return "idle"
+        journal = pending_transaction(root)
+        if journal is None or journal["txn"] != lease["txn"]:
+            (root / LEASE).unlink(missing_ok=True)  # died before its journal, or after finishing it
+            mg._sync_dir(root)
+            return "released"
+        if (journal["state"] in ("switched", "awaiting_launch")
+                or read_active(root)["current"] == journal["to"]):
+            return _rollback(root, journal, hook)
+        return _finish(root, journal, "aborted", hook)
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+
+
 def _settle(root: Path, journal: dict, hook) -> str:
     if read_active(root)["current"] == journal["to"]:
-        return _rollback(root, journal, hook)  # switched but never acknowledged
+        # A deferred switch never started, so superseding it is not a failed launch: a
+        # ``rolled_back`` mark would block the automatic retry of that build (#9351).
+        outcome = "aborted" if journal.get("state") == "awaiting_launch" else "rolled_back"
+        return _rollback(root, journal, hook, outcome)  # switched but never acknowledged
     return _finish(root, journal, "aborted", hook)
 
 

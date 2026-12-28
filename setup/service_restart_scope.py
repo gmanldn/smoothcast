@@ -83,12 +83,6 @@ def _closures(view: DependencyView | None, files: dict[str, tuple[int, str]]) ->
     return result
 
 
-def _matches(raw, entry) -> bool:
-    return (isinstance(raw, bytes) and len(raw) == entry[0]
-            and len(raw) <= rs.MAX_VERSION_BYTES
-            and hashlib.sha256(raw).hexdigest() == entry[1])
-
-
 def _loaded_changes(diff, old_files, new_files, read_old, read_new):
     changes = []
     for change in diff:
@@ -100,7 +94,7 @@ def _loaded_changes(diff, old_files, new_files, read_old, read_new):
                 before, after = read_old(path), read_new(path)
             except (OSError, ValueError, TypeError, RecursionError):
                 before = after = None
-            if (_matches(before, old_files[path]) and _matches(after, new_files[path])
+            if (rs._version_matches(before, old_files[path]) and rs._version_matches(after, new_files[path])
                     and rs.version_identity_only(before, after)):
                 continue
         changes.append(path)

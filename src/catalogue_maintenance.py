@@ -1,4 +1,4 @@
-"""Room-scoped, query-independent maintenance of reviewed public catalogues."""
+"""Room-scoped, query-independent magnet upkeep: the daily check and tracker measurements."""
 from typing import Callable
 
 POLL_SECONDS = 300

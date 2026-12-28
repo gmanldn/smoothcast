@@ -21,6 +21,8 @@ import time
 from types import SimpleNamespace
 from typing import Callable, Iterator
 
+import pytest
+
 import portal
 import portal_commands
 import portal_host_folders
@@ -36,6 +38,8 @@ from test_portal import PortalRig
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"  # the existing browser-smoke opt-in
 OPT_IN = os.environ.get(OPT_IN_ENV) == "1"
 SKIP_REASON = f"MAJOR-release browser journey: set {OPT_IN_ENV}=1 (run scripts/ci/major_browser_smoke.py)"
+# The one gate for these journeys: add it to ``pytestmark`` instead of repeating the condition.
+SKIP_UNLESS_BROWSER_SMOKE = pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)
 DURATION = 600.0
 # Declared states of a hermetic room, not failures: the pre-join session probe,
 # and no updater or mesh attached. Anything else >= 400 fails the journey.
@@ -157,9 +161,18 @@ class RoomHost(PortalQueueMixin):
         with self._lock:
             if action == "status":
                 return self.status()
+            if action == "transcript" and payload.get("op") == "status":  # the page's own poll (#8530)
+                return {"state": "unavailable", "follow": False, "tv_wanted": False,
+                        "can_control": payload.get("_portal_host") is True}
             self.actions.append(action)
             if action == "upload_target":
                 return self._portal_upload_target()
+            if action == "settings_shared_read":
+                return {k: v for k, v in self.settings.items() if k in portal.settings_catalog.SHARED_MEDIA_KEYS}
+            guest_keys = None
+            if action in ("settings_read", "settings_update"):  # the production host gate
+                guest_keys = portal_host_ops.authorise_settings(
+                    self._portal.server, payload.get("_portal_auth_key"), action, payload)
             if action == "settings_read":
                 return dict(self.settings)
             if action == "settings_update":
@@ -169,7 +182,7 @@ class RoomHost(PortalQueueMixin):
                 if key == "color_scheme":
                     self.settings["auto_theme"] = False
                 self._changed()
-                return dict(self.settings)
+                return {k: v for k, v in self.settings.items() if guest_keys is None or k in guest_keys}
             if action == "host_playback" and payload.get("op") in (None, "state"):
                 return portal_host_playback.state({})
             if action == "host_folders" and payload.get("op") in (None, "state"):
@@ -190,7 +203,7 @@ class RoomHost(PortalQueueMixin):
                           "volume", "mute", "audio_track"}:
             return None
         # Receiver volume is online-and-controllable, not playback-gated (action_state.can_volume).
-        if self.now_playing is None and action != "volume":
+        if self.now_playing is None and action not in ("volume", "mute"):
             raise PortalRequestError(409, "There is nothing playing")
         if action == "play_pause":
             self.state = "PAUSED" if self.state == "PLAYING" else "PLAYING"

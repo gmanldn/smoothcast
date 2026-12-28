@@ -1,0 +1,721 @@
+# Vision status data (#9433). Edit, then run: python3 scripts/ci/render_vision_status.py
+# `delivered` needs a test through the daemon or a browser journey.
+date: '2026-12-26'
+commit: 11f28361f
+rows:
+- section: 1. Zero-friction access
+  quote: '**#416'
+  item: Open join with a display name, optional house PIN
+  issue: 416
+  issue_state: closed
+  modules:
+  - portal
+  - room_policy
+  reached: 'yes'
+  status: delivered
+  note: The rig has the PIN off; config_defaults ships house_pin_enabled off.
+  evidence: tests/test_major_browser_journeys_people.py::test_people_roster_follows_join_rename_and_departure
+- section: 1. Zero-friction access
+  quote: '**#419'
+  item: smoothcast.local that always works
+  issue: 419
+  issue_state: closed
+  modules:
+  - entry_name
+  - mdns_names
+  - room_presence
+  reached: 'yes'
+  status: partial
+  note: 'The daemon advertises over mDNS (PR #3489; #3476 still open for its handover). No daemon or browser
+    test of the name; two-machine discovery unverified.'
+- section: 1. Zero-friction access
+  quote: '**#420'
+  item: Join QR and short address on every screen
+  issue: 420
+  issue_state: closed
+  modules:
+  - portal_screen_page
+  - portal_join
+  - idle_slate
+  reached: 'yes'
+  status: partial
+  note: The /screen page and invite have a QR, tested at page level. join_slate (the Cast idle PNG) is
+    not reached; the desktop screen is gone.
+- section: 1. Zero-friction access
+  quote: Residents vs guests
+  item: Residents recognised apart from guests
+  issue: 363
+  issue_state: open
+  modules:
+  - resident_profiles
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 1. Zero-friction access
+  quote: Residents vs guests
+  item: Kids profiles
+  issue: 364
+  issue_state: open
+  modules:
+  - kids_limits
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 2. One mesh, controlled as one
+  quote: Live membership
+  item: Live membership, failure detection, room defaults
+  issue: 352
+  issue_state: closed (not planned)
+  modules:
+  - headless_mesh
+  - mesh_service
+  reached: 'yes'
+  status: partial
+  note: The daemon runs the mesh (tests/test_headless_mesh.py uses fakes); no two-node daemon journey.
+- section: 2. One mesh, controlled as one
+  quote: Term-based room coordination
+  item: Term-based coordination and fenced execution
+  issue: 1227
+  issue_state: open
+  modules:
+  - mesh_authority
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 2. One mesh, controlled as one
+  quote: Mixed-version compatibility
+  item: Mixed-version nodes keep working
+  issue: 387
+  issue_state: closed
+  modules:
+  - mesh_model
+  reached: 'yes'
+  status: partial
+  note: Protocol versions exist; no daemon or browser test of two versions.
+- section: 2. One mesh, controlled as one
+  quote: One house library
+  item: One house library across nodes
+  issue: 367
+  issue_state: open
+  modules:
+  - library_replication
+  - mesh_library
+  - headless_library
+  reached: 'yes'
+  status: partial
+  note: Catalogues replicate; house_library (the deduplicated view) is not reached.
+- section: 2. One mesh, controlled as one
+  quote: One house library
+  item: Content fingerprints
+  issue: 366
+  issue_state: closed
+  modules:
+  - fingerprint
+  reached: 'yes'
+  status: partial
+  note: Used by the mesh and casting paths; no daemon or browser test that state survives a rename.
+- section: 2. One mesh, controlled as one
+  quote: Rooms instead of device names
+  item: Rooms and zones
+  issue: 370
+  issue_state: open
+  modules:
+  - rooms_zones
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 2. One mesh, controlled as one
+  quote: Rooms instead of device names
+  item: Speaker group presets
+  issue: 371
+  issue_state: open
+  modules:
+  - speaker_presets
+  reached: 'no'
+  status: deferred by owner
+  note: VISION.md marks it deferred.
+- section: 2. One mesh, controlled as one
+  quote: Rooms instead of device names
+  item: Private rooms
+  issue: 376
+  issue_state: open
+  modules:
+  - private_rooms
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 2. One mesh, controlled as one
+  quote: Rooms instead of device names
+  item: Quiet hours
+  issue: 375
+  issue_state: open
+  modules:
+  - house_rules
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 2. One mesh, controlled as one
+  quote: House health
+  item: House health at a glance
+  issue: 386
+  issue_state: closed (not planned)
+  modules:
+  - house_health
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 2. One mesh, controlled as one
+  quote: '**Partition healing.**'
+  item: Partition healing by shared queue CRDT
+  issue: 421
+  issue_state: closed (not planned)
+  modules: []
+  reached: 'no'
+  status: deferred by owner
+  note: Superseded by the 3.0.0 plan.
+- section: 3. Media flows to where it plays
+  quote: Route playback to the best node
+  item: Route playback to the best node
+  issue: 355
+  issue_state: open
+  modules:
+  - mesh_playback_source
+  - house_fetch
+  reached: 'yes'
+  status: partial
+  note: A peer's file casts from this computer; no planner picks a node (mesh_cast_planner not reached).
+- section: 3. Media flows to where it plays
+  quote: Route playback to the best node
+  item: Paired nodes as playback targets
+  issue: 356
+  issue_state: open
+  modules:
+  - node_targets
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 3. Media flows to where it plays
+  quote: Route playback to the best node
+  item: Transcode offload
+  issue: 388
+  issue_state: open
+  modules: []
+  reached: 'no'
+  status: not built
+  note: ''
+- section: 3. Media flows to where it plays
+  quote: '**#422'
+  item: Mesh range proxy
+  issue: 422
+  issue_state: closed
+  modules:
+  - mesh_files
+  reached: 'yes'
+  status: partial
+  note: Tested between HTTP servers (tests/test_mesh_files.py), not through a daemon or browser.
+- section: 3. Media flows to where it plays
+  quote: '**#423'
+  item: Predictive warm-up of the next item
+  issue: 423
+  issue_state: closed
+  modules:
+  - prefetch_loop
+  - prefetch_scheduler
+  - queue_prewarm_ui
+  reached: 'no'
+  status: lost at desktop retirement
+  note: The queue pre-warm (queue_prewarm_ui) served the desktop; the daemon host defines no _prewarm_queue_media.
+    The later prefetch loop (#8193) is wired only into cast_portal, which the daemon does not reach.
+- section: 3. Media flows to where it plays
+  quote: '**#424'
+  item: Smart cache of house media
+  issue: 424
+  issue_state: closed
+  modules:
+  - mesh_cache
+  - mesh_service
+  reached: 'yes'
+  status: partial
+  note: Reached through the mesh; no daemon or browser test.
+- section: 3. Media flows to where it plays
+  quote: '**#425'
+  item: Play a phone's video before the upload finishes
+  issue: 425
+  issue_state: closed (not planned)
+  modules:
+  - portal_uploads
+  - portal_cast_upload
+  reached: 'yes'
+  status: delivered
+  note: Closed as not planned, but early cast during upload does this.
+  evidence: tests/test_guest_cast_now_confirm.py::test_a_film_starts_on_the_tv_while_it_is_still_uploading_and_plays_to_its_end
+- section: 4. Ebb and flow (nodes come and go)
+  quote: '**#426'
+  item: Graceful drain
+  issue: 10056
+  issue_state: open
+  modules:
+  - drain
+  - sleep_inhibit
+  reached: 'no'
+  status: module-only
+  note: Planned for 2.10. Owner approval of the handoff plan is pending.
+- section: 4. Ebb and flow (nodes come and go)
+  quote: '**#427'
+  item: Wake on demand
+  issue: 427
+  issue_state: open
+  modules:
+  - wake_on_lan
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 4. Ebb and flow (nodes come and go)
+  quote: '**#428'
+  item: Energy-aware node choice
+  issue: 428
+  issue_state: closed
+  modules:
+  - energy_aware
+  - mesh_cast_planner
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 4. Ebb and flow (nodes come and go)
+  quote: Safe updates
+  item: Updates that do not interrupt playback
+  issue: 138
+  issue_state: closed (not planned)
+  modules:
+  - portal_update_http
+  - portal_update_install
+  reached: 'yes'
+  status: partial
+  note: Restart waits for viewers (tests/test_update_waits_for_viewers.py); no daemon journey through
+    a whole update.
+- section: 5. The shared queue, done properly
+  quote: Everyone edits Up Next
+  item: Everyone edits Up Next atomically
+  issue: 314
+  issue_state: closed
+  modules:
+  - portal_queue_http
+  reached: 'yes'
+  status: delivered
+  note: Proves the compare-and-swap edit; both sessions come from loopback.
+  evidence: tests/test_headless_e2e_fakecast.py::test_scenario4_portal_guest_join_queue_add_remove_and_cas_conflict
+- section: 5. The shared queue, done properly
+  quote: Everyone edits Up Next
+  item: Queue editable by host and all guests
+  issue: 323
+  issue_state: closed
+  modules:
+  - portal_queue_http
+  - portal_room
+  reached: 'yes'
+  status: partial
+  note: 'Works over HTTP, but the daemon test logs in from loopback, so its guest is ranked host; no daemon
+    or browser queue edit by a non-host was found (PR #10009 adds an HTTP matrix).'
+- section: 5. The shared queue, done properly
+  quote: '**#429'
+  item: Room follows the house queue or goes solo
+  issue: 429
+  issue_state: open
+  modules:
+  - room_queues
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 5. The shared queue, done properly
+  quote: '**Conflicts are settled'
+  item: Activity timeline shows who did what
+  issue: 332
+  issue_state: closed
+  modules:
+  - room_activity
+  reached: 'yes'
+  status: delivered
+  note: ''
+  evidence: tests/test_major_browser_journeys_mesh_activity.py::test_activity_filter_narrows_the_log_and_explains_an_empty_filter
+- section: 5. The shared queue, done properly
+  quote: '**Conflicts are settled'
+  item: Vote priority
+  issue: 326
+  issue_state: open
+  modules:
+  - queue_votes
+  reached: 'no'
+  status: deferred by owner
+  note: VISION.md defers it.
+- section: 5. The shared queue, done properly
+  quote: '**Conflicts are settled'
+  item: Fair turns
+  issue: 327
+  issue_state: open
+  modules: []
+  reached: 'no'
+  status: deferred by owner
+  note: VISION.md defers it.
+- section: 5. The shared queue, done properly
+  quote: '**Conflicts are settled'
+  item: Control lease
+  issue: 331
+  issue_state: open
+  modules:
+  - control_lease
+  reached: 'no'
+  status: deferred by owner
+  note: VISION.md defers it.
+- section: 5. The shared queue, done properly
+  quote: '**Conflicts are settled'
+  item: Undo the last queue edit
+  issue: 328
+  issue_state: open
+  modules:
+  - queue_undo
+  reached: 'no'
+  status: deferred by owner
+  note: VISION.md defers it.
+- section: 5. The shared queue, done properly
+  quote: Movie-night vote
+  item: Movie-night vote
+  issue: 392
+  issue_state: open
+  modules:
+  - movie_poll
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 5. The shared queue, done properly
+  quote: Movie-night vote
+  item: House radio when the queue runs dry
+  issue: 379
+  issue_state: closed
+  modules:
+  - radio
+  reached: 'no'
+  status: module-only
+  note: No module under src/ was found importing it, now or in history.
+- section: 6. Phones and tablets feel native, without an app
+  quote: Installable PWA
+  item: Installable web app
+  issue: 341
+  issue_state: open
+  modules:
+  - portal_pwa
+  - pwa_manifest
+  reached: 'yes'
+  status: partial
+  note: Browser journey on loopback only (tests/test_pwa_browser.py); LAN http phones are not a secure
+    context.
+- section: 6. Phones and tablets feel native, without an app
+  quote: Installable PWA
+  item: Share target
+  issue: 382
+  issue_state: open
+  modules:
+  - share_target
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 6. Phones and tablets feel native, without an app
+  quote: '**#430'
+  item: Lock-screen and headphone controls
+  issue: 430
+  issue_state: closed
+  modules:
+  - portal
+  reached: 'yes'
+  status: partial
+  note: Page script tested under node (tests/test_media_session_portal.py), not in a browser journey;
+    no real phone.
+- section: 6. Phones and tablets feel native, without an app
+  quote: '**#431'
+  item: Screen wake lock and picture-in-picture
+  issue: 431
+  issue_state: closed
+  modules:
+  - portal
+  - portal_screen_page
+  reached: 'yes'
+  status: partial
+  note: Page-level contract tests only; pip_support is not reached.
+- section: 6. Phones and tablets feel native, without an app
+  quote: Watch together
+  item: Watch together and private listening on personal screens
+  issue: 373
+  issue_state: open
+  modules:
+  - portal_screens
+  - sync_session
+  reached: partly
+  status: partial
+  note: Browser screens work; synced watch-along (sync_session) is not reached.
+- section: 6. Phones and tablets feel native, without an app
+  quote: Offline downloads
+  item: Offline downloads
+  issue: 369
+  issue_state: open
+  modules:
+  - offline_rules
+  reached: 'no'
+  status: not built
+  note: offline_rules is not reached; a share link downloads one file but keeps no offline library.
+- section: 6. Phones and tablets feel native, without an app
+  quote: Offline downloads
+  item: Photo slideshows
+  issue: 381
+  issue_state: open
+  modules: []
+  reached: 'no'
+  status: not built
+  note: ''
+- section: 6. Phones and tablets feel native, without an app
+  quote: Offline downloads
+  item: Lyrics
+  issue: 378
+  issue_state: closed
+  modules:
+  - lyrics_sync
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 7. Everyday intelligence (local only)
+  quote: Per-person Continue Watching
+  item: Per-person Continue Watching
+  issue: 365
+  issue_state: open
+  modules:
+  - person_resume
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 7. Everyday intelligence (local only)
+  quote: Per-person Continue Watching
+  item: Series and next episode
+  issue: 368
+  issue_state: open
+  modules:
+  - series_model
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 7. Everyday intelligence (local only)
+  quote: Per-person Continue Watching
+  item: Intro skip
+  issue: 377
+  issue_state: open
+  modules:
+  - skip_segments
+  - portal_room_core
+  reached: 'no'
+  status: module-only
+  note: The page has a Skip intro button (#9330, still open), but only portal_room_core publishes skip_marks
+    and only the legacy cast_host imports that. No audio matching.
+- section: 7. Everyday intelligence (local only)
+  quote: Per-person Continue Watching
+  item: Accessibility that follows the person
+  issue: 389
+  issue_state: open
+  modules: []
+  reached: 'no'
+  status: not built
+  note: ''
+- section: 7. Everyday intelligence (local only)
+  quote: Per-person Continue Watching
+  item: Night mode
+  issue: 390
+  issue_state: open
+  modules:
+  - settings_catalog
+  - night_mode
+  reached: partly
+  status: partial
+  note: An audio 'Night' preset exists; the night_mode module is not reached.
+- section: 7. Everyday intelligence (local only)
+  quote: '**#432'
+  item: Who's home presence
+  issue: 432
+  issue_state: open
+  modules: []
+  reached: 'no'
+  status: not built
+  note: ''
+- section: 7. Everyday intelligence (local only)
+  quote: '**#433'
+  item: House memory
+  issue: 433
+  issue_state: open
+  modules:
+  - house_history
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 7. Everyday intelligence (local only)
+  quote: '**#433'
+  item: Privacy modes for shared history
+  issue: 329
+  issue_state: open
+  modules:
+  - privacy_modes
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 8. Open and integrable
+  quote: '**#434'
+  item: Published API and CLI over it
+  issue: 434
+  issue_state: closed
+  modules:
+  - api_spec
+  - house_cli
+  reached: 'yes'
+  status: partial
+  note: OpenAPI drift is tested; no CLI-to-daemon behavioural test was found.
+- section: 8. Open and integrable
+  quote: Home Assistant
+  item: Home Assistant via MQTT
+  issue: 383
+  issue_state: open
+  modules:
+  - ha_mqtt
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 8. Open and integrable
+  quote: Home Assistant
+  item: HDMI-CEC TV wake
+  issue: 384
+  issue_state: open
+  modules:
+  - cec_control
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 8. Open and integrable
+  quote: '**#435'
+  item: Importers and exporters
+  issue: 435
+  issue_state: open
+  modules:
+  - exporters
+  - importers
+  - music_import
+  reached: 'yes'
+  status: partial
+  note: Modules are reached; watched-state import from Jellyfin, Plex or Kodi was not verified end to
+    end.
+- section: 8. Open and integrable
+  quote: Radio and podcasts
+  item: Radio and podcasts
+  issue: 380
+  issue_state: open
+  modules:
+  - radio_podcasts
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: 8. Open and integrable
+  quote: Radio and podcasts
+  item: Request board
+  issue: 391
+  issue_state: open
+  modules:
+  - requests_board
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: A day in the life
+  quote: 07:00
+  item: Alarm fades in radio on a room speaker
+  issue: 385
+  issue_state: open
+  modules:
+  - radio_podcasts
+  reached: 'no'
+  status: not built
+  note: ''
+- section: A day in the life
+  quote: 07:40
+  item: Move playback to another room
+  issue: 372
+  issue_state: open
+  modules:
+  - follow_me
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: A day in the life
+  quote: '12:30'
+  item: A woken laptop rejoins with its library
+  issue: 367
+  issue_state: open
+  modules:
+  - headless_mesh
+  - library_replication
+  reached: 'yes'
+  status: partial
+  note: Mesh rejoin is tested with fakes only.
+- section: A day in the life
+  quote: '17:00'
+  item: Download episodes to a phone and report progress back
+  issue: 369
+  issue_state: open
+  modules: []
+  reached: 'no'
+  status: not built
+  note: ''
+- section: A day in the life
+  quote: '19:30'
+  item: Quiet hours cap volume and block films
+  issue: 375
+  issue_state: open
+  modules:
+  - house_rules
+  - kids_limits
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: A day in the life
+  quote: '20:00'
+  item: Guests join by QR, share songs, one computer transcodes
+  issue: 382
+  issue_state: open
+  modules:
+  - portal
+  - portal_uploads
+  reached: 'yes'
+  status: partial
+  note: Joining, uploading and the queue work; share-from-app and transcode on another node do not.
+- section: A day in the life
+  quote: '22:30'
+  item: Movie vote and watch-along
+  issue: 392
+  issue_state: open
+  modules:
+  - movie_poll
+  - sync_session
+  reached: 'no'
+  status: module-only
+  note: ''
+- section: A day in the life
+  quote: '23:15'
+  item: Another computer takes over a stream
+  issue: 10056
+  issue_state: open
+  modules:
+  - drain
+  reached: 'no'
+  status: not built
+  note: Planned for 2.10. Owner approval of the handoff plan is pending.
+- section: A day in the life
+  quote: 01:00
+  item: Guest names, uploads and votes expire
+  issue: null
+  issue_state: none
+  modules:
+  - portal
+  - portal_uploads
+  reached: 'yes'
+  status: partial
+  note: Sessions expire after eight hours; expiry of uploads and votes was not verified.

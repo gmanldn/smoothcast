@@ -8,26 +8,35 @@ from collections.abc import Callable
 
 import guest_messages
 from headless_mesh_cast import HeadlessMeshCastMixin
+from headless_portal_subtitles import SUBTITLE_OPERATIONS, HeadlessSubtitlesMixin
 from headless_portal_youtube import HeadlessYouTubeMixin
 from headless_takeover import Caster
+from headless_portal_transport import NO_RECEIVER_REASON, OWNER_LOAD_WAIT, STILL_STARTING
 import portal_cast_upload
 import portal_dispatch
 import portal_host_ops
 import portal_external_identify
 import portal_host_receivers
 import portal_sender_http
+import portal_transcript
 from cast_portal_queue import PortalQueueController
 from portal_errors import PortalRequestError
 from settings import RoomSettings
 
-TRANSPORT_OPERATIONS = frozenset({"play_pause", "stop", "seek", "volume", "mute"})
+TRANSPORT_OPERATIONS = frozenset({"play_pause", "stop", "seek", "volume", "mute", "subtitle_toggle"})
 
 
-class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessYouTubeMixin):
+class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYouTubeMixin):
     """Operation dispatch, host settings and upload casting."""
 
     def dispatch(self, scheduler) -> Callable[[str, dict], object]:
         def run(operation: str, payload: dict) -> object:
+            # Guest polls read beside the owner queue. The first one, before the engine
+            # exists, still queues so only the owner thread ever constructs it.
+            if (operation == "transcript" and payload.get("op") in portal_transcript.READS
+                    and payload.get("_portal_host") is False and not self._closing
+                    and getattr(self, "_speech", None) is not None):
+                return portal_transcript.follow(self, payload)
             return portal_dispatch.dispatch(self, operation, payload, scheduler=scheduler)
         return run
 
@@ -96,6 +105,21 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessYouTubeMixin):
                 except PortalRequestError:
                     pass  # reported through the room's last error and its recovery offer
 
+    def _ab_repeat(self, op: object) -> str:
+        """Mark or clear the A-B loop (#9611); the same fenced room route as Seek."""
+        if op not in ("mark_a", "mark_b", "clear"):
+            raise PortalRequestError(400, "A–B loop requires mark_a, mark_b or clear")
+        reply = self.owner.handle("ab_repeat", {"op": op}, load_wait=OWNER_LOAD_WAIT)
+        self._publish_portal_status()
+        if reply.get("accepted"):
+            return reply["message"]
+        reason = reply.get("reason")
+        raise PortalRequestError(409, reply.get("message") or (
+            STILL_STARTING if reason == "loading"
+            else NO_RECEIVER_REASON if reason == "no_receiver_owner"
+            else "This stream cannot be looped from SmoothCast" if reason == "not_seekable"
+            else "There is nothing playing"))
+
     def set_selection(self, path: str) -> None:
         """Select a cast-now upload, adding it to Up Next for its guest if needed."""
         if path not in self.queue:
@@ -126,7 +150,7 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessYouTubeMixin):
         if operation == "settings_shared_read":
             return portal_host_ops.settings_shared_read(self.cfg)
         if operation in {"settings_read", "settings_update", "room_rename"}:
-            portal_host_ops.require_host(server, key, portal_host_ops.HOST_ONLY_SETTINGS)
+            guest_keys = portal_host_ops.authorise_settings(server, key, operation, payload)
             if operation == "settings_read":
                 return portal_host_ops.settings_read(self.cfg)
             if operation == "room_rename":
@@ -136,11 +160,15 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessYouTubeMixin):
                     # Retry an earlier unconfirmed write, even if the in-memory name is unchanged.
                     self._save(self.cfg)
                 return renamed
-            return portal_host_ops.settings_update(self.cfg, payload, save=self._save)
+            values = portal_host_ops.settings_update(self.cfg, payload, save=self._save)
+            self.owner.audio_settings_changed()
+            return values if guest_keys is None else {k: v for k, v in values.items() if k in guest_keys}
         if operation == "host_receivers":
             return portal_host_receivers.apply(self, payload)
         if operation == "music_autogain":
-            return portal_host_ops.music_autogain(self.cfg, payload, save=self._save)
+            message = portal_host_ops.music_autogain(self.cfg, payload, save=self._save)
+            self.owner.audio_settings_changed()
+            return message
         if operation == "upload_target":
             return self._portal_upload_target()
         if operation in portal_external_identify.OPERATIONS:
@@ -151,6 +179,12 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessYouTubeMixin):
             return self._cast_upload(payload)
         if operation == "status":
             return self.status()
+        if operation == "transcript":
+            return portal_transcript.apply(self, payload)
+        if operation in SUBTITLE_OPERATIONS:
+            return self._subtitle_command(operation, payload)
+        if operation == "ab_repeat":
+            return self._ab_repeat(payload.get("op"))
         if operation in TRANSPORT_OPERATIONS:
             return self._transport(operation, payload)
         if operation == "recover":  # the room page's one-click recovery (#3579, #3062)

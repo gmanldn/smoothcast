@@ -30,25 +30,30 @@ import portal_commands
 import portal_cover
 import portal_cover_cache
 import portal_preview
+import portal_transcript
 import portal_dispatch
 import portal_loopback
 import lan_sweep
 import portal_status
 import portal_uploads
+import session_meter
+import skip_segments
 from cast_portal_queue import PortalQueueMixin, playing_queue_id, up_next_title
 import config_defaults
 import settings
 import paths
+import subtitle_engine
 from config_persistence import configure, flush_config, load_config, save_config
 import headless_discovery
 import headless_external
 import state_labels
+import task_runtime
 from headless_owner import HeadlessOwner
 from headless_portal_ops import TRANSPORT_OPERATIONS, HeadlessOpsMixin  # noqa: F401
 from headless_portal_preview import HeadlessPreviewMixin
 from headless_portal_transport import NO_RECEIVER_REASON, HeadlessTransportMixin  # noqa: F401
 from headless_recovery import UNREACHABLE
-from portal_errors import PortalRequestError
+from portal_errors import PortalRequestError, QUEUE_NOT_SAVED
 
 
 
@@ -65,6 +70,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     _upload_contributor: str | None = None  # the guest behind the cast-now upload (#3507)
     _entry_name: object | None = None  # the house entry name, set by HostedPortal (room_presence)
     _cast_accepted: tuple[tuple, float] | None = None  # ((item, LOAD generation), monotonic) (#4000)
+    _last_length: tuple[str, float] | None = None  # (item, seconds) last shown; bridges a restart (#9085)
 
     def toast(self, message: str, *, error: bool = False) -> None:
         """The desktop's toast, as a stderr line: copy and queue paths report through it."""
@@ -151,14 +157,41 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     def _device_host(self, _device: str) -> str:
         return str(self.owner.receiver_view()["host"] or "")
 
+    def _portal_run_async(self, work, done, failed) -> None:
+        """Run a peer copy off the request; the daemon has no ``ui_async`` owner loop (#9318)."""
+        def job(_scope) -> None:
+            self._publish_portal_status()       # the page shows the copy while it runs
+            try:
+                result = work()
+            except Exception as exc:  # noqa: BLE001 - reported to the copy's receipt
+                with self._lock:
+                    failed(exc)
+            else:
+                with self._lock:
+                    done(result)
+            self._publish_portal_status()       # and its outcome: nothing else would
+
+        runtime = task_runtime.shared()
+        if runtime.spawn_daemon("portal-copy", runtime.scope(), job) is None:
+            raise PortalRequestError(503, "The room is shutting down; the copy did not start.")
+
     # -- queue, backed by the shared RoomService ----------------------------
     @property
     def queue(self) -> list[str]:
         return [row["item"] for row in self.owner.room.snapshot()["queue"]["items"]]
 
+    def held_items(self) -> list[str]:
+        """Up Next plus whatever is on the TV, whoever controls it (guest upload tidy)."""
+        room = self.owner.room.snapshot()
+        items = [row["item"] for row in room["queue"]["items"]]
+        state = room["playback"]
+        return [*items, state["item"]] if state["item"] and state["status"] != "idle" else items
+
     def _queue_command(self, kind: str, **fields) -> bool:
-        ok = bool(self.owner.room.command(
-            {"kind": kind, "key": secrets.token_hex(8), **fields})["ok"])
+        result = self.owner.room.command({"kind": kind, "key": secrets.token_hex(8), **fields})
+        if result.get("reason") in QUEUE_NOT_SAVED:
+            raise PortalRequestError(503, QUEUE_NOT_SAVED[result["reason"]])
+        ok = bool(result["ok"])
         if ok:
             if kind in {"remove", "clear"}:
                 self._forget_removed_mesh_copies()
@@ -234,10 +267,14 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
             "The receiver did not accept this media. Check the TV and try again.")
 
     def _step(self, offset: int) -> None:
+        if offset > 0 and self.owner.just_advanced():
+            return  # this Next meant the item the queue just left
         queue, current = self.queue, self.now_playing
-        if current not in queue:
-            raise PortalRequestError(409, "There is no item in that direction")
-        index = queue.index(current) + offset
+        if current in queue:
+            index = queue.index(current) + offset
+        else:  # removed while playing: Next still knows what followed it (#5990)
+            following = self.owner.room.successors.after(current, queue) if offset > 0 else None
+            index = queue.index(following) if following else -1
         if not 0 <= index < len(queue):
             raise PortalRequestError(409, "There is no item in that direction")
         reason = self._cast_path(queue[index], 0.0)
@@ -254,13 +291,17 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     def status(self) -> dict:
         room = self.owner.room.snapshot()["playback"]
         active = room["owner"] == "core" and room["status"] != "idle"
-        confirmed = self.owner.playback_duration(room["item"]) if active else 0.0
         item = room["item"]
         self._youtube_metadata.sync(([item] if active and item not in self.queue else []) + self.queue)
+        youtube = self._youtube_metadata.view(item) if active else {}
+        if youtube.get("duration"):
+            self.owner.note_length(item, youtube["duration"])
+        confirmed = self.owner.playback_duration(item) if active else 0.0
+        if confirmed > 0:  # the queue row shows the length Now Playing shows
+            self.queue_durations[item] = confirmed
         queue = self._portal_queue_status()
         name = getattr(self, "_portal_queue_display_names", {}).get(item)
         loaded = self.owner.preview_media(item) if active else None
-        youtube = self._youtube_metadata.view(item) if active else {}
         title = youtube.get("title") or (up_next_title(item, loaded[1] if loaded else None, name) if item else "")
         display = self.owner.playback_display(item) if active else None
         position, rate, observed = display if display is not None else (room["position"], 1.0, None)
@@ -278,6 +319,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
             cast_first_paint.known_duration(self, item))
         if active and confirmed <= 0 and youtube.get("duration"):
             duration, provisional = youtube["duration"], True
+        duration, provisional = self._keep_length(item if active else None, duration, provisional)
         # The clock runs from the first starting frame of this LOAD, however the play
         # arrived (page, local socket, recovery); it is forgotten once the LOAD settles.
         load = (item, getattr(self.owner, "_load_generation", None))
@@ -312,9 +354,15 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 "source_start": source_start,
                 "duration_provisional": provisional, "starting": starting,
                 "starting_age_ms": starting_age_ms,
-                "can_play_pause": active, "queue": queue, "queue_total": len(queue),
+                "can_play_pause": active, "can_toggle_subtitles": self.owner.youtube_captions() is not None,
+                "can_set_captions": self.owner.youtube_captions() is not None,
+                "queue": queue, "queue_total": len(queue),
                 "queue_revision": self._portal_observe_queue(), **self.receivers.view(),
+                "library_copies": self._portal_copy_status(),
                 "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None,
+                "levels": self.owner.playback_levels(item) if active else None,
+                "levels_note": self.owner.levels_note(item) if active else None,
+                "ab_repeat": self.owner.ab_repeat_view(),
                 "external": None, "loopback_notice": getattr(self, "loopback_notice", None)}
         external = self.receivers.relabel(self._external_status(active))
         doc["external_app_presence"] = (self.receivers.relabel(self.owner.external.app_presence())
@@ -329,11 +377,33 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                        can_play_pause=external["can_pause"], external=external)
             if self.owner.bound_port() is None:  # a discovered receiver: its own volume
                 doc.update(volume=external["volume"], muted=self.owner.external.muted())
+        casting = external or doc["external_app_presence"]
+        if casting and not casting.get("levels"):  # say why, never just empty bars
+            doc["levels_note"] = session_meter.external_note(casting.get("app"), playing=external is not None)
         watch = getattr(self, "external_watch", None)
         if watch is not None:  # every observed receiver; the portal keeps these host-only
             doc["external_devices"] = watch.devices.snapshot(self._bound_display_name)
+        if active and external is None:
+            doc.update(self._subtitle_status(item))
+            if loaded:  # chapter jumps and Skip intro, from the verified loaded file (#9330)
+                doc.update(skip_segments.room_fields(
+                    loaded[1].chapters, loaded[1].duration,
+                    settings.PlaybackSettings.from_config(self.cfg).skip_intro_auto))
         self._publish_preview(doc, room["item"] if active else None)
         return doc
+
+    def _keep_length(self, item: str | None, duration: float, provisional: bool) -> tuple[float, bool]:
+        """A retry or restart of the same file must not lose its length while preparing:
+        the last one shown stands in, provisional and never seekable, until the LOAD reports."""
+        if item is None:
+            if self.owner.recovery.pending is None:  # stopped or finished: forget it
+                self._last_length = None
+            return duration, provisional
+        if duration > 0:
+            self._last_length = (item, duration)
+        elif self._last_length is not None and self._last_length[0] == item and self.owner.loading():
+            return self._last_length[1], True
+        return duration, provisional
 
     def _bound_display_name(self, key: str) -> str | None:
         port = self.owner.bound_port()
@@ -341,6 +411,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
 
     def _publish_portal_status(self) -> None:
         self._crawl_sync()
+        portal_transcript.watch(self)  # no page needs to be open for a Stop to be noticed
         self._portal_status.publish(self.status())
 
 
@@ -383,6 +454,7 @@ class HostedPortal:
         self.publish()
         uploads = portal_uploads.UploadManager(
             active_playback_path=lambda: host.now_playing)
+        uploads.live_queue = host.held_items
         uploads.set_receiving(lambda event, path, title, size: (
             host._portal_queue_announce(path, title, size) if event == "add"
             else host._portal_queue_unannounce(path)))
@@ -497,6 +569,8 @@ class HostedPortal:
             self.host._save(self.host.cfg)
 
     def close(self) -> None:
+        if self.host._speech is not None:
+            self.host._speech.close()
         self.host._closing = True
         self.host.close_queue_crawl()
         self.server.preview_bridge.publish(None, allow_decode=False)
@@ -521,7 +595,8 @@ class HostedPortal:
         flush_config()
 
 
-def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
+def serve(owner: HeadlessOwner, env: Mapping[str, str],
+          names: Mapping[str, str] | None = None) -> HostedPortal | None:
     """Host the portal over *owner* when the env asks for it (else touch nothing)."""
     address = bind_address(env)
     if address is None:
@@ -532,8 +607,10 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
     hermetic = env.get("SMOOTHCAST_TEST_CONTEXT") == "1"
     host = HeadlessPortalHost(owner, scan_source=headless_discovery.scan_source_from_env(env),
                               observer_factory=(lambda _kind, _device: None) if hermetic else None)
+    host._portal_queue_display_names = dict(names or {})  # before the first publish (#9687)
     if not hermetic:
         from media_knowledge import MediaKnowledge
+        subtitle_engine.sweep_captions()
         owner.external.remember_pauses(paths.state_dir() / "external-paused.json")
         owner.external.duration_cache = MediaKnowledge(
             paths.data_dir() / "media-knowledge" / "metadata.sqlite3")

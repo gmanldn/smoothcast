@@ -19,6 +19,8 @@ from typing import Callable
 
 import fingerprint
 import egress
+import house_verify
+from house_verify import FetchError, Interrupted
 import pending_copies
 import store
 
@@ -27,10 +29,6 @@ TIMEOUT = 10.0
 MIN_FREE_BYTES = 1024 * 1024 * 1024
 _RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+)")
 _SAFE_SUFFIX = re.compile(r"\.[A-Za-z0-9]{1,5}")
-
-
-class FetchError(Exception):
-    """A user-presentable reason the file could not be fetched."""
 
 
 def cache_path(dest_dir: Path, key: str, suffix: str) -> Path:
@@ -46,11 +44,19 @@ def cached(dest_dir: Path, key: str, suffix: str) -> Path | None:
     if not path.is_file():
         return None
     try:
-        if fingerprint.quick_hash(path) == key:
-            os.utime(path)                       # recently used survives eviction longest
-            return path
+        verified = fingerprint.quick_hash(path) == key
     except OSError:
-        pass
+        verified = False
+    if verified:
+        # LRU maintenance is advisory: a failed timestamp update does not
+        # invalidate verified bytes or justify another peer transfer.
+        try:
+            os.utime(path)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            pass
+        return path
     path.unlink(missing_ok=True)
     return None
 
@@ -88,6 +94,7 @@ def _publish_verified(part: Path, final: Path, cancelled: Callable[[], bool]) ->
         raise FetchError("Cancelled.")
     try:
         store.promote_file(part, final, keep_source=True)
+        house_verify.marker(part).unlink(missing_ok=True)
     except OSError as exc:
         raise FetchError("The copied file could not be saved.") from exc
     return final
@@ -119,6 +126,7 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
     # A shutdown after the last byte (or failed atomic rename) leaves a
     # complete partial. Recover it without an EOF Range request or re-copy.
     if _complete_partial(part, key):
+        house_verify.verify(url, key, part, connect)
         return _publish_verified(part, final, cancelled)
     try:
         target = egress.check_url(url, schemes=("http",), allow_lan=True, allow_loopback=True,
@@ -139,17 +147,20 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
             conn.request("GET", f"/mesh/file/{key}", headers=headers)
             reply = conn.getresponse()
             if reply.status == 416 and have:       # stale/oversized partial: start over
-                part.unlink(missing_ok=True)
+                house_verify.discard(part)
                 have = 0
                 continue
+            if reply.status in (429, 503):
+                raise Interrupted("The other computer is busy; the copy will carry on shortly.")
             if reply.status not in (200, 206):
                 raise FetchError("The other computer no longer has that file.")
             if reply.status == 200 and have:        # server ignored Range: restart cleanly
-                part.unlink(missing_ok=True)
+                house_verify.discard(part)
                 have = 0
             total = _response_total(reply, have)
             if shutil.disk_usage(dest_dir).free < total - have + min_free:
                 raise FetchError("There isn't enough free disk space to copy that file.")
+            house_verify.note(part, reply)
             with open(part, "ab") as out:
                 while have < total:
                     if cancelled():
@@ -176,10 +187,10 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
             break
         except (OSError, ValueError, HTTPException) as exc:
             if getattr(exc, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
-                part.unlink(missing_ok=True)  # retrying cannot help, and the partial holds the space
+                house_verify.discard(part)  # retrying cannot help, and the partial holds the space
                 raise FetchError("There isn't enough free disk space to copy that file.") from exc
             if attempt == 3:
-                raise FetchError("The copy was interrupted; try again when the other "
+                raise Interrupted("The copy was interrupted; try again when the other "
                                  "computer is reachable.") from exc
             have = part.stat().st_size if part.exists() else 0
             time.sleep(0)
@@ -190,10 +201,11 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
         raise FetchError("Cancelled.")
     try:
         if fingerprint.quick_hash(part) != key:
-            part.unlink(missing_ok=True)
+            house_verify.discard(part)
             raise FetchError("The file changed on the other computer; search again.")
     except OSError as exc:
         raise FetchError("The copied file could not be read.") from exc
+    house_verify.verify(url, key, part, connect)
     return _publish_verified(part, final, cancelled)
 
 
@@ -206,7 +218,7 @@ def evict(dest_dir: Path, budget_bytes: int, keep: set[str] | None = None) -> li
     except OSError:
         return []
     for path in listing:
-        if path.name.endswith(".part") or pending_copies.owns_file(path.name):
+        if path.name.endswith((".part", ".part" + house_verify.MARK)) or pending_copies.owns_file(path.name):
             continue
         try:
             info = path.lstat()      # a link is never a cache file: do not count or follow its target

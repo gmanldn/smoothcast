@@ -74,6 +74,7 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/search/magnets/stream", "search_magnets_stream",
           throttle="mutation", body_schema="MagnetSearch"),
     _post("/api/find/suggest", "find_suggest", throttle="suggest", body_schema="FindSuggest"),
+    _post("/api/find/playlist", "find_playlist", throttle="mutation", body_schema="FindPlaylist"),
     _post("/api/find/watch", "find_watch", throttle="mutation", body_schema="FindWatch"),
     _get("/api/settings/tmdb", "tmdb_settings", throttle="read"),
     _post("/api/settings/tmdb", "tmdb_settings_update", throttle="mutation", body_schema="TmdbKey"),
@@ -83,6 +84,7 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/settings", "settings_update", throttle="mutation", body_schema="HostSetting"),
     _get("/api/settings/shared", "settings_shared", throttle="read"),
     _get("/api/settings/magnets", "magnet_settings", throttle="read"),
+    _get("/api/find/links", "find_links", throttle="read"),
     _post("/api/import", "state_import", throttle="mutation", body_schema="StateImport"),
     _post("/api/settings/magnets", "magnet_settings_update", throttle="mutation", body_schema="MagnetSettings"),
     _post("/api/action", "action", throttle="mutation", body_schema="Action"),
@@ -92,6 +94,7 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/room/rename", "room_rename", throttle="mutation", body_schema="RoomName"),
     _post("/api/room/access", "room_access", throttle="mutation", body_schema="RoomAccess"),
     _post("/api/receivers", "host_receivers", throttle="mutation", body_schema="HostReceiver"),
+    _post("/api/transcript", "transcript", throttle="read", body_schema="Transcript"),
     _get("/api/link-jobs/watch", "link_jobs_watch", throttle="read"),
     _get("/api/link-jobs/thumbnail", "youtube_queue_image", throttle="read"),
     _post("/api/link-jobs", "link_jobs", throttle="mutation", body_schema="LinkStart"),
@@ -124,6 +127,7 @@ ROUTES: tuple[Route, ...] = (
     _get("/api/flows", "flows", throttle="read"),
     _post("/api/survey", "survey_prefs", throttle="mutation", body_schema="SurveyPrefs"),
     _get("/screen", "screen_page", auth=False),
+    _get("/donate", "donate_page", auth=False),
     _get("/share/", "share_download", prefix=True, auth=False),
     # Companion extension (#4241): session cookie checked by portal_sender_http, which
     # also admits a browser-extension Origin; the CSRF token is still required.
@@ -151,6 +155,22 @@ def match(method: str, path: str, routes: tuple[Route, ...] = ROUTES) -> Route |
         if r.prefix and prefix_hit is None and path.startswith(r.path):
             prefix_hit = r
     return prefix_hit
+
+
+# One path, read and change operations (#9022): the handler charges these after it parses the body.
+BODY_THROTTLED = frozenset({"update_apply", "mix_projects"})
+_UPDATE_READS = frozenset({"threads", "failures", "console", "store_notice"})
+
+
+def body_throttle(handler: str, body: dict) -> str:
+    """``view`` only for a listed read-only operation; everything else is a ``mutation``."""
+    action, op = body.get("action"), body.get("op")
+    if handler == "mix_projects":
+        read = op in ("list", "get")
+    else:
+        read = ((isinstance(action, str) and action in _UPDATE_READS)
+                or (action in ("playback", "folders") and op == "state"))
+    return "view" if read else "mutation"
 
 
 def public_paths(routes: tuple[Route, ...] = ROUTES) -> set[str]:

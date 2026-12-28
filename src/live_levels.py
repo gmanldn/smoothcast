@@ -6,7 +6,9 @@ is a normal answer, never a delay.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import itertools
 import math
 import time
 from collections.abc import Iterable
@@ -17,6 +19,11 @@ PEAK_HOLD_S = 1.5   # how long the peak tick lingers before it decays to the lev
 CLIP_HOLD_S = 2.5   # how long a clipped sample keeps the clip mark
 CLIP_DB = -1.0      # a peak at or above this counts as a clip
 STALE_S = 3.0       # no fresh window for this long -> honest "no data" (must exceed CLIP_HOLD_S)
+FRAME_S = 0.1       # spacing of the look-ahead frames the page animates through
+FRAMES = 140        # 14 s: outlasts the 10 s status resend plus one publish period
+# Never reused: every session builds a new Sampler, and a page refuses one generation
+# naming two sources. Clock-seeded so a restarted daemon does not repeat one either.
+_GENERATIONS = itertools.count(int(time.time() * 1000))
 
 
 def _clamp(value: object, floor: float) -> float:
@@ -30,11 +37,23 @@ def _clamp(value: object, floor: float) -> float:
     return max(floor, min(0.0, number))
 
 
+def _compressor_static_gain(args: str) -> float | None:
+    """Uncompressed dry/wet amplitude gain, including makeup."""
+    options = dict(item.partition("=")[::2] for item in args.split(":"))
+    try:
+        makeup, mix = float(options.get("makeup", "1")), float(options.get("mix", "1"))
+    except (ValueError, OverflowError):
+        return None
+    if not 1.0 <= makeup <= 64.0 or not 0.0 <= mix <= 1.0:
+        return None
+    return (1.0 - mix) + mix * makeup  # the checked ranges keep this finite and >= 1
+
+
 def compressor_stage(chain: object) -> dict | None:
     """The static post-compressor gain of a compressor-only chain, else None.
 
     Only a chain of exactly one ``acompressor`` plus plain ``volume=<dB>`` and
-    ``alimiter`` stages has a single declared makeup/output gain. Multiband
+    ``alimiter`` stages (``aformat`` adds no gain) has a single declared makeup/output gain. Multiband
     (``mcompand``) or EQ chains have none, so no reduction is claimed for them.
     """
     if not isinstance(chain, (list, tuple)):
@@ -44,19 +63,43 @@ def compressor_stage(chain: object) -> dict | None:
         name, _, args = str(part).partition("=")
         if name == "acompressor":
             seen += 1
-            options = dict(item.partition("=")[::2] for item in args.split(":"))
-            try:
-                makeup = 20.0 * math.log10(float(options.get("makeup", "1")))
-            except (ValueError, OverflowError):
+            gain = _compressor_static_gain(args)
+            if gain is None:
                 return None
+            makeup = 20.0 * math.log10(gain)
         elif name == "volume" and args.endswith("dB"):
             try:
                 output += float(args[:-2])
-            except ValueError:
-                return None
-        elif name != "alimiter":
+            except (ValueError, OverflowError):
+                return None  # a non-finite total is rejected below
+        elif name not in ("alimiter", "aformat"):
             return None
-    return {"makeup_db": makeup, "output_gain_db": output} if seen == 1 else None
+    return {"makeup_db": makeup, "output_gain_db": output} if seen == 1 and math.isfinite(makeup + output) else None
+
+
+def reference_chain(chain: object) -> list[str] | None:
+    """``chain`` with its compressors and limiters bypassed, static makeup kept.
+
+    Comparing its level with the full chain's measures the real gain reduction of any
+    chain (multiband and EQ included). None when the chain has no compressor.
+    (``mcompand`` band makeup is not separable, so multiband reads slightly low.)
+    """
+    if not isinstance(chain, (list, tuple)):
+        return None
+    out, seen = [], False
+    for part in chain:
+        name, _, args = str(part).partition("=")
+        if name == "acompressor":
+            seen = True
+            gain = _compressor_static_gain(args)
+            if gain is None:
+                return None
+            out.append(f"volume={gain:.4f}")
+        elif name == "mcompand":
+            seen = True
+        elif name != "alimiter":
+            out.append(str(part))
+    return out if seen else None
 
 
 def _gain_reduction(net_db: float, stage: object) -> float | None:
@@ -70,11 +113,9 @@ def _gain_reduction(net_db: float, stage: object) -> float | None:
         return None
     try:
         static = float(stage["makeup_db"]) + float(stage["output_gain_db"])
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
-    if not math.isfinite(static):
-        return None
-    return round(max(0.0, min(-FLOOR_DB, static - net_db)), 1)
+    return round(max(0.0, min(-FLOOR_DB, static - net_db)), 1) if math.isfinite(static) else None
 
 
 class Meter:
@@ -87,9 +128,9 @@ class Meter:
     def __init__(self, *, floor: float = FLOOR_DB, clock=time.monotonic) -> None:
         self._floor = float(floor)
         self._clock = clock
-        self._reset_state()
+        self.reset()
 
-    def _reset_state(self) -> None:
+    def reset(self) -> None:
         self._l = self._r = self._floor
         self._peak_l = self._peak_r = self._floor
         self._peak_at_l = self._peak_at_r = 0.0
@@ -129,6 +170,9 @@ class Meter:
                                   "net_gain_db": round(out_rms - in_rms, 1)}
                 self._dynamics["capabilities"] = {"net_gain_db": True, "gain_reduction_db": False}
                 reduction = _gain_reduction(out_rms - in_rms, stage)
+                ref = getattr(sample, "ref_rms", None)
+                if isinstance(ref, (int, float)) and type(ref) in (int, float) and math.isfinite(ref):
+                    reduction = round(max(0.0, min(-FLOOR_DB, ref - out_rms)), 1)
                 if reduction is not None:
                     self._dynamics["gain_reduction_db"] = reduction
                     self._dynamics["capabilities"]["gain_reduction_db"] = True
@@ -155,9 +199,6 @@ class Meter:
         self._updated = moment
         return True
 
-    def reset(self) -> None:
-        self._reset_state()
-
     def rest(self, now: float | None = None) -> bool:
         """Settle a metered source at the floor (paused output is silence).
 
@@ -166,7 +207,7 @@ class Meter:
         """
         if self._updated is None:
             return False
-        self._reset_state()
+        self.reset()
         self._updated = self._clock() if now is None else now
         return True
 
@@ -209,6 +250,11 @@ class Sampler:
         self.generation = 0
         self.stage: dict | None = None
 
+    def fence(self, position: float) -> dict:
+        """Names the analysed source and generation a reading belongs to."""
+        return {"source": hashlib.sha1(repr(self._key).encode()).hexdigest()[:12],
+                "position": round(float(position), 2), "generation": self.generation}
+
     def ensure(self, path: object, chain: Iterable[Any] | None, *, offset: float = 0.0,
                audio_track_index: int = 0, stage: dict | None = None) -> bool:
         """Start (or keep) the monitor for this exact source; False if it cannot."""
@@ -217,15 +263,17 @@ class Sampler:
             self.stage = stage
             return True
         self.stop()
-        self.generation += 1
+        self.generation = next(_GENERATIONS)
         self.meter.reset()  # a prior source/chain/track must never appear live
         if self._factory is None:
             from audio_monitor import AudioMonitor
             self._factory = AudioMonitor
         try:
             monitor = self._factory()
+            reference = reference_chain(list(chain or []))
             monitor.start(path, list(chain or []), offset=offset,
-                          audio_track_index=audio_track_index)
+                          audio_track_index=audio_track_index,
+                          **({} if reference is None else {"reference": reference}))
         except (OSError, ValueError, RuntimeError):
             self.monitor, self._key = None, None
             return False
@@ -239,21 +287,44 @@ class Sampler:
                 or not 0 <= position < math.inf):
             return False
         try:
-            source = hashlib.sha1(repr(self._key).encode()).hexdigest()[:12]
-            fence = {"source": source, "position": round(float(position), 2),
-                     "generation": self.generation}
             return self.meter.update(self.monitor.sample_at(float(position)), now,
-                                     fence=fence, stage=self.stage)
+                                     fence=self.fence(position), stage=self.stage)
         except (OSError, ValueError, OverflowError):
             return False
+
+    def frames(self, position: float) -> list[list]:
+        """Analysed windows from ``position`` on, one per ``FRAME_S``, for the page to play.
+
+        Each is ``[l, r, peak_l, peak_r, clip, in_l, in_r, net_db, reduction_db|None, clip_l, clip_r]``.
+        Stops at the first window not analysed yet: nothing is extrapolated.
+        """
+        series = getattr(self.monitor, "series", None)
+        if series is None:
+            return []
+        meter = Meter(floor=self.meter._floor, clock=lambda: 0.0)
+        out: list[list] = []
+        try:
+            samples = series(position, FRAME_S, FRAMES)
+        except (OSError, ValueError, OverflowError):
+            return []
+        for index, sample in enumerate(samples):
+            at = index * FRAME_S
+            if not meter.update(sample, at, stage=self.stage):
+                break
+            row = meter.payload(at)
+            if row is None:  # nothing analysed yet: stop, never extrapolate
+                break
+            dyn = row.get("dynamics", {})
+            out.append([row["l"], row["r"], row["peak_l"], row["peak_r"], int(row["clip"]),
+                        dyn.get("in_l"), dyn.get("in_r"), dyn.get("net_gain_db"),
+                        dyn.get("gain_reduction_db"), int(row["clip_l"]), int(row["clip_r"])])
+        return out
 
     def stop(self) -> None:
         monitor, self.monitor, self._key = self.monitor, None, None
         if monitor is not None:
-            try:
+            with contextlib.suppress(OSError, ValueError):
                 monitor.stop()
-            except (OSError, ValueError):
-                pass
 
 
 class Levels:
@@ -281,7 +352,13 @@ class Levels:
         """Publish only a measured window at the current position."""
         if not self._sampler.sample(position, now):
             self.meter.reset()  # a gap must not retain another position's peak or clip
-        return self.meter.payload(now)
+        payload = self.meter.payload(now)
+        # A payload survives only a numeric position; the check restates that for the type gate.
+        if payload is not None and isinstance(position, (int, float)):
+            payload["fence"] = self._sampler.fence(float(position))  # covers every frame
+            payload["frames"] = self._sampler.frames(float(position))
+            payload["frame_s"] = FRAME_S
+        return payload
 
     def resting(self, now: float | None = None) -> dict | None:
         """The paused payload: the floor for a metered source, else None.

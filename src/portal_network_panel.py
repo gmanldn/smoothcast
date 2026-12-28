@@ -250,11 +250,13 @@ _PANEL = r"""
         rememberMeshPresence(change.node_id,false);
       }else if(change.node&&typeof change.node==="object"){
         if(change.kind==="added")addTimeline(key,"Mesh feed",wasPresent===false?"A mesh computer rejoined":"A mesh computer joined");
-        else if(change.kind==="updated"&&wasPresent===true)addTimeline(key,"Mesh feed","A mesh computer's reported status changed");
+        else if(change.kind==="updated"&&wasPresent===true&&visibleChange(change.sections))addTimeline(key,"Mesh feed","A mesh computer's reported status changed");
         rememberMeshPresence(change.node_id,true);
       }
     });
   }
+  // Link ages and shared sources never reach this page; only they changing is not news.
+  function visibleChange(sections){return !Array.isArray(sections)||sections.some(name=>name!=="edges"&&name!=="sources")}
   function rememberMeshPresence(id,present){
     meshPresence.set(id,present);
     while(meshPresence.size>256)meshPresence.delete(meshPresence.keys().next().value);

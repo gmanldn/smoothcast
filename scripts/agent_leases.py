@@ -474,7 +474,8 @@ class ShipQueue:
 
 def wait_for_leases(blockers, *, budget: float, files, agent: str = "", issue: int = 0,
                     queue: ShipQueue | None = None, poll: float = SHIP_WAIT_POLL,
-                    max_poll: float | None = None, sleep=time.sleep, clock=time.monotonic, say=print) -> bool:
+                    max_poll: float | None = None, sleep=time.sleep, clock=time.monotonic, say=print,
+                    slot=None) -> bool:
     """Bounded FIFO wait until ``blockers()`` is empty and no earlier local waiter overlaps.
 
     ``blockers()`` returns one line per foreign lease still held on these files
@@ -482,22 +483,31 @@ def wait_for_leases(blockers, *, budget: float, files, agent: str = "", issue: i
     agent stays queued (so later waiters keep their place behind it) until the
     caller has its own lease and calls ``queue.leave``. False means the budget
     ran out; the reason names every holder and waiter still in the way.
+
+    A *slot* (``ship_slots.Slot``) is released before the first sleep and taken back
+    once the way is clear, then everything is checked again. Time spent queueing for
+    the slot is not charged to *budget*. On False the slot stays released.
     """
     files = set(files)
     start = clock()
     joined = False
     last: tuple = ()
     delay = poll
+    parked = False
     while True:
         held = list(blockers())
         ahead = queue.ahead(agent, files) if queue is not None else []
-        if not held and not ahead:
-            return True
-        if queue is not None and not joined:
+        if (held or ahead) and queue is not None and not joined:
             joined = queue.join(agent, issue, files) is not None
             ahead = queue.ahead(agent, files)
-            if not held and not ahead:
+        if not held and not ahead:
+            if not parked:
                 return True
+            queued_at = clock()
+            slot.take()
+            start += clock() - queued_at
+            parked, last = False, ()
+            continue  # a lease may have appeared while queueing for the slot
         waiting_on = held + [f"queued ship #{e['issue']} ({e['agent']}) waits ahead for "
                              f"{', '.join(sorted(files & set(e['files']))[:3])}" for e in ahead]
         remaining = budget - (clock() - start)
@@ -512,6 +522,10 @@ def wait_for_leases(blockers, *, budget: float, files, agent: str = "", issue: i
                 say(f"  {line}")
             last = tuple(waiting_on)
             delay = poll
+        if slot is not None and not parked:
+            say("ship slot released while waiting; it rejoins the slot queue at its original place")
+            slot.release()
+            parked = True
         sleep(min(delay, remaining))
         if max_poll is not None:
             delay = min(delay * 1.5, max_poll)

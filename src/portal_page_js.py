@@ -14,7 +14,8 @@ function showUpdateNotice(){
   // The native chooser occupies the top layer; recovery controls outside it
   // cannot be focused until it closes. Preserve all file/link drafts.
   const queueChooser=document.getElementById("queueAddDialog");
-  if(queueChooser?.open)queueChooser.close();
+  const chooserWasOpen=!!queueChooser?.open;
+  if(chooserWasOpen)queueChooser.close();
   const queueEntry=document.getElementById("openUploadEntry");
   if(queueEntry)queueEntry.disabled=true;
   // #5600: a guest watching on this device keeps their film; the page moves on when it ends.
@@ -23,16 +24,15 @@ function showUpdateNotice(){
   stopPlayhead();
   roomEvents.stop();
   void syncRemoteWakeLock();
-  document.getElementById("updateNotice").hidden=false;
-  if(retainedLocalFile()){
-    const line=document.getElementById("updateNotice").querySelector?.("p");
-    if(line)line.textContent="This page is out of date. Your local file can keep playing. Close it to allow the automatic reload, or reload now.";
-  }
+  // Ordinary rollover is never a pop-up, including when a private file holds it.
+  const notice=document.getElementById("updateNotice");
+  if(notice)notice.hidden=true;
   document.getElementById("login").hidden=true;
   // A new build cannot recreate File objects or safely replay draft writes.
   // Keep the old page available for copying input and explicit recovery.
   if(flipForward())return;
-  document.getElementById("reloadNow").focus?.({preventScroll:true});
+  showReloadPrompt();
+  if(chooserWasOpen)document.getElementById("updateBtn")?.focus?.({preventScroll:true});
   if(window.scBootReady)window.scBootReady();
   // #5512: flip forward unprompted as soon as nothing unsaved is in the way.
   const watch=setInterval(()=>{if(flipForward())clearInterval(watch)},1000);
@@ -57,11 +57,12 @@ function flipForward(){
   reloadWithGrace();return true;
 }
 window.scReloadAfterUpdate=showUpdateNotice;
-document.getElementById("reloadNow").addEventListener("click",()=>{
+window.scRequestPageReload=()=>{
   if(reloadBlocked()&&
       !window.confirm("Reloading may discard selected files or unsaved changes. Reload anyway?"))return;
   reloadWithGrace();
-});
+};
+document.getElementById("reloadNow")?.addEventListener("click",window.scRequestPageReload);
 @@PANE_FINGERPRINT_JS@@
 let silentRoll=false;
 function rollSilently(){
@@ -76,19 +77,24 @@ function rollSilently(){
   };
   if(!tryRoll()){
     const watch=setInterval(()=>{if(tryRoll())clearInterval(watch)},1000);
-    // A roll held up by casting, an upload or drafts must never leave an out-of-date tab
-    // unsignalled: the fingerprints ignore scripts and styles, so most audio-pane changes
-    // arrive here. Offer the reload without freezing the controls (not ``stalePage``).
+    // Only the existing version control reflects a prolonged wait. The
+    // compatible page keeps working; no popup, focus theft or forced reload.
     setTimeout(()=>{if(!rolled&&!stalePage)showReloadPrompt()},SILENT_ROLL_PROMPT_MS);
   }
 }
 const SILENT_ROLL_PROMPT_MS=10000;
 function showReloadPrompt(){
   const notice=document.getElementById("updateNotice");
-  if(!notice)return;
-  const line=notice.querySelector?.("p");
-  if(line)line.textContent="This page is out of date. It reloads by itself when playback and uploads finish, local files are closed and edits are saved. Or reload now."
-  notice.hidden=false;
+  if(notice)notice.hidden=true;
+  const btn=document.getElementById("updateBtn");
+  if(!btn?.dataset)return;
+  btn.hidden=false;btn.disabled=false;btn.dataset.pageRollPending="1";
+  btn.textContent="Refresh pending";btn.dataset.statusDetail="When ready";
+  delete btn.dataset.updateReady;delete btn.dataset.updateAction;delete btn.dataset.updateHint;
+  delete btn.dataset.statusTone;delete btn.dataset.stash;
+  btn.title=retainedLocalFile()?"Close your local file to allow the automatic reload. Press to reload now.":
+    "Refreshes automatically when playback, transfers and unsaved edits are finished. Press to reload now.";
+  btn.setAttribute?.("aria-label",btn.textContent+". "+btn.title);
 }
 @@PAGE_BUILD_JS@@
 function matchingBuild(data){
@@ -288,6 +294,7 @@ function enterRoom(d){
   $("login").hidden=true;
   void syncRemoteWakeLock();
   void restoreUpload();
+  window.scExpectLiveTone?.(d.room?.can_rename===true);
   // The cached card can hydrate Live, but holds no Queue or other pane data.
   const anchor=location.hash.slice(1);
   const liveRoute=!anchor||anchor==="roomTop"||$(anchor)?.closest("#homePanel");
@@ -736,55 +743,273 @@ queueElement.addEventListener("click",event=>{
   const button=event.target?.closest?.("[data-queue-action]");
   if(button&&queueElement.contains(button))queueAction(button);
 });
-// A drag uses the revision seen when it began, never a newer revision with
-// a stale target index. Keyboard and touch retain the existing move buttons.
-let queueDrag=null,queueDropRow=null;
-function clearQueueDrop(){
-  if(queueDropRow)queueDropRow.classList.remove("drag-target");
-  queueDropRow=null;
+// One Pointer Events reorder for mouse, pen, touch and keyboard (issue 9370). A move names the row
+// it lands beside, never a position, so other people's edits cannot misplace it (issue 9371).
+let queueDrag=null,queuePress=null;
+const QUEUE_EDGE=56,QUEUE_HOLD_MS=250;
+const queueNoMotion=()=>document.documentElement?.hasAttribute?.("data-sc-reduce-motion")||
+  !!window.matchMedia?.("(prefers-reduced-motion:reduce)").matches;
+const queueAnnounce=text=>{$("queueFeedback").textContent=text};
+const queueCurrentRow=row=>row.getAttribute("aria-current")==="true";
+const queueIndexOf=id=>queueState.findIndex(item=>String(item.id)===id);
+function queueMovable(row){return !!row&&!queueCurrentRow(row)&&!queueBulkRemoving&&!!csrf&&!stalePage}
+function queueSlots(){
+  // Layout positions in document coordinates, with every transform cleared.
+  const rows=Array.from(queueElement.children).filter(row=>row.dataset?.queueId);
+  // Every write restyles a row, so in a long queue only rows a drag has touched are written (#9370).
+  const touched=rows.map(row=>!!(row.style.transform||row.style.transition||/drag-/.test(row.className)));
+  rows.forEach((row,i)=>{if(touched[i]){row.style.transition="none";row.style.transform=""}});
+  return rows.map((row,i)=>{const box=row.getBoundingClientRect();
+    return {row,top:box.top+window.scrollY,height:box.height,place:touched[i]?null:"0"}});
 }
-queueElement.addEventListener("dragstart",event=>{
-  const handle=event.target?.closest?.("[data-queue-drag]");
-  const row=handle?.closest?.("[data-queue-id]");
-  if(!row||queueBulkRemoving||!csrf||stalePage||!event.dataTransfer){event.preventDefault();return}
-  queueDrag={id:row.dataset.queueId,revision:queueRevision};
-  queueElement.dataset.dragging="true";
-  event.dataTransfer.effectAllowed="move";
-  event.dataTransfer.setData("text/plain","SmoothCast queue item");
-});
-queueElement.addEventListener("dragover",event=>{
-  if(!queueDrag)return;
+function startQueueDrag(row,y,keyboard){
+  queueElement.dataset.dragging="true"; // collapses hover detail before anything is measured
+  const slots=queueSlots(),from=slots.findIndex(slot=>slot.row===row);
+  const title=row.querySelector("strong")?.textContent||"item";
+  queueDrag={id:row.dataset.queueId,row,title,slots,from,to:from,keyboard,y,
+    startY:y+window.scrollY,frame:0};
+  row.classList.add("drag-lifted");
+}
+function paintQueueDrag(){
+  const drag=queueDrag;if(!drag)return;
+  const {slots,from,to}=drag,moving=slots[from],still=queueNoMotion();
+  const gap=parseFloat(getComputedStyle(queueElement).rowGap)||0,shift=moving.height+gap;
+  slots.forEach((slot,i)=>{
+    const row=slot.row,target=i===to&&to!==from;
+    const offset=i===from||still?0:from<to&&i>from&&i<=to?-shift:to<from&&i>=to&&i<from?shift:0;
+    const place=(target?to<from?"before":"after":"")+offset;
+    if(slot.place===place)return;
+    slot.place=place;
+    row.classList.toggle("drag-target",target);
+    row.classList.toggle("drag-before",target&&to<from);
+    row.classList.toggle("drag-after",target&&to>from);
+    if(i===from)return;
+    row.style.transition=still?"none":"transform 120ms ease";
+    row.style.transform=offset?"translateY("+offset+"px)":"";
+  });
+  if(still){moving.row.style.transform="";return}
+  let lift=drag.y+window.scrollY-drag.startY;
+  if(drag.keyboard)lift=to===from?0:slots[to].top-moving.top+(to>from?slots[to].height-moving.height:0);
+  moving.row.style.transform="translateY("+lift+"px) scale(1.02)";
+}
+function aimQueueDrag(){
+  const drag=queueDrag,y=drag.y+window.scrollY;
+  let best=drag.from,distance=Infinity;
+  drag.slots.forEach((slot,i)=>{
+    if(queueCurrentRow(slot.row))return; // nothing lands above the Playing row
+    const gap=Math.abs(y-(slot.top+slot.height/2));
+    if(gap<distance){distance=gap;best=i}
+  });
+  drag.to=best;
+  paintQueueDrag();
+}
+function scrollQueueDrag(){
+  const drag=queueDrag;if(!drag)return;
+  const above=QUEUE_EDGE-drag.y,below=drag.y-(window.innerHeight-QUEUE_EDGE);
+  const depth=above>0?-Math.min(above,QUEUE_EDGE):below>0?Math.min(below,QUEUE_EDGE):0;
+  if(!depth){drag.frame=0;return}
+  window.scrollBy(0,Math.ceil(depth/4));
+  aimQueueDrag();
+  drag.frame=requestAnimationFrame(scrollQueueDrag);
+}
+function clearQueuePress(){
+  if(queuePress){clearTimeout(queuePress.timer);queuePress=null}
+}
+function finishQueueDrag(){
+  clearQueuePress();
+  const drag=queueDrag;if(!drag)return null;
+  queueDrag=null;
+  cancelAnimationFrame(drag.frame);
+  for(const {row,place} of drag.slots){
+    if(place==="0"&&row!==drag.row&&!row.style.transition)continue;
+    row.style.transition="";row.style.transform="";
+    row.classList.remove("drag-target","drag-before","drag-after","drag-lifted");
+  }
+  delete queueElement.dataset.dragging;
+  return drag;
+}
+function cancelQueueDrag(message="Cancelled."){
+  if(finishQueueDrag())queueAnnounce(message);
+}
+function dropQueueDrag(){
+  const drag=finishQueueDrag();if(!drag||queueBulkRemoving)return;
+  const target=drag.slots[drag.to]?.row.dataset.queueId;
+  const from=queueIndexOf(drag.id),position=queueIndexOf(target);
+  if(from<0||position<0||from===position){if(drag.keyboard)queueAnnounce("Dropped.");return}
+  queueAnnounce(drag.keyboard?"Dropped.":"Moving item to position "+(position+1)+"…");
+  void moveQueueItem(drag.id,drag.title,target,position>from);
+}
+// The list was rebuilt under a live drag: the drag goes on, still aimed at the same row.
+function queueDragRerendered(){
+  const drag=queueDrag;if(!drag)return;
+  const aimed=drag.slots[drag.to]?.row,top=drag.slots[drag.from].top;
+  const slots=queueSlots(),from=slots.findIndex(slot=>slot.row===drag.row);
+  if(from<0){cancelQueueDrag(drag.title+" is no longer in Up Next.");return}
+  if(queueCurrentRow(drag.row)){cancelQueueDrag(drag.title+" is playing now.");return}
+  const to=slots.findIndex(slot=>slot.row===aimed&&!queueCurrentRow(slot.row));
+  drag.startY+=slots[from].top-top; // the lifted row stays under the pointer
+  drag.slots=slots;drag.from=from;drag.to=to<0?from:to;
+  drag.row.classList.add("drag-lifted");
+  if(to<0&&!drag.keyboard)aimQueueDrag();else paintQueueDrag();
+  if(to<0&&drag.keyboard)queueAnnounce("Up Next changed. Back at position "+(queueIndexOf(drag.id)+1)+" of "+queueState.length+".");
+}
+// Rows dropped here show in their new place at once. Each move is laid over the room's own list
+// by item id until that list includes it, so an update in between cannot pull the row back.
+const queueMoves=new Map();
+let queueRows=[];
+function queueWithMoves(rows,revision){
+  for(const [id,move] of queueMoves){
+    if(move.revision!==null&&revision>=move.revision){queueMoves.delete(id);continue}
+    const item=rows.find(row=>String(row.id)===id),rest=rows.filter(row=>row!==item);
+    if(!item)continue;
+    for(const [after,neighbour] of move.beside){ // the same order of choices as the server
+      const at=rest.findIndex(row=>String(row.id)===neighbour);
+      if(at<0)continue;
+      rest.splice(at+after,0,item);rows=rest;break;
+    }
+  }
+  return rows;
+}
+function paintQueueMoves(glide=false){
+  const rows=()=>Array.from(queueElement.children).filter(row=>row.dataset?.queueId);
+  const tops=glide&&!queueDrag&&!queueNoMotion()?new Map(rows().map(row=>[row,row.getBoundingClientRect().top])):null;
+  renderQueue(queueRows,queueRevision);
+  for(const row of rows()){
+    if(queueMoves.get(row.dataset.queueId)?.revision===null)row.setAttribute("aria-busy","true");else row.removeAttribute("aria-busy");
+    const shift=tops?.has(row)?tops.get(row)-row.getBoundingClientRect().top:0;
+    if(shift)row.animate?.([{transform:"translateY("+shift+"px)"},{transform:"none"}],{duration:160,easing:"ease"});
+  }
+}
+async function moveQueueItem(id,title,target,after){
+  if(statusFailures>0||Date.now()<rateDelayUntil){
+    queueAnnounce(title+" was not moved because the room is not taking changes right now.");return;
+  }
+  const others=queueState.map(item=>String(item.id)).filter(other=>other!==id),at=others.indexOf(target);
+  const prev=others[at-1],next=others[at+1];
+  const move={revision:null,beside:(after?[[1,target],[0,next],[1,prev]]:[[0,target],[1,prev],[0,next]]).filter(([,row])=>row)};
+  const body={action:"queue_move",id,[after?"after_id":"before_id"]:target,prev_id:prev,next_id:next,
+    queue_command_id:"q"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)};
+  queueMoves.delete(id);queueMoves.set(id,move);
+  // Move the one row in place: re-attaching them all took most of a 90 ms drop, and the focus with it.
+  const row=beside=>Array.from(queueElement.children).find(item=>item.dataset?.queueId===beside);
+  if(row(id)&&row(target))queueElement.moveBefore?.(row(id),after?row(target).nextElementSibling:row(target));
+  paintQueueMoves();
+  const mine=()=>queueMoves.get(id)===move;
+  let refused="";
+  try{
+    const reply=await post("/api/action",body);
+    if(reply.moved===false)refused=reply.message;
+    else move.revision=Number.isSafeInteger(reply.queue_revision)?reply.queue_revision:0;
+  }catch(error){
+    refused=title+" went back because "+(error.status?"the room refused the move: "+error.message:"the room did not confirm the move.");
+  }
+  if(!mine())return; // dropped again since: the later move decides
+  if(refused){queueMoves.delete(id);paintQueueMoves(true);queueAnnounce(refused)}
+  else{
+    paintQueueMoves();
+    queueAnnounce(title+" moved to position "+(queueIndexOf(id)+1)+" of "+queueState.length+" in Up Next.");
+    // A restarted room counts revisions afresh; never hold a confirmed row over its list for long.
+    setTimeout(()=>{if(mine()){queueMoves.delete(id);paintQueueMoves()}},4000);
+  }
+  void refresh();
+}
+queueElement.addEventListener("pointerdown",event=>{
+  if(queueDrag||queuePress){if(event.pointerId!==(queueDrag||queuePress).pointer)cancelQueueDrag();clearQueuePress();return}
   const row=event.target?.closest?.("[data-queue-id]");
-  if(!row||row.dataset.queueId===queueDrag.id){clearQueueDrop();return}
-  event.preventDefault();
-  event.dataTransfer.dropEffect="move";
-  if(queueDropRow!==row){clearQueueDrop();queueDropRow=row;row.classList.add("drag-target")}
+  if(event.button!==0||!queueMovable(row)||
+    event.target.closest("button,a,input,select,textarea,summary,.queue-row-inspect"))return;
+  const touch=event.pointerType==="touch";
+  if(touch&&!event.target.closest(".queue-position"))return; // elsewhere a swipe scrolls
+  queuePress={row,pointer:event.pointerId,x:event.clientX,y:event.clientY,touch,timer:0};
+  if(touch)queuePress.timer=setTimeout(()=>{
+    const press=queuePress;clearQueuePress();
+    if(!press||!queueMovable(press.row))return;
+    startQueueDrag(press.row,press.y,false);
+    queueDrag.pointer=press.pointer;
+    navigator.vibrate?.(10);
+    paintQueueDrag();
+  },QUEUE_HOLD_MS);
 });
-queueElement.addEventListener("dragleave",event=>{
-  if(queueDropRow&&!queueDropRow.contains(event.relatedTarget))clearQueueDrop();
+document.addEventListener("pointermove",event=>{
+  const press=queuePress;
+  if(press&&event.pointerId===press.pointer){
+    const moved=Math.hypot(event.clientX-press.x,event.clientY-press.y);
+    if(press.touch){if(moved>8)clearQueuePress();return}
+    if(moved<4)return;
+    clearQueuePress();
+    if(!queueMovable(press.row))return;
+    startQueueDrag(press.row,press.y,false);
+    queueDrag.pointer=press.pointer;
+  }
+  if(!queueDrag||queueDrag.keyboard||event.pointerId!==queueDrag.pointer)return;
+  event.preventDefault?.();
+  queueDrag.y=event.clientY;
+  aimQueueDrag();
+  if(!queueDrag.frame)queueDrag.frame=requestAnimationFrame(scrollQueueDrag);
 });
-function finishQueueDrag(){queueDrag=null;delete queueElement.dataset.dragging;clearQueueDrop()}
-// The original row may have been replaced by an authoritative queue update.
-// A document-level dragend releases the transient layout state in either case.
-document.addEventListener("dragend",finishQueueDrag);
-queueElement.addEventListener("drop",event=>{
-  if(!queueDrag)return;
-  event.preventDefault();
-  const drag=queueDrag;finishQueueDrag();
-  const row=event.target?.closest?.("[data-queue-id]");
-  if(!row||queueBulkRemoving)return;
-  if(drag.revision!==queueRevision){
-    $("queueFeedback").textContent="Up Next changed while dragging. Try the move again.";
+document.addEventListener("pointerup",event=>{
+  if(queuePress&&event.pointerId===queuePress.pointer)clearQueuePress();
+  if(queueDrag&&!queueDrag.keyboard&&event.pointerId===queueDrag.pointer)dropQueueDrag();
+});
+document.addEventListener("pointercancel",event=>{
+  clearQueuePress();
+  if(queueDrag&&event.pointerId===queueDrag.pointer)cancelQueueDrag();
+});
+document.addEventListener("pointerdown",event=>{
+  if(queueDrag&&!queueDrag.keyboard&&event.pointerId!==queueDrag.pointer)cancelQueueDrag();
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelQueueDrag()});
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&(queueDrag||queuePress)){event.preventDefault();clearQueuePress();cancelQueueDrag()}
+});
+queueElement.addEventListener("keydown",event=>{
+  if(!event.target?.classList?.contains("queue-position"))return;
+  const key=event.key,pick=key===" "||key==="Enter";
+  const count=()=>queueState.length,at=()=>queueIndexOf(queueDrag.slots[queueDrag.to].row.dataset.queueId)+1;
+  if(!queueDrag){
+    const row=event.target.closest("[data-queue-id]");
+    if(!pick||!queueMovable(row))return;
+    event.preventDefault();
+    startQueueDrag(row,0,true);
+    queueAnnounce("Picked up "+queueDrag.title+". Position "+at()+" of "+count()+".");
     return;
   }
-  const from=queueState.findIndex(item=>String(item.id)===drag.id);
-  const position=queueState.findIndex(item=>String(item.id)===row.dataset.queueId);
-  if(from<0||position<0||from===position)return;
-  $("queueFeedback").textContent="Moving item to position "+(position+1)+"…";
-  void act("queue_move",undefined,{id:drag.id,position,queue_revision:drag.revision});
+  if(!queueDrag.keyboard)return;
+  if(pick){event.preventDefault();dropQueueDrag();return}
+  const open=queueDrag.slots.map((slot,i)=>queueCurrentRow(slot.row)?-1:i).filter(i=>i>=0);
+  const now=open.indexOf(queueDrag.to);
+  const next={ArrowUp:open[now-1],ArrowDown:open[now+1],Home:open[0],End:open[open.length-1]};
+  if(!(key in next))return;
+  event.preventDefault();
+  if(next[key]===undefined)return;
+  queueDrag.to=next[key];
+  paintQueueDrag();
+  queueDrag.slots[queueDrag.to].row.scrollIntoView?.({block:"nearest"});
+  queueAnnounce("Moved to position "+at()+" of "+count()+".");
 });
+queueElement.addEventListener("focusout",event=>{
+  if(!queueDrag?.keyboard||!event.target?.classList?.contains("queue-position"))return;
+  // An update that re-orders the rows takes the focus and gives it straight back.
+  setTimeout(()=>{if(queueDrag?.keyboard&&!queueDrag.row.contains(document.activeElement))cancelQueueDrag()},0);
+});
+// Rows stay draggable elements for assistive naming; the native drag itself is never used.
+queueElement.addEventListener("dragstart",event=>{if(event.target?.closest?.("[data-queue-id]"))event.preventDefault()});
+// Clicked focus must not hold a row open: it would collapse under the next click (#7791).
+queueElement.addEventListener("keyup",event=>{const row=event.target.closest?.(".queue-item");if(row)delete row.dataset.pointer});
 queueElement.addEventListener("pointerdown",event=>{
+  const pointed=event.target?.closest?.(".queue-item");if(pointed)pointed.dataset.pointer="1";
   if(event.target?.closest?.("[data-queue-action]"))queuePressed=true;
+});
+// A finger has no hover: tapping a bar opens it and closes the others (#7791).
+let queueTouched=false;
+queueElement.addEventListener("pointerdown",event=>{queueTouched=event.pointerType==="touch"||event.pointerType==="pen"});
+queueElement.addEventListener("click",event=>{
+  const row=event.target?.closest?.(".queue-item[data-queue-id]");
+  if(!queueTouched||!row||event.target.closest("button,a,input,select,textarea,label,summary,.queue-position,.queue-row-inspect"))return;
+  const open=!row.hasAttribute("data-open"),top=row.getBoundingClientRect().top;
+  for(const other of queueElement.querySelectorAll("[data-open]"))other.removeAttribute("data-open");
+  if(open)row.setAttribute("data-open","");
+  window.scrollBy(0,row.getBoundingClientRect().top-top); // a row closing above must not move this one
 });
 function releaseQueuePointer(){
   if(!queuePressed)return;
@@ -801,9 +1026,11 @@ function clearQueueWatchLinks(){
   for(const row of queueElement.children)row._resetWatchLink?.();
 }
 function renderQueue(items,revision=queueRevision){
-  const queue=queueElement,rows=Array.isArray(items)?items:[];
+  const queue=queueElement;
+  let rows=Array.isArray(items)?items:[];
   if(queuePressed){deferredQueue={rows,revision};return}
   queueRevision=revision;
+  queueRows=rows;rows=queueWithMoves(rows,revision);
   queueState=rows;
   const queueIds=new Set(rows.map(item=>String(item.id)));
   for(const id of selectedQueueIds)if(!queueIds.has(id))selectedQueueIds.delete(id);
@@ -815,13 +1042,15 @@ function renderQueue(items,revision=queueRevision){
   }
   const playingIndex=queuePlayingId===null?-1:rows.findIndex(item=>String(item.id)===queuePlayingId),upNextIndex=playingIndex+1;
   const playbackState=queue.dataset?.playbackState||"";
-  const key=queueLimit+"|"+playingIndex+"|"+playbackState+JSON.stringify(rows.map(item=>[
+  const delivery=queue.dataset?.deliveryNote||"";
+  const key=queueLimit+"|"+playingIndex+"|"+playbackState+delivery+JSON.stringify(rows.map(item=>[
     item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,item.transfer_receipt,item.channel,item.thumbnail,
   ]));
   if(key===queueRenderKey){announceQueueMove();return}
   const focused=document.activeElement;
   const focusedRow=focused?.closest?.("[data-queue-id]");
-  const focusTarget=focusedRow&&focused.dataset?.queueAction
+  const handleFocused=!!focused?.classList?.contains("queue-position");
+  const focusTarget=focusedRow&&(focused.dataset?.queueAction||handleFocused)
     ?{id:focusedRow.dataset.queueId,action:focused.dataset.queueAction}:null;
   queueRenderKey=key;
   const oldRows=new Map(Array.from(queue.children)
@@ -870,13 +1099,15 @@ function renderQueue(items,revision=queueRevision){
       select.dataset.queueSelect=id;
       text.append(select);
       const position=document.createElement("span");
-      position.className="queue-position";position.setAttribute("aria-hidden","true");
+      position.className="queue-position";position.tabIndex=0;position.setAttribute("role","button");
       text.append(position);
     }
     set(li.children[0].children[4],"textContent",String(index+1).padStart(2,"0"));
+    li.dataset.queueDrag="1";li.draggable=true; // the whole bar drags, not only its handle (#7791)
     li.children[0].children[4].dataset.queueDrag="1";
     li.children[0].children[4].draggable=true;
-    li.children[0].children[4].title="Drag this handle to change the item’s position in Up Next.";
+    li.children[0].children[4].title="Drag to reorder Up Next, or press Space then the arrow keys.";
+    attr(li.children[0].children[4],"aria-label","Reorder "+itemTitle);
     attr(li,"aria-posinset",String(index+1));
     attr(li,"aria-setsize",String(rows.length));
     const titleNode=li.children[0].children[0];
@@ -907,7 +1138,7 @@ function renderQueue(items,revision=queueRevision){
     set(li.children[0].children[1],"textContent",[item.channel,item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
       item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
       item.contributor?"Added by "+item.contributor:"",
-      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player"}[item.source_kind]||""].filter(Boolean).join(" · "));
+      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player"}[item.source_kind]||"",index===playingIndex?delivery:""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
     const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
     if(item.channel)facts.push(["Channel",item.channel]);
@@ -959,7 +1190,8 @@ function renderQueue(items,revision=queueRevision){
     }else if(li._resetWatchLink){
       li._resetWatchLink();delete li._resetWatchLink;li.children[2].children[1]?.remove();
     }
-    li.dataset.expanded=playing||["indexing","waiting","queued"].includes(item.crawl?.state)?"true":"false";
+    // Playback and preparation state are visible in the bar, not a reason to pin the inspector open.
+    li.dataset.expanded="false";
     set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");
     set(li.children[0].children[2],"hidden",false);
     set(li.children[0].children[2],"title",playing?"This is the active queue item; playback controls are on Live.":index===upNextIndex?"First in line after current playback ends.":"Waiting in the shared queue until earlier items finish.");
@@ -1015,15 +1247,20 @@ function renderQueue(items,revision=queueRevision){
       button.className="secondary";
       button.dataset.queueMore="1";
       button.title="Show the next 100 accepted items without changing queue order.";
-      button.addEventListener("click",()=>{
+      button.addEventListener("click",event=>{
       queueLimit+=100;
       queueRenderKey=null;
-      renderQueue(queueState,queueRevision);
+      renderQueue(queueRows,queueRevision);
       const total=Math.max(queueState.length,queueTotal);
       const shown=Math.min(queueLimit,queueState.length);
-      const countText=queueState.length?(shown<total?`${shown} of ${total} shown`:`${total} waiting`):"";
+      // The playing item stays listed but is not waiting for its turn.
+      const waiting=total-(queueState.some(item=>String(item.id)===queuePlayingId)?1:0);
+      const countText=queueState.length?(shown<total?`${shown} of ${total} shown`:waiting?`${waiting} waiting`:"Nothing waiting"):"";
       $("queueCount").textContent=countText;
-      queueElement.querySelectorAll("[data-queue-id]")[queueLimit-100]?.querySelector("button")?.focus();
+      const next=queueElement.querySelectorAll("[data-queue-id]")[queueLimit-100];
+      // A pointer press must not leave that row held open: it would collapse under the next click (#7791).
+      if(next&&event?.detail)next.dataset.pointer="1";
+      next?.querySelector("button")?.focus();
       $("queueFeedback").textContent="Showing "+Math.min(queueLimit,queueState.length)+" of "+queueState.length+" Up Next items.";
       });
       more.append(button);
@@ -1036,15 +1273,18 @@ function renderQueue(items,revision=queueRevision){
   const structural=existingQueueRows.length!==nodes.length||nodes.some((node,i)=>existingQueueRows[i]!==node);
   if(structural)queue.replaceChildren(...nodes);
   paintIncoming();
+  if(typeof queueDragRerendered==="function")queueDragRerendered();
   if(structural&&focusTarget){
     const row=nodes.find(item=>item.dataset?.queueId===focusTarget.id);
-    const target=row&&Array.from(row.children[1].children)
-      .find(item=>item.dataset.queueAction===focusTarget.action);
+    const target=row&&(focusTarget.action?Array.from(row.children[1].children)
+      .find(item=>item.dataset.queueAction===focusTarget.action):row.children[0].children[4]);
     (target||queue).focus({preventScroll:true});
   }
   announceQueueMove();
 }
 let statusRequest=null,statusTimer=null,statusFailures=0,lastRoomStatusAt=0,statusDue=0;
+// #317: set when the screen may be out of date (a long sleep, a lost link); cleared by the next room status.
+let roomUnconfirmed=false,hiddenSince=0;
 function scheduleRefresh(){
   clearTimeout(statusTimer);
   if(!csrf||stalePage||document.hidden||roomEvents.healthy())return;
@@ -1163,6 +1403,17 @@ function openLinkAcquisition(){
   const panel=$("linkAcquisition");if(panel)panel.hidden=false;
   if(linkShortcut)linkShortcut.setAttribute("aria-expanded","true");
 }
+function dismissLinkAcquisition(){
+  const panel=$("linkAcquisition");
+  if(!panel||panel.hidden||linkPosting)return;
+  panel.hidden=true;
+  if(linkShortcut)linkShortcut.setAttribute("aria-expanded","false");
+  // Replace only the link deep-link; preserve the draft and retry ID.
+  if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")
+    history.replaceState(history.state,"","#queuePanel");
+  $("openUploadEntry")?.focus({preventScroll:true});
+}
+$("linkDismiss")?.addEventListener("click",dismissLinkAcquisition);
 if(linkShortcut)linkShortcut.addEventListener("click",()=>{closeQueueAddDialog();openLinkAcquisition();$("linkInput").focus()});
 function focusContributionControl(id){
   const control=$(id);
@@ -1174,7 +1425,6 @@ $("openUploadEntry").addEventListener("click",()=>{
   if(!dialog.open)dialog.showModal();
 });
 $("queueAddCancel").addEventListener("click",closeQueueAddDialog);
-$("openFindEntry").addEventListener("click",()=>focusContributionControl("findInput"));
 document.querySelectorAll("[data-home-link]").forEach(link=>link.addEventListener("click",()=>{
   openLinkAcquisition();
   const input=$("linkInput");
@@ -1292,17 +1542,6 @@ $("identifyExternal")?.addEventListener("click",async()=>{
   finally{externalAcquireBusy=false;button.disabled=!externalAcquire}
 });
 function updateLinkControls(){
-  function linkWorkerExplanation(kind){
-    const owner=typeof linkOwnerEnabled==="undefined"?null:linkOwnerEnabled;
-    const prerequisites=typeof linkLocalPrerequisites==="undefined"?null:linkLocalPrerequisites;
-    if(owner?.[kind]===false)return "Ask the host to enable guest downloads in Settings → Shared room on the SmoothCast computer.";
-    const local=prerequisites?.[kind],missing=[];
-    if(local?.engine===false)missing.push(kind==="youtube"?"yt-dlp":"aria2c");
-    if(local?.probe===false)missing.push("FFprobe");
-    if(local?.isolation===false)missing.push("isolated worker launcher");
-    if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer (the launcher: Settings → Maintenance → Set up link isolation), then restart SmoothCast.";
-    return "Ask the host to check the acquisition worker: Settings → Maintenance → Set up link isolation. You can keep the link here.";
-  }
   const search=$("youtubeSearch"),availability=$("youtubeAvailability");
   if(search&&availability){
     const ready=linkCapabilities.youtube_search??linkCapabilities.youtube;
@@ -1314,72 +1553,115 @@ function updateLinkControls(){
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=false;
     magnetAvailability.hidden=!!linkCapabilities.magnet_search&&!!linkCapabilities.magnet;
-    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search titles, artists, subjects and books across reviewed open catalogues.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
+    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search by title with the addons the host has installed. Results come from those addons; make sure you may use what you pick.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
   }
   const input=$("linkInput"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!button||!label)return false;
   const value=String(input.value||"").trim();
-  // Advisory preflight only; the server remains the validation/policy authority.
-  function classify(text){
-    const fail=message=>({kind:null,message});
-    if(!text)return {kind:null,message:""};
-    if(text.length>1500)return fail("This link is too long. Copy the video's share link instead.");
-    if(/[\s\x00-\x1f\x7f]/.test(text))return fail("Paste just one link, without surrounding text or spaces. For a title, use Find.");
-    const queryValues=(query,key)=>{
-      const fields=query.split("&");
-      if(fields.length>80)throw Error("Too many link parameters");
-      return fields.filter(Boolean).map(field=>{
-        const i=field.indexOf("="),decode=x=>decodeURIComponent(x.replace(/\+/g," "));
-        return i<0?[decode(field),""]:[decode(field.slice(0,i)),decode(field.slice(i+1))];
-      }).filter(pair=>pair[0]===key&&pair[1]).map(pair=>pair[1]);
-    };
-    try{
-      if(/^magnet:/i.test(text)){
-        const match=/^magnet:\?([^#]+)$/.exec(text);
-        if(match){
-          const xt=queryValues(match[1],"xt");
-          if(xt.length===1&&/^urn:btih:(?:[0-9a-f]{40}|[a-z2-7]{32})$/i.test(xt[0]))return {kind:"magnet"};
-        }
-        return fail("This magnet is incomplete or unsupported. Copy a single BitTorrent v1 magnet from its source.");
-      }
-      const match=/^https:\/\/([^/?#]+)([^?#]*)(?:\?([^#]*))?(?:#.*)?$/.exec(text);
-      if(match){
-        const host=match[1].toLowerCase().replace(/:443$/,""),path=match[2],query=match[3]||"";
-        const youtube=["youtube.com","www.youtube.com","m.youtube.com","youtu.be"].includes(host);
-        if(youtube){
-          const ids=path==="/watch"&&host!=="youtu.be"?queryValues(query,"v"):[host==="youtu.be"?path.slice(1):path.startsWith("/shorts/")?path.slice(8):""];
-          if(ids.length===1&&/^[A-Za-z0-9_-]{11}$/.test(ids[0]))return {kind:"youtube"};
-          return fail("Choose one YouTube video or Short, then copy its Share link. Channel and playlist links are not supported.");
-        }
-        return fail("This website is not supported for downloads here. Use a YouTube video, magnet link, shared library or a file from your device.");
-      }
-      if(/^http:\/\//i.test(text))return fail("Use the secure HTTPS Share link from the video page.");
-      if(/^(?:www\.)?(?:youtube\.com|youtu\.be)\//i.test(text))return fail("Copy the complete YouTube Share link, including https://.");
-      return fail("Looking for a title? Use Find. To add a download, paste a YouTube video or magnet link.");
-    }catch(_){return fail("The link contains invalid parameters. Copy a fresh Share link and try again.")}
-  }
-  const intent=classify(value),kind=intent.kind;
-  const sourceName=kind==="youtube"?"YouTube":"BitTorrent magnets";
+  const intent=classifyLink(value),kind=intent.kind;
   const native=kind==="youtube"&&linkCapabilities.youtube_playback===true;
+  const refusal=kind?linkRefusal(kind):"";
   const sources=[linkCapabilities.youtube||linkCapabilities.youtube_playback?"YouTube":null,linkCapabilities.magnet?"BitTorrent magnets":null].filter(Boolean);
-  const allowed=native||!!(kind&&linkCapabilities[kind]&&linkStorageAvailable!==false);
+  const allowed=!!kind&&!refusal;
   input.disabled=linkPosting;
+  const dismiss=$("linkDismiss");if(dismiss)dismiss.disabled=linkPosting;
   button.disabled=!allowed||linkPosting;
   button.textContent=linkPosting?"Submitting…":kind==="youtube"?"Add YouTube video to Up Next":kind==="magnet"?"Add torrent media to Up Next":"Download and add to Up Next";
   if(native){
     label.textContent="Ready to queue for the TV's YouTube player (adverts may play); no download needed.";
   }else if(linkStorageAvailable===false){
-    label.textContent="Download storage is busy or unavailable. Ask whoever runs SmoothCast to check it and restart the room. Existing media is preserved.";
+    label.textContent=LINK_STORAGE_BUSY;
   }else if(value&&!kind){
     label.textContent=intent.message;
-  }else if(kind&&!allowed){
-    label.textContent=sourceName+" unavailable in this room. "+linkWorkerExplanation(kind);
+  }else if(refusal){
+    label.textContent=refusal;
   }else if(kind){
-    label.textContent=sourceName+" recognised. Ready to request download; playback will not be interrupted.";
+    label.textContent=linkSourceName(kind)+" recognised. Ready to request download; playback will not be interrupted.";
   }else{
     label.textContent=sources.length?"Available: "+sources.join(" and ")+".":"Downloads are not ready. Ask the host to enable guest downloads in Settings → Shared room, or check the acquisition worker in Settings → Maintenance. You can still add files or use shared libraries.";
   }
   return !button.disabled;
+}
+// Advisory preflight only; the server remains the validation/policy authority.
+function classifyLink(text){
+  const fail=message=>({kind:null,message});
+  if(!text)return {kind:null,message:""};
+  if(text.length>1500)return fail("This link is too long. Copy the video's share link instead.");
+  if(/[\s\x00-\x1f\x7f]/.test(text))return fail("Paste just one link, without surrounding text or spaces. For a title, use Find.");
+  const queryValues=(query,key)=>{
+    const fields=query.split("&");
+    if(fields.length>80)throw Error("Too many link parameters");
+    return fields.filter(Boolean).map(field=>{
+      const i=field.indexOf("="),decode=x=>decodeURIComponent(x.replace(/\+/g," "));
+      return i<0?[decode(field),""]:[decode(field.slice(0,i)),decode(field.slice(i+1))];
+    }).filter(pair=>pair[0]===key&&pair[1]).map(pair=>pair[1]);
+  };
+  try{
+    if(/^magnet:/i.test(text)){
+      const match=/^magnet:\?([^#]+)$/.exec(text);
+      if(match){
+        const xt=queryValues(match[1],"xt");
+        if(xt.length===1&&/^urn:btih:(?:[0-9a-f]{40}|[a-z2-7]{32})$/i.test(xt[0]))return {kind:"magnet"};
+      }
+      return fail("This magnet is incomplete or unsupported. Copy a single BitTorrent v1 magnet from its source.");
+    }
+    const match=/^https:\/\/([^/?#]+)([^?#]*)(?:\?([^#]*))?(?:#.*)?$/.exec(text);
+    if(match){
+      const host=match[1].toLowerCase().replace(/:443$/,""),path=match[2],query=match[3]||"";
+      const youtube=["youtube.com","www.youtube.com","m.youtube.com","youtu.be"].includes(host);
+      if(youtube){
+        const ids=path==="/watch"&&host!=="youtu.be"?queryValues(query,"v"):[host==="youtu.be"?path.slice(1):path.startsWith("/shorts/")?path.slice(8):""];
+        if(ids.length===1&&/^[A-Za-z0-9_-]{11}$/.test(ids[0]))return {kind:"youtube"};
+        return fail("Choose one YouTube video or Short, then copy its Share link. Channel and playlist links are not supported.");
+      }
+      return fail("This website is not supported for downloads here. Use a YouTube video, magnet link, shared library or a file from your device.");
+    }
+    if(/^http:\/\//i.test(text))return fail("Use the secure HTTPS Share link from the video page.");
+    if(/^(?:www\.)?(?:youtube\.com|youtu\.be)\//i.test(text))return fail("Copy the complete YouTube Share link, including https://.");
+    return fail("Looking for a title? Use Find. To add a download, paste a YouTube video or magnet link.");
+  }catch(_){return fail("The link contains invalid parameters. Copy a fresh Share link and try again.")}
+}
+function linkWorkerExplanation(kind){
+  const owner=typeof linkOwnerEnabled==="undefined"?null:linkOwnerEnabled;
+  const prerequisites=typeof linkLocalPrerequisites==="undefined"?null:linkLocalPrerequisites;
+  if(owner?.[kind]===false)return "Ask the host to enable guest downloads in Settings → Shared room on the SmoothCast computer.";
+  const local=prerequisites?.[kind],missing=[];
+  if(local?.engine===false)missing.push(kind==="youtube"?"yt-dlp":"aria2c");
+  if(local?.probe===false)missing.push("FFprobe");
+  if(local?.isolation===false)missing.push("isolated worker launcher");
+  const setup=kind==="magnet"?"BitTorrent peer setup (smoothcast --link-check --setup-peer)":"Set up link isolation";
+  if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer, run "+setup+", then restart SmoothCast.";
+  return "Ask the host to check the acquisition worker: "+setup+". You can keep the link here.";
+}
+const LINK_STORAGE_BUSY="Download storage is busy or unavailable. Ask whoever runs SmoothCast to check it and restart the room. Existing media is preserved.";
+const linkSourceName=kind=>kind==="youtube"?"YouTube":"BitTorrent magnets";
+// Why this viewer cannot add this kind of link right now; empty when they can.
+function linkRefusal(kind){
+  if(kind==="youtube"&&linkCapabilities.youtube_playback===true)return "";
+  if(linkStorageAvailable===false)return LINK_STORAGE_BUSY;
+  return linkCapabilities[kind]?"":linkSourceName(kind)+" unavailable in this room. "+linkWorkerExplanation(kind);
+}
+function hostLinkReadiness(state){
+  const describe=kind=>{
+    if(state.link_owner_enabled?.[kind]===false)return "Off";
+    if(state.link_storage_available===false)return "Storage unavailable";
+    if(state.link_capabilities?.[kind]===true)return "Ready";
+    if(state.link_deferred_kinds?.includes(kind))return "Waiting for downloads to finish";
+    const local=state.link_local_prerequisites?.[kind],missing=[];
+    if(local?.engine===false)missing.push(kind==="magnet"?"aria2c":"yt-dlp");
+    if(local?.probe===false)missing.push("FFprobe");
+    if(local?.isolation===false)missing.push("isolation");
+    if(missing.length)return "Missing "+missing.join(", ");
+    if(kind==="magnet"?state.magnet_search_available:state.link_search_available)return "Search only";
+    return state.link_owner_enabled?.[kind]===true?"Not ready":"Unknown";
+  };
+  return "Local downloads: YouTube — "+describe("youtube")+" · BitTorrent — "+describe("magnet");
+}
+function renderHostLinkReadiness(state){
+  const label=$("hostLinkLiveStatus");
+  if(!label)return;
+  const text=hostLinkReadiness(state);
+  if(label.textContent!==text)label.textContent=text;
 }
 function renderLinkJobs(state){
   linkCapabilities={...(state.link_capabilities||{}),youtube_search:state.link_search_available,magnet_search:state.magnet_search_available,
@@ -1387,6 +1669,7 @@ function renderLinkJobs(state){
   linkOwnerEnabled=state.link_owner_enabled||null;
   linkLocalPrerequisites=state.link_local_prerequisites||null;
   linkStorageAvailable=state.link_storage_available;
+  renderHostLinkReadiness(state);
   updateLinkControls();
   // User cancellation is not an interrupted transfer, even if the backend permits retry in other cases.
   const retry="retry";
@@ -1408,15 +1691,56 @@ if(linkForm&&typeof linkForm.addEventListener==="function"){
   linkForm.addEventListener("submit",async event=>{
     event.preventDefault();if(!updateLinkControls())return;
     const url=$("linkInput").value.trim();if(!url)return;
-    if(!linkAttempt||linkAttempt.url!==url)linkAttempt={url,id:"link-"+Date.now()+"-"+Math.random().toString(36).slice(2),
-      native:linkCapabilities.youtube_playback===true&&url.startsWith("https://")};
-    linkPosting=true;updateLinkControls();showError("linkFeedback","Sending to the SmoothCast computer…");
+    showError("linkFeedback","Sending to the SmoothCast computer…");
     try{
-      const result=await post(linkAttempt.native?"/api/link-jobs/playback":"/api/link-jobs",{url,request_id:linkAttempt.id});
-      $("linkInput").value="";linkAttempt=null;
-      showError("linkFeedback",result.message||"Download accepted");void refresh();
+      const message=await sendLink(url);
+      $("linkInput").value="";updateLinkControls();showError("linkFeedback",message);
     }catch(error){showError("linkFeedback",error.message)}
-    finally{linkPosting=false;updateLinkControls()}
+  });
+}
+// The one add route for a pasted link; the same request id is reused when the same link is retried.
+async function sendLink(url){
+  if(!linkAttempt||linkAttempt.url!==url)linkAttempt={url,id:"link-"+Date.now()+"-"+Math.random().toString(36).slice(2),
+    native:linkCapabilities.youtube_playback===true&&url.startsWith("https://")};
+  linkPosting=true;updateLinkControls();
+  try{
+    const result=await post(linkAttempt.native?"/api/link-jobs/playback":"/api/link-jobs",{url,request_id:linkAttempt.id});
+    linkAttempt=null;void refresh();
+    return result.message||"Download accepted";
+  }finally{linkPosting=false;updateLinkControls()}
+}
+// #9362: the Live pane's link box, beside Open. Same preflight and add route as the box in Up Next.
+const liveLinkForm=$("liveLinkForm");
+if(liveLinkForm&&typeof liveLinkForm.addEventListener==="function"){
+  const input=$("liveLinkInput"),status=$("liveLinkStatus");
+  // Keep the normal status short. Host troubleshooting remains accessible on demand.
+  const feedback=$("liveLinkFeedback"),details=$("liveLinkDetails"),explanation=$("liveLinkExplanation");
+  const say=(text,bad,detail="",invalid=bad)=>{
+    status.textContent=text;status.hidden=!text;status.dataset.tone=bad?"error":"";
+    details.open=false;details.hidden=!detail;explanation.textContent=detail;
+    feedback.hidden=!text;
+    input.setAttribute("aria-invalid",invalid?"true":"false");
+  };
+  input.addEventListener("input",()=>say(""));
+  liveLinkForm.addEventListener("submit",async event=>{
+    event.preventDefault();if(linkPosting||stalePage)return;
+    let url=input.value.trim();
+    // Magnets copied with a long tracker list shrink to their canonical form (#9125).
+    if(url.length>1500)url=magnetFromText(url)||url;
+    const intent=classifyLink(url);
+    const problem=intent.kind?linkRefusal(intent.kind):intent.message||"Paste a YouTube video or magnet link first.";
+    if(problem){
+      const unavailable=intent.kind?linkSourceName(intent.kind)+" unavailable in this room.":"";
+      if(unavailable&&problem.startsWith(unavailable+" ")){
+        say(unavailable,true,problem.slice(unavailable.length+1),false);
+      }else if(intent.kind&&problem===LINK_STORAGE_BUSY){
+        say("Download storage unavailable.",true,problem,false);
+      }else say(problem,true);
+      input.focus();return;
+    }
+    say("Sending to the SmoothCast computer…");
+    try{const message=await sendLink(url);input.value="";say(message)}
+    catch(error){say(error.message,true)}
   });
 }
 let libraryCopySignature="";
@@ -1427,7 +1751,7 @@ function renderLibraryCopies(state){
   queueLibraryCopies=(rows||[]).filter(row=>row.stage!=="ready"&&row.stage!=="cancelled");paintIncomingSoon();
   const signature=JSON.stringify(rows);if(signature===libraryCopySignature)return;libraryCopySignature=signature;
   if(!rows||!rows.length){list.replaceChildren();return}
-  const labels={copying:"Copying and verifying media",ready:"Queue accepted",failed:"Copy failed — try again from Find",cancelled:"Cancelled",uncertain:"Queue acceptance uncertain — check Up Next"};
+  const labels={copying:"Copying and verifying media",waiting:"Waiting for the other computer",ready:"Queue accepted",failed:"Copy failed — try again from Find",cancelled:"Cancelled",uncertain:"Queue acceptance uncertain — check Up Next"};
   list.replaceChildren(...rows.filter(row=>row.stage!=="copying"&&row.stage!=="ready").map(row=>{
     const li=document.createElement("li"),title=document.createElement("strong"),detail=document.createElement("p");
     title.textContent=row.title||"Shared media";
@@ -1456,7 +1780,15 @@ let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadInd
 const INCOMING_CHIPS={copying:"Copying from peer",pending:"Waiting to download",resolving:"Finding source",downloading:"Downloading",queueing:"Adding to Up Next",failed:"Failed",delivery_uncertain:"Queue status uncertain",uncertain:"Queue status uncertain",waiting:"Waiting",paused:"Paused — resume available",cancelled:"Cancelled",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host",receipt_pending:"Media saved · receipt pending"};
 const INCOMING_ATTENTION=new Set(["paused","retry","receipt_pending","failed","delivery_uncertain","uncertain"]);
 const NOW_CHIPS={PLAYING:"Playing",PAUSED:"Paused",BUFFERING:"Buffering",IDLE:"Preparing"};
+// How the confirmed cast is being delivered, when that is not the original file (#8200).
+function deliveryNote(state){
+  const f=state&&state.cast_feedback;
+  return f&&f.state==="confirmed"&&f.receiver===state.receiver&&!state.external_view&&f.rung!=="direct"&&
+    typeof f.rung_reason==="string"?f.rung_reason:"";
+}
 function renderRoomTransfers(state){
+  const delivery=deliveryNote(state);
+  if(typeof queueElement!=="undefined"&&queueElement?.dataset)queueElement.dataset.deliveryNote=delivery;
   const rows=Array.isArray(state.room_transfers)?state.room_transfers.slice(0,24):[];
   const signature=JSON.stringify(rows);
   if(signature!==roomTransferSignature){roomTransferSignature=signature;serverTransfers=rows}
@@ -1467,7 +1799,7 @@ function renderRoomTransfers(state){
   if(dismissKey!==dismissedExternalQueueKey)dismissedExternalQueueKey=null;
   nowRow=active&&(!dismissKey||dismissKey!==dismissedExternalQueueKey)?{id:"now",cls:"now",title,
     stage:state.preparing&&!state.active?"IDLE":String(state.state||"PLAYING"),
-    note:[state.external_view?"External · "+(state.external_app||"another app"):"",state.receiver?"Playing on "+state.receiver:""].filter(Boolean).join(" · "),pos:Number(state.position)||0,dur:Number(state.duration)||0,
+    note:[state.external_view?"External · "+(state.external_app||"another app"):"",state.receiver?"Playing on "+state.receiver:"",delivery].filter(Boolean).join(" · "),pos:Number(state.position)||0,dur:Number(state.duration)||0,
     remove:dismissKey?{kind:"external",key:dismissKey}:null}:null;
   paintIncomingSoon();
 }
@@ -1619,7 +1951,7 @@ function paintIncoming(){
         if(target.kind==="link")return actOnQueueLink(target);
         else{$("cancelUpload").click();paintIncomingSoon()}
       });
-      const remove=document.createElement("button");remove.type="button";remove.className="secondary tiny";remove.hidden=true;
+      const remove=document.createElement("button");remove.type="button";remove.className="secondary tiny queue-remove-action";remove.hidden=true;
       remove.addEventListener("click",()=>{
         const target=li._remove;if(!target||remove.disabled)return;
         if(target.kind!=="external")return actOnQueueLink(target);
@@ -1649,7 +1981,8 @@ function paintIncoming(){
     }
     old.delete(row.id);
     const [text,side,meter,inspect]=li.children,chip=side.firstChild;
-    li.dataset.expanded="true";
+    // Keep transfer progress and actions visible while the detailed inspector is closed.
+    li.dataset.expanded="false";
     li.dataset.linkTail=row.kind==="youtube"?"1":"0";
     const watch=side.children[3];
     watch.hidden=!row.watch;
@@ -1734,12 +2067,23 @@ function quickCastDestinationCopy(receiver){
   return receiver?"Selected screen: "+receiver+". SmoothCast checks availability before sending any file.":
     "No screen selected. Choose one before casting, or add your file to Up Next instead.";
 }
+// Owned cast only: R is the requested source start, never derived from the position.
+function roomTimelineCopy(s){
+  if(!s.active||s.external_view||s.state==="EXTERNAL")return "";
+  const known=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0,length=known(s.duration)&&s.duration>0?s.duration:0,parts=[];
+  const start=sourceResumeStart(s);
+  if(start!==null)parts.push("Resume from "+clock(start));
+  if(known(s.position))parts.push("Position "+clock(s.position));
+  if(length)parts.push("Length "+clock(length)+(s.duration_provisional?" (estimated)":""));
+  return parts.join(" · ");
+}
 function renderQueueDestination(state){
   const quickStatus=$("quickCastStatus"),quickCopy=quickCastDestinationCopy(state.receiver);
   if(quickStatus&&quickStatus.textContent!==quickCopy)quickStatus.textContent=quickCopy;
   const mesh=$("queueMeshLink");
   const target=state.receiver||"No casting target selected";
-  const playing=playbackFeedback(state)||(state.state_label||"Playback state unavailable")+(state.active&&state.title?" · "+state.title:"");
+  const timeline=roomTimelineCopy(state);
+  const playing=playbackFeedback(state)||(state.state_label||"Playback state unavailable")+(state.active&&state.title?" · "+state.title:"")+(timeline?" · "+timeline:"");
   const liveTarget=$("liveRoomTarget"),livePlayback=$("liveRoomPlayback");
   if(liveTarget&&liveTarget.textContent!==target)liveTarget.textContent=target;
   if(livePlayback&&livePlayback.textContent!==playing)livePlayback.textContent=playing;
@@ -1792,7 +2136,9 @@ function renderSharedQueue(s){
   const total=Number.isSafeInteger(s.queue_total)?Math.max(rows.length,s.queue_total):rows.length;
   queueTotal=total;
   const shown=Math.min(typeof queueLimit==="number"?queueLimit:100,rows.length);
-  const text=rows.length?(shown<total?`${shown} of ${total} shown`:`${total} waiting`):"";
+  // The playing item stays listed but is not waiting for its turn.
+  const waiting=total-(rows.some(item=>String(item.id)===queuePlayingId)?1:0);
+  const text=rows.length?(shown<total?`${shown} of ${total} shown`:waiting?`${waiting} waiting`:"Nothing waiting"):"";
   const count=$("queueCount"),clear=$("clearQueue");
   if(count&&count.textContent!==text)count.textContent=text;
   const empty=!rows.length;
@@ -1832,10 +2178,47 @@ function meterPaint(id,percent){
   el.style.setProperty("--peak",percent===null?"0%":percent+"%");
   el.classList.toggle("live",percent!==null);
 }
-function renderLevels(levels){
-  const box=$("masterLevels");if(!box)return;
+// The status feed is sparse (at most every 10 s while nothing changes), so each
+// reading carries the analysed windows that follow it; step through those in time
+// with playback. Measured audio only: past the last frame the meter becomes unavailable.
+let levelsAnim=null;
+function levelsFrame(l,row,index){
+  const [left,right,peakLeft,peakRight,clip,inL,inR,net,reduction,clipL,clipR]=row;
+  const out={...l,l:left,r:right,peak_l:peakLeft,peak_r:peakRight,clip:!!clip,
+    clip_l:clipL===undefined?!!clip&&peakLeft>=-1:!!clipL,
+    clip_r:clipR===undefined?!!clip&&peakRight>=-1:!!clipR};
+  delete out.dynamics;
+  if([inL,inR,left,right,net].every(Number.isFinite)){
+    const hasReduction=Number.isFinite(reduction);
+    out.dynamics={in_l:inL,in_r:inR,out_l:left,out_r:right,net_gain_db:net,
+      capabilities:{net_gain_db:true,gain_reduction_db:hasReduction}};
+    if(hasReduction)out.dynamics.gain_reduction_db=reduction;
+    // The reduction meter ignores a reading that does not name its source and generation.
+    const f=l.fence;if(f)Object.assign(out.dynamics,{source:f.source,generation:f.generation,position:f.position+index*l.frame_s});
+  }
+  return out;
+}
+function levelsStep(){
+  const a=levelsAnim;if(!a)return;
+  const index=Math.floor((a.age+(performance.now()-a.at)/1000*a.rate)/a.levels.frame_s);
+  if(index>=a.levels.frames.length){levelsAnim=null;paintLevels(null,true);return;}
+  if(index!==a.index&&index>=0){const say=Math.floor(index/10)!==Math.floor(a.index/10);a.index=index;paintLevels(levelsFrame(a.levels,a.levels.frames[index],index),say)}
+  a.timer=setTimeout(levelsStep,50);
+}
+function renderLevels(levels,status){
+  if(levelsAnim){clearTimeout(levelsAnim.timer);levelsAnim=null}
   const l=levels&&typeof levels==="object"?levels:null;
-  if(typeof window!=="undefined")window.scAudioDynamics?.(l?.dynamics??null,l?.floor);
+  paintLevels(l,true,status?.levels_note);
+  if(l&&Array.isArray(l.frames)&&l.frames.length&&l.frame_s>0&&status&&status.state==="PLAYING"){
+    levelsAnim={levels:l,at:performance.now(),age:(Number(status.snapshot_age_ms)||0)/1000,rate:Number(status.rate)||1,index:-1};
+    levelsStep();
+  }
+}
+function paintLevels(l,say,note){
+  const box=$("masterLevels");if(!box)return;
+  const why=!l&&typeof note==="string"?note:""; // a source we can never meter says so
+  if(typeof window!=="undefined")window.scAudioDynamics?.(l?.dynamics??null,l?.floor,why);
+  box.classList.toggle("unmeasurable",!!why);
   const floor=l?l.floor:null;
   const left=meterPercent(l&&l.l,floor),right=meterPercent(l&&l.r,floor);
   const peakLeft=meterPercent(l&&l.peak_l,floor),peakRight=meterPercent(l&&l.peak_r,floor);
@@ -1848,7 +2231,7 @@ function renderLevels(levels){
   $("levelsL")?.classList.toggle("clipping",side("clip_l"));$("levelsR")?.classList.toggle("clipping",side("clip_r"));
   box.classList.toggle("clipping",!!(l&&l.clip));
   const db=v=>typeof v==="number"&&Number.isFinite(v)?(v<=floor?"silent":v.toFixed(0)+" dB"):"unavailable";
-  monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):"Metering unavailable");
+  if(say)monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":l.provenance==="output_sent"?"Output sent to the TV · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):why||"Metering unavailable");
 }
 
 // App presence is separate from actual playback and never changes transport.
@@ -1924,7 +2307,7 @@ function applyStatus(d){
     // normalised view. Queue admission, revisions and transfer receipts stay raw.
     const s=liveView(raw);
     renderStreamHealth(s.stream_health);
-    renderLevels(s.levels);
+    renderLevels(s.levels,s);
     syncScrubPreview(s);
     window.scLivePoster&&window.scLivePoster.update(s,csrf,clientHeaders);
     renderExternalCast(s);
@@ -1935,13 +2318,16 @@ function applyStatus(d){
     renderRoomTransfers(s);renderSharedQueue(raw);renderLibraryCopies(raw);renderLinkJobs(raw);
     // Mesh and room observations are read-only and must remain live during a
     // pending local playback command, just like the shared contribution queue.
-    renderRoom(s.room);renderPeers(s.peers,s.peer_discovery_available);
+    renderRoom(s.room);renderPeers(s.peers,s.peer_discovery_available);window.scFloatBar?.(s);
     window.scRenderMeshRoom&&window.scRenderMeshRoom(raw);window.scRenderNetwork&&window.scRenderNetwork(raw);renderNetworkActivity(raw.network_activity);
     if(busy)return true;
     clearLiveSnapshotMarker();
     applyAccentPreset(s.accent);shortcutState=s;window.scSyncGetStarted&&window.scSyncGetStarted();window.scSyncReceiverChip&&window.scSyncReceiverChip(s);renderExtraTransport(s);
     renderPlaybackToggle(s.state);
     $("subtitlesToggle").disabled=!s.can_toggle_subtitles;
+    // #9530: the TV's caption state is unknown, so YouTube gets explicit on and off, never a toggle.
+    $("subtitlesToggle").hidden=Boolean(s.can_set_captions);
+    for(const id of ["captionsOn","captionsOff"]){$(id).hidden=!s.can_set_captions;$(id).disabled=!s.can_set_captions||Boolean(s.starting)}
     document.querySelectorAll("[data-subtitle-delay]").forEach(b=>b.disabled=!s.can_delay_subtitles);
     document.querySelectorAll("[data-action]").forEach(b=>{
       const action=b.dataset.action;
@@ -1982,8 +2368,8 @@ function applyStatus(d){
       if(seek.disabled!==(!s.can_seek||!duration))seek.disabled=!s.can_seek||!duration;
       const label=clock(position);if(elapsed.textContent!==label)elapsed.textContent=label;
     }
-    monitorText("timelinePositionLabel",mirrorView?(sourceClock?"Source position":manualClock?"Estimated position":"Position"):"Position");
-    monitorText("timelineDurationLabel",mirrorView?"Media duration":"Length");
+    monitorText("timelinePositionLabel",mirrorView?(sourceClock?"Source position":manualClock?"Estimated position":"Position"):"Play");
+    monitorText("timelineDurationLabel",mirrorView?"Media duration":"End");
     renderTimelineStart(s,mirrorView);
     const seekable=!!s.can_seek&&duration>0;
     seek.hidden=!seekable;pr.hidden=seekable||(mirrorView&&(!(sourceClock||manualClock)||duration<=0));
@@ -2000,7 +2386,8 @@ function applyStatus(d){
     {const why={receiver:"Duration reported by the TV or speaker",provider:"Estimated from matched catalogue metadata",estimate:"Estimated duration",sender:"Duration reported by the paired source tab",live:"Live stream"}[s.external_provenance]||(s.duration_provisional?"Length read from the file; the host confirms it":"");if(durationText.title!==(s.duration_catalogue_estimate?"Estimated from matched catalogue metadata":why))durationText.title=s.duration_catalogue_estimate?"Estimated from matched catalogue metadata":why}
     trackPlayhead(s);
     if(!editingControls.has("volume")){
-      const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,label=s.volume==null?"Volume unavailable":`${s.volume}%`;
+      const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,limit=s.volume_limit,max=String(limit?Math.max(limit,value):100),label=s.volume==null?"Volume unavailable":`${s.volume}%`+(limit?` (guest limit ${limit}%)`:"");
+      if(volume.max!==max)volume.max=max;
       if(volume.disabled!==(s.volume==null))volume.disabled=s.volume==null;
       if(Number(volume.value)!==value)volume.value=value;
       if(volumeText.textContent!==label)volumeText.textContent=label;
@@ -2009,7 +2396,7 @@ $("musicAutogain").checked=!!raw.music_autogain;
 renderQueueDestination(raw);
 window.scRenderScreens&&window.scRenderScreens(s);
 if(statusFailures)showError("errorDash","");
-statusFailures=0;lastRoomStatusAt=Date.now();noteRecovery({live:[s,position]});renderRecoveryStrip(true);
+statusFailures=0;lastRoomStatusAt=Date.now();roomUnconfirmed=false;noteRecovery({live:[s,position]});renderRecoveryStrip(true);
 try{if(roomSnapshotEpoch)sessionStorage.setItem("sc_room_epoch",roomSnapshotEpoch)}catch(_){}
 showJoinedRoom();
   return true;
@@ -2045,7 +2432,7 @@ function sourceResumeStart(s){
     &&(!(typeof duration==="number"&&Number.isFinite(duration)&&duration>0)||start<=duration)?start:null;
 }
 function renderTimelineStart(s,mirrorView=false){
-  const start=mirrorView?null:sourceResumeStart(s),duration=Number(s.duration)||0;
+  const start=mirrorView?null:sourceResumeStart(s),duration=typeof s.duration==="number"&&Number.isFinite(s.duration)&&s.duration>0?s.duration:0;
   monitorText("timelineStartLabel",mirrorView?"Cast elapsed":start!==null?"Resume from":"Start");
   monitorText("timelineStart",mirrorView?(typeof s.cast_elapsed==="number"?clock(s.cast_elapsed):"—"):start!==null?clock(start):duration>0?"0:00":"—");
   const label=$("timelineStart");
@@ -2066,7 +2453,8 @@ function liveSnapshotOf(s,position){
     cover_year:Number.isInteger(s.cover_year)&&s.cover_year>=1920&&s.cover_year<=2049?s.cover_year:null,
     external_provenance:str(s.external_provenance,16),
     active:!!s.active,preparing:!!s.preparing,can_seek:!!s.can_seek,position:num(position),duration:num(s.duration),source_start:sourceResumeStart(s),
-    volume:typeof s.volume==="number"&&s.volume>=0&&s.volume<=100?Math.round(s.volume):null}
+    volume:typeof s.volume==="number"&&s.volume>=0&&s.volume<=100?Math.round(s.volume):null,
+    quick_controls:s.room?s.room.can_manage_receivers!==false:s.quick_controls!==false}
 }
 // localStorage is client-controlled: validate every field and fall back to nothing.
 function readLiveSnapshot(raw,now){
@@ -2103,6 +2491,7 @@ function paintLiveSnapshot(s){
   renderPlaybackToggle(s.state);
   renderLevels(null); // reserve the output-meter row so the first status never shifts the card
   document.querySelectorAll("[data-action]").forEach(b=>b.disabled=true);
+  window.scFloatBar?.({active:s.active,state:s.state,room:{can_manage_receivers:s.quick_controls}}); // its row sits above the card
   window.scLivePoster&&window.scLivePoster.update({active:s.active,title:s.title,external:s.external_view},null,{});
   window.scLocalPreview?.reset();
   return true;
@@ -2246,9 +2635,10 @@ function renderGlance(room){
 }
 function renderGlanceQueue(items,total){
   const link=$("glanceQueue");if(!link)return;
-  const rows=Array.isArray(items)?items:[],first=rows[0];
+  const all=Array.isArray(items)?items:[],playing=typeof queuePlayingId==="string"?queuePlayingId:null;
+  const rows=all.filter(item=>playing===null||String(item?.id)!==playing),first=rows[0];
   const title=first&&typeof first.title==="string"&&first.title.trim()?first.title.trim():"Media";
-  const more=Math.max(0,(Number.isSafeInteger(total)?Math.max(total,rows.length):rows.length)-1);
+  const more=Math.max(0,(Number.isSafeInteger(total)?Math.max(total,all.length):all.length)-(all.length-rows.length)-1);
   const text=rows.length?(title+(more?` · +${more} more`:"")):"Nothing waiting";
   const label=rows.length?`Up Next: ${title}${more?`, ${more} more waiting`:""}. Open queue`:"Up Next is empty. Open queue";
   if(link.textContent!==text)link.textContent=text;
@@ -2273,15 +2663,23 @@ function renderHostSettings(values){
   window.scAudioTabSync?.(); // The media panes mirror these inputs.
   window.scVideoTabSync?.();
 }
-async function loadHostSettings(){
-  if(hostSettingsLoaded||hostSettingsLoading||!csrf||stalePage||Date.now()<hostSettingsRetryAt)return;
+// Sound controls are shared with guests; the server refuses a guest write to anything else.
+const GUEST_AUDIO_KEY=/^(audio|compressor_|ducking_db$|subtitle_boost_db$|music_autogain$|strip_|eq_|preferred_audio_languages$|language_overrides$)/;
+let hostSettingsGuest=false;
+async function loadHostSettings(guest=typeof lastRoom!=="undefined"&&lastRoom?.can_rename===false){
+  if((hostSettingsLoaded&&guest===hostSettingsGuest)||hostSettingsLoading||!csrf||stalePage||Date.now()<hostSettingsRetryAt)return;
   hostSettingsLoading=true;
   try{
-    const response=await fetch("/api/settings",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+    const options={credentials:"same-origin",cache:"no-store",headers:clientHeaders};
+    const response=guest?await fetch("/api/settings/shared",options):await fetch("/api/settings",options);
     const data=await response.json();
     if(!response.ok)throw Error(data.error||"Host settings are unavailable");
-    renderHostSettings(data.settings);
+    if(guest)renderHostSettings(Object.fromEntries(Object.entries(data.settings||{}).filter(([key])=>GUEST_AUDIO_KEY.test(key))));
+    else renderHostSettings(data.settings);
     const controls=$("hostSettingsControls"),status=$("hostSettingsStatus");
+    hostSettingsGuest=guest;
+    if(controls?.dataset)controls.dataset.guestAudio=guest?"1":"";
+    if(guest){if(controls)controls.hidden=true;hostSettingsLoaded=true;window.scAudioTabSync?.();return}
     if(controls)controls.hidden=false;
     if(status)status.textContent="Saved on this computer. Changes apply to its interface immediately.";
     const storage=$("hostStorageReadout"),path=$("hostStoragePath");
@@ -2292,11 +2690,12 @@ async function loadHostSettings(){
   }catch(error){
     // The host must see why its settings are missing (#3148); controls stay disabled until a retry loads them.
     const controls=$("hostSettingsControls"),status=$("hostSettingsStatus"),host=lastRoom?.can_rename===true;
-    if(controls)controls.hidden=!host;
+    if(controls){controls.hidden=!host;if(controls.dataset)controls.dataset.guestAudio=""}
     if(host&&status)status.textContent=(error.message||"Host settings are unavailable")+". Retrying shortly…";
     hostSettingsRetryAt=Date.now()+10000;
   }finally{hostSettingsLoading=false}
 }
+window.scLoadGuestAudio=()=>loadHostSettings(true);
 async function saveHostSetting(key,input){
   if(stalePage||!csrf||compressorRestorePending||eqRestorePending)return false;
   const previousEq=confirmedEq,recordEq=hostSettingsWrites===0&&["eq_preset","eq_bands","eq_bypass"].includes(key);
@@ -2324,7 +2723,7 @@ async function saveHostSetting(key,input){
 // One host-authorized compare-and-set request for all compressor parameters.
 window.scRestoreCompressorSnapshot=async snapshot=>{
   const gate=$("hostSettingsControls"),status=$("hostSettingsStatus"),session=csrf;
-  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!session||!gate||gate.hidden||hostSettingsWrites||compressorRestorePending||eqRestorePending)return false;
+  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!session||(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))||hostSettingsWrites||compressorRestorePending||eqRestorePending)return false;
   const names=["threshold_db","ratio","attack_ms","release_ms","knee_db","mix","makeup_db","output_gain_db"];
   const keys=["audio","compressor_preset",...names.map(n=>"compressor_"+n)];
   const inputs=keys.map(k=>$("hostSetting-"+k));
@@ -2338,7 +2737,7 @@ window.scRestoreCompressorSnapshot=async snapshot=>{
   window.scAudioTabSync?.();
   try{
     const data=await post("/api/settings",{key:"compressor_preset",value:snapshot});
-    if(csrf!==session||stalePage||gate.hidden)return false;
+    if(csrf!==session||stalePage||(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1")))return false;
     const settings=data.settings;
     if(!settings||settings.compressor_preset!=="custom"||
        names.some(n=>settings["compressor_"+n]!==snapshot.parameters[n]))throw Error("Compressor restore not confirmed");
@@ -2346,7 +2745,7 @@ window.scRestoreCompressorSnapshot=async snapshot=>{
     if(status)status.textContent="Saved compressor snapshot. Applies from the next cast.";
     return true;
   }catch(error){
-    if(csrf===session&&!stalePage&&!gate.hidden){
+    if(csrf===session&&!stalePage&&!(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))){
       // A conflict or lost response may mean the saved state changed. Refresh, never replay a write.
       hostSettingsLoaded=false;
       await loadHostSettings();
@@ -2355,7 +2754,7 @@ window.scRestoreCompressorSnapshot=async snapshot=>{
     return false;
   }finally{
     compressorRestorePending=false;
-    if(csrf===session&&!stalePage&&!gate.hidden&&hostSettingsLoaded){
+    if(csrf===session&&!stalePage&&!(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))&&hostSettingsLoaded){
       for(const input of inputs)input.disabled=false;
     }
     window.scAudioTabSync?.();
@@ -2364,7 +2763,7 @@ window.scRestoreCompressorSnapshot=async snapshot=>{
 // EQ snapshots include the dormant custom curve even while a factory preset is selected.
 window.scReadEqSnapshot=()=>{
   const gate=$("hostSettingsControls");
-  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!csrf||!gate||gate.hidden||
+  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!csrf||(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))||
     hostSettingsWrites||compressorRestorePending||eqRestorePending||!confirmedEq)return null;
   const inputs=["eq_preset","eq_bands","eq_bypass"].map(k=>$("hostSetting-"+k));
   if(inputs.some(n=>!n||n.disabled||!n.dataset.bound))return null;
@@ -2387,21 +2786,21 @@ window.scRestoreEqSnapshot=async snapshot=>{
   window.scAudioTabSync?.();window.scVideoTabSync?.();
   try{
     const data=await post("/api/settings",{key:"eq_preset",value:{state:{...state},expected:current}});
-    if(csrf!==session||stalePage||gate.hidden){confirmedEq=null;hostSettingsLoaded=false;return false}
+    if(csrf!==session||stalePage||(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))){confirmedEq=null;hostSettingsLoaded=false;return false}
     if(!sameEqState(eqStateFromSettings(data.settings),state))throw Error("EQ restore not confirmed");
     renderHostSettings(data.settings);
     if(status)status.textContent="Saved EQ snapshot. Applies from the next cast.";
     return true;
   }catch(error){
     confirmedEq=null;hostSettingsLoaded=false;
-    if(csrf===session&&!stalePage&&!gate.hidden){
+    if(csrf===session&&!stalePage&&!(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))){
       await loadHostSettings();
       if(status)status.textContent=error.message||"Could not restore EQ settings.";
     }
     return false;
   }finally{
     eqRestorePending=false;
-    if(csrf===session&&!stalePage&&!gate.hidden&&hostSettingsLoaded&&confirmedEq){
+    if(csrf===session&&!stalePage&&!(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))&&hostSettingsLoaded&&confirmedEq){
       for(const input of locked)input.disabled=false;
     }
     window.scAudioTabSync?.();window.scVideoTabSync?.();
@@ -2555,7 +2954,8 @@ window.scSavePictureDefaults=async (entries)=>{
     const left=visible.length?Math.max(leftLimit,visible[0].left):leftLimit;
     const edges=visible.map(r=>Math.min(rightLimit,r.right)-left);
     const available=Math.max(0,rightLimit-left);
-    if(!available)return;
+    // Beside a desktop rail there is no edge to share: drop a narrower layout's width (#10117).
+    if(!available){box.style.width=box.style.marginLeft="";return}
     // Intrinsic width includes the actual rendered font, prefix, padding and border.
     box.style.width="max-content";box.style.maxWidth="none";
     const wanted=box.getBoundingClientRect().width;
@@ -2577,12 +2977,13 @@ window.scSavePictureDefaults=async (entries)=>{
 function renderRoomIdentity(room){
   window.scRenderHostAccess?.(room);
   const canRename=room?.can_rename===true;
+  if(!canRename)window.scExpectLiveTone?.(false);
   const hostControls=$("hostSettingsControls"),shareFolder=$("queueShareFolder");
   if(shareFolder)shareFolder.hidden=!canRename;
   if(!canRename&&hostControls)hostControls.hidden=true;
-  if(canRename)void loadHostSettings();
+  if(canRename)void loadHostSettings();else void window.scLoadGuestAudio?.();
   const magnetSettings=$("magnetSettingsPanel");
-  if(magnetSettings){if(canRename)void loadMagnetSettings();else{magnetSettings.hidden=true;magnetSettingsLoaded=false}}
+  if(magnetSettings){if(canRename)void loadMagnetSettings();else{magnetSettings.hidden=true;magnetSettingsLoaded=false;void window.scLoadSharedFind?.()}}
   const renameLink=$("roomRenameLink"),renameForm=$("roomNameForm"),renameInput=$("roomNameInput");
   if(renameLink)renameLink.hidden=!canRename;
   if(renameForm)renameForm.hidden=!canRename;
@@ -2739,9 +3140,10 @@ function describe(event){const d=event.data||{},name=d.name||"Someone",q=d.title
 function ago(at){const s=Math.max(0,Date.now()/1000-Number(at));if(!Number.isFinite(s))return "";if(s<45)return "just now";if(s<3600)return Math.max(1,Math.round(s/60))+" min ago";return new Date(at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
 function showShortcutHelp(){
   const dialog=$("shortcutsHelp"),list=$("shortcutsList");
-  if(!list.children.length)for(const entry of SHORTCUTS){
+  list.replaceChildren();
+  for(const entry of SHORTCUTS){
     const item=document.createElement("li"),description=document.createElement("span"),key=document.createElement("kbd");
-    description.textContent=entry.description;
+    description.textContent=entry.action==="seek_back"?"Skip back "+browserJumpSeconds("back")+" seconds":entry.action==="seek_forward"?"Skip forward "+browserJumpSeconds("forward")+" seconds":entry.description;
     key.textContent=entry.label==="space"?"Space":entry.label==="question"?"?":entry.label;
     item.append(description,key);
     list.append(item);
@@ -2750,13 +3152,16 @@ function showShortcutHelp(){
 }
 $("shortcutsClose").addEventListener("click",()=>$("shortcutsHelp").close());
 
-function shortcutCommand(action,state,seek,volume){
+function shortcutCommand(action,state,seek,volume,steps={back:10,forward:10}){
+  // #9539: the TV's level and mute need no media playing.
+  if(state&&(action==="mute"||action==="volume_up"||action==="volume_down"))state={...state,active:true};
   if(!state||state.busy||!state.active)return null;
   // Another app's cast: only what its receiver allows; never SmoothCast's queue skips.
   if(state.external_view&&(action==="next"||action==="previous"||action==="play_pause"&&!state.can_play_pause))return null;
   if(action==="seek_back"||action==="seek_forward"||action==="seek_back30"||action==="seek_forward30"){
     if(!state.can_seek||!Number.isFinite(state.duration)||state.duration<=0)return null;
-    const delta=({seek_back:-10,seek_forward:10,seek_back30:-30,seek_forward30:30})[action];
+    const step=value=>[5,10,15,20,30,60].includes(value)?value:10;
+    const delta=({seek_back:-step(steps?.back),seek_forward:step(steps?.forward),seek_back30:-30,seek_forward30:30})[action];
     return {action:"seek",value:Math.max(0,Math.min(state.duration,seek+delta))};
   }
   if(action==="volume_up"||action==="volume_down"){
@@ -2770,12 +3175,12 @@ function shortcutCommand(action,state,seek,volume){
 
 const extraTransportClient="transport-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
 let extraTransportSequence=0;
-function extraTransportEnvelope(action,state,seek,volume){
+function extraTransportEnvelope(action,state,seek,volume,steps){
   if(!["seek_back","seek_forward","seek_back30","seek_forward30","mute"].includes(action)||!state||
     typeof state.session_id!=="string"||!/^[a-f0-9]{32}$/.test(state.session_id)||
     !Number.isSafeInteger(state.revision)||state.revision<0)return null;
   if(action!=="mute"&&!Number.isFinite(seek))return null;
-  const command=shortcutCommand(action,state,seek,volume);
+  const command=shortcutCommand(action,state,seek,volume,steps);
   if(!command)return null;
   return {action:command.action,client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
     expected_session_id:state.session_id,expected_revision:state.revision,
@@ -2783,16 +3188,15 @@ function extraTransportEnvelope(action,state,seek,volume){
 }
 const extraTransportControls=[["seekBackThirty","seek_back30"],["seekBackTen","seek_back"],["seekForwardTen","seek_forward"],["seekForwardThirty","seek_forward30"],["toggleMute","mute"]];
 (function addSkipThirtyButtons(){
-  // Same group and fences as the 10 s buttons; created here so the room markup stays untouched.
-  const back=$("seekBackTen"),forward=$("seekForwardTen");
-  if(!back||!forward||$("seekBackThirty"))return;
+  // Same fences as the 10 s buttons beside the transport; these sit in the Looper (#9362).
+  const picture=$("pictureOpen");
+  if(!picture||$("seekBackThirty"))return;
   const make=(id,label,spoken)=>{
     const b=document.createElement("button");
     b.id=id;b.type="button";b.className="secondary";b.dataset.entryAction="true";b.disabled=true;
     b.textContent=label;b.setAttribute("aria-label",spoken);return b;
   };
-  back.before(make("seekBackThirty","\u221230 s","Seek back 30 seconds"));
-  forward.after(make("seekForwardThirty","+30 s","Seek forward 30 seconds"));
+  picture.before(make("seekBackThirty","\u221230 s","Seek back 30 seconds"),make("seekForwardThirty","+30 s","Seek forward 30 seconds"));
 })();
 // #8818: who takes the TV next and in how many seconds. Status gives the seconds
 // once; this tab counts them down itself, so no request is made to tick.
@@ -2815,7 +3219,7 @@ function renderTakeoverWait(s){
   paintTakeoverWait();
 }
 function renderExtraTransport(state){
-  renderChapters(state);
+  renderChapters(state);renderSkipMark(state);
   renderAudioTracks(state);
   renderSubtitleTracks(state);
   renderSmartSubtitles(state);
@@ -2826,6 +3230,44 @@ function renderExtraTransport(state){
     const button=$(id),disabled=!valid||!shortcutCommand(action,state,0,0);
     if(button&&button.disabled!==disabled)button.disabled=disabled;
   }
+  paintMute(state?.muted);
+}
+// #9823: say what the TV or speaker reports; unknown claims neither way.
+function paintMute(muted){
+  const button=$("toggleMute");if(!button)return;
+  const label=muted===true?"Muted":"Mute";
+  if(button.textContent!==label)button.textContent=label;
+  if(typeof muted!=="boolean")button.removeAttribute("aria-pressed");
+  else if(button.getAttribute("aria-pressed")!==String(muted))button.setAttribute("aria-pressed",String(muted));
+}
+var skipMarkKey="",skipMarkSince=0,skipMarkDone="";
+function currentSkipMark(state){
+  if(!state||!state.active||!state.can_seek||!Array.isArray(state.skip_marks))return null;
+  const pos=Number(state.position);if(!Number.isFinite(pos))return null;
+  return state.skip_marks.find(m=>m&&Number.isFinite(m.start)&&Number.isFinite(m.end)&&m.end>m.start&&
+    typeof m.label==="string"&&pos>=m.start&&pos<m.end-1)||null;
+}
+function sendSkipMark(state,mark){
+  if(busy||stalePage||!csrf||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return false;
+  void act("seek",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+    expected_session_id:state.session_id,expected_revision:state.revision,payload:{value:mark.end}});
+  return true;
+}
+function renderSkipMark(state){
+  // Skip intro / Skip recap while playback sits inside a chapter the file names as one (#9330).
+  const row=$("skipMarkRow"),button=$("skipMark");if(!row||!button)return;
+  const mark=currentSkipMark(state);
+  if(row.hidden!==!mark)row.hidden=!mark;
+  if(!state||!state.active)skipMarkDone="";
+  if(!mark){skipMarkKey="";return}
+  if(button.textContent!==mark.label)button.textContent=mark.label;
+  const title=mark.label+": jump to "+clock(mark.end)+" for everyone.";
+  if(button.title!==title)button.title=title;
+  // Keyed by the film, not the command session, which changes with every seek.
+  const key=String(state.title||"")+":"+mark.start+":"+mark.end;
+  if(key!==skipMarkKey){skipMarkKey=key;skipMarkSince=Date.now()}
+  // Opt-in automatic skip: wait a second so it is not jarring, and only once per intro.
+  if(state.skip_auto===true&&skipMarkDone!==key&&Date.now()-skipMarkSince>=1000&&sendSkipMark(state,mark))skipMarkDone=key;
 }
 function renderChapters(state){
   const row=$("chapterRow"),pick=$("chapterJump");if(!row||!pick)return;
@@ -2881,7 +3323,7 @@ function renderSubtitleTracks(state){
   const changed=pick.dataset.sig!==sig;
   if(changed){
     pick.dataset.sig=sig;pick.textContent="";
-    const automatic=document.createElement("option");automatic.value="off";automatic.textContent="Auto (file default)";pick.append(automatic);
+    if(!state?.subtitle_explicit_off){const automatic=document.createElement("option");automatic.value="off";automatic.textContent="Auto (file default)";pick.append(automatic);}
     tracks.forEach(track=>{const option=document.createElement("option");option.value=track.id;option.textContent=track.label+(track.available?"":` · ${track.reason||"Unavailable"}`);option.disabled=!track.available;pick.append(option)});
   }
   if(hidden||(!changed&&pick===document.activeElement))return;
@@ -2905,6 +3347,10 @@ function renderPicture(state){
     if(Number.isFinite(value)&&input.value!==String(value))input.value=String(value);
   });
 }
+$("skipMark")?.addEventListener("click",()=>{
+  const state=shortcutState,mark=currentSkipMark(state);
+  if(mark)sendSkipMark(state,mark);
+});
 $("chapterJump")?.addEventListener("change",()=>{
   const pick=$("chapterJump"),state=shortcutState;
   if(busy||stalePage||!csrf||!state||!pick||pick.disabled||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
@@ -2938,8 +3384,8 @@ $("subtitleTrackJump")?.addEventListener("change",()=>{
   if(value!=="off"&&!tracks.some(track=>track&&track.id===value&&track.available))return;
   const signature=JSON.stringify([state.session_id,tracks.filter(t=>t&&typeof t.id==="string"&&typeof t.label==="string").map(t=>[t.id,t.label,t.available,t.reason])]);
   if(pick.dataset.sig!==signature)return;
-  void act("subtitle_track",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
-    expected_session_id:state.session_id,expected_revision:state.revision,payload:{track_id:value}});
+  // Sent like the other dialog controls, so the dialog follows the rotated session (#9652).
+  void changeSubtitles("subtitle_track",{track_id:value});
 });
 $("pictureOpen")?.addEventListener("click",()=>$("pictureDialog").showModal());
 $("pictureDialog")?.addEventListener("change",event=>{
@@ -2956,7 +3402,7 @@ $("pictureDialog")?.addEventListener("change",event=>{
 for(const [id,action] of extraTransportControls){
   $(id)?.addEventListener("click",()=>{
     if(busy||stalePage||!csrf||editingControls.has("seek"))return;
-    const command=extraTransportEnvelope(action,shortcutState,Number($("seek").value),Number($("volume").value));
+    const command=extraTransportEnvelope(action,shortcutState,Number($("seek").value),Number($("volume").value),browserJumpSteps());
     if(!command)return;
     const {action:transportAction,...envelope}=command;
     void act(transportAction,undefined,envelope);
@@ -2973,7 +3419,7 @@ window.addEventListener("keydown",event=>{
   if(!shortcut)return;
   event.preventDefault();
   if(shortcut.action==="help"){showShortcutHelp();return;}
-  const command=shortcutCommand(shortcut.action,shortcutState,Number($("seek").value),Number($("volume").value));
+  const command=shortcutCommand(shortcut.action,shortcutState,Number($("seek").value),Number($("volume").value),browserJumpSteps());
   if(!command||stalePage||!csrf||busy){
     showError($("dashboard").hidden?"error":"errorDash","This shortcut is unavailable until the room and the TV or speaker are ready.");
     return;
@@ -2993,7 +3439,7 @@ function smartSubtitleState(state){
   const active=Boolean(state&&state.active);
   const valid=active&&typeof state.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
     Number.isSafeInteger(state.revision)&&state.revision>=0;
-  const available=valid&&!state.busy&&(state.can_toggle_subtitles||state.can_delay_subtitles||state.can_select_subtitle_track);
+  const available=valid&&!state.busy&&!state.starting&&(state.can_toggle_subtitles||state.can_delay_subtitles||state.can_select_subtitle_track);
   return {active,available:Boolean(available),session:valid?state.session_id:null};
 }
 function renderSmartSubtitles(state){
@@ -3001,38 +3447,67 @@ function renderSmartSubtitles(state){
   if(!button||!dialog||!hint)return;
   const view=smartSubtitleState(state);
   button.hidden=!view.active;button.disabled=false;
-  hint.textContent=view.available?"Caption controls for the current cast. Some changes may restart the stream.":
+  const restarting=view.active&&Boolean(state.starting);
+  hint.textContent=restarting?"Playback is restarting. Caption controls come back when it is ready.":
+    view.available?"Caption controls for the current cast. Some changes may restart the stream.":
     "This playback does not currently expose editable captions. Local subtitle controls are independent.";
-  if(dialog.open&&(!view.active||view.session!==subtitleSession))dialog.close();
+  // Every accepted command rotates the session (#9467): the dialog follows its own, no other.
+  const ours=dialog.commandPending||view.session===subtitleSession||dialog.commandFrom?.has(view.session);
+  if(dialog.open&&(!view.active||!ours))dialog.close();
 }
 $("subtitlesOpen").addEventListener("click",()=>{
   const view=smartSubtitleState(shortcutState);
   if(!view.active||stalePage||!csrf)return;
   subtitleSession=view.session;
+  $("subtitlesDialog").commandFrom=null;
   $("subtitleFeedback").textContent="";
   $("subtitlesDialog").showModal();
 });
-let subtitlePending=false;
+let subtitlePending=false,captionsNext=null;
 async function changeSubtitles(action,payload){
   const state=shortcutState;
-  const feedback=$("subtitleFeedback");
-  if(subtitlePending||!state||!csrf||stalePage||!subtitleSession||state.session_id!==subtitleSession||
-      !smartSubtitleState(state).available)return;
-  subtitlePending=true;
-  try{
-    const response=await post("/api/action",{
-      action,payload,client_id:extraTransportClient,
-      command_id:"subtitle-"+(++extraTransportSequence),
-      expected_session_id:state.session_id,expected_revision:state.revision
-    });
-    if(shortcutState?.session_id===state.session_id&&subtitleSession===state.session_id)
-      feedback.textContent=response.message||"Subtitle command accepted.";
-  }catch(err){
-    if(shortcutState?.session_id===state.session_id&&subtitleSession===state.session_id)feedback.textContent=err.message;
+  const feedback=$("subtitleFeedback"),dialog=$("subtitlesDialog");
+  if(subtitlePending){
+    // #9530: the newest captions press made while one is being sent goes next; never dropped.
+    if(typeof payload.value!=="boolean"||!dialog.open)return;
+    captionsNext=payload.value;
+    feedback.textContent="Captions "+(payload.value?"on":"off")+" will be sent next.";
+    return;
   }
-  finally{subtitlePending=false;}
+  // The room status can lag our last accepted command: send from its receipt, never drop the press.
+  const behind=Boolean(state)&&state.session_id!==subtitleSession&&Boolean(dialog.commandFrom?.has(state.session_id));
+  if(!state||!csrf||stalePage||!subtitleSession||(state.session_id!==subtitleSession&&!behind)||
+      !smartSubtitleState(state).available)return;
+  subtitlePending=dialog.commandPending=true;
+  captionsNext=null;
+  let session=subtitleSession,revision=behind?dialog.commandRevision:state.revision;
+  const shown=()=>[state.session_id,session,subtitleSession].includes(shortcutState?.session_id);
+  try{
+    for(;;){
+      try{
+        const response=await post("/api/action",{
+          action,payload,client_id:extraTransportClient,
+          command_id:"subtitle-"+(++extraTransportSequence),
+          expected_session_id:session,expected_revision:revision
+        });
+        if(subtitleSession!==session)return;
+        (dialog.commandFrom||=new Set()).add(session);
+        subtitleSession=response.session_id||session;
+        revision=dialog.commandRevision=response.revision??revision;
+        if(shown())feedback.textContent=response.message||"Subtitle command accepted.";
+      }catch(err){
+        if(shown()&&subtitleSession===session)feedback.textContent=err.message;
+      }
+      if(captionsNext===null||captionsNext===payload.value||!dialog.open||stalePage)return;
+      action="subtitle_toggle";payload={value:captionsNext};captionsNext=null;
+      session=subtitleSession;
+    }
+  }
+  finally{subtitlePending=dialog.commandPending=false;}
 }
 $("subtitlesToggle").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{}));
+$("captionsOn").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{value:true}));
+$("captionsOff").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{value:false}));
 document.querySelectorAll("[data-subtitle-delay]").forEach(button=>{
   button.addEventListener("click",()=>changeSubtitles("subtitle_delay",{value:Number(button.dataset.subtitleDelay)}));
 });
@@ -3052,10 +3527,15 @@ async function act(action,value,extra={}){
   if(!csrf||stalePage){showError("errorDash","Reconnect to control this room");return}
   // #317: while room updates are failing, discard the control; never replay it after recovery.
   if(statusFailures>0&&Date.now()>=rateDelayUntil){showError("errorDash","Reconnecting to SmoothCast; that control was not sent. Try again once it is back.");return}
+  if(roomUnconfirmed){showError("errorDash","Checking what the room is doing now; that control was not sent. Try again in a moment.");return}
   // Queue edits are revision-fenced on the server, independently of transport.
   const queueEdit=["queue_remove","queue_move","queue_next","queue_clear"].includes(action);
   if(queueEdit&&extra.queue_revision===undefined){
     extra={...extra,queue_revision:queueRevision};
+  }
+  // The item on screen at press time: a held or second browser's press moves only from it (#9821).
+  if((action==="next"||action==="previous")&&extra.current_id===undefined&&typeof shortcutState!=="undefined"&&shortcutState?.active){
+    extra={...extra,current_id:shortcutState.queue_playing_id||""};
   }
   if(busy&&action==="queue_play"){showError("errorDash","Finish the current command before choosing Play to Device.");return}
   if(busy&&!queueEdit){
@@ -3109,7 +3589,10 @@ async function act(action,value,extra={}){
     }
   }catch(err){
     if(!queueEdit)rollbackTransport();
-    showError("errorDash",err.message);
+    // #317: no answer means the link is gone. Controls waiting behind this one are dropped, never sent later.
+    const lost=!queueEdit&&pendingControls.size>0&&(err instanceof TypeError||err.name==="AbortError");
+    if(lost)pendingControls.clear();
+    showError("errorDash",lost?"The connection was lost; the controls you pressed after that were not sent.":err.message);
     if(action.startsWith("queue_"))$("queueFeedback").textContent="Queue action was not applied: "+err.message;
     if(["queue_move","queue_next"].includes(action)&&pendingQueueAnnouncement&&
        pendingQueueAnnouncement.id===String(extra.id||""))pendingQueueAnnouncement=null;
@@ -3758,7 +4241,8 @@ async function checkUnjoinedBuild(){
 }
 document.addEventListener("visibilitychange",()=>{
   void syncRemoteWakeLock();
-  if(document.hidden){stopPlayhead();clearTimeout(statusTimer);statusRequest?.abort("superseded");roomEvents.stop();return}
+  if(document.hidden){hiddenSince=Date.now();stopPlayhead();clearTimeout(statusTimer);statusRequest?.abort("superseded");roomEvents.stop();return}
+  if(statusFailures>0||(hiddenSince&&Date.now()-hiddenSince>30000))roomUnconfirmed=true;
   statusFailures=0;
   if(csrf&&!stalePage){
     // A retained room is already usable. Revalidate in place regardless of
@@ -3768,7 +4252,7 @@ document.addEventListener("visibilitychange",()=>{
   if(!csrf){if(window.scBootPending?.())window.scRetrySession?.();else void checkUnjoinedBuild()}
   refresh();
 });
-window.addEventListener("online",()=>{statusFailures=0;if(!csrf&&window.scBootPending?.())window.scRetrySession?.();else refresh()});
+window.addEventListener("online",()=>{if(statusFailures>0)roomUnconfirmed=true;statusFailures=0;if(!csrf&&window.scBootPending?.())window.scRetrySession?.();else refresh()});
 $("scBootRetry")?.addEventListener("click",()=>{
   statusFailures=0;
   if(csrf&&!stalePage)refresh();
@@ -3777,6 +4261,17 @@ $("scBootRetry")?.addEventListener("click",()=>{
 });
 
 const MEDIA={audio:null,owner:null};
+function browserJumpSeconds(direction){
+  if(direction!=="back"&&direction!=="forward")return 10;
+  try{
+    const n=Number(localStorage.getItem("sc_jump_"+direction));
+    return [5,10,15,20,30,60].includes(n)?n:10;
+  }catch(_){return 10}
+}
+function browserJumpSteps(){return {back:browserJumpSeconds("back"),forward:browserJumpSeconds("forward")}}
+function mediaSeekOffset(d,direction){
+  return Number.isFinite(d?.seekOffset)&&d.seekOffset>0?d.seekOffset:browserJumpSeconds(direction);
+}
 const mediaActions=["play","pause","nexttrack","previoustrack","seekto","seekbackward","seekforward"];
 function lockControlsOn(){try{return localStorage.getItem("sc_lockscreen")!=="0"}catch(_){return true}}
 function mediaSupported(){return typeof navigator!=="undefined"&&"mediaSession" in navigator&&typeof MediaMetadata==="function"}
@@ -3813,14 +4308,13 @@ function bindMediaSession(kind,key,video=null){
       try{video.currentTime=Math.min(video.duration,Math.max(0,t))}catch(_){}
     }};
     const move=id=>{if(local()){const button=$(id);if(button&&!button.disabled)button.click()}};
-    const offset=d=>Number.isFinite(d?.seekOffset)&&d.seekOffset>0?d.seekOffset:10;
     set("play",()=>{if(local()&&video.paused)void video.play().catch(()=>{})});
     set("pause",()=>{if(local()&&!video.paused)video.pause()});
     set("nexttrack",kind==="local"?()=>move("localPreviewNext"):null);
     set("previoustrack",kind==="local"?()=>move("localPreviewPrevious"):null);
     set("seekto",d=>seek(d?.seekTime));
-    set("seekbackward",d=>{if(local())seek(video.currentTime-offset(d))});
-    set("seekforward",d=>{if(local())seek(video.currentTime+offset(d))});
+    set("seekbackward",d=>{if(local())seek(video.currentTime-mediaSeekOffset(d,"back"))});
+    set("seekforward",d=>{if(local())seek(video.currentTime+mediaSeekOffset(d,"forward"))});
     return;
   }
   // Room callbacks are invalid once local playback, a new session or opt-out takes over.
@@ -3831,8 +4325,8 @@ function bindMediaSession(kind,key,video=null){
   set("nexttrack",()=>{if(ok("next"))act("next")});
   set("previoustrack",()=>{if(ok("previous"))act("previous")});
   set("seekto",d=>{if(ok("seek")&&d&&Number.isFinite(d.seekTime))act("seek",Math.max(0,d.seekTime))});
-  set("seekbackward",d=>{if(ok("seek"))act("seek",Math.max(0,(Number(state().position)||0)-((d&&d.seekOffset)||10)))});
-  set("seekforward",d=>{if(ok("seek"))act("seek",(Number(state().position)||0)+((d&&d.seekOffset)||10))});
+  set("seekbackward",d=>{if(ok("seek"))act("seek",Math.max(0,(Number(state().position)||0)-mediaSeekOffset(d,"back")))});
+  set("seekforward",d=>{if(ok("seek"))act("seek",(Number(state().position)||0)+mediaSeekOffset(d,"forward"))});
 }
 window.addEventListener("sc-local-preview-change",()=>syncMediaSession(shortcutState));
 window.addEventListener("sc-open-local-change",()=>syncMediaSession(shortcutState));
@@ -3875,6 +4369,38 @@ function syncMediaSession(s){
 // Logout, expiry and update-notice paths revoke room ownership immediately; private files survive.
 window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}};
 (()=>{
+  const status=$("browserJumpStatus");
+  const repaint=()=>{
+    for(const [direction,id,sign,verb] of [["back","seekBackTen","\u2212","back"],["forward","seekForwardTen","+","forward"]]){
+      const button=$(id),n=browserJumpSeconds(direction);
+      if(!button)continue;
+      button.textContent=sign+n+" s";
+      button.setAttribute("aria-label","Seek "+verb+" "+n+" seconds");
+      button.title="Move playback "+n+" seconds "+(direction==="back"?"earlier":"later")+" when seeking is supported.";
+    }
+  };
+  for(const [direction,id] of [["back","browserJumpBack"],["forward","browserJumpForward"]]){
+    const field=$(id);if(!field)continue;
+    field.value=String(browserJumpSeconds(direction));
+    field.addEventListener("change",()=>{
+      const n=Number(field.value);
+      if([5,10,15,20,30,60].includes(n)){
+        try{localStorage.setItem("sc_jump_"+direction,String(n));if(status)status.textContent="Saved for this browser."}
+        catch(_){if(status)status.textContent="Browser storage is unavailable; the preference could not be saved."}
+      }
+      field.value=String(browserJumpSeconds(direction));repaint();
+    });
+  }
+  window.addEventListener("storage",event=>{
+    if(event.key!==null&&event.key!=="sc_jump_back"&&event.key!=="sc_jump_forward")return;
+    for(const [direction,id] of [["back","browserJumpBack"],["forward","browserJumpForward"]]){
+      const field=$(id);if(field)field.value=String(browserJumpSeconds(direction));
+    }
+    repaint();
+  });
+  repaint();
+})();
+(()=>{
   const box=$("lockControls");if(!box)return;
   box.checked=lockControlsOn();
   box.addEventListener("change",()=>{
@@ -3883,13 +4409,45 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   });
 })();
 
+// Preserve a visible result's viewport coordinate across a synchronous Find update.
+// Capture at delivery time, never when a request starts: the reader may have scrolled.
+function captureFindViewport(){
+  const pane=$("findPanel"),dash=$("dashboard"),scroll=document.scrollingElement;
+  if(!pane||!dash||!scroll||dash.dataset.roomBlade!=="findPanel"||scroll.scrollTop<=1)return ()=>{};
+  const top=Math.max(0,$("appBar")?.getBoundingClientRect().bottom||0);
+  const selector="[data-find-anchor],h2,h3,.find-group-head,.find-season-head";
+  const visible=el=>{
+    if(!el.getClientRects().length)return false;
+    const r=el.getBoundingClientRect();
+    return r.bottom>top&&r.top<window.innerHeight;
+  };
+  const before=[...pane.querySelectorAll(selector)].filter(visible).map(el=>({
+    el,key:el.dataset.findAnchor,top:el.getBoundingClientRect().top
+  })).sort((a,b)=>Math.abs(a.top-top)-Math.abs(b.top-top)).slice(0,12);
+  const oldTop=scroll.scrollTop;
+  return ()=>{
+    if(dash.dataset.roomBlade!=="findPanel")return;
+    const live=[...pane.querySelectorAll("[data-find-anchor]")];
+    for(const a of before){
+      const same=a.el.isConnected&&a.el.getClientRects().length?a.el:
+        a.key?live.find(el=>el.dataset.findAnchor===a.key&&el.getClientRects().length):null;
+      if(!same)continue;
+      const delta=same.getBoundingClientRect().top-a.top;
+      if(Math.abs(delta)>0.5)scroll.scrollTop+=delta;
+      return;
+    }
+    // The anchor was withdrawn: retain the previous absolute position, clamped by the browser.
+    if(Math.abs(scroll.scrollTop-oldTop)>0.5)scroll.scrollTop=oldTop;
+  };
+}
+globalThis.scCaptureFindViewport=captureFindViewport;
 (()=>{
   const input=$("findInput"),out=$("findResults"),status=$("findStatus");
   const empty=$("findEmpty"),reset=$("findReset");
   if(!input||!out||!status)return;
   let timer=null,source=null,controller=null,searchGeneration=0;
   const clock=s=>{s=Math.round(Number(s)||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s%60).padStart(2,"0")};
-  const LABELS={films:"Films",shows:"Shows",artists:"Artists",albums:"Albums",songs:"Songs",other:"Other"};
+  const LABELS={films:"Films",shows:"Shows",episodes:"Episodes",artists:"Artists",albums:"Albums",songs:"Songs",other:"Other"};
   function where(copies){
     const list=copies||[];if(!list.length)return"Availability unknown";
     const online=list.filter(c=>c.online),names=c=>c.origin==="local"?"This computer":(c.origin_name||"Another computer");
@@ -3903,19 +4461,23 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     if(type==="artists"||type==="albums"){
       meta.textContent=(it.artist?it.artist+" - ":"")+it.count+" "+(it.count===1?"song":"songs");
       text.append(title,meta);li.append(text);
-      const go=document.createElement("button");go.className="tiny secondary";go.type="button";go.textContent="Show";go.setAttribute("aria-label","Show songs for "+(it.name||"this item"));
+      const go=document.createElement("button");go.className="tiny";go.type="button";go.dataset.entryAction="true";go.textContent="Show";go.setAttribute("aria-label","Show songs for "+(it.name||"this item"));
       go.addEventListener("click",()=>{input.value=(type==="artists"?"artist:":"album:")+JSON.stringify(it.name);input.dispatchEvent(new Event("input"));run()});
       const a=document.createElement("div");a.className="queue-actions";a.append(go);li.append(a);return li;
     }
     if(type==="shows"){
-      meta.textContent=it.count+" episode"+(it.count===1?"":"s");text.append(title,meta);li.append(text);return li;
+      meta.textContent=it.count+" episode"+(it.count===1?"":"s");text.append(title,meta);li.append(text);
+      // Open the show: its episodes by season, each playable, with whole seasons queueable.
+      const go=document.createElement("button");go.className="tiny";go.type="button";go.dataset.entryAction="true";go.textContent="Episodes";go.setAttribute("aria-label","Show episodes of "+(it.name||"this show"));
+      go.addEventListener("click",()=>{input.value="show:"+JSON.stringify(String(it.name||"").replace(/"/g,""));input.dispatchEvent(new Event("input"));run()});
+      const a=document.createElement("div");a.className="queue-actions";a.append(go);li.append(a);return li;
     }
     const bits=[it.year,it.artist,it.album,it.duration?clock(it.duration):""].filter(Boolean);
     meta.textContent=bits.join(" - ");
     const where_=document.createElement("div");where_.className="muted find-availability";where_.textContent=where(it.copies);
     text.append(title,meta,where_);li.append(text);
     const feedback=document.createElement("p");feedback.className="field-hint";feedback.setAttribute("role","status");text.append(feedback);
-    const add=document.createElement("button");add.className="tiny";add.type="button";add.textContent="Add to Up Next";add.setAttribute("aria-label","Add "+(it.title||it.name||"media")+" to Up Next");
+    const add=document.createElement("button");add.className="tiny";add.type="button";add.dataset.entryAction="true";add.textContent="Add to Up Next";add.setAttribute("aria-label","Add "+(it.title||it.name||"media")+" to Up Next");
     if(!(it.copies||[]).some(c=>c.online)){add.disabled=true;add.title="Its computer is offline"}
     // #4459: a re-add names the row it matched; the guest jumps there or, for a playing title with no row, adds it anyway.
     let warn=true;
@@ -3946,7 +4508,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         void refresh();
       }catch(err){if(csrf===session){feedback.textContent=err.message||"Could not add media. Retry.";add.disabled=false;void refresh()}}
     });
-    const play=document.createElement("button");play.className="tiny";play.type="button";play.textContent="Play";play.setAttribute("aria-label","Play "+(it.title||it.name||"media")+" now");
+    const play=document.createElement("button");play.className="tiny";play.type="button";play.dataset.entryAction="true";play.textContent="Play";play.setAttribute("aria-label","Play "+(it.title||it.name||"media")+" now");
     if(!(it.copies||[]).some(c=>c.online)){play.disabled=true;play.title="Its computer is offline"}
     play.addEventListener("click",async()=>{
       if(play.disabled)return;
@@ -3965,18 +4527,180 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     });
     const a=document.createElement("div");a.className="queue-actions";a.append(play,add);li.append(a);return li;
   }
+  const seasonName=season=>season==null?"Other episodes":season===0?"Specials":"Season "+season;
+  function episodeTitle(it){
+    const number=Number.isInteger(it.episode)?"E"+String(it.episode).padStart(2,"0"):"";
+    const name=String(it.title||"").trim();
+    return number&&name?number+" · "+name:number||name||"Untitled";
+  }
+  // A button that sends a list of library rows to Up Next in order, with a status line beside it.
+  function queueAllControl(rows,words){
+    const note=document.createElement("p");note.className="field-hint";note.setAttribute("role","status");
+    const all=document.createElement("button");all.type="button";all.className="tiny";all.dataset.entryAction="true";all.textContent=words.text;
+    all.title=words.why;all.setAttribute("aria-label",words.aria);
+    const ready=rows.filter(it=>(it.copies||[]).some(c=>c.online));
+    if(!ready.length){all.disabled=true;all.title="Its computer is offline"}
+    all.addEventListener("click",async()=>{
+      if(all.disabled)return;
+      all.disabled=true;const session=csrf;let added=0;
+      try{
+        for(const it of ready){
+          note.textContent="Adding "+(added+1)+" of "+ready.length+"…";
+          await post("/api/action",{action:"queue_add_key",key:it.id,queue_revision:queueRevision,
+            queue_command_id:"qs"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)});
+          if(csrf!==session)return;
+          added++;await refresh();
+        }
+        const skipped=rows.length-ready.length;
+        note.textContent="Added "+added+" "+(added===1?words.one:words.many)+" to Up Next."+(skipped?" "+skipped+" on an offline computer "+(skipped===1?"was":"were")+" left out.":"");
+        all.textContent=words.done;
+      }catch(err){
+        if(csrf!==session)return;
+        note.textContent=(added?"Added "+added+" of "+ready.length+". ":"")+(err.message||"Could not add them. Retry.");
+        all.disabled=false;void refresh();
+      }
+    });
+    return {button:all,note};
+  }
+  // Open a playlist file the visitor already has: its entries are matched to the shared library by name.
+  const playlistOpen=$("findPlaylistOpen"),playlistFile=$("findPlaylistFile");
+  function showPlaylist(name,d){
+    const rows=d.items||[],left=d.missing||[],leftCount=Number(d.missing_count)||left.length;
+    const h=document.createElement("h3");h.textContent="Playlist: "+name;
+    const summary=document.createElement("p");summary.className="muted";
+    summary.textContent=rows.length+" of "+(Number(d.entries)||rows.length+leftCount)+" found in the shared library."+(d.truncated?" The playlist was longer than this page lists.":"");
+    const head=document.createElement("div");head.className="season-head";
+    const {button,note}=queueAllControl(rows,{text:"Add playlist to Up Next",done:"Playlist added",one:"item",many:"items",
+      aria:"Add playlist "+name+" to Up Next",why:"Why use it: queue everything this playlist found, in the playlist's own order."});
+    const close=document.createElement("button");close.type="button";close.className="tiny secondary";close.textContent="Close playlist";
+    close.addEventListener("click",()=>{out.replaceChildren();status.textContent="";if(empty)empty.hidden=Boolean(input.value.trim());playlistOpen?.focus()});
+    head.append(summary,button,close);
+    const ul=document.createElement("ul");ul.className="find-list";ul.setAttribute("aria-label","Playlist "+name);
+    rows.forEach((it,i)=>{const row=item(it,"playlist");row.dataset.findAnchor="library:playlist:"+i+":"+String(it.id??"");ul.append(row)});
+    const parts=[h,head,note,ul];
+    if(leftCount){
+      const box=document.createElement("details");box.className="help";
+      const sum=document.createElement("summary");sum.textContent="Left out ("+leftCount+")";
+      const list=document.createElement("ul");
+      for(const m of left){const li=document.createElement("li");li.textContent=String(m.name||"")+": "+String(m.reason||"");list.append(li)}
+      if(leftCount>left.length){const li=document.createElement("li");li.textContent="and "+(leftCount-left.length)+" more";list.append(li)}
+      box.append(sum,list);parts.push(box);
+    }
+    out.replaceChildren(...parts);
+    if(empty)empty.hidden=true;      // the playlist takes the place of the empty Find page until closed
+  }
+  if(playlistOpen&&playlistFile){
+    playlistOpen.addEventListener("click",()=>playlistFile.click());
+    playlistFile.addEventListener("change",async()=>{
+      const file=playlistFile.files&&playlistFile.files[0];playlistFile.value="";
+      if(!file)return;
+      const session=csrf;
+      if(file.size>262144){status.textContent="That playlist is too large. The limit is 256 KB.";return}
+      playlistOpen.disabled=true;status.textContent="Reading "+file.name+"…";
+      try{
+        const d=await post("/api/find/playlist",{text:await file.text(),name:file.name.slice(-255)});
+        if(csrf!==session)return;
+        input.value="";stop();showPlaylist(file.name,d);
+        status.textContent=(d.items||[]).length?"":"Nothing in "+file.name+" matches a file in the shared library.";
+      }catch(err){if(csrf===session)status.textContent=err.message||"Could not read that playlist. Retry."}
+      finally{playlistOpen.disabled=false}
+    });
+  }
+  // One album's songs in playing order, with the whole album queueable.
+  function renderAlbum(group,target){
+    const rows=(group.items||[]).filter(it=>!availableOnly||(it.copies||[]).some(c=>c.online));
+    if(!rows.length)return 0;
+    const artists=[...new Set(rows.map(it=>it.artist).filter(Boolean))];
+    const h=document.createElement("h3");h.textContent="Album: "+group.album+(artists.length===1?" by "+artists[0]:"");
+    const head=document.createElement("div");head.className="season-head";
+    const count=document.createElement("span");count.className="muted";count.textContent=rows.length+(rows.length===1?" song":" songs");
+    const {button,note}=queueAllControl(rows,{text:"Add album to Up Next",done:"Album added",one:"song",many:"songs",
+      aria:"Add album "+group.album+" to Up Next",why:"Why use it: queue the whole album in its playing order."});
+    head.append(count,button);
+    const ul=document.createElement("ul");ul.className="find-list";ul.setAttribute("aria-label","Album "+group.album);
+    const discs=new Set(rows.map(it=>it.disc||1)).size>1;
+    for(const it of rows){
+      const number=Number.isInteger(it.track)?(discs?(it.disc||1)+"-":"")+String(it.track).padStart(2,"0")+" · ":"";
+      const row=item({...it,title:number+String(it.title||"Untitled")},"songs");row.dataset.findAnchor="library:album:"+String(it.id??"");ul.append(row);
+    }
+    target.append(h,head,note,ul);
+    return rows.length;
+  }
+  // One show's episodes under season headings; a season can be sent to Up Next in viewing order.
+  function renderEpisodes(group,target){
+    const items=(group.items||[]).filter(it=>!availableOnly||(it.copies||[]).some(c=>c.online));
+    if(!items.length)return 0;
+    const h=document.createElement("h3");h.textContent=group.show?"Episodes of "+group.show:"Episodes";target.append(h);
+    const seasons=new Map();
+    for(const it of items){const key=Number.isInteger(it.season)?it.season:null;if(!seasons.has(key))seasons.set(key,[]);seasons.get(key).push(it)}
+    for(const [season,rows] of seasons){
+      const head=document.createElement("div");head.className="season-head";
+      const name=document.createElement("h4");name.textContent=seasonName(season);
+      const count=document.createElement("span");count.className="muted";count.textContent=rows.length+(rows.length===1?" episode":" episodes");
+      const {button:all,note}=queueAllControl(rows,{text:"Add season to Up Next",done:"Season added",one:"episode",many:"episodes",
+        aria:"Add "+seasonName(season)+(group.show?" of "+group.show:"")+" to Up Next",
+        why:"Why use it: queue every episode of this season in order, so they play one after another."});
+      head.append(name,count,all);
+      const ul=document.createElement("ul");ul.className="find-list";ul.setAttribute("aria-label",(group.show?group.show+", ":"")+seasonName(season));
+      for(const it of rows){const row=item({...it,title:episodeTitle(it)},"episodes");row.dataset.findAnchor="library:episodes:"+String(it.id??"");ul.append(row)}
+      target.append(head,note,ul);
+    }
+    return items.length;
+  }
+  // Viewing order, as the server sorts it: season, then episode; specials and unnumbered rows last.
+  function episodeRank(it){
+    const s=Number.isInteger(it.season)?it.season:null,e=Number.isInteger(it.episode)?it.episode:null;
+    return [s===null?1:0,s===0?1:0,s||0,e===null?1:0,e||0];
+  }
+  function byEpisode(a,b){
+    const x=episodeRank(a),y=episodeRank(b);
+    for(let i=0;i<x.length;i++)if(x[i]!==y[i])return x[i]-y[i];
+    return String(a.title||"").localeCompare(String(b.title||""));
+  }
+  // A long show arrives a page at a time; this fetches the next page and redraws the whole list in order.
+  function moreEpisodes(d,group,settled){
+    const wrap=document.createElement("div");wrap.className="season-more";
+    const note=document.createElement("p");note.className="field-hint";note.setAttribute("role","status");
+    const more=document.createElement("button");more.type="button";more.className="tiny more";more.textContent="Show more episodes";
+    more.addEventListener("click",async()=>{
+      if(more.disabled)return;
+      more.disabled=true;note.textContent="Loading more episodes…";
+      const session=csrf,query=String(d.q||input.value);
+      try{
+        const response=await fetch("/api/search?q="+encodeURIComponent(query)+"&limit=100&cursor="+encodeURIComponent(d.next),{credentials:"same-origin"});
+        const page=await response.json();
+        if(!response.ok)throw Error(page.error||FAILED_REQUEST_COPY);
+        if(csrf!==session||input.value.trim()!==query.trim())return;
+        const extra=((page.groups||[]).find(x=>x.type==="episodes")||{}).items||[];
+        const seen=new Set((group.items||[]).map(it=>it.id));
+        const items=[...(group.items||[]),...extra.filter(it=>!seen.has(it.id))].sort(byEpisode);
+        render({...d,next:extra.length?page.next:null,groups:d.groups.map(x=>x===group?{...group,items}:x)},settled);
+      }catch(err){
+        if(csrf!==session)return;
+        note.textContent=err.message||"Could not load more episodes. Retry.";more.disabled=false;
+      }
+    });
+    wrap.append(more,note);return wrap;
+  }
   function render(d,settled=false){
+    const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+    try{
     out.replaceChildren();let n=0;
     for(const g of d.groups||[]){
+      if(g.type==="episodes"){n+=renderEpisodes(g,out);if(d.next)out.append(moreEpisodes(d,g,settled));continue}
+      if(g.type==="shows"&&(d.groups||[]).some(x=>x.type==="episodes"))continue; // its episodes are listed below
+      if(g.type==="songs"&&g.album){n+=renderAlbum(g,out);continue}
+      if(g.type==="albums"&&(d.groups||[]).some(x=>x.type==="songs"&&x.album))continue; // its songs are listed below
       const h=document.createElement("h3");h.textContent=LABELS[g.type]||g.type;
       const ul=document.createElement("ul");ul.setAttribute("aria-label",h.textContent);ul.className="find-list";
       for(const it of g.items||[]){
         if(availableOnly&&g.type!=="artists"&&g.type!=="albums"&&g.type!=="shows"&&!(it.copies||[]).some(c=>c.online))continue;
-        ul.append(item(it,g.type));n++}
+        const row=item(it,g.type);row.dataset.findAnchor="library:"+g.type+":"+String(it.id??it.name??it.title??"");ul.append(row);n++}
       if(ul.children.length)out.append(h,ul);
     }
     renderedCount=n;renderedPending=(d.pending_origins||[]).length;
     renderMeshStatus(d,n,settled);
+    }finally{restore()}
   }
   let renderedCount=0,renderedPending=0;
   function renderMeshStatus(d,n,settled=false){
@@ -3991,6 +4715,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     status.textContent=n?n+(n===1?" result":" results")+(pending?" - still checking "+pending+(pending===1?" computer":" computers"):""):
       (pending?"Still checking "+pending+(pending===1?" computer":" computers")+"…":availableOnly?"No currently available matches. Turn off Available now to see offline media.":input.value.trim()?"No shared library matches "+JSON.stringify(input.value.trim())+". Try another title or search YouTube.":"No shared media matches this filter.");
   }
+  // A status line that wraps moves every row below it, just as new rows do (#9452).
+  function say(paint){const restore=globalThis.scCaptureFindViewport?.()||(()=>{});try{paint()}finally{restore()}}
   function stop(){searchGeneration++;if(source){source.close();source=null}if(controller){controller.abort();controller=null}}
   async function run(){
     clearTimeout(timer);stop();const typed=input.value.trim();
@@ -3998,6 +4724,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const current=()=>generation===searchGeneration&&csrf===session;
     if(!session)return;
     if(reset)reset.hidden=!kind&&!availableOnly;
+    if(typeof syncClear==="function")syncClear();
     if(empty)empty.hidden=Boolean(typed||kind);
     if(!typed&&!kind){out.replaceChildren();status.textContent=availableOnly?"Choose a media type or enter a search term to filter available media.":"";return}
     const q=(typed+(kind?" kind:"+kind:"")).trim();
@@ -4013,11 +4740,15 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         if(!current()||source!==stream)return;
         try{
           const d=JSON.parse(e.data);
-          renderMeshStatus(typeof d.partial==="boolean"?d:{partial:Boolean(renderedPending),pending_origins:Array(renderedPending)},renderedCount,true);
+          say(()=>renderMeshStatus(typeof d.partial==="boolean"?d:{partial:Boolean(renderedPending),pending_origins:Array(renderedPending)},renderedCount,true));
         }catch(_){status.textContent="Search completion could not be read. Try again."}
         stop();
       });
-      stream.onerror=()=>{if(current()&&source===stream){status.textContent="Search connection interrupted. Change the query or filter to retry.";stop()}};
+      stream.addEventListener("off",()=>{
+        if(!current()||source!==stream)return;
+        say(()=>{status.textContent="House search is off on the SmoothCast computer, so shared libraries were not searched."});stop();
+      });
+      stream.onerror=()=>{if(current()&&source===stream){say(()=>{status.textContent="Search connection interrupted. Change the query or filter to retry."});stop()}};
       return;
     }
     const request=new AbortController();controller=request;
@@ -4053,6 +4784,21 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   function resetFilters(){kind="";availableOnly=false;for(const chip of document.querySelectorAll("#findChips button"))chip.setAttribute("aria-pressed","false");announceKind()}
   if(reset)reset.addEventListener("click",()=>{resetFilters();run()});
   if(clear)clear.addEventListener("click",()=>{resetFilters();input.value="";input.dispatchEvent(new Event("input"));run();input.focus()});
+  // The clear control lives inside the search field and shows only when there is something to clear (#10131).
+  function syncClear(){const control=$("findClear");if(control)control.hidden=!(input.value||kind||availableOnly)}
+  const info=$("findInfo"),hint=$("findInfoPop");
+  const setInfo=open=>{if(!info||!hint)return;hint.hidden=!open;info.setAttribute("aria-expanded",String(open))};
+  if(info&&hint){
+    info.addEventListener("click",()=>setInfo(hint.hidden));
+    document.addEventListener("click",event=>{if(!hint.hidden&&!hint.contains(event.target)&&!info.contains(event.target))setInfo(false)});
+    document.addEventListener("keydown",event=>{if(event.key==="Escape"&&!hint.hidden){setInfo(false);info.focus()}});
+  }
+  // Escape clears the query and filters, after an open suggestion list or the info popover has taken it.
+  input.addEventListener("keydown",event=>{
+    if(event.key!=="Escape"||event.defaultPrevented||input.getAttribute("aria-expanded")==="true")return;
+    if(hint&&!hint.hidden)return;
+    if(clear&&(input.value||kind||availableOnly)){event.preventDefault();clear.click()}
+  });
   // Every link to the folder browser opens it (Find's own and Media's, #3584). Focus moves to it
   // after the room router has shown Find, because a link in another pane is hidden by then.
   for(const link of document.querySelectorAll('a[href="#libraries"]'))link.addEventListener("click",()=>{lib.open=true});
@@ -4128,48 +4874,121 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   if(libRefresh)libRefresh.addEventListener("click",showAll);
   window.addEventListener("sc-rejoined",()=>{if(lib.open&&!libLoaded)showAll()});
   lib.addEventListener("toggle",()=>{if(lib.open&&!libLoaded)showAll()});
-  input.addEventListener("input",()=>{clearTimeout(timer);stop();out.replaceChildren();if(empty)empty.hidden=Boolean(input.value.trim()||kind);status.textContent="";timer=setTimeout(run,120)});
+  input.addEventListener("input",()=>{clearTimeout(timer);stop();out.replaceChildren();if(empty)empty.hidden=Boolean(input.value.trim()||kind);status.textContent="";syncClear();timer=setTimeout(run,120)});
+  // Recently added: shown with the empty Find page, loaded the first time that page is on screen.
+  const recentBox=$("findRecent"),recentList=$("findRecentList");
+  let recentLoaded=false,recentLoading=false,recentGeneration=0;
+  function ago(seconds){
+    const days=Math.floor((Date.now()/1000-seconds)/86400);
+    return days<=0?"added today":days===1?"added yesterday":"added "+days+" days ago";
+  }
+  async function loadRecent(){
+    if(!recentBox||!recentList||!csrf||recentLoading)return;
+    const generation=++recentGeneration,session=csrf;
+    recentLoading=true;
+    try{
+      const d=await getJSON("/api/libraries/recent");
+      if(generation!==recentGeneration||csrf!==session)return;
+      recentLoaded=true;
+      const rows=(d.items||[]).filter(it=>it&&typeof it.id==="string");
+      recentList.replaceChildren(...rows.map(it=>{
+        const label=it.show?it.show+" · "+(Number.isInteger(it.season)?"S"+String(it.season).padStart(2,"0"):"")+episodeTitle(it):it.title;
+        const row=item({...it,title:label},"recent");
+        row.dataset.findAnchor="library:recent:"+it.id;
+        const when=document.createElement("div");when.className="muted";when.textContent=Number.isFinite(it.added)?ago(it.added):"";
+        row.querySelector(".find-availability")?.before(when);
+        return row;
+      }));
+      recentBox.hidden=!rows.length;
+    }catch(err){if(generation===recentGeneration){recentLoaded=false;recentBox.hidden=true}}
+    finally{recentLoading=false}
+  }
+  if(recentBox&&empty&&"IntersectionObserver" in window)
+    new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&!recentLoaded)void loadRecent()}).observe($("findPanel")||empty);
+  window.addEventListener("sc-rejoined",()=>{recentLoaded=false;if(empty&&empty.getClientRects().length)void loadRecent()});
+  window.addEventListener("hashchange",()=>{if(location.hash==="#findPanel"&&!recentLoaded)void loadRecent()});
 })();
 (()=>{
   const input=$("findInput"),search=$("youtubeSearch"),panel=$("youtubeResultsPanel"),
     status=$("youtubeSearchStatus"),out=$("youtubeResults");
   if(!input||!search||!panel||!status||!out)return;
-  let generation=0,pending=null;
+  let generation=0,pending=null,paging=null;
+  const moreButton=$("youtubeMore");
+  if(moreButton)moreButton.addEventListener("click",more);
+  // Thumbnails load one at a time, inside the artwork fetch slots and read throttle.
+  const thumbs=[];let thumbBusy=false;
+  function nextThumb(){
+    while(thumbs.length&&thumbs[0][2]!==generation)thumbs.shift();  // a replaced search's pictures
+    if(thumbBusy||!thumbs.length)return;
+    const [image,source]=thumbs.shift();thumbBusy=true;
+    const done=()=>{thumbBusy=false;nextThumb()};
+    image.addEventListener("load",done,{once:true});
+    image.addEventListener("error",()=>{image.removeAttribute("src");done()},{once:true});
+    image.src=source;
+  }
+  // The More control is shown only for a painted search that may have a further page.
+  function showMore(label,busy){
+    if(!moreButton)return;
+    moreButton.hidden=!label;moreButton.disabled=!!busy;
+    moreButton.textContent=label||"More YouTube results";
+  }
+  // The end of the list is said under the last row too: the status line is far above by then.
+  function showEnd(text){const note=$("youtubeEnd");if(note){note.textContent=text||"";note.hidden=!text}}
+  // The status sits above the rows: when its words wrap differently, hold the row being read (#9452).
+  function say(text){const restore=globalThis.scCaptureFindViewport?.()||(()=>{});try{status.textContent=text}finally{restore()}}
   function invalidate(){
-    generation++;pending=null;panel.hidden=true;out.replaceChildren();
+    generation++;pending=null;paging=null;showMore("");showEnd("");panel.hidden=true;out.replaceChildren();
   }
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
   function request(){
+    // An excluded source receives no request (#10133).
+    if(typeof findSourceOff==="function"&&findSourceOff("youtube"))return;
     const q=input.value.trim(),session=csrf;
     if(!session)return;
-    panel.hidden=false;out.replaceChildren();
+    panel.hidden=false;out.replaceChildren();showMore("");showEnd("");
     const current=++generation;
     pending=null;
     if(!q){status.textContent="Type something to search on YouTube.";input.focus();return}
     if(!(linkCapabilities.youtube_search??linkCapabilities.youtube)){
-      status.textContent=$("youtubeAvailability").textContent;
+      status.textContent="YouTube search is off: see the note under the YouTube button.";
       return;
     }
-    pending={q,session,current};
+    pending={q,session,current,offset:0,seen:new Set()};
     status.textContent=youtubeSearchBusy?"Waiting for the previous YouTube search…":"Searching YouTube…";
     void drain();
   }
+  // Further pages keep the generation, so rows already shown stay usable.
+  function more(){
+    if(youtubeSearchBusy||!paging||paging.current!==generation||csrf!==paging.session)return;
+    pending=paging;showMore("Loading more…",true);void drain();
+  }
   async function drain(){
     if(youtubeSearchBusy||!pending)return;
-    const {q,session,current}=pending;pending=null;
+    const page=pending,{q,session,current,offset,seen}=page;pending=null;
     youtubeSearchBusy=true;updateLinkControls();
-    status.textContent="Searching YouTube…";
+    say(offset?"Loading more YouTube results…":"Searching YouTube…");
+    if(!offset){paging=null;showMore("");showEnd("")}
     try{
-      const response=await post("/api/search/youtube",{q});
+      const response=await post("/api/search/youtube",offset?{q,offset}:{q});
       if(current!==generation||csrf!==session)return;
+      const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+      try{
       const results=Array.isArray(response.results)?response.results.slice(0,10):[];
       for(const result of results){
-        if(!result||typeof result.id!=="string"||!/^[A-Za-z0-9_-]{11}$/.test(result.id))continue;
+        if(!result||typeof result.id!=="string"||!/^[A-Za-z0-9_-]{11}$/.test(result.id)||seen.has(result.id))continue;
+        seen.add(result.id);
         const row=document.createElement("li");row.className="queue-item";
+        row.dataset.findAnchor="youtube:"+result.id;
         const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
+        info.className="yt-info";
+
         title.textContent=result.title||"YouTube video";meta.className="muted";
-        meta.textContent=[result.channel,Number.isFinite(result.duration)&&result.duration>0?clock(result.duration):""].filter(Boolean).join(" · ");
+        const channel=document.createElement("span"),length=document.createElement("span");
+        const lasts=Number.isFinite(result.duration)&&result.duration>0?clock(result.duration):"";
+        channel.className="yt-channel";channel.textContent=result.channel||"";
+        length.className="yt-len";length.textContent=lasts&&result.channel?" · "+lasts:lasts;
+        meta.append(channel,length);
         info.append(title,meta);
         const actions=document.createElement("div");actions.className="queue-actions";
         const add=document.createElement("button");add.className="tiny";add.type="button";add.textContent="Add to queue";
@@ -4187,17 +5006,35 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
             const receipt=await post(native?"/api/link-jobs/playback":"/api/link-jobs",{url:"https://www.youtube.com/watch?v="+result.id,request_id,
               ...(native?{title:title.textContent.slice(0,120)}:{})});
             add.textContent=native?"Queued":"Download requested";add.dataset.added="Add to queue";
-            if(current===generation&&csrf===session)status.textContent=receipt.message||"Download accepted; follow its progress in Queue.";
+            if(current===generation&&csrf===session)say(receipt.message||"Download accepted; follow its progress in Queue.");
             void refresh();
           }catch(err){
-            if(current===generation&&csrf===session)status.textContent=err.message;
+            if(current===generation&&csrf===session)say(err.message);
             add.disabled=false;add.textContent="Retry add to Up Next";
           }
         });
         actions.append(add);row.append(info,actions);out.append(row);
+        if(typeof result.thumb==="string"&&result.thumb.startsWith("/api/external/artwork?token=")){
+          const thumb=document.createElement("img");thumb.className="yt-thumb";thumb.alt="";thumb.width=96;thumb.height=54;
+          row.prepend(thumb);thumbs.push([thumb,result.thumb,current]);
+        }
       }
-      status.textContent=out.children.length?out.children.length+" YouTube "+(out.children.length===1?"result":"results")+". Choose a video to add to Up Next.":"No YouTube videos found.";
-    }catch(err){if(current===generation&&csrf===session)status.textContent=err.message||"YouTube search unavailable."}
+      nextThumb();
+      const total=seen.size,added=total-(page.total||0),count=total+" YouTube "+(total===1?"result":"results");
+      page.total=total;page.offset=offset+10;paging=null;
+      // Every row in this batch can be a live or upcoming stream while later ones are not.
+      const further=response.more===true&&page.offset<=590;
+      if(further&&!added){paging=page;status.textContent=(total?count+". ":"")+"Nothing new to add in this batch (live and upcoming streams are left out).";showMore("More YouTube results")}
+      else if(!total){status.textContent="No YouTube videos found.";showMore("")}
+      else if(!further){
+        const end=page.offset>590?"That is the most SmoothCast fetches for one search; refine the words to see others.":"No further results from YouTube.";
+        status.textContent=count+". "+end;showMore("");showEnd("End of results. "+end)}
+      else{paging=page;status.textContent=count+". Choose a video to add to Up Next.";showMore("More YouTube results")}
+      }finally{restore()}
+    }catch(err){if(current===generation&&csrf===session){
+      say((err.message||"YouTube search unavailable.")+(offset?" Results already shown are kept.":""));
+      if(offset)showMore("Retry more YouTube results");
+    }}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
       if(pending)void drain();
@@ -4205,6 +5042,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   search.addEventListener("click",()=>request());
   input.addEventListener("sc-find-external",request);
+  input.addEventListener("sc-find-source-off",event=>{if(event.detail==="youtube")invalidate()});
 })();
 (()=>{
   const input=$("findInput"),button=$("magnetSearch"),panel=$("magnetResultsPanel"),
@@ -4218,10 +5056,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
   const seasonItems=new Map(),seasonOpen={};  // #8070 season sections; declared with the other row maps
   let kindOverride="",kindSession="",kindBox=null,kindChip=null,kindMenu=null;
-  let workBox=null,worksHeld=false;
+  let workBox=null,worksHeld=false,magnetIncomplete=false;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();worksHeld=false;if(workBox){workBox.replaceChildren();workBox.hidden=true;if(typeof out.before==="function")out.before(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;homeWorks()}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers()}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -4234,13 +5072,15 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     panel.hidden=true;forget();
   }
   function request(){
+    // An excluded source receives no request (#10133).
+    if(typeof findSourceOff==="function"&&findSourceOff("magnet"))return;
     const q=input.value.trim(),session=csrf;
     syncKindSession(session);
     if(!session){invalidate();return}
     const current=++generation;
     pending=null;searchNote="";
     if(q!==shownQuery||session!==shownSession)forget();
-    if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
+    if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";paintMagnetSummary(status.textContent);input.focus();return}
     pending={q,session,generation:current,kind:kindOverride};
     if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}
     panel.hidden=false;
@@ -4284,6 +5124,53 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     pickBar.bar.hidden=!n;pickBar.text.textContent=n+" selected:";
     pickBar.add.disabled=pickBar.cast.disabled=linkCapabilities.magnet===false;
   }
+  // No stream addon is a setup step, not a failed search: the host gets the way there.
+  function addonHint(message){
+    let link=$("magnetAddonHint");
+    const show=typeof lastRoom!=="undefined"&&lastRoom?.can_rename===true&&String(message||"").startsWith("No addon that lists torrents is installed");
+    if(!link&&show){link=document.createElement("a");link.id="magnetAddonHint";link.href="#addonSection";link.textContent="Open Addons settings";$("magnetLiveSummary")?.after(link)}
+    if(link)link.hidden=!show;
+  }
+  // A show's seasons and episodes, from the catalogue addon that named it (#9462).
+  let episodeBox=null,episodeGuide=null;
+  function paintEpisodes(guide){
+    episodeGuide=guide&&typeof guide.title==="string"&&Array.isArray(guide.seasons)&&guide.seasons.length?guide:null;
+    if(!episodeGuide){if(episodeBox)episodeBox.box.hidden=true;return}
+    const option=(value,text)=>{const o=document.createElement("option");o.value=String(value);o.textContent=text;return o};
+    if(!episodeBox){
+      const field=(text,id)=>{const label=document.createElement("label"),select=document.createElement("select");select.id=id;label.append(text+" ",select);return [label,select]};
+      const box=document.createElement("div"),go=document.createElement("button"),name=document.createElement("strong");
+      const [seasonLabel,season]=field("Season","magnetSeason"),[episodeLabel,episode]=field("Episode","magnetEpisode");
+      box.id="magnetEpisodes";box.setAttribute("role","group");box.setAttribute("aria-label","Choose an episode");
+      go.type="button";go.id="magnetEpisodeFind";go.dataset.entryAction="true";go.textContent="Find episode";
+      const fill=wanted=>{
+        const rows=episodeGuide?.seasons.find(s=>String(s.season)===season.value)?.episodes||[];
+        episode.replaceChildren(...rows.map(([n,title])=>option(n,title?n+". "+title:String(n))));
+        if(rows.some(([n])=>n===wanted))episode.value=String(wanted);
+      };
+      season.addEventListener("change",()=>fill(1));
+      go.addEventListener("click",()=>{
+        if(!episodeGuide||!season.value||!episode.value)return;
+        const two=n=>String(n).padStart(2,"0");
+        input.value=episodeGuide.title+" S"+two(season.value)+"E"+two(episode.value);request();
+      });
+      box.append(name,seasonLabel,episodeLabel,go);$("magnetLiveSummary")?.after(box);episodeBox={box,name,season,fill};
+    }
+    episodeBox.name.textContent=episodeGuide.title;
+    episodeBox.season.replaceChildren(...episodeGuide.seasons.map(s=>option(s.season,s.season?String(s.season):"Specials")));
+    if(episodeGuide.seasons.some(s=>s.season===guide.season))episodeBox.season.value=String(guide.season);
+    episodeBox.fill(guide.episode);episodeBox.box.hidden=false;
+  }
+  function paintMagnetSummary(text){const line=$("magnetLiveSummary");if(line){line.textContent=text;line.title=status.textContent||""}}
+  function visibleProgressCount(){
+    let shown=0;
+    if(!progressBox||progressBox.hidden)return shown;
+    for(const row of progressRows.values()){
+      row.hidden=Boolean(kindFilter)&&row.dataset.kind!==kindFilter;
+      if(!row.hidden)shown++;
+    }
+    return shown;
+  }
   function applyKind(){
     applyWorkKind();
     let shown=0;
@@ -4291,14 +5178,21 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
       if(!group.hidden)shown+=group.querySelectorAll(".queue-item").length;
     }
-    const total=out.querySelectorAll(".queue-item").length;
+    const total=out.querySelectorAll(".queue-item").length,partial=visibleProgressCount();
+    const provisional=progressBox&&!progressBox.hidden?progressRows.size:0;
     if(searchNote){
       const previous=total?" Showing "+shown+" of "+total+" previous "+(total===1?"result.":"results."):"";
-      status.textContent=searchNote+previous+(staleNote?" "+staleNote:"");
+      const note=partial?partial+(partial===1?" result":" results")+" found; checking remaining sources…":
+        provisional?"No incoming magnets match this filter; checking remaining sources…":searchNote;
+      status.textContent=note+previous+(staleNote?" "+staleNote:"");
+      paintMagnetSummary(note+previous);
       return;
     }
     if(total&&kindFilter)status.textContent=(shown?shown+" of "+total+" open torrents match this filter.":"No open torrents match this filter. Clear it to see all "+total+".")+(staleNote?" "+staleNote:"");
     else if(total&&lastStatus)status.textContent=lastStatus+(staleNote?" "+staleNote:"");
+    const count=shown+partial;
+    paintMagnetSummary((count?count+" magnet "+(count===1?"result":"results"):total+provisional?"No magnets match this filter":"No magnets found")+(magnetIncomplete?" · Search incomplete":""));
+    return {count,total:total+provisional};
   }
   input.addEventListener("sc-find-kind",event=>{kindFilter=typeof event.detail==="string"?event.detail:"";applyKind();syncPicks()});
   // #8747: age measurements on the host clock, then use a local monotonic deadline.
@@ -4327,7 +5221,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   };
   function seedText(result){
     const count=seedRank(result);
-    return count>=0?count+" seeds (tracker-reported)":"Seeds not measured";
+    if(count>=0)return count+" seeds (tracker-reported)";
+    // An addon's own figure is not a measurement: shown apart and never ranked as one.
+    return Number.isSafeInteger(result.reported_seeders)&&result.reported_seeders>=0?result.reported_seeders.toLocaleString()+" seeds (reported by addon)":"Seeds not measured";
   }
   function expireSeeds(){
     seedTimer=0;seedTimerAt=Infinity;
@@ -4341,15 +5237,16 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     if(Number.isFinite(next))scheduleSeedExpiry(now,next);
   }
   function metaText(result){
-    const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
-    return [result.title_match_rank===2?"Exact title text":result.title_match_rank===1?"Possible title match":result.title_match_rank===0?"Related result · title differs":"",result.discovery_only===true||result.kind==="book"?"Discovery only; book downloads are not supported yet":"",result.source||"Internet Archive",result.creator||"",downloads,result.format||"",seedText(result),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
+    return [result.title_match_rank===2?"Exact title text":result.title_match_rank===1?"Possible title match":result.title_match_rank===0?"Related result · title differs":"",result.discovery_only===true||result.kind==="book"?"Discovery only; book downloads are not supported yet":"",result.source||"",result.format||"",seedText(result),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
   }
   // A row stays live while it is still the shown row for this hash and session, so its
   // buttons keep working across in-place count updates and die when the query changes.
+  let casting=false;
   // #8641: one TV confirmation, then one request at a time so the download order is the pick order.
   async function castRows(items){
     const session=csrf;
-    if(!items.length)return;
+    if(!items.length||casting)return;
+    casting=true;  // a second press while the TV is being confirmed must not ask or send again (#7349)
     try{
       const target=await confirmDeviceTarget(session);
       if(!target){status.textContent="Cast now not requested.";return}
@@ -4359,17 +5256,15 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         await send({target,batch,rank});
       }
     }catch(err){status.textContent=err.message}
+    finally{casting=false}
   }
   function makeRow(result,session){
     const entry={kind:groupKind(result)},alive=()=>rows.get(result.id)===entry&&csrf===session;
-    const row=document.createElement("li");row.className="queue-item";
+    const row=document.createElement("li");row.className="queue-item";row.dataset.findAnchor="magnet:"+result.id;
     const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
     title.textContent=result.title||"Open media";meta.className="muted";
     meta.textContent=metaText(result);
     info.append(title,meta);
-    const source=document.createElement("a");
-    source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";
-    updateSourceLink(source,result);info.append(source);
     const discoveryOnly=result.discovery_only===true||result.kind==="book";
     const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Add to queue";
     const actions=document.createElement("div");actions.className="queue-actions";if(!discoveryOnly)actions.append(add);
@@ -4408,7 +5303,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     if(!discoveryOnly)row.castNow=submit;
     const pick=document.createElement("input");pick.type="checkbox";pick.className="find-pick";
     pick.setAttribute("aria-label","Select "+(result.title||"Open media"));pick.addEventListener("change",()=>{pick.dataset.picked=pick.checked?String(++pickSeq):"";syncPicks()});
-    row.append(info,actions);if(!discoveryOnly)row.append(pick);entry.row=row;entry.meta=meta;entry.title=title;entry.source=source;return entry;
+    row.append(info,actions);if(!discoveryOnly)row.append(pick);entry.row=row;entry.meta=meta;entry.title=title;return entry;
   }
   const groupKind=result=>result.title_match_rank===0?"related":(["book","film","music","show"].includes(result.kind)?result.kind:"other");
   function workSummary(work){
@@ -4416,6 +5311,11 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const year=Number.isInteger(work.year)&&work.year>=1800&&work.year<=2199?" ("+work.year+")":"";
     const runtime=Number.isFinite(work.runtime)&&work.runtime>0&&work.runtime<=604800?" · "+Math.round(work.runtime/60)+" min (catalogue estimate)":"";
     return "Identified work: "+work.title+year+" · "+kindNames[work.kind]+runtime+". ";
+  }
+  // The catalogue rests after the video results, which follow the magnet results (#10131).
+  function homeWorks(){
+    const videoPanel=$("youtubeResultsPanel"),anchor=videoPanel&&typeof videoPanel.after==="function"?videoPanel:panel;
+    if(workBox&&typeof anchor.after==="function")anchor.after(workBox);
   }
   // The recognised film the person typed goes above the video results. It moves
   // once per query, never from under the pointer and never past video rows in use.
@@ -4454,13 +5354,16 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   function showWorks(works,coverage=null){
     const searched=coverage!==null&&typeof coverage==="object";
     const records=Array.isArray(works)?works:[];
-    if(!records.length&&!searched){if(workBox){workBox.replaceChildren();workBox.hidden=true}return}
+    const signature=JSON.stringify([records,coverage]);
+    if(workBox&&signature===workBox._workSignature){applyWorkKind();return}
+    if(!records.length&&!searched){if(workBox){workBox._workSignature=signature;workBox.replaceChildren();workBox.hidden=true}return}
     if(!workBox){
-      if(typeof out.before!=="function")return;
-      workBox=document.createElement("div");workBox.className="find-work-catalogue";
-      workBox.setAttribute("aria-label","Recognised media");out.before(workBox);
+      if(typeof panel.after!=="function")return;
+      workBox=document.createElement("section");workBox.className="find-work-catalogue";
+      workBox.setAttribute("aria-label","Recognised media (not magnet results)");
+      if(typeof homeWorks==="function")homeWorks();else panel.after(workBox);
     }
-    const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
+    const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{group,open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
     const previousWorks=new Map([...workBox.querySelectorAll("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
     const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
     // #8908: keep loaded posters across redraws; replies are no-store.
@@ -4469,13 +5372,15 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     for(const [kind,label] of categories){
       const entries=records.slice(0,80).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
       if(!entries.length&&!searched)continue;
+      const prior=previous.get(kind),observed=searched?coverage[kind]:null;
+      const groupSignature=JSON.stringify([entries,searched,observed]);
+      if(prior?.group._workSignature===groupSignature){sections.push(prior.group);continue}
       const group=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
-      const prior=previous.get(kind);
-      group.className="find-work-group";group.dataset.kind=kind;
+      group._workSignature=groupSignature;
+      group.className="find-work-group";group.dataset.kind=kind;head.dataset.findAnchor="work-group:"+kind;
       group.dataset.hasWorks=String(Boolean(entries.length));
       // Long Music and Books lists start closed; the count stays on the summary.
       group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&kind!=="book";
-      const observed=searched?coverage[kind]:null;
       const note=observed==="searched"?(entries.length?"":" · no matches"):
         observed==="partial"?" · partial coverage":observed==="unavailable"?" · live lookup unavailable":searched?" · live lookup not checked":"";
       head.className="find-group-head";head.textContent=label+" · recognised works ("+entries.length+")"+note;
@@ -4496,7 +5401,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         details.className="find-work-details";
         // #9109: every card keeps its open state across redraws, with or without a catalogue id.
         const key=typeof work.identity_id==="string"&&work.identity_id.length<=80?work.identity_id:kind+":"+work.title+year;
-        details.dataset.workId=key;details.open=previousWorks.get(key)===true;
+        details.dataset.workId=key;item.dataset.findAnchor="work:"+kind+":"+key;details.open=previousWorks.get(key)===true;
         const creator=typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"";
         if(creator)title.textContent+=" · "+creator;
         if(person)title.textContent+=" · Featuring "+person;
@@ -4536,9 +5441,15 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       sections.push(group);
     }
     if(sections.length){
-      const heading=document.createElement("h3");heading.textContent="Titles found online";sections.unshift(heading);
+      const heading=workBox.children[0]?.tagName==="H3"?workBox.children[0]:document.createElement("h3");heading.textContent="Titles found online";sections.unshift(heading);
     }
-    workBox.replaceChildren(...sections);applyWorkKind();
+    // Leave unchanged categories connected; a coverage update in Books must not
+    // detach a film card the reader is using. Keep the fallback for small DOM harnesses.
+    if(typeof workBox.insertBefore==="function"){
+      for(let i=0;i<sections.length;i++)if(workBox.children[i]!==sections[i])workBox.insertBefore(sections[i],workBox.children[i]||null);
+      while(workBox.children.length>sections.length)workBox.lastElementChild.remove();
+    }else workBox.replaceChildren(...sections);
+    workBox._workSignature=signature;applyWorkKind();
   }
   function workCataloguePage(work){
     if(!work||typeof work.identity_id!=="string"||typeof work.catalogue_url!=="string"||work.catalogue_url.length>1024)return "";
@@ -4558,35 +5469,22 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     if(!workBox)return;
     let shown=false;
     for(const group of workBox.querySelectorAll("details[data-kind]")){
-      group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
+      const hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
+      if(group.hidden!==hidden)group.hidden=hidden;
       shown=shown||!group.hidden;
     }
-    workBox.hidden=!shown;
-  }
-  function catalogueId(result){
-    if(result.source==="Internet Archive"||(result.provider==="archive"&&result.source==="Cached archive"))return "archive";
-    if(result.source==="Internet Archive books"||(result.provider==="archive_texts"&&result.source==="Cached Internet Archive books"))return "archive_texts";
-    if(result.source==="WebTorrent · Blender Foundation"||(result.provider==="webtorrent"&&result.source==="Cached webtorrent"))return "webtorrent";
-    return "";
-  }
-  function updateSourceLink(anchor,result){
-    const provider=catalogueId(result);
-    const url=(provider==="archive"||provider==="archive_texts")&&typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)
-      ?"https://archive.org/details/"+encodeURIComponent(result.archive_id)
-      :provider==="webtorrent"?"https://webtorrent.io/free-torrents":"";
-    anchor.href=url;anchor.hidden=!url;
+    if(workBox.hidden===shown)workBox.hidden=!shown;
   }
   function boundedMagnetRows(response){
     return Array.isArray(response.results)?response.results.slice(0,magnetResultLimit):[];
   }
   function retainUnavailableRows(rows,seen,groups,response){
-    const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
     let retained=0;
-    // Fresh rows have priority. Keep only reviewed failed-source rows, within
+    // Fresh rows have priority. When an addon did not answer, keep what was shown, within
     // the same bounded result set; never treat old seed counts as fresh.
     for(const [id,entry] of rows){
       if(seen.has(id))continue;
-      if(seen.size<magnetResultLimit&&entry.provider&&(typeof response.discovery_error==="string"||unavailable.includes(entry.provider)||(Array.isArray(response.partial_sources)&&response.partial_sources.includes(entry.provider)))){
+      if(seen.size<magnetResultLimit&&(typeof response.discovery_error==="string"||response.incomplete===true)){
         entry.meta.textContent=entry.freshMeta+" · Previous result; seed count not refreshed";
         groups[entry.kind].push(entry.row);seen.add(id);retained++;
       }else{entry.row.remove();rows.delete(id)}
@@ -4607,6 +5505,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(!s){
         const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),ul=document.createElement("ul");
         item.className="find-season";box.open=seasonOpen[label]!==false;ul.className="find-list";ul.setAttribute("aria-label",label);head.className="find-season-head";
+        head.dataset.findAnchor="magnet-season:"+label;
         box.addEventListener("toggle",()=>{seasonOpen[label]=box.open});
         box.append(head,ul);item.append(box);s={item,head,ul};seasonItems.set(label,s);
       }
@@ -4627,11 +5526,6 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     return out_;
   }
   function coverageNote(response){
-    const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
-    const partial=Array.isArray(response.partial_sources)?response.partial_sources:[];
-    const sources=[["archive","Internet Archive"],["archive_texts","Internet Archive books"],["webtorrent","WebTorrent"]];
-    const names=sources.filter(([id])=>unavailable.includes(id)).map(([,name])=>name);
-    const limited=sources.filter(([id])=>partial.includes(id)&&!unavailable.includes(id)).map(([,name])=>name);
     const metadata=response.metadata_coverage;
     const kinds=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
     const unavailableMetadata=metadata&&typeof metadata==="object"?kinds.filter(([id])=>metadata[id]==="unavailable").map(([,label])=>label):[];
@@ -4640,8 +5534,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     return [unavailableMetadata.length?"Live metadata unavailable: "+unavailableMetadata.join(", ")+". Cached matches may still be shown.":"",
       missing.length?"Live metadata not checked: "+missing.join(", ")+". Cached matches may still be shown.":"",
       incomplete.length?"Partial live metadata: "+incomplete.join(", ")+". More titles may exist.":"",
-      typeof response.discovery_error==="string"&&response.discovery_error?"Incomplete search: "+response.discovery_error:"",names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"",
-      limited.length?"Partial catalogue coverage: "+limited.join(" and ")+". More candidates may exist.":""].filter(Boolean).join(" ");
+      typeof response.discovery_error==="string"&&response.discovery_error?"Incomplete search: "+response.discovery_error:"",
+      response.incomplete===true&&!response.discovery_error?"Incomplete search: one of the addons did not answer. The others may have more results.":""].filter(Boolean).join(" ");
   }
   // #8070: identified-kind chip + change menu; the override lives in page memory only (session).
   const kindNames={show:"TV show",film:"Film",music:"Music",book:"Book",unknown:"Not sure"};
@@ -4666,9 +5560,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(at<0)return;event.preventDefault();items[(at+(event.key==="ArrowDown"?1:items.length-1))%items.length].focus();
     }
   });
-  kindBox.append(kindChip,kindMenu);status.after(kindBox);
+  kindBox.append(kindChip,kindMenu);panel.before(kindBox);
   }
-  if(typeof document!=="undefined"&&status&&typeof status.after==="function")mountKindChip();
+  if(typeof document!=="undefined"&&panel&&typeof panel.before==="function")mountKindChip();
   function showKind(classification){
     if(!kindBox)return;
     const c=classification&&typeof classification==="object"?classification:null;
@@ -4680,21 +5574,26 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     kindBox.hidden=false;
   }
   // Where to watch (#7708): chips only when the host configured a TMDB key (response.watch_available).
-  let watchBox=null,watchSeq=0;
+  let watchSeq=0;
+  function clearOnlineOffers(){
+    watchSeq++;
+    $("findOnlineWatch")?.replaceChildren();
+    const summary=$("findOnlineSummary");if(summary)summary.textContent="";
+  }
   const watchOffer={subscription:"Stream",free:"Free",rent:"Rent",buy:"Buy"};
   async function showWatch(response,job,current){
     const mine=++watchSeq,c=response&&response.classification;
-    if(watchBox)watchBox.replaceChildren();
+    const watchBox=$("findOnlineWatch"),summary=$("findOnlineSummary");
+    if(!watchBox||!summary)return;
+    watchBox.replaceChildren();summary.textContent=workSummary(response?.work);
     if(!response||response.watch_available!==true||!c||(c.kind!=="film"&&c.kind!=="show"))return;
     let data;
     try{data=await post("/api/find/watch",{q:job.q,kind:c.kind})}catch(error){return}
     if(mine!==watchSeq||!current()||!data||!Array.isArray(data.providers))return;
-    if(!watchBox){
-      watchBox=document.createElement("div");watchBox.className="find-watch";
-      watchBox.setAttribute("role","group");watchBox.setAttribute("aria-label","Where to watch");
-      (kindBox||status).after(watchBox);
-    }
+    const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+    try{
     watchLinks(watchBox,data.providers,false);
+    }finally{restore()}
   }
   function watchLinks(box,providers,named){
     for(const p of providers.slice(0,8)){
@@ -4721,9 +5620,55 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         if(!Array.isArray(providers)){delete box.dataset.asked;return}
         if(providers.length)cardWatch.set(q,providers);
       }
-      watchLinks(box,providers,true);
-      if(!box.childElementCount){box.textContent="No streaming or rental listing found.";box.className="muted"}
+      if(!details.isConnected)return;
+      const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+      try{
+        watchLinks(box,providers,true);
+        if(!box.childElementCount){box.textContent="No streaming or rental listing found.";box.className="muted"}
+      }finally{restore()}
     });
+  }
+  function updateProgressRows(payload,current){
+    if(!current()||!Array.isArray(payload.results))return;
+    if(!progressBox){
+      progressBox=document.createElement("ul");
+      progressBox.className="find-list find-progress-results";
+      progressBox.setAttribute("aria-label","New magnet results");
+      out.before(progressBox);
+    }
+    progressBox.hidden=false;
+    for(const result of payload.results.slice(0,magnetResultLimit)){
+      if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
+      const id=result.id;
+      if(rows.has(id))continue;
+      let row=progressRows.get(id);
+      if(!row){
+        if(rows.size+progressRows.size>=magnetResultLimit)continue;
+        row=document.createElement("li");row.className="queue-item";row.dataset.findAnchor="magnet:"+id;
+        const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
+        const link=document.createElement("input"),copy=document.createElement("button"),actions=document.createElement("div");
+        link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+id;
+        link.setAttribute("aria-label","Canonical magnet link");
+        copy.type="button";copy.className="tiny secondary";copy.textContent="Copy magnet";
+        const alive=()=>current()&&!progressBox.hidden&&!row.hidden&&progressRows.get(id)===row;
+        copy.addEventListener("click",async()=>{
+          if(!alive())return;
+          const copied=await copyField(link);
+          if(!alive())return;
+          copy.textContent=copied?"Copied":"Copy magnet";
+          status.textContent=copied?"Magnet copied.":"Select and copy the magnet link.";
+        });
+        meta.className="muted";actions.className="queue-actions";actions.append(copy);
+        info.append(title,meta,link);row.append(info,actions);row._title=title;row._meta=meta;
+        progressRows.set(id,row);progressBox.append(row);
+      }
+      row.dataset.kind=groupKind(result);
+      row.hidden=Boolean(kindFilter)&&row.dataset.kind!==kindFilter;
+      const title=result.title||"Open media",meta=metaText({...result,seed_clock:payload.seed_clock});
+      if(row._title.textContent!==title)row._title.textContent=title;
+      if(row._meta.textContent!==meta)row._meta.textContent=meta;
+    }
+    progressBox.hidden=!progressRows.size;
   }
   async function drain(){
     if(busy||!pending)return;
@@ -4736,35 +5681,22 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       activeMagnetController=new AbortController();
       const showProgress=payload=>{
         if(!current()||!payload)return;
-        // #9237: these cards are this query's, so the final answer redraws them and keeps open state.
+        const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+        try{
+        // #9237: preserve query identity, disclosure state and visible anchor.
         if(Array.isArray(payload.works)){shownQuery=job.q;shownSession=job.session;panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works.filter(w=>w?.match_rank===2));return}  // a typo waits for the final answer (#8820)
         if(!Array.isArray(payload.results))return;
-        if(!progressBox){
-          progressBox=document.createElement("ul");
-          progressBox.className="find-list find-progress-results";
-          progressBox.setAttribute("aria-label","New magnet results");
-          out.before(progressBox);
-        }
-        progressBox.hidden=false;
-        for(const result of payload.results.slice(0,magnetResultLimit)){
-          if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
-          let row=progressRows.get(result.id);
-          if(!row){
-            row=document.createElement("li");row.className="queue-item";
-            const title=document.createElement("strong"),meta=document.createElement("div");
-            meta.className="muted";row.append(title,meta);row._title=title;row._meta=meta;
-            progressRows.set(result.id,row);progressBox.append(row);
-          }
-          row._title.textContent=result.title||"Open media";
-          row._meta.textContent=metaText({...result,seed_clock:payload.seed_clock});
-        }
-        searchNote=progressRows.size?progressRows.size+(progressRows.size===1?" result":" results")+" found; checking remaining sources…":"Searching SmoothCast’s known sources…";
+        updateProgressRows(payload,current);
+        searchNote="Searching SmoothCast’s known sources…";
         applyKind();
+        }finally{restore()}
       };
       const response=await postMagnetStream(job.kind?{q:job.q,kind:job.kind}:{q:job.q},
         activeMagnetController.signal,showProgress);
       rejoinedFor="";
       if(!current())return;
+      const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+      try{
       if(progressBox)progressBox.hidden=true;
       // #8820: the typed words named one film but no download; search its title.
       const named=(Array.isArray(response.works)?response.works:[]).filter(w=>w&&w.kind==="film"&&w.match_rank===0&&typeof w.title==="string");
@@ -4773,17 +5705,21 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         corrected={from:job.q,title:named[0].title};input.value=named[0].title;request();return;
       }
       const ranks=response.title_matches&&typeof response.title_matches==="object"?response.title_matches:{};
+      // A title sharing no word with the search goes below those that do.
+      const titleWords=t=>String(t||"").toLowerCase().match(/[\p{L}\p{N}]+/gu)||[],asked=new Set(titleWords(job.q));
+      const unrelated=r=>Number(asked.size>0&&!titleWords(r.title).some(w=>asked.has(w)));
       const results=boundedMagnetRows(response).map((r,i)=>{
         const rank=r&&Object.prototype.hasOwnProperty.call(ranks,r.id)?ranks[r.id]:null;
         const row=r?{...r,seed_clock:response.seed_clock}:r;
         return [row&&[0,1,2].includes(rank)?{...row,title_match_rank:rank}:row,i];
-      }).sort((a,b)=>(a[0]&&b[0]?((b[0].title_match_rank||0)-(a[0].title_match_rank||0))||seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
+      }).sort((a,b)=>(a[0]&&b[0]?((b[0].title_match_rank||0)-(a[0].title_match_rank||0))||unrelated(a[0])-unrelated(b[0])||seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
       const active=document.activeElement,hadFocus=Boolean(active&&out.contains(active));
-      if(job.q!==shownQuery||job.session!==shownSession)forget();
+      // request() already reset for a first answer: forgetting again would wipe its search links (#9731).
+      if(shownQuery&&(job.q!==shownQuery||job.session!==shownSession))forget();
       shownQuery=job.q;shownSession=job.session;
-      showKind(response.classification);
+      showKind(response.classification);paintEpisodes(response.episode_guide);
       showWorks(response.works,response.metadata_coverage||{});
-      worksHeld=false;  // the pointer may have left since progress; placeWorks checks again
+      // Keep the original per-query placement decision; never move results again at completion.
       placeWorks(response.works);
       void showWatch(response,job,current);
       const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
@@ -4792,9 +5728,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         seen.add(result.id);
         let entry=rows.get(result.id);
         if(entry&&entry.kind!==groupKind(result)){entry.row.remove();entry=null}
-        if(entry){entry.meta.textContent=metaText(result);entry.title.textContent=result.title||"Open media";updateSourceLink(entry.source,result)}
+        if(entry){entry.meta.textContent=metaText(result);entry.title.textContent=result.title||"Open media"}
         else{entry=makeRow(result,job.session);rows.set(result.id,entry)}
-        entry.provider=catalogueId(result);entry.freshMeta=metaText(result);
+        entry.freshMeta=metaText(result);
         groups[entry.kind].push(entry.row);
       }
       const retained=retainUnavailableRows(rows,seen,groups,response);
@@ -4807,7 +5743,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         if(!group){
           const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
           item.className="find-group";item.dataset.kind=kind;box.open=groupOpen[kind]??(kind!=="related");list.className="find-list";list.setAttribute("aria-label",heads[kind]);
-          head.className="find-group-head";
+          head.className="find-group-head";head.dataset.findAnchor="magnet-group:"+kind;
           const all=document.createElement("input"),name=document.createElement("span");
           all.type="checkbox";all.className="find-pick-all";all.setAttribute("aria-label","Select all "+heads[kind]);
           // The checkbox sits in the summary: stop it toggling the details.
@@ -4828,34 +5764,44 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
       syncPicks();
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
+      magnetIncomplete=Boolean(response.discovery_error||response.incomplete===true);addonHint(response.discovery_error);
       staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
-      const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues (films, music and copy-only books), not the entire internet. Up to 50 combined results, subject to host settings and provider coverage. Trackers discover peers, not titles.";
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
-      status.textContent=lastStatus=matched+workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
+      status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error&&!results.length?"No fresh results.":shown?shown+" magnet "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Make sure you may use what you pick.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
+      }finally{restore()}
     }catch(err){
       if(err&&err.status===401&&job.generation===generation&&rejoinedFor!==job.q){
         rejoinedFor=job.q;
-        status.textContent="SmoothCast restarted. Rejoining and searching again…";
+        status.textContent="SmoothCast restarted. Rejoining and searching again…";paintMagnetSummary(status.textContent);
         if(await rejoinForSearch(job.session)&&job.generation===generation&&input.value.trim()===job.q){request();return}
       }
       if(!current())return;
-      searchNote="";
-      if(progressBox&&progressRows.size){progressBox.hidden=false;status.textContent="Some results arrived before search stopped. "+(err.message||"Magnet search unavailable.")}
+      const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+      try{
+      searchNote="";magnetIncomplete=true;
       const message=err.message||"Magnet search unavailable.";
+      addonHint(message);
+      const haveProgress=Boolean(progressBox&&progressRows.size);
+      if(haveProgress)progressBox.hidden=false;
       // Kept rows from the last good search must not pass for fresh counts (#2070).
       if(rows.size&&job.q===shownQuery){staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";applyKind();if(!status.textContent.includes(staleNote))status.textContent=staleNote}
-      else status.textContent=message;
+      else status.textContent=haveProgress?"Some results arrived before search stopped. "+message:message;
+      const kept=applyKind();
+      paintMagnetSummary((kept.count?kept.count+" magnet "+(kept.count===1?"result":"results")+" retained":kept.total?"No magnets match this filter":"No magnets returned")+" · Search incomplete"+(kept.total?"":": "+message));  // #9138: the sr-only status is not enough
+      }finally{restore()}
     }
     finally{activeMagnetController=null;busy=false;if(pending)void drain()}
   }
   input.addEventListener("input",invalidate);
+  input.addEventListener("input",()=>paintEpisodes(null));
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-find-external",request);
-  button.addEventListener("click",request);
+  button.addEventListener("click",()=>request());
+  input.addEventListener("sc-find-source-off",event=>{if(event.detail==="magnet")invalidate()});
 })();
 // #591: the Home control is always in the sticky app bar. It returns to the top
 // of the room and moves keyboard/screen-reader focus there; the now-playing pill
@@ -4899,6 +5845,14 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     window.scRestoreScroll?.();
   };
   window.addEventListener("hashchange",()=>syncRoomBlade(true));
+  $("openFindEntry")?.addEventListener("click",event=>{
+    // The input is hidden until the blade switches. Preserve modified-link navigation.
+    if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+    event.preventDefault();
+    location.hash="#findPanel";
+    syncRoomBlade(true,false);
+    focusContributionControl("findInput");
+  });
   syncRoomBlade();
   const goHome=event=>{
     event.preventDefault();
@@ -4958,14 +5912,22 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   const img=$("inviteQr"),fallback=$("inviteQrFallback"),link=$("roomLinkText"),copy=$("roomLinkCopy"),hint=$("roomLinkHint");
   if(!img||!fallback||!link||!copy||!hint||!img.addEventListener)return;
   let requested="",loading=false,confirmedUrl="";
+  // The code is small beside the player; pressing it makes it scannable across a room.
+  const zoom=$("inviteQrZoom");
+  function setZoom(open=false){
+    if(!zoom)return;
+    zoom.disabled=img.hidden;zoom.setAttribute("aria-expanded",String(open&&!img.hidden));
+    zoom.setAttribute("aria-label",open&&!img.hidden?"Shrink the QR code":"Enlarge the QR code");
+  }
+  zoom?.addEventListener?.("click",()=>setZoom(zoom.getAttribute("aria-expanded")!=="true"));
   function setHint(message){if(hint.textContent!==message)hint.textContent=message}
   function clearInvite(message){
-    requested="";confirmedUrl="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false;
+    requested="";confirmedUrl="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false;setZoom();
     if(link.value!=="")link.value="";
     copy.disabled=true;setHint(message);
   }
-  img.addEventListener("load",()=>{if(requested){img.hidden=false;fallback.hidden=true}});
-  img.addEventListener("error",()=>{requested="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false});
+  img.addEventListener("load",()=>{if(requested){img.hidden=false;fallback.hidden=true}setZoom()});
+  img.addEventListener("error",()=>{requested="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false;setZoom()});
   async function refreshInvite(){
     if(loading||document.hidden)return;
     loading=true;
@@ -5056,6 +6018,14 @@ JS += UPDATE_DETAILS_JS
 from portal_find_suggest_js import JS as FIND_SUGGEST_JS
 
 JS += FIND_SUGGEST_JS  # #8909
+
+from portal_find_hold_js import JS as FIND_HOLD_JS
+
+JS += FIND_HOLD_JS  # #10131
+
+from portal_find_sources_js import JS as FIND_SOURCES_JS
+
+JS += FIND_SOURCES_JS  # #10133
 
 from portal_page_update_js import JS as UPDATE_JS
 

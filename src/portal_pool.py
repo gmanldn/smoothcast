@@ -20,7 +20,6 @@ from urllib.parse import parse_qs, urlsplit
 import mesh_backup
 import mesh_upload_cache
 import network_conditions
-import photo_slideshow
 import portal_uploads
 import share_ledger
 from portal_errors import PortalRequestError
@@ -95,6 +94,7 @@ def _stored_path(server, entry: dict) -> Path | None:
 
 def _shared_rows(server, me: str) -> tuple[list[dict], list[dict]]:
     """(pool rows for shared history, asks addressed to this participant)."""
+    import photo_slideshow
     ledger = ledger_for(server)
     if ledger is None:
         return [], []
@@ -167,7 +167,13 @@ def _magnet_rows(server) -> list[dict]:
         return []
     rows: dict[object, dict] = {}
     held = jobs.retained()
-    for job in jobs.snapshot():
+    listed = jobs.snapshot()
+    live = {job["id"] for job in listed}
+    # Finished magnets whose receipt was evicted: listed only while the file is here.
+    older = [{"id": ident, "kind": "magnet", "stage": "ready", "title": "", "total": None,
+              "catalogue_size": None, "speculative": False, "superseded": False,
+              "interrupted": False} for ident in held if ident not in live]
+    for job in older + listed:
         if (job["kind"] != "magnet" or job["speculative"] or job["superseded"]
                 or (job["stage"] == "cancelled" and not job["interrupted"])):
             continue

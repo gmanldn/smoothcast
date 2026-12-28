@@ -124,9 +124,9 @@ def test_reply_that_closes_its_socket_once_read_is_returned(monkeypatch):
 
 def test_sandboxed_fetch_identifies_itself_to_wikidata(monkeypatch):
     calls = []
-    monkeypatch.setattr(link_acquisition, "_archive_fetch",
+    monkeypatch.setattr(link_acquisition, "_https_fetch",
                         lambda *a, **k: calls.append(k) or b"{}")
-    provider = type("P", (), {"launcher": "l", "archive_curl": "c",
+    provider = type("P", (), {"launcher": "l", "search_curl": "c",
                               "_read_only_verified": lambda self, n, e: True})()
     fetch = portal_external_art._fetcher(provider, lambda: False, time.monotonic() + 9)
     fetch(find_film_wikidata.url("jaws"))

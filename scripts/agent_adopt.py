@@ -25,9 +25,15 @@ class Refused(Exception):
 
 
 def _git(agent, *args: str) -> str:
-    done = agent._git_rc(*args)
+    remote = args[0] in agent.agent_network.REMOTE_OPERATIONS
+    done = (agent.agent_network.remote_command(list(args), cwd=agent.ROOT) if remote
+            else agent._git_rc(*args))
     if done.returncode:
-        raise Refused(f"cannot establish git state ({' '.join(args[:2])})")
+        why = ' '.join(args[:2])
+        if remote:  # which ref and what kind of failure; never git's own text
+            category = agent.agent_network.git_failure(done.returncode, done.stderr or "", missing_ref=False)
+            why += f" {' '.join(args[2:])}: exit {done.returncode}, {category}"
+        raise Refused(f"cannot establish git state ({why})")
     return done.stdout.strip()
 
 
@@ -121,7 +127,7 @@ def _check_host(agent, number: int, branch: str, sha: str) -> None:
         raise Refused(f"local branch {branch} differs from the PR head; inspect it first")
 
 
-def inspect(agent, number: int, me: str = "") -> tuple[int, str, str]:
+def inspect(agent, number: int, me: str = "", *, expected=None) -> tuple[int, str, str]:
     """(PR number, branch, head SHA) when every safeguard holds; otherwise Refused."""
     prs = agent.open_ticket_prs().get(number, [])
     if len(prs) != 1:
@@ -138,6 +144,13 @@ def inspect(agent, number: int, me: str = "") -> tuple[int, str, str]:
         raise Refused(f"cannot read PR #{pr}") from None
     if not same or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise Refused(f"PR #{pr} is not an open same-repository develop PR")
+    if expected is not None:
+        labels = row.get("labels")
+        if ((pr, branch, sha) != expected or row.get("draft") is not False
+                or "auto_merge" not in row or row["auto_merge"] is not None
+                or not isinstance(labels, list) or not any(isinstance(label, dict)
+                    and label.get("name") == "sc-integration-ready" for label in labels)):
+            raise Refused("held PR authority or exact head changed")
     _check_claims(agent, number, me)
     _git(agent, "fetch", "-q", "origin", "develop")
     _git(agent, "fetch", "-q", "origin", branch)
@@ -192,7 +205,8 @@ def run(agent, a) -> int:
         issue = agent.load_issue(number)
         if issue.get("state") != "open":
             raise Refused(f"issue #{number} is not open")
-        found = inspect(agent, number)
+        expected = getattr(a, "expected_repair", None)
+        found = inspect(agent, number, expected=expected)
     except Refused as exc:
         print(f"ADOPT REFUSED #{number}: {exc}")
         return 3
@@ -206,7 +220,7 @@ def run(agent, a) -> int:
         if code := agent.cmd_claim(claim):
             return code
         try:
-            if inspect(agent, number, identity) != found:  # again, now that rivals are fenced
+            if inspect(agent, number, identity, expected=expected) != found:  # again, now that rivals are fenced
                 raise Refused("the PR changed while it was being claimed")
             target = _prepare(agent, number, issue, identity, found, why, claim.effective_ttl)
         except BaseException as exc:

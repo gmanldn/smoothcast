@@ -1,8 +1,8 @@
-"""Host-only playback preferences for the web Settings pane (#2094).
+"""Playback preferences for the web Settings pane (#2094, guests #10007).
 
-The desktop Playback menu offers a speed list and a sleep timer. The browser
-gets the same two controls for the host session only: the choices are validated
-here and then applied by the app owner through the desktop's own methods.
+The browser gets the desktop Playback menu's controls. Speed, the sleep timer,
+bookmarks and shuffle are shared with guests; everything else is for the host.
+Choices are validated here and applied by the app owner.
 """
 from __future__ import annotations
 
@@ -20,6 +20,11 @@ OWNER_CALLS = {
     "receiver_pin_toggle": "_toggle_device_favourite",
     "screenshot": "_screenshot",
 }
+
+# Shared with every joined guest (owner 2026-12-27). Anything not listed is host-only:
+# files on the host, other people's history, clearing and saving.
+GUEST_OPS = frozenset({"state", "queue_shuffle", "speed_set", "sleep_set",
+                       "bookmark_target", "bookmark_add", "bookmark_open"})
 
 
 def _value(cfg: dict, key: str):
@@ -52,15 +57,29 @@ def state(cfg: dict) -> dict:
 
 
 def apply(w, payload: dict) -> dict:
-    """Run one playback operation on the app owner; returns the new state."""
+    """Run one playback operation on the app owner; returns the new state.
+
+    A guest never sees the host's recent or favourite files.
+    """
     from portal_errors import PortalRequestError
     current = getattr(w, "_portal", None)
     key = payload.get("_portal_auth_key")
-    if current is None or key is None or not current.server.session_key_is_host(key):
-        raise PortalRequestError(403, "Only the host computer can change playback settings")
+    if current is None or key is None:
+        raise PortalRequestError(403, "Join the room to change playback settings")
+    host = current.server.session_key_is_host(key)
     op = payload.get("op")
+    if not host and not (isinstance(op, str) and op in GUEST_OPS):
+        raise PortalRequestError(403, "Only the host computer can do that")
     if not isinstance(op, str):
         raise PortalRequestError(400, "Unknown playback action.")
+    result = _run(w, op, payload)
+    if not host:
+        result.update(recents=[], favourites=[])
+    return result
+
+
+def _run(w, op: str, payload: dict) -> dict:
+    from portal_errors import PortalRequestError
     try:
         if op == "state":
             pass

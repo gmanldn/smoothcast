@@ -12,6 +12,7 @@ import subprocess
 from html.parser import HTMLParser
 
 import pytest
+import js_slice
 import portal
 from test_portal_pane_contract import room_nav_links
 
@@ -132,16 +133,12 @@ def test_home_glance_names_online_people_and_omits_offline_guests():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for live Home people summary check")
     html = portal._HTML
-    start = html.index("function renderGlance(room){")
-    end = html.index("\nfunction renderGlanceQueue", start)
-    function = html[start:end]
+    function = js_slice.functions(html, "renderGlance")
     # Playback identity belongs to the canonical status renderer, not room participants.
     monitor = html[html.index("function monitorText(id,value){"):
                    html.index("\n", html.index("function monitorText(id,value){"))]
-    title = html[html.index("function nowPlayingTitle("):
-                 html.index("// Live card view (#2076)")]
-    identity = html[html.index("function renderNowIdentity("):
-                    html.index("function projectPosition(")]
+    title = js_slice.functions(html, "nowPlayingTitle")
+    identity = js_slice.functions(html, "renderNowIdentity")
     # Only applyStatus: cached first paint has separate wiring.
     status_start = html.index("function applyStatus(d){")
     status = html[status_start:html.index("\nfunction ", status_start + 1)]
@@ -195,7 +192,8 @@ check(elements.glanceTitle.textContent==="Media title unavailable","unknown titl
 
 def test_home_embeds_the_cast_entry_and_drops_the_old_welcome_block():
     page = _page()
-    assert page.parent["castEntry"] == "homePanel"
+    assert page.parent["castEntry"] == "homeFooter"
+    assert page.parent["homeFooter"] == "homePanel"
     assert 'class="welcome"' not in portal._HTML
 
 
@@ -286,3 +284,23 @@ def test_queue_embeds_the_complete_uploader_without_a_separate_blade():
     for element in ("videoFile", "uploadQueue", "uploadButton", "pauseUpload",
                     "cancelUpload", "transferJourney", "transferTech", "uploadStatus"):
         assert element in page.ids
+
+
+def test_lower_live_disclosures_share_one_container_and_keep_all_actions():
+    page = _page()
+    assert page.parent["livePlaybackExtras"] == "playback"
+    for ident in ("localPreview", "npFine", "nowMore"):
+        assert page.parent[ident] == "livePlaybackExtras"
+        assert page.tags[ident] == "details"
+        assert page.ids.count(ident) == 1
+    assert page.tags["localPreviewChooser"] == "dialog"
+    assert page.ids.count("localPreviewChooser") == 1
+    assert "localPreview" not in page.ancestors["localPreviewChooser"]
+    for ident, owner in (("localPreviewPlay", "localPreviewChooser"), ("localPreviewDevice", "localPreviewChooser"),
+                         ("localPreviewItem", "localPreviewChooser"),
+                         ("liveDiagnosticsLink", "nowMore")):
+        assert owner in page.ancestors[ident]
+    assert "npFine" not in page.ancestors["seekBackTen"]  # the skips sit under the transport (#9362)
+    assert "npFine" not in page.ancestors["toggleMute"]  # mute is never behind a disclosure (#9539)
+    assert page.parent["homeFooter"] == "homePanel"
+    assert portal._HTML.index('class="np-control-deck"') < portal._HTML.index('id="livePlaybackExtras"')

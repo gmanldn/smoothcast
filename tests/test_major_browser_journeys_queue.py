@@ -229,7 +229,9 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                 layout = ann.page.evaluate("""() => {
                   const toolbar = document.querySelector('#queueAddToolbar');
                   const queue = document.querySelector('#queue');
-                  const links = [...toolbar.querySelectorAll('a,button')].filter(a => !a.hidden);
+                  const links = [...toolbar.querySelectorAll('.queue-add-links > :is(a,button)')].filter(a => !a.hidden);
+                  const help = toolbar.querySelector('.queue-add-links > #queueHelp');
+                  const summary = help?.querySelector('summary');
                   return {
                     above: toolbar.getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
                     workspaceAbove: document.querySelector('#queueContribution').getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
@@ -238,6 +240,9 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                         const probe = document.createElement('span'); probe.style.color = 'var(--info)';
                         document.body.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return c; })(),
                     helpClosed: !document.querySelector('#queueHelp').open && !document.querySelector('#queueTransferDiagnostics').open,
+                    helpCompact: !!summary && summary.getBoundingClientRect().height >= 44 &&
+                      summary.getBoundingClientRect().width <= 100 && summary.getBoundingClientRect().right <= innerWidth &&
+                      help.getBoundingClientRect().height <= 48,
                     // Closed <details> descendants can retain layout boxes without being visible.
                     idleReviewHidden: ['videoFile','uploadQueue','uploadButton','uploadSelectionSummary','musicFolderPick'].every(id=>!document.getElementById(id).checkVisibility({visibilityProperty:true})),
                     headingCompact: (() => {   // visible pane title that leads the pane, above the add toolbar
@@ -258,7 +263,7 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                 }""")
                 # Loopback has the local-host share route; do not hard-code a guest count.
                 assert layout == {"above": True, "workspaceAbove": True, "framed": True, "helpClosed": True,
-                                  "idleReviewHidden": True, "headingCompact": True, "countInToolbar": True,
+                                  "helpCompact": True, "idleReviewHidden": True, "headingCompact": True, "countInToolbar": True,
                                   "usable": True, "ids": [
                                       "openUploadEntry", "openFindEntry", "queueShareFolder"]}, layout
                 opener = ann.page.locator("#openUploadEntry")
@@ -576,7 +581,8 @@ def test_queue_rectangle_fill_uses_lighter_brand_blue():
               failed.dataset.expanded = 'true';
               queue.prepend(failed, probe);
               try {
-                const normal = queue.querySelector('.queue-item:not(.pinned)');
+                // #9367: with nothing playing, the first waiting row carries the next-up tint.
+                const [nextUp, normal] = queue.querySelectorAll('.queue-item:not(.pinned)');
                 const colour = el => getComputedStyle(el).backgroundColor;
                 const expected = percent => {
                   probe.style.backgroundColor = 'color-mix(in srgb,var(--info) ' + percent + '%,var(--input))';
@@ -585,6 +591,7 @@ def test_queue_rectangle_fill_uses_lighter_brand_blue():
                 const expanded = normal.dataset.expanded === 'true';
                 return {
                   // #7780: accepted compact rows use 34/38%; pinned failures retain 30%.
+                  nextUp: colour(nextUp) === expected(16),
                   normal: colour(normal) === expected(expanded ? 38 : 34),
                   failed: colour(failed) === expected(30),
                   brighter: colour(failed) !== expected(17),
@@ -595,7 +602,7 @@ def test_queue_rectangle_fill_uses_lighter_brand_blue():
                 probe.remove();
               }
             }""")
-            assert result == {"normal": True, "failed": True, "brighter": True, "distinct": True}, result
+            assert result == {"nextUp": True, "normal": True, "failed": True, "brighter": True, "distinct": True}, result
             ann.assert_clean()
     finally:
         room.close()
@@ -621,11 +628,42 @@ def test_queue_add_dialog_releases_update_recovery_focus_without_losing_selectio
             expect(page.locator("#queueAddDialog")).to_be_visible()
             page.evaluate("window.scReloadAfterUpdate()")
             expect(page.locator("#queueAddDialog")).to_be_hidden()
-            expect(page.locator("#updateNotice")).to_be_visible()
-            expect(page.locator("#reloadNow")).to_be_focused()
+            expect(page.locator("#updateNotice")).to_be_hidden()
+            expect(page.locator("#updateBtn")).to_be_focused()
+            expect(page.locator("#updateBtn")).to_have_attribute("data-page-roll-pending", "1")
             expect(opener).to_be_disabled()
             expect(page.locator("#uploadSelectionSummary")).to_contain_text("retained.mp4")
             assert page.locator("#videoFile").evaluate("el => el.files[0].name") == "retained.mp4"
+            assert room.app.queue == original
+            assert "cast_upload" not in room.app.actions
+            assert "queue_add" not in room.app.actions
+            # Exercise the real header click handler, not just the rollover hook.
+            # A cancelled confirmation must preserve the selected file and must
+            # never fall through to the host's install/check endpoint.
+            update_posts = []
+
+            def fence_update(route):
+                if route.request.method == "POST":
+                    update_posts.append(route.request.url)
+                    route.abort()
+                else:
+                    route.continue_()
+
+            page.route(room.origin + "/api/update", fence_update)
+            # The Guest already dismisses any confirmation it was not told to
+            # accept and records it; a second dialog handler would dismiss twice.
+            seen = len(guest.confirmations)
+            page.locator("#updateBtn").click()
+            wait_until(lambda: len(guest.confirmations) > seen, "the reload confirmation", pump=page)
+            confirmations = guest.confirmations[seen:]
+            assert len(confirmations) == 1, confirmations
+            assert "discard selected files" in confirmations[0]
+            guest.errors.remove(f"unexpected dialog: {confirmations[0]}")
+            expect(page.locator("#updateBtn")).to_have_attribute("data-page-roll-pending", "1")
+            expect(page.locator("#updateNotice")).to_be_hidden()
+            expect(page.locator("#uploadSelectionSummary")).to_contain_text("retained.mp4")
+            assert page.locator("#videoFile").evaluate("el => el.files[0].name") == "retained.mp4"
+            assert update_posts == [], "page reload must not request a host update"
             assert room.app.queue == original
             assert "cast_upload" not in room.app.actions
             assert "queue_add" not in room.app.actions

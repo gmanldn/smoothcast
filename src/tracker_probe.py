@@ -1,9 +1,10 @@
-"""Active health check for public HTTP(S) announce trackers (#8129).
+"""Active health check for public HTTPS announce trackers (#8129).
 
 A tracker answers a BEP 48 *scrape* for the CC-BY film Sintel's infohash: a
 well-formed reply means it is **responding**; seeders or leechers in it mean it is
 **returning** peers. The request carries no user data and goes through the caller's
-qualified egress ``fetch``. UDP trackers cannot be reached that way and stay unchecked.
+qualified egress ``fetch``, which speaks HTTPS only. UDP and plain HTTP trackers cannot be
+reached that way: they are still used, and stay unchecked.
 """
 from __future__ import annotations
 
@@ -15,11 +16,12 @@ import bencode_lite
 PROBE_INFOHASH = bytes.fromhex("08ada5a7a6183aae1e09d831df6748d566095a10")  # Sintel, CC-BY
 MAX_REPLY = 16 * 1024
 PER_RUN = 6
+SCRAPE_BATCH = 40  # infohashes in one scrape: a short URL and a reply well inside MAX_REPLY
 
 
 def scrape_url(announce: str, infohash: bytes = PROBE_INFOHASH) -> str | None:
     parts = urlsplit(announce)
-    if parts.scheme not in ("http", "https") or not parts.path.endswith("/announce"):
+    if parts.scheme != "https" or not parts.path.endswith("/announce"):
         return None
     path = parts.path[:-len("announce")] + "scrape"
     return f"{parts.scheme}://{parts.netloc}{path}?info_hash={quote_from_bytes(infohash)}"
@@ -61,16 +63,24 @@ def probe(fetch, url: str) -> tuple[bool, int, int]:
     return peers is not None, peers or 0, int((time.monotonic() - started) * 1000)
 
 
-def probe_due(fetch, book, *, limit: int = PER_RUN) -> int:
-    """Check the least recently probed scrapable trackers; returns how many were checked."""
+def probe_owner(fetch, book, owner, *, force: bool = False, before: float = float("inf"),
+                cancelled=lambda: False) -> int:
+    """Check the owner's own scrapable trackers (#9559); returns how many were checked.
+
+    ``force`` checks now (the owner pressed Test) all not checked since ``before``, by
+    default every one; otherwise only those not checked for a while. The longest unchecked
+    go first. A tracker that cannot be scraped is never due: it stays "not measured" and
+    is still used.
+    """
+    due = book.owner_due_for_probe(owner, before=before if force else None)
     checked = 0
-    for url in book.due_for_probe(limit * 4):
-        if checked >= limit:
+    for url in due:
+        if cancelled():
             break
-        if scrape_url(url) is None:
-            continue
         ok, peers, millis = probe(fetch, url)
-        book.record_probe(url, ok=ok, peers=peers, millis=millis)
+        if cancelled():
+            break
+        book.record_probe(url, ok=ok, peers=peers, millis=millis, owner=owner)
         checked += 1
     return checked
 
@@ -102,3 +112,40 @@ def seeders(fetch, trackers, infohash_hex: str, *, tries: int = 2) -> int | None
         if asked >= tries:
             break
     return 0 if zero_seen else None
+
+
+def seeders_many(fetch, trackers, hashes, *, tries: int = 2) -> dict[str, int]:
+    """Measured seeders for many infohashes, asking one BEP 48 scrape for all of them.
+
+    Each tracker is only asked for the hashes still without a positive count, so there
+    are at most ``tries`` requests. A tracker which reads one hash per request answers
+    for one; hashes nobody answered for are left out: unknown, not zero.
+    """
+    wanted = {}
+    for name in hashes:
+        try:
+            raw_hash = bytes.fromhex(name)
+        except ValueError:
+            continue
+        if len(raw_hash) == 20:
+            wanted[name] = raw_hash
+    counts: dict[str, int] = {}
+    asked = 0
+    for url in trackers:
+        missing = [name for name in wanted if not counts.get(name)]
+        if not missing or asked >= tries:
+            break
+        target = scrape_url(url, wanted[missing[0]])
+        if target is None:
+            continue
+        asked += 1
+        target += "".join(f"&info_hash={quote_from_bytes(wanted[name])}" for name in missing[1:])
+        try:
+            raw = fetch(target, MAX_REPLY)
+        except Exception:  # noqa: BLE001 - try the next tracker
+            continue
+        for name in missing:
+            count = parse_scrape(raw, wanted[name], seeds_only=True) if isinstance(raw, bytes) else None
+            if count is not None:
+                counts[name] = max(count, counts.get(name, 0))
+    return counts

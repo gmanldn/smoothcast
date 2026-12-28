@@ -216,9 +216,13 @@ PARSERS = {"jellyfin": parse_jellyfin, "plex": parse_plex, "kodi": parse_kodi}
 
 
 # ------------------------------------------------------------------ matching
-def _norm(text: str) -> str:
-    text = re.sub(r"['\u2019`]", "", media_names.clean_title(text).casefold())  # It's == Its
+def _plain(text: str) -> str:
+    text = re.sub(r"['\u2019`]", "", text.casefold())  # It's == Its
     return re.sub(r"[^0-9a-z]+", " ", text.replace("&", " and ")).strip()
+
+
+def _norm(text: str) -> str:
+    return _plain(media_names.clean_title(text))
 
 
 def _basename(path: str) -> str:
@@ -242,10 +246,13 @@ def _keys(path: str) -> list[tuple]:
     return keys
 
 
-def _record_key(record: Record) -> tuple:
+def _record_keys(record: Record) -> list[tuple]:
     if record.kind == "episode" and record.season is not None and record.episode is not None:
-        return ("episode", _norm(record.show), record.season, record.episode)
-    return ("movie", _norm(record.title), record.year)
+        return [("episode", _norm(record.show), record.season, record.episode)]
+    # An exported title is the film's real name: its numbers belong to it
+    # ("Blade Runner 2049"). The file-name reading is kept as a second chance.
+    return list(dict.fromkeys([("movie", _plain(record.title), record.year),
+                               ("movie", _norm(record.title), record.year)]))
 
 
 class Library:
@@ -268,10 +275,13 @@ class Library:
             same = self.by_name.get(_basename(record.path).casefold(), [])
             if same:
                 return sorted(set(same)), "filename"
-        key = _record_key(record)
-        hits = self.by_key.get(key, [])
-        if not hits and key[0] == "movie" and key[2] is not None:
-            hits = self.by_key.get(("movie", key[1], None), [])  # Local file has no year.
+        hits: list[str] = []
+        for key in _record_keys(record):
+            hits = self.by_key.get(key, [])
+            if not hits and key[0] == "movie" and key[2] is not None:
+                hits = self.by_key.get(("movie", key[1], None), [])  # Local file has no year.
+            if hits:
+                break
         return sorted(set(hits)), "title"
 
 

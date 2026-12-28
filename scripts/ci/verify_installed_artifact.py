@@ -103,6 +103,16 @@ def clean_environment() -> dict[str, str]:
     return env
 
 
+def installed_environment(env: dict[str, str], home: Path) -> dict[str, str]:
+    """``env`` for running installed code: importing it creates config folders."""
+    sys.path.insert(0, str(SOURCE / "scripts"))
+    try:
+        import isolated_state
+    finally:
+        sys.path.pop(0)
+    return {**env, **isolated_state.environment(home)}
+
+
 def execute(args: list[str], *, cwd: Path, env: dict[str, str],
             timeout: int = 180) -> subprocess.CompletedProcess[str]:
     print(" > " + " ".join(str(part) for part in args), flush=True)
@@ -148,6 +158,7 @@ def main() -> int:
     env = clean_environment()
     with tempfile.TemporaryDirectory(prefix="smoothcast-artifact-ci-") as folder:
         work = Path(folder)
+        private = installed_environment(env, work / "home")
         # No installed command runs from the repository or an editable install.
         outside = work / "outside checkout with spaces"
         outside.mkdir()
@@ -190,7 +201,7 @@ def main() -> int:
         check = execute(
             [str(python), "-I", "-c", VERIFY, str(SOURCE), icon_hash,
              json.dumps(expected_modules)],
-            cwd=outside, env=env, timeout=30,
+            cwd=outside, env=private, timeout=30,
         )
         print(check.stdout.strip())
         expected = "SmoothCast v"
@@ -199,7 +210,7 @@ def main() -> int:
             if not entry.is_file():
                 raise RuntimeError(f"Missing wheel entry point: {entry}")
             result = execute(
-                [str(entry), "--version"], cwd=outside, env=env, timeout=30,
+                [str(entry), "--version"], cwd=outside, env=private, timeout=30,
             )
             # On Windows, gui_scripts use pythonw.exe and need not attach
             # stdout; successful non-GTK exit plus the installed metadata

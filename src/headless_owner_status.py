@@ -12,13 +12,18 @@ so the command seam stays small.
 """
 from __future__ import annotations
 
+import time
+from dataclasses import replace
+
 import error_log
 import headless_recovery
 import native_youtube
+from headless_youtube_reattach import YouTubeReattachMixin
 import web_recovery
 from headless_takeover import PLAY_NOW, RETRY
 
 OWNER_ID = "core"
+SKIP_LIMIT = 3  # items in a row an auto-advance tries before it gives up
 
 
 def _record_failure() -> None:
@@ -27,8 +32,10 @@ def _record_failure() -> None:
     import install_store  # deferred: keeps the owner importable without the store
     install_store.record_event("cast_failed")
 
+ADVANCE_GRACE = 3.0  # seconds: a page's status poll plus a person's reaction
 
-class ReceiverStatusMixin:
+
+class ReceiverStatusMixin(YouTubeReattachMixin):
     """Needs the owner's ``_port``, ``_lock``, ``_spawn``, ``room``, ``last_error``,
     ``_send`` and ``_play``; sets ``_status``, ``settings``, ``on_change``, ``recovery``. The takeover mixin keeps
     a displaced caster's offer beside this one (#8818)."""
@@ -47,6 +54,11 @@ class ReceiverStatusMixin:
         self.recovery = headless_recovery.Recovery()
         self._recovery_revision: int | None = None
         self._recovery_evidence = None  # private; never part of room status
+        self._auto_load = (0, 0)  # (LOAD generation the queue chose, failures before it)
+        self._ran_out = False  # the last outcome's ``WatchEvent.ran_out``
+        self._advanced_at = float("-inf")  # when the queue last moved on by itself
+        self._advanced_load = 0  # the LOAD generation that move made
+        self._stop_asked: int | None = None  # LOAD a person stopped, acknowledged or not (#9806)
 
     def _close_status(self) -> None:
         if self._status is not None:
@@ -77,9 +89,12 @@ class ReceiverStatusMixin:
         """Subscribe once the receiver is connected, before the LOAD goes out."""
         if getattr(port, "pace", None) is not None:  # #5549: it reports, the owner decides
             port.pace.on_slow = lambda media: self._on_slow_encode(port, media)
-        if hasattr(port, "on_encoder_death"):
-            generation = self._load_generation  # the LOAD this stream belongs to
-            port.on_encoder_death = lambda media: self._on_encoder_death(port, media, generation)
+        load = self._load_generation  # the LOAD these hooks speak for; #9947: a feedless port's end
+        for hook, ran_out in (("on_encoder_death", False), ("on_media_end", True)):
+            if hasattr(port, hook):
+                setattr(port, hook, lambda media, ran_out=ran_out: self._port_ended(port, media, load, ran_out))
+        if hasattr(port, "on_source_lost"):
+            port.on_source_lost = lambda media, why: self._port_ended(port, media, load, False, why)
         connect = getattr(port, "connect", None)
         if self._status is None or connect is None:
             return
@@ -91,6 +106,16 @@ class ReceiverStatusMixin:
             return
         self._status.start(device)
 
+    _restarting = False
+
+    def _restart_play(self, port, media: str, start: float) -> dict:
+        """LOAD the same cast again (seek, subtitles, lighter picture); hold ``_lock``."""
+        self._restarting = True
+        try:
+            return self._play(port, media, start=start)
+        finally:
+            self._restarting = False
+
     def _on_status_event(self, event) -> None:
         """Called on the status feed's thread: act on the owner's worker, never there."""
         generation = getattr(event, "generation", None)
@@ -98,13 +123,14 @@ class ReceiverStatusMixin:
             generation = self._load_generation
         (self._spawn or (lambda work: work()))(lambda: self._apply_status(event, generation))
 
-    def _on_encoder_death(self, port, media: str, generation: int) -> None:
-        """Our converter died mid-play: the same outcome as a receiver that failed (#8904)."""
+    def _port_ended(self, port, media: str, generation: int, ran_out: bool,
+                    why: str = "The media converter stopped unexpectedly.") -> None:
+        """The item ran out (#9947), or our converter (#8904) or its source (#9319) died mid-play."""
         import receiver_watch  # deferred, as in _apply_status
         if port is self._port:
             self._on_status_event(receiver_watch.WatchEvent(
-                receiver_watch.FAILED, media,
-                "The media converter stopped unexpectedly.", generation))
+                receiver_watch.FINISHED if ran_out else receiver_watch.FAILED, media,
+                "" if ran_out else why, generation))
 
     def _apply_status(self, event, generation: int) -> None:
         """finished: the desktop's finish plan (next item, repeat) or idle with the
@@ -122,24 +148,42 @@ class ReceiverStatusMixin:
             if (port is None or state["owner"] != OWNER_ID or state["item"] != event.item
                     or state["status"] == "idle"):
                 return  # superseded: the user stopped, switched or the receiver went away
+            cut = (getattr(port, "stopped_short", lambda _item: None)(event.item)
+                   if event.kind == receiver_watch.FINISHED else None)
+            if cut is not None:  # the stream ended before its source did (#8953): not a finish
+                event = replace(event, kind=receiver_watch.FAILED,
+                                detail="Playback ended early: the rest of this item was not converted.")
+            self._ran_out = event.ran_out
             how = ("failed" if event.kind == receiver_watch.FAILED and not event.tv_away
                    else "stopped" if event.stopped_at_receiver else "ended")
             failure = ("" if event.kind == receiver_watch.FINISHED
                        else event.detail or "The receiver stopped playing.")
-            if self._outcome_locked(port, how, failure, getattr(port, "position", lambda: None)(),
+            if self._outcome_locked(port, how, failure, getattr(port, "position", lambda: None)() if cut is None else cut,
                                     retry=event.allow_recovery):
                 port = None  # a waiting cast owns the stream now: nothing to retire
                 if event.kind == receiver_watch.FAILED:
                     _record_failure()
+            elif event.kind == receiver_watch.FINISHED and self._ab_replay_finished(
+                    port, event.item, event.stopped_at_receiver):
+                port = None  # the replay from A owns the stream now
             elif event.kind == receiver_watch.FINISHED:
                 items = [entry["item"] for entry in snap["queue"]["items"]]
-                following = receiver_watch.next_item(
-                    event.item, items, self.settings(),
-                    successor=self.room.successors.after(event.item, items))
-                if following:
-                    self._play(port, following)
+                youtube = native_youtube.video_id(event.item) is not None
+                # The TV's YouTube app autoplays its own pick, so a finished video always hands on.
+                config = {**self.settings(), "autonext": True} if youtube else self.settings()
+                successor = self.room.successors.after(event.item, items)
+                if successor is None and items and config.get("loop_all") and self.room.successors.removed(event.item):
+                    successor = items[0]  # the removed item was last: repeat all wraps
+                following, self._youtube_closed = receiver_watch.next_item(  # a new chain
+                    event.item, items, config, successor=successor), False
+                if following and self._stop_asked != generation:  # Stop means nothing follows
+                    if youtube and native_youtube.video_id(following) is None:
+                        self._end_youtube(port)  # or it autoplays meanwhile
+                    self._advance_locked(port, following, 0)
                     port = None  # the next item owns the stream now: nothing to retire
                 else:
+                    if youtube:
+                        self._end_youtube(port)  # or it autoplays
                     self._send("stop")  # nothing plays now; the receiver stays ours
             else:
                 self.last_error = event.detail or "The receiver stopped playing."
@@ -148,7 +192,7 @@ class ReceiverStatusMixin:
                 self._send("stop")
                 self._send("release")
                 if event.allow_recovery:
-                    self._offer_recovery(port, event.item, evidence=event.recovery)
+                    self._offer_recovery(port, event.item, cut, evidence=event.recovery)
                 else:
                     # The receiver's explicit relinquishment is authoritative,
                     # even before external playback observation catches up.
@@ -165,6 +209,40 @@ class ReceiverStatusMixin:
                 self._load_dispatched = False
         if self.on_change is not None:
             self.on_change()
+
+    def _advance_locked(self, port, media: str, failures: int) -> None:
+        self._auto_load = (self._load_generation + 1, failures)
+        self._advanced_load = self._load_generation + 1
+        if media != self.room.snapshot()["playback"]["item"]:  # repeat-one moves nowhere
+            self._advanced_at = time.monotonic()  # before the room names the new item
+        self._play(port, media)
+
+    def just_advanced(self) -> bool:
+        """A Next now was aimed at the item the queue has only just left."""
+        return time.monotonic() - self._advanced_at < ADVANCE_GRACE and self._load_generation <= self._advanced_load
+
+    def _skip_failed_locked(self, port, media: str) -> bool:
+        """A LOAD the queue chose was refused: play what follows it, bounded. True when
+        another item was tried; otherwise the YouTube app is closed so it cannot autoplay."""
+        import receiver_watch  # deferred, as in _apply_status
+        generation, failures = self._auto_load
+        if generation != self._load_generation:
+            return False  # a person's own play: report it, choose nothing for them
+        self._auto_load = (0, 0)
+        if self.external.active() or getattr(port, "taken_over", lambda: False)():
+            return False
+        items = [entry["item"] for entry in self.room.snapshot()["queue"]["items"]]
+        following = receiver_watch.next_item(
+            media, items, {**self.settings(), "autonext": True, "loop": False},
+            successor=self.room.successors.after(media, items))
+        last = not following or following == media or failures + 1 >= SKIP_LIMIT
+        if last or native_youtube.video_id(following) is None:  # as after a finished video
+            self._end_youtube(port, native_youtube.video_id(media) is None)  # a file opened no app
+        if last:
+            return False
+        self._advance_locked(port, following, failures + 1)
+        self.last_error = "Skipped an item that did not start."
+        return True
 
     # -- slower-than-playback encode (#5549) --------------------------------------
     def _on_slow_encode(self, port, media: str) -> None:
@@ -190,7 +268,7 @@ class ReceiverStatusMixin:
                 return
             if not port.pace.step_down(media):
                 return
-            self._play(port, media, start=position)
+            self._restart_play(port, media, position)
         if self.on_change is not None:
             self.on_change()
 

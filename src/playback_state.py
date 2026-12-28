@@ -29,14 +29,36 @@ def absolute_encoded_position(
     The stream starts at source offset `-ss` but its clock restarts at zero.
     For playback at 2×, ten seconds of HLS represents twenty seconds of source.
     """
-    if elapsed is None or not math.isfinite(elapsed):
+    try:
+        if elapsed is None or not math.isfinite(elapsed):
+            return None
+        if not math.isfinite(speed) or speed <= 0:
+            return None
+        offset = offset if math.isfinite(offset) else 0.0
+        duration = duration if math.isfinite(duration) else 0.0
+        position = max(0.0, offset) + max(0.0, elapsed) * speed
+        if not math.isfinite(position):
+            return None
+    except OverflowError:
         return None
-    if not math.isfinite(speed) or speed <= 0:
-        return None
-    offset = offset if math.isfinite(offset) else 0.0
-    duration = duration if math.isfinite(duration) else 0.0
-    position = max(0.0, offset) + max(0.0, elapsed) * speed
     return min(position, duration) if duration > 0 else position
+
+
+def stopped_short(offset: float, encoded: float, duration: float, *, speed: float = 1.0,
+                  clean: bool = False, estimated: bool = False) -> float | None:
+    """Source second where a stream ended clearly before its source did, or None (#8953).
+
+    ``clean``: the converter reached what it took for the end of its source, so a small
+    gap is only an imprecise length, and an ``estimated`` length proves nothing. One
+    that was ended leaves no such doubt, so ten seconds are enough.
+    """
+    end = absolute_encoded_position(offset, encoded, speed=speed)
+    if not encoded or end is None or not math.isfinite(duration) or duration <= 0:
+        return None
+    if clean and estimated:
+        return None
+    slack = max(60.0, duration * 0.1) if clean else 10.0
+    return end if duration - end > slack else None
 
 
 def playback_ended(previous: str, current: str, *, has_session: bool, busy: bool) -> bool:

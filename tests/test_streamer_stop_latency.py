@@ -7,11 +7,13 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import streamer
 
+# Short naps, not one long sleep: a SIGTERM landing just before a blocking sleep
+# is flagged but not handled until the sleep returns, so the child looks stubborn.
 _SLOW = (
     "import signal, sys, time\n"
     "signal.signal(signal.SIGTERM, lambda *a: (time.sleep(1.0), sys.exit(0)))\n"
     "print('ready', flush=True)\n"
-    "time.sleep(60)\n"
+    "for _ in range(1200): time.sleep(0.05)\n"
 )
 _STUBBORN = (
     "import signal, time\n"

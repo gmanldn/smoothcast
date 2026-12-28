@@ -25,8 +25,8 @@ def test_zero_and_invalid_settings_emit_nothing():
 
 def test_order_and_clamping():
     chain = se.filter_args(5, 0.9, 99)
-    assert chain[0] == "deesser=i=1.00:m=0.5:f=0.5" and chain[1].startswith("speechnorm=p=0.90:e=")
-    assert float(chain[1].split(":e=")[1].split(":")[0]) <= 50.0
+    assert chain[:2] == ["asoftclip=type=hard", "deesser=i=1.00:m=0.5:f=0.5"] and chain[2].startswith("speechnorm=p=0.90:e=")
+    assert float(chain[2].split(":e=")[1].split(":")[0]) <= 50.0
 
 
 def _rms_db(filters, freq, peak):
@@ -34,7 +34,7 @@ def _rms_db(filters, freq, peak):
     cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
            f"sine=frequency={freq}:sample_rate={RATE}:duration=2",
            "-af", ",".join([f"volume={peak * 8}"] + filters), "-f", "s16le", "-ac", "1", "-"]
-    data = subprocess.run(cmd, capture_output=True, check=True).stdout
+    data = subprocess.run(cmd, capture_output=True, check=True, timeout=60).stdout
     values = struct.unpack(f"<{len(data) // 2}h", data)[RATE:]
     return 20 * math.log10(math.sqrt(sum(v * v for v in values) / len(values)) / 32768.0)
 

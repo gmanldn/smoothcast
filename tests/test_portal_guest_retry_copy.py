@@ -4,6 +4,7 @@ import subprocess
 
 import pytest
 
+import js_slice
 import portal
 
 SCRIPT = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
@@ -17,7 +18,7 @@ def _node(source):
 
 def test_post_429_is_route_aware_and_shows_retry_after():
     helpers = SCRIPT[SCRIPT.index("function retryAfterSeconds"):SCRIPT.index("let csrf=")]
-    post = SCRIPT[SCRIPT.index("async function post("):SCRIPT.index("const keepScreenOn")]
+    post = js_slice.functions(SCRIPT, "post", "postWhenAllowed", "postMagnetStream")
     harness = r"""
 const assert=require("node:assert/strict");
 let rateDelayUntil=0,stalePage=false,csrf="c",clientHeaders={};

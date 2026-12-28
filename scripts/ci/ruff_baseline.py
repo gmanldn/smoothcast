@@ -6,6 +6,9 @@ by a per-file count baseline: a file may never gain hits, and a new file may
 not start with any. The baseline is generated, never hand-edited:
 
     python3 scripts/ci/ruff_baseline.py --write B023
+
+``--check FILE...`` judges only the named files, for every baselined rule. It runs
+Ruff alone, so ship can hold a new hit even when no pytest permit is free (#8387).
 """
 from __future__ import annotations
 
@@ -24,7 +27,7 @@ TARGETS = ("src", "scripts", "tests", "setup")
 CONTEXT = {"RUF100": ("BLE001", "B023")}
 
 
-def counts(rule: str, root: Path = ROOT) -> dict[str, int]:
+def counts(rule: str, root: Path = ROOT, targets: tuple[str, ...] = TARGETS) -> dict[str, int]:
     """Per-file hit counts for one rule, ignoring the project's own select."""
     if rule in CONTEXT:
         scope = ["--extend-select", ",".join((rule, *CONTEXT[rule]))]
@@ -32,7 +35,7 @@ def counts(rule: str, root: Path = ROOT) -> dict[str, int]:
         scope = ["--isolated", "--select", rule]
     result = subprocess.run(
         [sys.executable, "-m", "ruff", "check", *scope,
-         "--output-format", "json", "--no-cache", *TARGETS],
+         "--output-format", "json", "--no-cache", "--", *targets],
         cwd=root, capture_output=True, text=True, check=False)
     if result.returncode not in (0, 1):
         raise RuntimeError(result.stderr.strip() or "ruff failed")
@@ -55,12 +58,31 @@ def regressions(rule: str, current: dict[str, int], baseline: dict[str, int]) ->
             if count > baseline.get(name, 0)}
 
 
+def check(files: list[str], root: Path = ROOT) -> list[str]:
+    """New hits in *files*, one line each; files outside the ratcheted trees are not judged."""
+    targets = tuple(f for f in files if f.endswith(".py") and f.split("/", 1)[0] in TARGETS
+                    and (root / f).is_file())
+    if not targets:
+        return []
+    return [f"{name}: {rule} {now} hits, {allowed} allowed"
+            for rule, allowance in sorted(load().items())
+            for name, (now, allowed) in regressions(rule, counts(rule, root, targets), allowance).items()]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", metavar="RULE", help="regenerate the baseline for RULE")
+    parser.add_argument("--check", metavar="FILE", nargs="+", help="fail when a named file gains a hit")
     args = parser.parse_args(argv)
+    if args.check:
+        found = check(args.check)
+        for line in found:
+            print(line)
+        if found:
+            print("Fix the code rather than raising the baseline; RUF100 is an unused noqa: delete the comment.")
+        return 1 if found else 0
     if not args.write:
-        parser.error("use --write RULE (checking is done by tests/test_ruff_baselines.py)")
+        parser.error("use --write RULE or --check FILE...")
     data = load()
     data[args.write] = counts(args.write)
     BASELINE.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")

@@ -163,8 +163,9 @@ class SubtitleWorkflowTests(unittest.TestCase):
             for extension in (".ass", ".ssa", ".vtt"):
                 with self.subTest(extension=extension):
                     source = path / ("film" + extension)
-                    first = b"caption\x80\r\n"
-                    second = b"changed\x80\r\n"
+                    # UTF-8 text is staged byte for byte, line endings included.
+                    first = "caption\u20ac\r\n".encode("utf-8")
+                    second = "changed\u20ac\r\n".encode("utf-8")
                     source.write_bytes(first)
                     with mock.patch.object(streamer, "ROOT", path), \
                          mock.patch.object(subtitle_encoding.os, "replace",

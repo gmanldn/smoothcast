@@ -16,6 +16,8 @@ from collections.abc import Callable
 from typing import Protocol
 
 import error_log
+from headless_audio_live import AudioLiveMixin
+from headless_ab_repeat import ABRepeatMixin
 import headless_external
 import native_youtube
 from headless_owner_status import ReceiverStatusMixin
@@ -27,6 +29,8 @@ from headless_recovery import UNREACHABLE
 OWNER_ID = "core"
 # Longest a transport command waits for a pending LOAD when its caller sets no budget.
 LOAD_WAIT = 60.0
+EXIT_BUDGET = 5.0  # assumed until stop_for_shutdown names its own
+EXIT_MARGIN = 1.0  # left of the exit budget for the last receiver read and STOP
 EXTERNAL_COMMANDS = frozenset({"pause", "resume", "stop", "seek", "volume", "mute"})
 
 
@@ -78,6 +82,8 @@ def _refused_message(media: str, port: ReceiverPort, guard: dict | None) -> str:
     # A guarded recovery is never re-offered (#8142), so it must not ask for Try again.
     if guard is None and getattr(port, "load_unreachable", False) is True:
         return UNREACHABLE
+    if guard is None and (refusal := getattr(port, "load_refusal", "")):
+        return refusal
     return "The receiver did not accept the media."
 
 
@@ -88,9 +94,11 @@ def run_in_thread(work: Callable[[], None]) -> bool:
         "owner-load", runtime.scope(), lambda _scope: work(), thread_name="sc-owner-load") is not None
 
 
-class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
+class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
     """``spawn`` runs ``port.load`` off the caller: a slow LOAD (encoder start, HLS
     verification) must not hold the owner scheduler. Without it, play is synchronous."""
+
+    _owner_id = OWNER_ID
 
     def __init__(self, room: RoomService | None = None, port: ReceiverPort | None = None,
                  spawn: Callable[[Callable[[], None]], bool | None] | None = None, *,
@@ -98,6 +106,7 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
                  settings: Callable[[], dict] | None = None,
                  clock: Callable[[], float] = time.monotonic, schedule=None) -> None:
         self._init_takeover(clock, schedule)
+        self._init_ab_repeat()
         self.room = room if room is not None else RoomService()
         self._port = port
         self._spawn = spawn
@@ -112,6 +121,7 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
         self._pending_status = None
         self._detaching = False
         self._closing = False
+        self._exit_by: float | None = None  # set once closing
         self._load_dispatched = False
         # Stop while a LOAD is pending: the receiver is stopped by the load worker, once it settles.
         self._owed_stop: ReceiverPort | None = None
@@ -153,11 +163,14 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
                 self._load_generation += 1  # cancel any reserved replacement
                 return
             self._detaching = True
+            self._new_cast_session()
             port, self._port = self._port, None
+            self._ab_clear()
             self._cancel_preparing_load(port)
             self._load_dispatched = self._on_tv = False
             self._load_generation += 1
             self._queued_load = self._pending_status = None
+            self._drop_held_audio_locked()
             self._disarm()
             self._clear_takeover_locked()
             if port is not None and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
@@ -180,6 +193,7 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             self._load_generation += 1
             generation = self._load_generation
             self._pending_status = None
+            self._drop_held_audio_locked()
             self._disarm()
             self._clear_takeover_locked()
             if state["owner"] == OWNER_ID:
@@ -228,9 +242,12 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             if self._closing:
                 return
             self._closing = True
+            self._exit_by = time.monotonic() + EXIT_BUDGET - EXIT_MARGIN
             self._load_generation += 1
             self._queued_load = self._pending_status = None
             self._disarm()
+            self._disarm_audio_locked()
+            self._ab_clear()
             self._clear_takeover_locked()
             self._cancel_preparing_load(self._port)
             if not self._load_dispatched and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
@@ -238,6 +255,7 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
 
     def stop_for_shutdown(self, timeout: float) -> bool:
         """Stop only after LOAD settles; never issue STOP for an unstarted play."""
+        self._exit_by = time.monotonic() + timeout - EXIT_MARGIN
         if not self._load_idle.wait(timeout):
             return False
         with self._lock:
@@ -246,6 +264,8 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             if not self._load_dispatched:
                 self._send("release")
                 return True
+            if self._port is not None:
+                self._port.stop_cutoff = self._stop_cutoff
             return bool(self._port is not None and
                         self._receiver_command(self._port, "stop", {})["accepted"])
 
@@ -258,6 +278,13 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
     def loading(self) -> bool:
         """True while a LOAD is still preparing (probe, encoder, receiver handshake)."""
         return not self._load_idle.is_set()
+
+    def note_length(self, media: str, seconds: float) -> None:
+        """A catalogue length, so an advert's cannot stand in for the video's."""
+        for target in (self._port, self._status):
+            note = getattr(target, "note_length", None)
+            if note is not None and seconds:
+                note(media, seconds)
 
     def playback_duration(self, media: str) -> float:
         """Read the current LOAD's duration without waiting on the receiver."""
@@ -281,6 +308,20 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
         if state["owner"] != OWNER_ID or state["item"] != media or state["status"] == "idle":
             return None
         return display
+
+    def playback_levels(self, media: str) -> dict | None:
+        """Output levels of the settled current LOAD; None when nothing is measured."""
+        read = getattr(self._port, "playback_levels", None)
+        if read is None or not self._load_idle.is_set() or not self.own_playback():
+            return None
+        return read(media)
+
+    def levels_note(self, media: str) -> str | None:
+        """Why the settled current LOAD cannot be metered; None when it can be."""
+        read = getattr(self._port, "levels_note", None)
+        if read is None or not self._load_idle.is_set() or not self.own_playback():
+            return None
+        return read(media)
 
     def source_start(self, media: str) -> float | None:
         """Requested source anchor for the current LOAD, not receiver confirmation."""
@@ -342,6 +383,10 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             reply = self._withdraw_load(expected_port)
             if reply is not None:
                 return reply
+        if command in ("volume", "mute") and self._port is not None and not self._load_idle.is_set():
+            held = self._hold_audio(command, args, expected_port)
+            if held is not None:
+                return held
         observed = self._port
         generation = self._load_generation
         deadline = time.monotonic() + max(0.0, load_wait)
@@ -369,9 +414,13 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
                 if observer is not None:
                     return self._external_command(observer, command, args)
                 return _refuse("no_receiver_owner", command)
+            if command == "play":
+                self.room.forget_successor(args["media"])  # casters skip _receiver_command (#9835)
             if command == "play" and caster is not None:
                 return self._cast_locked(port, args["media"], args.get("start", 0.0), caster)
             reply = self._receiver_command(port, command, args)
+            if reply["accepted"] and command in ("seek", "pause", "resume"):
+                self._stop_asked = None  # watching on after a refused Stop (#9835)
             if command == "stop" and reply.get("reason") == "not_playing":
                 self._clear_takeover_locked()  # Stop leaves no card behind
             return reply
@@ -389,7 +438,9 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             state = self.room.snapshot()["playback"]
             if state["owner"] == OWNER_ID and state["status"] != "idle":
                 self._load_generation += 1
+                self._new_cast_session()
                 self._queued_load = self._pending_status = None
+                self._drop_held_audio_locked()
                 self._cancel_preparing_load(port)
                 if self._load_dispatched:  # something of ours was sent: it may be on the TV
                     self._owed_stop = port
@@ -405,17 +456,29 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
                 return None
             return {"accepted": True, "command": "stop"}
 
+    def _stop_cutoff(self) -> float | None:
+        """When a Stop still watching for a withdrawn LOAD must give up: now once a newer
+        LOAD waits for the worker (it replaces that stream), else by the exit budget."""
+        return 0.0 if self._queued_load is not None else self._exit_by
+
     def _send_owed_stop(self, port: ReceiverPort) -> None:
         """On the load worker, after a withdrawn LOAD settled."""
         try:
-            ok = port.stop()
+            port.stop_cutoff = self._stop_cutoff
+            port.stop_unconfirmed = self._report_unconfirmed_stop
+            # A user's Stop also closes our video the TV was still buffering (#9699).
+            ok = port.stop() or getattr(port, "stop_buffering_youtube", lambda: False)()
         except Exception:  # noqa: BLE001 - report an unconfirmed Stop instead of losing the worker
             error_log.log("Stop after a withdrawn load failed", exc_info=True)
             ok = False
         with self._lock:
-            if not ok and self._on_tv:  # a refused STOP is not proof that playback ended
-                self.last_error = "The TV or speaker did not confirm Stop. Check the TV."
+            if not ok and self._on_tv and self._queued_load is None:  # a refused STOP is not proof that playback ended
+                self._report_unconfirmed_stop()
             self._on_tv = False
+
+    def _report_unconfirmed_stop(self) -> None:
+        """Lock-free: the port's late watch calls this from its own thread."""
+        self.last_error = "The TV or speaker did not confirm Stop. Check the TV."
 
     def step(self, delta: int) -> dict:
         """Play the queue neighbour ``delta`` places from the current item (next/previous)."""
@@ -430,17 +493,26 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             state = snap["playback"]
             if state["owner"] != OWNER_ID or state["status"] == "idle":
                 return _refuse("not_playing", command)
+            if delta > 0 and self.just_advanced():
+                return {"accepted": True, "command": command}  # it has moved on already
             items = [entry["item"] for entry in snap["queue"]["items"]]
             index = items.index(state["item"]) + delta if state["item"] in items else -1
+            if delta > 0 and state["item"] not in items:  # removed while playing (#5990)
+                following = self.room.successors.after(state["item"], items)
+                index = items.index(following) if following else -1
             if not 0 <= index < len(items):
                 return _refuse("no_such_item", command)
             wait_loaded = getattr(port, "wait_loaded", None)
-            if not self._load_idle.is_set() or (wait_loaded is not None and not wait_loaded(0)):
+            buffering = getattr(port, "youtube_buffering", None)
+            if ((not self._load_idle.is_set() or (wait_loaded is not None and not wait_loaded(0)))
+                    and not (buffering is not None and buffering())):  # a long wait never traps Next
                 return _refuse("loading", command)
             # Same async LOAD, ownership and failure/recovery path as play.
             return {**self._play(port, items[index]), "command": command}
 
     def _send(self, kind: str, **fields) -> dict:
+        if kind == "stop":
+            self._ab_clear()
         return self.room.command({"kind": kind, "key": secrets.token_hex(8),
                                   "owner": OWNER_ID, **fields})
 
@@ -452,6 +524,29 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
     def bound_port(self) -> ReceiverPort | None:
         return self._port
 
+    def youtube_captions(self) -> bool | None:
+        """Captions state of our playing YouTube video; None when there is none."""
+        read = getattr(self._port, "youtube_captions", None)
+        return read() if read is not None and self.own_playback() else None
+
+    def subtitle_view(self, media: str) -> dict | None:
+        """The loaded film's subtitle choices; None when there are none to offer."""
+        read = getattr(self._port, "subtitle_view", None)
+        return read(media) if read is not None and self.own_playback() else None
+
+    def offer_generated_subtitles(self, media: str, path) -> bool:
+        """Offer a generated subtitle file to the loaded film; False when it cannot take one."""
+        offer = getattr(self._port, "offer_generated", None)
+        return bool(offer is not None and self.own_playback() and offer(media, path))
+
+    cast_session = 0  # one per cast: kept by restarts of it, ended by a Stop or another cast
+
+    def _new_cast_session(self) -> None:
+        self.cast_session += 1
+        forget = getattr(self._port, "forget_generated", None)
+        if forget is not None:
+            forget()
+
     def own_playback(self) -> bool:
         """The core holds the receiver: our media plays, pauses or is still loading."""
         state = self.room.snapshot()["playback"]
@@ -461,9 +556,31 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
         state = self.room.snapshot()["playback"]
         mine = state["owner"] == OWNER_ID
         if command == "play":
+            self._ab_clear()  # a new cast, even of the same file, starts unmarked
             return self._play(port, args["media"], start=args.get("start", 0.0))
         if command in ("volume", "mute"):
             return self._audio_command(port, command, args)
+        if command == "ab_repeat":
+            return self._ab_command(port, args["op"])
+        if command == "captions":
+            send = getattr(port, "set_youtube_captions", None)
+            outcome = (send(args["on"]) if mine and state["status"] != "idle" and send is not None
+                       else None)
+            if outcome in ("sent", "unconfirmed"):
+                return {"accepted": True, "command": command, "captions": args["on"],
+                        "confirmed": outcome == "sent"}
+            return _refuse("captions_busy" if outcome == "busy" else "captions_unavailable", command)
+        if command == "subtitles":
+            choose = getattr(port, "choose_subtitle", None)
+            position = getattr(port, "position", lambda: None)()
+            if position is not None:  # the last report may be as old as the LOAD
+                position = self._playhead(port, state["item"])
+            # Never restart at 0: without a confirmed position nothing is changed.
+            if (not mine or state["status"] == "idle" or choose is None or position is None
+                    or not choose(state["item"], **args)):
+                return _refuse("subtitles_unavailable", command)
+            self._keep_paused(port, state)
+            return {**self._restart_play(port, state["item"], position), "command": command}
         # Our finished item leaves the room core-owned but idle: that is not our playback.
         if (not (mine and state["status"] != "idle") and command in ("pause", "resume", "stop", "seek")
                 and self.external.active(getattr(port, "name", "") or "")):
@@ -477,14 +594,21 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
                 return _refuse("bad_arguments", command)
             reload_at_seek = getattr(port, "reload_at_seek", None)
             if reload_at_seek is not None and reload_at_seek(args["position"]):
-                return {**self._play(port, state["item"], start=args["position"]), "command": command}
+                self._keep_paused(port, state)
+                return {**self._restart_play(port, state["item"], args["position"]), "command": command}
             ok = port.seek(args["position"])
             return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
         if command == "pause" and state["status"] == "paused":
             return {"accepted": True, "command": command}
         if command == "resume" and state["status"] == "playing":
             return {"accepted": True, "command": command}
+        if command == "resume" and self._audio_stale(port, state["item"]):  # edited while paused
+            position = getattr(port, "position", lambda: None)()
+            if position is not None:
+                return {**self._restart_play(port, state["item"], position), "command": command}
         if command == "stop":
+            self._stop_asked = self._load_generation
+            self._ab_clear()  # even a refused Stop must not be followed by a loop
             self._clear_takeover_locked()  # acknowledged or not, nothing returns after Stop
             # A refused STOP is not proof that playback ended. Preserve the
             # armed generation and its evidence until acknowledgement.
@@ -493,6 +617,7 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
                 self._disarm()
                 self._load_dispatched = self._on_tv = False
                 self._load_generation += 1
+                self._new_cast_session()
                 _record("cast_stop")
                 self._send("stop")
                 self._send("release")
@@ -507,6 +632,22 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
         else:
             return _refuse("unknown_command", command)
         return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
+
+    _stay_paused = False  # set for the next _play only
+    _paused_load: int | None = None  # generation of a restart that must land paused
+
+    def _keep_paused(self, port, state: dict) -> None:
+        """A seek or subtitle restart of a paused film stays paused, TV-remote pauses included."""
+        read = getattr(port, "playback_display", None)
+        display = read(state["item"]) if read is not None else None
+        self._stay_paused = state["status"] == "paused" or (display is not None and display[2] == "PAUSED")
+
+    def _pause_restarted(self, port: ReceiverPort, generation: int) -> None:
+        """The receiver autoplays every LOAD: pause the one that restarted a paused film."""
+        if generation == self._paused_load:
+            self._paused_load = None
+            if port.pause():
+                self._send("pause")
 
     def _unbound_external_port(self):
         receiver = self.external.receiver()
@@ -571,8 +712,13 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
     def _play(self, port: ReceiverPort, media: str, start: float = 0.0, *,
               expected_revision: int | None = None, recovery_guard: dict | None = None,
               cast=None) -> dict:
+        stay_paused, self._stay_paused = self._stay_paused, False
         if self._closing:
             return _refuse("closing", "play")
+        if cast is None:
+            self._ab_on_play(port, media)
+        else:
+            self._ab_clear()  # someone's new cast, not a restart of the looped one
         _record("cast_start")
         if expected_revision is None:
             if self.room.snapshot()["playback"]["owner"] == OWNER_ID:
@@ -587,7 +733,11 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             _record("cast_failed")
             return _refuse(claim["reason"] or "receiver_busy", "play")
         self.last_error = ""
+        self._drop_held_audio_locked(keep_item=media)  # a restream keeps them
+        if not self._restarting:
+            self._new_cast_session()
         self._load_generation += 1
+        self._paused_load = self._load_generation if stay_paused else None
         self._load_origin = ((self._load_generation, media, float(start))
                              if type(start) in (int, float) and 0 <= start < 1e12 else None)
         self._track_locked(media, cast)
@@ -615,12 +765,14 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
         if _load(port, media, start, self.settings, recovery_guard):
             self._on_tv = True
             self._send("play", item=media)
+            self._pause_restarted(port, self._load_generation)
             self._confirmed_locked(port)
             return {"accepted": True, "command": "play"}
         self._send("release")  # never leave ownership held for media that did not start
         _record("cast_failed")
         message = _refused_message(media, port, recovery_guard)
-        if self._outcome_locked(port, "failed", message, start, retry=recovery_guard is None):
+        if (self._outcome_locked(port, "failed", message, start, retry=recovery_guard is None)
+                or self._skip_failed_locked(port, media)):
             return _refuse("receiver_rejected", "play")
         self.last_error = message
         if recovery_guard is None:  # a failed guarded recovery is never re-offered (#8142)
@@ -630,17 +782,22 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
     def _drain_loads(self) -> None:
         """One worker per owner, one replaceable pending intent; no concurrent LOADs."""
         while True:
+            audio = None
             with self._lock:
                 owed, self._owed_stop = self._owed_stop, None  # before any newer LOAD
                 if owed is None:
                     request, self._queued_load = self._queued_load, None
                     if request is None:
-                        event, self._pending_status = self._pending_status, None
-                        self._withdrawn = False
-                        self._load_idle.set()
-                        break
+                        audio = self._take_held_audio_locked()
+                        if audio is None:
+                            event, self._pending_status = self._pending_status, None
+                            self._withdrawn = False
+                            self._load_idle.set()
+                            break
             if owed is not None:
                 self._send_owed_stop(owed)
+            elif audio is not None:
+                self._apply_held_audio(*audio)
             else:
                 self._finish_load(*request)
         if event is not None:
@@ -673,15 +830,19 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
                 return
             if not ok:
                 _record("cast_failed")
+                self._drop_held_audio_locked()
             state = self.room.snapshot()["playback"]
             if ok:
+                if state["owner"] == OWNER_ID and state["item"] == media:
+                    self._pause_restarted(port, generation)
                 self._confirmed_locked(port)
             if ok or state["owner"] != OWNER_ID or state["item"] != media:
                 return
             message = _refused_message(media, port, guard)
             back = self._returning  # a refused automatic return: the other caster keeps the card
             # Else a waiting or remembered cast has the TV now.
-            if not self._outcome_locked(port, "failed", message, start, retry=guard is None):
+            if not (self._outcome_locked(port, "failed", message, start, retry=guard is None)
+                    or self._skip_failed_locked(port, media)):
                 self._disarm()
                 self._pending_status = None
                 self.last_error = self._notice if back else message

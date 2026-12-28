@@ -145,6 +145,9 @@ function meshExternalRow(state){
   const hover=media?"Reported by the receiver's own session"+(stale?"; observation out of date":""):"App presence only; playback not confirmed";
   return {label,app,status,title,pos,hover,sig:JSON.stringify(lines)+hover};
 }
+function meshExternalDetail(ext){
+  return [ext.app,ext.status,ext.title,ext.pos?"Position "+ext.pos:""].filter(Boolean).join(" · ");
+}
 function meshDeviceRows(state){
   const text=(value,limit)=>typeof value==="string"?value.trim().slice(0,limit):"";
   const names={playing:"Playing",paused:"Paused",buffering:"Buffering",app_open:"App open"};
@@ -177,7 +180,7 @@ function meshDeviceRows(state){
       // The host gets one row per receiver; otherwise the one room-visible external status.
       let rows=meshDeviceRows(state);
       const ext=rows.length?null:meshExternalRow(state);
-      if(ext)rows=[{key:"room",label:ext.label,detail:[ext.app,ext.status,ext.title,ext.pos].filter(Boolean).join(" · "),hover:ext.hover}];
+      if(ext)rows=[{key:"room",label:ext.label,detail:meshExternalDetail(ext),hover:ext.hover}];
       const box=$("meshExternalBox");if(box)box.hidden=!rows.length;
       const have=new Map([...(extList.children||[])].map(li=>[li.dataset.key,li]));
       const sig=JSON.stringify(rows.map(r=>[r.key,r.label,r.detail]));

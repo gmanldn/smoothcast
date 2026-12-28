@@ -4,6 +4,11 @@ Any open PR to develop older than two hours raises one desktop notification per 
 reason. One that has conflicted with develop for two hours is closed, so any
 agent can redo the ticket on a fresh branch. Its branch is kept; nothing is
 force-pushed. A PR waiting for the owner's visual approval is never closed.
+
+One the coordinator has held for 30 minutes on a fix only its author can make is
+handed back (#10026): its ticket is told once, per head, that any agent may adopt
+it, with the reason and the command. The PR stays open and queued; a push is
+retried at once.
 """
 from __future__ import annotations
 
@@ -14,6 +19,8 @@ import shutil
 import subprocess
 
 STUCK_AFTER = 2 * 3600
+# Owner 27 Dec (#10154): the idle time after which `agent.py adopt` is already allowed.
+HAND_BACK_AFTER = 30 * 60
 _TICKET = re.compile(r"sc/issue-([1-9][0-9]*)-")
 
 
@@ -36,6 +43,23 @@ def reason_for(number: int, head: str, conflicts: dict, approvals: dict, holds: 
     return "still queued"
 
 
+def handed_back(number: int, head: str, held: object, approvals: dict, now: float) -> bool:
+    """True when this exact head has sat on an author-only hold for HAND_BACK_AFTER."""
+    notice = approvals.get(str(number))
+    return (isinstance(held, dict) and held.get("head") == head and "approvals" not in held
+            and not (isinstance(notice, dict) and notice.get("head") == head)
+            and isinstance(held.get("since"), (int, float)) and not isinstance(held.get("since"), bool)
+            and now - held["since"] >= HAND_BACK_AFTER)
+
+
+def hand_back_comment(number: int, head: str, held: dict, ticket: str, now: float) -> str:
+    mins = int((now - held["since"]) // 60)
+    return (f"PR #{number} has been held for {mins} min at `{head}` on a fix only its author can make: "
+            f"{str(held.get('reason', ''))[:600]}\n\n"
+            "Handed back: any agent may adopt it. The PR stays open and queued, and a push is retried at once.\n"
+            f"```sh\npython3 scripts/agent.py adopt {ticket} --why \"held {mins} min: <what you will fix>\"\n```")
+
+
 def check(*, gh, repo: str, label: str, conflicts: dict, approvals: dict, seen: dict,
           now: float, holds: dict | None = None, tell=notify, log=print) -> dict:
     """Notify and release stuck PRs; return the updated once-only memo."""
@@ -46,6 +70,15 @@ def check(*, gh, repo: str, label: str, conflicts: dict, approvals: dict, seen: 
     for row in rows:
         number, head = row["number"], row["headRefOid"]
         created = datetime.fromisoformat(row["createdAt"].replace("Z", "+00:00")).timestamp()
+        # Before the age gate: the hold's own clock decides, not how old the PR is (#10154).
+        ticket = _TICKET.match(row["headRefName"])
+        back = f"{number}:{head}:handed-back"
+        if ticket and handed_back(number, head, (holds or {}).get(str(number)), approvals, now):
+            if back not in seen:
+                gh("issue", "comment", ticket[1], "--repo", repo, "--body",
+                   hand_back_comment(number, head, holds[str(number)], ticket[1], now))
+                log(f"PR #{number}: held on an author fix; handed back on #{ticket[1]}")
+            kept[back] = True
         if now - created < STUCK_AFTER:
             continue
         reason = reason_for(number, head, conflicts, approvals, holds or {})

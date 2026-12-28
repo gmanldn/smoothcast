@@ -91,7 +91,7 @@ def test_native_title_lookup_without_launcher_preserves_guest_gates(monkeypatch)
     monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
     provider = acquisition.CommandProvider(())
     provider.launcher = ""
-    provider.archive_curl = None
+    provider.search_curl = None
     calls = []
     def fetch(url, cancelled, deadline):
         calls.append(transport.endpoint(url))

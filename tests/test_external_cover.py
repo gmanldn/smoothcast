@@ -1,6 +1,7 @@
 """External artwork uses only qualified public image sources, never arbitrary URLs."""
 from types import SimpleNamespace
 
+import js_slice
 import pytest
 
 import portal_cover as pc
@@ -40,7 +41,7 @@ def test_exact_youtube_identity_has_thumbnail_without_receiver_image():
 
 
 def test_external_fetch_requires_qualified_worker_and_valid_image(monkeypatch):
-    provider = SimpleNamespace(launcher="launcher", archive_curl="curl")
+    provider = SimpleNamespace(launcher="launcher", search_curl="curl")
     cover = pc.ExternalCover(YT, "Video", None, "TV")
     qualified = [False]
     calls = []
@@ -48,7 +49,7 @@ def test_external_fetch_requires_qualified_worker_and_valid_image(monkeypatch):
     def fetch(launcher, curl, url, limit, cancelled, deadline):
         calls.append((launcher, curl, url, limit))
         return JPEG
-    monkeypatch.setattr(link_acquisition, "_archive_fetch", fetch)
+    monkeypatch.setattr(link_acquisition, "_https_fetch", fetch)
     assert pc.fetch_external(cover, provider, lambda: False) is None
     assert not calls
     qualified[0] = True
@@ -57,7 +58,7 @@ def test_external_fetch_requires_qualified_worker_and_valid_image(monkeypatch):
     assert pc.fetch_external(cover, provider, lambda: True) is None
     assert pc.fetch_external(cover._replace(url="https://example.com/secret"), provider,
                              lambda: False) is None
-    monkeypatch.setattr(link_acquisition, "_archive_fetch", lambda *a: b"<html>")
+    monkeypatch.setattr(link_acquisition, "_https_fetch", lambda *a: b"<html>")
     assert pc.fetch_external(cover, provider, lambda: False) is None
 
 
@@ -128,7 +129,7 @@ def test_browser_external_view_retains_opaque_cover_token():
     if not shutil.which("node"):
         pytest.skip("Node.js is not installed")
     html = portal._HTML
-    view = html[html.index("function liveView("):html.index("function renderNowIdentity(")]
+    view = js_slice.functions(html, "liveView")
     result = subprocess.run(["node", "-"], input=view + """
 const assert=require("node:assert/strict");
 const s=liveView({state:"EXTERNAL",cover_id:"opaque",external:{title:"Film",art:"https://image.tmdb.org/t/p/w500/foo.jpg",duration:90,position:5}});

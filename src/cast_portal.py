@@ -85,6 +85,7 @@ class PortalController:
             if uploads is None:
                 uploads = portal_uploads.UploadManager(
                     active_playback_path=lambda: w.now_playing)
+            uploads.live_queue = lambda: list(w.queue)
             uploads.set_receiving(lambda event, path, title, size: (
                 w._portal_queue_announce(path, title, size) if event == "add"
                 else w._portal_queue_unannounce(path)))
@@ -278,8 +279,8 @@ class PortalController:
             return portal_host_ops.settings_shared_read(w.cfg)
         if operation in {"settings_read", "settings_update"}:
             current = getattr(w, "_portal", None)
-            portal_host_ops.require_host(
-                getattr(current, "server", None), session_key, portal_host_ops.HOST_ONLY_SETTINGS)
+            guest_keys = portal_host_ops.authorise_settings(
+                getattr(current, "server", None), session_key, operation, payload)
             if operation == "settings_read":
                 return portal_host_ops.settings_read(w.cfg)
             result = portal_host_ops.settings_update(
@@ -288,6 +289,8 @@ class PortalController:
             service = getattr(w, "_portal_service", None)
             if service is not None:
                 service.prefetch_sync()  # the host setting may have changed
+            if guest_keys is not None:
+                return {k: v for k, v in result.items() if k in guest_keys}
             return result
         if operation == "upload_target":
             return w._portal_upload_target()

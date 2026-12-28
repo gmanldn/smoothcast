@@ -17,6 +17,17 @@ MEDIA_ACCEPT = "video/*,audio/*,.mkv,.mp4,.m4v,.mov,.webm,.avi,.mp3,.m4a,.flac,.
 CSS = """
 #openLocal{display:grid;gap:8px;min-width:0;margin:0 0 var(--sc-space-sm,8px);padding:10px;border:1px solid var(--sc-border,#364454);border-radius:var(--r-md,14px);background:var(--card,transparent)}
 #openLocal[hidden],#openLocal [hidden]{display:none}
+/* One visible playback surface per destination; retain both engines and their state. */
+/* !important: the shared entry-button rule is more specific and showed this switch on an idle pane (issue 10158). */
+#openLocalViewSwitch{display:none!important;justify-self:start;min-height:44px}
+#openLocalViewSwitch:has(+ #openLocal[data-view]:not([hidden])){display:inline-flex!important;align-items:center}
+#playback>#openLocal[data-view=room]{display:none}
+#playback:has(>#openLocal[data-view=local]:not([hidden]))>:is(.np-overview,.np-timeline,.np-control-deck,#livePlaybackExtras,#liveToneStrip,#transcriptLine){display:none!important}
+#playback:has(>#openLocal[data-view=local]:not([hidden]))>.room-heading>:not(h2){display:none!important}
+#openLocalAudioPreview{display:none}
+#openLocalStage[data-kind=audio] #openLocalAudioPreview{display:grid;place-content:center;justify-items:center;gap:var(--sc-space-sm);min-height:clamp(100px,24vw,240px);background:var(--media-surface);color:var(--text);border-radius:var(--sc-radius-sm);text-align:center}
+#openLocalAudioPreview svg{width:clamp(36px,7vw,72px);height:auto;color:var(--accent)}
+#openLocalAudioPreview strong{font-size:1.15rem}
 #localFileRecovery{min-width:0;grid-column:1/-1;margin-block:var(--sc-space-sm,8px)}
 #localFileRecovery>p{margin:0 0 var(--sc-space-sm,8px)}
 #localFileRecovery #openLocal{margin:0}
@@ -54,6 +65,7 @@ CSS = """
 """
 
 HTML = f"""
+<button id="openLocalViewSwitch" type="button" class="secondary" aria-controls="openLocal" title="Switch the visible playback controls without stopping either device">Show TV / speaker</button>
 <div id="openLocal" role="region" hidden aria-labelledby="openLocalTitle">
 <input id="openLocalFile" type="file" accept="{MEDIA_ACCEPT}" multiple hidden tabindex="-1" aria-hidden="true">
 <input id="openLocalSubFile" type="file" accept=".srt,.vtt,text/vtt" multiple hidden tabindex="-1" aria-hidden="true">
@@ -61,6 +73,8 @@ HTML = f"""
 <button id="openLocalAnother" type="button" class="secondary" title="Choose a different file from this device">Open another</button>
 <button id="openLocalClose" type="button" class="secondary" aria-label="Close the local player" title="Close the local player. The file stays on this device.">Close</button></div>
 <div id="openLocalStage" data-kind="video" tabindex="-1">
+<div id="openLocalAudioPreview" role="img" aria-label="SmoothCast local audio preview">
+<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M25 47V14l29-6v32M25 24l29-6"/><ellipse cx="16" cy="48" rx="9" ry="6"/><ellipse cx="45" cy="41" rx="9" ry="6"/></svg><strong>SmoothCast</strong><span>Local audio · this device</span></div>
 <video id="openLocalVideo" playsinline disableremoteplayback preload="metadata" aria-label="Local player on this device, not the television"></video>
 <div id="openLocalControls" role="group" aria-label="Local player controls, TV unchanged">
 <div class="open-local-timeline"><output id="openLocalElapsed" for="openLocalSeek" title="Position in this file">0:00</output><input id="openLocalSeek" type="range" min="0" max="1" step="0.1" value="0" disabled aria-label="Position in this file" title="Drag to any point in the file; playback continues from there"><output id="openLocalDuration" for="openLocalSeek" title="Length of this file">—</output></div>
@@ -280,7 +294,12 @@ if(!open||!root||!video)return;
 const smart=$("openLocalSmartSubs"),subDialog=$("openLocalSubtitleDialog"),subPosition=$("openLocalSubPosition"),
       subSize=$("openLocalSubSize"),subBackground=$("openLocalSubBackground"),subStatus=$("openLocalSubtitleStatus");
 const cueOriginals=new WeakMap(),styledTracks=new WeakSet();
-const recovery=$("localFileRecovery");
+const recovery=$("localFileRecovery"),viewSwitch=$("openLocalViewSwitch");
+function selectView(view){
+  root.dataset.view=view;
+  if(viewSwitch)viewSwitch.textContent=view==="local"?"Show TV / speaker":"Show local file";
+}
+viewSwitch?.addEventListener("click",()=>selectView(root.dataset.view==="local"?"room":"local"));
 let originalSlot=null;
 function relocate(parent,before=null){
   const focused=root.contains(document.activeElement)?document.activeElement:null;
@@ -420,7 +439,7 @@ function release(){
   url="";file=null;failed=false;scrubbing=false;resumed=false;
 }
 function shut(){
-  release();set(root,"hidden",true);note("");sync();
+  release();set(root,"hidden",true);delete root.dataset.view;note("");sync();
   open.setAttribute("aria-expanded","false");
   const parked=window.scRestoreOpenLocal();
   window.dispatchEvent(new Event("sc-open-local-change"));
@@ -482,7 +501,7 @@ async function start(next,subtitles){
   file=next;kind=H.kindOf(next);failed=false;
   stage.dataset.kind=kind;
   set(title,"textContent",next.name||"Local file");title.title=next.name||"";
-  set(root,"hidden",false);open.setAttribute("aria-expanded","true");
+  set(root,"hidden",false);selectView("local");open.setAttribute("aria-expanded","true");
   stopQueuePreview();
   url=URL.createObjectURL(next);
   video.playbackRate=1;video.defaultPlaybackRate=1;

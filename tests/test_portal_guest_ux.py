@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 import re
 from types import SimpleNamespace
 
+import js_slice
 import portal
 
 
@@ -535,13 +536,15 @@ const reply=(status,body)=>({status,ok:status>=200&&status<300,json:async()=>bod
     subprocess.run(["node", "-"], input=harness + restore + scenario, check=True, text=True, timeout=30)
 
 def test_update_notice_focuses_recovery_action():
-    """A stale remote must offer a reachable reload button to keyboard users."""
+    """A stale remote offers recovery in the existing version control, not a popup."""
     text = portal._HTML
     start = text.index("function showUpdateNotice(){")
     end = text.index("function matchingBuild(", start)
     notice = text[start:end]
-    assert 'document.getElementById("updateNotice").hidden=false' in notice
-    assert 'document.getElementById("reloadNow").focus?.({preventScroll:true})' in notice
+    assert 'notice.hidden=true' in notice
+    assert 'btn.dataset.pageRollPending="1"' in notice
+    assert 'if(chooserWasOpen)document.getElementById("updateBtn")?.focus?.({preventScroll:true})' in notice
+    assert 'document.getElementById("updateNotice").hidden=false' not in notice
 
 
 def test_mesh_panel_uses_shared_semantic_theme_instead_of_dark_literals():
@@ -587,9 +590,7 @@ def test_play_pause_button_explains_actual_state_without_replacing_dom():
     import pytest
 
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    start = script.index("function playbackToggleCopy(state){")
-    end = script.index("function showJoinedRoom(){", start)
-    controls = script[start:end]
+    controls = js_slice.functions(script, "playbackToggleCopy", "upNextStart", "renderPlaybackToggle")
     assert 'renderPlaybackToggle(s.state)' in script
     if not shutil.which("node"):
         pytest.skip("Node.js required for playback button regression")
@@ -882,9 +883,7 @@ def test_open_join_shows_authoritative_identity_and_change_name_link():
     assert 'showJoinedName(d.participant.name);' in script
     assert script.count("enterRoom(") >= 4
     assert 'feedback.textContent="Display name updated."' in script
-    start = script.index("function showJoinedName(value){")
-    end = script.index("function configureOpenJoin(){", start)
-    helper = script[start:end]
+    helper = js_slice.functions(script, "showJoinedName")
     if not shutil.which("node"):
         pytest.skip("Node.js required to verify the joined-name rendering")
     harness = r"""
@@ -939,7 +938,7 @@ def test_invite_and_home_logo_are_outside_login_and_dashboard():
         assert "login" not in page.ancestors[element]
         assert "dashboard" not in page.ancestors[element]
     assert "roomInvite" in page.ancestors["roomLinkText"]
-    assert "homePanel" in page.ancestors["homeInviteSlot"]
+    assert {"homePanel", "playback"} <= set(page.ancestors["homeInviteSlot"])
     assert html.index('id="homeHeading"') < html.index('id="homeInviteSlot"')
     logo = page.attrs["homeLogo"]
     assert logo["href"] == "#roomTop" and logo["aria-label"] == "SmoothCast home"
@@ -1236,7 +1235,7 @@ def test_home_is_media_first_without_duplicate_receiver_card():
                  "queue", "queueCount", "homePeople", "roomInvite",
                  "advancedPanel", "localLivePanel", "homeYoutube", "homeMagnet"):
         assert name in page.ids
-    assert ("details", {"id": "castEntry", "class": "help"}) in page.elements
+    assert ("details", {"id": "castEntry", "class": "home-card help"}) in page.elements
     assert any(tag == "details" and attrs.get("class") == "home-card"
                for tag, attrs in page.elements)
 

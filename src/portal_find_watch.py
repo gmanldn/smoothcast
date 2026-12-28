@@ -69,8 +69,23 @@ def enrich_works(server, owner: str, works: list) -> list:
     return out
 
 
+YOUTUBE_THUMB = "https://i.ytimg.com/vi/"
+
+
+def _thumbnails(server, owner: str, rows: list) -> list:
+    """Name each video's thumbnail by receipt: the page never contacts YouTube itself."""
+    provider = getattr(server, "link_readiness_provider", None)
+    if not getattr(provider, "launcher", None) or not getattr(provider, "search_curl", None):
+        return rows
+    issue = _art_state(server)[0].issue
+    return [{**row, "thumb": ART_PATH + issue(owner, f"{YOUTUBE_THUMB}{row['id']}/hqdefault.jpg")}
+            for row in rows]
+
+
 def decorate(server, owner: str, handler_name: str, payload: dict) -> None:
     """Add catalogue artwork and what the TMDB key provides to one finished Find reply."""
+    if handler_name == "search_youtube":
+        payload["results"] = _thumbnails(server, owner, payload["results"])
     if handler_name not in {"search_magnets", "search_magnets_stream"}:
         return
     if payload.get("works"):
@@ -88,13 +103,19 @@ def send_art(handler, owner: str, token: str):
     receipts, held = _art_state(server)
     url = receipts.url_for(owner, token)
     art = None
-    if url is not None and _title_lookup_allowed(server) and _POSTER_SLOTS.acquire(timeout=5):
+    video = url is not None and url.startswith(YOUTUBE_THUMB)  # issued by an allowed video search
+    if url is not None and (video or _title_lookup_allowed(server)) and _POSTER_SLOTS.acquire(timeout=5):
         try:
             art = held.get(url)
             if art is None:
-                from portal_catalogue_art import candidate_art
-                art = candidate_art(url, getattr(server, "link_readiness_provider", None),
-                                    lambda: not server.session_key_active(owner))
+                if video:
+                    from portal_cover_external import ExternalCover, fetch_external as fetch
+                    wanted = ExternalCover(url, "", None, "")
+                else:
+                    from portal_catalogue_art import candidate_art as fetch
+                    wanted = url
+                art = fetch(wanted, getattr(server, "link_readiness_provider", None),
+                            lambda: not server.session_key_active(owner))
                 if art is not None:
                     held[url] = art
                     while len(held) > MAX_POSTERS:
@@ -155,22 +176,26 @@ def panel_html() -> str:
 
 _PANEL = r"""
 <section id="tmdbPanel" class="preference-map" hidden aria-labelledby="tmdbHeading">
-<h4 id="tmdbHeading">Where to watch, posters and synopses</h4>
-<p>Optional. Add a free TMDB API key to show streaming providers, film posters and synopses with Find results. Searched titles are sent to TMDB; turning off online title lookup stops posters and synopses. The key stays on this computer and is never shown again.</p>
+<h4 id="tmdbHeading">Movie discovery, where to watch, posters and synopses</h4>
+<p>Optional. Add a free TMDB API key for an additional independent movie search source, streaming providers, film posters and synopses with Find results. Searched titles are sent to TMDB; turning off online title lookup stops movie discovery, posters and synopses. The key stays on this computer and is never shown again.</p>
 <form id="tmdbForm" class="queue-actions">
-<input id="tmdbKey" type="password" maxlength="64" autocomplete="off" spellcheck="false" aria-label="TMDB API key" placeholder="TMDB API key">
-<button type="submit" id="tmdbSave">Save key</button>
-<button type="button" class="secondary" id="tmdbClear">Remove key</button></form>
-<p id="tmdbStatus" role="status" aria-live="polite">Configured: no</p>
+<input id="tmdbKey" type="password" maxlength="64" autocomplete="off" spellcheck="false" aria-label="TMDB API key" title="Why use it: enable additional film discovery, artwork and viewing-provider metadata. Your searches are sent to TMDB." placeholder="TMDB API key">
+<button type="submit" id="tmdbSave" title="Why use it: enable TMDB with this key without displaying the stored secret.">Save key</button>
+<button type="button" class="secondary" id="tmdbClear" title="Why use it: disable TMDB requests and remove the saved key from this computer.">Remove key</button></form>
+<p id="tmdbStatus" role="status" aria-live="polite">Checking the saved key…</p>
 <script type="text/javascript">
 (()=>{
 const box=document.getElementById("tmdbPanel"),form=document.getElementById("tmdbForm");
 const input=document.getElementById("tmdbKey"),status=document.getElementById("tmdbStatus");
 if(!box||!form||!input||!status)return;
-let loaded=false;
+let loaded=false,retryAt=0;
 const show=d=>{status.textContent="Configured: "+(d&&d.configured===true?"yes":"no")};
 async function load(){
-  try{show(await (await fetch("/api/settings/tmdb",{credentials:"same-origin"})).json());loaded=true}catch(e){status.textContent="Could not read the setting."}
+  try{
+    const response=await fetch("/api/settings/tmdb",{credentials:"same-origin"});
+    if(!response.ok)throw new Error("unavailable");
+    show(await response.json());
+  }catch(e){status.textContent="Could not read the setting. Retrying.";loaded=false;retryAt=Date.now()+15000}
 }
 async function save(key){
   try{show(await post("/api/settings/tmdb",{key}));input.value=""}catch(e){status.textContent=e.message||"Could not save the key."}
@@ -180,7 +205,7 @@ document.getElementById("tmdbClear").addEventListener("click",()=>{void save("")
 setInterval(()=>{
   const host=typeof lastRoom!=="undefined"&&lastRoom?.can_rename===true;
   if(box.hidden===host)box.hidden=!host;
-  if(host&&!loaded){loaded=true;void load()}
+  if(host&&!loaded&&Date.now()>=retryAt){loaded=true;void load()}
   if(!host)loaded=false;
 },1500);
 })();

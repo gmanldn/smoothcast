@@ -9,7 +9,6 @@ import portal_join
 import portal_media
 import portal_pool
 import portal_screens_http
-import portal_share_files
 import portal_uploads
 from growing_file import Stalled
 
@@ -96,6 +95,7 @@ def create(handler, body: dict) -> None:
 
 
 def pull_start(handler, body: dict) -> None:
+    import mesh_share_app_transfer
     service = getattr(handler.server, "mesh_share_node", None)
     if service is None:
         return handler._error(503, "Mesh share transfers are unavailable on this computer.")
@@ -108,10 +108,12 @@ def pull_start(handler, body: dict) -> None:
                     or not isinstance(token, str) or re.fullmatch(r"[A-Za-z0-9_-]{43}", token) is None):
                 return handler._error(400, "Choose a valid LAN share and source computer.")
             result = service.start_pull(node, token)
-    except RuntimeError as exc:
-        return handler._error(503, str(exc))
-    except (ConnectionError, ValueError, portal_uploads.UploadError) as exc:
-        return handler._error(409, str(exc))
+    except mesh_share_app_transfer.ShareRefused as exc:
+        return handler._error(503, f"{exc}.")
+    except ConnectionError:  # its text is written for the log, not for a person
+        return handler._error(409, "The source computer did not answer. Check that it is on, then retry.")
+    except (ValueError, portal_uploads.UploadError) as exc:
+        return handler._error(409, f"{str(exc).rstrip('.')}.")
     handler._send(202, {"ok": True, **result})
 
 
@@ -196,11 +198,15 @@ def _remove_live_source(server, upload_id: str) -> None:
 
 def route(handler, method: str, path: str) -> bool:
     """Serve the bearer link or its QR. Data is bounded and only the file is public."""
+    import portal_share_files
     if method != "GET":
         return False
     match = _SHARE_PATH.fullmatch(path)
     if match is None:
-        return False
+        if not path.startswith("/share/"):
+            return False
+        handler._error(404, "This share link is no longer available.")  # never no reply (#9436)
+        return True
     if not lan_guard.is_lan_address(handler.client_address[0]):
         handler._error(403, "Share links are available on the home network only.")
         return True

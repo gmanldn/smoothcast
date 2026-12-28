@@ -21,6 +21,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests"), str(ROOT / "scripts")]
+if __name__ == "__main__":  # before src imports: they fix config and log paths (#9813)
+    import isolated_state
+    isolated_state.isolate()
 import visual_diff
 import visual_audio_reference
 import visual_baseline_integrity
@@ -206,7 +209,7 @@ def render_web(out: Path) -> None:
                                 page.evaluate("document.activeElement?.blur();scrollTo(0,0)")
                                 assert_layout(page.evaluate(MEASURE, pane), pane, theme, rules)
                                 if pane == "queuePanel":
-                                    page.locator('#queue [data-incoming-id="svisual-upload"][data-expanded="true"]').wait_for()
+                                    page.locator('#queue [data-incoming-id="svisual-upload"][data-expanded="false"]').wait_for()
                                     assert page.locator('#queue [data-queue-id]').count() == len(queue)
                                 # Release identity and invite address vary by commit/ephemeral port.
                                 # Mask only these dynamic leaves, not the header or pane layout.

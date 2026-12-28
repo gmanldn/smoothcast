@@ -392,6 +392,13 @@ def test_awaiting_launch_is_not_a_confirmed_running_update():
     assert "restart_now" not in status.actions
 
 
+def test_awaiting_launch_beside_an_older_build_asks_for_a_restart():
+    status = d(journal_state="awaiting_launch", journal_target=B, active_commit=B)
+    assert "Restart SmoothCast" in status.detail  # #9351
+    started = d(running_commit=B, journal_state="awaiting_launch", journal_target=B, active_commit=B)
+    assert "Restart SmoothCast" not in started.detail
+
+
 def test_preferences_preserve_exact_failed_target_from_journal(tmp_path, monkeypatch):
     import update_managed
     import version

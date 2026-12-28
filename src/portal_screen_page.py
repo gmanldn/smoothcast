@@ -5,8 +5,11 @@ Text reaches the DOM only through ``textContent``/attributes, never ``innerHTML`
 """
 from __future__ import annotations
 
+import re
+
 import design_tokens
 import portal_reduce_motion
+import portal_screen_karaoke_js
 import smoothcast_assets
 import ui_tokens
 import version
@@ -54,8 +57,14 @@ html[data-sc-reduce-motion] :is(button,.home-link,.home-btn,.update-btn){transit
 """
 
 
-def screen_page(*, pin_required: bool = True) -> bytes:
-    return (_SCREEN_HTML.replace("__MIMES__", KNOWN_MIMES_JS)
+def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_build: str = "") -> bytes:
+    """The standalone screen page. ``client_schema`` and ``client_build`` are the room's
+    current page identity: joining is a browser write, and the room refuses browser
+    writes that do not say which build they came from."""
+    return (_SCREEN_HTML.replace("/*KARAOKE_JS*/\n", portal_screen_karaoke_js.KARAOKE_JS)
+            .replace("__MIMES__", KNOWN_MIMES_JS)
+            .replace("__SC_SCREEN_SCHEMA__", str(int(client_schema)))
+            .replace("__SC_SCREEN_BUILD__", client_build if re.fullmatch(r"[0-9A-Za-z.+_-]{0,64}", client_build) else "")
             .replace("__SC_MOTION_KEY__", portal_reduce_motion.PREFERENCE_KEY)
             .replace("__SC_MOTION_ATTR__", portal_reduce_motion.ATTRIBUTE)
             .replace("__SCREEN_PIN_LABEL_ATTRS__", "" if pin_required else " hidden")
@@ -133,6 +142,22 @@ video{width:100%;height:100%;object-fit:contain;background:rgb(0,0,0)}
 @keyframes eq{50%{height:100%}}
 @media(prefers-reduced-motion:reduce){.bars i,.dot{animation:none}}
 html[__SC_MOTION_ATTR__] .bars i,html[__SC_MOTION_ATTR__] .dot{animation:none}
+#karaokeView{position:absolute;inset:auto 5% 24%;display:grid;justify-items:center;gap:var(--sc-space-sm);pointer-events:none;text-align:center}
+#karaokeView p{margin:0;max-width:100%;overflow-wrap:anywhere;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-sm) var(--sc-space-lg)}
+#karaokeLine{font-size:clamp(1.4rem,5vw,3.6rem);font-weight:800;line-height:1.25}
+#karaokeNext{font-size:clamp(1rem,2.6vw,1.8rem);opacity:.85}
+#karaokeLine .sung{color:var(--accent);text-decoration:underline;text-underline-offset:.12em}
+#karaokeCadence{width:min(100%,42rem);box-sizing:border-box;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs) var(--sc-space-lg);text-align:center}
+#karaokeCadenceRail{height:34px;position:relative;margin:0 10px 2px;border-bottom:2px solid var(--media-text)}
+#karaokeBall{position:absolute;left:var(--cadence-x,0%);bottom:0;width:18px;height:18px;border:2px solid var(--media-text);border-radius:50%;background:var(--accent);transform:translate(-50%,var(--cadence-y,0px));box-shadow:0 0 9px var(--accent)}
+#karaokeCadenceLabel{font-size:.75rem;font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:reduce){#karaokeBall{transform:translate(-50%,0)}}
+html[__SC_MOTION_ATTR__] #karaokeBall{transform:translate(-50%,0)}
+#karaokeControls{display:flex;align-items:center;gap:var(--sc-space-xs);flex-wrap:wrap;justify-content:flex-end}
+#karaokePitchView{position:absolute;inset:16% 5% auto;text-align:center;pointer-events:none}
+#karaokePitchView output{display:inline-block;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs) var(--sc-space-lg);font-size:clamp(1rem,3vw,1.8rem);font-variant-numeric:tabular-nums}
+#karaokePitchGuide{width:6rem;max-width:100%;font:inherit}
+#karaokeStatus{font-size:.85rem;background:var(--media-surface);color:var(--media-text);padding:var(--sc-space-xs)}
 #hud{position:absolute;left:0;right:0;bottom:0;padding:var(--sc-space-lg) max(var(--sc-space-xl),env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(var(--sc-space-xl),env(safe-area-inset-left));background:var(--media-surface);color:var(--media-text);transition:opacity .3s}
 #hud.hide{opacity:0;pointer-events:none}
 #hud .title{font-size:1.15rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -189,8 +214,10 @@ a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 
 <div id="player" hidden><video id="video" playsinline preload="auto"></video>
 <div id="audioArt" hidden><div class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><p class="big" id="audioTitle"></p></div>
+<div id="karaokePitchView" hidden><output id="karaokePitchReadout" aria-label="Estimated live vocal pitch"></output></div><div id="karaokeView" hidden aria-label="Karaoke lyrics"><div id="karaokeCadence" hidden><div id="karaokeCadenceRail" aria-hidden="true"><i id="karaokeBall"></i></div><span id="karaokeCadenceLabel">Lyric timing guide</span></div><p id="karaokeLine"></p><p id="karaokeNext"></p></div>
 <div id="banner" role="status" aria-live="polite" hidden></div>
-<div id="tools"><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
+<div id="tools"><button class="ghost" id="karaokeLoad" type="button" title="Load a timed LRC lyric file on this screen only">Karaoke…</button><button class="ghost" id="karaokeFind" type="button" title="Check the loaded recording for a local lyric sidecar; playback continues">Find lyrics</button><input type="file" id="karaokeFile" accept=".lrc,text/plain" hidden>
+<div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeAlign" type="button" title="Align the next displayed lyric to this exact playback position (within five seconds)">Align next line</button><button class="ghost" id="karaokeSave" type="button" title="Download a separate LRC copy with the corrected line and word timings">Save timing…</button><button class="ghost" id="karaokeCadenceToggle" type="button" aria-pressed="true" title="Show or hide the lyric timing ball; word timing is used only when supplied in the lyric file">Timing ball</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="karaokePitchToggle" type="button" title="Use this browser’s microphone for local pitch analysis only; no recording or monitoring">Pitch tuner…</button><label id="karaokePitchReference" hidden>Guide Hz <input id="karaokePitchGuide" type="number" min="75" max="1000" step="0.1" placeholder="Auto note" title="Optional fixed reference frequency, not the song melody"></label><span id="karaokePitchStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
 <div id="hud"><div class="title" id="hudTitle"></div><div class="bar"><i id="hudBar"></i></div>
 <div class="meta"><span id="hudState"></span><span id="hudTime"></span></div></div></div>
 
@@ -235,7 +262,7 @@ async function login(e){
   e.preventDefault();if(joining)return;joining=true;
   const button=$("loginSubmit");button.disabled=true;button.textContent="Joining…";
   $("loginError").textContent="";const name=$("name").value.trim(),pin=$("pin").disabled?"":$("pin").value.trim();
-  try{const d=await requestJSON("/api/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin,name})});
+  try{const d=await requestJSON("/api/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-SmoothCast-Client-Schema":"__SC_SCREEN_SCHEMA__","X-SmoothCast-Client-Build":"__SC_SCREEN_BUILD__"},body:JSON.stringify({pin,name})});
     if(!d.csrf)throw Error("Invalid room response. Please try again.");csrf=d.csrf;store.set("sc_screen_name",name);$("pin").value="";await enter(name)}
   catch(err){$("loginError").textContent=err.message||"Could not join. Please try again."}
   finally{joining=false;button.disabled=false;button.textContent="Join the room"}}
@@ -257,7 +284,7 @@ async function begin(){
     return}
   finally{starting=false;button.disabled=false;button.textContent="Start screen"}
   started=true;stopped=false;show("slate");setSlate(READY,"ok");keepAwake();loop();heartbeat()}
-function relogin(){reportSlot=null;csrf="";screenId="";started=false;show("loginView");$("loginError").textContent="Your session ended. Join the room again."}
+function relogin(){reportSlot=null;csrf="";screenId="";started=false;globalThis.scKaraokeSync?.();show("loginView");$("loginError").textContent="Your session ended. Join the room again."}
 function slateLayout(queueEmpty){$("slate").classList.toggle("corner",queueEmpty===false);$("slate").classList.toggle("empty",queueEmpty===true)}
 function setSlate(text,tone){$("slateText").textContent=text;$("dot").className="dot"+(tone==="bad"?" bad":tone==="warn"?" warn":"")}
 const DIM_HINT="Your browser may still dim the screen. For an iPad on a stand, turn on Guided Access in its Settings to keep it awake.";
@@ -284,7 +311,7 @@ function apply(o){
   if(o.kind==="play"){playSeq=o.seq;current={...o,fell:false};fallbackTried=false;resetRecovery();load(o.url,o.start||0,o.route&&o.route.mode==="transcode");
     $("hudTitle").textContent=o.title;$("audioTitle").textContent=o.title;
     const audio=o.route&&o.route.kind==="audio";video.style.visibility=audio?"hidden":"visible";$("audioArt").hidden=!audio;
-    show("player");banner("");wake()}
+    show("player");globalThis.scKaraokeSync?.();banner("");wake()}
   else if(o.kind==="pause"){pauseRequested=true;cancelRecovery();video.pause()}
   else if(o.kind==="resume"){
     pauseRequested=false;
@@ -293,6 +320,11 @@ function apply(o){
   else if(o.kind==="seek"&&current){seekTo(o.value)}
   else if(o.kind==="volume"){video.volume=o.value/100}
   else if(o.kind==="stop"){playSeq=o.seq;stopPlayback()}
+  else if(o.kind==="board"&&typeof o.url==="string"&&o.url.startsWith("/superquiz/tv?")){
+    // Show the SuperQuiz board. An order is followed once, so coming back here does not bounce.
+    const mark=screenId+":"+o.seq;
+    if(safe(()=>sessionStorage.getItem("sc_board_order"))!==mark){safe(()=>sessionStorage.setItem("sc_board_order",mark));safe(()=>sessionStorage.setItem("sc_board_resume",$("slateName").textContent));report(true,o.seq);setTimeout(()=>location.assign(o.url),200);return}
+  }
   report(true,o.seq)}
 const RECOVERY_ERROR="Playback stalled on this screen. Stop and start again.";
 let transcoded=false,baseStart=0,activeUrl=null,recoverBudget=2,recoveryFailed=false;
@@ -312,7 +344,7 @@ function load(url,start,convert){
 async function tryPlay(){if(pauseRequested||recoveryFailed)return;try{await video.play()}catch(err){if(err&&err.name==="NotAllowedError"){banner("Tap the screen to start playback")}}}
 function position(){return transcoded?baseStart+(video.currentTime||0):(video.currentTime||0)}
 function seekTo(t){if(recoveryFailed)return;t=Math.max(0,Number(t)||0);if(transcoded){load(activeUrl,t,true)}else{safe(()=>{video.currentTime=t})}}
-function stopPlayback(){current=null;activeUrl=null;transcoded=false;baseStart=0;resetRecovery();video.pause();video.removeAttribute("src");video.load();show("slate");setSlate(READY,"ok")}
+function stopPlayback(){current=null;globalThis.scKaraokeSync?.();activeUrl=null;transcoded=false;baseStart=0;resetRecovery();video.pause();video.removeAttribute("src");video.load();show("slate");setSlate(READY,"ok")}
 document.addEventListener("click",()=>{if(current&&video.paused&&!$("banner").hidden)tryPlay();wake()});
 function state(){
   if(!current)return"idle";if(recoveryFailed)return"error";if(pauseRequested)return"paused";
@@ -468,6 +500,17 @@ $("startButton").addEventListener("click",begin);
 $("loginForm").addEventListener("submit",login);
 window.addEventListener("pagehide",()=>{if(screenId&&csrf)safe(()=>fetch(`/api/screens/${screenId}`,{method:"DELETE",credentials:"same-origin",keepalive:true,headers:{"X-CSRF-Token":csrf}}))});
 $("name").value=store.get("sc_screen_name");show("loginView");
+// Coming back from the SuperQuiz board: the room session is still good, so no PIN again.
+async function resumeFromBoard(){
+  const name=safe(()=>sessionStorage.getItem("sc_board_resume"));
+  if(!name)return;
+  const done=()=>safe(()=>sessionStorage.removeItem("sc_board_resume"));
+  try{const d=await requestJSON("/api/session",{credentials:"same-origin",cache:"no-store"});
+    if(!d.csrf||joining||started)return;csrf=d.csrf;done();await enter(name);await begin()}
+  catch(err){if(err.status===401)done()}
+}
+resumeFromBoard();
+/*KARAOKE_JS*/
 </script></body></html>
 """
 
@@ -565,7 +608,7 @@ _PANEL_HTML = r"""
     head.textContent=sc.name+(sc.video?" · screen":" · speaker");
     info.className="muted"+(sc.state==="error"?" state-error":"");
     info.textContent=!sc.ready?"Not responding":(label[sc.state]||sc.state)+(sc.title?" — "+sc.title:"")+
-      (sc.duration?" ("+clock(sc.position)+" / "+clock(sc.duration)+")":"")+
+      (sc.duration?" · Position "+clock(sc.position)+" · Length "+clock(sc.duration):"")+
       (sc.mode==="transcode"?" · converted by host":"")+
       (sc.state==="error"&&sc.error?" · "+sc.error:"");
     if(li.dataset.optionsKey!==queueOptionsKey){

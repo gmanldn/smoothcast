@@ -10,6 +10,7 @@ import pytest
 
 import link_acquisition as links
 import native_youtube as yt
+import js_slice
 import portal
 import portal_cover
 from portal_page_js import JS
@@ -69,6 +70,10 @@ def test_pasted_link_hydrates_exact_row_without_blocking_and_reuses_image(monkey
 
 
 def test_find_seed_has_title_channel_and_duration_before_network(monkeypatch):
+    import youtube_captions
+
+    monkeypatch.setattr(youtube_captions, "_tracks", {})
+    youtube_captions.remember_captions(VIDEO, {"subtitles": {"en": []}, "automatic_captions": {}})
     cache, calls, jobs, changes, clock, _ = fixture()
     monkeypatch.setattr(portal_cover, "fetch_external", lambda *a: ART)
     cache.seed([{"id": VIDEO, "title": "Find title", "channel": "Find channel",
@@ -85,6 +90,18 @@ def test_find_seed_has_title_channel_and_duration_before_network(monkeypatch):
     assert len(jobs) == 1
     jobs.pop()()
     assert calls == [VIDEO] and cache.view(ITEM)["title"] == "Verified title"
+
+
+def test_find_seeded_video_still_looks_up_its_caption_tracks(monkeypatch):
+    import youtube_captions
+
+    monkeypatch.setattr(youtube_captions, "_tracks", {})
+    cache, calls, jobs, _, _, _ = fixture()
+    monkeypatch.setattr("portal_cover.fetch_external", lambda *a: None)
+    cache.seed([{"id": VIDEO, "title": "Find title", "channel": "Find channel", "duration": 9}])
+    cache.sync([ITEM])
+    jobs.pop()()
+    assert calls == [VIDEO]
 
 
 def test_partial_find_seed_still_resolves_missing_facts(monkeypatch):
@@ -179,7 +196,7 @@ def test_extractor_failure_uses_exact_oembed_without_trusting_html(monkeypatch):
     provider = object.__new__(links.CommandProvider)
     provider.launcher = "/fixture/isolator"
     provider.tools = {"youtube": "/fixture/yt-dlp"}
-    provider.archive_curl = "/fixture/curl"
+    provider.search_curl = "/fixture/curl"
     monkeypatch.setattr(provider, "_read_only_verified", lambda name, executable: True)
     def unavailable(*args, **kwargs):
         raise links.LinkError(502, "extractor unavailable")
@@ -193,7 +210,7 @@ def test_extractor_failure_uses_exact_oembed_without_trusting_html(monkeypatch):
         seen.append(url)
         return json.dumps(response).encode()
 
-    monkeypatch.setattr(links, "_archive_fetch", fetch)
+    monkeypatch.setattr(links, "_https_fetch", fetch)
     assert provider.youtube_metadata(VIDEO, lambda: False) == {
         "id": VIDEO, "title": "Public title", "channel": "Public channel", "duration": None}
     assert seen == ["https://www.youtube.com/oembed?format=json&url="
@@ -226,14 +243,14 @@ def test_same_origin_image_route_validates_token_and_authentication():
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node required for queue renderer contract")
 def test_renderer_updates_existing_row_with_image_channel_and_duration():
-    labels = JS[JS.index("function mediaKindLabel("):JS.index("function renderQueue(items")]
+    labels = js_slice.functions(JS, "mediaKindLabel", "clearQueueWatchLinks")
     clock = JS[JS.index("function clock("):JS.index("// Format only recognisable dot-separated")]
-    render = JS[JS.index("function renderQueue(items"):JS.index("let statusRequest=null")]
+    render = js_slice.functions(JS, "queueWithMoves", "renderQueue")
     dom = DOM.replace('clock=n=>String(n),mediaKindLabel=x=>x||"",', "")
     assert dom != DOM
-    start = JS.index("function appendQueueFacts(")
-    facts = JS[start:JS.index("function paintIncoming()", start)]
+    facts = js_slice.functions(JS, "appendQueueFacts")
     setup = r"""
+const queueMoves=new Map();let queueRows=[];
 let queuePressed=false,deferredQueue=null,queueRevision=1,queueState=[],queueLimit=100,
     queuePlayingId=null,queueRenderKey=null,pendingQueueAnnouncement=null,queueBulkRemoving=false;
 const selectedQueueIds=new Set(),updateQueueBulkControls=()=>{},announceQueueMove=()=>{},paintIncoming=()=>{};

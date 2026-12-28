@@ -140,6 +140,7 @@ def test_host_settings_saved_in_the_page_survive_a_daemon_restart_and_guests_are
             assert not page.locator("#roomLockPanel").is_visible()
             _select_group(page, "roomAccessPanel")
             page.locator("#roomLockPanel").wait_for(state="visible")
+            _select_group(page, "magnetSettingsPanel")
             limit = page.locator("#magnetSettingLimit")
             new_limit = "3" if limit.input_value() != "3" else "5"
             limit.fill(new_limit)
@@ -164,7 +165,7 @@ def test_host_settings_saved_in_the_page_survive_a_daemon_restart_and_guests_are
             _show_control(page, page.locator(f"#{key}"))
             assert page.locator(f"#{key}").is_checked() is want, f"{key} reverted after restart"
             assert page.locator("#homeHeading").text_content() == "Den", "room name reverted"
-            _select_group(page, "roomAccessPanel")
+            _select_group(page, "magnetSettingsPanel")
             page.locator("#magnetSettingLimit").wait_for(state="visible")
             assert page.locator("#magnetSettingLimit").input_value() == new_limit, "magnet limit reverted"
             state = page.evaluate("async () => JSON.stringify(await post('/api/update', {action: 'folders', op: 'state'}))")

@@ -14,7 +14,8 @@ from collections.abc import Callable
 from typing import Protocol
 
 from queue_successor import SuccessorMemory
-from room_events import QueuePort
+import room_journal
+from room_events import QueuePort, index_beside
 import room_playback as rp
 import room_store as rs
 
@@ -44,6 +45,19 @@ def _int(payload: dict, name: str, default):
     return value if (value is default or (isinstance(value, int) and not isinstance(value, bool))) else None
 
 
+def _beside(payload: dict) -> tuple[tuple[str, str], ...] | None:
+    """A move's neighbour choices, best first; None when malformed (#9371)."""
+    value = payload.get("beside", ())
+    if not isinstance(value, (list, tuple)) or len(value) > 3:
+        return None
+    for choice in value:
+        if (not isinstance(choice, (list, tuple)) or len(choice) != 2
+                or choice[0] not in ("before", "after")
+                or not isinstance(choice[1], str) or not 1 <= len(choice[1]) <= MAX_ITEM):
+            return None
+    return tuple((side, item) for side, item in value)
+
+
 def _position(payload: dict) -> float | None:
     value = payload.get("position")
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -58,6 +72,9 @@ def _position(payload: dict) -> float | None:
 class RoomService:
     def __init__(self, *, queue_store: QueuePort | None = None) -> None:
         self._lock = threading.Lock()
+        # Keeps queue writers apart while a segment is rewritten without _lock
+        # (#9375). Taken before _lock, and never held while waiting for a commit.
+        self._writers = threading.Lock()
         # The desktop injects its live-list QueueStore so GTK and portal
         # commands share the same queue events and revision. Standalone users
         # retain the pure RoomStore backend for model-level tests and tools.
@@ -70,6 +87,16 @@ class RoomService:
         self._poller_token: str | None = None
         self._poller_sequence = 0
         self._observer_token = secrets.token_hex(12)
+
+    def start_journal(self, path) -> None:
+        """From now on an edit is acknowledged only once it is on disk (#9374)."""
+        with self._lock:
+            if self._queue_backend is None:
+                self.queue.adopt_journal(room_journal.RoomJournal(path))
+
+    @property
+    def journaled(self) -> bool:
+        return self._queue_backend is None and self.queue.journaled
 
     def bind_receiver(self, backend: StatusBackend, receiver: str) -> bool:
         """Attach one backend status stream to this room's playback store.
@@ -227,43 +254,80 @@ class RoomService:
             return self._reject("bad_payload")
         item, title, owner = fields["item"] or "", fields["title"] or "", fields["owner"] or ""  # None rejected above
         receiver = fields["receiver"] or ""
+        beside = _beside(payload)
+        if beside is None or (beside and kind != "move"):
+            return self._reject("bad_payload")
         position = _position(payload) if kind == "report" else None
         if kind in {"attach_poller", "detach_poller", "report"} and not receiver:
             return self._reject("bad_payload")
         if kind == "report" and position is None:
             return self._reject("bad_payload")
-        with self._lock:
-            if kind in QUEUE_KINDS:
-                before = self._queue_paths()
-                if self._queue_backend is not None:
-                    result = self._live_queue_command(self._queue_backend, kind, key, item, index, base)
-                else:
-                    result = self.queue.submit(rs.Command(kind, key, item, title, index, base))
-                self.successors.note(before, self._queue_paths())
-                revision = (self._queue_backend.revision if self._queue_backend is not None
-                            else self.queue.revision)
-            elif kind in PLAYBACK_KINDS:
+        if kind in QUEUE_KINDS:
+            result, revision = self._queue_command(rs.Command(kind, key, item, title, index, base, beside))
+        elif kind in PLAYBACK_KINDS:
+            with self._lock:
                 result = self._playback(kind, key, owner, receiver, item, position, base)
                 revision = self.playback.state.revision
-            else:
-                return self._reject("unknown_kind")
+        else:
+            return self._reject("unknown_kind")
         return {"ok": result.ok, "reason": result.reason, "duplicate": result.duplicate, "revision": revision}
+
+    def _queue_command(self, command: rs.Command):
+        backend = self._queue_backend
+        with self._writers:
+            if backend is None:
+                self.queue.prepare(self._lock)
+            with self._lock:
+                before = self._queue_paths()
+                if backend is not None:
+                    result = self._live_queue_command(backend, command.kind, command.key,
+                                                      command.item, command.index,
+                                                      command.base_revision, command.beside)
+                else:
+                    result = self.queue.submit(command, wait=False)
+                self.successors.note(before, self._queue_paths())
+                revision = backend.revision if backend is not None else self.queue.revision
+        if backend is None and result.ticket:
+            # Acknowledge only after the shared sync, waited for with no lock held.
+            settled = self.queue.settle(result, self._lock)
+            if settled is not result:
+                result, revision = settled, self.queue_revision()
+        return result, revision
+
+    def flush(self) -> None:
+        """Commit edits that are visible but still waiting for their sync."""
+        if self._queue_backend is None:
+            self.queue.drain(self._lock)
+
+    def forget_successor(self, item: str) -> None:
+        """A new cast of a removed item starts afresh: its old neighbour does not follow."""
+        with self._lock:
+            if item not in self._queue_paths():
+                self.successors.forget(item)
 
     def submit_queue(self, command_id: str, kind: str, *args,
                      expected_revision: int | None = None) -> tuple:
         """Submit a queue edit through the authoritative room backend."""
-        with self._lock:
-            before = self._queue_paths()
-            if self._queue_backend is None:
-                if kind not in {"remove_many", "move_many"}:
-                    raise RuntimeError("RoomService has no live desktop queue backend")
-                events = self.queue.submit_batch(
-                    command_id, kind, *args, expected_revision=expected_revision)
-            else:
+        if self._queue_backend is not None:
+            with self._lock:
+                before = self._queue_paths()
                 events = self._queue_backend.submit(
                     command_id, kind, *args, expected_revision=expected_revision)
-            self.successors.note(before, self._queue_paths())
-            return events
+                self.successors.note(before, self._queue_paths())
+                return events
+        if kind not in {"remove_many", "move_many"}:
+            raise RuntimeError("RoomService has no live desktop queue backend")
+        with self._writers:
+            self.queue.prepare(self._lock)
+            self.queue.drain(self._lock)
+            with self._lock:
+                before = self._queue_paths()
+            events = self.queue.submit_batch(command_id, kind, *args,
+                                             expected_revision=expected_revision,
+                                             publish=self._lock)
+            with self._lock:
+                self.successors.note(before, self._queue_paths())
+        return events
 
     def _queue_paths(self) -> list[str]:
         if self._queue_backend is not None:
@@ -271,7 +335,7 @@ class RoomService:
         return [item for item, _title in self.queue.queue]
 
     def _live_queue_command(self, queue: QueuePort, kind: str, key: str, item: str,
-                            index: int, base: int | None):
+                            index: int, base: int | None, beside=()):
         """Translate the JSON queue command to the app's shared path-list store."""
         snapshot = queue.snapshot()
         items = snapshot.items
@@ -303,6 +367,12 @@ class RoomService:
             if item not in items:
                 queue.submit(key, "move", -1, index, expected_revision=base)
                 return types.SimpleNamespace(ok=False, reason="unknown_item", duplicate=False)
+            if beside:
+                target = index_beside(items, item, beside)
+                if target is None:
+                    queue.submit(key, "move", -1, -1, expected_revision=base)
+                    return types.SimpleNamespace(ok=False, reason="neighbour_gone", duplicate=False)
+                index = target
             if not 0 <= index < len(items):
                 queue.submit(key, "move", items.index(item), index, expected_revision=base)
                 return types.SimpleNamespace(ok=False, reason="bad_index", duplicate=False)

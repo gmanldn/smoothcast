@@ -69,3 +69,13 @@ def test_frozen_payload_ships_no_source_installer_and_src_never_runs_the_shortcu
     users = [path.name for path in sorted((ROOT / "src").glob("*.py"))
              if "shortcuts.py" in path.read_text(encoding="utf-8")]
     assert users == []                 # the MSI owns the only Start Menu registration (#531)
+
+
+def test_a_bundle_names_the_commit_baked_into_it_and_nothing_else(tmp_path, capsys):
+    sha = "c" * 40
+    (tmp_path / "build_commit.txt").write_text(sha + "\n", encoding="ascii")
+    with mock.patch.object(sys, "_MEIPASS", str(tmp_path), create=True):
+        for flag in ("--version", "--build-id"):
+            assert _frozen_cli(flag, capsys) == f"SmoothCast {version.label()}+g{sha[:12]}"
+        (tmp_path / "build_commit.txt").write_text("not a commit", encoding="ascii")
+        assert _frozen_cli("--version", capsys) == f"SmoothCast {version.label()}"

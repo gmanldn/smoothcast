@@ -28,7 +28,9 @@ from dataclasses import dataclass, field, replace
 
 import castctl
 import native_youtube
+import youtube_playhead
 import playback_state
+from headless_youtube_reattach import HeldEndMixin
 import settings
 from receiver_status_feed import (
     CONFIRM_INTERVAL as CONFIRM_INTERVAL,
@@ -84,6 +86,8 @@ class WatchEvent:
     recovery: RecoveryEvidence | None = field(default=None, repr=False)
     # Explicit relinquishment is not a transient transport failure.
     allow_recovery: bool = True
+    # Our YouTube video was all but over: another one on the TV now is the app's up-next.
+    ran_out: bool = False
     # Someone stopped our media at the TV itself (remote or another controller).
     stopped_at_receiver: bool = field(default=False, compare=False)
     # The TV said it is on standby or another input: nothing may wake it by itself (#9160).
@@ -100,7 +104,7 @@ def next_item(item: str, queue: Sequence[str], cfg: dict,
         repeat_all=loops.loop_all, successor=successor)
 
 
-class ReceiverWatch:
+class ReceiverWatch(HeldEndMixin):
     """Classify status for one armed item; reports each outcome at most once."""
 
     def __init__(self, on_event: Callable[[WatchEvent], None], *,
@@ -125,6 +129,11 @@ class ReceiverWatch:
         self._baseline = self._last
         self._baseline_youtube = self._last_youtube
         self._youtube_session: tuple[str, str, str] | None = None
+        self._head = youtube_playhead.Playhead()
+        self._youtube_advert = False  # our latest status was an advert's
+        self._short_since: float | None = None  # a short clip finished: advert or our video?
+        self._youtube_held = False  # it had ended before we looked (restart)
+        self._youtube_replaced: set[tuple[str, str, str]] = set()
         self._idle_since_arm = (self._baseline is None
                                 or self._baseline[0] not in playback_state.PLAYING_STATES)
         self._ours: str | None = None  # our media's content id, once it plays
@@ -151,6 +160,12 @@ class ReceiverWatch:
             self._generation = generation
             self._require_content = require_content_identity
             self._reset()
+
+    def note_length(self, item: str, seconds: float) -> None:
+        """The catalogue length of the armed video: how its end is recognised."""
+        with self._lock:
+            if item == self._item:
+                self._head.note(seconds)
 
     def bind_content(self, content: str, *, generation: int) -> bool:
         """Bind the actual HLS URL before LOAD; a superseded worker cannot rebind."""
@@ -209,7 +224,7 @@ class ReceiverWatch:
             ours = armed and self._ours is not None and (event is not None or (
                 state != "UNKNOWN" and (not content or not self._ours or content == self._ours)))
             if youtube is not None:
-                ours = armed and self._youtube_session is not None and (
+                ours = armed and self._youtube_session is not None and not self._youtube_held and (
                     event is not None or native_youtube.session(info) == self._youtube_session)
             active = ours and event is None and state in ("PLAYING", "PAUSED", "BUFFERING")
             # Sparse active status is not evidence of this exact LOAD's clock.
@@ -273,13 +288,7 @@ class ReceiverWatch:
             # replacement. Explicit receiver identity loss is not merely a
             # sparse media update, but only after our exact LOAD was confirmed.
             if self._require_content and self._ours and isinstance(info, dict):
-                app, session = info.get("app_id"), info.get("receiver_session_id")
-                app_changed = (self._confirmed_receiver_app is not None
-                               and isinstance(app, str) and app != self._confirmed_receiver_app)
-                session_changed = (self._confirmed_receiver_session is not None
-                                   and isinstance(session, str) and 0 < len(session) <= 128
-                                   and session != self._confirmed_receiver_session)
-                if app_changed or session_changed:
+                if self._other_app(info):
                     return WatchEvent(LOST, item, "The receiver app or session changed.", allow_recovery=False)
             return None  # an otherwise partial payload proves neither life nor an outcome
         self._misses = 0
@@ -293,6 +302,8 @@ class ReceiverWatch:
             elif self._idle_since_arm or content != self._baseline[1]:
                 self._ours = content  # legacy receiver without a generated content identity
             return None
+        if self._require_content and self._ours and not content and self._other_app(info):
+            return WatchEvent(LOST, item, "Another app took over the receiver.", allow_recovery=False)
         if content and self._ours and content != self._ours:
             if self._require_content and state == "IDLE":
                 return None  # completion of a different URL cannot retire our stream
@@ -304,18 +315,68 @@ class ReceiverWatch:
     def _classify_youtube(self, video: str, info: dict | None, state: str) -> WatchEvent | None:
         identity = native_youtube.session(info)
         item = self._item
+        if self._youtube_held:
+            # When it ended is unknown, so the app's up-next looks like a person's pick.
+            return (WatchEvent(LOST, item, "The TV moved on from the finished video.", allow_recovery=False)
+                    if youtube_playhead.moved_on(self._youtube_session, identity, info or {}, state) else None)
         if self._youtube_session is None:
             if state == "IDLE":
                 self._idle_since_arm = True
             if (identity is not None and identity[0] == video and state in native_youtube.PLAYING
                     and (identity != self._baseline_youtube or self._idle_since_arm)):
                 self._youtube_session = identity
+                self._observe_youtube(info)
             return None
+        held, event = self._short_end(video, identity, info or {}, state)
+        if held:
+            return event
+        if self._renewed(identity, info, state):
+            self._youtube_replaced.add(self._youtube_session)
+            self._youtube_session = identity
         if identity != self._youtube_session:
+            if identity is not None and (identity == self._baseline_youtube or identity in self._youtube_replaced):
+                return None  # a late redelivery of an earlier media session
+            if self._up_next(info, identity, state):
+                event = self._idle_event({"idle_reason": "FINISHED"})
+                return replace(event, ran_out=True) if identity and identity[0] != video else event
             if state == "IDLE" or identity is not None or (info or {}).get("app_id") not in (None, native_youtube.APP):
                 return WatchEvent(LOST, item, "YouTube playback ownership or completion was not confirmed.", allow_recovery=False)
             return None  # incomplete app/ad status never advances the room queue
-        return self._idle_event(info) if state == "IDLE" else None
+        if state != "IDLE":
+            self._observe_youtube(info)
+            return None
+        reason = str((info or {}).get("idle_reason") or "").upper()
+        if reason in ("", "FINISHED", "INTERRUPTED") and self._head.short_clip(info or {}):
+            return None  # possibly an advert: never advance on it
+        if reason in ("", "FINISHED", "INTERRUPTED") and not self._head.ended():
+            if self._head.advert(info or {}):
+                return None  # an advert finished, not our video
+        elif reason in ("", "INTERRUPTED"):
+            return self._idle_event({"idle_reason": "FINISHED"})
+        return self._idle_event(info)
+
+    def _observe_youtube(self, info: dict | None) -> None:
+        self._youtube_advert = self._head.advert(info or {})
+        self._head.observe(info or {})
+
+    def _renewed(self, identity: tuple | None, info: dict | None, state: str) -> bool:
+        """An advert in our video can end in a new media session for it (#9465).
+        Without an advert, or past the end, a new session is someone else's choice."""
+        mine = self._youtube_session
+        return bool(identity and mine and identity != mine and identity[:2] == mine[:2]
+                    and state in ("PLAYING", "PAUSED", "BUFFERING") and identity not in self._youtube_replaced
+                    and (self._youtube_advert or self._head.advert(info or {})
+                         or self._head.short_clip({}))  # the clip before this session
+                    and not self._head.ended())
+
+    def _other_app(self, info: dict) -> bool:
+        """The receiver app or app session is no longer the one that played our stream."""
+        app, session = info.get("app_id"), info.get("receiver_session_id")
+        return ((self._confirmed_receiver_app is not None
+                 and isinstance(app, str) and app != self._confirmed_receiver_app)
+                or (self._confirmed_receiver_session is not None
+                    and isinstance(session, str) and 0 < len(session) <= 128
+                    and session != self._confirmed_receiver_session))
 
     def _idle_event(self, info: dict | None) -> WatchEvent | None:
         item = self._item
@@ -334,7 +395,7 @@ class ReceiverWatch:
             return WatchEvent(LOST, item, "Receiver completion was not confirmed.", allow_recovery=False)
         if self._standby is True or self._active_input is False:
             return WatchEvent(LOST, item, "TV is on standby or another input; automatic playback stopped.", allow_recovery=False)
-        return WatchEvent(FINISHED, item)
+        return WatchEvent(FINISHED, item, ran_out=self._head.ran_out())
 
 
 class ReceiverStatus:
@@ -359,8 +420,15 @@ class ReceiverStatus:
         """Route our stream's status samples (``ReceiverWatch.on_sample``)."""
         self.watch.on_sample = on_sample
 
+    def note_length(self, item: str, seconds: float) -> None:
+        self.watch.note_length(item, seconds)
+
     def disarm(self) -> None:
         self.watch.disarm()
+
+    def seed(self, info: dict) -> None:
+        """A status already read: a push feed may stay silent until something changes."""
+        self.watch.seed(info)
 
     def start(self, device: str) -> None:
         """Subscribe once the receiver is connected and before the LOAD goes out, so the

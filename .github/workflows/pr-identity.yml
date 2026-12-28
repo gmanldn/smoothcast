@@ -64,6 +64,7 @@ jobs:
           BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
           HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
           SC_RELEASE_ADMISSION: ${{ vars.SC_RELEASE_ADMISSION }}
+          SC_TEST_RETIREMENT_DIGESTS: ${{ vars.SC_TEST_RETIREMENT_DIGESTS }}
         shell: bash
         run: |
           set -euo pipefail

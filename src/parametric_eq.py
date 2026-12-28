@@ -10,11 +10,18 @@ from __future__ import annotations
 
 import math
 
+import dialogue_compressor
+
 TYPES = ("peak", "lowshelf", "highshelf", "highpass", "lowpass")
 MIN_BANDS, MAX_BANDS = 6, 10
 FREQ_MIN, FREQ_MAX = 20.0, 20000.0
 GAIN_MAX_DB = 15.0
+# Boost that reaches the output untouched by the preamp; a limiter catches the overs.
+DRIVE_DB = 12.0
+LIMITER = dialogue_compressor.LIMITER
 Q_MIN, Q_MAX = 0.1, 10.0
+# 16-bit input keeps ffmpeg's biquads in s16p, where a boost hard-clips before the limiter.
+HEADROOM_FORMAT = "aformat=sample_fmts=dbl"
 _GAINED = ("peak", "lowshelf", "highshelf")
 _OFF = (False, None, "false", "off", "no")  # stored encodings of a disabled band; 0 == False
 
@@ -272,20 +279,29 @@ def _cascade_peak_db(sections, centres, rate) -> float:
     return best
 
 
-def _preamp_db(bands, rate=_HEADROOM_RATE) -> float:
-    """One canonical headroom: offset the larger of the biggest single boost and the peak
-    of the whole cascade's steady-state response, so stacked or overlapping boosts, and
-    high-Q shelf overshoot, cannot exceed unity. A bounded 96-point log grid plus each
+def _peak_boost_db(bands, rate=_HEADROOM_RATE) -> float:
+    """The larger of the biggest single boost and the peak of the whole cascade's
+    steady-state response (stacked boosts and high-Q shelf overshoot included). A bounded 96-point log grid plus each
     band's own centre is evaluated; disjoint boosts keep the old largest-boost offset."""
     boost = max([0.0] + [b["gain"] for b in bands if b["type"] in _GAINED])
     if bands:
         sections = [section for b in bands for section in _band_sections(b, rate)]
         boost = max(boost, _cascade_peak_db(sections, tuple(b["freq"] for b in bands), rate))
-    return -round(boost, 1) if boost >= 0.05 else 0.0  # within 0.05 dB: emitted at 0.1 dB steps
+    return boost
+
+
+def _preamp_from_peak(peak: float) -> float:
+    """Attenuate only what exceeds ``DRIVE_DB``; the limiter holds the ceiling below that."""
+    excess = peak - DRIVE_DB
+    return -round(excess, 1) if excess >= 0.05 else 0.0  # within 0.05 dB: emitted at 0.1 dB steps
+
+
+def _preamp_db(bands, rate=_HEADROOM_RATE) -> float:
+    return _preamp_from_peak(_peak_boost_db(bands, rate))
 
 
 def headroom_db(name=DEFAULT, custom=None, bypass=False) -> float:
-    """Preamp offset (dB) that keeps the cascade's steady-state peak at or below unity."""
+    """Preamp offset (dB): zero until the cascade's peak boost passes ``DRIVE_DB``."""
     return 0.0 if bypass else _preamp_db(_emitted_bands(name, custom))
 
 
@@ -307,12 +323,16 @@ def response_db(freqs, name=DEFAULT, custom=None, bypass=False, rate=48000) -> l
     return out
 
 
-def filter_args(name=DEFAULT, custom=None, bypass=False) -> list[str]:
-    """FFmpeg ``-af`` fragments; empty when bypassed or when nothing alters the signal."""
+def filter_args(name=DEFAULT, custom=None, bypass=False, *, limiter: bool = True) -> list[str]:
+    """FFmpeg ``-af`` fragments; neutral/bypassed is empty.
+
+    Composed chains own their final limiter and pass limiter=False.
+    """
     if bypass:
         return []
     bands = _emitted_bands(name, custom)
-    preamp = _preamp_db(bands)
+    peak = _peak_boost_db(bands)
+    preamp = _preamp_from_peak(peak)
     chain = [f"volume={preamp:.1f}dB"] if preamp else []
     for b in bands:
         f, q = f"{b['freq']:.1f}", f"{b['q']:.3f}"
@@ -327,4 +347,6 @@ def filter_args(name=DEFAULT, custom=None, bypass=False) -> list[str]:
             chain.append(f"{b['type']}=f={f}:t=q:w=1.000")
         else:
             raise ValueError(f"unsupported EQ filter type: {b['type']}")
-    return chain
+    if limiter and peak + preamp > 0.051:  # boost let through: never clip silently
+        chain.append(LIMITER)
+    return [HEADROOM_FORMAT, *chain] if chain else []

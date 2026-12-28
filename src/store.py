@@ -22,6 +22,7 @@ import errno
 import json
 import logging
 import os
+import random
 import tempfile
 import threading
 import time
@@ -95,9 +96,10 @@ def _replace(src: Path | str, dst: Path | str) -> None:
 
     A scanner or reader briefly holding the target or temp file makes Windows raise
     PermissionError; the hold lasts milliseconds, so retry for a bounded time. POSIX
-    never needs it and fails on the first attempt.
+    never needs it and fails on the first attempt. The interval stays short and jittered:
+    a reader reopening the file in a loop leaves only brief gaps, which a growing backoff
+    sampled too rarely to hit (#9784).
     """
-    delay = 0.01
     deadline = time.monotonic() + 5
     while True:
         try:
@@ -106,8 +108,7 @@ def _replace(src: Path | str, dst: Path | str) -> None:
         except PermissionError:
             if os.name != "nt" or time.monotonic() >= deadline:
                 raise
-            time.sleep(delay)
-            delay = min(delay * 2, 0.1)
+            time.sleep(random.uniform(0.001, 0.005))
 
 
 def _fsync_dir(directory: Path) -> None:

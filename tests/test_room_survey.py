@@ -94,6 +94,14 @@ def test_unavailable_sources_are_reported_not_shown_as_empty():
     assert part["state"] == "partial" and any("mDNS" in n for n in part["notices"])
 
 
+def test_empty_group_note_never_claims_the_whole_scan_was_empty():
+    survey, _ = build()
+    doc = room_survey.redact(survey.snapshot(load(mesh_nodes=(), peers=())), host=True)
+    groups = {g["id"]: g["entries"] for g in doc["groups"]}
+    assert not groups["smoothcast"] and groups["cast"]  # an empty group beside a listed TV
+    assert "Nothing was reported" not in doc["empty_note"] and "hide them" in doc["empty_note"]
+
+
 def test_ttl_expiry_away_state_and_last_seen_age():
     survey, t = build(ttl=100.0, min_rebuild=1.0)
     survey.snapshot(load())

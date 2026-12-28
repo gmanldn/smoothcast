@@ -96,7 +96,7 @@ def test_content_evidence_accumulates_across_partial_and_finite_probes(tmp_path)
     assert index.put_facts(key, first)
     assert index.put_facts(key, second)
     combined = MediaIndexStore(tmp_path).get_facts(key)
-    assert combined["size"] == 42 and combined["bit_rate"] == 4000
+    assert combined.get("size") == 42 and combined.get("bit_rate") == 4000, combined
     assert combined["tags"] == {"title": "Example", "genre": "Drama", "artist": "Example Artist"}
     assert combined["streams"][0]["width"] == 1920
     assert combined["streams"][0]["height"] == 1080

@@ -6,9 +6,11 @@ with a safety margin; background jobs are throttled only while the buffer is sho
 restored once it recovers (hysteresis, so limits do not churn). The next queue item may be
 prefetched within a bounded byte budget, but only with explicit consent. No GTK, process,
 network or disk dependency.
+Only ``LiveLimit`` reads a clock.
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 
 LOW_BUFFER_S = 20.0       # below this, background jobs are throttled
@@ -126,7 +128,7 @@ DEFAULT_DOWNLOAD_LIMIT = "8M"
 
 
 def download_limit_arg(playback=None, *, job_id: str = "bg", default: str = DEFAULT_DOWNLOAD_LIMIT) -> str:
-    """aria2 ``--max-overall-download-limit`` value for a background queue download.
+    """Rate limit for a background queue download (bytes/s; aria2c and yt-dlp syntax).
 
     ``playback`` is None unless a playback job is active, or a mapping with ``throughput_bps``,
     ``buffer_s``, ``playback_bps`` and optionally ``was_throttled``. Without it, or when the
@@ -141,3 +143,27 @@ def download_limit_arg(playback=None, *, job_id: str = "bg", default: str = DEFA
     except (KeyError, TypeError, ValueError):
         return default
     return str(decision.limit_bps) if decision.limit_bps else default
+
+
+RELAUNCH_MIN_S = 15.0  # aria2 takes its limit at launch only; each change costs its peers
+
+
+class LiveLimit:
+    """The limit of one running download, re-read from ``playback`` while it runs (#10113)."""
+
+    def __init__(self, playback, clock=time.monotonic, *, default: str = DEFAULT_DOWNLOAD_LIMIT) -> None:
+        self._playback, self._clock, self._default = playback, clock, default
+        self._value, self._since = default, 0.0
+
+    def _wanted(self) -> str:
+        return download_limit_arg(self._playback() if self._playback else None, default=self._default)
+
+    def launch(self) -> str:
+        """The limit for the process about to start."""
+        self._value, self._since = self._wanted(), self._clock()
+        return self._value
+
+    def due(self) -> bool:
+        """The running process has the wrong limit and is old enough to be replaced."""
+        wanted = self._wanted()  # every call, so the feed's hysteresis follows the buffer
+        return wanted != self._value and self._clock() - self._since >= RELAUNCH_MIN_S

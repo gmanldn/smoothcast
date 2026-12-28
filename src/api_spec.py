@@ -54,24 +54,31 @@ PATHS: dict[str, dict] = {
                                       csrf=True, method_body="RoomName")},
     "/api/receivers": {"post": _op("List, select or scan shared receivers; manual addresses and private diagnostics require host access",
                                     csrf=True, method_body="HostReceiver")},
+    "/api/transcript": {"post": _op("Read the live transcript (local speech or YouTube captions); start, stop, TV captions and install are host only",
+                                    csrf=True, method_body="Transcript")},
     "/api/room/access": {"post": _op("Remove one guest or sign everyone out, from the host computer",
                                       csrf=True, method_body="RoomAccess")},
     "/api/settings": {
         "get": _op("Read the host's safe appearance settings", tag="settings"),
-        "post": _op("Update one allowlisted host appearance setting", csrf=True,
+        "post": _op("Update one allowlisted setting; guests with room:write may change Audio keys, every other key is host-only",
+                     csrf=True,
                      method_body="HostSetting", tag="settings")},
     "/api/settings/shared": {
         "get": _op("Read the shared media and appearance settings; host-only admin keys are never included",
                     tag="settings")},
     "/api/settings/magnets": {
-        "get": _op("Read host magnet discovery policy and provider health", tag="settings"),
-        "post": _op("Save host magnet discovery policy", csrf=True, method_body="MagnetSettings", tag="settings")},
+        "get": _op("Read host magnet settings: addons, trackers and their measurements", tag="settings"),
+        "post": _op("Save host magnet settings, or install, switch or remove one addon", csrf=True, method_body="MagnetSettings", tag="settings")},
     "/api/settings/tmdb": {
         "get": _op("Read whether an optional TMDB key is configured (never the key)", tag="settings"),
         "post": _op("Set or clear the optional TMDB key (write-only, host only)", csrf=True,
                     method_body="TmdbKey", tag="settings")},
+    "/api/find/links": {"get": _op("List-search switches and new release titles for anyone who may search",
+                                  tag="search")},
     "/api/find/suggest": {"post": _op("Find search completion from local titles; online asks Wikidata if title lookup is on",
                                       csrf=True, method_body="FindSuggest", tag="search")},
+    "/api/find/playlist": {"post": _op("Match an M3U, PLS or XSPF playlist to the shared library; nothing is fetched",
+                                       csrf=True, method_body="FindPlaylist", tag="search")},
     "/api/find/watch": {"post": _op("Streaming providers for a classified film or show; empty without a key",
                                     csrf=True, method_body="FindWatch", tag="search")},
     "/api/import": {"post": _op("Dry-run or apply a Jellyfin, Plex or Kodi watched-state export (host only)",
@@ -253,6 +260,8 @@ PATHS: dict[str, dict] = {
                                         method_body="SenderRelease", tag="companion")},
     "/nodes": {"get": _op("Fallback list of SmoothCast computers (HTML)", auth=False,
                           content="text/html")},
+    "/donate": {"get": _op("Blank donation holding page (HTML)", auth=False,
+                           content="text/html")},
     "/silence.wav": {"get": _op("One second of silence for lock-screen controls", auth=False,
                                 content="audio/wav")},
     "/mesh/library/generation": {"get": _op("Library epoch, sequence, count, capabilities",
@@ -293,6 +302,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/silence.wav", "get"): None,
     ("/screen", "get"): None,
     ("/nodes", "get"): None,
+    ("/donate", "get"): None,
     ("/companion", "get"): None,
     ("/companion/smoothcast-companion.zip", "get"): None,
     # Mesh library reads are public and read-only.
@@ -334,16 +344,19 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/room/rename", "post"): "room:host",
     ("/api/room/access", "post"): "room:host",
     ("/api/receivers", "post"): "room:write",
+    ("/api/transcript", "post"): "room:read",  # start/control: host, in the handler
     ("/api/settings", "get"): "room:host",
-    ("/api/settings", "post"): "room:host",
+    ("/api/settings", "post"): "room:write",  # non-audio keys: host, checked in the handler
     ("/api/import", "post"): "room:host",
     ("/api/settings/shared", "get"): "room:read",
     ("/api/settings/magnets", "get"): "room:host",
     ("/api/settings/magnets", "post"): "room:host",
     ("/api/settings/tmdb", "get"): "room:host",
     ("/api/settings/tmdb", "post"): "room:host",
+    ("/api/find/links", "get"): "link:search",
     ("/api/find/suggest", "post"): "link:search",
     ("/api/find/watch", "post"): "link:search",
+    ("/api/find/playlist", "post"): "link:search",
     ("/api/action", "post"): "room:write",
     ("/api/pool", "post"): "room:write",
     ("/api/share", "post"): "room:write",
@@ -466,6 +479,12 @@ SCHEMAS = {
         "op": {"type": "string", "enum": ["add", "scan", "check", "clear_activity", "check_film", "list", "select"]},
         "address": {"type": "string", "maxLength": 64},
         "id": {"type": "string", "maxLength": 128}}},
+    "Transcript": {"type": "object", "required": ["op"], "properties": {
+        "op": {"type": "string", "enum": ["status", "cues", "whole", "rename", "start", "stop", "install",
+                                          "tv_on", "tv_off"]},
+        "speaker": {"type": "integer", "minimum": 0, "maximum": 99},
+        "name": {"type": "string", "maxLength": 80},
+        "token": {"type": "integer", "minimum": 0}, "since": {"type": "integer", "minimum": 0}}},
     "SurveyPrefs": {"type": "object", "additionalProperties": False, "required": ["scan"],
                     "properties": {"scan": {"type": "boolean"}}},
     "RoomAccess": {"type": "object", "required": ["op"], "properties": {
@@ -483,22 +502,35 @@ SCHEMAS = {
     "Action": {"type": "object", "required": ["action"], "properties": {
         "action": {"type": "string"}, "value": {}, "id": {"type": "string"},
         "key": {"type": "string", "pattern": "^qh:[0-9a-f]{32}$"},
+        "position": {"type": "integer", "minimum": 0,
+                     "description": "queue_move by place; needs queue_revision"},
+        **{name: {"type": "string", "minLength": 1, "maxLength": 64, "description": text}
+           for name, text in (
+               ("before_id", "queue_move: land directly above this item; no queue_revision needed"),
+               ("after_id", "queue_move: land directly below this item; no queue_revision needed"),
+               ("prev_id", "queue_move fallback: the item above the drop"),
+               ("next_id", "queue_move fallback: the item below the drop"))},
         "queue_revision": {"type": "integer"}, "queue_command_id": {"type": "string"}}},
     "YouTubeSearch": {"type": "object", "required": ["q"], "properties": {
-        "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
+        "q": {"type": "string", "minLength": 1, "maxLength": 200},
+        "offset": {"type": "integer", "minimum": 0, "maximum": 90}}},
     "MagnetSettings": {"type": "object", "additionalProperties": False,
-        "required": ["archive", "webtorrent", "archive_texts", "dht", "result_limit", "trackers"], "properties": {
-            "archive": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
-            "archive_texts": {"type": "boolean"},
-            "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 8},
-            "trackers": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 256}},
-            "use_harvested_trackers": {"type": "boolean"},
-            "tracker_lists": {"type": "object", "maxProperties": 8,
-                              "additionalProperties": {"type": "boolean"}}}},
+        "description": "Either every setting (dht, result_limit, trackers) or one addon action alone.",
+        "properties": {
+            "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 50},
+            "trackers": {"type": "array", "maxItems": 100, "items": {"type": "string", "maxLength": 256}},
+            "test_trackers": {"type": "boolean"},
+            "find_features": {"type": "object", "maxProperties": 12,
+                              "additionalProperties": {"type": "boolean"}},
+            "addon": {"type": "object", "additionalProperties": False, "required": ["action", "url"], "properties": {
+                "action": {"type": "string", "enum": ["install", "remove", "switch", "test"]},
+                "url": {"type": "string", "maxLength": 2048}, "on": {"type": "boolean"}}}}},
     "TmdbKey": {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {
         "key": {"type": "string", "maxLength": 64}}},
     "FindSuggest": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 100}, "online": {"type": "boolean"}}},
+    "FindPlaylist": {"type": "object", "required": ["text"], "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 262144}, "name": {"type": "string", "maxLength": 255}}},
     "FindWatch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}, "kind": {"type": "string", "maxLength": 16}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {

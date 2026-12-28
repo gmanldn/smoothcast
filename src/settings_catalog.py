@@ -17,6 +17,7 @@ import math
 import dialogue_compressor
 import parametric_eq
 from html import escape
+from settings import DEFAULT_AUTO_NEXT
 from typing import Literal, TypedDict, cast
 
 
@@ -46,7 +47,7 @@ PREFERENCES = (
     ("Playback", (
         ("Picture and delivery", "Changes to encoding take effect on the next cast or transcode restart."),
         ("Colour adjustments", "Optional FFmpeg adjustments for transcoded output. A change applies to the selected film; with no film selected it becomes the default. Neutral settings preserve the source and keep direct play available."),
-        ("Queue behaviour", "These options control what happens when the current film finishes."),
+        ("Queue behaviour", "Choose what happens when media finishes: advance through Up Next, repeat, or stop."),
         ("Shared room", "Give this hosted room a recognisable name. Joining links and playback stay unchanged."),
         ("Playback alerts", "Alerts stay inside SmoothCast and never add a counter to the OS dock."),
         ("Artwork", "Shown in the preview above the scrubber."),
@@ -57,7 +58,7 @@ PREFERENCES = (
     )),
     ("Appearance", (
         ("Theme", "Choose the appearance that makes the player most comfortable to read."),
-        ("Updates", "Nothing is downloaded or installed automatically. These options apply on the next app launch, not during playback."),
+        ("Updates", "Choose update checks, channel and optional automatic staging. Installed updates activate only when the runtime safety checks allow it."),
     )),
     ("Library", (
         ("Library folders", "Folders SmoothCast indexes on this computer. Shared folders can be searched and played from every device in the house."),
@@ -121,7 +122,8 @@ SETTING_WHY: dict[str, str] = {
     "external_title_duration_lookup": "casts from other apps show no poster, year or length.",
     "burn_subs": "your TV cannot show separate captions.",
     "auto_theme": "you want a light screen by day and a dark one at night without switching.",
-    "autonext": "you want an evening to run on without picking the next film.",
+    "autonext": "you want films, episodes or music to continue in queue order without another click.",
+    "skip_intro_auto": "you watch a series back to back and never want to press Skip intro.",
     "loop": "you want one film or song to repeat, such as background video.",
     "loop_all": "you want the whole queue to start again when it ends.",
     "auto_shutdown": "SmoothCast should close itself once the last film ends.",
@@ -334,7 +336,8 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "group": "Audio",
         "title": "Master strip mode",
         "description": "Manual applies the saved Bass/Mid/Top/Trim values to Cast encodes. "
-                       "Autogain currently leaves these manual filters off; loudness normalisation is separate.",
+                       "Autogain leaves these manual filters off until you set one away from 0; "
+                       "loudness normalisation is separate.",
         "kind": "choice", "default": "autogain",
         "choices": (("Autogain", "autogain"), ("Manual", "manual")),
         "apply_timing": "Applies to the next cast or encoder restart.",
@@ -374,7 +377,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "eq_preset": {
         "group": "Audio",
         "title": "Channel EQ preset",
-        "description": "Saved parametric EQ curve (flat, speech, warm vocal and others). The plot shows the exact filter response including headroom. Applied to Cast encodes.",
+        "description": "Saved parametric EQ curve (flat, speech, warm vocal and others). The plot shows the filter response; a safety limiter stops boosts clipping. Applied to Cast encodes.",
         "kind": "choice", "default": parametric_eq.DEFAULT, "web_only": True,
         "choices": (*((label, name) for name, (label, _bands) in parametric_eq.PRESETS.items()),
                     ("Custom", parametric_eq.CUSTOM)),
@@ -429,8 +432,8 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "external_duration_lookup": {
         "group": "Shared room",
         "title": "Look up external video duration",
-        "description": "Sends the exact public YouTube video ID to the isolated metadata worker. "
-                       "On by default; disable to avoid sending public video IDs. Never sends private URLs or file paths.",
+        "description": "Sends the exact public YouTube video ID to the isolated metadata worker, and lets "
+                       "the host fetch YouTube's caption text for a live transcript. On by default; disable to avoid sending public video IDs. Never sends private URLs or file paths.",
         "kind": "boolean", "default": True,
         "apply_timing": "Applies to the next external video.",
     },
@@ -478,10 +481,18 @@ HOST_CONTROLS: dict[str, HostControl] = {
     },
     "autonext": {
         "group": "Queue behaviour",
-        "title": "Play next film automatically",
-        "description": "Advance to the next item without another click.",
-        "kind": "boolean", "default": False,
+        "title": "Autoplay next queue item",
+        "description": "Play the next item in Up Next when the current one finishes; stop at the end unless repeat is enabled.",
+        "kind": "boolean", "default": DEFAULT_AUTO_NEXT,
         "apply_timing": "Applies when the current item finishes.",
+    },
+    "skip_intro_auto": {
+        "group": "Queue behaviour",
+        "title": "Skip intros automatically",
+        "description": "When a file's chapters name an intro or recap, jump past it after a moment "
+                       "instead of only showing the Skip button. Needs the room open on one device.",
+        "kind": "boolean", "web_only": True, "default": False,
+        "apply_timing": "Applies from the next intro.",
     },
     "loop": {
         "group": "Queue behaviour",
@@ -679,6 +690,12 @@ HOST_CONTROLS: dict[str, HostControl] = {
     },
 }
 
+# Controls that would do nothing yet. The page and the API neither list nor accept them; a value
+# saved earlier stays in the config and is ignored. Remove a key here to offer it again (#10280).
+# prefetch_next_item: no queue path records a link, and the daemon never starts the loop (#8193).
+WITHHELD_CONTROLS: dict[str, HostControl] = {
+    key: HOST_CONTROLS.pop(key) for key in ("prefetch_next_item",)}
+
 # First step of splitting the mixed /api/settings route (#7615): keys that stay
 # host-only because they change machine reach, trust, updates or the room's own
 # admission. Every other catalogue key is a shared media/appearance control that
@@ -691,8 +708,11 @@ HOST_ADMIN_KEYS: frozenset[str] = frozenset({
     "update_channel", "check_release_updates", "release_check_verify",
     "auto_update_installed", "external_duration_lookup",
     "external_title_duration_lookup", "prefetch_next_item",
-})
+}) - WITHHELD_CONTROLS.keys()
 SHARED_MEDIA_KEYS: frozenset[str] = frozenset(HOST_CONTROLS) - HOST_ADMIN_KEYS
+# The sound controls guests may also change (owner 2026-12-25). Nothing else is writable by a guest.
+AUDIO_KEYS: frozenset[str] = frozenset(
+    key for key in SHARED_MEDIA_KEYS if HOST_CONTROLS[key]["group"] == "Audio")
 
 
 # Desktop Preferences that cannot cross the browser boundary because they name a
@@ -961,7 +981,9 @@ SETTINGS_JUMP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Sound and subtitles", ("settings-sound-subtitles",)),
     ("Appearance and updates", ("settings-appearance",)),
     ("Library and folders", ("hostFolders",)),
-    ("Room and network", ("roomAccessPanel", "roomLockPanel", "hostReceiversPanel", "magnetSettingsPanel")),
+    ("Room and receivers", ("roomAccessPanel", "roomLockPanel", "hostReceiversPanel")),
+    ("Torrent sources and trackers", ("magnetSettingsPanel",)),
+    ("Online film discovery", ("tmdbPanel",)),
     ("Maintenance and diagnostics", ("hostMaintenance", "hostTransfer")),
     ("Kept on the computer", ("hostLocalSettings",)),
 )
@@ -1058,7 +1080,8 @@ def host_controls_html() -> str:
     sections = []
     for page, groups in pages.items():
         group_sections = "".join(
-            f'<section aria-label="{escape(group)} settings"><h5>{escape(group)}</h5>'
+            f'<section class="settings-group" aria-label="{escape(group)} settings"><h5>{escape(group)}</h5>'
+            f'<p class="settings-group-description">{escape(group_description(page, group))}</p>'
             f'<div class="host-setting-grid">{"".join(items)}</div></section>'
             for group, items in groups.items()
         )

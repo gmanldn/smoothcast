@@ -15,6 +15,7 @@ import math
 
 UPDATE_CHANNELS = ("develop", "main")
 COLOR_SCHEMES = ("default", "force-light", "prefer-dark")
+DEFAULT_AUTO_NEXT = True
 
 
 def _flag(cfg: dict, key: str, default: bool) -> bool:
@@ -220,20 +221,22 @@ class PlaybackSettings:
     loop: bool = False
     loop_all: bool = False
     shuffle_seed: int = 1          # 1..9999; advances on every queue shuffle
-    auto_next: bool = False        # play the next queued item when one finishes
+    auto_next: bool = DEFAULT_AUTO_NEXT  # play the next queued item when one finishes
     auto_shutdown: bool = False    # close the app once playback is cleaned up
+    skip_intro_auto: bool = False  # jump past chapter-named intros without a press (#9330)
     auto_crop: bool = False        # detect and crop black bars before casting (#54)
     auto_deinterlace: bool = False  # deinterlace clearly interlaced films (#54)
 
     @classmethod
     def from_config(cls, cfg: dict) -> "PlaybackSettings":
-        return cls(auto_next=_flag(cfg, "autonext", False),
+        return cls(auto_next=_flag(cfg, "autonext", DEFAULT_AUTO_NEXT),
                    speed=_number(cfg, "playback_speed", 1.0, 0.25, 4.0),
                    sleep_fade_seconds=int(_number(cfg, "sleep_fade_seconds", 30, 0, 600)),
                    sleep_deadline=_deadline(cfg, "sleep_timer_deadline"),
                    loop=_flag(cfg, "loop", False), loop_all=_flag(cfg, "loop_all", False),
                    shuffle_seed=int(_number(cfg, "shuffle_seed", 1, 1, 9999)),
                    auto_shutdown=_flag(cfg, "auto_shutdown", False),
+                   skip_intro_auto=_flag(cfg, "skip_intro_auto", False),
                    auto_crop=_flag(cfg, "auto_crop", False),
                    auto_deinterlace=_flag(cfg, "auto_deinterlace", False))
 
@@ -261,6 +264,24 @@ class TrackSettings:
     def from_config(cls, cfg: dict) -> "TrackSettings":
         return cls(audio_by_file=_track_map(cfg.get("audio_track_by_file")),
                    subtitle_by_file=_track_map(cfg.get("subtitle_track_by_file")))
+
+
+@dataclass(frozen=True)
+class SubtitleSettings:
+    """How a local film's subtitle file is chosen."""
+
+    mode: str = "auto"                       # off | auto | pick | embedded
+    path: str = ""                           # the picked file when mode is "pick"
+    search_folders: tuple[str, ...] = ()     # subtitle_search bounds and validates these
+    preferred_languages: tuple[str, ...] = ()
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "SubtitleSettings":
+        mode, path = cfg.get("subs", "auto"), cfg.get("subs_path")
+        return cls(mode=mode if isinstance(mode, str) else "auto",
+                   path=path if isinstance(path, str) else "",
+                   search_folders=_strings(cfg, "subtitle_search_folders", limit=64),
+                   preferred_languages=_strings(cfg, "preferred_subtitle_languages", limit=64))
 
 
 @dataclass(frozen=True)
@@ -407,6 +428,7 @@ class Settings:
     window: WindowSettings = WindowSettings()
     history: HistorySettings = HistorySettings()
     capture: CaptureSettings = CaptureSettings()
+    subtitles: SubtitleSettings = SubtitleSettings()
 
     @classmethod
     def from_config(cls, cfg: object) -> "Settings":
@@ -419,4 +441,5 @@ class Settings:
                    tracks=TrackSettings.from_config(data),
                    window=WindowSettings.from_config(data),
                    history=HistorySettings.from_config(data),
-                   capture=CaptureSettings.from_config(data))
+                   capture=CaptureSettings.from_config(data),
+                   subtitles=SubtitleSettings.from_config(data))

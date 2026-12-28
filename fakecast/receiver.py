@@ -79,8 +79,11 @@ class FakeCastReceiver:
         self._media_session_id = 1
         self._media_state = "IDLE"
         self._current_time = 0.0
+        self._ended_while_paused = False
         self._volume = 0.5
         self._muted = False
+        self._stream_volume = 1.0  # the media session's own, separate from the TV's
+        self._stream_muted = False
         self._content_id = "http://127.0.0.1/fake.mp4"
         self._content_type = "video/mp4"
         self._duration = 120.0
@@ -96,6 +99,8 @@ class FakeCastReceiver:
         self.drop_commands: set[str] = set()
         self.segment_delay = 0.0
         self.fetch_timeout = 2.0  # per-request HLS fetch timeout (HlsFetcher allows 0.1-10 s)
+        self.follow_live = False  # keep re-reading a live playlist, as a real player does
+        self.segments_played: list[tuple[float, float]] = []  # (monotonic time, position after it)
         self.media_fetch_results: list[FetchResult] = []
         self.media_fetch_errors: list[str] = []
 
@@ -408,12 +413,19 @@ class FakeCastReceiver:
         """Inject one unsolicited media event into every connected sender."""
         if not isinstance(status, dict):
             raise ValueError("media status must be an object")
+        self._emit_media_rows([dict(status)])
+
+    def emit_empty_media_status(self) -> None:
+        """Report no media snapshot without changing the simulated playback."""
+        self._emit_media_rows([])
+
+    def _emit_media_rows(self, rows: list[dict[str, Any]]) -> None:
         with self._lock:
             clients = list(self._clients)
         notice = CastMessage()
         notice.source_id = "*"
         notice.destination_id = "fake-transport-1"
-        event = {"type": "MEDIA_STATUS", "status": [dict(status)]}
+        event = {"type": "MEDIA_STATUS", "status": rows}
         for client in clients:
             self._send(client, notice, NS_MEDIA, dict(event))
 
@@ -471,17 +483,24 @@ class FakeCastReceiver:
         with self._lock:
             if self._stopped.is_set():
                 return
+            if message_type == "SET_VOLUME" and data.get("mediaSessionId") != self._media_session_id:
+                # Real receivers refuse a media command that names no live media session.
+                self._send(client, request, NS_MEDIA, {"type": "INVALID_REQUEST",
+                                                       "reason": "INVALID_MEDIA_SESSION_ID"})
+                return
             if message_type == "LOAD":
                 self._fetch_cancelled.set()
                 self._fetch_cancelled = threading.Event()
+                self._stream_volume, self._stream_muted = 1.0, False  # a new session
                 self._media_state = "BUFFERING" if fetch_hls else "PLAYING"
+                self._ended_while_paused = False
                 self._current_time = 0.0
                 if isinstance(media, dict):
                     self._content_id = str(media.get("contentId", self._content_id))
                     self._content_type = str(media.get("contentType", self._content_type))
                     self._duration = float(media.get("duration", self._duration))
             elif message_type == "PLAY":
-                self._media_state = "PLAYING"
+                self._media_state = "IDLE" if self._ended_while_paused else "PLAYING"
             elif message_type == "PAUSE":
                 self._media_state = "PAUSED"
             elif message_type == "STOP":
@@ -489,12 +508,12 @@ class FakeCastReceiver:
                 self._media_state = "IDLE"
                 self._current_time = 0.0
             elif message_type == "SET_VOLUME":
-                # supportedMediaCommands advertises stream volume, so honour its level;
-                # the fake models one volume, reported in both status namespaces.
+                # supportedMediaCommands advertises stream volume, so honour it. It is
+                # the session's own level: the TV's volume does not move.
                 volume = data.get("volume", {})
                 if isinstance(volume, dict):
-                    self._volume = float(volume.get("level", self._volume))
-                    self._muted = bool(volume.get("muted", self._muted))
+                    self._stream_volume = float(volume.get("level", self._stream_volume))
+                    self._stream_muted = bool(volume.get("muted", self._stream_muted))
             elif message_type == "SEEK":
                 if not self.unsupported_seek:
                     self._current_time = float(data.get("currentTime", self._current_time))
@@ -511,10 +530,13 @@ class FakeCastReceiver:
                 "playerState": "IDLE" if message_type == "SEEK" and self.unsupported_seek
                 else self._media_state,
                 "supportedMediaCommands": 11 if self.unsupported_seek else 15,
-                "volume": {"level": self._volume, "muted": self._muted},
+                "volume": {"level": self._stream_volume, "muted": self._stream_muted},
             }
             if message_type == "SEEK" and self.unsupported_seek:
                 status["idleReason"] = "ERROR"
+            elif message_type == "PLAY" and self._ended_while_paused:
+                status["idleReason"] = "FINISHED"
+                self._ended_while_paused = False
             # Serialize status publication with accepted LOAD/STOP transitions.
             # The fake's client sockets have a bounded timeout.
             self._send(client, request, NS_MEDIA, {"type": "MEDIA_STATUS", "status": [status]})
@@ -533,8 +555,8 @@ class FakeCastReceiver:
         cancelled: threading.Event,
     ) -> None:
         with self._lock:
-            delay, timeout = self.segment_delay, self.fetch_timeout
-        fetcher = HlsFetcher(timeout=timeout, segment_delay=delay, cancelled=cancelled)
+            delay, timeout, follow = self.segment_delay, self.fetch_timeout, self.follow_live
+        fetcher = HlsFetcher(timeout=timeout, segment_delay=delay, cancelled=cancelled, follow=follow)
         try:
             result = fetcher.fetch(
                 content_id,
@@ -559,8 +581,13 @@ class FakeCastReceiver:
                 if not self._fetch_is_current(cancelled):
                     return
                 self.media_fetch_results.append(result)
-                self._media_state = "IDLE" if result.ended else "PLAYING"
-                status = self._media_status("FINISHED" if result.ended else None)
+                # A paused receiver stays paused; the end is reported once it resumes.
+                paused = self._media_state == "PAUSED"
+                if paused:
+                    self._ended_while_paused = result.ended
+                else:
+                    self._media_state = "IDLE" if result.ended else "PLAYING"
+                status = self._media_status("FINISHED" if result.ended and not paused else None)
                 self._send(client, request, NS_MEDIA, {"type": "MEDIA_STATUS", "status": [status]})
                 self._broadcast_media_status(client, status)
         finally:
@@ -579,8 +606,10 @@ class FakeCastReceiver:
         with self._lock:
             if not self._fetch_is_current(cancelled):
                 return
-            self._current_time = duration
-            self._media_state = "PLAYING"
+            self.segments_played.append((time.monotonic(), duration))
+            if self._media_state != "PAUSED":  # an acknowledged PAUSE holds the position
+                self._current_time = duration
+                self._media_state = "PLAYING"
             status = self._media_status()
             self._send(client, request, NS_MEDIA, {"type": "MEDIA_STATUS", "status": [status]})
             self._broadcast_media_status(client, status)
@@ -598,7 +627,7 @@ class FakeCastReceiver:
                 "mediaSessionId": self._media_session_id,
                 "playerState": self._media_state,
                 "supportedMediaCommands": 15,
-                "volume": {"level": self._volume, "muted": self._muted},
+                "volume": {"level": self._stream_volume, "muted": self._stream_muted},
             }
             if idle_reason:
                 status["idleReason"] = idle_reason

@@ -1,6 +1,7 @@
 """Rich identity and orientation-aware artwork without new playback authority."""
 from __future__ import annotations
 
+import js_slice
 import io
 import os
 import shutil
@@ -13,10 +14,8 @@ import portal_page_js
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_rich_identity_preserves_evidence_and_reconciles_without_replacing_badges():
     source = portal_page_js.JS
-    title = source[source.index("function nowPlayingTitle("):
-                   source.index("// Live card view (#2076)")]
-    helper = source[source.index("function renderNowIdentity("):
-                    source.index("function projectPosition(")]
+    title = js_slice.functions(source, "nowPlayingTitle")
+    helper = js_slice.functions(source, "renderNowIdentity")
     harness = r"""
 const assert=require("node:assert/strict");
 const els={};const $=id=>els[id]||=( {textContent:"",hidden:true,title:"",dataset:{},replaceChildren(...nodes){this.children=nodes;this.textContent=nodes.map(n=>n.textContent).join("")}} );

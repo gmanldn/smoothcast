@@ -38,7 +38,7 @@ let stalePage=false,uploading=false,casting=false,reloads=0,stops=0,ready=0;
 const watches=[],setInterval=fn=>watches.push(fn),clearInterval=id=>{watches[id-1]=null};
 const elements=new Map();
 const document={getElementById(id){
-  if(!elements.has(id))elements.set(id,{hidden:false,files:[],focus(){},addEventListener(){}});
+  if(!elements.has(id))elements.set(id,{hidden:false,dataset:{},files:[],focus(){},addEventListener(){}});
   return elements.get(id);
 }};
 const location={reload(){reloads++}};
@@ -62,7 +62,8 @@ stalePage=false;uploading=true;
 showUpdateNotice();
 assert.equal(reloads,1);
 assert.equal(ready,1);
-assert.equal(document.getElementById("updateNotice").hidden,false);
+assert.equal(document.getElementById("updateNotice").hidden,true);
+assert.equal(document.getElementById("updateBtn").dataset.pageRollPending,"1");
 stalePage=false;uploading=false;
 document.getElementById("videoFile").files=[{name:"selected.mp4"}];
 showUpdateNotice();

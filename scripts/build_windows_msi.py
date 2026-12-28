@@ -193,9 +193,9 @@ def stage_media(media_dir: Path | None) -> list[str]:
 
 
 def check_frozen_version() -> None:
-    """Require the actual console executable to report the canonical source version."""
+    """Require the console executable to report the canonical version and source commit."""
     cli = PAYLOAD / windows_payload.CLI_EXE
-    expected = f"SmoothCast v{release_version()}"
+    expected = f"SmoothCast v{release_version()}+g{source_revision()[:12]}"
     try:
         result = subprocess.run([str(cli), "--version"], cwd=cli.parent,
                                 stdin=subprocess.DEVNULL, capture_output=True,

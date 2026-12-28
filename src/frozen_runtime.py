@@ -7,6 +7,7 @@ Helper flags are only intercepted when the current process is frozen.
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import sys
 
 SERVER_FLAG = "--_smoothcast-hls-server"
@@ -15,6 +16,25 @@ CATT_FLAG = "--_smoothcast-catt"
 
 def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
+
+
+BUILD_COMMIT_FILE = "build_commit.txt"
+
+
+def build_commit() -> str | None:
+    """Source commit that ``build_release.py`` baked inside this bundle, else None.
+
+    Read only from the bundle's own data directory: a ``.git`` or marker planted
+    beside an installed payload must never name the running code (#533).
+    """
+    root = getattr(sys, "_MEIPASS", None)
+    if not is_frozen() or not root:
+        return None
+    try:
+        revision = (Path(root) / BUILD_COMMIT_FILE).read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return None
+    return revision if re.fullmatch(r"[0-9a-f]{40}", revision) else None
 
 
 def server_command(source_script: Path) -> list[str]:

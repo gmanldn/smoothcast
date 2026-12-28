@@ -255,7 +255,8 @@ def test_masthead_tagline_uses_shared_separator_spacing_and_desktop_optical_offs
     assert '#appBar .site-tagline::before{content:"-";flex:none}' in layout
     assert '@media(min-width:761px){#appBar .site-tagline{position:relative;top:.2em}}' in layout
     assert '#appBar .site-tagline::before{content:"- "' not in finish
-    assert layout in assembled_page
+    import ui_scale
+    assert ui_scale.snap_css(layout) in assembled_page  # served on the one page scale (#9854)
 
 
 def test_owner_navigation_order_has_find_third_in_assembled_room(assembled_page):
@@ -394,8 +395,12 @@ def test_live_unified_surface_retains_all_identity_and_preview_features(assemble
     for identity in ("title", "nowSummary", "nowTech", "nowFilename", "nowApp",
                      "receiver", "nowDetails", "nowLinks", "idleHint"):
         assert description in doc.ancestors(doc.one(id=identity)), identity
-    for identity in ("livePoster", "nowArt", "localPreview"):
+    for identity in ("livePoster", "nowArt"):
         assert doc.nodes[doc.one(id=identity)]["parent"] == surface, identity
+    # The queued-playback disclosure lives in the strip below the controls (#9392).
+    assert doc.nodes[doc.one(id="localPreview")]["parent"] == doc.one(id="livePlaybackExtras")
+    assert surface not in doc.ancestors(doc.one(id="localPreview"))
+    assert doc.one(**{"class": "np-control-deck"}) < doc.one(id="localPreview") < doc.one(id="npFine")
     assert doc.one(id="localPreview") in doc.ancestors(doc.one(id="localPreviewVideo"))
     timeline = doc.one(**{"class": "np-timeline"})
     assert surface not in doc.ancestors(timeline)
@@ -407,10 +412,13 @@ def test_live_unified_surface_retains_all_identity_and_preview_features(assemble
 # Independent owner-approved inventory: never discover membership by asking
 # for the very styling hook whose accidental removal we need to detect.
 _LIVE_ACTION_GROUPS = (
-    ("quickCastCard", "id", ("uploadCastNow", "openLocalNow", "homeChooseScreen",
-                             "homeAddToggle", "identifyExternal")),
-    ("actions np-transport", "data-action", ("previous", "play_pause", "next", "stop")),
-    ("actions np-secondary", "id", ("seekBackTen", "seekForwardTen", "toggleMute", "pictureOpen")),
+    # Owner order: Add to Up Next precedes the TV destination (#9406).
+    ("quickCastCard", "id", ("uploadCastNow", "openLocalNow", "homeAddToggle",
+                             "homeChooseScreen", "identifyExternal", "liveLinkGo")),
+    ("actions np-transport", "data-action", ("previous", "play_pause", "stop", "next")),
+    ("actions np-skip", "id", ("seekBackTen", "seekForwardTen")),
+    ("actions np-secondary", "id", ("pictureOpen",)),
+    ("np-audio", "id", ("toggleMute",)),  # in view beside the volume slider (#9539)
 )
 _LIVE_BUTTON_PALETTE = {
     "entry_fill": "#24E3ED", "entry_fill_end": "#50ADFF",
@@ -422,7 +430,7 @@ _LIVE_BUTTON_PALETTE = {
 def _assert_live_action_membership(html):
     doc = _Document(html)
     for group, key, expected in _LIVE_ACTION_GROUPS:
-        scope = doc.one(**{"class": group}) if group.startswith("actions ") else doc.one(id=group)
+        scope = doc.one(**{"class": group}) if group.startswith(("actions ", "np-")) else doc.one(id=group)
         controls = [node["attrs"] for i, node in enumerate(doc.nodes)
                     if node["tag"] in ("button", "a") and scope in doc.ancestors(i)]
         assert tuple(row.get(key) for row in controls) == expected, f"{group}: inventory"
@@ -438,7 +446,7 @@ def _assert_live_action_membership(html):
     assert "disabled" in doc.nodes[doc.one(id="identifyExternal")]["attrs"], "ID unavailable initially"
     persistent = [node["attrs"].get("data-action") for node in doc.nodes
                   if "data-entry-paint" in node["attrs"]]
-    assert persistent == ["previous", "play_pause", "next", "stop"], "persistent primary inventory"
+    assert persistent == ["previous", "play_pause", "stop", "next"], "persistent primary inventory"
 
 
 def _assert_live_button_palette(palette):
@@ -604,7 +612,7 @@ def _assert_masthead_height_authority(css):
     assert clean.count(MASTHEAD_HEIGHT_CSS) == 1, "canonical height block"
     assert not re.search(r"--bar-h\s*:", clean.replace(MASTHEAD_HEIGHT_CSS, "")), "competing height declaration"
     assert re.findall(r"--bar-h\s*:\s*(\d+px)", MASTHEAD_HEIGHT_CSS) == [
-        "92px", "92px", "76px", "112px", "112px"], "owner height inventory"
+        "92px", "92px", "76px", "112px", "112px", "100px"], "owner height inventory"
     assert "@media(max-width:960px)" in MASTHEAD_HEIGHT_CSS
     assert "@media(max-width:760px)" in MASTHEAD_HEIGHT_CSS
     assert "@media(max-width:560px)" in MASTHEAD_HEIGHT_CSS
