@@ -293,7 +293,14 @@ def test_the_next_read_lands_just_after_a_playing_track_ends():
 def test_time_from_a_receiver_change_to_the_frame_a_page_gets(stream, monkeypatch, capsys):
     """Fake receiver, real watch thread, real event stream: how late the playhead is (#4000)."""
     port = _Port({**PLAYING, "player_state": "PAUSED", "title": "Clip"})
-    model = he.ExternalPlayback()
+    model, reads, settled = he.ExternalPlayback(), [], threading.Event()
+
+    def external_info():
+        reads.append(1)
+        if len(reads) == 2:
+            settled.set()
+        return port.info
+    port.external_info = external_info
 
     def publish():
         shown = model.snapshot() or {}
@@ -316,7 +323,7 @@ def test_time_from_a_receiver_change_to_the_frame_a_page_gets(stream, monkeypatc
     watch.start()
     try:
         assert stream.wait_for(lambda s: (s.get("external") or {}).get("position") == 61.0)
-        time.sleep(3 * he.NEW_MEDIA_INTERVAL)               # past the quick read a new cast gets
+        assert settled.wait(5)                              # past the quick read a new cast gets
         change("seek with the TV remote", command=False, current_time=200.0)
         monkeypatch.setattr(he, "ACTIVE_INTERVAL", 60.0)    # from here only the early read can explain a frame
         change("one last ordinary read", command=False, current_time=250.0)
