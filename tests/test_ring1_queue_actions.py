@@ -828,7 +828,7 @@ def test_queue_contribution_dialog_actions_preserve_review_and_active_transfers(
     if node is None:
         pytest.skip("Node.js unavailable; contribution dialog contract is unverified")
     start = JS.index('const linkShortcut=$("openLinkAcquisition");')
-    controls = JS[start:JS.index('$("openFindEntry").addEventListener', start)]
+    controls = JS[start:JS.index('document.querySelectorAll("[data-home-link]")', start)]
     start = UPLOAD_JS.index("function chooseQueueUpload(){")
     upload = UPLOAD_JS[start:UPLOAD_JS.index("function recoverUnstartedCast(", start)]
     harness = r"""

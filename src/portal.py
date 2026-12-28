@@ -475,6 +475,12 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         if hostname:
             self._allowed_hosts.update({f"{hostname}.local:{port}", f"{hostname}.local"})
         self._allowed_hosts.update({f"{lan_guard.ENTRY_NAME}:{port}", lan_guard.ENTRY_NAME})
+        # Last, so a bind that fails or retries never pays for it; before serving, so the first
+        # visitor after a restart does not wait about a second for the page to be built (#10243).
+        try:
+            page_build()
+        except Exception:  # noqa: BLE001 - the room still starts; the request that needs the page reports it
+            error_log.log("The room page could not be built at start-up", exc_info=True, code="internal.unexpected")
 
     def process_request(self, request, client_address):
         if not self._connection_slots.acquire(blocking=False):

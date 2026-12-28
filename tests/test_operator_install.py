@@ -353,9 +353,10 @@ def test_service_maintenance_holds_runtime_admission(world, monkeypatch, clean, 
     monkeypatch.setattr(operator_install, "_consent_bounce", lambda _: True)
 
     def check_locked():
-        with pytest.raises(install_location.InstallBusy):
-            with install_location.playback_runtime_lock(world.root):
-                pytest.fail("worker admission was not fenced")
+        for lock in (install_location.playback_runtime_lock, install_location.bootstrap_runtime_lock):
+            with pytest.raises(install_location.InstallBusy):
+                with lock(world.root):
+                    pytest.fail(f"{lock.__name__} was not fenced")
         world.events.append("maintenance-fenced")
 
     def quiesce(*args):
@@ -370,8 +371,23 @@ def test_service_maintenance_holds_runtime_admission(world, monkeypatch, clean, 
     monkeypatch.setattr(operator_install, "_service", service)
     assert operator_install.run("linux", world.source, yes=True, clean=clean) == 0
     assert world.events.count("maintenance-fenced") == 1
-    with install_location.playback_runtime_lock(world.root):
+    with install_location.playback_admission_lock(world.root):
         pass
+
+
+@pytest.mark.parametrize("clean,persistent", [(True, False), (True, True), (False, True)])
+def test_running_bootstrap_blocks_service_maintenance(world, monkeypatch, clean, persistent):
+    """A bootstrap owns provisioning alone; its parent may be gone (#8848)."""
+    import clean_recovery
+
+    monkeypatch.setattr(install_location, "boot_service_registered", lambda _: persistent)
+    monkeypatch.setattr(operator_install, "_consent_bounce", lambda _: True)
+    touched = []
+    monkeypatch.setattr(clean_recovery, "quiesce_units", lambda *a: touched.append("quiesce"))
+    monkeypatch.setattr(operator_install, "_service", lambda *a: touched.append("service"))
+    with install_location.bootstrap_runtime_lock(world.root):
+        assert operator_install.run("linux", world.source, yes=True, clean=clean) == 1
+    assert touched == [] and world.events == ["verify"]
 
 
 def test_declined_clean_persistent_maintenance_does_not_quiesce(world, monkeypatch):
@@ -385,11 +401,21 @@ def test_declined_clean_persistent_maintenance_does_not_quiesce(world, monkeypat
     assert world.events == ["verify"]
 
 
+def test_multi_root_admission_releases_earlier_lock_on_provisioning_contention(tmp_path):
+    first, second = (tmp_path / name for name in ("a", "b"))
+    with install_location.bootstrap_runtime_lock(second):
+        with pytest.raises(install_location.InstallBusy):
+            with install_location.unpinned_playback_runtimes(first, second):
+                pytest.fail("maintenance admitted during a bootstrap")
+        with install_location.playback_admission_lock(first):
+            pass
+
+
 def test_multi_root_admission_releases_earlier_lock_on_contention(tmp_path):
     first, second = (tmp_path / name for name in ("a", "b"))
     with install_location.playback_runtime_lock(second):
         with pytest.raises(install_location.InstallBusy):
             with install_location.unpinned_playback_runtimes(first, second):
                 pytest.fail("maintenance admitted despite conflicting runtime lock")
-        with install_location.playback_runtime_lock(first):
+        with install_location.playback_admission_lock(first):
             pass
