@@ -196,6 +196,7 @@ class _Upload:
     keep_partial: bool = False
     queue_only: bool = False
     storage_only: bool = False
+    guest_upload: bool = False
     expected_sha256: str | None = None
     queue_reason: str = ""
     audio_only: bool = False
@@ -601,6 +602,8 @@ class UploadManager:
             "batch_index": upload.batch_index,
             "batch_total": upload.batch_total,
         }
+        if upload.guest_upload:
+            metadata["guest_upload"] = True
         if upload.storage_only:
             metadata["expected_sha256"] = upload.expected_sha256
             if upload.media_catalogued and upload.directory_synced:
@@ -664,6 +667,7 @@ class UploadManager:
                         or type(data.get("audio_only")) is not bool
                         or data.get("audio_only") != audio_only):
                     raise ValueError("invalid upload metadata fields")
+                guest_upload = not storage_only and data.get("guest_upload") is True
                 stored = data.get("stored", False)
                 expected = data.get("expected_sha256")
                 if (storage_only and (not isinstance(expected, str)
@@ -701,7 +705,7 @@ class UploadManager:
                         upload_id, data["owner"], name, suffix, size, partial,
                         created_at=float(created_at), last_at=float(last_at),
                         received=size, committed=size, queue_only=True if storage_only else accepted,
-                        storage_only=storage_only, expected_sha256=expected,
+                        storage_only=storage_only, expected_sha256=expected, guest_upload=guest_upload,
                         audio_only=audio_only, recovered=True, complete_path=final,
                         directory_synced=True, media_validated=True, media_catalogued=True,
                         media_digest=record.digest, cast_submitted=not storage_only,
@@ -752,7 +756,7 @@ class UploadManager:
                     created_at=float(created_at), last_at=float(last_at), last_progress=float(last_at),
                     received=committed,
                     committed=committed, queue_only=True, audio_only=audio_only,
-                    storage_only=storage_only, expected_sha256=expected,
+                    storage_only=storage_only, expected_sha256=expected, guest_upload=guest_upload,
                     recovered=True, complete_path=promoted,
                     recovered_final_digest=recovered_digest,
                     last_checkpoint=float(last_at),
@@ -1087,7 +1091,8 @@ class UploadManager:
                cast_target: str | None = None, batch: tuple[int, int] | None = None,
                supersede_pending: bool = False, rtt_ms: object = None,
                throughput_bps: object = None, storage_only: bool = False,
-               expected_sha256: str | None = None, mp4_boxes: object = None) -> dict:
+               expected_sha256: str | None = None, mp4_boxes: object = None,
+               guest_upload: bool = False) -> dict:
         if type(storage_only) is not bool or (storage_only and cast_target is not None):
             raise UploadError(400, "Invalid storage-only upload intent")
         if (storage_only and (not isinstance(expected_sha256, str)
@@ -1177,6 +1182,7 @@ class UploadManager:
                              last_checkpoint=now,
                              queue_only=bool(queue_only or audio_only), storage_only=storage_only,
                              expected_sha256=expected_sha256,
+                             guest_upload=not storage_only and guest_upload is True,
                              queue_reason="cast_lane_busy" if queue_only and not requested_queue else "",
                              audio_only=audio_only, cast_target=cast_target if not (queue_only or audio_only) else None,
                              index_plan=mp4_index.plan(mp4_boxes, size_value) if suffix in _INDEXED_SUFFIXES and mp4_boxes is not None else mp4_index.UNUSABLE)

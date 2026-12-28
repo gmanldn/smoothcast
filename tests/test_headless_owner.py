@@ -168,7 +168,7 @@ def test_finish_with_autonext_plays_the_next_queue_item():
 
 
 def test_finish_without_a_next_item_goes_idle_and_keeps_the_receiver():
-    o, r, status, rw = watched_owner()  # desktop default: autonext off
+    o, r, status, rw = watched_owner(settings=lambda: {"autonext": False})
     o.handle("play", {"media": "a"})
     status.on_event(rw.WatchEvent(rw.FINISHED, "a"))
     pb = o.snapshot()["playback"]

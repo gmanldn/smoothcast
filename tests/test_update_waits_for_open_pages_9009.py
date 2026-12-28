@@ -82,6 +82,39 @@ def test_the_limit_releases_the_restart_even_as_newer_builds_arrive(logged):
     assert logged.count("Update bounce no longer deferred: reason=page_open_limit") == 1
 
 
+def test_playback_and_transfers_pause_the_page_hold(logged):
+    """#9045, owner 28 Dec: a page keeps its idle hour when a film ends, and gets no more than that."""
+    clock, live = Clock(), [False]
+    runner, inner, quits = _runner(clock, lambda: True, busy=lambda: live[0])
+
+    def run(seconds):
+        for _ in range(seconds // 60):
+            clock.now += 60
+            runner.check()
+
+    runner.check()
+    run(1800)
+    for _ in range(2):  # two films: each pauses the hour, neither refills it
+        live[0] = True
+        runner.check()
+        run(3 * 3600)
+        live[0] = False
+        runner.check()
+        run(600)
+        assert quits == []
+    inner.check = lambda: {"discovery_failed": True}  # nothing advances, the page still waits
+    live[0] = True
+    run(3 * 3600)
+    live[0] = False
+    run(60)
+    inner.check = lambda: None
+    run(480)
+    assert quits == []
+    run(120)
+    assert quits == [TIP]
+    assert logged.count("Update bounce no longer deferred: reason=page_open_limit") == 1
+
+
 def test_the_limit_never_restarts_over_a_cast():
     clock, casting = Clock(), [False]
     runner, _, quits = _runner(clock, lambda: True, busy=lambda: casting[0])

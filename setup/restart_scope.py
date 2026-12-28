@@ -40,7 +40,9 @@ _IDENTITY_NAMES = frozenset({"MAJOR", "MINOR", "PATCH", "BUILD_ALLOCATION"})
 _IDENTITY_CONSTANT = "__smoothcast_identity__"
 # Conservative allowlist: a changed path is non-loaded ONLY when it matches one
 # of these. Everything else is loaded. Do not widen here without evidence.
-_NON_LOADED_PREFIXES = ("docs/", "tests/", ".github/", ".kilo/")
+_NON_LOADED_PREFIXES = ("docs/", "tests/", ".github/", ".kilo/", "scripts/ci/", "packaging/")
+# Owner ruling 28 Dec 2026 (#1973 item 4). test_restart_scope.py fails if the app starts using these.
+_NON_LOADED_FILES = frozenset({"LICENSE", ".dockerignore", "data/parity.yml", "data/mesh_basics.yml"})
 
 ReadBytes = Callable[[str], "bytes | None"]
 
@@ -166,7 +168,7 @@ def _version_matches(raw: object, entry: tuple[int, str]) -> bool:
 
 def _non_loaded(path: str) -> bool:
     """True only for the conservative non-loaded allowlist (case-sensitive)."""
-    if path == "LICENSE" or ("/" not in path and path.endswith(".md")):
+    if path in _NON_LOADED_FILES or ("/" not in path and path.endswith(".md")):
         return True
     return path.startswith(_NON_LOADED_PREFIXES)
 

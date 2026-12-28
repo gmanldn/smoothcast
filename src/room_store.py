@@ -23,6 +23,8 @@ import secrets
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 
+from room_events import index_beside
+
 ADD, REMOVE, MOVE, CLEAR = "add", "remove", "move", "clear"
 
 # Retry horizon (#6043): the store answers a repeated command key from memory for the
@@ -48,6 +50,8 @@ class Command:
     title: str = ""                # add only
     index: int = -1                # move target / add position (-1 = end)
     base_revision: int | None = None   # reject if the queue moved on; None = no fence
+    # Move only: ("before" | "after", item id) choices, best first, used instead of ``index``.
+    beside: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -388,7 +392,14 @@ class RoomStore:
                 return Result(False, "unknown_item")
         elif cmd.kind != CLEAR:
             return Result(False, "unknown_command")
-        event = Event(self.revision + 1, cmd.kind, cmd.item, cmd.title, cmd.index)
+        index = cmd.index
+        if cmd.kind == MOVE and cmd.beside:
+            # Resolved here, at commit, so the log still holds a plain index (#9371).
+            target = index_beside([entry[0] for entry in self._fold()[0]], cmd.item, cmd.beside)
+            if target is None:
+                return Result(False, "neighbour_gone")
+            index = target
+        event = Event(self.revision + 1, cmd.kind, cmd.item, cmd.title, index)
         # Commit boundary: an event is committed only once durably journaled, so a
         # failed write never diverges the in-memory queue from the log (#1231).
         if self._segment_pending and not self.compact():

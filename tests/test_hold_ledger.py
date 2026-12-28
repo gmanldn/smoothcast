@@ -337,3 +337,35 @@ def test_a_metadata_refusal_gets_rebuild_steps_and_other_refusals_keep_the_gener
     assert "a separate commit touching src/version.py or CHANGELOG.md is refused for good" in other
     unknown = h.owner_comment(7, entry)   # no branch known: still nothing a shell would redirect
     assert "<" not in "".join(line for line in unknown.splitlines() if line.startswith(("git push", "python3")))
+
+
+def test_metadata_hold_reopens_once_after_coordinator_policy_update(tmp_path, monkeypatch):
+    path = tmp_path / h.HOLDS_NAME
+    reason = "source tree changes generated metadata: version or changelog. stale allocation"
+    monkeypatch.setattr(h, "_METADATA_POLICY_ID", "a" * 64)
+    old = h.record(path, 7, HEAD, reason, 10.0, certain=True)
+    h.mark_notified(path, 7, HEAD)
+    assert old["metadata_policy_id"] == "a" * 64
+    assert h.suppressed(path, 7, HEAD, 11.0)
+    monkeypatch.setattr(h, "_METADATA_POLICY_ID", "b" * 64)
+    assert h.suppressed(path, 7, HEAD, 11.0) is None
+    again = h.record(path, 7, HEAD, reason, 12.0, certain=True)
+    assert again["metadata_policy_id"] == "b" * 64
+    assert again["notified"] and again["count"] == 2 and again["since"] == 10.0
+    assert h.suppressed(path, 7, HEAD, 13.0)
+
+
+def test_legacy_metadata_hold_is_rechecked_but_other_holds_are_not(tmp_path, monkeypatch):
+    path = tmp_path / h.HOLDS_NAME
+    reason = "source tree changes generated metadata: version or changelog."
+    monkeypatch.setattr(h, "_METADATA_POLICY_ID", "a" * 64)
+    legacy = {"head": HEAD, "reason": reason, "count": 8, "since": 1.0, "last": 2.0, "certain": True}
+    other = {"head": HEAD, "reason": "source history changes generated metadata: hand edit",
+             "count": 8, "since": 1.0, "last": 2.0, "certain": True}
+    h.store({"7": legacy, "8": other, "9": {**legacy, "approvals": ""},
+             "10": {**legacy, "retirements": ""},
+             "11": {**legacy, "hosted": {"tests": [], "url": ""}}}, path)
+    assert h.suppressed(path, 7, HEAD, 3.0) is None
+    assert all(h.suppressed(path, n, HEAD, 3.0) for n in (8, 9, 10, 11))
+    monkeypatch.setattr(h, "_METADATA_POLICY_ID", None)
+    assert h.suppressed(path, 7, HEAD, 3.0) == legacy

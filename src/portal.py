@@ -996,7 +996,10 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         if (not isinstance(command_id, str)
                 or re.fullmatch(r"[A-Za-z0-9:_.-]{1,128}", command_id) is None):
             return 400, "Queue command ID is invalid"
-        if (isinstance(revision, bool) or not isinstance(revision, int)
+        # A neighbour move is resolved when it commits, so it needs no fence (#9371).
+        neighbour_move = portal_queue_http.is_neighbour_move(body)
+        if not (neighbour_move and revision is None) and (
+                isinstance(revision, bool) or not isinstance(revision, int)
                 or not 0 <= revision < 2**63):
             return 400, "Queue revision is invalid"
         try:
@@ -1029,9 +1032,13 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 try:
                     payload = ({**body, "_portal_auth_key": session_key}
                                if session_key is not None else body)
+                    if neighbour_move:
+                        # With no fence to refuse a late retry, the store must know it too.
+                        payload = {**payload, "_portal_command_key": hashlib.sha256(
+                            f"{participant_id}\n{command_id}".encode()).hexdigest()}
                     message = self.dispatch(action, payload)
                     status, result = 202, (
-                        message if isinstance(message, queue_duplicate.QueueNotice)
+                        message if isinstance(message, (queue_duplicate.QueueNotice, portal_queue_http.MoveNotice))
                         else str(message or "Queue updated"))
                 except PortalRequestError as exc:
                     status, result = exc.status, exc.message
@@ -1039,12 +1046,13 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                     status, result = 503, "SmoothCast could not accept that queue edit. Retry the action."
                 if status >= 400:
                     command_trace.stage("rejected", code=status)
-            self.room.record(participant_id, "action", {
-                "action": action, "id": body.get("id"),
-                "outcome": ("accepted" if status < 400 else
-                            "uncertain" if status >= 500 else "rejected"),
-                "reason": room_activity.reason_for_status(status),
-            }, command_id=command_id)
+            if getattr(result, "moved", True):  # a move that kept its place is not news
+                self.room.record(participant_id, "action", {
+                    "action": action, "id": body.get("id"),
+                    "outcome": ("accepted" if status < 400 else
+                                "uncertain" if status >= 500 else "rejected"),
+                    "reason": room_activity.reason_for_status(status),
+                }, command_id=command_id)
             self._queue_command_cache[key] = (
                 now + QUEUE_COMMAND_TTL, fingerprint, status, result,
             )
@@ -2360,7 +2368,7 @@ class _Handler(BaseHTTPRequestHandler):
                     self.client_address[0], queue_only=queue_only, cast_target=cast_target if not queue_only else None,
                     batch=batch, supersede_pending=bool(cast_target and not queue_only),
                     storage_only=storage_only, expected_sha256=digest,
-                    mp4_boxes=body.get("mp4_boxes"))
+                    mp4_boxes=body.get("mp4_boxes"), guest_upload=not self.server.session_is_host(token))
                 key = self.server._session_key(token)
                 if not self.server.session_key_active(key):
                     self.server.uploads.revoke_owner_keys({key})
@@ -2856,6 +2864,8 @@ class _Handler(BaseHTTPRequestHandler):
                             "queue_command_id": queue_reply.queue_command_id,
                             **({"duplicate": queue_reply.duplicate}
                                if queue_reply.duplicate else {}),
+                            **({"moved": queue_reply.moved}
+                               if queue_reply.moved is not None else {}),
                         })
                     if action in {"next", "previous", "queue_play"}:
                         try:

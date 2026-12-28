@@ -6,7 +6,7 @@ As of 2026-12-26, develop at `11f28361f`. Whether a person using today's web pro
 
 `delivered` means a test through the daemon or a browser journey proves it. `partial` means some of it works, or it works without that proof. `module-only` means code exists that the product does not reach. Reached means importable from the daemon or web entry points, traced statically; issue states are as of the date above. Real TVs and phones were not used.
 
-**All rows:** delivered: 4, partial: 21, module-only: 29, lost at desktop retirement: 1, not built: 7, deferred by owner: 6
+**All rows:** delivered: 4, partial: 21, module-only: 28, lost at desktop retirement: 1, not built: 8, deferred by owner: 6
 
 ## 1. Zero-friction access
 
@@ -58,7 +58,7 @@ partial: 1, module-only: 3
 
 | Item | Issue | Status | Modules | Reached | Evidence and gaps |
 |---|---|---|---|---|---|
-| Graceful drain | [#426](https://github.com/gmanldn/smoothcast/issues/426) closed (not planned) | module-only | `drain`, `sleep_inhibit` | no |  |
+| Graceful drain | [#10056](https://github.com/gmanldn/smoothcast/issues/10056) open | module-only | `drain`, `sleep_inhibit` | no | Planned for 2.10. Owner approval of the handoff plan is pending. |
 | Wake on demand | [#427](https://github.com/gmanldn/smoothcast/issues/427) open | module-only | `wake_on_lan` | no |  |
 | Energy-aware node choice | [#428](https://github.com/gmanldn/smoothcast/issues/428) closed | module-only | `energy_aware`, `mesh_cast_planner` | no |  |
 | Updates that do not interrupt playback | [#138](https://github.com/gmanldn/smoothcast/issues/138) closed (not planned) | partial | `portal_update_http`, `portal_update_install` | yes | Restart waits for viewers (tests/test_update_waits_for_viewers.py); no daemon journey through a whole update. |
@@ -125,7 +125,7 @@ partial: 2, module-only: 4
 
 ## A day in the life
 
-partial: 3, module-only: 4, not built: 2
+partial: 3, module-only: 3, not built: 3
 
 | Item | Issue | Status | Modules | Reached | Evidence and gaps |
 |---|---|---|---|---|---|
@@ -136,5 +136,5 @@ partial: 3, module-only: 4, not built: 2
 | Quiet hours cap volume and block films | [#375](https://github.com/gmanldn/smoothcast/issues/375) open | module-only | `house_rules`, `kids_limits` | no |  |
 | Guests join by QR, share songs, one computer transcodes | [#382](https://github.com/gmanldn/smoothcast/issues/382) open | partial | `portal`, `portal_uploads` | yes | Joining, uploading and the queue work; share-from-app and transcode on another node do not. |
 | Movie vote and watch-along | [#392](https://github.com/gmanldn/smoothcast/issues/392) open | module-only | `movie_poll`, `sync_session` | no |  |
-| Another computer takes over a stream | [#426](https://github.com/gmanldn/smoothcast/issues/426) closed (not planned) | module-only | `drain` | no |  |
+| Another computer takes over a stream | [#10056](https://github.com/gmanldn/smoothcast/issues/10056) open | not built | `drain` | no | Planned for 2.10. Owner approval of the handoff plan is pending. |
 | Guest names, uploads and votes expire | none | partial | `portal`, `portal_uploads` | yes | Sessions expire after eight hours; expiry of uploads and votes was not verified. |

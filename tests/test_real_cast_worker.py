@@ -159,6 +159,64 @@ def test_real_worker_launch_refuses_unconsented_or_test_lan(monkeypatch):
         create_worker(TARGET, "192.0.2.1:8009")
 
 
+FAKE_ENGINE = """
+import json, os, paths
+records = [json.loads(p.read_text()) for p in (paths.state_dir() / "media-reservations").glob("*")]
+AT_IMPORT = {"env": os.environ.get(paths.MEDIA_WORKER_ENV), "records": records}
+class CastReceiverPort:
+    def __init__(self, address, *, reservation):
+        self.address, self.reservation = address, reservation
+"""
+
+LAUNCH = """
+import json, os, sys
+from cast_real_worker import create_worker
+from media_worker_reservation import TargetReserved
+try:
+    worker = create_worker(sys.argv[1], "127.0.0.1:8009")
+except TargetReserved:
+    print(json.dumps({"refused": True, "engine": "cast_receiver_port" in sys.modules}))
+else:
+    import cast_receiver_port as engine
+    print(json.dumps({"import": engine.AT_IMPORT, "address": worker.port.address,
+                      "claim": worker.port.reservation.receipt.worker, "row": worker.row,
+                      "current": worker.port.reservation.is_current(), "pid": os.getpid()}))
+"""
+
+
+def test_create_worker_reserves_then_scopes_then_imports_the_engine(tmp_path):
+    """The engine reads its namespace at import, so claim and scope must come first (#8269)."""
+    import json
+    import paths
+
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    (fake / "cast_receiver_port.py").write_text(FAKE_ENGINE, encoding="utf-8")
+    src = Path(__file__).resolve().parents[1] / "src"
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    env = {**os.environ, REAL_FLAG: "1", "SMOOTHCAST_TEST_CONTEXT": "1", "HOME": str(home),
+           "USERPROFILE": str(home), "XDG_STATE_HOME": str(home / "state"),
+           "APPDATA": str(home),
+           "PYTHONPATH": os.pathsep.join((str(fake), str(src)))}
+    env.pop(paths.MEDIA_WORKER_ENV, None)
+
+    def launch(target):
+        done = subprocess.run([sys.executable, "-c", LAUNCH, target], env=env, cwd=tmp_path,
+                              capture_output=True, text=True, timeout=30)
+        assert done.returncode == 0, done.stderr
+        return json.loads(done.stdout)
+
+    first = launch(TARGET)
+    assert first["import"]["records"] == [
+        {"schema": 1, "pid": first["pid"], "target": TARGET, "worker": first["claim"]}]
+    assert first["import"]["env"] == first["claim"]
+    assert first["address"] == "127.0.0.1:8009" and first["current"] is True
+    assert first["row"]["receiver"] == "cast:" + TARGET and first["row"]["generation"] == 0
+    # The dead worker's record still owns the TV: a new worker never reaches the engine.
+    assert launch(TARGET) == {"refused": True, "engine": False}
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="real IPC owner proof is Linux-only")
 def test_real_worker_private_ipc_survives_controller_reattach():
     from test_cast_agent import Agent as Sandbox, _wait, _connect
