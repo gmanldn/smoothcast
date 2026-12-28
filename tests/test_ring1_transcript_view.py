@@ -189,6 +189,36 @@ def test_rollup_uses_word_timing_and_keeps_unknown_speech():
     assert "includes estimates from caption spans" in out["text"]
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_stopped_copy_keeps_speaker_names_and_silence_clears_highlight():
+    script = portal_transcript_view._SCRIPT
+    harness = _HARNESS[:_HARNESS.index("(async()=>{")] + r"""
+(async()=>{
+  reply.names={"0":"Anna"};reply.position=2;
+  await get("transcriptOpen").handlers.click();
+  const section=()=>get("transcriptList").children.find(n=>n.className.startsWith("section"));
+  const first=section().children[1];
+  const active=first.attrs["aria-current"];
+  reply={...reply,from:4,cues:[],position:4.5};await timer();
+  const silent=first.attrs["aria-current"]===undefined;
+  reply={token:0,from:0,total:0,state:"ready",can_control:true,cues:[],position:null,names:{"0":"Wrong"}};
+  await timer();await get("transcriptCopy").handlers.click();
+  const retained=saved[0],renameHidden=get("transcriptNames").hidden;
+  reply={token:8,from:0,total:1,state:"finished",can_control:true,begins:0,covered:4,
+    cues:[cue(0,4,"new",0)],position:1,names:{"0":"Bo"}};
+  await timer();
+  console.log(JSON.stringify({active,silent,retained,renameHidden,head:section().children[0].textContent}));
+})();
+"""
+    source = f"const SCRIPT={json.dumps(script)};\n{harness}"
+    done = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=30, check=True)
+    out = json.loads(done.stdout)
+    assert out["active"] == "true" and out["silent"]
+    assert "Anna: 8.0 s" in out["retained"] and "Wrong" not in out["retained"]
+    assert out["renameHidden"]
+    assert out["head"].startswith("Bo ·")
+
+
 def test_a_stop_is_remembered_for_this_cast_only(room):
     ask = {"_portal_auth_key": "host", "_portal_host": True}
 
