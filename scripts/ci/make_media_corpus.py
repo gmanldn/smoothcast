@@ -10,13 +10,17 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import platform
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 from typing import NamedTuple
 
 SECONDS = "10"
+MAX_SECONDS = 90  # on a two-core runner (#9201)
+MIN_GENERATED = 10
 _ASS = (
     "[Script Info]\nScriptType: v4.00+\n\n[Events]\n"
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
@@ -220,12 +224,34 @@ def generate(out: Path, only: set[str] | None = None) -> dict:
     return manifest
 
 
+def system() -> str:
+    """The system a result was measured on, e.g. ``Ubuntu 24.04.1 LTS x86_64``."""
+    try:
+        name = platform.freedesktop_os_release().get("PRETTY_NAME", "Linux")
+    except OSError:  # not Linux, or no os-release file
+        name = f"{platform.system()} {platform.release()}"
+    return f"{name} {platform.machine()}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", required=True, type=Path, help="directory for the media")
-    manifest = generate(parser.parse_args(argv).out)
+    parser.add_argument("--limit", type=float, metavar="SECONDS",
+                        help=f"fail if building takes longer; the target is {MAX_SECONDS} on two cores")
+    args = parser.parse_args(argv)
+    began = time.monotonic()
+    manifest = generate(args.out)
+    took = time.monotonic() - began
     for entry in manifest["files"]:
         print(entry["name"], "ok" if entry["generated"] else entry["reason"])
+    made = sum(entry["generated"] for entry in manifest["files"])
+    print(f"{made} of {len(manifest['files'])} files in {took:.1f} s on {system()}")
+    if made < MIN_GENERATED:
+        print(f"fewer than {MIN_GENERATED} files were generated", file=sys.stderr)
+        return 1
+    if args.limit is not None and took > args.limit:
+        print(f"took longer than {args.limit:g} s", file=sys.stderr)
+        return 1
     return 0
 
 
