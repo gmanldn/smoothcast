@@ -149,10 +149,31 @@ def voice_of(voices, samples, segment) -> "int | None":
     return voices.label(samples[max(0, int(start * RATE)):int(end * RATE)])
 
 
+def word_spans(segment):
+    """Union of recognised word intervals, or None when timing is unavailable."""
+    words = getattr(segment, "words", None)
+    if not words:
+        return None
+    try:
+        spans = [(float(word.start), float(word.end)) for word in words]
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+    if any(not math.isfinite(a) or not math.isfinite(b) or b <= a for a, b in spans):
+        return None
+    merged = []
+    for first, last in sorted(spans):
+        if merged and first <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(last, merged[-1][1]))
+        else:
+            merged.append((first, last))
+    return merged
+
+
 def cues(segments, offset: float, language: str, label=None):
     """Recognised segments in film time, long ones split at words so none is cut off."""
     for segment in segments:
         speaker = label(segment) if label else None
+        spans = word_spans(segment)
         start, end = offset + float(segment.start), offset + float(segment.end)
         words = segment.text.split()
         wanted = max(math.ceil((end - start) / CUE_SECONDS),
@@ -165,6 +186,9 @@ def cues(segments, offset: float, language: str, label=None):
                    "text": " ".join(words[part * len(words) // parts:(part + 1) * len(words) // parts]),
                    "language": language,
                    "confidence": math.exp(min(0.0, float(segment.avg_logprob)))}
+            if spans is not None:
+                cue["speech_seconds"] = sum(max(0.0, min(b + offset, cue["end"]) - max(a + offset, at))
+                                            for a, b in spans)
             if speaker is not None:
                 cue["speaker"] = speaker
             yield cue

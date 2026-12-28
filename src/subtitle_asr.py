@@ -13,6 +13,7 @@ that is playing now. It never captures audio or talks to a receiver.
 from __future__ import annotations
 
 import bisect
+import math
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -73,6 +74,7 @@ class Cue:
     language: str = ""
     translated: bool = False
     speaker: int | None = None  # voice number in order first heard; None when unsure
+    speech_seconds: float | None = None  # union of recognised word spans, if available
 
 
 class CueSession:
@@ -120,7 +122,14 @@ class CueSession:
         if end <= start:
             return False
         speaker = cue.speaker if type(cue.speaker) is int and cue.speaker >= 0 else None
-        kept = Cue(start, end, text, cue.confidence, cue.language, cue.translated, speaker)
+        measured = cue.speech_seconds
+        if (type(measured) not in (int, float) or not math.isfinite(measured)
+                or not 0 <= measured <= end - start + 1e-6
+                or start != cue.start or end != cue.end):
+            measured = None  # trimmed or untimed: do not invent a word-level measure
+        else:
+            measured = min(measured, end - start)
+        kept = Cue(start, end, text, cue.confidence, cue.language, cue.translated, speaker, measured)
         if at < len(self.cues) and self.log is None:
             self.log = list(self.cues)
         self.cues.insert(at, kept)
