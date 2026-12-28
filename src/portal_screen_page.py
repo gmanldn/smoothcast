@@ -208,7 +208,7 @@ a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 <div id="audioArt" hidden><div class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><p class="big" id="audioTitle"></p></div>
 <div id="karaokePitchView" hidden><output id="karaokePitchReadout" aria-label="Estimated live vocal pitch"></output></div><div id="karaokeView" hidden aria-label="Karaoke lyrics"><p id="karaokeLine"></p><p id="karaokeNext"></p></div>
 <div id="banner" role="status" aria-live="polite" hidden></div>
-<div id="tools"><button class="ghost" id="karaokeLoad" type="button" title="Load a timed LRC lyric file on this screen only">Karaoke…</button><input type="file" id="karaokeFile" accept=".lrc,text/plain" hidden>
+<div id="tools"><button class="ghost" id="karaokeLoad" type="button" title="Load a timed LRC lyric file on this screen only">Karaoke…</button><button class="ghost" id="karaokeFind" type="button" title="Check the loaded recording for a local lyric sidecar; playback continues">Find lyrics</button><input type="file" id="karaokeFile" accept=".lrc,text/plain" hidden>
 <div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeAlign" type="button" title="Align the next displayed lyric to this exact playback position (within five seconds)">Align next line</button><button class="ghost" id="karaokeSave" type="button" title="Download a separate LRC copy with the corrected line and word timings">Save timing…</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="karaokePitchToggle" type="button" title="Use this browser’s microphone for local pitch analysis only; no recording or monitoring">Pitch tuner…</button><label id="karaokePitchReference" hidden>Guide Hz <input id="karaokePitchGuide" type="number" min="75" max="1000" step="0.1" placeholder="Auto note" title="Optional fixed reference frequency, not the song melody"></label><span id="karaokePitchStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
 <div id="hud"><div class="title" id="hudTitle"></div><div class="bar"><i id="hudBar"></i></div>
 <div class="meta"><span id="hudState"></span><span id="hudTime"></span></div></div></div>
@@ -623,10 +623,12 @@ function karaokeAt(lines,pos,delay=0){
   const picker=$("karaokeFile"),load=$("karaokeLoad"),view=$("karaokeView"),controls=$("karaokeControls"),
         line=$("karaokeLine"),next=$("karaokeNext"),note=$("karaokeStatus");
   if(!picker||!load||!view||!controls||!line||!next||!note)return;
-  let owner=null,session="",lines=[],delay=0,revision=0,painted="";
+  let owner=null,session="",lines=[],delay=0,revision=0,painted="",finding=false;
+  const find=$("karaokeFind");
+  function findingState(value){finding=value;if(find)find.textContent=value?"Cancel lookup":"Find lyrics"}
   function message(text){note.textContent=text;note.hidden=!text}
   function clear(){
-    revision++;lines=[];delay=0;painted="";picker.value="";
+    revision++;findingState(false);lines=[];delay=0;painted="";picker.value="";
     controls.hidden=true;view.hidden=true;line.textContent="";next.textContent="";message("");
   }
   function sync(){
@@ -649,9 +651,28 @@ function karaokeAt(lines,pos,delay=0){
   }
   globalThis.scKaraokeSync=sync;
   load.addEventListener("click",event=>{event.stopPropagation();sync();if(owner&&session)picker.click()});
+  find?.addEventListener("click",async event=>{
+    event.stopPropagation();sync();
+    if(finding){revision++;findingState(false);message("Lyric lookup cancelled.");return}
+    if(!owner||!session)return;
+    const track=owner,token=session,ticket=++revision;
+    findingState(true);message("Checking for a local lyric file…");
+    const owns=()=>ticket===revision&&current===track&&csrf===token;
+    try{
+      const result=await api("GET",`/api/screens/${encodeURIComponent(screenId)}/lyrics?item=${encodeURIComponent(track.item)}&play_seq=${encodeURIComponent(track.seq)}`);
+      if(!owns())return;
+      if(result.item!==track.item||result.play_seq!==track.seq){message("Playback changed; find lyrics again.");return}
+      if(result.state!=="candidate"){message(result.state==="missing"?"No local lyrics found. Choose an LRC file.":"Local lyric file is unusable. Choose another LRC file.");return}
+      const parsed=parseKaraokeLrc(result.text);
+      if(!parsed.some(row=>row.text.trim())){message("Local lyrics have no usable timing. Choose a timed LRC file.");return}
+      lines=parsed;delay=0;painted="";controls.hidden=false;
+      message("Local lyric timing loaded · not independently verified.");sync();
+    }catch(_){if(owns())message("Lyric lookup failed. Try again or choose an LRC file.")}
+    finally{if(owns())findingState(false)}
+  });
   picker.addEventListener("change",async()=>{
     sync();const file=picker.files?.[0],ticket=++revision,track=owner,token=session;
-    picker.value="";
+    picker.value="";findingState(false);
     if(!file||!track||!token)return;
     if(file.size>524288){message("Choose a timed LRC file under 512 KiB.");return}
     try{
