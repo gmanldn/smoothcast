@@ -117,19 +117,23 @@ def test_each_playback_operation_as_each_person(who, monkeypatch):
     assert allowed == {"guest": playback.GUEST_OPS, "host": _playback_operations(), "signed_out": set()}[who]
 
 
-def test_each_host_action_refuses_a_guest_before_doing_anything():
+def test_every_host_action_is_shared_or_host_only_with_a_reason():
     import portal_host_maintenance as maintenance
     assert set(maintenance.ACTIONS) == set(HOST_ONLY_ACTIONS) | SHARED_ACTIONS
 
+
+@pytest.mark.parametrize("action", sorted(HOST_ONLY_ACTIONS))
+def test_each_host_action_refuses_a_guest_before_doing_anything(action):
+    import portal_host_maintenance as maintenance
+    errors = []
+
     def touched(*_args, **_kwargs):
-        raise AssertionError("a guest reached the owner")
-    for action in HOST_ONLY_ACTIONS:
-        errors = []
-        handler = SimpleNamespace(
-            server=SimpleNamespace(session_key_is_host=lambda _key: False, session_is_host=lambda _token: False,
-                                   _session_key=lambda _token: "k", dispatch=touched),
-            _body_cache={"action": action, "op": "state"}, _cookie_token=lambda: "t",
-            _authorized=lambda *a, **k: True, _throttle=lambda *a, **k: False,
-            _send=touched, _error=lambda status, *a, **k: errors.append(status))
-        getattr(maintenance, maintenance.ACTIONS[action])(handler)
-        assert errors == [403], action
+        raise AssertionError(f"a guest reached the owner through {action}")
+    handler = SimpleNamespace(
+        server=SimpleNamespace(session_key_is_host=lambda _key: False, session_is_host=lambda _token: False,
+                               _session_key=lambda _token: "k", dispatch=touched),
+        _body_cache={"action": action, "op": "state"}, _cookie_token=lambda: "t",
+        _authorized=lambda *a, **k: True, _throttle=lambda *a, **k: False,
+        _send=touched, _error=lambda status, *a, **k: errors.append(status))
+    getattr(maintenance, maintenance.ACTIONS[action])(handler)
+    assert errors == [403], action
