@@ -131,8 +131,8 @@ def room(monkeypatch, tmp_path):
     provider.tools["magnet"] = "/fixture/aria2c"
     monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
     link_worker_stand_in.install(monkeypatch, provider, swarm.run)
-    monkeypatch.setattr(acquisition.subprocess, "run",
-                        lambda *args, **kw: SimpleNamespace(returncode=0, stdout=b"video\n"))
+    monkeypatch.setattr(acquisition.media_probe_runner, "_ffprobe_cancellable",
+                        lambda *args, **kw: SimpleNamespace(returncode=0, stdout='{"streams": [{"codec_type": "video"}]}'))
     spawned = []  # a failure raised on the job thread would only fail the job
 
     def popen(*args, **kw):

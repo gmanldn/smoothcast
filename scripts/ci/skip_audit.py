@@ -38,11 +38,8 @@ _PATTERNS = (
 
 
 # Text any skip site contains; product names such as "skip_intro" do not.
-_MENTION = re.compile(r"mark\.skip|SkipTest|(?:skip|skipif|skipIf|skipUnless|skipTest|importorskip)\(")
-
-
-def _mentions(text: str) -> bool:
-    return "kip" in text and _MENTION.search(text) is not None  # "kip" test: much faster
+# Every form starts at "kip" because a pattern with a fixed start searches many times faster.
+_MENTION = re.compile(r"kip(?:(?<=mark\.skip)|(?<=Skip)Test|(?<=skip)(?:if|If|Unless|Test)?\()")
 
 
 class Site(NamedTuple):
@@ -65,60 +62,115 @@ def classify(call: str, condition: str, reason: str) -> str:
 # A new top-level statement: not indented, not a closer, comment or continuation clause.
 _BLOCK = re.compile(r"^(?!else\b|elif\b|except\b|finally\b)[^\s)\]}#]", re.M)
 # Comments and strings, matched so that quotes inside one do not open another.
-_QUOTED = re.compile(r'(?=[#"\'])(?:#[^\n]*|("{3}|\'{3})(?:\\.|[^\\])*?\1|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\')', re.S)
+_QUOTED = re.compile(
+    r'''#[^\n]*|"""([^"\\]*(?:(?:\\.|"(?!""))[^"\\]*)*)"""|'{3}([^'\\]*(?:(?:\\.|'(?!''))[^'\\]*)*)'{3}'''
+    r"""|"[^"\\\n]*(?:\\.[^"\\\n]*)*"|'[^'\\\n]*(?:\\.[^'\\\n]*)*'""", re.S)
 
 
-def _blocks(source: str) -> list[tuple[int, str]]:
-    """``(first line, text)`` of each top-level statement, decorators included."""
-    inside = [match.span() for match in _QUOTED.finditer(source) if match.group(1)]
-    cuts, spans, decorated = [0], iter(inside), False
-    span = next(spans, None)
-    for match in _BLOCK.finditer(source):
+_TRIPLE = re.compile(r'"""|\'\'\'')
+_SIMPLE = re.compile(r"\"[^\"\\]*\"|'[^'\\]*'")  # a whole one-line string
+_HEADER = re.compile(r"^(?:async +)?(?:def|class) ", re.M)
+
+
+def _triple_quoted(source: str) -> list[tuple[int, int]]:
+    """The spans of triple-quoted strings. Reads the file quote by quote only when it has to."""
+    spans, opened, kind = [], -1, ""
+    for match in _TRIPLE.finditer(source):
         at = match.start()
-        while span and span[1] <= at:
-            span = next(spans, None)
-        if span and span[0] < at:
-            continue
-        if not decorated:
-            cuts.append(at)
-        decorated = match.group() == "@"
-    cuts = sorted(set(cuts)) + [len(source)]
-    line, blocks = 1, []
-    for start, end in zip(cuts, cuts[1:]):
-        blocks.append((line, source[start:end]))
-        line += source.count("\n", start, end)
-    return blocks
+        if opened < 0:
+            before = _SIMPLE.sub("", source[source.rfind("\n", 0, at) + 1:at])
+            if any(mark in before for mark in "#\"\'\\"):  # perhaps in a comment or another string
+                break
+            opened, kind = at, match.group()
+        elif match.group() == kind:
+            if source[at - 1] == "\\" or source[at + 3:at + 4] == kind[0]:
+                break
+            spans.append((opened, at + 3))
+            opened = -1
+    else:
+        if opened < 0:
+            return spans
+    return [match.span() for match in _QUOTED.finditer(source) if match.lastindex]
 
 
-def _parse(source: str, name: str) -> tuple[list[tuple[int, ast.stmt]], Callable[[str], str | None]]:
+def _statement(source: str, quoted: list[tuple[int, int]], at: int) -> tuple[int, int]:
+    """Where the top-level statement around *at* starts and ends, decorators included."""
+    def begins(line: int) -> bool:
+        if not _BLOCK.match(source, line):
+            return False
+        before = bisect_left(quoted, (line, 0)) - 1
+        return before < 0 or quoted[before][1] <= line
+
+    def previous(line: int) -> int:
+        while line > 0:
+            line = source.rfind("\n", 0, line - 1) + 1
+            if begins(line):
+                break
+        return line
+
+    def following(line: int) -> int:
+        match = _BLOCK.search(source, line + 1)
+        while match and not begins(match.start()):
+            match = _BLOCK.search(source, match.start() + 1)
+        return match.start() if match else len(source)
+
+    start = source.rfind("\n", 0, at) + 1
+    if not begins(start):
+        start = previous(start)
+    while start and source[above := previous(start)] == "@":
+        start = above
+    last = start
+    while source.startswith("@", last):
+        last = following(last)
+    return start, following(last)
+
+
+def _parse(source: str, name: str, found: list[int]) -> tuple[list[tuple[int, ast.stmt]], Callable[[str], str | None]]:
     """The statements that mention a skip, and a lookup for the file's string constants.
 
-    Parsing whole files costs several seconds across ``tests/``; a split that
-    does not parse means the whole file is read.
+    Parsing or even splitting whole files costs seconds across ``tests/``; a statement
+    that does not parse on its own means the whole file is read.
     """
-    blocks = _blocks(source)
+    quoted = _triple_quoted(source)
 
     def constant(wanted: str) -> str | None:
-        for _, text in blocks:
-            if text.startswith(f"{wanted} = "):
-                node = ast.parse(text).body[0]
+        for match in re.finditer(rf"^{re.escape(wanted)} = ", source, re.M):
+            start, end = _statement(source, quoted, match.start())
+            if start == match.start():
+                node = ast.parse(source[start:end]).body[0]
                 if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
                     return str(node.value.value)
         return None
 
+    def needed(start: int, end: int) -> str:
+        """A decorated statement without its body, when only the decorators mention a skip."""
+        text = source[start:end]
+        header = _HEADER.search(text) if text.startswith("@") else None
+        if header is None or bisect_left(found, start + header.start()) < bisect_left(found, end):
+            return text
+        return text[:header.start()] + "def _(): pass"
+
+    chosen, end = [], 0
     try:
-        chosen = [(first - 1, node) for first, text in blocks if _mentions(text)
-                  for node in ast.parse(text, filename=name).body]
+        for at in found:
+            if at >= end:
+                start, end = _statement(source, quoted, at)
+                first = source.count("\n", 0, start)
+                chosen += [(first, node) for node in ast.parse(needed(start, end), filename=name).body]
     except SyntaxError:
         chosen = [(0, node) for node in ast.parse(source, filename=name).body]
     return chosen, constant
 
 
 def _sites(path: Path, name: str) -> list[Site]:
-    source = path.read_text(encoding="utf-8")
-    if not _mentions(source):
+    raw = path.read_bytes()
+    if b"kip" not in raw:
         return []
-    statements, constant = _parse(source, name)
+    source = raw.decode("utf-8").replace("\r\n", "\n")
+    mentions = [match.start() for match in _MENTION.finditer(source)]
+    if not mentions:
+        return []
+    statements, constant = _parse(source, name, mentions)
 
     def text(node: ast.expr | None) -> str:
         if node is None:
@@ -133,7 +185,7 @@ def _sites(path: Path, name: str) -> list[Site]:
 
     found: list[Site] = []
     # Walk only the statements that mention a skip, so the ratchet stays fast.
-    marked = [n for n, line in enumerate(source.split("\n"), 1) if _mentions(line)]
+    marked = [source.count("\n", 0, at) + 1 for at in mentions]
     offset = 0
 
     def relevant(node: ast.AST) -> bool:

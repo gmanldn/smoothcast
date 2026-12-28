@@ -13,6 +13,7 @@ import tempfile
 import time
 
 import media_probe_facts
+import media_probe_runner
 import media_tools
 import portal_local_rendition as worker
 import portal_media
@@ -21,7 +22,7 @@ import process_priority
 MAX_OUTPUT = 128 * 1024
 MAX_SECONDS = 12.0
 _ENTRIES = ("format=format_name,duration:stream=index,codec_type,codec_name,"
-            "profile,pix_fmt,level,width,height,channels:"
+            "profile,pix_fmt,level,width,height,channels,nb_frames,start_time:"
             "stream_disposition=default,attached_pic")
 
 
@@ -69,9 +70,10 @@ def probe(source, generation, *, cancelled=lambda: False, clock=time.monotonic,
         deadline = clock() + timeout
         with tempfile.TemporaryFile() as out:
             try:
-                proc = popen(command(ffprobe, source), stdin=subprocess.DEVNULL,
+                proc = popen(media_tools.limited_probe(command(ffprobe, source)), stdin=subprocess.DEVNULL,
                              stdout=out, stderr=subprocess.DEVNULL, close_fds=True,
                              **process_priority.launch_kwargs())
+                media_tools.limit_memory(proc, media_tools.probe_memory(str(source)))
                 process_priority.lower(proc)
                 while proc.poll() is None:
                     if (cancelled() or clock() >= deadline
@@ -88,7 +90,9 @@ def probe(source, generation, *, cancelled=lambda: False, clock=time.monotonic,
                 raw = out.read(MAX_OUTPUT + 1)
                 if len(raw) > MAX_OUTPUT:
                     return {}
-                result = facts(json.loads(raw))
+                raw = json.loads(raw)
+                result = facts(raw)
+                media_probe_runner.check_index(raw)
                 if (cancelled() or clock() >= deadline
                         or worker._generation(source) != generation):
                     return {}
@@ -96,5 +100,5 @@ def probe(source, generation, *, cancelled=lambda: False, clock=time.monotonic,
             finally:
                 if proc is not None:
                     portal_media._reap(proc)
-    except (OSError, ValueError, RecursionError, portal_media.MediaError):
+    except (OSError, ValueError, RecursionError, portal_media.MediaError, media_probe_runner.StreamError):
         return {}
