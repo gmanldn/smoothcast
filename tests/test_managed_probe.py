@@ -195,10 +195,13 @@ def test_daemon_only_generation_ignores_legacy_gtk_requirement(
     (gen / APP).unlink()
     (gen / mp.DAEMON_ENTRY).write_text("# headless entry\n")
     monkeypatch.setenv("SMOOTHCAST_REQUIRE_GTK", "1")
-    with mock.patch.object(bootstrap, "gui_ok",
-                           side_effect=AssertionError("GTK must not be probed")), \
-         mock.patch.object(bootstrap, "python_ok", return_value=True), \
-         mock.patch.object(bootstrap, "works", return_value=cast_ok), \
+
+    def works(_python, code, **_):
+        assert code != bootstrap.GUI_CHECK, "GTK must not be probed"
+        return cast_ok
+
+    with mock.patch.object(bootstrap, "python_ok", return_value=True), \
+         mock.patch.object(bootstrap, "works", side_effect=works), \
          mock.patch.object(mp, "daemon_importable", return_value=daemon_ok), \
          mock.patch.object(bootstrap, "check_tools",
                            return_value=[] if media_ok else ["ffmpeg"]):

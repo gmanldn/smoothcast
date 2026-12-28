@@ -54,7 +54,7 @@ INSTALL_DRIVER = textwrap.dedent('''
     sys.path[:0] = [{setup!r}, {src!r}]
     import bootstrap, managed_probe
 
-    assert not bootstrap.gtk_required()
+    assert not hasattr(bootstrap, "gtk_required")
     for manager, packages in bootstrap.LINUX_CORE_PACKAGES.items():
         assert bootstrap.linux_packages(manager) == packages, manager
         assert not any("gtk" in p or "gobject" in p or "-gi" in p or "adw" in p or "libadwaita" in p
@@ -64,8 +64,8 @@ INSTALL_DRIVER = textwrap.dedent('''
     env = bootstrap.windows_env(Path("/nonexistent-msys2"))
     assert "GI_TYPELIB_PATH" not in env and "PYGI_DLL_PATH" not in env, env
     assert bootstrap.venv_site_flags() == []
-    # With gi unimportable the GTK probe is skipped, not failed.
-    assert bootstrap.gui_ok(sys.executable) is True
+    # With gi unimportable there is no GTK probe to fail.
+    assert not hasattr(bootstrap, "gui_ok")
     assert bootstrap.works(sys.executable, "import sys; sys.exit(0)")
 
     with tempfile.TemporaryDirectory() as temp:

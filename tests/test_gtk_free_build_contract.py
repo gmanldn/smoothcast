@@ -82,7 +82,7 @@ def test_bootstrap_never_provisions_gtk(monkeypatch):
         packages += bootstrap.linux_packages(manager)
     assert packages
     assert not [p for p in packages if re.search(r"gtk|adw|gobject|\bgi\b|pygobject", p, re.I)]
-    assert bootstrap.gtk_required(env) is False
+    assert not hasattr(bootstrap, "gtk_required") and not hasattr(bootstrap, "gui_ok")
     assert bootstrap.venv_site_flags(env) == []
     assert not any(re.search(r"gtk|pygobject", p, re.I) for p in bootstrap.PIP_PACKAGES)
 
