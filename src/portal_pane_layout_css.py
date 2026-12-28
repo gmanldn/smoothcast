@@ -19,6 +19,15 @@ MASTHEAD_HEIGHT_CSS = r"""
 }
 """
 
+STACKED_BRAND_CSS = r"""
+ #appBar .brand{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;column-gap:var(--masthead-brand-gap);row-gap:0}
+ #appBar .brand .site-mark{grid-column:1;grid-row:1 / span 2}
+ #appBar .brand .brand-text{grid-column:2;grid-row:1}
+ #appBar .brand .site-tagline{grid-column:2;grid-row:2;min-width:0;overflow-wrap:break-word}
+ #appBar .brand .site-tagline::before{content:none}
+ #appBar .brand .sc-demo{grid-column:2;justify-self:start}
+"""
+
 CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wordmark/version group. It may
    wrap at phone widths, never pushing the logo out of the masthead. */
 #appBar .brand-text{flex-shrink:0}
@@ -135,15 +144,18 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 /* Heart-only alone leaves the narrowest phones about 14px short (issue 10075): tighten the bar,
    keeping Donate, the mark and the wordmark at full size. */
 @media(max-width:359px){#appBar:has(#donateButton){gap:2px;padding-inline:var(--sc-space-xs)}#appBar:has(#donateButton) .brand{--masthead-brand-gap:3px}}
-/* Beside the wordmark "Automatically" broke mid-word (issue 10075): at 410px and below the tagline
-   sits under it, without the separator dash. A word still breaks if enlarged text leaves it no room. */
+/* Beyond the existing narrow-phone layout, stack when available width is
+   small relative to the current text size (including enlarged text). */
+@media(max-width:760px){#appBar{container:room-masthead / inline-size}}
 @media(max-width:410px){
- #appBar .brand{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;column-gap:var(--masthead-brand-gap);row-gap:0}
- #appBar .brand .site-mark{grid-column:1;grid-row:1 / span 2}
- #appBar .brand .brand-text{grid-column:2;grid-row:1}
- #appBar .brand .site-tagline{grid-column:2;grid-row:2;min-width:0;overflow-wrap:break-word}
- #appBar .brand .site-tagline::before{content:none}
- #appBar .brand .sc-demo{grid-column:2;justify-self:start}
+""" + STACKED_BRAND_CSS + r"""
+}
+@media(min-width:411px) and (max-width:760px){
+ @container room-masthead (inline-size <= 19em){
+""" + STACKED_BRAND_CSS + r"""
+  #appBar .brand .site-mark{width:44px;height:44px}
+  #appBar .brand .site-mark svg{width:34px;height:34px}
+ }
 }
 @media(forced-colors:active){#appBar .donate-btn{border:2px solid ButtonText}}
 """
