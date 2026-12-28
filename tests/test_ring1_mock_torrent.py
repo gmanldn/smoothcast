@@ -13,6 +13,7 @@ import pytest
 
 import link_acquisition as links
 import link_sandbox_probe as probe
+import link_worker_stand_in
 import magnet_sources
 import stremio_addons
 import tracker_book
@@ -84,7 +85,8 @@ def mock_torrent(monkeypatch, tmp_path):
         return json.dumps({"streams": [{"infoHash": digest, "title": TITLE,
                                         "behaviorHints": {"videoSize": len(PAYLOAD)}}]}).encode()
 
-    def run(tool, args, directory, cancelled, progress, deadline, **kwargs):
+    def run(tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
+            retune=None, started=None):
         assert tool == provider.tools["magnet"]
         assert not cancelled()
         assert "--enable-rpc=false" in args and "--seed-time=0" in args
@@ -120,7 +122,7 @@ def mock_torrent(monkeypatch, tmp_path):
 
     monkeypatch.setattr(links, "_https_fetch", fetch)
     monkeypatch.setattr(links.find_extras, "refresh_in_background", lambda fetch, **kw: False)  # no daily check here
-    monkeypatch.setattr(provider, "_run", run)
+    link_worker_stand_in.install(monkeypatch, provider, run)
     monkeypatch.setattr(links.subprocess, "run", media_probe)
     monkeypatch.setattr(links.subprocess, "Popen", forbidden)
     monkeypatch.setattr(links.time, "sleep", forbidden)
