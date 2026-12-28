@@ -248,10 +248,17 @@ def test_metadata_then_youtube_then_library_keep_the_open_card_in_place(viewport
         undisturbed("the final answer")
 
 
-WATCH_SCROLL = """() => {
-    window.scrolledTo = [];
-    window.addEventListener('scroll', () => window.scrolledTo.push(window.scrollY));
-}"""
+def _painted(page) -> None:
+    """Two frames: a scroll made before this has fired its event, which comes ahead of the frame."""
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+
+
+def _watch_scroll(page) -> None:
+    _painted(page)  # the setup's own scroll is over
+    page.evaluate("""() => {
+        window.scrolledTo = [];
+        window.addEventListener('scroll', () => window.scrolledTo.push(window.scrollY));
+    }""")
 
 
 def _deliver_everything(page, sources: Sources, still) -> None:
@@ -259,7 +266,7 @@ def _deliver_everything(page, sources: Sources, still) -> None:
                               ("youtube", VIDEOS, 10), ("metadata", WORKS, 3), ("final", FINAL, 24)):
         sources.release(gate)
         _count(page, css, wanted)
-        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        _painted(page)
         still(gate)
 
 
@@ -272,8 +279,7 @@ def test_results_never_scroll_a_reader_at_the_top_of_find(viewport):
         _count(page, PROVISIONAL, 24)
         page.evaluate("window.scrollTo(0, 0)")
         assert page.evaluate("document.documentElement.scrollHeight > innerHeight"), "the page can scroll"
-        page.wait_for_timeout(100)  # let any scroll event from the setup pass
-        page.evaluate(WATCH_SCROLL)
+        _watch_scroll(page)
 
         def still(arrival: str) -> None:
             assert page.evaluate("[window.scrollY, window.scrolledTo]") == [0, []], \
@@ -292,8 +298,7 @@ def test_results_never_scroll_another_pane(viewport):
         ann.open("queuePanel")
         page.wait_for_function("document.querySelectorAll('#queuePanel [data-queue-id]').length >= 20")
         page.evaluate("window.scrollTo(0, 500)")
-        page.wait_for_timeout(100)
-        page.evaluate(WATCH_SCROLL)
+        _watch_scroll(page)
         place = page.evaluate("window.scrollY")
         assert place > 100, "Up Next must be scrolled for this to prove anything"
 
