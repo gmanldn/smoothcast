@@ -613,7 +613,8 @@ def test_a_pasted_list_is_capped_at_twenty_titles_for_guests_only(host_client, t
 
 
 @pytest.mark.parametrize("viewport", [(320, 640), (1280, 900)])
-def test_progressive_find_keeps_the_visible_result_anchored(viewport):
+@pytest.mark.parametrize("finish_mode", ["final", "error"])
+def test_progressive_find_keeps_the_visible_result_anchored(viewport, finish_mode):
     """#9452: actual SSE waves and final reconciliation must not move the reader."""
     import threading
 
@@ -634,6 +635,9 @@ def test_progressive_find_keeps_the_visible_result_anchored(viewport):
                 return []
             on_source("archive_texts", self.rows[24:])
             assert self.finish.wait(15), "fixture did not release the final answer"
+            if finish_mode == "error":
+                from link_acquisition import LinkError
+                raise LinkError(409, "Magnet settings changed. Search again.")
             return self.rows
 
     provider = Waves()
@@ -650,6 +654,11 @@ def test_progressive_find_keeps_the_visible_result_anchored(viewport):
             page.locator("#magnetSearch").click()
             page.wait_for_function(
                 "() => document.querySelectorAll('.find-progress-results .queue-item').length === 24")
+            if finish_mode == "error":
+                # Exercise our anchor rather than Chromium's automatic scroll anchoring.
+                # A compact summary forces the incomplete-search copy to reflow.
+                page.add_style_tag(content="html{overflow-anchor:none}"
+                                   "#magnetLiveSummary{width:150px;font:16px monospace;line-height:20px}")
             # Scroll away from the search field before the later providers answer.
             # Select the visible row nearest the sticky masthead, as a reader would.
             anchor = page.evaluate("""() => {
@@ -680,10 +689,18 @@ def test_progressive_find_keeps_the_visible_result_anchored(viewport):
             page.wait_for_function(
                 "() => document.querySelectorAll('.find-progress-results .queue-item').length === 40")
             assert position() == pytest.approx(anchor["y"], abs=1)
+            summary = page.locator("#magnetLiveSummary")
+            summary_height = summary.bounding_box()["height"]
             provider.finish.set()
-            page.wait_for_function(
-                "() => document.querySelectorAll('#magnetResults .queue-item').length === 40")
-            assert page.locator(".find-progress-results").is_hidden()
+            if finish_mode == "error":
+                summary.filter(has_text="Search incomplete").wait_for(timeout=8000)
+                assert page.locator(".find-progress-results").is_visible()
+                assert page.locator(".find-progress-results .queue-item").count() == 40
+                assert summary.bounding_box()["height"] != summary_height, "fixture must cause reflow"
+            else:
+                page.wait_for_function(
+                    "() => document.querySelectorAll('#magnetResults .queue-item').length === 40")
+                assert page.locator(".find-progress-results").is_hidden()
             assert position() == pytest.approx(anchor["y"], abs=1)
             assert page.evaluate("window.scrollY") > 0
             assert provider.queries == ["Sintel"]

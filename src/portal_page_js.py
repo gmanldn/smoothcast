@@ -5687,6 +5687,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(await rejoinForSearch(job.session)&&job.generation===generation&&input.value.trim()===job.q){request();return}
       }
       if(!current())return;
+      const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+      try{
       searchNote="";magnetIncomplete=true;
       const message=err.message||"Magnet search unavailable.";
       addonHint(message);
@@ -5697,6 +5699,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       else status.textContent=haveProgress?"Some results arrived before search stopped. "+message:message;
       const kept=applyKind();
       paintMagnetSummary((kept.count?kept.count+" magnet "+(kept.count===1?"result":"results")+" retained":kept.total?"No magnets match this filter":"No magnets returned")+" · Search incomplete"+(kept.total?"":": "+message));  // #9138: the sr-only status is not enough
+      }finally{restore()}
     }
     finally{activeMagnetController=null;busy=false;if(pending)void drain()}
   }
