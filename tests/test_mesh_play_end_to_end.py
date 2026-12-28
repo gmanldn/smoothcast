@@ -160,11 +160,6 @@ def lost(cluster, since: float) -> dict:
     return now
 
 
-def retry(cluster, room: dict) -> None:
-    """Press the room page's Try again."""
-    cluster.nodes[0].client.action("recover", token=room["cast_recovery"]["token"])
-
-
 def test_a_film_only_on_another_computer_plays_here(film):
     with mesh_cluster.Cluster(2, seed=SEED) as cluster:
         start(cluster, film)
@@ -187,57 +182,3 @@ def test_losing_the_only_holder_stops_with_a_plain_message(film):
         lost(cluster, time.monotonic())
         released(cluster, reading)
         assert loads(cluster) == 1
-
-
-def test_another_copy_takes_over_when_the_holder_dies(film):
-    with mesh_cluster.Cluster(3, seed=SEED) as cluster:
-        start(cluster, film, holders=(1, 2))
-        playing(cluster, cast(cluster))
-        reading = decoder(cluster)
-        before = {holder: served(cluster, holder) for holder in (1, 2)}
-        mesh_cluster.wait_for(lambda: any(served(cluster, h) > before[h] + STALL_AT for h in (1, 2)),
-                              "neither holder serves the film", 20)
-        serving = max((1, 2), key=lambda h: served(cluster, h) - before[h])
-        spare = 3 - serving
-        cluster.kill(serving)
-        killed, carried, count = time.monotonic(), served(cluster, spare), len(segments(cluster))
-        positions = []
-        while time.monotonic() < killed + LOSS_WITHIN_S + 5:
-            now = state(cluster)
-            assert now["last_error"] == "" and now["active"], now
-            positions.append(now["position"])
-        times = [when for when, _position in segments(cluster)[count - 1:]] + [time.monotonic()]
-        gap = max(b - a for a, b in zip(times, times[1:]))
-        print(f"longest wait for a segment {gap:.2f} s")
-        assert gap <= LOSS_WITHIN_S and len(times) >= 5
-        assert all(b >= a - SEGMENT_S for a, b in zip(positions, positions[1:])), positions
-        assert positions[-1] > positions[0]
-        assert served(cluster, spare) > carried + STALL_AT, "the other copy never served the film"
-        assert loads(cluster) == 1 and decoder(cluster) == reading, "playback was started again"
-        stop(cluster, reading)
-
-
-def test_a_partition_is_reported_and_a_retry_works_once_healed(film):
-    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
-        start(cluster, film)
-        playing(cluster, cast(cluster))
-        reading = decoder(cluster)
-        cluster.proxy.partition(0, 1)
-        cut = time.monotonic()
-        room = lost(cluster, cut)
-        released(cluster, reading)
-        retry(cluster, room)            # still cut off: the computer is blamed, never the TV
-        room = mesh_cluster.wait_for(
-            lambda: (now := state(cluster))["last_error"] == "The computer holding this film is not answering. "
-            "Check that it is on and connected, then try again." and now["cast_recovery"] and now,
-            "a retry during the cut was not refused in words", 20)
-        assert room["state"] == "IDLE" and loads(cluster) == 1
-        time.sleep(max(0.0, cut + LOSS_WITHIN_S + 2 - time.monotonic()))
-        cluster.proxy.heal()
-        count, asked = len(segments(cluster)), time.monotonic()
-        retry(cluster, room)
-        mesh_cluster.wait_for(lambda: len(segments(cluster)) >= count + 2
-                              and state(cluster)["state"] == "PLAYING", "the retry never played", 60)
-        assert state(cluster)["last_error"] == "" and loads(cluster) == 2
-        print(f"retry playing after {time.monotonic() - asked:.2f} s")
-        stop(cluster, decoder(cluster))

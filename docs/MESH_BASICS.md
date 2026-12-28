@@ -54,7 +54,7 @@ If the computer holding the file disappears mid-playback, playback continues fro
 - Source: docs/VISION.md, Engineering bar (graceful leave); crash limit proposed
 - Test: `tests/test_mesh_playback_source.py::test_lost_peer_fails_over_to_a_peer_with_identical_bytes`
 - Test: `tests/test_mesh_playback_source.py::test_all_peers_gone_ends_cleanly`
-- Still to prove: A listed proof, and a holder that goes silent instead of refusing connections. tests/test_mesh_play_end_to_end.py kills or cuts off the daemon holding the film on Linux loopback; it skips elsewhere, so it is not listed as proof.
+- Still to prove: Takeover by another copy with whole daemons, and a holder that goes silent instead of refusing connections. tests/test_mesh_play_end_to_end.py kills the only daemon holding the film on Linux loopback; it skips elsewhere, so it is not listed as proof.
 
 ## 6. Leaving is clean (partial)
 

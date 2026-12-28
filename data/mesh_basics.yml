@@ -58,9 +58,9 @@ promises:
       - tests/test_mesh_playback_source.py::test_lost_peer_fails_over_to_a_peer_with_identical_bytes
       - tests/test_mesh_playback_source.py::test_all_peers_gone_ends_cleanly
     gap: >-
-      A listed proof, and a holder that goes silent instead of refusing connections.
-      tests/test_mesh_play_end_to_end.py kills or cuts off the daemon holding the film on Linux
-      loopback; it skips elsewhere, so it is not listed as proof.
+      Takeover by another copy with whole daemons, and a holder that goes silent instead of
+      refusing connections. tests/test_mesh_play_end_to_end.py kills the only daemon holding the
+      film on Linux loopback; it skips elsewhere, so it is not listed as proof.
   - id: leave
     name: Leaving is clean
     promise: >-
