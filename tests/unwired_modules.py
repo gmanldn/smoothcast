@@ -13,37 +13,29 @@ inside a loaded module counts too, so lazy import tables are not misreported.
 """
 from __future__ import annotations
 
-import ast
 import functools
 from pathlib import Path
 import re
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import unreached_modules
+
 BASELINE = Path(__file__).with_name("unwired_modules_baseline.json")
 PYTHON_STARTERS = ("scripts", "setup", "packaging", "fakecast")
 TEXT_STARTERS = (".github", "packaging", "setup", "install.sh", "smoothcast", "SmoothCast.bat")
 _ENTRY = re.compile(r'^[\w-]+\s*=\s*"([a-z_0-9]+):', re.M)
 
 
-def _names(tree: ast.AST, known: frozenset[str]) -> set[str]:
-    """Modules a parsed file can load: imports anywhere, plus string literals naming one."""
-    found = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            found.update(alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            found.add(node.module.split(".")[0])
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in known:
-            found.add(node.value)
-    return found & known
-
-
-def _parse(path: Path) -> ast.AST | None:
+def _loads(path: Path, known: frozenset[str]) -> set[str]:
+    """Modules a file can load: imports anywhere, plus string literals naming one."""
     try:
-        return ast.parse(path.read_text(encoding="utf-8"))
-    except (SyntaxError, UnicodeDecodeError, OSError):
-        return None
+        imported, strings = unreached_modules.names(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, OSError):
+        return set()
+    return (imported | strings) & known
 
 
 def starters(known: frozenset[str], root: Path = ROOT) -> set[str]:
@@ -55,9 +47,7 @@ def starters(known: frozenset[str], root: Path = ROOT) -> set[str]:
     python = [path for name in PYTHON_STARTERS for path in (root / name).rglob("*.py")]
     python += list(root.glob("*.py"))
     for path in python:
-        tree = _parse(path)
-        if tree is not None:
-            found |= _names(tree, known)
+        found |= _loads(path, known)
     for name in TEXT_STARTERS:
         base = root / name
         files = [base] if base.is_file() else [p for p in base.rglob("*") if p.is_file()] if base.is_dir() else []
@@ -75,16 +65,12 @@ def unwired(root: Path = ROOT) -> frozenset[str]:
     """``src`` modules that nothing the product starts can reach (one scan per run)."""
     files = {path.stem: path for path in (root / "src").glob("*.py")}
     known = frozenset(files)
-    loads = {}
-    for name, path in files.items():
-        tree = _parse(path)
-        loads[name] = _names(tree, known) - {name} if tree is not None else set()
     reached, todo = set(), sorted(starters(known, root))
     while todo:
         name = todo.pop()
         if name not in reached:
             reached.add(name)
-            todo.extend(loads[name] - reached)
+            todo.extend(_loads(files[name], known) - reached)
     return known - reached
 
 
@@ -95,7 +81,6 @@ def shrunk(allowed: set[str], now: frozenset[str]) -> list[str]:
 
 if __name__ == "__main__":  # python3 tests/unwired_modules.py --write
     import json
-    import sys
 
     kept = shrunk(set(json.loads(BASELINE.read_text(encoding="utf-8"))["modules"]), unwired())
     if "--write" in sys.argv[1:]:

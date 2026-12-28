@@ -5,9 +5,11 @@ Only the page size is re-measured here: it is deterministic. Timings are compare
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 from pathlib import Path
+import types
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("vision_budgets", ROOT / "scripts/ci/vision_budgets.py")
@@ -61,3 +63,50 @@ def test_unseen_external_assets_are_not_silently_left_out_of_the_size():
             assert "external" in str(error)
         else:
             raise AssertionError(page)
+
+
+def test_a_join_is_timed_until_every_node_lists_all_three(monkeypatch):
+    """No daemons here: a fake cluster and clock show what the number covers."""
+    now = [0.0]
+    listed_after = iter((0.4, 2.0, 0.9))
+
+    class Cluster:
+        proxy = types.SimpleNamespace(carried=1000)
+
+        def __enter__(self): return self
+        def __exit__(self, *_exc): pass
+        def wait_listed(self, *_args, **_kwargs): pass
+        def stop(self, _node): pass
+
+        def start(self, _node):
+            now[0] += 5  # the daemon's own start is not part of a join
+            self.visible_at = now[0] + next(listed_after)
+
+        def peers(self, node):  # the last node is the last to see the joiner
+            if node == 2 and now[0] < self.visible_at:
+                raise AssertionError("503: The mesh is not running")
+            return range(3)
+
+    clock = types.SimpleNamespace(monotonic=lambda: now[0],
+                                  sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+    monkeypatch.setattr(vb, "_cluster", lambda n, **_options: Cluster())
+    monkeypatch.setattr(vb, "time", clock)
+    vb.measure_joins.cache_clear()
+    try:
+        assert vb.measure_joins(3) == (0.5, 1.0, 2.0)  # each rounded up to the next read
+    finally:
+        vb.measure_joins.cache_clear()
+
+
+def test_idle_mesh_traffic_is_every_byte_over_the_window(monkeypatch):
+    proxy = types.SimpleNamespace(carried=500)
+    now = [0.0]
+
+    def sleep(seconds):
+        now[0] += seconds
+        proxy.carried += int(seconds * 100)
+
+    cluster = types.SimpleNamespace(proxy=proxy, wait_listed=lambda _count: None)
+    monkeypatch.setattr(vb, "_cluster", lambda _n: contextlib.nullcontext(cluster))
+    monkeypatch.setattr(vb, "time", types.SimpleNamespace(monotonic=lambda: now[0], sleep=sleep))
+    assert vb.measure_idle_mesh_bytes() == 100.0

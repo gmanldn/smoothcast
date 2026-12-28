@@ -3,7 +3,9 @@
 Fakes only (PortalRig on loopback). ``fault_sweep_baseline.json`` lists the known
 gaps per problem with the issue that tracks them; a new gap and a fixed one both
 fail, so it only ever shrinks. Each named ``/api/action`` action is swept too;
-the browser pass is still owed under #9436.
+the browser pass is still owed under #9436. ``REACHED`` names the routes where the
+injected dependency fault is proved to have happened; elsewhere the reply was judged
+without one, so it is no proof of how a real failure is answered.
 """
 from __future__ import annotations
 
@@ -34,6 +36,21 @@ FAILURES = (
 )
 
 
+# May only grow: a route that leaves this list no longer meets the fault it is swept with.
+REACHED: frozenset[str] = frozenset({
+    "GET /api/events",
+    "GET /api/media/",
+    "GET /api/settings",
+    "GET /api/settings/shared",
+    "GET /api/status",
+    "POST /api/external/forget",
+    "POST /api/receivers",
+    "POST /api/sender/bind",
+    "POST /api/sender/release",
+    "POST /api/sender/report",
+    "POST /api/uploads/target",
+})
+NOT_REACHED = "never-reached-the-dependency"
 ACTION_ROUTE = portal_routing.match("POST", "/api/action")
 # One well-formed request body per action, so a dependency fault gets past validation.
 ACTION_BODIES = {
@@ -155,8 +172,8 @@ def _sweep(route, action=None, rig=None) -> set[str]:
             except (OSError, HTTPException):
                 gaps.add(f"{key}: dropped")
                 continue
-            if action and failure and not reached:
-                gaps.add(f"{key}: never-reached-the-dependency")
+            if failure and not reached:
+                gaps.add(f"{key}: {NOT_REACHED}")
             refuse = bool(reached) or name in ("malformed", "not-an-object", "oversized")
             gaps.update(f"{key}: {problem}" for problem in _problems(status, raw, must_refuse=refuse))
         rig.server.dispatch, rig.server.room.vote = working, working_vote
@@ -185,12 +202,13 @@ def test_the_baseline_names_only_enumerated_routes_and_an_issue():
     print(f"fault sweep: {len(portal_routing.ROUTES)} routes and "
           f"{len(actions.WEB_ACTIONS)} actions exercised")
     for entry in json.loads(BASELINE.read_text("utf-8")).values():
-        assert entry["issue"] and set(entry["cases"]) <= routes
+        assert set(entry["cases"]) <= routes
+        assert entry["issue"] and entry["issue"] != 9436, "name the issue that fixes this kind, not the sweep"
 
 
 @pytest.mark.parametrize("route", portal_routing.ROUTES, ids=lambda r: f"{r.method} {r.path}")
 def test_route_answers_each_fault_politely_and_stays_up(route):
-    gaps, known = _sweep(route), _known(route)
+    gaps, known = {gap for gap in _sweep(route) if not gap.endswith(NOT_REACHED)}, _known(route)
     assert not gaps - known, "new gaps:\n" + "\n".join(sorted(gaps - known))
     assert not known - gaps, "fixed gaps, remove from the baseline:\n" + "\n".join(sorted(known - gaps))
 
@@ -219,3 +237,8 @@ def test_one_daemon_survives_the_whole_sweep_without_a_restart():
     finally:
         rig.close()
     assert not {gap for gap in dead if gap.endswith((": dropped", ": hung", ": leak"))}
+    missed = {gap.rsplit(" ", 2)[0] for gap in dead if gap.endswith(NOT_REACHED)}
+    reached = {_where(route) for route in portal_routing.ROUTES} - missed
+    print(f"dependency fault proved on {len(reached)} of {len(portal_routing.ROUTES)} routes")
+    assert reached >= REACHED, f"no longer meets its dependency fault: {sorted(REACHED - reached)}"
+    assert reached <= REACHED, f"add to REACHED: {sorted(reached - REACHED)}"

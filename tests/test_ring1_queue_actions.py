@@ -1844,6 +1844,7 @@ console.log(JSON.stringify(queue.children[0].getAttribute("aria-current")));
 SHOWN_ONCE = r"""
 const text=node=>[node.textContent,...(node.children||[]).map(text)].join(" ");
 const output=[];
+$("linkAcquisition").hidden=true;$("queueTransferDiagnostics").hidden=true;
 for(const fixture of CASES){
   renderLinkJobs({link_jobs:[]});paintIncoming();
   for(const stage of ["resolving","downloading","verifying","failed"]){
@@ -1851,7 +1852,8 @@ for(const fixture of CASES){
       renderLinkJobs({link_jobs:[{...fixture,stage,received,total:100}]});paintIncoming();paintIncoming();
       output.push({rows:queue.children.length,
         elsewhere:Object.entries(els).filter(([,node])=>text(node).includes(fixture.title)).map(([id])=>id),
-        summary:els.queueTransferSummary.textContent.includes("1 pending item")});
+        summary:els.queueTransferSummary.textContent.includes("1 pending item"),
+        opened:["linkAcquisition","queueTransferDiagnostics"].filter(id=>!$(id).hidden||$(id).open)});
     }
   }
 }
@@ -1860,13 +1862,13 @@ console.log(JSON.stringify(output));
 
 
 def test_a_transfer_is_one_queue_row_and_appears_nowhere_else(room):
-    """#7365: no Downloads list or transfer summary repeats what the queue row already shows."""
+    """#7365: no Downloads list or summary repeats the queue row, and progress opens no form or panel."""
     snapshots = []
     for url in SOURCES:
         _seed(room[0], url, "downloading", OWNER)
         snapshots.append(room[0].snapshot(OWNER)[0])
     shown = _run_client(SHOWN_ONCE, snapshots)
-    assert shown == [{"rows": 1, "elsewhere": [], "summary": True}] * (8 * len(SOURCES))
+    assert shown == [{"rows": 1, "elsewhere": [], "summary": True, "opened": []}] * (8 * len(SOURCES))
 
 
 def test_the_queue_pane_has_no_second_list_of_transfers():

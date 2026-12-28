@@ -76,3 +76,22 @@ def test_doctor_main_checks_filters_for_real(monkeypatch, capsys):
     monkeypatch.setattr(doctor, "run", lambda checks: names.extend(c() for c in checks[:2]) or real_run([]))
     doctor.main(["--json"])
     assert [r.status for r in names] == ["pass", "pass"] and "all required filters" in names[1].detail
+
+
+def test_printed_details_are_masked_like_the_diagnostics_bundle(monkeypatch, capsys):
+    """#211: people paste this output into bug reports."""
+    import diagnostics
+
+    home = Path.home() / "Films"
+    details = ["Network route found via 192.168.1.20", "Cannot reach 10.0.0.7:8009 (TimeoutError)",
+               f"Storage folder ok: {home}", "Storage folder ok: /srv/media/alice/films",
+               "Network route found via fe80::1ff:fe23:4567:890a"]
+    monkeypatch.setattr(doctor, "run", lambda checks: [
+        doctor.Result("check", doctor.PASS, detail) for detail in details])
+    for argv in ([], ["--json"]):
+        assert doctor.main(argv) == 0
+        out = capsys.readouterr().out
+        for secret in ("192.168.1.20", "10.0.0.7", str(Path.home()), "/srv/media", "alice", "fe80"):
+            assert secret not in out, (argv, secret)
+        for detail in details:
+            assert diagnostics.redact(detail, home=str(Path.home())) in out

@@ -32,7 +32,7 @@ def test_queue_device_play_never_dispatches_before_confirmation():
                     source.index('window.addEventListener("sc-play-to-device"')]
     harness = r"""
 const assert=require("node:assert/strict");
-let csrf="session",stalePage=false,statusFailures=0,busy=false,rateDelayUntil=0,queueRevision=1,queueCommandSeq=0,transportRollback=null,statusRequest=null,pendingQueueAnnouncement=null;
+let csrf="session",stalePage=false,statusFailures=0,roomUnconfirmed=false,busy=false,rateDelayUntil=0,queueRevision=1,queueCommandSeq=0,transportRollback=null,statusRequest=null,pendingQueueAnnouncement=null;
 const pendingControls=new Map(),writes=[],prompts=[];
 const targetId="a".repeat(64);
 let answer=false,response={receiver:"Living Room",target_id:targetId,active:false},rotate=false;
