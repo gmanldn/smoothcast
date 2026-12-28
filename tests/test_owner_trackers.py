@@ -17,6 +17,7 @@ import link_acquisition
 import magnet_settings_view
 import magnet_sources
 import owner_trackers as ot
+import js_slice
 import portal
 import tracker_book as tb
 import tracker_probe
@@ -408,7 +409,7 @@ def _run(checks: str) -> str:
     if not shutil.which("node"):
         pytest.skip("node is not installed")
     script = magnet_sources.settings_script()
-    pure = script[script.index("function trackerCandidate("):script.index("function setTrackerDraft(")]
+    pure = js_slice.functions(script, "trackerCandidate", "trackerProblem", "trackerTokens", "tidyTrackers", "mergeTrackerDraft", "trackerTestSummary")
     result = subprocess.run(["node", "-"], input='const assert=require("node:assert/strict");' + pure + checks,
                             capture_output=True, text=True, timeout=20)
     return result.stderr if result.returncode else result.stdout

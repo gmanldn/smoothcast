@@ -1,4 +1,5 @@
 """Web home update control contract: no browser or real receiver required."""
+import js_slice
 import json
 import shutil
 import subprocess
@@ -166,8 +167,7 @@ BLOCK
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
 def test_update_post_has_bounded_response_and_never_replays():
     js = portal_page_js.JS
-    start = js.index("async function post(path,body){")
-    block = js[start:js.index("\nconst keepScreenOn=", start)]
+    block = js_slice.functions(js, "post", "postWhenAllowed", "postMagnetStream")
     harness = r"""
 const assert=require("node:assert/strict");
 let stalePage=false,csrf="paired",clientHeaders={},calls=0,delay=null,cleared=false,expire;

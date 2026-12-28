@@ -1,4 +1,5 @@
 """Small top-right update button (#3987): states, glow, auto roll-over, cast wait."""
+import js_slice
 import shutil
 import subprocess
 from types import SimpleNamespace
@@ -783,8 +784,7 @@ def test_joined_manual_restart_observation_keeps_room_visible():
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
 def test_delayed_update_command_response_is_bound_to_room_session():
     js = portal_page_js.JS
-    start = js.index("async function post(path,body){")
-    block = js[start:js.index("\nconst keepScreenOn=", start)]
+    block = js_slice.functions(js, "post", "postWhenAllowed", "postMagnetStream")
     harness = r"""
 const assert=require("node:assert/strict");
 let csrf="old",stalePage=false,clientHeaders={},notices=0,calls=0,resolveBody;

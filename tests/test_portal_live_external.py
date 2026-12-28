@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import js_slice
 import portal
 
 HTML = portal._HTML
@@ -126,7 +127,7 @@ def test_external_view_maps_contract_fields_and_gates_transport_in_node():
 
 
 def test_transport_is_optimistic_and_external_gates_reach_every_entry_point():
-    status = SCRIPT[SCRIPT.index("function applyStatus(d)"):SCRIPT.index("let homePeopleKey=null;")]
+    status = js_slice.functions(SCRIPT, "applyStatus")
     assert "const s=liveView(raw);" in status and "renderExternalCast(s);" in status
     assert "s.external_view?false:undefined" in status  # Previous/Next stay disabled for another app
     assert "renderSharedQueue(raw)" in status
@@ -295,6 +296,9 @@ def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external
     for width in (320, 390, 1280):
         page.set_viewport_size({"width": width, "height": VIEWPORT_HEIGHT})
         assert page.locator("#title").is_visible()
+        # #10158: with no local file open the local/TV view switch is a dead control and takes a row.
+        assert page.locator("#openLocalViewSwitch").count() == 1
+        assert not page.locator("#openLocalViewSwitch").is_visible(), f"{width}px: idle view switch shown"
         preview = page.locator('#livePoster[data-external="true"]').bounding_box()
         title = page.locator("#title").bounding_box()
         card = page.locator("#playback").bounding_box()

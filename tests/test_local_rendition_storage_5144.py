@@ -4,6 +4,7 @@ Synthetic, deterministic and offline: no real disk pressure, encoder or
 receiver. Failures are injected at the capacity check, the encoder write and
 the post-encode boundary, and at the cache/route/UI boundaries that report them.
 """
+import js_slice
 import hashlib
 import shutil
 import subprocess
@@ -280,10 +281,8 @@ SCENARIO = r"""
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_local_preview_surfaces_the_storage_message_without_leaking_other_details():
     script = preview.SCRIPT
-    descriptor = script[script.index("async function descriptor"):
-                        script.index("function preparationFailure")]
-    failure = script[script.index("function preparationFailure"):
-                     script.index("function waitPoll")]
+    descriptor = js_slice.functions(script, "descriptor")
+    failure = js_slice.functions(script, "preparationFailure")
     result = subprocess.run(["node", "-"], input=HARNESS + descriptor + failure + SCENARIO,
                             capture_output=True, text=True, timeout=20)
     assert result.returncode == 0 and result.stdout.strip() == "ok", result.stderr + result.stdout

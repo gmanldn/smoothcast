@@ -1,6 +1,7 @@
 """Drift guard: node tests that slice page JS must include every helper the slice calls.
 
-Many tests build their node input as ``script[script.index("A"):script.index("B")]``.
+Many tests build their node input as ``script[script.index("A"):script.index("B")]``,
+or as ``js_slice.functions(script, "a", "b")`` cuts of named functions (#10156).
 When the page grows a new top-level helper that such a slice calls, the slice misses
 it and the node run dies with a ReferenceError (see retryAfterSeconds in
 test_portal_transfer_journey.py). This pure-Python guard scans each test file with
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+import js_slice
 import portal
 
 TESTS = Path(__file__).parent
@@ -53,10 +55,29 @@ def _bound(node, script):
     return False
 
 
+def _named_cut(node, script):
+    """Text of a ``js_slice.function(s)(script, "name", ("name", "params"))`` call, else None (#10156)."""
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("function", "functions")
+            and isinstance(node.func.value, ast.Name) and node.func.value.id == "js_slice"):
+        return None
+    try:
+        names = [ast.literal_eval(arg) for arg in node.args[1:]]
+        if node.func.attr == "function":
+            return js_slice.function(script, *names)
+        return js_slice.functions(script, *names)
+    except (ValueError, TypeError, js_slice.SliceError):  # not constants, or another source text
+        return None
+
+
 def slices_in(func, script):
-    """Text of every constant-marker slice of ``script`` inside an AST function."""
+    """Text of every constant-marker slice and named cut of ``script`` inside an AST function."""
     out = []
     for node in ast.walk(func):
+        cut = _named_cut(node, script)
+        if cut is not None:
+            out.append(cut)
+            continue
         if not (isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice)):
             continue
         lo, hi = _bound(node.slice.lower, script), _bound(node.slice.upper, script)
@@ -136,7 +157,8 @@ def find_gaps(source, script=SCRIPT, filename="<test>"):
 def _slicing_test_files():
     return sorted(p for p in TESTS.glob("test_*.py")
                   if p.name != Path(__file__).name
-                  and "subprocess" in (t := p.read_text(encoding="utf-8")) and ".index(" in t)
+                  and "subprocess" in (t := p.read_text(encoding="utf-8"))
+                  and (".index(" in t or "js_slice.function" in t))
 
 
 # Known gaps: helpers a slice calls inside function bodies the test never runs.
@@ -178,6 +200,32 @@ KNOWN_GAPS = {
     "test_room_name.py::test_live_room_label_updates_join_title_without_rebuilding::loadHostSettings",
     "test_room_name.py::test_live_room_label_updates_join_title_without_rebuilding::loadMagnetSettings",
     "test_portal_stale_tab.py::test_acknowledged_settings_and_cleared_link_do_not_block_rollover::loadHostSettings",
+}
+
+# #10156: the guard now also reads js_slice named cuts. These gaps were always there, in slices
+# whose bounds were variables (``start = script.index(...)``) and so were never scanned; the
+# cuts made them visible. Same ratchet: fix them down, never add.
+KNOWN_GAPS |= {
+    "test_find_single_submit.py::test_normal_stream_posts_once_without_continuation_flag::retryAfterSeconds",
+    "test_find_single_submit.py::test_normal_stream_posts_once_without_continuation_flag::waitCopy",
+    "test_portal_refresh_splash.py::test_login_deadline_releases_stalled_request::retryAfterSeconds",
+    "test_portal_refresh_splash.py::test_login_deadline_releases_stalled_request::showUpdateNotice",
+    "test_portal_refresh_splash.py::test_login_deadline_releases_stalled_request::waitCopy",
+    "test_portal_refresh_splash.py::test_session_restore_never_treats_transient_failure_as_expiry::post",
+    "test_portal_update_button_3987.py::test_delayed_update_command_response_is_bound_to_room_session::retryAfterSeconds",
+    "test_portal_update_button_3987.py::test_delayed_update_command_response_is_bound_to_room_session::waitCopy",
+    "test_ring1_queue_actions.py::_client_program::paintIncomingSoon",
+    "test_ring1_queue_actions.py::test_accepted_queue_classic_actions_survive_state_updates::clock",
+    "test_ring1_queue_actions.py::test_accepted_queue_classic_actions_survive_state_updates::mediaKindLabel",
+    "test_ring1_queue_actions.py::test_accepted_queue_classic_actions_survive_state_updates::queueDragRerendered",
+    "test_ring1_queue_actions.py::test_acquisition_action_family_times_out_and_releases_real_queue_controls::retryAfterSeconds",
+    "test_ring1_queue_actions.py::test_acquisition_action_family_times_out_and_releases_real_queue_controls::showUpdateNotice",
+    "test_ring1_queue_actions.py::test_acquisition_action_family_times_out_and_releases_real_queue_controls::waitCopy",
+    "test_ring1_queue_actions.py::test_clear_queue_file_draft_is_local_and_never_clears_a_transfer::fileUnits",
+    "test_ring1_youtube_queue_metadata.py::test_renderer_updates_existing_row_with_image_channel_and_duration::queueDragRerendered",
+    "test_web_update_header.py::test_update_post_has_bounded_response_and_never_replays::retryAfterSeconds",
+    "test_web_update_header.py::test_update_post_has_bounded_response_and_never_replays::showUpdateNotice",
+    "test_web_update_header.py::test_update_post_has_bounded_response_and_never_replays::waitCopy",
 }
 
 

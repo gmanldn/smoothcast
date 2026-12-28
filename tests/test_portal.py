@@ -19,6 +19,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import error_log
+import js_slice
 import portal
 from gui_source import requires_gui_modules
 from portal_url_contract import assert_no_literal_http_destination
@@ -275,9 +276,9 @@ def test_portal_stop_overlaps_the_mdns_goodbye_with_the_server_stop(monkeypatch)
 def test_up_next_render_preserves_focus_and_labels_queue_actions():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
     script = source[source.index("let queueRenderKey=null,queuePressed="):source.index("let statusRequest=null")]
-    script += source[source.index("function queueTransferFacts("):source.index("function paintIncoming(){")]
-    script += source[source.index("function fileUnits("):source.index("function transferView(")]
-    script += source[source.index("function clock(s)"):source.index("// Format only recognisable dot-separated")]
+    script += js_slice.functions(source, "queueTransferFacts", "appendQueueFacts")
+    script += js_slice.functions(source, "fileUnits")
+    script += js_slice.functions(source, ("clock", "s"))
     harness = r"""
 const assert = require("node:assert/strict");
 let textWrites=0,attributeWrites=0,replacements=0;
@@ -2511,8 +2512,7 @@ assert.equal(writes,3);assert.equal(focuses,1);
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_room_events_recover_render_failure_and_ignore_closed_source():
     source = portal._HTML
-    script = source[source.index("function makeRoomEvents(env)"):
-                    source.index("const roomEvents=makeRoomEvents(")]
+    script = js_slice.functions(source, "makeRoomEvents")
     harness = r"""
 const assert=require("node:assert/strict");
 const streams=[],timers=new Map(),intervals=new Map();
@@ -2639,13 +2639,11 @@ def test_concurrent_guest_uploads_visible_before_completion_without_private_hand
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_seek_preview_timestamp_survives_playhead_and_room_updates():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    paint = source[source.index("function paintPlayhead()"):
-                   source.index("let queueRenderKey=")]
-    status = source[source.index("function applyStatus(d)"):
-                    source.index("let homePeopleKey=null;")]
+    paint = js_slice.functions(source, "paintPlayhead", "playheadPosition")
+    status = js_slice.functions(source, "applyStatus")
     identity_start = source.index("function renderNowIdentity(")
     identity = source[identity_start:source.index("\n}", identity_start) + 2]
-    origin = source[source.index("function sourceResumeStart(s)"):source.index("function liveSnapshotOf(")]
+    origin = js_slice.functions(source, "sourceResumeStart", "renderTimelineStart")
     harness = r"""
 const nodes=new Map();
 const $=id=>{if(!nodes.has(id))nodes.set(id,{value:0,textContent:"",dataset:{},scrollTop:0,clientHeight:0,scrollHeight:0,replaceChildren:()=>{}});return nodes.get(id)};
