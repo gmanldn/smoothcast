@@ -462,7 +462,10 @@ class PortalQueueController:
             "contributor": contributor, "stage": "copying",
         }
         server = getattr(getattr(w, "_portal", None), "server", None)
-        keep = set(w.queue)
+
+        def keep():
+            import mesh_cache_forget  # first use: keep it off the start-up import path
+            return mesh_cache_forget.held_now(w)
 
         def forget():
             # A copy cancelled because the app is closing is kept: the restart resumes it (#7903).

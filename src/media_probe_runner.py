@@ -48,6 +48,19 @@ def check_json_shape(data: object, max_depth: int = MAX_JSON_DEPTH,
             stack.extend((child, depth + 1) for child in value)
 
 
+_INDEX_ENTRY_BYTES = 24  # FFmpeg's size for one frame in a stream's index
+UNREADABLE = "This file can't be read. It may be damaged."
+
+
+def check_index(data: dict) -> None:
+    """Refuse a file the probe could not fully read within its memory limit, before anything plays it."""
+    streams = [s for s in data.get("streams") or () if isinstance(s, dict)]
+    counts = {n: int(s["nb_frames"]) for n, s in enumerate(streams) if str(s.get("nb_frames", "")).isdecimal()}
+    if (sum(counts.values()) * _INDEX_ENTRY_BYTES > media_tools.PROBE_BLOCK_BYTES
+            and any("start_time" not in streams[n] for n in counts)):
+        raise StreamPreparationError(UNREADABLE, code="media.probe_failed")
+
+
 def _env_limit(name: str, default: int) -> int:
     try:
         return max(1024, int(os.environ.get(name, default)))
@@ -107,8 +120,9 @@ def _drain_scoped(stream, sink: bytearray, cap: int, tail: bool, over: threading
 
 
 def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: float = 30,
-                         max_stdout: int | None = None, max_stderr: int | None = None):
-    """Run FFprobe as a killable child with bounded output, deadline and reaping."""
+                         max_stdout: int | None = None, max_stderr: int | None = None,
+                         cwd: str | os.PathLike[str] | None = None):
+    """Run FFprobe as a killable child with bounded memory, output, deadline and reaping."""
     if cancel.is_set():
         raise StreamError("Next-item prewarm cancelled")
     cap_out = MAX_STDOUT_BYTES if max_stdout is None else max_stdout
@@ -118,11 +132,12 @@ def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: floa
         kwargs["start_new_session"] = True
     try:
         proc = subprocess.Popen(
-            args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            media_tools.limited_probe(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
             env=process_identity.tagged_environment("probe"), **kwargs,
         )
     except OSError as exc:
         raise StreamError(f"ffprobe could not be started: {exc}") from exc
+    media_tools.limit_memory(proc, media_tools.probe_memory(os.path.join(cwd or "", args[-1])))
     setattr(proc, "_sc_group", bool(kwargs))
     out, err, over = bytearray(), bytearray(), threading.Event()
     runtime = task_runtime.shared()
@@ -231,6 +246,7 @@ def _run_ffprobe_json(input_name: str, *, cancel: threading.Event | None,
         if not isinstance(data, dict):
             raise ValueError("ffprobe JSON is not an object")
         check_json_shape(data)
+        check_index(data)
     except (ValueError, TypeError, AttributeError, ArithmeticError, RecursionError) as exc:
         # ffprobe output is untrusted (damaged file, replaced binary): any
         # malformed shape is one clear error, never a crash in the GTK thread.

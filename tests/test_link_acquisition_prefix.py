@@ -177,7 +177,7 @@ else:
     monkeypatch.setattr(la.shutil, "disk_usage", lambda path: SimpleNamespace(free=64 * 1024**3))
     provider = la.CommandProvider(("magnet",))
     provider.launcher = _script(tmp_path / "launcher", '#!/bin/sh\nexec "$@"\n')
-    provider.probe = _script(tmp_path / "ffprobe", "#!/bin/sh\necho video\n")
+    provider.probe = _script(tmp_path / "ffprobe", "#!/bin/sh\necho '{\"streams\": [{\"codec_type\": \"video\"}]}'\n")
     provider.tools["magnet"] = aria2c
     monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
     directory = tmp_path / "job"
@@ -227,8 +227,8 @@ def test_the_prefix_is_read_from_the_control_file_aria2_writes(tmp_path, monkeyp
     provider.tools["magnet"] = "aria2c"
     monkeypatch.setattr(provider, "capabilities", lambda: {"magnet": True})
     link_worker_stand_in.install(monkeypatch, provider, run)
-    monkeypatch.setattr(la.subprocess, "run",
-                        lambda *a, **k: SimpleNamespace(returncode=0, stdout=b"video\n"))
+    monkeypatch.setattr(la.media_probe_runner, "_ffprobe_cancellable",
+                        lambda *a, **k: SimpleNamespace(returncode=0, stdout='{"streams": [{"codec_type": "video"}]}'))
     frontier = []
 
     path = provider.acquire(la.Source("magnet", identity), tmp_path, lambda stage: None,

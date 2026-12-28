@@ -376,14 +376,14 @@ def test_torrent_adapter_authenticates_metadata_before_downloading_and_probes(mo
             (directory / "payload" / "demo.mp4").write_bytes(b"testdata")
             progress(8, 8)
 
-    def fake_probe(command, **kwargs):
+    def fake_probe(command, cancel, **kwargs):
         assert command[:2] == [provider.launcher, provider.probe]
         assert command[command.index("-protocol_whitelist") + 1] == "file,pipe"
         assert kwargs["timeout"] == 30
-        return SimpleNamespace(returncode=0, stdout=b"video\n")
+        return SimpleNamespace(returncode=0, stdout='{"streams": [{"codec_type": "video"}]}')
 
     link_worker_stand_in.install(monkeypatch, provider, fake_run)
-    monkeypatch.setattr(acquisition.subprocess, "run", fake_probe)
+    monkeypatch.setattr(acquisition.media_probe_runner, "_ffprobe_cancellable", fake_probe)
     path = provider.acquire(source, tmp_path, stages.append, lambda *args: None, lambda: False)
     assert path == tmp_path / "payload" / "demo.mp4"
     assert len(calls) == 2
@@ -410,8 +410,8 @@ def test_youtube_adapter_uses_canonical_video_not_playlist_or_user_options(monke
         (directory / "example.mp4").write_bytes(b"testdata")
 
     link_worker_stand_in.install(monkeypatch, provider, fake_run)
-    monkeypatch.setattr(acquisition.subprocess, "run", lambda *args, **kw:
-                        SimpleNamespace(returncode=0, stdout=b"audio\nvideo\n"))
+    monkeypatch.setattr(acquisition.media_probe_runner, "_ffprobe_cancellable", lambda *args, **kw:
+                        SimpleNamespace(returncode=0, stdout='{"streams": [{"codec_type": "audio"}, {"codec_type": "video"}]}'))
     source = acquisition.parse_link("https://youtu.be/abcdefghijk?list=other")
     assert provider.acquire(source, tmp_path, stages.append, lambda *args: None, lambda: False).name == "example.mp4"
     assert len(calls) == 1
