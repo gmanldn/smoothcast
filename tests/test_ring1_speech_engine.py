@@ -181,6 +181,17 @@ def test_long_segments_are_split_and_keep_every_word():
     assert rows[0]["start"] == 100.0 and rows[-1]["end"] == pytest.approx(129.0)
 
 
+def test_word_time_excludes_gaps_and_counts_overlap_once():
+    spoken = segment(0.0, 12.0, "one two three four")
+    spoken.words = [SimpleNamespace(start=a, end=b) for a, b in
+                    [(1.0, 2.0), (1.5, 3.0), (7.0, 8.0), (9.0, 10.0)]]
+    rows = list(subtitle_transcribe.cues([spoken], 100.0, "en"))
+    assert len(rows) == 2
+    assert [row["speech_seconds"] for row in rows] == pytest.approx([2.0, 2.0])
+    spoken.words[0].start = float("nan")
+    assert all("speech_seconds" not in row for row in subtitle_transcribe.cues([spoken], 0.0, "en"))
+
+
 def test_chunks_end_in_silence_and_the_next_starts_there(monkeypatch, capsys):
     numpy = pytest.importorskip("numpy")
     audio = numpy.ones(20 * 16000, dtype=numpy.float32)
