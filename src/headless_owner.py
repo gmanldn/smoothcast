@@ -82,6 +82,8 @@ def _refused_message(media: str, port: ReceiverPort, guard: dict | None) -> str:
     # A guarded recovery is never re-offered (#8142), so it must not ask for Try again.
     if guard is None and getattr(port, "load_unreachable", False) is True:
         return UNREACHABLE
+    if guard is None and (refusal := getattr(port, "load_refusal", "")):
+        return refusal
     return "The receiver did not accept the media."
 
 

@@ -177,7 +177,9 @@ def _stored(value: object) -> list[dict]:
         if stream is not None:
             stream = {"types": _strings(stream.get("types"), _TYPE), "prefixes": _strings(stream.get("prefixes"))}
         search = [pair for pair in manifest.get("search") or []
-                  if isinstance(pair, list) and len(pair) == 2 and _TYPE.fullmatch(str(pair[0])) and _ID.fullmatch(str(pair[1]))]
+                  if isinstance(pair, list) and len(pair) == 2
+                  and isinstance(pair[0], str) and isinstance(pair[1], str)
+                  and _TYPE.fullmatch(pair[0]) and _ID.fullmatch(pair[1])]
         name = _label(manifest.get("name"), 60)
         if not name or (stream is None and not search):
             raise ValueError("bad addon entry")

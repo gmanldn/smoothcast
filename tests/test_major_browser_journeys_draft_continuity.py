@@ -91,6 +91,18 @@ def test_unsent_drafts_and_live_add_focus_survive_navigation_resize_theme_and_pl
             expect(dialog).to_be_hidden()
             expect(opener).to_be_focused()
         assert _values(page) == DRAFTS, (viewport, scheme, state, "dialog")
+        # Queue's Find Media entry must reveal the destination before focusing
+        # its search field. Exercise both keyboard and pointer navigation.
+        for activate in ("keyboard", "pointer"):
+            guest.open("queuePanel")
+            entry = page.locator("#openFindEntry")
+            if activate == "keyboard":
+                entry.press("Enter")
+            else:
+                entry.click()
+            expect(page.locator("#findPanel")).to_be_visible()
+            expect(page.locator("#findInput")).to_be_focused()
+            assert _values(page) == DRAFTS, (viewport, scheme, state, activate)
         assert _snapshot(room) == before, (viewport, scheme, state)
 
     assert canvases["dark"] != canvases["light"], "the theme change must actually repaint"

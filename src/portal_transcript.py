@@ -187,7 +187,8 @@ def panel_html() -> str:
 
 def line_html() -> str:
     """The live line under Now Playing, outside the modal dialog."""
-    return '<p id="transcriptLine" class="transcript-line" aria-live="polite" style="grid-column:1/-1;text-align:center;overflow-wrap:anywhere;margin:0" hidden></p>'
+    return ('<p id="transcriptLine" class="transcript-line" aria-live="polite" style="grid-column:1/-1;text-align:center;overflow-wrap:anywhere;margin:0" hidden></p>'
+            '<p id="transcriptProgress" class="field-hint" style="grid-column:1/-1;text-align:center;margin:0" hidden></p>')
 
 
 _PANEL = r"""<section id="transcriptPanel" aria-labelledby="transcriptHeading">
@@ -209,6 +210,17 @@ const words={missing:"The speech engine is not installed. Installing downloads i
   installing:"Installing the speech engine. This can take several minutes.",ready:"Ready.",
   running:"Transcribing from the current position.",finished:"Transcript complete.",
   upgrade:"A better speech model and speaker voices can be installed (a few hundred MB, downloaded to the SmoothCast computer)."};
+function analysisText(a){
+  if(!a||!Number.isFinite(a.processed_seconds)||a.processed_seconds<0)return "";
+  const elapsed=Math.floor(a.processed_seconds);
+  const clock=s=>Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0");
+  let text="Audio analysed: "+clock(elapsed);
+  if(Number.isFinite(a.fraction)&&a.fraction>=0&&a.fraction<=1)text+=" · "+Math.floor(a.fraction*100)+"%";
+  const eta=a.eta_seconds;
+  if(Array.isArray(eta)&&eta.length===2&&eta.every(n=>Number.isFinite(n)&&n>=0)&&eta[1]>=eta[0])
+    text+=" · transcription ETA "+clock(eta[0])+"–"+clock(eta[1]);
+  return text;
+}
 function show(d){
   running=d.state==="running";follow=!!d.follow;
   if(d.state!==state)refusal="";  // a refusal holds until the state moves or another press
@@ -216,6 +228,8 @@ function show(d){
   const line=get("transcriptLine");
   const yt=!!d.youtube;
   line.textContent=d.line||(running&&!d.cues?"Listening…":"");line.hidden=!line.textContent;
+  const progress=get("transcriptProgress");
+  if(progress){const text=running?analysisText(d.analysis):"";if(progress.textContent!==text)progress.textContent=text;progress.hidden=!text;}
   const host=!!d.can_control,offer=host&&!!d.upgrade;
   get("transcriptInstall").hidden=!(offer||host&&d.state==="missing");
   get("transcriptInstall").textContent=offer?"Install better speech models":"Install speech engine";

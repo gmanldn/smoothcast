@@ -1349,7 +1349,6 @@ $("openUploadEntry").addEventListener("click",()=>{
   if(!dialog.open)dialog.showModal();
 });
 $("queueAddCancel").addEventListener("click",closeQueueAddDialog);
-$("openFindEntry").addEventListener("click",()=>focusContributionControl("findInput"));
 document.querySelectorAll("[data-home-link]").forEach(link=>link.addEventListener("click",()=>{
   openLinkAcquisition();
   const input=$("linkInput");
@@ -5758,6 +5757,14 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     window.scRestoreScroll?.();
   };
   window.addEventListener("hashchange",()=>syncRoomBlade(true));
+  $("openFindEntry")?.addEventListener("click",event=>{
+    // The input is hidden until the blade switches. Preserve modified-link navigation.
+    if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+    event.preventDefault();
+    location.hash="#findPanel";
+    syncRoomBlade(true,false);
+    focusContributionControl("findInput");
+  });
   syncRoomBlade();
   const goHome=event=>{
     event.preventDefault();
