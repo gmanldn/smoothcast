@@ -518,7 +518,7 @@ def test_masthead_tagline_has_equal_dash_gaps_and_optical_alignment(server, sche
                     reason="explicit opt-in: installed Playwright Chromium")
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_enlarged_text_keeps_the_stacked_wordmark_clear_of_donate(server, scheme):
-    """Issue 10075: at 200% text the wordmark must not run under Donate on narrow phones."""
+    """At 200% text the title and whole tagline words fit beside Donate (#10174)."""
     from playwright.sync_api import sync_playwright
 
     origin = f"http://127.0.0.1:{server.server_address[1]}"
@@ -536,7 +536,7 @@ def test_enlarged_text_keeps_the_stacked_wordmark_clear_of_donate(server, scheme
                 document.getElementById("dashboard").hidden = false;
                 document.documentElement.style.fontSize = "200%";
             }""")
-            for width in (320, 360, 361, 390, 400, 401, 406, 410):
+            for width in (320, 360, 361, 390, 400, 401, 406, 410, 411, 430, 480, 559, 560, 561):
                 page.set_viewport_size({"width": width, "height": 900})
                 result = page.locator("#appBar").evaluate("""bar => {
                     const box = s => bar.querySelector(s).getBoundingClientRect();
@@ -545,12 +545,14 @@ def test_enlarged_text_keeps_the_stacked_wordmark_clear_of_donate(server, scheme
                     return {titleRight: title.getBoundingClientRect().right,
                             taglineRight: box(".site-tagline").right,
                             donateLeft: box("#donateButton").left,
+                            height: bar.getBoundingClientRect().height,
                             overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
                 }""")
                 case = (scheme, width, result)
                 assert result["titleRight"] <= result["donateLeft"] + 1, case
                 assert result["taglineRight"] <= result["donateLeft"] + 1, case
                 assert result["overflow"] <= 1, case
+                assert result["height"] <= 125, case
                 words = page.locator("#appBar .site-tagline").evaluate(_WORD_LINES)
                 assert words == [1, 1], (case, words)
         finally:
