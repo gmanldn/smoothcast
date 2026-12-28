@@ -206,7 +206,8 @@ def cues(segments, offset: float, language: str, label=None):
     """Recognised segments in film time, long ones split at words so none is cut off."""
     for segment in segments:
         speaker = label(segment) if label else None
-        confidence = math.exp(min(0.0, float(segment.avg_logprob)))
+        logprob = float(segment.avg_logprob)
+        confidence = math.exp(min(0.0, logprob)) if math.isfinite(logprob) else 0.0
         timing = recognised_words(segment, offset, confidence)
         if timing:
             for group in timed_groups(timing):
