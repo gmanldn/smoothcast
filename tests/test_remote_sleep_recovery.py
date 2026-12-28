@@ -32,7 +32,7 @@ const sleep=async ms=>{document.hidden=true;fire("visibilitychange");await advan
 """
 
 
-def _remote(scenario: str) -> None:
+def _check_remote(scenario: str) -> None:
     page = (_line("let statusRequest=null") + _fn("scheduleRefresh") + _fn("makeRoomEvents")
             + _line("let roomUnconfirmed=") + _between("const roomEvents=makeRoomEvents(", "// Raw markup is also executed")
             + _fn("rejoinName") + _fn("rejoinAfterRestart", "async function") + _fn("refresh", "async function")
@@ -50,7 +50,7 @@ def _remote(scenario: str) -> None:
 
 
 def test_after_ten_minutes_asleep_controls_wait_for_the_rooms_current_state():
-    _remote(r"""
+    _check_remote(r"""
 let release;hang=new Promise(resolve=>{release=resolve});
 await sleep(600000);
 void act("play_pause");await settle();
@@ -65,7 +65,7 @@ assert.deepEqual(actions,["play_pause"],"once the room has answered, controls wo
 
 
 def test_a_glance_at_another_app_does_not_hold_the_controls():
-    _remote(r"""
+    _check_remote(r"""
 hang=new Promise(()=>{});
 await sleep(3000);
 await act("play_pause");
@@ -74,7 +74,7 @@ assert.deepEqual(actions,["play_pause"]);
 
 
 def test_nothing_pressed_while_offline_is_sent_when_wifi_returns():
-    _remote(r"""
+    _check_remote(r"""
 let lose;answer=new Promise((_,reject)=>{lose=reject});
 void act("seek",40);await settle();       // in flight when the Wi-Fi drops for a moment
 void act("stop");void act("next");await settle();
@@ -97,7 +97,7 @@ assert.deepEqual(actions,["stop"]);
 
 
 def test_an_expired_or_removed_guest_waking_up_must_log_in_again():
-    _remote(r"""
+    _check_remote(r"""
 server.revoked=true;server.session=null;
 await sleep(600000);
 void act("stop");await advance(2000);
@@ -110,7 +110,7 @@ assert.deepEqual(actions,[],"and holds no control until they log in");
 
 
 def test_an_outage_and_a_flapping_connection_cause_no_burst_of_requests():
-    _remote(r"""
+    _check_remote(r"""
 server.up=false;for(const es of [...streams])es.onerror?.();
 statusReads=streamsOpened=0;await advance(600000);
 assert(statusReads>=10&&statusReads<=60,"ten minutes offline made "+statusReads+" status requests");
