@@ -19,6 +19,7 @@ import pytest
 
 import headless_links
 import link_acquisition as acquisition
+import link_worker_stand_in
 import magnet_cache
 import magnet_sources
 import stremio_addons
@@ -76,7 +77,8 @@ class Swarm:
         self.torrents[magnet] = (raw, info, name, files)
         return magnet
 
-    def run(self, tool, args, directory, cancelled, progress, deadline, watch=None, needed=0):
+    def run(self, tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
+            retune=None, started=None):
         self.needed.append(needed)
         if "--bt-metadata-only=true" in args:
             self.commands.append("metadata")
@@ -128,7 +130,7 @@ def room(monkeypatch, tmp_path):
     provider.launcher, provider.probe = "/fixture/sandbox", "/fixture/ffprobe"
     provider.tools["magnet"] = "/fixture/aria2c"
     monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
-    monkeypatch.setattr(provider, "_run", swarm.run)
+    link_worker_stand_in.install(monkeypatch, provider, swarm.run)
     monkeypatch.setattr(acquisition.subprocess, "run",
                         lambda *args, **kw: SimpleNamespace(returncode=0, stdout=b"video\n"))
     spawned = []  # a failure raised on the job thread would only fail the job
