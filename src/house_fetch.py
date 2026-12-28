@@ -19,14 +19,16 @@ from typing import Callable
 
 import fingerprint
 import egress
+import house_evict
 import house_verify
+from house_evict import evict  # noqa: F401 - callers know it here
 from house_verify import FetchError, Interrupted
-import pending_copies
 import store
 
 CHUNK = 1024 * 1024
 TIMEOUT = 10.0
 MIN_FREE_BYTES = 1024 * 1024 * 1024
+FREE_CHECK_BYTES = 64 * CHUNK    # how often a copy in progress looks at free disk again
 _RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+)")
 _SAFE_SUFFIX = re.compile(r"\.[A-Za-z0-9]{1,5}")
 
@@ -39,15 +41,22 @@ def cache_path(dest_dir: Path, key: str, suffix: str) -> Path:
 
 
 def cached(dest_dir: Path, key: str, suffix: str) -> Path | None:
-    """The verified cached copy, or None (a corrupt copy is removed)."""
+    """The verified cached copy, or None. A copy whose contents differ is removed.
+
+    One that cannot be read is kept, because the fault may pass: that raises FetchError (#10334).
+    """
     path = cache_path(dest_dir, key, suffix)
     if not path.is_file():
         return None
     try:
         verified = fingerprint.quick_hash(path) == key
-    except OSError:
-        verified = False
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise FetchError("The saved copy of that film could not be read.") from exc
     if verified:
+        if not house_evict.claim(path):
+            return None
         # LRU maintenance is advisory: a failed timestamp update does not
         # invalidate verified bytes or justify another peer transfer.
         try:
@@ -97,6 +106,7 @@ def _publish_verified(part: Path, final: Path, cancelled: Callable[[], bool]) ->
         house_verify.marker(part).unlink(missing_ok=True)
     except OSError as exc:
         raise FetchError("The copied file could not be saved.") from exc
+    house_evict.claim(final)
     return final
 
 
@@ -161,6 +171,7 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
             if shutil.disk_usage(dest_dir).free < total - have + min_free:
                 raise FetchError("There isn't enough free disk space to copy that file.")
             house_verify.note(part, reply)
+            check_at = have + FREE_CHECK_BYTES
             with open(part, "ab") as out:
                 while have < total:
                     if cancelled():
@@ -180,6 +191,10 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
                         raise FetchError("The other computer returned too many bytes.")
                     out.write(chunk)
                     have += len(chunk)
+                    if have >= check_at:  # other copies and an over-full cache share this disk
+                        check_at = have + FREE_CHECK_BYTES
+                        if shutil.disk_usage(dest_dir).free < min_free:
+                            raise OSError(errno.ENOSPC, "free disk space fell below the reserve")
                     if progress:
                         progress(have, total)
             if have != total:
@@ -207,36 +222,3 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
         raise FetchError("The copied file could not be read.") from exc
     house_verify.verify(url, key, part, connect)
     return _publish_verified(part, final, cancelled)
-
-
-def evict(dest_dir: Path, budget_bytes: int, keep: set[str] | None = None) -> list[str]:
-    """Delete least-recently-used cached files until under budget; never those in ``keep``."""
-    keep = {os.path.realpath(p) for p in (keep or set())}
-    entries = []
-    try:
-        listing = list(Path(dest_dir).glob("*"))
-    except OSError:
-        return []
-    for path in listing:
-        if path.name.endswith((".part", ".part" + house_verify.MARK)) or pending_copies.owns_file(path.name):
-            continue
-        try:
-            info = path.lstat()      # a link is never a cache file: do not count or follow its target
-        except OSError:
-            continue                 # vanished mid-scan
-        if stat.S_ISREG(info.st_mode):
-            entries.append((info.st_mtime, info.st_size, path))
-    total = sum(size for _mtime, size, _path in entries)
-    removed = []
-    for _mtime, size, path in sorted(entries, key=lambda row: row[0]):
-        if total <= budget_bytes:
-            break
-        if os.path.realpath(path) in keep:
-            continue
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            continue                 # read-only or busy: a failed trim never fails the fetch
-        total -= size
-        removed.append(path.name)
-    return removed

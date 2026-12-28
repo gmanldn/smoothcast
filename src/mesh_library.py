@@ -6,6 +6,7 @@ discovery and exposes federated search to the portal.
 """
 from __future__ import annotations
 
+import functools
 import zlib
 from http.client import HTTPConnection
 import json
@@ -106,6 +107,12 @@ class PeerFetcher:
             conn.close()
 
 
+def _held_with(path: str, keep: set[str] | Callable[[], set[str] | None] | None) -> set[str] | None:
+    """What is in use now, always counting the copy just made; None when that is unknown."""
+    known = keep() if callable(keep) else keep or set()
+    return None if known is None else {path, *known}
+
+
 class MeshLibrary:
     def __init__(self, indexer, *, store: replica_store.ReplicaStore | None = None,
                  fetcher: PeerFetcher | None = None,
@@ -125,6 +132,7 @@ class MeshLibrary:
         self.files = mesh_files.MeshFiles(indexer.resolve_path, self._peers_with, self.fetcher.url_of)
         self._poll_times: dict[str, float] = {}
         self._clock = clock
+        self._cache_over = False  # said once in the log until the cache fits again
         self._lock = self.store.lock
 
     # -- sources for federated search ------------------------------------
@@ -334,7 +342,8 @@ class MeshLibrary:
         return sources[0] if sources else None
 
     def fetch_remote(self, key: str, source: dict, cancelled: Callable[[], bool] = lambda: False,
-                     budget_gb: float | None = None, keep: set[str] | None = None,
+                     budget_gb: float | None = None,
+                     keep: set[str] | Callable[[], set[str] | None] | None = None,
                      progress: Callable[[int | None, int | None, str], None] | None = None,
                      *, destination_suffix: str | None = None) -> Path:
         """Copy the file into the house cache (verified), trying other computers on failure.
@@ -365,10 +374,18 @@ class MeshLibrary:
             # The Mesh cache size setting bounds the folder unless a caller overrides it.
             budget = (cache_policy.configured_mesh_cache_bytes() if budget_gb is None
                       else int(budget_gb * 1024 ** 3))
-            house_fetch.evict(self.cache_dir, budget,
-                              keep={str(path), *(keep or set())})
+            house_fetch.evict(self.cache_dir, budget, keep=functools.partial(_held_with, str(path), keep),
+                              over=self._note_over)
             return path
         raise failure or house_fetch.FetchError("No computer has that file right now.")
+
+    def _note_over(self, over: bool) -> None:
+        if over and not self._cache_over:
+            import error_log
+            error_log.log("The cache of copies from other computers is over its size limit. The rest was kept "
+                          "because it is in use, or because SmoothCast could not tell whether it is.",
+                          code="network.mesh_cleanup_failed")
+        self._cache_over = over
 
     def _peers_with(self, key: str) -> list[str]:
         """Online peers whose replica holds this content key, best first."""
