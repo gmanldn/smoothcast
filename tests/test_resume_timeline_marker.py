@@ -130,3 +130,22 @@ def test_resume_marker_geometry_and_pointer_transparency():
                 browser.close()
     finally:
         room.close()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_resume_marker_requires_a_finite_numeric_duration():
+    _assert_node(r'''
+for(const duration of ["7200",[7200],{valueOf:()=>7200},0,NaN,Infinity]){
+  renderTimelineStart({...film,duration});
+  assert.equal($("timelineResumeMarker").hidden,true);
+  assert.equal($("timelineStart").textContent,"1800");
+}
+renderTimelineStart(film);
+assert.equal($("timelineResumeMarker").hidden,false);
+assert.equal($("timelineResumeMarker").style.left,"25%");
+renderTimelineStart({...film,external_view:true});
+assert.equal($("timelineResumeMarker").hidden,true);
+renderTimelineStart({...film,cast_elapsed:42},true);
+assert.equal($("timelineResumeMarker").hidden,true);
+assert.equal($("timelineStart").textContent,"42");
+''')
