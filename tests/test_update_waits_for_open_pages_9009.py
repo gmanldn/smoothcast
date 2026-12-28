@@ -196,6 +196,25 @@ def test_a_page_seen_closed_gives_the_next_page_a_full_hold():
     assert quits == []
 
 
+def test_a_page_closed_while_a_newer_build_waits_for_the_cast_still_ends_its_hold(logged):
+    """A build that arrives mid-cast cannot be prepared yet; the closed page must be noticed anyway."""
+    clock, opened, casting = Clock(), [True], [False]
+    runner, inner, quits = _runner(clock, lambda: opened[0], busy=lambda: casting[0])
+    runner._prepare = lambda tip: True
+    assert runner.check()["bounce_blocked"] == "page_open"
+    casting[0], inner.tip = True, "d" * 40
+    opened[0] = False
+    runner.check()
+    assert any("reason=prepare_busy" in line for line in logged)
+    clock.now += 2 * LIMIT
+    opened[0], casting[0] = True, False
+    assert runner.check()["bounce_blocked"] == "page_open"
+    assert quits == []
+    clock.now += LIMIT  # the new page's hold is bounded too
+    runner.check()
+    assert quits == ["d" * 40]
+
+
 @pytest.mark.parametrize("blocked, interval", [("page_open", 30), ("uptime", 10)])
 def test_a_long_page_hold_does_not_recheck_the_update_server_fast(monkeypatch, blocked, interval):
     monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)

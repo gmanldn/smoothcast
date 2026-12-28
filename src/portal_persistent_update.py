@@ -51,17 +51,23 @@ class PersistentStageRunner:
         except Exception:  # noqa: BLE001 - never report idle when unsure
             return True
 
+    def _page_seen_closed(self) -> bool:
+        """Seen closed ends the hold: a page opened later gets its own full one."""
+        try:
+            if self._page_open() is not False:
+                return False
+        except Exception as exc:  # noqa: BLE001 - never report closed when unsure
+            self._step_diagnostic_failed = not update_admission.log_failure("update_page_probe", exc)
+            return False
+        self._held_since, self._expiry_logged = None, False
+        return True
+
     def _page_holds(self) -> bool:
         """An open web page defers the restart up to the limit; an unreadable probe counts as open."""
         if self._page_open is None:
             return False
-        try:
-            if self._page_open() is False:
-                # Seen closed: a page opened later gets its own full hold.
-                self._held_since, self._expiry_logged = None, False
-                return False
-        except Exception as exc:  # noqa: BLE001 - never report closed when unsure
-            self._step_diagnostic_failed = not update_admission.log_failure("update_page_probe", exc)
+        if self._page_seen_closed():
+            return False
         now = self._clock()
         if self._held_since is None:
             self._held_since = now
@@ -135,6 +141,9 @@ class PersistentStageRunner:
     def _advance(self, *, asked: bool = False) -> bool:
         """With the operation lock held, settle or bounce the same candidate."""
         self._restart_proven_tip = None
+        if self._held_since is not None:
+            # A cast or a newer build can stop this check before the page fence below.
+            self._page_seen_closed()
         tip = getattr(self.runner, "tip", None)
         if not tip and self.runner.snapshot().get("state") == "available":
             return self._refuse("no_candidate")
