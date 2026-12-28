@@ -252,14 +252,14 @@ rows:
 - section: 4. Ebb and flow (nodes come and go)
   quote: '**#426'
   item: Graceful drain
-  issue: 426
-  issue_state: closed (not planned)
+  issue: 10056
+  issue_state: open
   modules:
   - drain
   - sleep_inhibit
   reached: 'no'
   status: module-only
-  note: ''
+  note: Planned for 2.10. Owner approval of the handoff plan is pending.
 - section: 4. Ebb and flow (nodes come and go)
   quote: '**#427'
   item: Wake on demand
@@ -701,13 +701,13 @@ rows:
 - section: A day in the life
   quote: '23:15'
   item: Another computer takes over a stream
-  issue: 426
-  issue_state: closed (not planned)
+  issue: 10056
+  issue_state: open
   modules:
   - drain
   reached: 'no'
-  status: module-only
-  note: ''
+  status: not built
+  note: Planned for 2.10. Owner approval of the handoff plan is pending.
 - section: A day in the life
   quote: 01:00
   item: Guest names, uploads and votes expire
