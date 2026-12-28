@@ -80,7 +80,9 @@ jobs:
             fi
           done
           sudo apt-get update
-          sudo apt-get install -y python3-venv ffmpeg
+          sudo apt-get install -y python3-venv libpython3-dev ffmpeg
+          # PyInstaller needs the system interpreter's actual shared library.
+          /usr/bin/python3 -c 'import ctypes, sysconfig; ctypes.CDLL(sysconfig.get_config_var("INSTSONAME"))'
           /usr/bin/python3 -m venv .packaging-venv
           .packaging-venv/bin/python -m pip install -e '.[packaging]' 'pytest>=8,<10'
       - name: Build and verify exact native package

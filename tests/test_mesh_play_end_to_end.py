@@ -43,7 +43,7 @@ def film(tmp_path_factory) -> Path:
     directory = tmp_path_factory.mktemp("film")
     entry, = corpus_maker.generate(directory, only={FIXTURE})["files"]
     if not entry["generated"]:
-        pytest.skip(f"FFmpeg could not make the film: {entry['reason']}")
+        pytest.skip(f"media fixture unavailable: FFmpeg could not make the film: {entry['reason']}")
     path = directory / f"{TITLE}.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-stream_loop", "-1", "-i", str(directory / FIXTURE),
                     "-c", "copy", "-t", str(SECONDS), str(path)], check=True, timeout=60)

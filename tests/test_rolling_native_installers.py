@@ -10,7 +10,7 @@ def workflow(name):
     return yaml.load((ROOT / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
 
-def test_version_change_requests_all_native_packages():
+def test_version_change_requests_both_native_packages():
     config = workflow("rolling-native-installers.yml")
     assert config["on"]["push"]["branches"] == ["develop"]
     assert "src/version.py" in config["on"]["push"]["paths"]
