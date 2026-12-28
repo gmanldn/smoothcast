@@ -36,7 +36,7 @@ PROBE_BLOCK_BYTES = 256 * 1024 * 1024  # one allocation; FFmpeg applies it on ev
 # file, so the limit grows with the file; the longest films measured need under 5 times its size.
 PROBE_MEMORY_BASE = 256 * 1024 * 1024
 PROBE_MEMORY_PER_BYTE = 16
-PROBE_MEMORY_MOST = 2 * 1024 * 1024 * 1024
+PROBE_MEMORY_MOST = 1024 * 1024 * 1024  # 12 hours at 60 fps with 8 sound tracks fits
 
 
 class MediaToolMissing(UserFacingError, FileNotFoundError):
@@ -122,7 +122,9 @@ def limit_memory(proc: subprocess.Popen, limit: int) -> bool:
     """Limit a just-started child's data memory, and that of anything it starts; never raises.
 
     Set from outside because ``preexec_fn`` is unsafe in a threaded process. Until it applies,
-    the child has the ``limited_probe`` limit, and memory it already holds counts.
+    only the ``limited_probe`` limit holds; memory already in use counts afterwards. A child of
+    an isolation launcher gets this limit only if it starts later, so there too ``limited_probe``
+    is the one limit to rely on.
     """
     pid = getattr(proc, "pid", None)
     if not sys.platform.startswith("linux") or not isinstance(pid, int):

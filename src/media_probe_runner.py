@@ -49,7 +49,7 @@ def check_json_shape(data: object, max_depth: int = MAX_JSON_DEPTH,
 
 
 _INDEX_ENTRY_BYTES = 24  # FFmpeg's size for one frame in a stream's index
-UNREADABLE_INDEX = "This file can't be read. It may be damaged."
+UNREADABLE = "This file can't be read. It may be damaged."
 
 
 def check_index(data: dict) -> None:
@@ -58,7 +58,7 @@ def check_index(data: dict) -> None:
     counts = {n: int(s["nb_frames"]) for n, s in enumerate(streams) if str(s.get("nb_frames", "")).isdecimal()}
     if (sum(counts.values()) * _INDEX_ENTRY_BYTES > media_tools.PROBE_BLOCK_BYTES
             and any("start_time" not in streams[n] for n in counts)):
-        raise StreamPreparationError(UNREADABLE_INDEX, code="media.probe_failed")
+        raise StreamPreparationError(UNREADABLE, code="media.probe_failed")
 
 
 def _env_limit(name: str, default: int) -> int:
