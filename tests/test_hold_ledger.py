@@ -337,3 +337,15 @@ def test_a_metadata_refusal_gets_rebuild_steps_and_other_refusals_keep_the_gener
     assert "a separate commit touching src/version.py or CHANGELOG.md is refused for good" in other
     unknown = h.owner_comment(7, entry)   # no branch known: still nothing a shell would redirect
     assert "<" not in "".join(line for line in unknown.splitlines() if line.startswith(("git push", "python3")))
+
+
+def test_old_metadata_holds_recheck_once_under_new_policy(tmp_path):
+    reason = "source tree changes generated metadata: version or changelog. old allocation"
+    legacy = {"head": HEAD, "reason": reason, "count": 8, "since": 1.0, "last": 2.0}
+    assert h.needs_metadata_recheck(legacy)
+    assert iq.hold_lifted(legacy, HEAD)
+    fresh = h.record(tmp_path / h.HOLDS_NAME, 7, HEAD, reason, 10.0, certain=True)
+    assert fresh["metadata_repair_policy"] == 1
+    assert not h.needs_metadata_recheck(fresh)
+    assert not iq.hold_lifted(fresh, HEAD)
+    assert not h.needs_metadata_recheck({"reason": "source history changes generated metadata: x"})
