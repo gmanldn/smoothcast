@@ -275,7 +275,7 @@ def _windows_children(identity: Identity) -> list:
         try:
             if child.username() == identity.username:
                 own.append(child)
-        except Exception:  # noqa: BLE001, S112 - an unreadable child is never signalled
+        except Exception:  # noqa: BLE001 - an unreadable child is never signalled
             continue
     return own
 
@@ -287,7 +287,7 @@ def _end_children(children: list, deadline: float) -> None:
         for child in children:
             try:
                 act(child)
-            except Exception:  # noqa: BLE001, S112 - gone, refused or slow: go on to the next
+            except Exception:  # noqa: BLE001 - gone, refused or slow: go on to the next
                 continue
 
 
