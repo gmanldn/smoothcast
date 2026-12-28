@@ -10,7 +10,7 @@ import portal_screen_page
 def test_screen_karaoke_controls_use_local_file_and_authoritative_clock():
     html = portal_screen_page.screen_page().decode()
     for name in ("karaokeLoad", "karaokeFile", "karaokeEarlier", "karaokeLater",
-                 "karaokeReset", "karaokeClear", "karaokeLine", "karaokeNext"):
+                 "karaokeAlign", "karaokeSave", "karaokeReset", "karaokeClear", "karaokeLine", "karaokeNext"):
         assert html.count(f'id="{name}"') == 1
     assert 'id="karaokeFile" accept=".lrc,text/plain" hidden' in html
     assert "karaokeAt(lines,position(),delay)" in html
@@ -46,6 +46,19 @@ assert.ok(dense.reduce((sum,row)=>sum+row.words.length,0)<=20000);
 assert.equal(dense[4999].text,dense[0].text);
 assert.equal(dense[4999].words.length,0);
 assert.equal(parseKaraokeLrc("[00:01.00]<00:01.00>a<00:02.00>")[0].words.length,1);
+assert.equal(karaokeAlign(lines,2.1,0),2.1-lines[1].t);
+assert.equal(karaokeAlign(lines,4,0),null);
+assert.equal(karaokeAlign(lines,20,0),null);
+assert.equal(karaokeAlign(lines,NaN,0),null);
+const shifted=parseKaraokeLrc(karaokeExport(lines,.25));
+assert.deepEqual(shifted.map(l=>l.text),lines.map(l=>l.text));
+assert.deepEqual(shifted.map(l=>Math.round(l.t*1000)),lines.map(l=>Math.round((l.t+.25)*1000)));
+assert.deepEqual(shifted[2].words.map(w=>Math.round(w.t*1000)),lines[2].words.map(w=>Math.round((w.t+.25)*1000)));
+assert.equal(karaokeExport(lines,-5),null);
+assert.equal(karaokeExport([],0),null);
+assert.equal(karaokeExport([{t:60000,text:"late",words:[]}],0),null);
+assert.equal(karaokeExport(dense,0),null);
+
 """
     result = subprocess.run(["node", "-e", helper + checks], capture_output=True,
                             text=True, timeout=15)
@@ -89,6 +102,12 @@ const event={stopPropagation(){}};
   $("karaokeReset").handlers.click(event);
   assert.equal(line.textContent,"Second");assert.equal(pos,2.1);
   assert.equal($("karaokeStatus").textContent,"Lyrics timing: 0.00 s");
+  pos=1.5;video.handlers.timeupdate();
+  $("karaokeAlign").handlers.click(event);
+  assert.equal(line.textContent,"Second");assert.equal(pos,1.5);
+  assert.equal($("karaokeStatus").textContent,"Lyrics timing: -0.50 s");
+  $("karaokeReset").handlers.click(event);
+  assert.equal(line.textContent,"First");
   pos=5;video.handlers.timeupdate();assert.equal(line.textContent,"Second");
   pos=0;video.handlers.seeked();assert.equal(line.hidden,true);
   assert.equal($("karaokeNext").textContent,"First");
