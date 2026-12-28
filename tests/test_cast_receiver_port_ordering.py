@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import cast_receiver_port  # noqa: E402
-import native_youtube  # noqa: E402
+import native_youtube
 
 
 def test_command_waits_for_the_pending_load(monkeypatch):
