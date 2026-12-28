@@ -1579,7 +1579,6 @@ class CommandProvider:
 
     def _verify_media(self, path: Path, directory: Path, cancelled: Callable[[], bool]) -> None:
         """Refuse a finished download that ffprobe cannot read as audio or video."""
-        unverified = LinkError(422, "The acquired media could not be verified.")
         # ffprobe receives a local file, with network protocols disabled.
         try:
             result = media_probe_runner._ffprobe_cancellable(
@@ -1593,9 +1592,10 @@ class CommandProvider:
             if cancelled():
                 raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED) from None
             text = str(error)
-            raise (LinkError(422, text) if text == media_probe_runner.UNREADABLE_INDEX else unverified) from None
+            raise LinkError(422, text if text == media_probe_runner.UNREADABLE
+                            else "The acquired media could not be verified.") from None
         except (ValueError, TypeError, AttributeError, RecursionError):
-            raise unverified from None
+            raise LinkError(422, media_probe_runner.UNREADABLE) from None
         if not {"audio", "video"} & kinds:
             raise LinkError(422, "The acquired file has no readable audio or video stream.")
 
