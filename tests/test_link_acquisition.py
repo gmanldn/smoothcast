@@ -11,6 +11,7 @@ import time
 import pytest
 
 import link_acquisition as acquisition
+import link_worker_stand_in
 
 
 YOUTUBE = "https://www.youtube.com/watch?v=abcdefghijk"
@@ -361,7 +362,8 @@ def test_torrent_adapter_authenticates_metadata_before_downloading_and_probes(mo
     calls = []
     stages = []
 
-    def fake_run(tool, args, directory, cancelled, progress, deadline, watch=None, needed=0):
+    def fake_run(tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
+                 retune=None, started=None):
         calls.append((tool, args))
         if "--bt-metadata-only=true" in args:
             assert args[-1] == source.url
@@ -380,7 +382,7 @@ def test_torrent_adapter_authenticates_metadata_before_downloading_and_probes(mo
         assert kwargs["timeout"] == 30
         return SimpleNamespace(returncode=0, stdout=b"video\n")
 
-    monkeypatch.setattr(provider, "_run", fake_run)
+    link_worker_stand_in.install(monkeypatch, provider, fake_run)
     monkeypatch.setattr(acquisition.subprocess, "run", fake_probe)
     path = provider.acquire(source, tmp_path, stages.append, lambda *args: None, lambda: False)
     assert path == tmp_path / "payload" / "demo.mp4"
@@ -399,14 +401,15 @@ def test_youtube_adapter_uses_canonical_video_not_playlist_or_user_options(monke
     calls = []
     stages = []
 
-    def fake_run(tool, args, directory, cancelled, progress, deadline):
+    def fake_run(tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
+                 retune=None, started=None):
         calls.append((tool, args))
         assert args[-1] == YOUTUBE
         assert "--ignore-config" in args and "--no-playlist" in args and "--no-cookies" in args
         assert "--max-filesize" in args
         (directory / "example.mp4").write_bytes(b"testdata")
 
-    monkeypatch.setattr(provider, "_run", fake_run)
+    link_worker_stand_in.install(monkeypatch, provider, fake_run)
     monkeypatch.setattr(acquisition.subprocess, "run", lambda *args, **kw:
                         SimpleNamespace(returncode=0, stdout=b"audio\nvideo\n"))
     source = acquisition.parse_link("https://youtu.be/abcdefghijk?list=other")
