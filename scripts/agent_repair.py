@@ -67,3 +67,78 @@ def pr_matches(row: object, branch: str, request: Request) -> bool:
             and row.get("state") == "OPEN" and row.get("isCrossRepository") is False
             and row.get("isDraft") is False and "autoMergeRequest" in row
             and row["autoMergeRequest"] is None and "sc-integration-ready" in labels)
+
+
+# The coordinator's existing trusted ticket hand-back comment is the durable
+# cross-host repair request. Never treat its human instructions as shell input.
+_HAND_BACK = re.compile(
+    r"\APR #([1-9][0-9]*) has been held for ([0-9]+) min at `([0-9a-f]{40})` "
+    r"on a fix only its author can make:")
+_BRANCH = re.compile(r"sc/issue-([1-9][0-9]*)-[A-Za-z0-9._-]+")
+_MAX_SCAN = 8
+
+
+def held_candidates(rows: object) -> list[tuple[int, int, str, str]]:
+    """Oldest eligible red ready PRs; never take clean, draft or fork work."""
+    if not isinstance(rows, list):
+        return []
+    candidates = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        branch, head, pr = (row.get(key) for key in ("headRefName", "headRefOid", "number"))
+        ticket = _BRANCH.fullmatch(branch) if isinstance(branch, str) else None
+        checks = row.get("statusCheckRollup")
+        if (ticket is None or not isinstance(head, str) or not SHA.fullmatch(head)
+                or type(pr) is not int or pr < 1 or not isinstance(checks, list)
+                or not any(isinstance(c, dict) and c.get("conclusion") == "FAILURE" for c in checks)):
+            continue
+        request = Request(pr, head, ())
+        if pr_matches(row, branch, request):
+            candidates.append((int(ticket[1]), pr, branch, head))
+    counts = {}
+    for ticket, *_ in candidates:
+        counts[ticket] = counts.get(ticket, 0) + 1
+    return sorted((c for c in candidates if counts[c[0]] == 1), key=lambda c: c[1])[:_MAX_SCAN]
+
+
+def handed_back(comments: list[dict], pr: int, head: str) -> bool:
+    """Only a trusted exact-head author-fix hand-back, not arbitrary PR chatter."""
+    for comment in reversed(comments):
+        if comment.get("author_association") not in {"OWNER", "MEMBER", "COLLABORATOR"}:
+            continue
+        body = comment.get("body")
+        match = _HAND_BACK.match(body) if isinstance(body, str) else None
+        if (match and int(match[1]) == pr and int(match[2]) >= 30 and match[3] == head
+                and "Handed back: any agent may adopt it." in body):
+            return True
+    return False
+
+
+def start_held_repair(agent) -> int | None:
+    """Hand idle remote repairs to a normal worker, not the merge coordinator."""
+    import agent_adopt
+    import subprocess
+
+    try:
+        rows = agent.queue_json("pr", "list", "--base", "develop", "--state", "open",
+                                "--label", "sc-integration-ready", "--limit", "1000", "--json",
+                                "number,headRefName,headRefOid,baseRefName,state,isCrossRepository,"
+                                "isDraft,labels,autoMergeRequest,statusCheckRollup")
+        for ticket, pr, branch, head in held_candidates(rows):
+            try:
+                if not handed_back(agent.issue_comments(ticket), pr, head):
+                    continue
+                expected = (pr, branch, head)
+                if agent_adopt.inspect(agent, ticket, expected=expected) != expected:
+                    continue
+            except (agent_adopt.Refused, agent.td.DigestError, OSError, subprocess.SubprocessError) as exc:
+                print(f"held PR #{pr}: deferred ({exc})")
+                continue
+            print(f"repair-first: adopt held PR #{pr} for issue #{ticket} at {head[:12]}")
+            # Once a claim is attempted, never fall through after an uncertain result.
+            return agent_adopt.run(agent, agent.argparse.Namespace(
+                number=ticket, why=f"coordinator handed back held PR #{pr}", expected_repair=expected))
+    except (agent.td.DigestError, OSError, subprocess.SubprocessError) as exc:
+        print(f"held PR discovery deferred: {exc}")
+    return None
