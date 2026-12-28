@@ -220,9 +220,10 @@ below).
 starts on the lounge TV after a 5-second countdown (#392). Two guests in the
 kitchen watch along on the iPad, in sync, with their own subtitles (#373).
 
-**23:15.** The Bedroom PC lid closes mid-stream. It had announced "going to
-sleep" first; the Study PC, which also has that film, takes over at the same
-second (graceful drain, below). Nobody notices.
+**23:15.** The Bedroom PC lid closes mid-stream. The planned 2.10 behaviour
+lets the Study PC continue the same film from the confirmed source position
+after a sleep warning. Automatic takeover is **not built**. The implementation
+plan requires owner approval (#10056).
 
 **01:00.** Last guest leaves. Guest names, uploads and votes expire on their
 own; the house is tidy in the morning.
@@ -281,11 +282,10 @@ epic #436 (trust-model changes: #416, #417, #418). Each new item is scoped so it
 
 ### 4. Ebb and flow (nodes come and go)
 
-- **#426 — Graceful drain.** On sleep, shutdown or update, a node announces
-  "leaving in N s", hands its active streams to another node that has (or can
-  proxy) the same file at the same source time, then exits. Uses OS sleep
-  inhibitors (logind, macOS power assertions, Windows `SetThreadExecutionState`)
-  only for the seconds it needs.
+- **#426 — Graceful drain.** Planned for 2.10 under #10056. A departing node
+  announces its deadline and transfers playback to a peer that can serve the
+  same file at the confirmed source position. A bounded OS sleep inhibitor
+  gives the peer time to take over before the source exits.
 - **#427 — Wake on demand.** Asking for a film that only exists on a sleeping
   node sends Wake-on-LAN (if the node registered its MAC and opted in) and shows
   "Waking the Bedroom PC…" with a live countdown.
