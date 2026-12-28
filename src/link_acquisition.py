@@ -23,6 +23,7 @@ import json
 import math
 import os
 from pathlib import Path
+import queue
 import re
 import secrets
 import shutil
@@ -1275,7 +1276,8 @@ class CommandProvider:
         """Ask the host's Stremio addons on their own lane (#9462).
 
         Returns a call that waits for ``(rows, complete)``; it never raises for an
-        addon that failed, and it reports its rows to ``on_source`` once.
+        addon that failed. While it waits it reports each addon's new rows to
+        ``on_source`` as that addon answers, on the waiting thread, ``cap`` in all.
         """
         if not any(addon["manifest"]["stream"] for addon in addons):
             return lambda: ([], True)
@@ -1297,16 +1299,31 @@ class CommandProvider:
             return [future.result() if future is not None and future.done() and not future.cancelled()
                     else None for future in futures]
 
+        arrived: queue.SimpleQueue = queue.SimpleQueue()   # rows per answer; None ends the wait
+        options = {} if on_source is None else {"on_answer": arrived.put}
         future = runtime.submit("catalogue", scope, lambda _scope: stremio_addons.search(
-            text, addons, fetch, stopped, at_once=at_once))
+            text, addons, fetch, stopped, at_once=at_once, **options))
         answer: list = []
+        sent: set[str] = set()
+
+        def relay(rows):
+            fresh = [row for row in rows if row["id"] not in sent][:max(0, cap - len(sent))]
+            if on_source is not None and fresh and not cancelled():
+                sent.update(row["id"] for row in fresh)
+                on_source("addons", [row.copy() for row in fresh])
 
         def join():
             if not answer:
                 rows, complete = [], False
                 try:
                     if future is not None:
-                        wait([future], timeout=max(0.0, deadline - time.monotonic()) + 1)
+                        until = deadline + 1
+                        future.add_done_callback(lambda _: arrived.put(None))
+                        try:
+                            while (batch := arrived.get(timeout=max(0.0, until - time.monotonic()))) is not None:
+                                relay(batch)
+                        except queue.Empty:
+                            pass
                         if future.done() and not future.cancelled():
                             result = future.result()
                             # Runtime.submit can return None after a worker failure
@@ -1316,8 +1333,7 @@ class CommandProvider:
                 finally:
                     scope.cancel()
                 answer.append((rows, complete))
-                if on_source is not None and rows and not cancelled():
-                    on_source("addons", [row.copy() for row in rows[:cap]])
+                relay(rows)
             return answer[0]
 
         return join
