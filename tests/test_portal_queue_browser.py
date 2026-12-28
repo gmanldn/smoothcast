@@ -1516,16 +1516,17 @@ def test_a_drop_lands_beside_its_row_while_someone_else_edits(pointer):
 
 @pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
 def test_a_dropped_row_rests_at_once_however_slow_the_room_is():
-    """Issue 9371: median drop-to-rest under 50 ms while every acknowledgement takes 400 ms."""
+    """Issue 9371: median drop-to-rest under 50 ms, each time before the room has answered."""
     from playwright.sync_api import sync_playwright
 
     paths = [f"/private/song{i}.mp3" for i in range(6)]
     rig = _RealQueueRig(list(paths))
     answer = rig.server.dispatch
+    rested = threading.Event()
 
     def slow(action, payload):
         if action == "queue_move":
-            time.sleep(0.4)
+            rested.wait(10)  # the room answers only once the row has been seen at rest
         return answer(action, payload)
 
     rig.server.dispatch = slow
@@ -1550,14 +1551,17 @@ def test_a_dropped_row_rests_at_once_however_slow_the_room_is():
                 }, true);
             }""")
             for turn in range(7):
+                rested.clear()
                 _lift_row(page, 4, 1)
                 page.mouse.up()
                 page.wait_for_function("count => rests.length === count", arg=turn + 1)
+                rested.set()
                 page.wait_for_function("() => !document.querySelector('#queue [aria-busy=true]')")
             rests = page.evaluate("rests")
             assert all(rest["pending"] == "true" for rest in rests), rests  # before any acknowledgement
             assert sorted(rest["ms"] for rest in rests)[3] < 50, rests
         finally:
+            rested.set()
             browser.close()
 
 
