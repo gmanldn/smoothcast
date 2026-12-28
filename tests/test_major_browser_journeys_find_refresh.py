@@ -269,8 +269,18 @@ def test_a_quick_addon_s_magnet_can_be_copied_while_slower_addons_are_still_aske
             stale = ben.page.locator(".find-progress-results").get_by_role("button", name="Copy magnet").element_handle()
             ben.page.locator("#findInput").fill("Tears of Steel")
             _shows(ben, [])
-            stale.evaluate("button => button.click()")
-            ben.page.wait_for_timeout(200)
+            # A live button copies during its own click, so two painted frames later nothing can still come.
+            copies = stale.evaluate("""button => new Promise(done => {
+                const copy = window.copyField;
+                let copies = 0;
+                window.copyField = field => { copies += 1; return copy(field); };
+                button.click();
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    window.copyField = copy;
+                    done(typeof copy === "function" ? copies : "the page no longer copies through copyField");
+                }));
+            })""")
+            assert copies == 0
             assert stale.evaluate("button => button.textContent") == "Copy magnet"
             for gate in gates.values():
                 gate.set()
