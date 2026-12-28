@@ -192,6 +192,46 @@ def test_word_time_excludes_gaps_and_counts_overlap_once():
     assert all("speech_seconds" not in row for row in subtitle_transcribe.cues([spoken], 0.0, "en"))
 
 
+def vocal_segment():
+    spoken = segment(0.0, 10.0, "One two three four")
+    spoken.no_speech_prob = 0.05
+    spoken.words = [SimpleNamespace(word=w, start=a, end=b, probability=0.94)
+                    for w, a, b in [(" One", 0.4, 0.9), (" two", 1.1, 1.3),
+                                    (" three", 5.5, 6.6), (" four", 7.0, 7.4)]]
+    return spoken
+
+
+def test_high_confidence_cues_follow_actual_words_and_break_on_pauses():
+    rows = list(subtitle_transcribe.cues([vocal_segment()], 100.0, "en"))
+    assert [r["text"] for r in rows] == ["One two", "three four"]
+    assert [(r["start"], r["end"]) for r in rows] == [(100.4, 101.3), (105.5, 107.4)]
+    assert [w["start"] for r in rows for w in r["word_timing"]] == [100.4, 101.1, 105.5, 107.0]
+    assert [r["speech_seconds"] for r in rows] == pytest.approx([0.7, 1.5])
+
+
+@pytest.mark.parametrize("damage", ["silence", "weak_word", "weak_segment", "different_text",
+                                    "overlap", "outside", "nonfinite"])
+def test_uncertain_recognition_does_not_supply_cadence_evidence(damage):
+    spoken = vocal_segment()
+    if damage == "silence":
+        spoken.no_speech_prob = 0.8
+    elif damage == "weak_word":
+        spoken.words[1].probability = 0.4
+    elif damage == "weak_segment":
+        spoken.avg_logprob = -1.0
+    elif damage == "different_text":
+        spoken.words[1].word = " unrelated"
+    elif damage == "overlap":
+        spoken.words[1].start = 0.8
+    elif damage == "outside":
+        spoken.words[-1].end = 11.0
+    else:
+        spoken.avg_logprob = float("nan")
+    rows = list(subtitle_transcribe.cues([spoken], 0.0, "en"))
+    assert rows and all("word_timing" not in r for r in rows)
+    assert " ".join(r["text"] for r in rows) == spoken.text
+
+
 def test_chunks_end_in_silence_and_the_next_starts_there(monkeypatch, capsys):
     numpy = pytest.importorskip("numpy")
     audio = numpy.ones(20 * 16000, dtype=numpy.float32)
