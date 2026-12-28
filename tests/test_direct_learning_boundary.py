@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
+from gui_source import cast_path_helpers, unsupplied_cast_path_names
+
 SOURCE = Path(__file__).resolve().parents[1] / "src" / "cast_path.py"
 
 
@@ -39,6 +41,7 @@ class DirectLearningBoundaryTests(unittest.TestCase):
         self.window = SimpleNamespace(_playback_attempt=self.attempt)
         self.probe = Mock(return_value="rejected")
         self.namespace = dict(
+            cast_path_helpers(),
             receiver_memory=SimpleNamespace(should_try_direct=lambda *_: True),
             direct_eligible=True, learned=self.learned, receiver_key="receiver",
             codec_key="codec", streamer=SimpleNamespace(
@@ -50,6 +53,9 @@ class DirectLearningBoundaryTests(unittest.TestCase):
             stop_if_cancelled_after_start=lambda: None,
         )
         self.execute = direct_branch(self.namespace)
+
+    def test_the_lifted_branch_is_given_every_cast_path_name_it_reads(self):
+        self.assertEqual(unsupplied_cast_path_names(self.execute), [])
 
     def test_confirmed_load_idle_can_train_and_fallback(self):
         self.assertIs(self.execute(self.first)[0], self.second)

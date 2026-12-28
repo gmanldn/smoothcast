@@ -697,6 +697,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.screens.retain_owner_keys(live.__contains__)
         self.browser_ranges.retain_owner_keys(live.__contains__)
         self.room.expire_inactive(self.clock())
+        if self.uploads is not None:
+            self.uploads.sweep_stale_soon()  # hourly, and with every page closed too
 
     def host_allowed(self, host: str) -> bool:
         import superquiz_name  # first use: keep it off the start-up import path
@@ -2038,7 +2040,7 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             files = exporters.local_bundle()
         except (exporters.ExportError, OSError):
-            return self._error(503, "Export is unavailable")
+            return self._error(503, "Your data could not be read for export. Try again.", code="internal.unexpected")
         return self._send(200, {"ok": True, "files": files})
 
     _ROUTED_GET = {

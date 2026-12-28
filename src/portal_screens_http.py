@@ -192,7 +192,7 @@ def _guarded(handler, action, *, method: str, path: str, csrf: bool = False) -> 
         text = getattr(exc, "message", None)
         if isinstance(code, int) and isinstance(text, str):
             return handler._error(code, text)
-        handler._error(503, "SmoothCast could not complete that request")
+        handler._error(503, "SmoothCast could not complete that request. Try again.", code="internal.unexpected")
 
 
 def _key(handler) -> str:
@@ -415,6 +415,12 @@ def _media(handler, item: str, head: bool) -> None:
     if not local and set(query) & {"prepare", "rendition", "generation", "retry"}:
         raise portal_media.MediaError(400, "Local preview flag required")
     info = _resolve(handler, item, allow_cached=not local, cache_result=not local)
+    import guest_upload_tidy  # first use: keep it off the start-up import path
+    with guest_upload_tidy.serving(getattr(handler.server, "uploads", None), info["path"]):
+        _send_media(handler, info, query, local, head)
+
+
+def _send_media(handler, info: dict, query: dict, local: bool, head: bool) -> None:
     path = info["path"]
     suffix = portal_media.safe_suffix(path)
     mode = (query.get("mode") or [""])[0]

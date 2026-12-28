@@ -417,7 +417,7 @@ def _verified_delivery():
     """Only persistence and owner lookup are simulated; execute production finalisation."""
     upload = _upload(lock=Lock(), recovered_final_digest=None, media_validated=True,
                      queue_only=True, receipt_saved=False, dispatch_queue_only=None,
-                     cast_submitted=False)
+                     cast_submitted=False, guest_upload=False)
     manager = object.__new__(portal_uploads.UploadManager)
     manager._get = lambda owner, uid: upload
     manager._clock = lambda: 20.0

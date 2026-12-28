@@ -32,7 +32,7 @@ from portal_upload_names import AUDIO_SUFFIXES, VIDEO_SUFFIXES, UploadError, _sa
 from portal_upload_mp4 import (  # noqa: F401
     _Mp4IndexCursor, _mp4_index_at_front, _mp4_index_state, _mp4_tail_index_layout)
 from portal_upload_sidecar import discard_examined_sidecar, sidecar_identity
-import room_checkpoint
+import queue_holds
 import store
 import task_runtime
 import update_admission
@@ -260,6 +260,9 @@ class UploadManager:
         self._clock = clock
         self._early_cast_min_bytes = max(0, int(early_cast_min_bytes))
         self._active_playback_path = active_playback_path
+        # The room's Up Next as it is now. Without it no guest upload is tidied (#10057).
+        self.live_queue: Callable[[], list[str]] | None = None
+        self.served: dict[str, list] = {}  # upload id -> [open streams, last served] (#10057)
         # receiving(event, path, title, size): 'add' at create, 'drop' on cancel/expiry.
         self._receiving: Callable[[str, Path, str, int], None] | None = None
         self._uploads: dict[str, _Upload] = {}
@@ -422,6 +425,8 @@ class UploadManager:
                 # catalogue pin would exempt all of them forever. Completed
                 # files age out unless a queue, playback or pending pin holds them.
                 self._remove_stale_completed(pinned)
+                import guest_upload_tidy  # first use: keep it off the start-up import path
+                guest_upload_tidy.sweep(self, pinned)
         finally:
             self._lock.release()
 
@@ -516,16 +521,16 @@ class UploadManager:
         """
         if self._checkpoint is None:
             return frozenset()
-        result = room_checkpoint.load_checkpoint(self._checkpoint)
-        if result.error is not None:
+        held = queue_holds.held_items(self._checkpoint)
+        if held is None:
             return None
         try:
             root = self.root.resolve()
             pinned = set()
-            for item in result.items:
+            for item in held:
                 media = Path(item).resolve()
                 if (media.parent == root and _UPLOAD_STEM.fullmatch(media.stem)
-                        and media.suffix.lower() in VIDEO_SUFFIXES | AUDIO_SUFFIXES):
+                        and media.suffix.lower() in VIDEO_SUFFIXES | AUDIO_SUFFIXES | {".partial"}):
                     pinned.add(media.stem)
             return frozenset(pinned)
         except (OSError, RuntimeError, ValueError):
@@ -1869,6 +1874,9 @@ class UploadManager:
             self._remove_metadata(upload.upload_id)
             raise UploadError(404, "Upload access was removed", code="upload.not_found")
         upload.receipt_saved = True
+        if upload.guest_upload:
+            import guest_upload_tidy
+            guest_upload_tidy.mark(self.root, upload)
 
     def finish_dispatch(self, owner: str, upload_id: str, *, accepted: bool) -> None:
         upload = self._get(owner, upload_id)
@@ -1902,7 +1910,10 @@ class UploadManager:
                         or upload.early_cast in {"requested", "active"}):
                     raise UploadError(409, "This transfer is still in use. Try again later.")
                 pinned, active = self._checkpoint_pins(), self._active_playback_pin()
-                if (pinned is None or active is None
+                if pinned is None:
+                    raise UploadError(409, "SmoothCast can't read the saved Up Next list, so it kept this file. "
+                                           "Restart SmoothCast, then try again.")
+                if (active is None
                         or upload_id in pinned | active | self._pending_queue_pins):
                     raise UploadError(409, "Remove the file from Up Next and stop playback before deleting it.")
                 self._remove_idle_media(upload_id, name, suffix, upload, before_remove, verified_stat)
