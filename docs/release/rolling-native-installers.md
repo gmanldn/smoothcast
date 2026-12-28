@@ -7,11 +7,17 @@ permission to move main or tag a release automatically.
 
 ## Initial scheduling implementation
 
-The rolling-native-installers workflow requests both Windows and Debian builds
+The rolling-native-installers workflow requests Windows, Debian and separate Ubuntu 26.04 and 24.04 builds
 on integrated develop changes to src/version.py, or a manual dispatch from
 develop. The caller pins the event SHA; the existing Windows workflow runs only
 Windows lanes and the reusable Debian workflow retains the exact-SHA checks,
 reviewed default dependencies, native lifecycle smoke and SHA-specific artifact.
+Ubuntu 26.04 is the primary Ubuntu target (#8400). Each Ubuntu lane uses the
+matching native hosted OS, validates release and architecture before building,
+and runs the existing non-root APT lifecycle. Target-specific glibc floors
+(2.43 on 26.04; 2.39 on 24.04) are provisional test dependency baselines, not
+a completed linkage audit. Ubuntu artifact names include target and exact SHA;
+never swap DEBs between distributions even if the filenames match.
 The concurrency group keeps the active run and coalesces pending runs. Manual
 dispatch can recover a missed event. Existing packaging and CI2 lanes are
 preserved. These are unsigned expiring test artifacts, not public stable
@@ -37,7 +43,7 @@ success follows from a green static scheduling test.
 ## Download and verify test artifacts
 
 Use the Actions run's artifact links; check the version, exact source SHA and
-SHA-256 sidecar before installation. Debian: extract the artifact and run
+SHA-256 sidecar before installation. Debian/Ubuntu: extract the matching target artifact and run
 `sha256sum -c *.deb.sha256`, then `sudo apt install ./smoothcast_<version>_amd64.deb`.
 Windows: extract the MSI and checksum, verify with PowerShell
 `Get-FileHash -Algorithm SHA256 <file.msi>`, compare the digest, then run the MSI.

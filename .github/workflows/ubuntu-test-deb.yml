@@ -1,5 +1,19 @@
 name: Ubuntu LTS test .deb
 on:
+  workflow_call:
+    inputs:
+      expected_sha:
+        required: true
+        type: string
+      target:
+        required: true
+        type: string
+      dependencies:
+        required: true
+        type: string
+      maintainer:
+        type: string
+        default: "SmoothCast <gridout+sc@gmail.com>"
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -26,7 +40,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ubuntu-test-deb
+  group: ubuntu-test-deb-${{ inputs.target }}
   cancel-in-progress: false
 env:
   SMOOTHCAST_TEST_CONTEXT: '1'
@@ -42,7 +56,14 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/develop
-          case "$TARGET" in ubuntu-24.04|ubuntu-26.04) ;; *) exit 1 ;; esac
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$(dpkg --print-architecture)" = amd64
+          case "$TARGET" in
+            ubuntu-24.04) test "$VERSION_ID" = 24.04 ;;
+            ubuntu-26.04) test "$VERSION_ID" = 26.04 ;;
+            *) exit 1 ;;
+          esac
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$GITHUB_SHA" = "$EXPECTED_SHA"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,6 +72,13 @@ jobs:
       - name: Native build prerequisites
         run: |
           set -euo pipefail
+          # Disposable hosted runner only: unrelated Microsoft feed can fail.
+          for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [ -f "$source" ] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              sudo rm -- "$source"
+            fi
+          done
           sudo apt-get update
           sudo apt-get install -y python3-venv libpython3-dev ffmpeg
           # PyInstaller needs the system interpreter's actual shared library.
@@ -75,6 +103,7 @@ jobs:
           test "$(dpkg-deb -f "$package" Build-Target)" = "$TARGET"
           test "$(dpkg-deb -f "$package" Architecture)" = amd64
           test "$(dpkg-deb -f "$package" Package)" = smoothcast
+          test "$(dpkg-deb -f "$package" Depends)" = "$DEPENDS"
       - name: Disposable Ubuntu APT lifecycle smoke
         run: |
           set -euo pipefail
@@ -90,7 +119,7 @@ jobs:
           sudo apt-get install -y "$package"
           test "$(dpkg-query -W -f='${Version}' smoothcast)" = "$version"
           export HOME="$smoke" XDG_CONFIG_HOME="$smoke/config" XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data" XDG_STATE_HOME="$smoke/state"
-          timeout 30 /usr/bin/smoothcast --version | grep -Ex "SmoothCast v${version//./\\.}\+g[0-9a-f]{12}"
+          timeout 30 /usr/bin/smoothcast --version | grep -Fx "SmoothCast v$version+g${GITHUB_SHA:0:12}"
           timeout 30 /usr/lib/smoothcast/SmoothCastCLI --_smoothcast-package-check
           timeout 30 /usr/lib/smoothcast/SmoothCastCLI --_smoothcast-media-probe
           sudo apt-get install --reinstall -y "$package"
