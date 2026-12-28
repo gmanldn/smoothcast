@@ -229,6 +229,47 @@ def test_screen_page_is_public_but_everything_else_needs_a_paired_session(rig):
     assert not any(c[0] == "media_path" for c in rig.calls)
 
 
+def test_lyrics_discovery_is_owner_and_generation_fenced(rig):
+    cookie, csrf = rig.login("Singer")
+    guest, _ = rig.login("Other")
+    screen = rig.register(cookie, csrf)
+    media = rig.add("song.mp3", b"audio")
+    lyric = rig.files[media].with_suffix(".lrc")
+    lyric.write_text("[00:01.00]One\n[00:02.00]Two", encoding="utf-8")
+    status, receipt = rig.json("POST", f"/api/screens/{screen['id']}/command",
+                               {"action": "play", "item": media}, cookie=cookie, csrf=csrf)
+    assert status == 202
+    path = f"/api/screens/{screen['id']}/lyrics?item={media}&play_seq={receipt['seq']}"
+    assert rig.request("GET", path)[0] in {401, 403}
+    assert rig.request("GET", path, cookie=guest)[0] == 404
+    status, data = rig.json("GET", path, cookie=cookie)
+    assert status == 200 and data["state"] == "candidate"
+    assert data["text"] == lyric.read_text(encoding="utf-8")
+    assert str(rig.tmp) not in json.dumps(data)
+    lyric.write_bytes(b"x" * (portal_screens_http._LYRIC_BYTES + 1))
+    assert rig.json("GET", path, cookie=cookie)[1]["state"] == "unusable"
+    lyric.write_bytes(b"\xff")
+    assert rig.json("GET", path, cookie=cookie)[1]["state"] == "unusable"
+    lyric.unlink()
+    assert rig.json("GET", path, cookie=cookie)[1]["state"] == "missing"
+    status, _ = rig.json("POST", f"/api/screens/{screen['id']}/command",
+                         {"action": "stop"}, cookie=cookie, csrf=csrf)
+    assert status == 202
+    assert rig.request("GET", path, cookie=cookie)[0] == 409
+
+
+def test_lyrics_discovery_does_not_follow_symlink(tmp_path):
+    media = tmp_path / "song.mp3"
+    media.write_bytes(b"audio")
+    secret = tmp_path / "private.txt"
+    secret.write_text("private", encoding="utf-8")
+    try:
+        media.with_suffix(".lrc").symlink_to(secret)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlinks unavailable")
+    assert portal_screens_http._local_lyrics(str(media)) == {"state": "unusable"}
+
+
 def test_state_changes_need_the_csrf_token_and_a_matching_host(rig):
     cookie, csrf = rig.login()
     status, _ = rig.json("POST", "/api/screens", {"name": "x"}, cookie=cookie)

@@ -9,7 +9,7 @@ import portal_screen_page
 
 def test_screen_karaoke_controls_use_local_file_and_authoritative_clock():
     html = portal_screen_page.screen_page().decode()
-    for name in ("karaokeLoad", "karaokeFile", "karaokeEarlier", "karaokeLater",
+    for name in ("karaokeLoad", "karaokeFind", "karaokeFile", "karaokeEarlier", "karaokeLater",
                  "karaokeAlign", "karaokeSave", "karaokeReset", "karaokeClear", "karaokeLine", "karaokeNext"):
         assert html.count(f'id="{name}"') == 1
     assert 'id="karaokeFile" accept=".lrc,text/plain" hidden' in html
@@ -81,6 +81,8 @@ function element(){
 function $(name){if(!elements.has(name))elements.set(name,element());return elements.get(name)}
 const document={createElement:element};
 let current={item:"one"},csrf="session",pos=2.1;
+const screenId="abcdef01";let answer,requested;
+const api=async(method,path)=>{requested=[method,path];return new Promise(resolve=>{answer=resolve})};
 const video=element();video.ended=false;
 const position=()=>pos;
 const event={stopPropagation(){}};
@@ -111,6 +113,30 @@ const event={stopPropagation(){}};
   pos=5;video.handlers.timeupdate();assert.equal(line.textContent,"Second");
   pos=0;video.handlers.seeked();assert.equal(line.hidden,true);
   assert.equal($("karaokeNext").textContent,"First");
+  current={item:"three",seq:7};pos=1.5;globalThis.scKaraokeSync();
+  const find=$("karaokeFind"),status=$("karaokeStatus");
+  let lookup=find.handlers.click(event);
+  assert.equal(find.textContent,"Cancel lookup");
+  assert.deepEqual(requested,["GET","/api/screens/abcdef01/lyrics?item=three&play_seq=7"]);
+  assert.ok(status.textContent.includes("Checking"));
+  find.handlers.click(event);
+  answer({item:"three",play_seq:7,state:"candidate",text:"[00:01.00]Cancelled"});await lookup;
+  assert.equal(view.hidden,true);assert.equal(find.textContent,"Find lyrics");
+  lookup=find.handlers.click(event);
+  answer({item:"three",play_seq:7,state:"missing"});await lookup;
+  assert.ok(status.textContent.includes("No local lyrics"));
+  lookup=find.handlers.click(event);
+  answer({item:"three",play_seq:7,state:"candidate",text:"[00:01.00]Local"});await lookup;
+  assert.equal(line.textContent,"Local");assert.equal(pos,1.5);
+  assert.ok(status.textContent.includes("not independently verified"));
+  lookup=find.handlers.click(event);
+  picker.files=[{size:30,text:async()=>"[00:01.00]Manual"}];await picker.handlers.change();
+  answer({item:"three",play_seq:7,state:"candidate",text:"[00:01.00]Stale"});await lookup;
+  assert.equal(line.textContent,"Manual");assert.equal(find.textContent,"Find lyrics");
+  lookup=find.handlers.click(event);
+  current={item:"four",seq:8};globalThis.scKaraokeSync();
+  answer({item:"three",play_seq:7,state:"candidate",text:"[00:01.00]Wrong"});await lookup;
+  assert.equal(view.hidden,true);
   csrf="replacement";globalThis.scKaraokeSync();assert.equal(view.hidden,true);
   assert.equal($("karaokeControls").hidden,true);
 })().catch(error=>{console.error(error);process.exitCode=1});

@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from ipaddress import IPv4Address
+import os
+from pathlib import Path
 import re
+import stat
 import sys
 import threading
 import time
@@ -22,7 +25,7 @@ import portal_screen_page
 import portal_screens
 import portal_routing
 
-_SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command))?$")
+_SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command|lyrics))?$")
 _MEDIA_ROUTE = re.compile(r"^/api/media/([A-Za-z0-9_-]{1,64})$")
 _PATH_TTL = 3.0
 _PATH_CAPACITY = 64
@@ -142,6 +145,8 @@ def route(handler, method: str, path: str) -> bool:
         screen_id, verb = match.groups()
         if verb == "poll" and method == "GET":
             _guarded(handler, lambda: _poll(handler, screen_id), method=method, path=path)
+        elif verb == "lyrics" and method == "GET":
+            _guarded(handler, lambda: _lyrics(handler, screen_id), method=method, path=path)
         elif verb == "report" and method == "POST":
             _guarded(handler, lambda: _report(handler, screen_id), method=method,
                      path=path, csrf=True)
@@ -289,6 +294,65 @@ def _resolve(handler, item: str, *, allow_cached: bool = True, cache_result: boo
     if cache_result:
         handler.server.media_paths.put(item, info)
     return info
+
+
+_LYRIC_BYTES = 512 * 1024
+
+
+def _local_lyrics(media: str) -> dict:
+    """Read one exact-basename local sidecar, never a client-specified path."""
+    path = Path(media)
+    if not path.is_absolute() or not path.is_file():
+        return {"state": "missing"}
+    sidecar = path.with_suffix(".lrc")
+    try:
+        before = sidecar.lstat()
+        if not stat.S_ISREG(before.st_mode) or before.st_size > _LYRIC_BYTES:
+            return {"state": "unusable"}
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        flags |= getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(sidecar, flags), "rb") as stream:
+            opened = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(opened.st_mode) or
+                    (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino)
+                    or opened.st_size > _LYRIC_BYTES):
+                return {"state": "unusable"}
+            data = stream.read(_LYRIC_BYTES + 1)
+            after = os.fstat(stream.fileno())
+            if (len(data) > _LYRIC_BYTES or len(data) != opened.st_size
+                    or after.st_size != opened.st_size or after.st_mtime_ns != opened.st_mtime_ns):
+                return {"state": "unusable"}
+        text = data.decode("utf-8-sig")
+        if not text.strip() or "\x00" in text:
+            return {"state": "unusable"}
+        return {"state": "candidate", "source": "local-sidecar", "text": text}
+    except FileNotFoundError:
+        return {"state": "missing"}
+    except (OSError, UnicodeError, ValueError):
+        return {"state": "unusable"}
+
+
+def _lyrics(handler, screen_id: str) -> None:
+    """Only the owning screen can ask for lyrics of its exact loaded item."""
+    owner = _key(handler)
+    args = _query(handler)
+    item, seq = args.get("item"), args.get("play_seq")
+    if not item or not seq or not re.fullmatch(r"[0-9]{1,16}", seq[0]):
+        raise portal_screens.ScreenError(400, "Current item and playback generation required")
+    generation = int(seq[0])
+
+    def check():
+        screen = handler.server.screens.get(screen_id)
+        if screen is None or screen.owner_key != owner:
+            raise portal_screens.ScreenError(404, "This screen is no longer registered")
+        if not screen.item or screen.item != item[0] or screen.play_seq != generation:
+            raise portal_screens.ScreenError(409, "Playback changed; find lyrics again")
+
+    check()
+    info = _resolve(handler, item[0], allow_cached=False, cache_result=False)
+    result = _local_lyrics(info["path"])
+    check()
+    handler._send(200, {"ok": True, "item": item[0], "play_seq": generation, **result})
 
 
 def _advance(handler, screen_id: str, finished: str, expected_play_seq: int) -> None:
