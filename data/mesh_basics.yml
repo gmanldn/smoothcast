@@ -30,7 +30,10 @@ promises:
     status: partial
     tests:
       - tests/test_mesh_cast_routing.py::test_cast_now_loads_eligible_peer_before_copy_worker_runs
-    gap: Two daemons and a fake receiver, from the request to the first frame.
+    gap: >-
+      The budget. tests/test_mesh_play_end_to_end.py plays B's film on A's fake receiver with
+      real daemons on Linux loopback (it skips elsewhere, so it is not listed as proof), but the
+      first segment took 5 to 12 s on a busy 4-core host, over the 4 s transcode budget (#9319).
   - id: exact
     name: Copies are exact
     promise: A copied file is byte-identical, and an interrupted copy resumes without starting again.
@@ -54,7 +57,10 @@ promises:
     tests:
       - tests/test_mesh_playback_source.py::test_lost_peer_fails_over_to_a_peer_with_identical_bytes
       - tests/test_mesh_playback_source.py::test_all_peers_gone_ends_cleanly
-    gap: Kill the daemon holding the file mid-playback and check what the other one reports.
+    gap: >-
+      Takeover by another copy with whole daemons, and a holder that goes silent instead of
+      refusing connections. tests/test_mesh_play_end_to_end.py kills the only daemon holding the
+      film on Linux loopback; it skips elsewhere, so it is not listed as proof.
   - id: leave
     name: Leaving is clean
     promise: >-

@@ -523,3 +523,51 @@ def test_failover_membership_recheck_respects_remaining_budget(monkeypatch):
     assert source._origin == "a"
     monkeypatch.setattr(swarm, "peers_with", original)
     assert source.read(BLOCK_BYTES, 1) == b"x"
+
+
+def test_a_lost_holder_is_reported_once_in_words_that_name_it():
+    swarm = Swarm()
+    swarm.origins = ["a"]
+    source = open_source(swarm, KEY)
+    said = []
+    source.on_lost, source.holder_name = said.append, {"a": "Study PC"}.get
+    assert source.read(0, 1) == b"x"
+    swarm.busy.add("a")
+    for expected in (0, 0, 1, 1):
+        with pytest.raises(Stalled):
+            source.read(BLOCK_BYTES, 1)
+        assert len(said) == expected
+    assert said == ["Study PC stopped answering, so playback ended. "
+                    "Check that it is on and connected, then try again."]
+
+
+def test_a_passing_stall_or_a_takeover_is_not_a_loss():
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    said = []
+    source.on_lost = said.append
+    for offset in (1, 2):                     # two stalls, then a block: never three in a row
+        swarm.busy.add("a")
+        for _ in range(2):
+            with pytest.raises(Stalled):
+                source.read(offset * BLOCK_BYTES, 1)
+        swarm.busy.clear()
+        assert source.read(offset * BLOCK_BYTES, 1) == b"x"
+    swarm.busy.add("a")
+    for _ in range(2):
+        with pytest.raises(Stalled):
+            source.read(3 * BLOCK_BYTES, 1)
+    assert source.read(3 * BLOCK_BYTES, 1) == b"x" and source._origin == "b"
+    assert said == []
+
+
+def test_a_withdrawn_only_holder_is_reported_without_a_known_name():
+    swarm = Swarm()
+    swarm.origins = ["a"]
+    source = open_source(swarm, KEY)
+    said = []
+    source.on_lost = said.append
+    del swarm.peers["a"]
+    with pytest.raises(Superseded):
+        source.read(0, 1)
+    assert len(said) == 1 and said[0].startswith("The other computer stopped answering")

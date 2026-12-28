@@ -347,3 +347,18 @@ def test_fetch_progress_and_completion_never_undo_an_acknowledged_pause(monkeypa
     resumed = command("PLAY")
     assert (resumed["playerState"], resumed.get("idleReason")) == (
         ("IDLE", "FINISHED") if ended else ("PLAYING", None))
+
+
+@pytest.mark.parametrize("follow, played", [(True, [0.5, 1.25, 1.75]), (False, [0.5, 1.25])])
+def test_a_live_playlist_is_followed_only_when_asked(media_endpoint, tmp_path, monkeypatch, follow, played):
+    playlist, = tmp_path.glob("movie-*.m3u8")
+    whole = playlist.read_text("utf-8")
+    segment = next(line for line in whole.splitlines() if line.endswith(".ts"))
+    playlist.write_text(whole.replace("#EXT-X-ENDLIST\n", ""), "utf-8")
+    grown = whole.replace("#EXT-X-ENDLIST", f"#EXTINF:0.5,\n#EXT-X-BYTERANGE:5@15\n{segment}\n#EXT-X-ENDLIST")
+    fetcher = HlsFetcher(follow=follow)
+    monkeypatch.setattr(fetcher, "_pause", lambda _seconds: playlist.write_text(grown, "utf-8"))
+    positions = []
+    result = fetcher.fetch(media_endpoint, lambda position, _count: positions.append(position))
+    assert positions == pytest.approx(played)       # nothing is played twice
+    assert result.ended is follow
