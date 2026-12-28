@@ -50,6 +50,11 @@ class MeshPlaybackSource:
         self._closed = False
         self._witness = {}  # offset -> (length, digest): first and latest block read
         self._stalls = 0
+        # FFmpeg exits 0 after an input error, so a lost holder would look like the
+        # film's normal end (#9319). The owner of the LOAD is told here instead.
+        self.on_lost = None      # callable(plain sentence), called at most once
+        self.holder_name = None  # callable(origin id) -> the computer's name
+        self._misses = 0         # failed reads since a block last arrived
 
     def input_url(self):
         """Publish only this verified object on the existing loopback relay."""
@@ -112,9 +117,26 @@ class MeshPlaybackSource:
 
     def read(self, pos, n, *, wait=10.0, stall=30.0):
         deadline = time.monotonic() + min(wait, stall)
-        self._check_origin(deadline)
-        remaining = self._remaining(deadline)
-        return self._source.read(pos, n, wait=remaining, stall=remaining)
+        try:
+            self._check_origin(deadline)
+            remaining = self._remaining(deadline)
+            return self._source.read(pos, n, wait=remaining, stall=remaining)
+        except (Stalled, Superseded) as exc:
+            self._misses += 1
+            # The decoder gives up after as many failed reads as failover needs.
+            if isinstance(exc, Superseded) or self._misses >= STALLS_BEFORE_FAILOVER:
+                self._report_lost()
+            raise
+
+    def _report_lost(self):
+        notify, self.on_lost = self.on_lost, None
+        if notify is None:
+            return
+        with self._origin_lock:
+            origin = self._origin
+        name = self.holder_name(origin) if self.holder_name is not None else ""
+        notify(f"{name or 'The other computer'} stopped answering, so playback ended. "
+               "Check that it is on and connected, then try again.")
 
     def _get(self, url, generation, offset, length, timeout):
         """One framed block from `url`; Stalled when busy, Superseded when it changed."""
@@ -168,7 +190,7 @@ class MeshPlaybackSource:
             with self._origin_lock:
                 url, generation = self._url, self._generation
             data = self._get(url, generation, offset, length, self._remaining(deadline))
-        self._stalls = 0
+        self._stalls = self._misses = 0
         # A peer can disappear during GET. Include this completed block in the
         # witness before any transition, so the replacement must match it too.
         self._remember(offset, data)

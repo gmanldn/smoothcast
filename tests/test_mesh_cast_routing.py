@@ -358,3 +358,36 @@ def test_production_mesh_probe_recovers_with_one_local_receiver_load(rig, monkey
     work, done, _ = rig.copies.pop()
     done(work())
     assert len([call for call in rig.calls if call[0] == "LOAD"]) == 1
+
+
+def play_with_a_next_item(rig):
+    rig.mesh.computer_name = {"peer": "Study PC"}.get
+    rig.host._portal_queue_action("play_key", rig.payload)
+    rig.host._portal_enqueue_contributed("/films/next.mp4", None, "library")
+    rig.loads.pop()()
+    return rig.port._mesh_source
+
+
+def test_losing_the_only_holder_names_it_and_never_plays_the_next_item(rig):
+    """FFmpeg exits 0 after an input error, so this used to look like the film's end (#9319)."""
+    source = play_with_a_next_item(rig)
+    source._report_lost()
+    while rig.loads:
+        rig.loads.pop(0)()
+    assert rig.owner.last_error == ("Study PC stopped answering, so playback ended. "
+                                    "Check that it is on and connected, then try again.")
+    assert rig.host.now_playing is None
+    assert rig.owner.recovery.pending.path == rig.path
+    assert source._closed and rig.port._mesh_source is None
+    assert len([call for call in rig.calls if call[0] == "LOAD"]) == 1
+
+
+def test_a_replaced_streams_loss_never_ends_the_newer_play(rig):
+    stale = play_with_a_next_item(rig)
+    assert rig.owner.handle("play", {"media": rig.path})["accepted"]
+    while rig.loads:
+        rig.loads.pop(0)()
+    stale._report_lost()
+    while rig.loads:
+        rig.loads.pop(0)()
+    assert rig.owner.last_error == "" and rig.host.now_playing == rig.path

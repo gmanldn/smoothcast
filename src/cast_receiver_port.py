@@ -165,6 +165,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._audio: dict = {"volume": None, "muted": None}  # last acknowledged or observed
         self.pace = headless_pace.PaceWatch()  # #5549: an encode slower than playback
         self.on_encoder_death: Callable[[str], None] | None = None  # the owner's (#8904)
+        self.on_source_lost: Callable[[str, str], None] | None = None  # (media, sentence) (#9319)
         self._metrics_clock: Callable[[], float] = time.monotonic
         self._metrics: reliability_metrics.SessionMetrics | None = None  # the loaded stream's record
 
@@ -478,6 +479,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 withdrawn_stop.track(session, self._offered)
             if self.on_encoder_death is not None:
                 session.on_encoder_death = functools.partial(self.on_encoder_death, media)
+            if mesh_source is not None and self.on_source_lost is not None:
+                mesh_source.on_lost = functools.partial(self.on_source_lost, media)
             quality = self.pace.quality(media, low_end_policy.starting_quality(cfg, info))  # lighter once stepped down
             self._remember_sound(media, info, cfg)
             session.start_transcode(

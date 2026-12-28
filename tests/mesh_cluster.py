@@ -39,6 +39,10 @@ DRIVER = textwrap.dedent('''
     import json, sys
     sys.path[:0] = [{src!r}, {tests!r}]
     port, seeds = int(sys.argv[1]), tuple(json.loads(sys.argv[2]))
+    import mdns_names
+    friendly_name = mdns_names.friendly_name
+    # One host runs every node: name each apart, without a real lookup of that name.
+    mdns_names.friendly_name = lambda hostname=None: friendly_name(hostname or sys.argv[5])
     import entry_name, headless_mesh, library_index_v2, mesh_service, room_presence
     import mesh_fake_zeroconf
 
@@ -97,6 +101,7 @@ def wait_for(predicate, what: str, timeout: float = 15.0):
 class Node:
     def __init__(self, index: int, ip: str) -> None:
         self.index, self.ip = index, ip
+        self.name = f"computer-{'abcde'[index]}"     # shown as smoothcast-computer-b
         self.sandbox = guarded(e2e.Sandbox(mesh=True), mesh=True)
         self.share = self.sandbox.media / "shared"
         self.share.mkdir()
@@ -163,7 +168,7 @@ class Cluster:
                    for j in range(self._n) if j != node.index}
         node.proc = subprocess.Popen(
             [sys.executable, "-c", DRIVER, str(self.proxy.port), json.dumps(self.proxy.seeds(node.index)),
-             self._group.name, json.dumps(aliases)],
+             self._group.name, json.dumps(aliases), node.name],
             cwd=node.sandbox.root, env=env, stdout=subprocess.DEVNULL,
             stderr=(node.sandbox.root / "daemon.err").open("ab"), start_new_session=True)
         node.client = e2e.PortalClient(node.sandbox.portal_port, host=node.ip)

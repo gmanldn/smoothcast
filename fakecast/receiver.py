@@ -99,6 +99,8 @@ class FakeCastReceiver:
         self.drop_commands: set[str] = set()
         self.segment_delay = 0.0
         self.fetch_timeout = 2.0  # per-request HLS fetch timeout (HlsFetcher allows 0.1-10 s)
+        self.follow_live = False  # keep re-reading a live playlist, as a real player does
+        self.segments_played: list[tuple[float, float]] = []  # (monotonic time, position after it)
         self.media_fetch_results: list[FetchResult] = []
         self.media_fetch_errors: list[str] = []
 
@@ -553,8 +555,8 @@ class FakeCastReceiver:
         cancelled: threading.Event,
     ) -> None:
         with self._lock:
-            delay, timeout = self.segment_delay, self.fetch_timeout
-        fetcher = HlsFetcher(timeout=timeout, segment_delay=delay, cancelled=cancelled)
+            delay, timeout, follow = self.segment_delay, self.fetch_timeout, self.follow_live
+        fetcher = HlsFetcher(timeout=timeout, segment_delay=delay, cancelled=cancelled, follow=follow)
         try:
             result = fetcher.fetch(
                 content_id,
@@ -604,6 +606,7 @@ class FakeCastReceiver:
         with self._lock:
             if not self._fetch_is_current(cancelled):
                 return
+            self.segments_played.append((time.monotonic(), duration))
             if self._media_state != "PAUSED":  # an acknowledged PAUSE holds the position
                 self._current_time = duration
                 self._media_state = "PLAYING"

@@ -46,6 +46,7 @@ class HeadlessMeshCastMixin:
                 return None
             raise StreamPreparationError("Mesh source unavailable; retry after its copy is ready.",
                                          code="media.probe_failed")
+        source.holder_name = getattr(mesh, "computer_name", None)
         return source
 
     def _try_cast_mesh_now(self, payload: dict, contributor: str | None) -> str | None:
