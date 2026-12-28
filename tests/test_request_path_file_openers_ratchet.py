@@ -38,6 +38,8 @@ ALLOWED = {
     ("portal_media.py", "open_regular"): 3,  # def + serve_direct + serve_transcode
     ("portal_media.py", "open"): 1,          # os.open(O_NOFOLLOW) inside open_regular
     ("portal_media.py", "fdopen"): 1,
+    # The .lrc beside the screen's own current item: host-resolved, size-bounded, hardened opener.
+    ("portal_screen_lyrics.py", "open_regular"): 1,
     ("portal_upload_mp4.py", "open"): 2,  # incremental index scan + tail-index layout probe (#7784) of the upload partial
     # Sampled fingerprint moved here unchanged from portal_uploads (#5543): O_NOFOLLOW,
     # O_BINARY, regular fstat; the path is the upload manager's own stored file.
