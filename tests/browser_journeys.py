@@ -21,6 +21,8 @@ import time
 from types import SimpleNamespace
 from typing import Callable, Iterator
 
+import pytest
+
 import portal
 import portal_commands
 import portal_host_folders
@@ -36,6 +38,8 @@ from test_portal import PortalRig
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"  # the existing browser-smoke opt-in
 OPT_IN = os.environ.get(OPT_IN_ENV) == "1"
 SKIP_REASON = f"MAJOR-release browser journey: set {OPT_IN_ENV}=1 (run scripts/ci/major_browser_smoke.py)"
+# The one gate for these journeys: add it to ``pytestmark`` instead of repeating the condition.
+SKIP_UNLESS_BROWSER_SMOKE = pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)
 DURATION = 600.0
 # Declared states of a hermetic room, not failures: the pre-join session probe,
 # and no updater or mesh attached. Anything else >= 400 fails the journey.
