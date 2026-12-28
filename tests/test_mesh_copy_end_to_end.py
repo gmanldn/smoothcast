@@ -27,10 +27,14 @@ BLOCK = 1024 * 1024             # house_fetch.CHUNK
 LINK = (1, 0)                   # B reading from A
 
 
+OFFERED: set[str] = set()       # SHA-256 of every film A held in the running test
+
+
 def seeded(path: Path, size: int = SIZE, seed: int = SEED) -> str:
     data = random.Random(seed).randbytes(size)
     path.write_bytes(data)
-    return hashlib.sha256(data).hexdigest()
+    OFFERED.add(digest := hashlib.sha256(data).hexdigest())
+    return digest
 
 
 def house(cluster) -> Path:
@@ -68,14 +72,14 @@ def offer(cluster, path_name: str, title: str, size: int = SIZE, seed: int = SEE
     return digest
 
 
-def copy(cluster, title: str) -> None:
+def copy(cluster, title: str, again: bool = False) -> None:
     key, = {item for _origin, name, item in cluster.shared_items(1) if name == title}
     room = cluster.nodes[1].client
     _code, reply, _ = room.request("GET", "/api/status")
     state = reply.get("state", {})
     status, data, _ = room.request("POST", "/api/action", {
         "action": "queue_add_key", "key": key, "queue_revision": state.get("queue_revision", 0),
-        "queue_command_id": f"copy-{key.replace(':', '-')}"})
+        "queue_command_id": f"copy-{key.replace(':', '-')}{'-again' if again else ''}"})
     assert status == 202, data
 
 
@@ -95,9 +99,12 @@ def held_at(cluster, fraction: float) -> int:
 
 @pytest.fixture
 def cluster():
+    OFFERED.clear()
     with mesh_cluster.Cluster(2, seed=SEED) as running:
         running.wait_listed(2)
         yield running
+        # Whatever the test did, B lists nothing that differs from A's bytes.
+        assert {hashlib.sha256(path.read_bytes()).hexdigest() for path in files(running, "*.mp4")} <= OFFERED
 
 
 def test_a_copy_is_exact_and_listed_only_once_verified(cluster):
@@ -161,6 +168,23 @@ def test_a_block_damaged_in_transit_is_never_accepted(cluster):
     copy(cluster, "Alpha Film")
     stage_is(cluster, "Alpha Film", "failed", 60)
     assert cluster.proxy.corrupted == 1 and files(cluster) == []
+
+
+def test_damage_before_a_restart_is_still_caught_and_a_new_copy_is_exact(cluster):
+    """The part on disk is damaged, and the resumed rest is not: the whole file is still checked."""
+    digest = offer(cluster, "Alpha Film.mp4", "Alpha Film")
+    cluster.proxy.corrupt(LINK, 10 * BLOCK)      # outside every window the content key samples
+    cluster.proxy.stall(LINK, int(SIZE * 0.5))
+    copy(cluster, "Alpha Film")
+    held_at(cluster, 0.5)
+    assert cluster.proxy.corrupted == 1
+    cluster.kill(1)
+    cluster.proxy.release(LINK)
+    cluster.start(1)
+    mesh_cluster.wait_for(lambda: not files(cluster), f"the damaged copy was kept: {files(cluster)}", 90)
+    stage_is(cluster, "Alpha Film", "failed")
+    copy(cluster, "Alpha Film", again=True)
+    finished(cluster, "Alpha Film", digest)
 
 
 def test_a_full_cache_never_evicts_the_unfinished_copy_or_its_journal(cluster):
