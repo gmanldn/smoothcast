@@ -41,6 +41,25 @@ def _in_use(server) -> set[str] | None:
     return held
 
 
+def held_now(host) -> set[str] | None:
+    """Everything queued, playing or held in ``host``'s room right now, for cache eviction (#10334).
+
+    None when any part of that is unknown: then nothing may be evicted.
+    """
+    try:
+        server = host._portal.server
+        uploads = server.uploads
+        if uploads._checkpoint is None or uploads.live_queue is None or uploads._active_playback_path is None:
+            return None
+        saved = _in_use(server)
+        if saved is None:
+            return None
+        live = [*host.queue, *uploads.live_queue(), host.now_playing]
+        return saved | {os.path.realpath(item) for item in live if item}
+    except Exception:  # noqa: BLE001 - an unknown room state must keep every copy
+        return None
+
+
 PENDING_LIMIT = 64
 _pending_lock = threading.Lock()
 

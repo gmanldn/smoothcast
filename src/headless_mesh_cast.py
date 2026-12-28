@@ -21,7 +21,10 @@ class HeadlessMeshCastMixin:
         if row is None:
             return False
         mesh, key, suffix = row
-        cached = house_fetch.cached(mesh.cache_dir, key, suffix)
+        try:
+            cached = house_fetch.cached(mesh.cache_dir, key, suffix)
+        except house_fetch.FetchError:
+            return False  # present but unreadable: not a fallback, and not deleted
         return cached is not None and str(cached) == media
 
     def _resolve_mesh_source(self, media: str):
@@ -34,8 +37,13 @@ class HeadlessMeshCastMixin:
             return None
         mesh, key, suffix = row
         # A complete verified local copy always wins, including on retry/seek.
-        if house_fetch.cached(mesh.cache_dir, key, suffix) is not None:
-            return None
+        try:
+            if house_fetch.cached(mesh.cache_dir, key, suffix) is not None:
+                return None
+        except house_fetch.FetchError as exc:
+            unreadable = str(exc)  # the computer it came from may still have it
+        else:
+            unreadable = ""
         if mesh is not getattr(self, "_mesh_library", None):
             raise StreamPreparationError("The libraries on your network changed. Try again.", code="media.probe_failed")
         source = mesh.files.open_playback_source(key)
@@ -44,7 +52,8 @@ class HeadlessMeshCastMixin:
             # peer HEAD attempts. Recover before any receiver LOAD is sent.
             if self._verified_mesh_cache(media):
                 return None
-            raise StreamPreparationError("The computer holding this film is not answering. "
+            raise StreamPreparationError((unreadable + " " if unreadable else "")
+                                         + "The computer holding this film is not answering. "
                                          "Check that it is on and connected, then try again.",
                                          code="media.probe_failed")
         source.holder_name = getattr(mesh, "computer_name", None)
