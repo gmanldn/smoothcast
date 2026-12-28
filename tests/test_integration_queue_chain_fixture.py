@@ -291,3 +291,15 @@ def test_the_steps_told_to_the_author_clear_the_refusal_and_keep_everyones_work(
     assert _git(".", "show", f"{candidate}:a.py") == "a = 2"
     assert _git(".", "show", f"{candidate}:b.py") == "b = 9"   # develop's newer work survives
     assert _patch(candidate) == START_PATCH + 4
+
+
+def test_metadata_changed_only_inside_a_merge_commit_names_that_merge(fixture, tmp_path):
+    _base, _patch_commit, newer = _pushed_with_coordinator_patch(tmp_path)
+    _git(".", "reset", "-q", "--hard", "HEAD^")   # the ticket's source, without the coordinator's PATCH
+    _git(".", "merge", "-q", "--no-commit", "--no-ff", newer)
+    Path(VERSION).write_text("MAJOR = 2\nMINOR = 7\nPATCH = 999\n")
+    _git(".", "add", VERSION)
+    _git(".", "commit", "-qm", "merge develop with a version of my own")
+    why = _refusal(newer)
+    assert why.startswith("source tree changes generated metadata: version or changelog.")
+    assert f"{VERSION} differs from develop, last set by {_git('.', 'rev-parse', 'HEAD')[:12]}." in why

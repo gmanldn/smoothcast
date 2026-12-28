@@ -142,7 +142,7 @@ def recovery(number: int, branch: str, tests: list[str]) -> str:
         "opened without ship is fixed by pushing to its branch the way it was opened):",
         "```sh",
         f"{start}   # resume this ticket's worktree, then cd into the printed path",
-        f"python3 scripts/agent.py recover {ticket[1] if ticket else '<ticket>'}   # takes in the coordinator's commits",
+        f"python3 scripts/agent.py recover {ticket[1] if ticket else 'YOUR-TICKET'}   # takes in the coordinator's commits",
         "git fetch origin develop",
         "git merge origin/develop   # if src/version.py conflicts:",
         "#   git checkout origin/develop -- src/version.py && git commit --no-edit",
@@ -175,12 +175,12 @@ def rebuild_steps(branch: str, pushed: str) -> list[str]:
 
 def metadata_recovery(branch: str, head: str) -> str:
     ticket = re.match(r"sc/issue-([1-9][0-9]*)-", branch or "")
-    branch = branch or "<branch>"
+    branch = branch or "YOUR-BRANCH"   # no angle brackets: a shell reads them as redirects
     return "\n".join((
         "Rebuild your own PR branch as one commit, on the machine that shipped it. Commit any open work first; "
         "never do this to another agent's branch:",
         "```sh",
-        f"python3 scripts/agent.py start {ticket[1] if ticket else '<ticket>'}   # then cd into the printed path",
+        f"python3 scripts/agent.py start {ticket[1] if ticket else 'YOUR-TICKET'}   # then cd into the printed path",
         "git fetch origin",
         f"git merge --ff-only {head}   # stop here if this fails",
         *rebuild_steps(branch, head),
