@@ -67,6 +67,10 @@ def test_fast_gate_covers_gtk_deletion_manifest_inventory():
     assert "tests/test_gtk_deletion_manifest.py" in fast_gate.EARLY_WARNING_TESTS
 
 
+def test_fast_gate_covers_daemon_startup_import_budget():
+    assert "tests/test_import_budget.py" in fast_gate.EARLY_WARNING_TESTS
+
+
 def test_fast_gate_retains_agent_guide_context_budget_guard():
     assert "tests/test_agent_context.py" in fast_gate.EARLY_WARNING_TESTS
 
