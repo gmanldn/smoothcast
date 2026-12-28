@@ -237,9 +237,21 @@ def test(url: str, fetch_manifest, registry: Registry) -> dict:
     return {"url": url, "ok": True, "message": f"{manifest['name']} answered. It {does}."}
 
 
+def _worded(fetch_manifest):
+    """A system error names files on this computer, and the reply is shown in a browser."""
+    def fetch(url: str) -> bytes:
+        try:
+            return fetch_manifest(url)
+        except OSError as exc:
+            if type(exc) is OSError and exc.errno is None:
+                raise  # already worded for the host
+            raise OSError("That addon could not be fetched on this computer. Try again shortly.") from exc
+    return fetch
+
+
 def change(body: object, fetch_manifest, registry: Registry | None = None) -> dict | None:
     """Apply one host action: install, remove, switch or test. ``fetch_manifest(url) -> bytes``."""
-    registry = registry or Registry()
+    registry, fetch_manifest = registry or Registry(), _worded(fetch_manifest)
     if not isinstance(body, dict) or body.get("action") not in ("install", "remove", "switch", "test"):
         raise ValueError("Choose to install, remove, switch or test an addon.")
     url = transport(body.get("url"))

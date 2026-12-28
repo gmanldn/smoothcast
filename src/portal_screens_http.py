@@ -192,7 +192,7 @@ def _guarded(handler, action, *, method: str, path: str, csrf: bool = False) -> 
         text = getattr(exc, "message", None)
         if isinstance(code, int) and isinstance(text, str):
             return handler._error(code, text)
-        handler._error(503, "SmoothCast could not complete that request")
+        handler._error(503, "SmoothCast could not complete that request. Try again.", code="internal.unexpected")
 
 
 def _key(handler) -> str:

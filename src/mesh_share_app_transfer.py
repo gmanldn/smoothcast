@@ -17,6 +17,10 @@ import portal_uploads
 import task_runtime
 
 
+class ShareRefused(RuntimeError):
+    """Why a transfer cannot start, in words written for the person asking."""
+
+
 class ShareTransferMixin:
     def browser_ticket(self, upload_id: str, share_token: str, recipient_ip: str) -> dict | None:
         """Serve an owner-held Not local file directly to a LAN browser link."""
@@ -45,10 +49,10 @@ class ShareTransferMixin:
         """Request a scoped source ticket, then pull directly in a network worker."""
         bridge = self.bridge
         if bridge is None or self.portal_server.uploads is None:
-            raise RuntimeError("Mesh Smart Share is unavailable")
+            raise ShareRefused("Mesh Smart Share is unavailable")
         peer = bridge.member(source_node)
         if peer is None:
-            raise RuntimeError("The source computer is offline")
+            raise ShareRefused("The source computer is offline")
         transfer_id = hashlib.sha256((source_node + ":" + share_token).encode()).hexdigest()[:32]
         job_id = hashlib.sha256((transfer_id + ":pull").encode()).hexdigest()[:24]
         with self._lock:
@@ -62,12 +66,12 @@ class ShareTransferMixin:
         local_node_id = bridge.local_node_id()
         if ticket.get("recipient_node") != local_node_id:
             # A reply for another mesh identity cannot become a pool entry here.
-            raise RuntimeError("The source ticket belongs to another computer")
+            raise ShareRefused("The source ticket belongs to another computer")
         with self._lock:
             active = sum(row["state"] in {"receiving", "verifying"} for row in self._pulls.values())
         if active >= 2:
             coordinator.revoke(source_node, ticket["job"], secrets.token_urlsafe(24))
-            raise RuntimeError("Two peer transfers are already active on this computer")
+            raise ShareRefused("Two peer transfers are already active on this computer")
         upload_root = Path(self.portal_server.uploads.root)
         destination = upload_root / f"{transfer_id}{suffix}"
         part = destination.with_name(destination.name + ".part")
@@ -80,7 +84,7 @@ class ShareTransferMixin:
             free = self.portal_server.uploads._disk_usage(upload_root).free
         except OSError as exc:
             coordinator.revoke(source_node, ticket["job"], secrets.token_urlsafe(24))
-            raise RuntimeError("Local storage availability could not be checked") from exc
+            raise ShareRefused("Local storage availability could not be checked") from exc
         reserved = sum(max(0, row.get("size", 0) - row.get("received", 0))
                        for row in self.portal_server.uploads.snapshot()
                        if row.get("phase") != "complete")
@@ -90,15 +94,15 @@ class ShareTransferMixin:
                             if row["state"] in {"receiving", "verifying"})
         if free - reserved - remaining < portal_uploads.MIN_FREE_BYTES:
             coordinator.revoke(source_node, ticket["job"], secrets.token_urlsafe(24))
-            raise RuntimeError("There is not enough free storage for this share")
+            raise ShareRefused("There is not enough free storage for this share")
         ledger = portal_pool.ledger_for(self.portal_server)
         if ledger is None:
-            raise RuntimeError("The local pool cannot save this transfer")
+            raise ShareRefused("The local pool cannot save this transfer")
         local_token = "mesh:" + local_node_id
         origin_upload_id, content_key = ticket["origin_upload_id"], ticket["content_key"]
         if ledger.has_peer_revocation(source_node, origin_upload_id, content_key):
             coordinator.revoke(source_node, ticket["job"], secrets.token_urlsafe(24))
-            raise RuntimeError("This room share has been removed")
+            raise ShareRefused("This room share has been removed")
         ledger.note_started(transfer_id, name, ticket["size"], "Another computer", local_token,
                             storage_only=True, source_digest=content_key,
                             origin_node_id=source_node, origin_upload_id=origin_upload_id)
@@ -152,7 +156,7 @@ class ShareTransferMixin:
             with self._lock:
                 self._pull_uploads.pop(job_id, None)
                 self._pull_cancel.pop(job_id, None)
-            raise RuntimeError("No background transfer capacity is available")
+            raise ShareRefused("No background transfer capacity is available")
         with self._lock:
             self._pull_futures[job_id] = future
         return dict(state)
@@ -161,7 +165,7 @@ class ShareTransferMixin:
         """Discover the source mesh node from a LAN share link and pull it."""
         bridge = self.bridge
         if bridge is None or not isinstance(share_url, str) or len(share_url) > 2048:
-            raise RuntimeError("Mesh share links are unavailable")
+            raise ShareRefused("Mesh share links are unavailable")
         try:
             parsed = urlsplit(share_url)
             host = parsed.hostname or ""
@@ -174,7 +178,7 @@ class ShareTransferMixin:
             raise ValueError("Paste a local SmoothCast share link")
         peer = bridge.peer_for_address(host)
         if peer is None:
-            raise RuntimeError("The share link's computer is not present in this mesh")
+            raise ShareRefused("The share link's computer is not present in this mesh")
         return self.start_pull(peer.node_id, match.group(1))
 
     def _update_pull(self, job_id: str, **values) -> None:

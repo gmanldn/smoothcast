@@ -22,7 +22,7 @@ import errors
 
 TITLE = "SmoothCast hit an unexpected problem"
 STEPS = ("Retry the action.", "If it keeps happening, use Report a problem in the Help menu.")
-CODE = "unexpected_error"
+CODE = "internal.unexpected"
 MAX_MESSAGE = 220
 MAX_DETAIL = 400
 MAX_KEYS = 64

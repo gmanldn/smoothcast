@@ -8,6 +8,9 @@ import fingerprint
 import house_fetch
 import mesh_cache_forget as mcf
 import mesh_upload_cache as muc
+import room_checkpoint
+import room_journal
+import room_store
 import settings_catalog
 
 GB = 1024 ** 3
@@ -125,8 +128,8 @@ def test_forget_leaves_a_queued_copy(tmp_path, monkeypatch):
     assert muc.store(source, cache, GB) == "cached"
     key = muc.key_of(source)
     copy = house_fetch.cache_path(cache, key, ".mkv")
-    state = SimpleNamespace(error=None, items=[str(copy)])
-    monkeypatch.setattr(mcf.room_checkpoint, "load_checkpoint", lambda _p: state)
+    state = SimpleNamespace(error=None, items=[str(copy)], journaled=False)
+    monkeypatch.setattr(room_checkpoint, "load_checkpoint", lambda _p: state)
     server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache),
                              uploads=SimpleNamespace(_checkpoint=tmp_path / "cp.json",
                                                      _active_playback_path=None))
@@ -136,6 +139,28 @@ def test_forget_leaves_a_queued_copy(tmp_path, monkeypatch):
     assert muc.forget(server, key) == 0 and copy.is_file()
     state.error = None
     assert muc.forget(server, key) == 1 and not copy.exists()
+
+
+def test_forget_leaves_a_copy_queued_only_in_the_journal(tmp_path):
+    """#10307: the saved queue is out of date while the journal holds the real one."""
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    assert muc.store(source, cache, GB) == "cached"
+    key = muc.key_of(source)
+    copy = house_fetch.cache_path(cache, key, ".mkv")
+    (tmp_path / "config").mkdir()
+    checkpoint = tmp_path / "config" / "room-checkpoint.json"
+    log = checkpoint.with_name(room_journal.JOURNAL_NAME)
+    store = room_store.RoomStore()
+    store.adopt_journal(room_journal.RoomJournal(log))
+    assert store.submit(room_store.Command(room_store.ADD, "k", str(copy), "Film")).ok
+    room_checkpoint.write_checkpoint(checkpoint, [], journaled=True)
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache),
+                             uploads=SimpleNamespace(_checkpoint=checkpoint, _active_playback_path=None))
+    assert muc.forget(server, key) == 0 and copy.is_file()
+    log.write_bytes(log.read_bytes() + b"rubbish\n")
+    assert muc.sweep(server) == 0 and copy.is_file()  # an untrusted journal: keep it and try later
+    room_checkpoint.write_checkpoint(checkpoint, [])
+    assert muc.sweep(server) == 1 and not copy.exists()
 
 
 def test_publish_goes_through_the_durable_promote_helper(tmp_path, monkeypatch):

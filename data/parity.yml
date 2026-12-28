@@ -14,10 +14,6 @@ sources:
     rival: jellyfin
     url: https://jellyfin.org/docs/general/clients/
     retrieved: '2026-12-25'
-  plex_skip:
-    rival: plex
-    url: https://support.plex.tv/articles/skip-content/
-    retrieved: unknown
   plex_watch:
     rival: plex
     url: https://support.plex.tv/?p=46008
@@ -86,11 +82,26 @@ sources:
     rival: jellyfin
     url: https://jellyfin.org/docs/general/server/notifications/
     retrieved: '2026-12-28'
+  jellyfin_hwaccel:
+    rival: jellyfin
+    url: https://jellyfin.org/docs/general/post-install/transcoding/hardware-acceleration/
+    retrieved: '2026-12-28'
+  jellyfin_networking:
+    rival: jellyfin
+    url: https://jellyfin.org/docs/general/post-install/networking/
+    retrieved: '2026-12-28'
+  jellyfin_music:
+    rival: jellyfin
+    url: https://jellyfin.org/docs/general/server/media/music/
+    retrieved: '2026-12-28'
   recalled:
     rival: any
     url: ''
     retrieved: ''
     note: general knowledge of the product, not re-read against its documentation on this date
+# Rivals whose pages refuse automated readers: an agent must not fill these in.
+needs_person:
+  plex: Plex's support pages refuse automated readers
 groups:
 - name: Playback
   rows:
@@ -144,7 +155,7 @@ groups:
       note: hardware decoding; VLC is a player, not a transcoding server
     jellyfin:
       status: 'yes'
-      source: jellyfin_docs
+      source: jellyfin_hwaccel
     plex:
       status: 'yes'
       source: recalled
@@ -170,7 +181,7 @@ groups:
   - feature: Audio delay
     vlc:
       status: 'yes'
-      source: recalled
+      source: vlc_ios
     jellyfin:
       status: partial
       source: recalled
@@ -315,8 +326,8 @@ groups:
       note: media segments, with a plug-in to detect intros
     plex:
       status: 'yes'
-      source: plex_skip
-      note: detected from audio; needs Plex Pass
+      source: recalled
+      note: needs Plex Pass
     smoothcast:
       status: 'yes'
       evidence: tests/test_web_controls_browser.py::test_skip_intro_shows_only_inside_the_intro_and_one_press_seeks_to_its_end
@@ -371,7 +382,7 @@ groups:
       source: recalled
     jellyfin:
       status: 'yes'
-      source: jellyfin_home
+      source: recalled
     plex:
       status: 'yes'
       source: recalled
@@ -399,7 +410,7 @@ groups:
       source: recalled
     jellyfin:
       status: 'yes'
-      source: jellyfin_home
+      source: recalled
     plex:
       status: 'yes'
       source: recalled
@@ -414,7 +425,7 @@ groups:
       note: media library in the mobile apps
     jellyfin:
       status: 'yes'
-      source: jellyfin_home
+      source: jellyfin_music
     plex:
       status: 'yes'
       source: recalled
@@ -523,7 +534,7 @@ groups:
       source: recalled
     jellyfin:
       status: 'yes'
-      source: recalled
+      source: jellyfin_nfo
     plex:
       status: 'yes'
       source: recalled
@@ -679,11 +690,10 @@ groups:
   - feature: App on the TV
     vlc:
       status: 'yes'
-      source: vlc_android
+      source: vlc_30
     jellyfin:
       status: 'yes'
-      source: jellyfin_clients
-      note: the page points to the full client list
+      source: jellyfin_codecs
     plex:
       status: 'yes'
       source: recalled
@@ -712,7 +722,7 @@ groups:
       source: recalled
     jellyfin:
       status: 'yes'
-      source: recalled
+      source: jellyfin_home
       note: SyncPlay
     plex:
       status: partial
@@ -800,7 +810,7 @@ groups:
       source: recalled
     jellyfin:
       status: 'yes'
-      source: jellyfin_docs
+      source: jellyfin_networking
     plex:
       status: 'yes'
       source: recalled
@@ -829,7 +839,7 @@ groups:
       source: vlc_features
     jellyfin:
       status: 'yes'
-      source: recalled
+      source: jellyfin_codecs
     plex:
       status: 'yes'
       source: recalled
