@@ -20,9 +20,10 @@ The store knows nothing about playback: "playing is not in Up Next" is a view ru
 from __future__ import annotations
 
 import secrets
-from collections.abc import Iterable
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
+
+from room_events import index_beside
 
 ADD, REMOVE, MOVE, CLEAR = "add", "remove", "move", "clear"
 
@@ -77,18 +78,6 @@ class Snapshot:
 
     items: tuple[tuple[str, str], ...]
     revision: int
-
-
-def index_beside(items: Iterable[str], item: str, beside) -> int | None:
-    """Where ``item`` lands next to the first neighbour still queued; None if none is.
-
-    The index is counted without ``item``, which is how every store applies a move.
-    """
-    others = [entry for entry in items if entry != item]
-    for side, neighbour in beside:
-        if neighbour in others:
-            return others.index(neighbour) + (side == "after")
-    return None
 
 
 def _is_int(value) -> bool:

@@ -28,7 +28,7 @@ import room_activity
 import queue_metadata
 from queue_metadata import portal_queue_id
 import media_names
-from room_events import store_for
+from room_events import index_beside, store_for
 import media_source
 import native_youtube
 
@@ -834,7 +834,7 @@ class PortalQueueController:
             if reason and reason != "neighbour_gone":
                 raise PortalRequestError(400, "That queue item could not be moved")
         else:
-            position = room_store.index_beside(w.queue, item, beside)
+            position = index_beside(w.queue, item, beside)
             reason = "neighbour_gone" if position is None else ""
             store_for(w).submit(key, "move", w.queue.index(item), -1 if position is None else position)
         if reason:

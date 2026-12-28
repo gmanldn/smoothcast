@@ -15,7 +15,7 @@ from typing import Protocol
 
 from queue_successor import SuccessorMemory
 import room_journal
-from room_events import QueuePort
+from room_events import QueuePort, index_beside
 import room_playback as rp
 import room_store as rs
 
@@ -368,7 +368,7 @@ class RoomService:
                 queue.submit(key, "move", -1, index, expected_revision=base)
                 return types.SimpleNamespace(ok=False, reason="unknown_item", duplicate=False)
             if beside:
-                target = rs.index_beside(items, item, beside)
+                target = index_beside(items, item, beside)
                 if target is None:
                     queue.submit(key, "move", -1, -1, expected_revision=base)
                     return types.SimpleNamespace(ok=False, reason="neighbour_gone", duplicate=False)
