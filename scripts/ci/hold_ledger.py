@@ -77,6 +77,8 @@ def record(path: Path | None, number: int, head: str, reason: str, now: float, *
         entry["retirements"] = retirements
     if certain:
         entry["certain"] = True
+    if reason.startswith("source tree changes generated metadata:"):
+        entry["metadata_repair_policy"] = 1  # re-evaluated by the new exact allocation policy
     data[str(number)] = entry
     store(data, path)
     return entry
@@ -121,6 +123,13 @@ def suppressed(path: Path | None, number: int, head: str, now: float) -> dict | 
             or now - entry["last"] >= delay(entry)):
         return None
     return entry
+
+
+def needs_metadata_recheck(entry: dict) -> bool:
+    """Retry pre-normalisation holds once when the coordinator upgrades."""
+    reason = entry.get("reason")
+    return (isinstance(reason, str) and reason.startswith("source tree changes generated metadata:")
+            and entry.get("metadata_repair_policy") != 1)
 
 
 def needs_owner(entry: dict | None) -> bool:
