@@ -16,7 +16,7 @@ import socket
 import sys
 import tempfile
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Callable
 
@@ -162,6 +162,16 @@ def run(checks: list[Callable[[], Result]]) -> list[Result]:
     return out
 
 
+def redacted(results: list[Result]) -> list[Result]:
+    """Addresses and paths masked as in the diagnostics bundle, so output is safe to paste.
+
+    ``fix`` is fixed advice (it may name an example range), so it stays readable.
+    """
+    from diagnostics import redact  # lazy: it brings in the store and the trace modules
+
+    return [replace(r, detail=redact(r.detail, home=str(Path.home()))) for r in results]
+
+
 def overall(results: list[Result]) -> str:
     return FAIL if any(r.status == FAIL for r in results) else WARN if any(r.status == WARN for r in results) else PASS
 
@@ -200,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.receiver:
         from doctor_vpn import receiver_checks
         checks.extend(receiver_checks(args.receiver))
-    results = run(checks)
+    results = redacted(run(checks))
     if args.json:
         print(to_json(results))
     else:
