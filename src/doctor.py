@@ -169,7 +169,7 @@ def redacted(results: list[Result]) -> list[Result]:
     """
     from diagnostics import redact  # lazy: it brings in the store and the trace modules
 
-    return [replace(r, detail=redact(r.detail, home=str(Path.home()))) for r in results]
+    return [replace(r, detail=redact(r.detail, home=str(paths.home()))) for r in results]
 
 
 def overall(results: list[Result]) -> str:
