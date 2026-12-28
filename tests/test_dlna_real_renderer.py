@@ -17,6 +17,7 @@ import media_corpus as corpus
 
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(150)]
 
+NO_RENDERER = "requires gmediarender: run through scripts/ci/run_gmediarender.sh"
 FILE_A = "h264_high40_1080p30_aac.mp4"
 
 
@@ -24,10 +25,9 @@ FILE_A = "h264_high40_1080p30_aac.mp4"
 def renderer():
     url = os.environ.get("SMOOTHCAST_GMEDIARENDER_URL")
     if not url:
-        reason = "no gmediarender: run through scripts/ci/run_gmediarender.sh"
         if os.environ.get("SMOOTHCAST_GMEDIARENDER_REQUIRED"):
-            pytest.fail(reason)
-        pytest.skip(reason)
+            pytest.fail(NO_RENDERER)
+        pytest.skip(NO_RENDERER)
     host = urlsplit(url).hostname
     assert ipaddress.ip_address(host).is_loopback, url
     # Same seam as fake_receivers.allow_loopback: the client only talks to LAN

@@ -9,14 +9,14 @@ import threading
 
 import pytest
 
-from browser_journeys import OPT_IN, SKIP_REASON
+from browser_journeys import SKIP_UNLESS_BROWSER_SMOKE
 from link_acquisition import LinkError
 from test_major_browser_journeys_find_arrivals import (LIBRARY, PROVISIONAL, VIDEOS, VIEWPORTS,
                                                        WORKS, Sources, _count, _find, _held, _library,
                                                        _read, _smartfind)
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
-              pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
+              SKIP_UNLESS_BROWSER_SMOKE]
 
 
 class Failing(Sources):
