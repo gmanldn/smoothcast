@@ -206,7 +206,7 @@ a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 <div id="karaokeView" hidden aria-label="Karaoke lyrics"><p id="karaokeLine"></p><p id="karaokeNext"></p></div>
 <div id="banner" role="status" aria-live="polite" hidden></div>
 <div id="tools"><button class="ghost" id="karaokeLoad" type="button" title="Load a timed LRC lyric file on this screen only">Karaoke…</button><input type="file" id="karaokeFile" accept=".lrc,text/plain" hidden>
-<div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
+<div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
 <div id="hud"><div class="title" id="hudTitle"></div><div class="bar"><i id="hudBar"></i></div>
 <div class="meta"><span id="hudState"></span><span id="hudTime"></span></div></div></div>
 
@@ -505,7 +505,7 @@ function parseKaraokeLrc(text){
   const stamp=/^(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?$/;
   const seconds=value=>{const m=stamp.exec(value);return m?60*Number(m[1])+Number(m[2])+Number("0."+(m[3]||"0")):null};
   const rawLines=text.replace(/^\uFEFF/,"").split(/\r\n|\r|\n/),lines=[];
-  let offset=0;
+  let offset=0,wordBudget=20000;
   for(const raw of rawLines){
     const m=/^\[offset:([+-]?\d{1,6})\]$/i.exec(raw.trim());
     if(m)offset=Math.max(-60,Math.min(60,Number(m[1])/1000));
@@ -519,15 +519,18 @@ function parseKaraokeLrc(text){
       if(times.length>=5000)break;
     }
     if(!times.length)continue;
-    body=body.trim().slice(0,500);
+    body=body.trim();
     const parts=body.split(/<(\d{1,3}:[0-5]\d(?:[.:]\d{1,3})?)>/),words=[];
     if(parts[0])words.push({t:times[0],text:parts[0]});
-    for(let i=1;i+1<parts.length;i+=2)words.push({t:seconds(parts[i]),text:parts[i+1]});
+    for(let i=1;i+1<parts.length;i+=2)if(parts[i+1])words.push({t:seconds(parts[i]),text:parts[i+1]});
     const timed=parts.length>1&&words.every((w,i)=>w.t>=times[0]&&(!i||w.t>=words[i-1].t));
-    const plain=parts.filter((_,i)=>i%2===0).join("");
+    const plain=parts.filter((_,i)=>i%2===0).join("").slice(0,500);
+    const eligible=timed&&words.reduce((n,w)=>n+w.text.length,0)<=500;
     for(const t of times){
       if(lines.length>=5000)break;
-      lines.push({t:Math.max(0,t+offset),text:plain,words:timed?words.map(w=>({t:Math.max(0,w.t+t-times[0]+offset),text:w.text})):[]});
+      const useWords=eligible&&words.length<=wordBudget;
+      if(useWords)wordBudget-=words.length;
+      lines.push({t:Math.max(0,t+offset),text:plain,words:useWords?words.map(w=>({t:Math.max(0,w.t+t-times[0]+offset),text:w.text})):[]});
     }
     if(lines.length>=5000)break;
   }
@@ -580,9 +583,11 @@ function karaokeAt(lines,pos,delay=0){
       lines=parsed;delay=0;painted="";controls.hidden=false;message("Lyrics timing: 0.00 s");sync();
     }catch(_){if(ticket===revision&&current===track&&csrf===token)message("Could not read the lyric file.")}
   });
-  function nudge(delta){sync();if(!lines.length)return;delay=Math.max(-5,Math.min(5,delay+delta));message("Lyrics timing: "+(delay>0?"+":"")+delay.toFixed(2)+" s");sync()}
+  function setDelay(value){sync();if(!lines.length)return;delay=Math.max(-5,Math.min(5,value));message("Lyrics timing: "+(delay>0?"+":"")+delay.toFixed(2)+" s");sync()}
+  function nudge(delta){setDelay(delay+delta)}
   $("karaokeEarlier").addEventListener("click",e=>{e.stopPropagation();nudge(-0.25)});
   $("karaokeLater").addEventListener("click",e=>{e.stopPropagation();nudge(0.25)});
+  $("karaokeReset").addEventListener("click",e=>{e.stopPropagation();setDelay(0)});
   $("karaokeClear").addEventListener("click",e=>{e.stopPropagation();clear()});
   for(const event of ["timeupdate","seeking","seeked","loadedmetadata","playing","pause","ended","emptied"])video.addEventListener(event,sync);
   sync();
