@@ -140,6 +140,7 @@ def test_the_holder_updates_only_after_the_film_ends(film):  # noqa: F811
         print(f"updated {took:.1f} s after the viewer vanished")
         cluster.proxy.heal()
         cluster.wait_listed(2, timeout=40)
+        assert up(cluster, 0) and up(cluster, 1)
 
 
 def test_the_player_updates_only_after_its_film_ends(film):  # noqa: F811
@@ -150,6 +151,7 @@ def test_the_player_updates_only_after_its_film_ends(film):  # noqa: F811
         cluster.nodes[0].client.action("stop")      # A may leave before it answers another question
         updated(cluster, 0, media_activity.LINGER_SECONDS + 15)
         cluster.wait_listed(2, timeout=40)
+        assert play.loads(cluster) == 1     # the updated player did not start the film again
 
 
 def test_an_updated_computer_plays_from_one_that_is_not_yet(film):  # noqa: F811
