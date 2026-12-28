@@ -324,3 +324,16 @@ def test_every_refusal_that_only_a_push_can_change_is_a_source_refusal():
     plain = re.findall(r'raise Refused\("(source [^"]+|allocation is not single-parent|not an exact generated allocation)', source)
     assert not plain, plain
     assert source.count("raise SourceRefused(") == 7
+
+
+@pytest.mark.parametrize("kind", ["history", "tree"])
+def test_a_metadata_refusal_gets_rebuild_steps_and_other_refusals_keep_the_generic_ones(kind):
+    entry = {"head": HEAD, "count": 1, "reason": f"source {kind} changes generated metadata: version or changelog. x"}
+    body = h.owner_comment(7, entry, "sc/issue-12-abc")
+    assert f"git push --force-with-lease=refs/heads/sc/issue-12-abc:{HEAD} origin HEAD:refs/heads/sc/issue-12-abc" in body
+    assert "git merge origin/develop" not in body and "Never force-push" not in body
+    other = h.owner_comment(7, {**entry, "reason": REASON}, "sc/issue-12-abc")
+    assert "force-with-lease" not in other and "Never force-push" in other
+    assert "a separate commit touching src/version.py or CHANGELOG.md is refused for good" in other
+    unknown = h.owner_comment(7, entry)   # no branch known: still nothing a shell would redirect
+    assert "<" not in "".join(line for line in unknown.splitlines() if line.startswith(("git push", "python3")))
