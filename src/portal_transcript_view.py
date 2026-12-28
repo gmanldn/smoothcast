@@ -144,7 +144,7 @@ function asSrt(){
 function follow(){
   const at=info.token===token&&token?info.position:null;
   let row=null;
-  if(typeof at==="number")for(let i=rows.length-1;i>=0;i--)if(cues[i].start<=at){row=rows[i];break}
+  if(typeof at==="number"&&Number.isFinite(at))for(let i=rows.length-1;i>=0;i--)if(cues[i].start<=at){if(at<cues[i].end)row=rows[i];break}
   if(current!==row){current?.node.removeAttribute("aria-current");row?.node.setAttribute("aria-current","true");current=row}
   get("transcriptResume").hidden=(following&&!search.value)||!row;
   if(row&&following&&!search.value)list.scrollTop=Math.max(0,row.node.offsetTop-list.clientHeight/3);
@@ -183,9 +183,10 @@ function draw(){
   drawNames();drawRollup();follow();
 }
 function take(r){
-  info=r;rename(r.names||{});
+  info=r;
   if(r.token){
-    if(r.token!==token){reset();token=r.token;title=get("title").textContent}
+    if(r.token!==token){reset();token=r.token;title=get("title").textContent;names={};editing=""}
+    rename(r.names||{});
     if(r.from===cues.length)append(r.cues);
     begins=r.begins;covered=r.covered;complete=r.state==="finished";
   }
@@ -204,7 +205,7 @@ async function autoStart(){
 // Rows are rebuilt only when the set of speakers changes, so a name being typed is left alone.
 function drawNames(){
   const keys=[...talk.keys()].filter(key=>key!==null).sort((a,b)=>a-b);
-  get("transcriptNames").hidden=!info.can_control||!keys.length;
+  get("transcriptNames").hidden=!info.can_control||!token||info.token!==token||!keys.length;
   if(editing===String(keys))return;
   editing=String(keys);
   get("transcriptNameRows").replaceChildren(...keys.map(key=>{
