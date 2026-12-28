@@ -153,7 +153,7 @@ function statusText(){
   if(refusal||info.error)return refusal||info.error;
   if(token&&info.token!==token&&cues.length)return "Transcription has stopped. This is the copy kept on this page.";
   if(info.state==="running"&&info.earlier)return "Transcribing the earlier part of the film.";
-  if(info.state==="running")return "Transcribing. Read up to "+clock(info.covered)+(info.whole?"; carrying on to the end of the film.":".");
+  if(info.state==="running")return info.whole?"Transcribing the full recording.":"Transcribing ahead of playback.";
   if(info.state==="finished")return "Transcript complete.";
   if(info.state==="fetching")return "Fetching YouTube captions.";
   if(info.state==="installing")return "Installing the speech engine.";
