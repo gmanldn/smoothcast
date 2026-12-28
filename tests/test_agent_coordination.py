@@ -5,8 +5,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import agent
+
+pytestmark = pytest.mark.usefixtures("no_live_pull_requests")
 
 NOW = datetime(2026, 11, 23, 12, 0, tzinfo=timezone.utc)
 
@@ -1415,7 +1419,6 @@ def test_automatic_claim_withdraws_when_verification_receipt_appears(monkeypatch
     assert calls == [("-X", "DELETE", f"repos/{agent.ISSUE_REPO}/issues/comments/10")]
 
 
-
 def test_malformed_timestamps_never_crash_claim_scan():
     good = {"id": 9, "issue": 5, "created_at": "2026-01-01T00:00:00Z",
             "updated_at": "2026-01-01T00:00:00Z", "body": "<!-- sc-claim v1 agent=a ttl=30 files=src/x.py -->"}
@@ -1453,7 +1456,6 @@ def test_optimistic_dispatch_fills_forty_hot_file_slots_without_duplicate_ticket
     all_tickets = [c[1] for lane in lanes for c in lane]
     assert len(all_tickets) == len(set(all_tickets))
     assert [lane[0][1] for lane in lanes] == list(range(1, 41))
-
 
 
 def test_untiered_release_p0_is_visible_without_overriding_explicit_deferral(monkeypatch):

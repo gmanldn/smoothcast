@@ -182,7 +182,7 @@ def test_cmd_prune_reclaims_the_worktree_after_releasing_its_stale_lease(env, mo
     assert "released stale lease" in capsys.readouterr().out
 
 
-def test_board_flags_stale_but_held_leases(env, monkeypatch, capsys):
+def test_board_flags_stale_but_held_leases(env, monkeypatch, capsys, no_live_pull_requests):
     env.worktree("agent-me")
     monkeypatch.setattr(agent, "recent_comments", lambda: _claims("agent-me"))
     monkeypatch.setattr(agent, "hot_files", lambda *a, **k: set())

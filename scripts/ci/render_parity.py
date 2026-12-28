@@ -159,6 +159,8 @@ def render(doc: dict) -> str:
         f"- Rival answers marked with a number cite the rival's own page, listed at the end. "
         f"Answers marked † ({info['rival_cells'] - info['rival_cells_checked']} of {info['rival_cells']}) "
         "are from general knowledge of the product and were not re-read against its documentation on this date.",
+        *(f"- Every {RIVAL_NAMES[rival]} answer marked † needs a person to check it: {why}."
+          for rival, why in (doc.get("needs_person") or {}).items()),
         "",
         "## Summary",
         "",
