@@ -137,3 +137,26 @@ def test_repeated_floods_leak_no_fds_threads_or_unbounded_memory():
     assert threads1 <= threads0, f"thread leak {threads0}->{threads1}"
     assert (rss1 - rss0) < 64 * 1024, "peak RSS grew by more than 64 MiB (ru_maxrss KiB)"
     assert time.monotonic() - started < 40
+
+
+@needs_ffmpeg
+def test_a_file_that_is_still_arriving_probes_through_the_restricted_relay(tmp_path):
+    """The room's own relay serves the file while its last part has not arrived yet."""
+    from growing_file import Growing
+    from growing_http import GrowingServer
+
+    data = _make(tmp_path / "whole.mkv").read_bytes()
+    part = Growing(str(tmp_path / "part.partial"), len(data), "id")
+    server = GrowingServer(wait=5.0, stall=10.0)
+    server.start()
+    try:
+        url = server.add(part)
+        part.append(data[:len(data) // 2], 0, "id")
+        rest = threading.Timer(0.5, part.append, (data[len(data) // 2:], len(data) // 2, "id"))
+        rest.start()
+        found = mpr._run_ffprobe_json(url, cancel=None, browser=True, suffix=".mkv")
+        rest.join()
+        assert sorted(s["codec_type"] for s in found["streams"]) == ["audio", "video"]
+        assert 0.5 < float(found["format"]["duration"]) < 2
+    finally:
+        server.close()

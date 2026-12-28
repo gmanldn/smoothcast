@@ -192,3 +192,20 @@ def test_real_audio_duration_clock_recovers_missing_decimal_duration(tmp_path):
     assert measured == summary.duration == 1.25
     assert summary.video_stream is None
     assert summary.end == summary.start + summary.duration
+
+
+@pytest.mark.parametrize("code", ["media.probe_limit", "media.probe_failed"])
+def test_a_refused_probe_is_never_stored_and_the_next_one_runs_again(tmp_path, code):
+    """#8238: a probe stopped at a limit must not be remembered as an answer."""
+    from media_probe_runner import StreamPreparationError
+    index, key, calls = media_index.MediaIndexStore(tmp_path / "index"), "a" * 64, []
+
+    def refused(path, *, cancel=None):
+        calls.append(path)
+        raise StreamPreparationError("refused", code=code)
+
+    for _ in range(2):
+        with pytest.raises(StreamPreparationError):
+            media_index.run_probe("film.mkv", runner=refused, index=index, key=key)
+    assert len(calls) == 2 and index.get(key) is None
+    assert not list(tmp_path.rglob("*.json"))
