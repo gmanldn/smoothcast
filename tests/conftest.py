@@ -121,11 +121,14 @@ from unittest import mock  # noqa: E402
 
 import pytest  # noqa: E402
 
+import product_remote_fence as _product_remote_fence
 from receiver_test_fence import install as _install_receiver_fence, install_child as _install_child_fence  # noqa: E402
 
 _install_receiver_fence()
 _FENCE_DIR = Path(_HOME) / "receiver-fence"
 _install_child_fence(_FENCE_DIR)
+_product_remote_fence.install(str(_FENCE_DIR))
+_product_remote_fence.install_child(str(_FENCE_DIR))
 os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, (str(_FENCE_DIR), os.environ.get("PYTHONPATH", ""))))
 
 # Put ``src`` on the path once. The fixtures below used to insert it on every
@@ -233,6 +236,38 @@ def _update_admission_not_left_reserved():
     admission = sys.modules.get("update_admission")
     if admission is not None:
         admission.shared.release()
+
+
+@pytest.fixture(autouse=True)
+def _never_reach_the_product_remote():
+    """A refused real ``gh`` or Git remote call fails the test even when the code swallows it (#10306)."""
+    yield
+    hits = _product_remote_fence.take_hits(str(_FENCE_DIR))
+    if hits:
+        pytest.fail("reached for the real product remote without a fake: " + "; ".join(sorted(set(hits))[:5]), pytrace=False)
+
+
+@pytest.fixture
+def no_live_pull_requests(monkeypatch):
+    """`agent.py start`, `fleet` and `board` as on a day with no open pull request or workflow run (#10306).
+
+    Opt in with ``pytestmark = pytest.mark.usefixtures("no_live_pull_requests")``. Only the live
+    defaults are replaced: a test that passes its own runner still exercises the real lookup.
+    """
+    import subprocess
+
+    import agent
+    import agent_repair
+    import queue_health
+    real = agent.related_work
+
+    def nothing(*args):
+        return subprocess.CompletedProcess(args, 0, "[]", "")
+
+    monkeypatch.setattr(agent_repair, "start_held_repair", lambda _agent: None)
+    monkeypatch.setattr(agent, "related_work", lambda number, issue, runner=None: real(number, issue, runner or nothing))
+    monkeypatch.setattr(queue_health, "report", lambda _gh: ["ready PRs: none"])
+    monkeypatch.setattr(agent.pipeline_lag, "board_line", lambda _root: "pipeline: not read")
 
 
 @pytest.fixture(autouse=True)
