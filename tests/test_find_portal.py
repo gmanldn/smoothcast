@@ -678,3 +678,26 @@ def test_find_result_sections_run_library_magnet_youtube():
     html = page()
     order = [html.index(f'id="{ident}"') for ident in ("findResults", "magnetResultsPanel", "youtubeResultsPanel", "findOnlineOffers")]
     assert order == sorted(order)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_magnet_setup_summary_distinguishes_missing_addon_from_empty_and_partial():
+    html = page()
+    source = js_slice.functions(html, "needsStreamAddon", "magnetSummary")
+    checks = r"""
+const assert=require("node:assert/strict");
+const setup="No addon that lists torrents is installed. The host can add one in Settings, under Addons.";
+assert.equal(needsStreamAddon(setup),true);
+for(const other of [null,"Your addons did not answer. Try again shortly.","Magnet search is busy. Try again shortly."]){
+  assert.equal(needsStreamAddon(other),false);
+}
+assert.equal(magnetSummary(0,0,true,true),"Magnet search not configured · No enabled torrent-listing addon");
+assert.equal(magnetSummary(0,0,false,false),"No magnets found");
+assert.equal(magnetSummary(0,0,true,false),"No magnets found · Search incomplete");
+assert.equal(magnetSummary(0,2,false,false),"No magnets match this filter");
+assert.equal(magnetSummary(1,1,true,true),"1 magnet result · Search incomplete");
+"""
+    subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
+    assert 'magnetSetupNeeded=needsStreamAddon(response.discovery_error)' in html
+    assert 'magnetSetupNeeded=needsStreamAddon(message)' in html
+    assert 'magnetSetupNeeded=false;addonHint("");' in html
