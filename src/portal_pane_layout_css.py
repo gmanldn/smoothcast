@@ -19,15 +19,6 @@ MASTHEAD_HEIGHT_CSS = r"""
 }
 """
 
-STACKED_BRAND_CSS = r"""
- #appBar .brand{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;column-gap:var(--masthead-brand-gap);row-gap:0}
- #appBar .brand .site-mark{grid-column:1;grid-row:1 / span 2}
- #appBar .brand .brand-text{grid-column:2;grid-row:1}
- #appBar .brand .site-tagline{grid-column:2;grid-row:2;min-width:0;overflow-wrap:break-word}
- #appBar .brand .site-tagline::before{content:none}
- #appBar .brand .sc-demo{grid-column:2;justify-self:start}
-"""
-
 CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wordmark/version group. It may
    wrap at phone widths, never pushing the logo out of the masthead. */
 #appBar .brand-text{flex-shrink:0}
@@ -144,19 +135,22 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 /* Heart-only alone leaves the narrowest phones about 14px short (issue 10075): tighten the bar,
    keeping Donate, the mark and the wordmark at full size. */
 @media(max-width:359px){#appBar:has(#donateButton){gap:2px;padding-inline:var(--sc-space-xs)}#appBar:has(#donateButton) .brand{--masthead-brand-gap:3px}}
-/* Beyond the existing narrow-phone layout, stack when available width is
-   small relative to the current text size (including enlarged text). */
-@media(max-width:760px){#appBar{container:room-masthead / inline-size}}
-@media(max-width:410px){
-""" + STACKED_BRAND_CSS + r"""
+/* Beside the wordmark "Automatically" broke mid-word (issue 10075): on a narrow bar the tagline sits
+   under it, without the separator dash. The limit is in rem, so it follows the text size: 23.9rem is a
+   410px screen at the default size and proportionally wider with enlarged text (issue 10174).
+   The vw cap keeps an enlarged tagline on one line, so both lines fit inside the bar; it never
+   applies at the default size. */
+#appBar{container:masthead / inline-size}
+@container masthead (max-width:23.9rem){
+ #appBar .brand{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;column-gap:var(--masthead-brand-gap);row-gap:0}
+ #appBar .brand .site-mark{grid-column:1;grid-row:1 / span 2}
+ #appBar .brand .brand-text{grid-column:2;grid-row:1}
+ #appBar .brand .site-tagline{grid-column:2;grid-row:2;min-width:0;overflow-wrap:break-word;font-size:min(.72rem,5vw)}
+ #appBar .brand .site-tagline::before{content:none}
+ #appBar .brand .sc-demo{grid-column:2;justify-self:start}
 }
-@media(min-width:411px) and (max-width:760px){
- @container room-masthead (inline-size <= 19em){
-""" + STACKED_BRAND_CSS + r"""
-  #appBar .brand .site-mark{width:44px;height:44px}
-  #appBar .brand .site-mark svg{width:34px;height:34px}
- }
-}
+/* Above 410px that layout only appears with enlarged text: the wordmark keeps clear of Donate. */
+@media(min-width:410.02px){@container masthead (max-width:23.9rem){#appBar .brand h1{font-size:min(1.28rem,8.5vw)}}}
 @media(forced-colors:active){#appBar .donate-btn{border:2px solid ButtonText}}
 """
 
