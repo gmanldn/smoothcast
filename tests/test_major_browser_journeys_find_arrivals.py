@@ -12,10 +12,10 @@ import threading
 
 import pytest
 
-from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
+from browser_journeys import SKIP_UNLESS_BROWSER_SMOKE, Guest, Room, chromium
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
-              pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
+              SKIP_UNLESS_BROWSER_SMOKE]
 
 QUERY = "Sintel"
 VIEWPORTS = [(320, 640), (1280, 900)]

@@ -348,7 +348,8 @@ const event=type=>input.dispatchEvent(new Event(type));
   assert.equal(progressiveList.children.length,1,"repeated source event must not duplicate a row");
   assert.equal(progressiveList.children[0],sameRow,"do not replace a streamed row");
   const firstCopy=progressiveList.children[0].children[1].children[0];
-  assert.equal(firstCopy.textContent,"Copy magnet");
+  assert.deepEqual(progressiveList.children[0].children[1].children.map(button=>button.textContent),["Copy magnet"],
+    "a row still arriving can be copied, never queued or cast");
   firstCopy.dispatchEvent(new Event("click"));await tick();
   assert.deepEqual(copiedMagnets,["magnet:?xt=urn:btih:"+"c".repeat(40)]);
   assert.equal(firstCopy.textContent,"Copied");

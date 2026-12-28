@@ -841,8 +841,7 @@ class PortalQueueController:
             return portal_queue_http.MoveNotice(portal_queue_http.MOVE_KEPT_PLACE, False)
         w.selected_index = w.queue.index(selected_path) if selected_path in w.queue else None
         w._rebuild_queue()
-        w._portal_observe_queue()
-        return portal_queue_http.MoveNotice("Queue order updated.", True)
+        return portal_queue_http.MoveNotice("Queue order updated.", True, w._portal_observe_queue())
 
     def _portal_batch_queue_action(self, operation: str, payload: dict) -> str:
         """Resolve all selected opaque IDs against one revision and commit once."""

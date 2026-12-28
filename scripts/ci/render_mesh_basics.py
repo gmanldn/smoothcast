@@ -32,8 +32,9 @@ def load(path: Path = DATA) -> dict:
 
 
 def _skips(node: ast.AST) -> bool:
-    """True when anything under *node* skips: a mark, pytest.skip() or importorskip()."""
-    return any(isinstance(item, ast.Attribute) and item.attr in SKIPS for item in ast.walk(node))
+    """True when anything under *node* skips: a mark, a shared gate, pytest.skip() or importorskip()."""
+    return any(isinstance(item, ast.Attribute) and item.attr in SKIPS
+               or isinstance(item, ast.Name) and item.id.startswith("SKIP_UNLESS_") for item in ast.walk(node))
 
 
 def test_problem(test_id: object, repo: Path = REPO) -> str | None:

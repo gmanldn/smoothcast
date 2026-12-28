@@ -3,6 +3,8 @@
 # status: proven   = a named test runs whole daemons end to end and asserts the budget
 #         partial  = named tests prove part of it (simulator, one process, or no timing)
 #         unproven = no test proves it
+# measured: the day the statuses below were last reviewed; the scoreboard prints it
+measured: "2026-12-28"
 promises:
   - id: find
     name: Find each other

@@ -743,8 +743,8 @@ queueElement.addEventListener("click",event=>{
   const button=event.target?.closest?.("[data-queue-action]");
   if(button&&queueElement.contains(button))queueAction(button);
 });
-// One Pointer Events reorder for mouse, pen, touch and keyboard (issue 9370). A move uses the
-// revision seen when it began, never a newer revision with a stale target index.
+// One Pointer Events reorder for mouse, pen, touch and keyboard (issue 9370). A move names the row
+// it lands beside, never a position, so other people's edits cannot misplace it (issue 9371).
 let queueDrag=null,queuePress=null;
 const QUEUE_EDGE=56,QUEUE_HOLD_MS=250;
 const queueNoMotion=()=>document.documentElement?.hasAttribute?.("data-sc-reduce-motion")||
@@ -763,7 +763,7 @@ function startQueueDrag(row,y,keyboard){
   queueElement.dataset.dragging="true"; // collapses hover detail before anything is measured
   const slots=queueSlots(),from=slots.findIndex(slot=>slot.row===row);
   const title=row.querySelector("strong")?.textContent||"item";
-  queueDrag={id:row.dataset.queueId,row,title,revision:queueRevision,slots,from,to:from,keyboard,y,
+  queueDrag={id:row.dataset.queueId,row,title,slots,from,to:from,keyboard,y,
     startY:y+window.scrollY,frame:0};
   row.classList.add("drag-lifted");
 }
@@ -826,22 +826,85 @@ function cancelQueueDrag(message="Cancelled."){
 }
 function dropQueueDrag(){
   const drag=finishQueueDrag();if(!drag||queueBulkRemoving)return;
-  if(drag.revision!==queueRevision){queueAnnounce("Up Next changed while dragging. Try the move again.");return}
   const target=drag.slots[drag.to]?.row.dataset.queueId;
   const from=queueIndexOf(drag.id),position=queueIndexOf(target);
   if(from<0||position<0||from===position){if(drag.keyboard)queueAnnounce("Dropped.");return}
   queueAnnounce(drag.keyboard?"Dropped.":"Moving item to position "+(position+1)+"…");
-  void act("queue_move",undefined,{id:drag.id,position,queue_revision:drag.revision});
+  void moveQueueItem(drag.id,drag.title,target,position>from);
 }
-// The list was rebuilt under a live drag: a new revision ends it, anything else is re-measured.
+// The list was rebuilt under a live drag: the drag goes on, still aimed at the same row.
 function queueDragRerendered(){
   const drag=queueDrag;if(!drag)return;
-  if(drag.revision!==queueRevision){cancelQueueDrag("Up Next changed while dragging. Try the move again.");return}
+  const aimed=drag.slots[drag.to]?.row,top=drag.slots[drag.from].top;
   const slots=queueSlots(),from=slots.findIndex(slot=>slot.row===drag.row);
-  if(from<0){cancelQueueDrag();return}
-  drag.slots=slots;drag.from=from;drag.to=Math.min(drag.to,slots.length-1);
+  if(from<0){cancelQueueDrag(drag.title+" is no longer in Up Next.");return}
+  if(queueCurrentRow(drag.row)){cancelQueueDrag(drag.title+" is playing now.");return}
+  const to=slots.findIndex(slot=>slot.row===aimed&&!queueCurrentRow(slot.row));
+  drag.startY+=slots[from].top-top; // the lifted row stays under the pointer
+  drag.slots=slots;drag.from=from;drag.to=to<0?from:to;
   drag.row.classList.add("drag-lifted");
-  paintQueueDrag();
+  if(to<0&&!drag.keyboard)aimQueueDrag();else paintQueueDrag();
+  if(to<0&&drag.keyboard)queueAnnounce("Up Next changed. Back at position "+(queueIndexOf(drag.id)+1)+" of "+queueState.length+".");
+}
+// Rows dropped here show in their new place at once. Each move is laid over the room's own list
+// by item id until that list includes it, so an update in between cannot pull the row back.
+const queueMoves=new Map();
+let queueRows=[];
+function queueWithMoves(rows,revision){
+  for(const [id,move] of queueMoves){
+    if(move.revision!==null&&revision>=move.revision){queueMoves.delete(id);continue}
+    const item=rows.find(row=>String(row.id)===id),rest=rows.filter(row=>row!==item);
+    if(!item)continue;
+    for(const [after,neighbour] of move.beside){ // the same order of choices as the server
+      const at=rest.findIndex(row=>String(row.id)===neighbour);
+      if(at<0)continue;
+      rest.splice(at+after,0,item);rows=rest;break;
+    }
+  }
+  return rows;
+}
+function paintQueueMoves(glide=false){
+  const rows=()=>Array.from(queueElement.children).filter(row=>row.dataset?.queueId);
+  const tops=glide&&!queueDrag&&!queueNoMotion()?new Map(rows().map(row=>[row,row.getBoundingClientRect().top])):null;
+  renderQueue(queueRows,queueRevision);
+  for(const row of rows()){
+    if(queueMoves.get(row.dataset.queueId)?.revision===null)row.setAttribute("aria-busy","true");else row.removeAttribute("aria-busy");
+    const shift=tops?.has(row)?tops.get(row)-row.getBoundingClientRect().top:0;
+    if(shift)row.animate?.([{transform:"translateY("+shift+"px)"},{transform:"none"}],{duration:160,easing:"ease"});
+  }
+}
+async function moveQueueItem(id,title,target,after){
+  if(statusFailures>0||Date.now()<rateDelayUntil){
+    queueAnnounce(title+" was not moved because the room is not taking changes right now.");return;
+  }
+  const others=queueState.map(item=>String(item.id)).filter(other=>other!==id),at=others.indexOf(target);
+  const prev=others[at-1],next=others[at+1];
+  const move={revision:null,beside:(after?[[1,target],[0,next],[1,prev]]:[[0,target],[1,prev],[0,next]]).filter(([,row])=>row)};
+  const body={action:"queue_move",id,[after?"after_id":"before_id"]:target,prev_id:prev,next_id:next,
+    queue_command_id:"q"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)};
+  queueMoves.delete(id);queueMoves.set(id,move);
+  // Move the one row in place: re-attaching them all took most of a 90 ms drop, and the focus with it.
+  const row=beside=>Array.from(queueElement.children).find(item=>item.dataset?.queueId===beside);
+  if(row(id)&&row(target))queueElement.moveBefore?.(row(id),after?row(target).nextElementSibling:row(target));
+  paintQueueMoves();
+  const mine=()=>queueMoves.get(id)===move;
+  let refused="";
+  try{
+    const reply=await post("/api/action",body);
+    if(reply.moved===false)refused=reply.message;
+    else move.revision=Number.isSafeInteger(reply.queue_revision)?reply.queue_revision:0;
+  }catch(error){
+    refused=title+" went back because "+(error.status?"the room refused the move: "+error.message:"the room did not confirm the move.");
+  }
+  if(!mine())return; // dropped again since: the later move decides
+  if(refused){queueMoves.delete(id);paintQueueMoves(true);queueAnnounce(refused)}
+  else{
+    paintQueueMoves();
+    queueAnnounce(title+" moved to position "+(queueIndexOf(id)+1)+" of "+queueState.length+" in Up Next.");
+    // A restarted room counts revisions afresh; never hold a confirmed row over its list for long.
+    setTimeout(()=>{if(mine()){queueMoves.delete(id);paintQueueMoves()}},4000);
+  }
+  void refresh();
 }
 queueElement.addEventListener("pointerdown",event=>{
   if(queueDrag||queuePress){if(event.pointerId!==(queueDrag||queuePress).pointer)cancelQueueDrag();clearQueuePress();return}
@@ -918,7 +981,9 @@ queueElement.addEventListener("keydown",event=>{
   queueAnnounce("Moved to position "+at()+" of "+count()+".");
 });
 queueElement.addEventListener("focusout",event=>{
-  if(queueDrag?.keyboard&&event.target?.classList?.contains("queue-position"))cancelQueueDrag();
+  if(!queueDrag?.keyboard||!event.target?.classList?.contains("queue-position"))return;
+  // An update that re-orders the rows takes the focus and gives it straight back.
+  setTimeout(()=>{if(queueDrag?.keyboard&&!queueDrag.row.contains(document.activeElement))cancelQueueDrag()},0);
 });
 // Rows stay draggable elements for assistive naming; the native drag itself is never used.
 queueElement.addEventListener("dragstart",event=>{if(event.target?.closest?.("[data-queue-id]"))event.preventDefault()});
@@ -954,9 +1019,11 @@ function clearQueueWatchLinks(){
   for(const row of queueElement.children)row._resetWatchLink?.();
 }
 function renderQueue(items,revision=queueRevision){
-  const queue=queueElement,rows=Array.isArray(items)?items:[];
+  const queue=queueElement;
+  let rows=Array.isArray(items)?items:[];
   if(queuePressed){deferredQueue={rows,revision};return}
   queueRevision=revision;
+  queueRows=rows;rows=queueWithMoves(rows,revision);
   queueState=rows;
   const queueIds=new Set(rows.map(item=>String(item.id)));
   for(const id of selectedQueueIds)if(!queueIds.has(id))selectedQueueIds.delete(id);
@@ -1176,7 +1243,7 @@ function renderQueue(items,revision=queueRevision){
       button.addEventListener("click",event=>{
       queueLimit+=100;
       queueRenderKey=null;
-      renderQueue(queueState,queueRevision);
+      renderQueue(queueRows,queueRevision);
       const total=Math.max(queueState.length,queueTotal);
       const shown=Math.min(queueLimit,queueState.length);
       // The playing item stays listed but is not waiting for its turn.
@@ -5160,10 +5227,12 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   }
   // A row stays live while it is still the shown row for this hash and session, so its
   // buttons keep working across in-place count updates and die when the query changes.
+  let casting=false;
   // #8641: one TV confirmation, then one request at a time so the download order is the pick order.
   async function castRows(items){
     const session=csrf;
-    if(!items.length)return;
+    if(!items.length||casting)return;
+    casting=true;  // a second press while the TV is being confirmed must not ask or send again (#7349)
     try{
       const target=await confirmDeviceTarget(session);
       if(!target){status.textContent="Cast now not requested.";return}
@@ -5173,6 +5242,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         await send({target,batch,rank});
       }
     }catch(err){status.textContent=err.message}
+    finally{casting=false}
   }
   function makeRow(result,session){
     const entry={kind:groupKind(result)},alive=()=>rows.get(result.id)===entry&&csrf===session;
