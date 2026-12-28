@@ -33,3 +33,5 @@ Magnet settings have four parts: Addons, My trackers (with the measured order of
 ## Not done
 
 Direct (`url`) streams are not offered. When a search names a show, **Season** and **Episode** pickers appear above the results: choose one and press **Find episode**. The list comes from the catalogue addon that named the show. Typing `S01E02` works too. Free disk space on the SmoothCast computer is the only download size limit.
+
+Hybrid streaming relays reviewed publisher results on the request thread while addons are still answering, with one shared deduplicated fresh-result cap. Publisher failures are identified separately in partial coverage; no partial response is stored as a complete query result.

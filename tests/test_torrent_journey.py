@@ -418,7 +418,7 @@ def test_reviewed_publisher_search_to_verified_queue_without_stream_addon(room, 
     digest = acquisition.parse_link(expected).identity
     raw, _, _ = room.swarm.torrents[expected][:3]
     monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (("Fixture Open Film", "fixture", digest),))
-    monkeypatch.setattr(acquisition.stremio_addons.Registry, "active", lambda self: [
+    monkeypatch.setattr(acquisition.stremio_addons.Registry(), "active", lambda: [
         {"url": "https://streams.example.org/manifest.json", "on": True, "manifest": {
             "id": "fixture", "name": "Fixture", "version": "", "search": [],
             "stream": {"types": ["movie"], "prefixes": []}}}] if with_addon else [])
@@ -453,3 +453,47 @@ def test_reviewed_publisher_rejects_substituted_metainfo(room, monkeypatch):
     rows, complete = room.provider._publisher_results(acquisition._publisher_matches("Fixture Open Film"),
                                                      lambda: False, time.monotonic() + 5)
     assert rows == [] and not complete
+
+
+@pytest.mark.parametrize("fail_publisher", [False, True])
+def test_hybrid_discovery_relays_publisher_before_slow_addon(room, monkeypatch, fail_publisher):
+    """A real addon lane waits for the publisher's request-thread event, not its worker."""
+    name = "Fixture Open Film.mp4"
+    expected = room.swarm.add(name)
+    digest = acquisition.parse_link(expected).identity
+    raw = room.swarm.torrents[expected][0]
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (("Fixture Open Film", "fixture", digest),))
+    monkeypatch.setattr(acquisition.CommandProvider, "magnet_search_available", lambda self: True)
+    monkeypatch.setattr(acquisition.CommandProvider, "_refresh_trackers", lambda self: None)
+    monkeypatch.setattr(acquisition.CommandProvider, "_measure_seeds", lambda self, *args: None)
+    publisher_seen, addon_finished = threading.Event(), threading.Event()
+    events = []
+    caller = threading.get_ident()
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline, **options):
+        if url.startswith("https://webtorrent.io/"):
+            if fail_publisher:
+                raise acquisition.LinkError(502, "fixture unavailable")
+            return raw
+        if "/catalog/" in url:
+            return json.dumps({"metas": [{"id": "tt0000001", "name": "Fixture Open Film"}]
+                               if "/movie/" in url else []}).encode()
+        if not fail_publisher:
+            assert publisher_seen.wait(4), "publisher result was held behind the slow addon"
+        addon_finished.set()
+        return json.dumps({"streams": [{"infoHash": digest, "title": name}]}).encode()
+
+    def relay(source, rows):
+        events.append((source, [row["id"] for row in rows], threading.get_ident(), addon_finished.is_set()))
+        if source == "webtorrent":
+            publisher_seen.set()
+
+    monkeypatch.setattr(acquisition, "_https_fetch", fetch)
+    rows = room.provider.search_magnets("Fixture Open Film", lambda: False, on_source=relay)
+    assert len(rows) == 1 and rows[0]["id"] == digest
+    assert len(events) == 1 and events[0][1] == [digest] and events[0][2] == caller
+    if fail_publisher:
+        assert events[0][0] == "addons" and not rows.complete
+        assert "open-film provider" in acquisition.magnet_search_response(rows)["discovery_error"]
+    else:
+        assert events[0][0] == "webtorrent" and not events[0][3] and rows.complete
