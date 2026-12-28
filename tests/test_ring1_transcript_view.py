@@ -82,6 +82,27 @@ def test_word_duration_survives_page_but_not_trimming_or_invalid_data():
     assert [row.get("speech_seconds") for row in engine.page(7, 0)["cues"]] == [2.0, None, None, None]
 
 
+def test_word_evidence_is_generation_fenced_and_survives_valid_page():
+    engine = subtitle_engine.SpeechEngine()
+    session = engine._cues = subtitle_asr.CueSession("film")
+    engine._serial = 9
+    words = [{"text": " one", "start": 0.2, "end": 0.6, "probability": 0.91},
+             {"text": " two", "start": 0.9, "end": 1.4, "probability": 0.88}]
+    cue = subtitle_asr.Cue(0.0, 2.0, "one two", word_timing=words)
+    assert not session.accept("other", 0, cue)
+    assert not session.accept("film", 1, cue)
+    assert session.accept("film", 0, cue)
+    assert engine.page(9, 0)["cues"][0]["word_timing"] == words
+    shifted = [dict(word, start=word["start"] + 1.5, end=word["end"] + 1.5) for word in words]
+    assert session.accept("film", 0, subtitle_asr.Cue(1.5, 3.5, "one two", word_timing=shifted))
+    assert "word_timing" not in engine.page(9, 0)["cues"][1]
+    assert session.accept("film", 0, subtitle_asr.Cue(4.0, 5.0, "not the words", word_timing=words))
+    assert "word_timing" not in engine.page(9, 0)["cues"][2]
+    session.fence()
+    assert not session.accept("film", 0, cue)
+    assert engine.page(9, 0)["cues"] == []
+
+
 def test_route_forwards_the_place_read_to():
     sent = []
     server = SimpleNamespace(
