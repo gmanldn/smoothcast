@@ -28,10 +28,13 @@ const ticks=async n=>{for(let i=0;i<n;i++)await timer()};
 (async()=>{
   const out={};
   await ticks(20);out.idle=asked;
-  shortcutState={state:"PLAYING",active:true};reply={state:"running",line:"hello",cues:1};
+  shortcutState={state:"PLAYING",active:true};reply={state:"running",line:"hello",cues:1,
+    analysis:{processed_seconds:35,duration_seconds:100,fraction:.35,eta_seconds:[32,65]}};
   await ticks(5);out.line=node("transcriptLine").textContent;
+  out.progress=node("transcriptProgress").textContent;
+  reply.analysis.eta_seconds=null;await ticks(1);out.noEta=node("transcriptProgress").textContent;
   // Stop, then Start again, with the dialog closed and the same page.
-  reply={state:"ready",line:""};await ticks(5);out.stopped=node("transcriptLine").hidden;
+  reply={state:"ready",line:""};await ticks(5);out.stopped=node("transcriptLine").hidden;out.progressHidden=node("transcriptProgress").hidden;
   reply={state:"running",line:"again",cues:1};await ticks(5);out.restarted=node("transcriptLine").textContent;
   reply={state:"ready",line:""};await ticks(1);
   // Another app casting reads as active, but is not this room's film.
@@ -52,7 +55,9 @@ def test_late_guest_sees_the_line_and_a_refusal_stays():
     done = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=30, check=True)
     assert json.loads(done.stdout) == {
         "idle": 1, "line": "hello", "stopped": True, "restarted": "again", "external": 0,
-        "held": "Start a film first.", "cleared": "Ready."}
+        "held": "Start a film first.", "cleared": "Ready.",
+        "progress": "Audio analysed: 0:35 · 35% · transcription ETA 0:32–1:05",
+        "noEta": "Audio analysed: 0:35 · 35%", "progressHidden": True}
 
 
 def test_the_page_still_keeps_the_status_document_the_panel_reads():
