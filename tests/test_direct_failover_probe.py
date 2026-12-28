@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from gui_source import handler_globals, main_window_methods, requires_gui_modules
+from gui_source import handler_globals, main_window_methods, requires_gui_modules, unsupplied_cast_path_names
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -209,6 +209,15 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0
     if include_completion:
         return w, jobs[0][0], jobs[0][1]
     return jobs[0][0], first, second, probe, fake_streamer
+
+
+def test_the_lifted_handoff_is_given_every_cast_path_name_it_reads():
+    """A helper added to cast_path must reach this harness, or its tests stop on a NameError (#10296)."""
+    window, _work, _done = cast_worker(include_completion=True)
+    lifted = window._cast_path.__func__
+    assert unsupplied_cast_path_names(lifted) == []
+    del lifted.__globals__["delivered_step"]
+    assert unsupplied_cast_path_names(lifted) == ["delivered_step"]
 
 
 def test_direct_rejection_starts_one_hls_fallback():
