@@ -376,13 +376,22 @@ def source_merge_base(base, source):
     # Full history is essential: a subsequent revert must not hide an edit.
     edits = git("log", "--full-history", "--no-merges", "--format=%H",
                 f"{base}..{source}", "--", *paths).split()
-    if not all(published_allocation(commit) for commit in edits):
+    refused = next((commit for commit in reversed(edits) if not published_allocation(commit)), None)
+    if refused:
+        touched = git("show", "--name-only", "--format=", refused, "--", *paths).split()
         raise SourceRefused("source history changes generated metadata: version or changelog."
+                            f" First offending commit: {refused[:12]} ({', '.join(touched)})."
+                            " Neither a later commit restoring develop's copy nor merging develop clears this."
                             " Rebuild the branch from develop without editing src/version.py or CHANGELOG.md")
     # Also catch metadata introduced solely through a merge commit.
-    if git("diff", "--name-only", common, source, "--", *paths):
+    changed = git("diff", "--name-only", common, source, "--", *paths).split()
+    if changed:
+        last = git("log", "-1", "--format=%H", source, "--", *changed)
         raise SourceRefused("source tree changes generated metadata: version or changelog."
-                            " Rebuild the branch from develop without editing src/version.py or CHANGELOG.md")
+                            f" {', '.join(changed)} differs from develop, last set by {last[:12]}."
+                            " Merge a newer develop and take its copy inside that merge commit; a separate commit"
+                            " restoring it is refused for good."
+                            " Or rebuild the branch from develop without editing src/version.py or CHANGELOG.md")
     return common
 
 

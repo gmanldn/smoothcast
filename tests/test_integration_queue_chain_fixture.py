@@ -194,3 +194,100 @@ def test_duplicate_receipt_survives_reload_and_replaces_only_its_pr(tmp_path, mo
     assert q.conflicts_load(path)["7"]["head"] == "d" * 40
     assert q.conflicts_load(path)["8"]["head"] == "c" * 40
     assert not list(tmp_path.glob("*.tmp"))
+
+
+BRANCH = "sc/issue-1-a"
+
+
+def _pushed_with_coordinator_patch(tmp_path):
+    """A ticket branch whose remote head is the coordinator's exact PATCH commit; develop has since moved on."""
+    remote = tmp_path / "origin.git"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(".", "remote", "add", "origin", str(remote))
+    Path("CHANGELOG.md").write_text("journal\n")
+    _git(".", "add", "CHANGELOG.md")
+    _git(".", "commit", "-qm", "develop has a journal")
+    base = _git(".", "rev-parse", "HEAD")
+    _git(".", "checkout", "-q", "-b", BRANCH)
+    Path("a.py").write_text("a = 1\n")
+    _git(".", "commit", "-qam", "ticket a")
+    patch = q.prepare(base, _git(".", "rev-parse", "HEAD"), BRANCH)
+    _git(".", "reset", "-q", "--hard", patch)
+    _git(".", "checkout", "-q", "develop")
+    Path("b.py").write_text("b = 9\n")
+    Path(VERSION).write_text(f"MAJOR = 2\nMINOR = 7\nPATCH = {START_PATCH + 3}\n")
+    _git(".", "commit", "-qam", "develop moves on")
+    newer = _git(".", "rev-parse", "HEAD")
+    _git(".", "checkout", "-q", BRANCH)
+    _git(".", "push", "-q", "origin", "develop", BRANCH)
+    return base, patch, newer
+
+
+def _refusal(base):
+    with pytest.raises(q.SourceRefused) as refused:
+        q.source_merge_base(base, _git(".", "rev-parse", "HEAD"))
+    return str(refused.value)
+
+
+def _commit_fix(*, restore_from=None):
+    Path("a.py").write_text("a = 2\n")
+    if restore_from:
+        _git(".", "checkout", restore_from, "--", VERSION)
+    _git(".", "commit", "-qam", "fix the red check")
+    return _git(".", "rev-parse", "HEAD")
+
+
+def test_a_restoring_commit_is_named_and_neither_a_later_commit_nor_a_merge_clears_it(fixture, tmp_path):
+    base, _patch_commit, newer = _pushed_with_coordinator_patch(tmp_path)
+    culprit = _commit_fix(restore_from=base)
+    assert not _git(".", "diff", "--name-only", base, "HEAD", "--", VERSION)   # the net diff is clean
+    why = _refusal(base)
+    assert why.startswith("source history changes generated metadata: version or changelog.")
+    assert f"First offending commit: {culprit[:12]} ({VERSION})." in why
+    Path("CHANGELOG.md").write_text("edited\n")
+    _git(".", "commit", "-qam", "journal edit")
+    _git(".", "revert", "--no-edit", "HEAD")
+    assert _refusal(base) == why   # still the first one, not the newest
+    _git(".", "merge", "-q", "--no-edit", newer)
+    assert _refusal(newer) == why
+
+
+def test_an_unlanded_patch_is_named_and_only_a_merge_commit_may_take_develops_copy(fixture, tmp_path):
+    base, patch, newer = _pushed_with_coordinator_patch(tmp_path)
+    fix = _commit_fix()
+    why = _refusal(base)
+    assert why.startswith("source tree changes generated metadata: version or changelog.")
+    assert f"{VERSION} differs from develop, last set by {patch[:12]}." in why
+    merged = subprocess.run(["git", "merge", "--no-edit", newer], capture_output=True)
+    assert merged.returncode   # both sides changed the version file
+    _git(".", "checkout", newer, "--", VERSION)
+    _git(".", "commit", "-q", "--no-edit")
+    assert q.source_merge_base(newer, _git(".", "rev-parse", "HEAD")) == newer
+    _git(".", "reset", "-q", "--hard", fix)
+    _git(".", "checkout", base, "--", VERSION)
+    _git(".", "commit", "-qm", "restore it on its own")
+    assert _refusal(base).startswith("source history changes generated metadata")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the printed steps are POSIX shell")
+@pytest.mark.parametrize("restore", [True, False])
+def test_the_steps_told_to_the_author_clear_the_refusal_and_keep_everyones_work(fixture, tmp_path, restore):
+    import hold_ledger
+
+    base, _patch_commit, newer = _pushed_with_coordinator_patch(tmp_path)
+    head = _commit_fix(restore_from=base if restore else None)
+    _git(".", "push", "-q", "origin", BRANCH)
+    body = hold_ledger.owner_comment(5, {"head": head, "count": 1, "reason": _refusal(newer)}, BRANCH)
+    assert "Never force-push" not in body and "agent.py start 1 " in body
+    steps = [line for line in body.split("```sh\n")[1].split("\n```")[0].splitlines()
+             if not line.startswith("python3 scripts/agent.py")]
+    script = "\n".join(steps).replace("<concrete result>", "red check").replace("<ticket>", "1")
+    subprocess.run(["bash", "-e", "-c", script], check=True, capture_output=True)
+
+    rebuilt = _git(".", "rev-parse", "HEAD")
+    assert _git(".", "ls-remote", "origin", BRANCH).split()[0] == rebuilt != head
+    assert _git(".", "diff", "--name-only", base, rebuilt) == "a.py"
+    candidate = q.prepare(newer, rebuilt, BRANCH)
+    assert _git(".", "show", f"{candidate}:a.py") == "a = 2"
+    assert _git(".", "show", f"{candidate}:b.py") == "b = 9"   # develop's newer work survives
+    assert _patch(candidate) == START_PATCH + 4

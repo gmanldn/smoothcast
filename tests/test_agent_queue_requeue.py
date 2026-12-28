@@ -485,3 +485,38 @@ def test_generated_patch_commits_are_history_and_hand_edits_are_refused(monkeypa
     # The marker subject does not make a hand edit generated.
     allocate(version.read_text(encoding="utf-8").replace("PATCH = 60", "PATCH = 99"))
     assert agent.release_metadata_edit(base, "HEAD", "") == "src/version.py"
+
+
+def _edit_and_restore_version(worker) -> str:
+    """Two ordinary commits whose net diff is clean; returns the first."""
+    kept = (worker / "src/version.py").read_text()
+    commit(worker, "src/version.py", kept.replace("PATCH", "# edited\nPATCH", 1))
+    first = run(worker, "rev-parse", "HEAD")
+    commit(worker, "src/version.py", kept)
+    return first
+
+
+def test_ship_refuses_a_restored_version_edit_and_names_the_commit(monkeypatch, tmp_path, capsys):
+    remote, _c, worker, task, source, _row = follow_up(monkeypatch, tmp_path)
+    first = _edit_and_restore_version(worker)
+
+    assert ship_unchecked() == 6
+
+    out = capsys.readouterr().out
+    assert f"RELEASE METADATA REFUSED: source history edits src/version.py in commit {first[:12]}." in out
+    assert f"--force-with-lease=refs/heads/{task['branch']}:{source} origin" in out
+    assert run(remote, "rev-parse", task["branch"]) == source
+
+
+def test_a_pushed_head_with_a_restored_version_edit_is_not_requeued(monkeypatch, tmp_path, capsys):
+    """The net diff is clean, so only the history shows what the coordinator refuses for good."""
+    task, state, edits, worker, old, _new = queued(monkeypatch, tmp_path)
+    first = _edit_and_restore_version(worker)
+    state["headRefOid"] = run(worker, "rev-parse", "HEAD")
+    run(worker, "push", "-q", "origin", f"HEAD:{task['branch']}")
+
+    assert ship() == 7
+
+    out = capsys.readouterr().out
+    assert f"edits src/version.py in commit {first[:12]}" in out and "preserving receipt" in out
+    assert task["pending_pr"]["sha"] == old and not edits

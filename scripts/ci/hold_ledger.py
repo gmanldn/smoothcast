@@ -146,10 +146,46 @@ def recovery(number: int, branch: str, tests: list[str]) -> str:
         "git fetch origin develop",
         "git merge origin/develop   # if src/version.py conflicts:",
         "#   git checkout origin/develop -- src/version.py && git commit --no-edit",
+        "#   only inside that merge: a separate commit touching src/version.py or CHANGELOG.md is refused for good",
         f"{check}   # fix, then commit",
         f'python3 scripts/agent.py ship --message "fix: clear held checks on #{number}"',
         "```",
         "If ship refuses `src/version.py` (unlanded PATCH), follow the steps it prints. Never force-push."))
+
+
+# Refusals no added commit can clear: the edit stays in the branch's history (#10175).
+METADATA_REFUSALS = ("source history changes generated metadata", "source tree changes generated metadata")
+
+
+def rebuild_steps(branch: str, pushed: str) -> list[str]:
+    """Commands that replace a ticket branch's history with one commit free of release metadata.
+
+    The merge base is the develop commit the branch already contains, so nothing newer on develop
+    can be undone even if another worktree fetches meanwhile. *pushed* pins the overwrite; it is
+    empty when the branch was never pushed.
+    """
+    steps = ['git reset --soft "$(git merge-base origin/develop HEAD)"   # your changes stay staged',
+             "git checkout HEAD -- src/version.py CHANGELOG.md",
+             "git diff --cached --stat   # must list only your own changes",
+             'git commit -m "fix: <concrete result> (Refs #<ticket>)"']
+    if pushed:
+        steps.append(f"git push --force-with-lease=refs/heads/{branch}:{pushed} origin HEAD:refs/heads/{branch}")
+    return [*steps, "python3 scripts/agent.py ship"]
+
+
+def metadata_recovery(branch: str, head: str) -> str:
+    ticket = re.match(r"sc/issue-([1-9][0-9]*)-", branch or "")
+    branch = branch or "<branch>"
+    return "\n".join((
+        "Rebuild your own PR branch as one commit, on the machine that shipped it. Commit any open work first; "
+        "never do this to another agent's branch:",
+        "```sh",
+        f"python3 scripts/agent.py start {ticket[1] if ticket else '<ticket>'}   # then cd into the printed path",
+        "git fetch origin",
+        f"git merge --ff-only {head}   # stop here if this fails",
+        *rebuild_steps(branch, head),
+        "```",
+        "The pinned `--force-with-lease` is allowed on your own PR branch only; a plain `--force` is not."))
 
 
 def owner_comment(number: int, entry: dict, branch: str = "") -> str:
@@ -159,7 +195,10 @@ def owner_comment(number: int, entry: dict, branch: str = "") -> str:
         why = f"The coordinator has refused {times}. This is a fix only the author can make"
     else:
         why = f"Failed run: {hosted.get('url') or 'see the PR checks'}\n\nThe coordinator holds this head"
-    steps = recovery(number, branch, (hosted or {}).get("tests", []))
+    if entry["reason"].startswith(METADATA_REFUSALS):
+        steps = metadata_recovery(branch, entry["head"])
+    else:
+        steps = recovery(number, branch, (hosted or {}).get("tests", []))
     return (f"Integration cannot admit this PR at source head `{entry['head']}`: {entry['reason']}.\n\n"
             f"{why}; retries now back off and a new push is retried at once.\n\n{steps}")
 
