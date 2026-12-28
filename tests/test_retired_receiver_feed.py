@@ -85,6 +85,29 @@ def test_retired_push_cannot_rewind_or_finish_replacement(monkeypatch):
         new.close()
 
 
+def test_samples_pushed_inside_subscribe_and_close_meet_a_settled_token(monkeypatch):
+    """Subscribe can replay cached status and close can flush it, both before returning (#9115)."""
+    first, late = status(position=42.0), status("IDLE", 0, idle_reason="FINISHED")
+
+    class EagerPush(Push):
+        def select(self, _device, _enabled):
+            self.listener(first)
+            return True
+
+        def close(self):
+            self.listener(late)
+
+    monkeypatch.setattr(rw.castctl, "supports_push_status", lambda: True)
+    monkeypatch.setattr(rw.castctl, "CastStatusWatch", EagerPush)
+    w, events, samples = watch()
+    feed = rw.StatusFeed(w, runtime=Runtime())
+    feed.start("tv")
+    assert samples == [(first, True)]  # bound before subscribing: not lost
+    feed.close()
+    assert samples == [(first, True)]  # retired before closing: not delivered
+    assert not events and w.item == "film"
+
+
 @pytest.mark.parametrize("push", [False, True])
 def test_read_finishing_after_close_cannot_finish_replacement(monkeypatch, push):
     monkeypatch.setattr(rw.castctl, "supports_push_status", lambda: push)
