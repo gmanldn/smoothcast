@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import sys
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import platform_journey
@@ -16,9 +18,9 @@ def cells(table: str) -> dict[str, list[str]]:
     return {row[0]: row[1:] for row in rows}
 
 
-def measured(root: Path, system: str, **changes) -> None:
+def measured(root: Path, system: str, /, **changes) -> None:
     data = {"system": system, "measured": "2026-12-27", "commit": "a" * 40, "runner": "test",
-            "run_url": "", "encoder": "libx264", "install": {"result": "pass", "detail": ""},
+            "run_url": "https://github.com/gmanldn/smoothcast/actions/runs/1", "encoder": "libx264", "install": {"result": "pass", "detail": ""},
             "journey": {name: {"result": "pass", "detail": ""} for name in status.JOURNEY},
             "budgets": {"web_js_css_gzip_kb": {"limit": 60, "unit": "KB", "value": 318.0}},
             "skips": {"needs Linux": 2}, **changes}
@@ -47,6 +49,23 @@ def test_a_failure_an_overrun_and_a_skip_each_link_an_issue(tmp_path):
         assert f"issues/{number}" in windows, (label, windows)
     assert table["Journey: stop"][2] == "pass"
     assert table["Idle node CPU"][2] == status.UNMEASURED  # not in the report: never a pass
+
+
+@pytest.mark.parametrize("changes, reason", [
+    ({"run_url": ""}, "names no hosted run"),
+    ({"run_url": "https://example.com/actions/runs/1"}, "names no hosted run"),
+    ({"commit": "abc123"}, "names no full commit"),
+    ({"system": "linux"}, "is a report for 'linux'"),
+    ({"install": {"result": "passed"}}, "unknown result for: install"),
+])
+def test_a_typed_in_result_is_refused(tmp_path, capsys, changes, reason):
+    measured(tmp_path, "macos", **changes)
+    page = tmp_path / status.PAGE
+    page.parent.mkdir(parents=True)
+    page.write_text(f"{status.BEGIN}\nold\n{status.END}\n", encoding="utf-8")
+    assert status.main([], root=tmp_path) == 1
+    assert reason in capsys.readouterr().err
+    assert "old" in page.read_text("utf-8")  # nothing was written
 
 
 def test_the_render_replaces_only_the_marked_table(tmp_path):
