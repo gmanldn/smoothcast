@@ -4634,6 +4634,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     status.textContent=n?n+(n===1?" result":" results")+(pending?" - still checking "+pending+(pending===1?" computer":" computers"):""):
       (pending?"Still checking "+pending+(pending===1?" computer":" computers")+"…":availableOnly?"No currently available matches. Turn off Available now to see offline media.":input.value.trim()?"No shared library matches "+JSON.stringify(input.value.trim())+". Try another title or search YouTube.":"No shared media matches this filter.");
   }
+  // A status line that wraps moves every row below it, just as new rows do (#9452).
+  function say(paint){const restore=globalThis.scCaptureFindViewport?.()||(()=>{});try{paint()}finally{restore()}}
   function stop(){searchGeneration++;if(source){source.close();source=null}if(controller){controller.abort();controller=null}}
   async function run(){
     clearTimeout(timer);stop();const typed=input.value.trim();
@@ -4657,15 +4659,15 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(!current()||source!==stream)return;
         try{
           const d=JSON.parse(e.data);
-          renderMeshStatus(typeof d.partial==="boolean"?d:{partial:Boolean(renderedPending),pending_origins:Array(renderedPending)},renderedCount,true);
+          say(()=>renderMeshStatus(typeof d.partial==="boolean"?d:{partial:Boolean(renderedPending),pending_origins:Array(renderedPending)},renderedCount,true));
         }catch(_){status.textContent="Search completion could not be read. Try again."}
         stop();
       });
       stream.addEventListener("off",()=>{
         if(!current()||source!==stream)return;
-        status.textContent="House search is off on the SmoothCast computer, so shared libraries were not searched.";stop();
+        say(()=>{status.textContent="House search is off on the SmoothCast computer, so shared libraries were not searched."});stop();
       });
-      stream.onerror=()=>{if(current()&&source===stream){status.textContent="Search connection interrupted. Change the query or filter to retry.";stop()}};
+      stream.onerror=()=>{if(current()&&source===stream){say(()=>{status.textContent="Search connection interrupted. Change the query or filter to retry."});stop()}};
       return;
     }
     const request=new AbortController();controller=request;
@@ -4947,8 +4949,11 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       else{paging=page;status.textContent=count+". Choose a video to add to Up Next.";showMore("More YouTube results")}
       }finally{restore()}
     }catch(err){if(current===generation&&csrf===session){
+      const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+      try{
       status.textContent=err.message||"YouTube search unavailable.";
       if(offset){status.textContent+=" Results already shown are kept.";showMore("Retry more YouTube results")}
+      }finally{restore()}
     }}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
