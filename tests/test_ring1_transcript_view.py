@@ -179,7 +179,7 @@ def test_sections_rollup_downloads_and_a_copy_that_outlives_stop():
     source = f"const SCRIPT={json.dumps(script)};\n{_HARNESS}"
     done = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=30, check=True)
     out = json.loads(done.stdout)
-    assert out["ops"] == ["cues", "whole"]
+    assert out["ops"] == ["cues"]
     assert out["heads"] == ["Speaker 1 · 00:00:00 – 00:00:09 · 9.0 s",
                             "Speaker 2 · 00:00:09 – 00:00:11 · 2.0 s",
                             "Unknown speaker · 00:00:20 – 00:00:22 · 2.0 s"]
@@ -293,17 +293,23 @@ global.csrf="t";global.setInterval=()=>{};
 (async()=>{
   const out={};
   for(const [name,first,extra] of [["host","ready",{}],["guest","ready",{can_control:false}],
-      ["stopped","ready",{stopped:true}],["complete","finished",{}],["running","running",{}],
-      ["idle","ready",{casting:false}],["missing","missing",{}],["refused","ready",{refuse:"Turn it on."}]]){
+      ["stopped","ready",{stopped:true}],["complete","finished",{}],["running","running",{whole:true}],
+      ["partial","running",{whole:false}],["idle","ready",{casting:false}],["missing","missing",{}],
+      ["unknown","ready",{source_duration:null}],["refused","ready",{refuse:"Turn it on."}]]){
     for(const id in nodes)delete nodes[id];
     let state=first;const posts=[];global.shortcutState={active:extra.casting!==false};
-    global.post=async(_,{op})=>{posts.push(op);
-      if(op==="start"){if(extra.refuse)throw new Error(extra.refuse);state="running"}
-      return {token:0,total:0,cues:[],can_control:true,whole:true,...extra,state}};
+    global.post=async(_,body)=>{posts.push(body);
+      if(body.op==="start_full"){if(extra.refuse)throw new Error(extra.refuse);state="running";extra.whole=true}
+      return {token:0,total:0,cues:[],can_control:true,whole:true,cast_session:7,source_duration:120,
+        ...extra,state,analysis:state==="running"?{fraction:.25,eta_seconds:[30,60]}:null}};
     eval(SCRIPT);
     await get("transcriptOpen").handlers.click();
-    out[name]={ops:posts.filter(op=>op!=="cues"),install:!get("transcriptViewInstall").hidden,
-      status:get("transcriptViewStatus").textContent};
+    const initial={ops:posts.filter(p=>p.op!=="cues"),estimate:get("transcriptViewEstimate").textContent,
+      install:!get("transcriptViewInstall").hidden};
+    if(["host","guest","partial","idle","refused"].includes(name))
+      await get("transcriptViewStart").handlers.click();
+    out[name]={...initial,started:posts.filter(p=>p.op!=="cues"),
+      status:get("transcriptViewStatus").textContent,after:get("transcriptViewEstimate").textContent};
   }
   console.log(JSON.stringify(out));
 })();
@@ -311,15 +317,37 @@ global.csrf="t";global.setInterval=()=>{};
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
-def test_opening_the_view_starts_only_for_a_host_who_has_not_stopped():
+def test_opening_transcribe_is_read_only_and_explicit_start_is_fenced():
     source = f"const SCRIPT={json.dumps(portal_transcript_view._SCRIPT)};\n{_OPEN}"
     done = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=30, check=True)
     out = json.loads(done.stdout)
-    assert {name: row["ops"] for name, row in out.items()} == {
-        "host": ["start"], "guest": [], "stopped": [], "complete": [], "running": [], "idle": [],
-        "missing": [], "refused": ["start"]}
+    assert all(row["ops"] == [] for row in out.values())
+    assert {name: row["started"] for name, row in out.items() if row["started"]} == {
+        name: [{"op": "start_full", "cast_session": 7}] for name in ("host", "partial", "refused")}
     assert [name for name, row in out.items() if row["install"]] == ["missing"]
+    assert "1 min 00 s – 4 min 00 s" in out["host"]["estimate"]
+    assert "not benchmarked" in out["host"]["estimate"]
+    assert "25%" in out["host"]["after"] and "Estimated remaining" in out["host"]["after"]
+    assert "duration is known" in out["unknown"]["estimate"]
     assert out["refused"]["status"] == "Turn it on."
+
+
+def test_full_start_retains_current_child_and_rejects_stale_cast(room):
+    first = read(room, host=True)
+    assert first["source_duration"] == 7200 and first["cast_session"] == room.owner.cast_session
+    payload = {"op": "start_full", "cast_session": first["cast_session"], "_portal_host": True}
+    with pytest.raises(PortalRequestError) as forbidden:
+        portal_transcript.apply(room, {**payload, "_portal_host": False})
+    assert forbidden.value.status == 403
+    assert "all\n" not in room.child.stdin.getvalue()
+    portal_transcript.apply(room, payload)
+    assert read(room, host=True)["whole"] is True
+    assert read(room, host=True)["token"] == first["token"]
+    assert room.child.stdin.getvalue().count("all\n") == 1
+    room.new_cast()
+    with pytest.raises(PortalRequestError) as stale:
+        portal_transcript.apply(room, payload)
+    assert stale.value.status == 409
 
 
 def test_earlier_lines_are_served_after_later_ones_and_the_view_sorts_them(room):
