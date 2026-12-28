@@ -457,11 +457,22 @@ CSS += r"""
 #dashboard #findPanel .find-icon:hover,#dashboard #findPanel .find-icon[aria-expanded="true"]{color:var(--text)}
 #dashboard #findPanel .find-icon[hidden]{display:none}
 #dashboard #findPanel #findSubmit{flex:none;min-height:44px;padding-inline:var(--sc-space-md)}
-#dashboard #findPanel #smartFindHint{position:absolute;top:100%;right:0;z-index:21;width:min(360px,100%);margin:var(--sc-space-xs) 0 0;padding:var(--sc-space-sm) var(--sc-space-md);background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-sm);box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:.8rem}
-#dashboard #findPanel #smartFindHint[hidden]{display:none}
+#dashboard #findPanel #findInfoPop{position:absolute;top:100%;right:0;z-index:21;width:min(360px,100%);margin:var(--sc-space-xs) 0 0;padding:var(--sc-space-sm) var(--sc-space-md);background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-sm);box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:.8rem}
+#dashboard #findPanel #findInfoPop[hidden]{display:none}
+#dashboard #findPanel #smartFindHint{margin:0;font-size:.8rem}
+#dashboard #findPanel #findSourceChoices{margin:0 0 var(--sc-space-xs);padding:0;border:0;min-width:0}
+#dashboard #findPanel #findSourceChoices legend{padding:0;font-weight:700;font-size:.85rem;color:var(--text)}
+#dashboard #findPanel #findSourceChoices label{display:flex;align-items:center;gap:var(--sc-space-sm);min-height:44px;margin:0;font-size:.9rem;color:var(--text)}
+#dashboard #findPanel #findSourceChoices input{min-height:0;width:20px;height:20px;margin:0;padding:0}
 #dashboard #findPanel .find-pills{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:var(--sc-space-sm)}
 #dashboard #findPanel #findSourcePills{display:flex;flex-wrap:wrap;gap:6px;padding-inline-end:var(--sc-space-sm);border-inline-end:1px solid var(--line)}
-#dashboard #findPanel #findSourcePills button{min-height:44px;padding:var(--sc-space-sm) 13px;border-radius:var(--sc-radius-pill)}
+#dashboard #findPanel #findSourcePills button{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:var(--sc-space-sm) 13px;border-radius:var(--sc-radius-pill)}
+#dashboard #findPanel #findSourcePills button::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent);border:1px solid var(--accent)}
+#dashboard #findPanel #findSourcePills button[aria-pressed="false"]{color:var(--muted);border-style:dashed;background:transparent}
+#dashboard #findPanel #findSourcePills button[aria-pressed="false"]::before{background:transparent;border-color:currentColor}
+#dashboard #findPanel #findSourcePills button[data-state="unavailable"]::before{background:var(--warn);border-color:var(--warn)}
+#dashboard #findPanel #findSourcePills button[data-note]::after{content:attr(data-note);font-weight:500;font-variant-numeric:tabular-nums}
+@media(max-width:400px){#dashboard #findPanel #findSourcePills button[data-state="unavailable"]::after{content:none}}
 #dashboard #findPanel #findChips{display:contents}
 #dashboard #findPanel #findInfo{margin-inline-start:auto}
 @media(max-width:520px){#dashboard #findPanel #findSubmit{padding-inline:var(--sc-space-sm)}}
