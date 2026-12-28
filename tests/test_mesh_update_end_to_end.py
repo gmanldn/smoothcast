@@ -75,7 +75,10 @@ def begin(cluster, film: Path) -> None:  # noqa: F811
     cluster.wait_listed(2)
     cluster.add_file(1, film)
     mesh_cluster.wait_for(lambda: cluster.shared_items(0), "A never listed the film", 40)
-    play.playing(cluster, play.cast(cluster))
+    try:
+        play.playing(cluster, play.cast(cluster), 120)  # start time is #9319's subject, not this file's
+    except AssertionError as late:
+        raise AssertionError(f"{late}: {play.why(cluster)}") from late
     mesh_cluster.wait_for(lambda: list(cluster.nodes[0].sandbox.root.glob("cache/*/house/*.mp4")),
                           "the house copy never finished", 30)
 
