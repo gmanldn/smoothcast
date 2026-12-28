@@ -186,8 +186,9 @@ def test_saving_audio_settings_on_the_room_page_asks_the_owner(monkeypatch):
     import headless_portal_ops
     import portal_host_ops
 
-    calls = []
+    calls, published = [], []
     host = SimpleNamespace(cfg={}, _save=lambda cfg: None,
+                           _publish_portal_status=lambda: published.append(1),
                            owner=SimpleNamespace(audio_settings_changed=lambda: calls.append(1)))
     monkeypatch.setattr(portal_host_ops, "require_host", lambda *a: None)
     monkeypatch.setattr(portal_host_ops, "settings_update", lambda *a, **k: {})
@@ -195,6 +196,7 @@ def test_saving_audio_settings_on_the_room_page_asks_the_owner(monkeypatch):
     for operation in ("settings_update", "music_autogain"):
         headless_portal_ops.HeadlessOpsMixin._portal_route(host, operation, {}, None, None)
     assert len(calls) == 2
+    assert published  # #10336: the other open pages hear of it without waiting for the next refresh
 
 
 def test_the_restart_uses_the_playhead_not_the_last_report(cast, monkeypatch):

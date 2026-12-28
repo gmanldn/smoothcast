@@ -1522,7 +1522,7 @@ class _Handler(BaseHTTPRequestHandler):
             "can_stop", "can_play_pause", "audio_tracks", "selected_audio_track",
             "can_select_audio_track", "subtitle_tracks", "selected_subtitle_track",
             "can_select_subtitle_track", "picture", "picture_bounds",
-            "can_adjust_picture", "accent"))
+            "can_adjust_picture", "accent", "audio_revision"))
         # Rate and another app's transport (paused, buffering, seekable...) are
         # transport changes too; only the moving playhead itself is left out.
         rate = state.get("rate")

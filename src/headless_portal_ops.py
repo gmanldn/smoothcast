@@ -162,6 +162,7 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
                 return renamed
             values = portal_host_ops.settings_update(self.cfg, payload, save=self._save)
             self.owner.audio_settings_changed()
+            self._publish_portal_status()  # other open pages learn of the change now (#10336)
             return values if guest_keys is None else {k: v for k, v in values.items() if k in guest_keys}
         if operation == "host_receivers":
             return portal_host_receivers.apply(self, payload)

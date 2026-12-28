@@ -23,6 +23,7 @@ import portal_track_choices
 import portal_tracks
 import recovery_view
 import settings
+import settings_catalog
 import state_labels
 
 
@@ -155,6 +156,7 @@ def build(host: StatusHost, *, title: str) -> dict:
         "ab_repeat": ab_repeat_marks.view(host.ab_repeat) if getattr(host, "ab_repeat", None) is not None else None,
         "music_autogain": settings.AudioSettings.from_config(host.cfg).music_autogain,
         "accent": settings.AppearanceSettings.from_config(host.cfg).accent,
+        "audio_revision": settings_catalog.audio_revision(host.cfg),  # open pages re-read on a change (#10336)
         "network_activity": network_activity.portal_entries(
             getattr(host, "_network_activity_entries", []),
             host._device_host(host._device()),

@@ -12,6 +12,8 @@ row, so parity cannot silently regress.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 
 import dialogue_compressor
@@ -713,6 +715,7 @@ SHARED_MEDIA_KEYS: frozenset[str] = frozenset(HOST_CONTROLS) - HOST_ADMIN_KEYS
 # The sound controls guests may also change (owner 2026-12-25). Nothing else is writable by a guest.
 AUDIO_KEYS: frozenset[str] = frozenset(
     key for key in SHARED_MEDIA_KEYS if HOST_CONTROLS[key]["group"] == "Audio")
+_AUDIO_ORDER = tuple(sorted(AUDIO_KEYS))
 
 
 # Desktop Preferences that cannot cross the browser boundary because they name a
@@ -928,6 +931,16 @@ def host_setting_values(config: object) -> dict[str, object]:
             safe = descriptor["default"]
         result[key] = safe
     return result
+
+
+def audio_revision(config: object) -> str:
+    """A short token that changes when the shared sound settings change (#10336).
+
+    It goes to guests in the room status, so only keys a guest may already read feed it.
+    """
+    values = config if isinstance(config, dict) else {}
+    raw = json.dumps([values.get(key) for key in _AUDIO_ORDER], sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:16]
 
 
 def page_for_group(group: str) -> str:
