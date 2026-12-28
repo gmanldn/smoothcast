@@ -216,7 +216,7 @@ CSS += r"""
  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child:not(:has(.queue-thumbnail:not([hidden])))>strong{grid-column:3;grid-row:1}
  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child:not(:has(.queue-thumbnail:not([hidden])))>.chip{grid-column:4;grid-row:1}
  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child:not(:has(.queue-thumbnail:not([hidden])))>.muted{grid-column:3/5;grid-row:2}
- /* A row with artwork rests on the same two lines as its neighbours (#7791). */
+ /* A row with artwork rests on the same two lines as its neighbours (issue 7791). */
  #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child{grid-template-columns:44px 2.4rem auto minmax(0,1fr) auto}
  #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child>strong{grid-column:4;grid-row:1}
  #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child>.chip{grid-column:5;grid-row:1}
