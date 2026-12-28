@@ -2709,7 +2709,7 @@ window.scLoadGuestAudio=()=>loadHostSettings(true);
   // is a focused list (the page cannot tell whether that is open), which catches up on blur.
   const listInUse=node=>node?.tagName==="SELECT"&&document.activeElement===node;
   window.scControlHeld=node=>pointers.size>0||(!!node&&(node===editing||listInUse(node)));
-  async function refresh(){
+  async function refreshSharedAudio(){
     if(!due||loading||!hostSettingsLoaded||hostSettingsLoading||hostSettingsWrites||compressorRestorePending||eqRestorePending||
       pointers.size||!csrf||stalePage||Date.now()<retryAt)return;
     const session=csrf,renders=hostSettingsRenders;
@@ -2724,7 +2724,7 @@ window.scLoadGuestAudio=()=>loadHostSettings(true);
       else apply(data.settings);
     }catch(_){due=true;retryAt=Date.now()+10000}
     finally{loading=false}
-    void refresh();
+    void refreshSharedAudio();
   }
   function apply(settings){
     let changed=false;
@@ -2746,11 +2746,11 @@ window.scLoadGuestAudio=()=>loadHostSettings(true);
       // Before the first load there is nothing to refresh: that load reads the current values.
       if(hostSettingsLoaded||hostSettingsLoading)due=true;
     }
-    if(due)void refresh();
+    if(due)void refreshSharedAudio();
   };
   function released(){
     if(skipped){skipped=false;due=true}
-    if(due)void refresh();
+    if(due)void refreshSharedAudio();
   }
   const letGo=event=>{if(pointers.delete(event.pointerId)&&!pointers.size){if(editing?.type==="range")editing=null;released();window.scAudioTabSync?.()}};
   document.addEventListener("pointerdown",event=>{
