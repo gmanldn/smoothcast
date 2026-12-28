@@ -58,7 +58,7 @@ const el=(tag,text,name)=>{const n=document.createElement(tag);if(text)n.textCon
 const PAUSE=2,LONG_PAUSE=30;  // a section ends at a clear pause (speaker unknown) or a very long one
 const dialog=get("transcriptDialog"),list=get("transcriptList"),search=get("transcriptSearch");
 let token=0,cues=[],rows=[],sections=[],talk=new Map(),info={},title="",begins=0,covered=0,complete=false;
-let following=true,asking=false,again=false,refusal="",wholeAsked=0,current=null,names={},editing="",starting=false;
+let following=true,asking=false,again=false,refusal="",current=null,names={},editing="",starting=false;
 const clock=(s,ms)=>{const t=Math.max(0,Math.round(s*1000)),p=(n,w)=>String(n).padStart(w||2,"0");
   const base=p(Math.floor(t/3600000))+":"+p(Math.floor(t/60000)%60)+":"+p(Math.floor(t/1000)%60);
   return ms?base+","+p(t%1000,3):base};
@@ -174,6 +174,7 @@ function estimateText(){
   if(info.state==="running"){
     const eta=a?.eta_seconds;
     const progress=Number.isFinite(a?.fraction)&&a.fraction>=0&&a.fraction<=1?Math.floor(a.fraction*100)+"% of audio analysed. ":"";
+    if(!info.whole)return progress+"Start full transcription to analyse the entire recording.";
     return progress+(Array.isArray(eta)&&eta.length===2&&eta.every(n=>Number.isFinite(n)&&n>=0)&&eta[0]<=eta[1]
       ?"Estimated remaining: "+span(eta[0])+" – "+span(eta[1])+".":"Measuring processing speed; remaining time not yet known.");
   }
@@ -183,14 +184,15 @@ function estimateText(){
 }
 function draw(){
   const host=Boolean(info.can_control),running=info.state==="running"||info.state==="fetching";
-  get("transcriptViewStart").hidden=!host||running||!["ready","finished"].includes(info.state);
+  const canStart=["ready","finished"].includes(info.state)||(info.state==="running"&&!info.whole);
+  get("transcriptViewStart").hidden=!host||!canStart;
   get("transcriptViewStart").disabled=starting||!casting()||!Number.isInteger(info.cast_session);
   get("transcriptViewEstimate").textContent=estimateText();
   get("transcriptViewStop").hidden=!host||!running;
   get("transcriptViewInstall").hidden=!host||!(info.state==="missing"||info.upgrade);
   get("transcriptViewInstall").textContent=info.upgrade?"Install better speech models":"Install speech engine";
   get("transcriptViewStatus").textContent=statusText()+upgradeText();
-  get("transcriptTitle").textContent=title;
+  get("transcriptTitle").textContent=title||get("title").textContent;
   get("transcriptBegins").textContent=cues.length&&begins>=1?"Transcription started at "+clock(begins)+(info.state==="running"?"; the earlier part is read after the rest.":"."):"";
   for(const id of ["transcriptCopy","transcriptText","transcriptSrt"])get(id).disabled=!cues.length;
   const q=search.value.trim();
@@ -234,10 +236,6 @@ async function poll(){
       again=false;
       take(await post("/api/transcript",{op:"cues",token,since:cues.length}));
     }while(dialog.open&&(again||info.token&&cues.length<info.total&&info.cues.length));
-    // Opening the full transcript is the host asking for all of it, once per transcript.
-    if(info.can_control&&info.state==="running"&&!info.whole&&wholeAsked!==token){
-      await post("/api/transcript",{op:"whole"});wholeAsked=token;  // a failed ask is retried
-    }
     draw();
   }catch(error){get("transcriptViewStatus").textContent=error.message||"The transcript request failed."}
   finally{asking=false}
@@ -258,7 +256,7 @@ get("transcriptOpen").addEventListener("click",()=>{
   dialog.showModal();draw();return poll();
 });
 get("transcriptViewStart").addEventListener("click",async()=>{
-  if(starting||!info.can_control||!casting()||!Number.isInteger(info.cast_session)||!["ready","finished"].includes(info.state))return;
+  if(starting||!info.can_control||!casting()||!Number.isInteger(info.cast_session)||!(["ready","finished"].includes(info.state)||(info.state==="running"&&!info.whole)))return;
   starting=true;draw();try{await control("start_full",{cast_session:info.cast_session})}finally{starting=false;draw()}
 });
 get("transcriptViewStop").addEventListener("click",()=>control("stop"));
