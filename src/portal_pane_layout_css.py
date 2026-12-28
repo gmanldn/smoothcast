@@ -134,7 +134,7 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 @media(min-width:961px) and (max-width:1024px){#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .donate-btn{padding:0}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .donate-label{display:none}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .donate-heart{display:inline}}
 /* Heart-only alone leaves the narrowest phones about 14px short (issue 10075): tighten the bar,
    keeping Donate, the mark and the wordmark at full size. */
-@media(max-width:359px){#appBar:has(#donateButton){gap:2px;padding-inline:4px}#appBar:has(#donateButton) .brand{--masthead-brand-gap:3px}}
+@media(max-width:359px){#appBar:has(#donateButton){gap:2px;padding-inline:var(--sc-space-xs)}#appBar:has(#donateButton) .brand{--masthead-brand-gap:3px}}
 /* Beside the wordmark "Automatically" broke mid-word (issue 10075): at 410px and below the tagline
    sits under it, without the separator dash. A word still breaks if enlarged text leaves it no room. */
 @media(max-width:410px){
