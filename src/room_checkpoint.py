@@ -207,3 +207,19 @@ def load_checkpoint(path: Path, journal=None) -> LoadResult:
                       display_names=queue_display_names(restored, restored_names),
                       resume=(marker["item"], marker["position"], marker["saved_at"]) if marker else None,
                       journaled=journaled, payload=payload)
+
+
+def held_items(path: Path) -> tuple[str, ...] | None:
+    """Every file the saved queue may still hold; ``None`` when that is unknown, so delete nothing.
+
+    While a journal is live it is the real queue and the saved copy may be out of date (#10307).
+    Never changes the journal, so it is safe beside the journal's writer.
+    """
+    saved = load_checkpoint(path)
+    if saved.error is not None:
+        return None
+    if not saved.journaled:
+        return tuple(saved.items)
+    import room_journal  # it imports this module
+    recorded = room_journal.peek_items(path.with_name(room_journal.JOURNAL_NAME))
+    return None if recorded is None else (*saved.items, *recorded)
