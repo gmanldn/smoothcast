@@ -15,13 +15,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import queue_journal_benchmark as qjb
+from perf.gate import SKIP_UNLESS_PERF
 
 SLACK = float(os.environ.get("SMOOTHCAST_PERF_SLACK") or 1.0)
 
 
 @pytest.mark.perf
-@pytest.mark.skipif(not os.environ.get("SMOOTHCAST_PERF"),
-                    reason="performance gates run with SMOOTHCAST_PERF=1")
+@SKIP_UNLESS_PERF
 def test_queue_edit_latency_meets_the_budgets_and_the_baseline():
     baseline = json.loads(qjb.BASELINE.read_text(encoding="utf-8"))
     report = qjb.run(qjb.default_runner())
