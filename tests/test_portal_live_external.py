@@ -908,6 +908,8 @@ def test_now_playing_poster_leads_centred_and_small_at_phone_tablet_desktop(exte
     play = page.locator('#playback [data-action="play_pause"]').bounding_box()
     assert 200 <= poster["width"] <= 400, poster
     assert play["y"] + play["height"] <= VIEWPORT_HEIGHT, (poster, play)
+    # #10117: a narrow layout's fitted width must not wrap the room name beside the desktop rail.
+    assert page.locator("#homeHeading").bounding_box()["height"] < 40
     # #9388: queued local playback stays a separate, closed disclosure.
     expect(page.locator("details#localPreview")).to_have_count(1)
     expect(page.locator("#localPreview")).not_to_have_attribute("open", "")

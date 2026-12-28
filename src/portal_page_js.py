@@ -2870,7 +2870,8 @@ window.scSavePictureDefaults=async (entries)=>{
     const left=visible.length?Math.max(leftLimit,visible[0].left):leftLimit;
     const edges=visible.map(r=>Math.min(rightLimit,r.right)-left);
     const available=Math.max(0,rightLimit-left);
-    if(!available)return;
+    // Beside a desktop rail there is no edge to share: drop a narrower layout's width (#10117).
+    if(!available){box.style.width=box.style.marginLeft="";return}
     // Intrinsic width includes the actual rendered font, prefix, padding and border.
     box.style.width="max-content";box.style.maxWidth="none";
     const wanted=box.getBoundingClientRect().width;
