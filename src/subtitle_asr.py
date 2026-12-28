@@ -65,6 +65,78 @@ def validate(req: AsrRequest, model_languages: Iterable[str]) -> AsrRequest:
                       req.remote_consent, False)
 
 
+# Analysis coverage is not lexical accuracy or karaoke readiness.
+MAX_ANALYSIS_INTERVALS = 4096
+MAX_ANALYSIS_SECONDS = 7 * 86400
+
+
+class AnalysisProgress:
+    """Bounded union of decoded, processed audio intervals; owned by one job."""
+
+    def __init__(self, duration: float | None = None) -> None:
+        self.duration = (float(duration) if self._number(duration)
+                         and 0 < duration <= MAX_ANALYSIS_SECONDS else None)
+        self.intervals: list[tuple[float, float]] = []
+        self.rates: list[float] = []
+        self.last_at: float | None = None
+        self.last_elapsed = 0.0
+        self.warm = False
+        self.valid = True
+
+    @staticmethod
+    def _number(value: object) -> bool:
+        return type(value) in (int, float) and -MAX_ANALYSIS_SECONDS <= value <= MAX_ANALYSIS_SECONDS
+
+    def record(self, event: object, now: float) -> bool:
+        if not self.valid or not isinstance(event, dict):
+            return False
+        first, last, elapsed = (event.get(key) for key in ("start", "end", "elapsed"))
+        if not all(self._number(v) for v in (first, last, elapsed)):
+            return False
+        if not 0 <= first < last or not 0 < elapsed or last - first > 20.001:
+            return False
+        if self.duration is not None:
+            last = min(last, self.duration)
+        if last <= first:
+            return False
+        before = sum(b - a for a, b in self.intervals)
+        merged: list[tuple[float, float]] = []
+        for a, b in sorted([*self.intervals, (first, last)]):
+            if merged and a <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
+            else:
+                merged.append((a, b))
+        if len(merged) > MAX_ANALYSIS_INTERVALS:
+            self.valid = False  # do not silently discard gaps
+            self.intervals.clear()
+            self.rates.clear()
+            return False
+        added = sum(b - a for a, b in merged) - before
+        if added <= 1e-9:
+            return False
+        self.intervals = merged
+        # First chunk may include model warm-up. Count only newly covered audio.
+        if self.warm:
+            self.rates = [*self.rates, added / max(elapsed, 0.001)][-6:]
+        self.warm = True
+        self.last_at, self.last_elapsed = now, elapsed
+        return True
+
+    def snapshot(self, *, now: float, running: bool, full: bool) -> dict:
+        covered = sum(b - a for a, b in self.intervals) if self.valid else None
+        total = self.duration
+        fraction = covered / total if covered is not None and total else None
+        eta = None
+        if (running and full and fraction is not None and fraction < 1
+                and len(self.rates) >= 3 and self.last_at is not None
+                and 0 <= now - self.last_at <= max(30.0, min(120.0, 2 * self.last_elapsed))):
+            remaining = max(0.0, total - covered)
+            # A recent observed-rate envelope, not a statistical confidence interval.
+            eta = [math.floor(remaining / max(self.rates)), math.ceil(remaining / min(self.rates))]
+        return {"processed_seconds": covered, "duration_seconds": total, "fraction": fraction,
+                "eta_seconds": eta}
+
+
 # Provisional conservative recognition gates, not calibrated vocal probabilities.
 MIN_WORD_CONFIDENCE = 0.70
 MIN_WORD_SEGMENT_CONFIDENCE = 0.60
