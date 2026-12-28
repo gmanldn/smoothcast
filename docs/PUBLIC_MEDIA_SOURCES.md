@@ -1,11 +1,11 @@
 # Public media discovery sources
 
-Reviewed 2026-12-05; revised 2026-12-26. Owner decision 26 December 2026 (#9462): SmoothCast ships no torrent source of its own. Magnet results come only from the Stremio-protocol addons the host installs ([magnet discovery](MAGNET_DISCOVERY.md)), so the two built-in adapters below were removed. The table is kept as a record of what was reviewed. A public listing is not a licence or proof of working downloads.
+Reviewed 2026-12-05; owner decision revised 2026-12-28 (#10379): hybrid discovery of reviewed authorised media alongside host-installed Stremio addons. A public listing is not a licence or proof of working downloads.
 
 | Source | Discovery interface | Status |
 | --- | --- | --- |
 | Internet Archive | https://archive.org/advancedsearch.php and canonical item torrent metadata | Removed 26 December 2026 (was shipped as a built-in adapter). |
-| WebTorrent | https://webtorrent.io/free-torrents | Removed 26 December 2026 (was shipped as four pinned Blender film hashes). |
+| WebTorrent | https://webtorrent.io/free-torrents | Restored in #10379 as four pinned Blender open-film identities, pending exact-SHA native qualification. |
 | Public Domain Torrents | https://www.publicdomaintorrents.info/nshowcat.html?category=ALL | Candidate. The catalogue was reachable, but a linked HTTPS download endpoint could not be verified. Rights claims vary by jurisdiction. Require qualified fetch, explicit rights provenance, and actual torrent fixture before enabling. |
 | Wikimedia Commons | https://commons.wikimedia.org/wiki/Commons:Video | Candidate for direct media acquisition, not a magnet index. Require fixed-origin MediaWiki API search, per-file licence and verified download origin. |
 | Openverse | https://api.openverse.org/v1/ | Candidate for licensed audio discovery. External media hosts must be individually qualified; do not fetch arbitrary returned URLs. |

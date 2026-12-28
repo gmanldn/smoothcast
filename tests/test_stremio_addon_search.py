@@ -30,6 +30,8 @@ def _answers(url):
 @pytest.fixture
 def provider(monkeypatch, tmp_path):
     monkeypatch.setattr(la, "_MAGNET_CACHE", magnet_cache.Cache())
+    # Isolate the addon protocol contract from the built-in publisher lane.
+    monkeypatch.setattr(la, "_WEBTORRENT_FILMS", ())
     monkeypatch.setattr(sa.paths, "state_dir", lambda: tmp_path)
     monkeypatch.setattr(la.CommandProvider, "magnet_search_available", lambda self: True)
     monkeypatch.setattr(la.CommandProvider, "_refresh_trackers", lambda self: None)
