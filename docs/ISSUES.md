@@ -43,9 +43,17 @@ Byte counts, **not** provider-billed tokens ([history](ISSUES_REFERENCE.md#issue
 
 Search first: `gh issue list --search 'is:open <keywords> in:title,body' --limit 10`;
 if an open issue has the same acceptance, comment there. Priority rubric: **P0**
-data loss, security, a crash or hang of core casting, or a broken release/update;
-**P1** user-visible bug or core gap; **P2** improvement; **P3** cleanup. Never
+as defined below; **P1** user-visible bug or core gap; **P2** improvement; **P3** cleanup. Never
 duplicate a closed fix.
+
+**P0 (24 Dec 2026, #9200; wins over other wording)** is only: playback fails for
+a supported file and receiver; user data or queue state is lost; a promise in
+[PRODUCT.md](PRODUCT.md) on security or privacy is broken; install or update
+leaves the app unusable; or a `CI_BLOCKED`/`release-blocker` item. Features and
+hardening are P1 at most. `now` is only for `CI_BLOCKED` items, roadmap tickets
+marked `now` and P0 items in flight. New issues take one of the ten
+[roadmap milestones](https://github.com/gmanldn/smoothcast/milestones). Check:
+`python3 scripts/priority_triage.py`.
 
 ### Query budget
 
@@ -82,20 +90,16 @@ Use **`python3 scripts/agent.py next`** for lease-aware work; verify claims and 
 
 ### Model lane (advisory)
 
-`agent.py next`/`start` print a `lane:` recommendation (`low`, `standard`,
-`high`, `blocked`) from priority, named files, risk vocabulary, lease state and
-recorded failures; it selects no model automatically. `high` covers
-updater/trust/concurrency/security/release work and plan-first, multi-module or
-unclear-scope changes; unknown risk escalates; `blocked` means a live lease or
-open dependency. Low cost never justifies skipping claims, tests, security or
-release qualification, and no saving may be claimed before matched
+`agent.py next`/`start` print a `lane:` (`low`, `standard`, `high`, `blocked`)
+from priority, files, risk words, leases and past failures; it picks no model.
+`high` covers updater/trust/concurrency/security/release and unclear scope;
+`blocked` is a live lease or open dependency. Low cost never skips claims, tests,
+security or release qualification; claim no saving before matched
 verified-ticket metrics exist (AGENT-EFF-01).
 
 ## Priorities, classification and status
 
-- **P0:** correctness, broken playback, data/process safety, serious
-  regressions, cross-device ownership or major unsupported receiver protocols.
-  Start here when an item can be completed safely.
+- **P0:** only as defined under "Before filing a new issue".
 - **P1:** powerful functional improvements, compatibility edge cases,
   efficiency, AV accuracy, usability or maintainability.
 - **P2:** refinements and optional capabilities with lower immediate impact.
@@ -115,17 +119,12 @@ verified-ticket metrics exist (AGENT-EFF-01).
 
 ## 3.0.0 release triage (dated 30 November 2026)
 
-Owner-approved direction: [strategy #511](https://github.com/gmanldn/smoothcast/issues/511)
-and [3.0.0 architecture #1227](https://github.com/gmanldn/smoothcast/issues/1227).
-The full scheduling rules, allocation shares, dependency order, release targets
-and burn-down guidance are archived in [ISSUES_REFERENCE.md](ISSUES_REFERENCE.md);
-read it there when triaging.
-
-Scheduling labels (`now`, `next`, `later`, `icebox`) say *when* work is useful;
-the title's priority says *how severe* it is. Use exactly one scheduling label,
-preserve unrelated labels (needs-human, needs-split, verification, live claims),
-never pick an epic as an implementation ticket, and never let a `now` label
-override a dependency, a live lease or required native/hardware evidence.
+Direction: [strategy #511](https://github.com/gmanldn/smoothcast/issues/511) and
+[3.0.0 architecture #1227](https://github.com/gmanldn/smoothcast/issues/1227);
+scheduling rules are in [ISSUES_REFERENCE.md](ISSUES_REFERENCE.md). Scheduling
+labels (`now`, `next`, `later`, `icebox`) say *when*; the title's priority says
+*how severe*. Use exactly one, preserve other labels, never pick an epic, and
+never let `now` override a dependency, live lease or native/hardware evidence.
 
 A merged PR or incremented PATCH is **not** a completed ticket: verify against the SHA first.
 
