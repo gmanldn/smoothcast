@@ -690,14 +690,11 @@ HOST_CONTROLS: dict[str, HostControl] = {
     },
 }
 
-# Controls that would do nothing yet, each with what is missing. The page and the API neither
-# list nor accept them; a value saved earlier stays in the config and is ignored. Delete the
-# entry here to offer the control again (#10280).
-WITHHELD_CONTROLS: dict[str, str] = {
-    "prefetch_next_item": "no queue path records a link and the daemon never starts the loop (#8193)",
-}
-for _withheld in WITHHELD_CONTROLS:
-    del HOST_CONTROLS[_withheld]
+# Controls that would do nothing yet. The page and the API neither list nor accept them; a value
+# saved earlier stays in the config and is ignored. Remove a key here to offer it again (#10280).
+# prefetch_next_item: no queue path records a link, and the daemon never starts the loop (#8193).
+WITHHELD_CONTROLS: dict[str, HostControl] = {
+    key: HOST_CONTROLS.pop(key) for key in ("prefetch_next_item",)}
 
 # First step of splitting the mixed /api/settings route (#7615): keys that stay
 # host-only because they change machine reach, trust, updates or the room's own
