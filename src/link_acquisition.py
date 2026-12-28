@@ -140,10 +140,11 @@ _TITLE_DURATION_SLOT = threading.BoundedSemaphore(2)
 
 
 class LinkError(ValueError):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, *, magnet_coverage: dict[str, str] | None = None):
         super().__init__(message)
         self.status = status
         self.message = message
+        self.magnet_coverage = magnet_coverage
 
 
 class OversizedResponse(LinkError):
@@ -157,6 +158,17 @@ class MagnetSearchResults(list):
     """Magnet rows, and whether every applicable source gave an answer."""
     complete: bool = True
     reason: str = ""   # why nothing fresh came at all; empty when only some addons failed
+    coverage: dict[str, str] | None = None
+
+
+def _magnet_coverage(have_addons: bool, have_publisher: bool, state: str = "not_searched") -> dict[str, str]:
+    """Fixed public family names only; no addon addresses, keys or history."""
+    return {"webtorrent": state if have_publisher else "not_applicable",
+            "addons": state if have_addons else "not_configured"}
+
+
+def _source_coverage(rows: list, complete: bool) -> str:
+    return "searched" if complete else "partial" if rows else "incomplete"
 
 
 def season_groups(results: list[dict]) -> list[dict]:
@@ -221,6 +233,8 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
     guide = stremio_addons.guide_for(query) if isinstance(query, str) else None
     if guide:
         payload["episode_guide"] = guide
+    if source_coverage := getattr(results, "coverage", None):
+        payload["magnet_coverage"] = dict(source_coverage)
     if getattr(results, "complete", True) is False:
         payload["incomplete"] = True
         if reason := getattr(results, "reason", ""):
@@ -246,6 +260,8 @@ def magnet_discovery_response(search, query, kind, lookup, cancelled):
             if exc.status == 429 or not payload.get("metadata_coverage"):
                 raise
         payload["discovery_error"] = exc.message
+        if exc.magnet_coverage:
+            payload["magnet_coverage"] = dict(exc.magnet_coverage)
         return payload
     if cancelled():
         raise LinkError(403, guest_messages.ACCESS_REMOVED)
@@ -1239,8 +1255,9 @@ class CommandProvider:
         policy, addons, key = current()
         publisher_matches = _publisher_matches(text)
         have_addons = any(addon["manifest"]["stream"] for addon in addons)
+        coverage = _magnet_coverage(have_addons, bool(publisher_matches))
         if not have_addons and not publisher_matches:
-            raise LinkError(503, NO_STREAM_ADDON)
+            raise LinkError(503, NO_STREAM_ADDON, magnet_coverage=coverage)
         self._refresh_trackers()
         limit = policy["result_limit"]
         cached = _MAGNET_CACHE.get(key)
@@ -1253,7 +1270,9 @@ class CommandProvider:
         require_current()
         if cached is not None:
             if on_source is None:
-                return MagnetSearchResults(cached)
+                result = MagnetSearchResults(cached)
+                result.coverage = _magnet_coverage(have_addons, bool(publisher_matches), "cached")
+                return result
             # An explicit streamed Find is a refresh: show what is held, then ask again.
             on_source("retained", cached[:limit])
 
@@ -1266,6 +1285,7 @@ class CommandProvider:
                 return None
             kept = MagnetSearchResults(rows[:limit])
             kept.complete, kept.reason = False, reason
+            kept.coverage = dict(coverage)
             return kept
 
         try:
@@ -1273,6 +1293,7 @@ class CommandProvider:
         except LinkError as exc:
             kept = held(exc.message)
             if kept is None:
+                exc.magnet_coverage = dict(coverage)
                 raise
             return kept
         sent: set[str] = set()
@@ -1314,6 +1335,8 @@ class CommandProvider:
             rows, complete = self._addon_lane(
                 text, addons, cancelled, publish_current if on_source is not None else None, limit, **options)()
             addon_complete = complete
+            if have_addons:
+                coverage["addons"] = _source_coverage(rows, addon_complete)
             publisher_complete = True
             if publisher_matches:
                 # Independent bounded lane. Keep good addon results if the publisher
@@ -1325,6 +1348,7 @@ class CommandProvider:
                     if publisher_answer is not None:
                         publisher_rows, publisher_complete = publisher_answer
                 require_current()
+                coverage["webtorrent"] = _source_coverage(publisher_rows, publisher_complete)
                 merged = {row["id"]: row for row in rows}
                 merged.update((row["id"], row) for row in publisher_rows)
                 rows = list(merged.values())
@@ -1341,10 +1365,11 @@ class CommandProvider:
             kept = held(silent)
             if kept is not None:
                 return kept
-            raise LinkError(502, silent)
+            raise LinkError(502, silent, magnet_coverage=coverage)
         require_current()
         found = MagnetSearchResults(rows)
         found.complete = complete
+        found.coverage = dict(coverage)
         if not publisher_complete:
             found.reason = ("The reviewed open-film provider did not complete; some results may be missing."
                             if addon_complete else "The reviewed open-film provider and some addons did not complete.")
