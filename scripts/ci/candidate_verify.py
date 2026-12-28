@@ -2,10 +2,15 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
+# Fourth word of every identity file from a run without a tag. Release checks compare the
+# whole three-word line, so this evidence can never stand in for tagged evidence.
+UNTAGGED = "untagged-candidate"
 TAG = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.0\Z")
 
 
@@ -73,16 +78,66 @@ def verify_recovery(base, candidate, tag, tag_object, head, *, read=git, structu
     observe()
 
 
+def verify_untagged(develop, candidate, *, read=git) -> str:
+    """Admit a candidate that has no tag yet, for test evidence only. Returns its version.
+
+    *develop* is the dispatched develop commit. The branch name is derived from the
+    commit itself, so a request can only name the commit, never a branch.
+    """
+    if not SHA.fullmatch(develop) or not SHA.fullmatch(candidate):
+        raise ValueError("untagged candidate needs its full 40-character lowercase SHA")
+    heads = read("ls-remote", "--exit-code", "origin", "refs/heads/candidates/v*").splitlines()
+    refs = [line.split("\t")[1] for line in heads if line.startswith(candidate + "\t")]
+    if len(refs) != 1:
+        raise ValueError("SHA is not the current head of exactly one candidates/v* branch")
+    ref = refs[0]
+    read("fetch", "--no-tags", "--no-recurse-submodules", "origin", ref)
+    if read("rev-parse", "FETCH_HEAD") != candidate:
+        raise ValueError("fetched candidate differs")
+    version = _version(read("show", candidate + ":src/version.py"))
+    if not TAG.fullmatch("v" + version) or ref != f"refs/heads/candidates/v{version}-{candidate[:8]}":
+        raise ValueError("candidate branch name does not match its version file and SHA")
+    # The pin commit and any picked fixes sit in one line directly on a develop commit.
+    own = [line.split() for line in
+           read("rev-list", "--topo-order", "--parents", candidate, "^" + develop).splitlines()]
+    if not own:
+        raise ValueError("candidate is already on develop; use its annotated tag")
+    expected = candidate
+    for row in own:
+        if len(row) != 2 or row[0] != expected:
+            raise ValueError("candidate is not one line of commits on top of develop")
+        expected = row[1]
+    # rev-list stopped at `expected`, so that base commit is reachable from develop.
+    if read("ls-remote", "--exit-code", "origin", ref) != f"{candidate}\t{ref}":
+        raise ValueError("candidate branch moved during verification")
+    return version
+
+
+def _version(source: str) -> str:
+    from release_qualification import canonical_version
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "version.py"
+        path.write_text(source, encoding="utf-8")
+        return canonical_version(path)
+
+
 def main():
+    from release_qualification import macos_native_advisory
     candidate = os.environ["CANDIDATE_SHA"]
     tag = os.environ["CANDIDATE_TAG"]
     tag_object = os.environ["CANDIDATE_TAG_OBJECT"]
     head = os.environ.get("CANDIDATE_RECONCILIATION_HEAD", "")
+    if os.environ.get("CANDIDATE_UNTAGGED") == "true":
+        if tag or tag_object or head:
+            raise ValueError("untagged mode takes candidate_sha only; leave the tag inputs blank")
+        version = verify_untagged(os.environ["GITHUB_SHA"], candidate)
+        print(f"revision={candidate}\ncandidate=true\nlane=full\nevidence_mode={UNTAGGED}")
+        print("macos_advisory=" + str(macos_native_advisory(version)).lower())
+        return
     if head:
         verify_recovery(os.environ["GITHUB_SHA"], candidate, tag, tag_object, head)
     else:
         verify(candidate, tag, tag_object)
-    from release_qualification import macos_native_advisory
     print(f"revision={head or candidate}\ncandidate=true\nlane=full")
     print("macos_advisory=" + str(macos_native_advisory(tag[1:])).lower())
 
