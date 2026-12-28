@@ -2313,6 +2313,7 @@ function applyStatus(d){
     renderExternalCast(s);
     window.scLocalPreview?.update(s,csrf);
     syncExternalAcquire(raw);
+    window.scNoteAudioRevision?.(raw.audio_revision);
     // Queue and contribution progress are independent of pending transport commands.
     // Do not discard their SSE snapshots while a control is awaiting acknowledgement.
     renderRoomTransfers(s);renderSharedQueue(raw);renderLibraryCopies(raw);renderLinkJobs(raw);
@@ -2646,12 +2647,13 @@ function renderGlanceQueue(items,total){
 }
 __SC_MAGNET_SCRIPT__
 let hostSettingsLoaded=false,hostSettingsLoading=false,hostSettingsRetryAt=0;
-let hostSettingsWrites=0,compressorRestorePending=false,eqRestorePending=false;
+let hostSettingsRenders=0,hostSettingsWrites=0,compressorRestorePending=false,eqRestorePending=false;
 let confirmedEq=null;
 const eqStateFromSettings=s=>typeof s?.eq_preset==="string"&&typeof s.eq_bands==="string"&&typeof s.eq_bypass==="boolean"?
   {preset:s.eq_preset,bands:s.eq_bands,bypass:s.eq_bypass}:null;
 const sameEqState=(a,b)=>!!a&&!!b&&a.preset===b.preset&&a.bands===b.bands&&a.bypass===b.bypass;
 function renderHostSettings(values){
+  hostSettingsRenders++;
   confirmedEq=eqStateFromSettings(values);
   for(const [key,value] of Object.entries(values||{})){
     const input=$("hostSetting-"+key);if(!input)continue;
@@ -2696,6 +2698,80 @@ async function loadHostSettings(guest=typeof lastRoom!=="undefined"&&lastRoom?.c
   }finally{hostSettingsLoading=false}
 }
 window.scLoadGuestAudio=()=>loadHostSettings(true);
+// AUDIO_REFRESH_BEGIN
+// #10336: the room status names the current sound settings. When someone else changes them, read
+// them once and show them; an unchanged name costs no request and no redraw.
+(()=>{
+  let seen=null,due=false,loading=false,retryAt=0,editing=null,skipped=false;
+  const pointers=new Set();
+  const PANES="#audioPanel,#hostSettingsControls,#liveToneStrip,#audioMasterTrim";
+  // A control in someone's hand: a pointer is down on a sound control, its text is half typed, or it
+  // is a focused list (the page cannot tell whether that is open), which catches up on blur.
+  const listInUse=node=>node?.tagName==="SELECT"&&document.activeElement===node;
+  window.scControlHeld=node=>pointers.size>0||(!!node&&(node===editing||listInUse(node)));
+  async function refresh(){
+    if(!due||loading||!hostSettingsLoaded||hostSettingsLoading||hostSettingsWrites||compressorRestorePending||eqRestorePending||
+      pointers.size||!csrf||stalePage||Date.now()<retryAt)return;
+    const session=csrf,renders=hostSettingsRenders;
+    due=false;loading=true;
+    try{
+      const response=await fetch("/api/settings/shared",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+      const data=await response.json();
+      if(csrf!==session||stalePage)return;
+      if(!response.ok||!data.settings)throw Error("Sound settings are unavailable");
+      // A save, a reload or a hand on a control since then: this answer may be older. Read again.
+      if(renders!==hostSettingsRenders||!hostSettingsLoaded||hostSettingsWrites||compressorRestorePending||eqRestorePending||pointers.size)due=true;
+      else apply(data.settings);
+    }catch(_){due=true;retryAt=Date.now()+10000}
+    finally{loading=false}
+    void refresh();
+  }
+  function apply(settings){
+    let changed=false;
+    for(const [key,value] of Object.entries(settings)){
+      const input=GUEST_AUDIO_KEY.test(key)?$("hostSetting-"+key):null;if(!input)continue;
+      const box=input.type==="checkbox",next=box?value===true:String(value);
+      if((box?input.checked:input.value)===next)continue;
+      if(input===editing||listInUse(input)){skipped=true;continue}
+      if(box)input.checked=next;else input.value=next;
+      changed=true;
+    }
+    const eq=eqStateFromSettings(settings);
+    if(!sameEqState(eq,confirmedEq)){confirmedEq=eq;changed=true}
+    if(changed)window.scAudioTabSync?.();
+  }
+  window.scNoteAudioRevision=revision=>{
+    if(typeof revision==="string"&&revision!==seen){
+      seen=revision;
+      // Before the first load there is nothing to refresh: that load reads the current values.
+      if(hostSettingsLoaded||hostSettingsLoading)due=true;
+    }
+    if(due)void refresh();
+  };
+  function released(){
+    if(skipped){skipped=false;due=true}
+    if(due)void refresh();
+  }
+  const letGo=event=>{if(pointers.delete(event.pointerId)&&!pointers.size){if(editing?.type==="range")editing=null;released();window.scAudioTabSync?.()}};
+  document.addEventListener("pointerdown",event=>{
+    // A list opens its own popup, which can swallow the release.
+    if(event.target?.closest?.(PANES)&&!event.target.closest("select"))pointers.add(event.pointerId);
+  },true);
+  document.addEventListener("pointerup",letGo);document.addEventListener("pointercancel",letGo);
+  window.addEventListener?.("blur",()=>{if(pointers.size){pointers.clear();released()}});
+  document.addEventListener("input",event=>{
+    const t=event.target;
+    if(t?.closest?.(PANES)&&t.type!=="checkbox"&&t.tagName!=="SELECT")editing=t;
+  });
+  const settled=event=>{if(editing&&event.target===editing){editing=null;released();window.scAudioTabSync?.()}};
+  document.addEventListener("change",settled);
+  document.addEventListener("focusout",event=>{
+    if(event.target?.tagName!=="SELECT"||!event.target.closest(PANES))return settled(event);
+    if(document.activeElement===event.target)return; // the window lost focus, not the list
+    released();window.scAudioTabSync?.();
+  });
+})();
+// AUDIO_REFRESH_END
 async function saveHostSetting(key,input){
   if(stalePage||!csrf||compressorRestorePending||eqRestorePending)return false;
   const previousEq=confirmedEq,recordEq=hostSettingsWrites===0&&["eq_preset","eq_bands","eq_bypass"].includes(key);
@@ -2718,7 +2794,7 @@ async function saveHostSetting(key,input){
     }
     $("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false;return false
   }
-  finally{hostSettingsWrites--;window.scAudioTabSync?.()}
+  finally{hostSettingsWrites--;window.scNoteAudioRevision?.();window.scAudioTabSync?.()}
 }
 // One host-authorized compare-and-set request for all compressor parameters.
 window.scRestoreCompressorSnapshot=async snapshot=>{

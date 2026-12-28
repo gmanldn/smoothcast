@@ -41,6 +41,7 @@ import skip_segments
 from cast_portal_queue import PortalQueueMixin, playing_queue_id, up_next_title
 import config_defaults
 import settings
+import settings_catalog
 import paths
 import subtitle_engine
 from config_persistence import configure, flush_config, load_config, save_config
@@ -363,6 +364,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 "levels": self.owner.playback_levels(item) if active else None,
                 "levels_note": self.owner.levels_note(item) if active else None,
                 "ab_repeat": self.owner.ab_repeat_view(),
+                "audio_revision": settings_catalog.audio_revision(self.cfg),  # open pages re-read on a change (#10336)
                 "external": None, "loopback_notice": getattr(self, "loopback_notice", None)}
         external = self.receivers.relabel(self._external_status(active))
         doc["external_app_presence"] = (self.receivers.relabel(self.owner.external.app_presence())

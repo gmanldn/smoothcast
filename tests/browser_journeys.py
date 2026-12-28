@@ -178,7 +178,9 @@ class RoomHost(PortalQueueMixin):
             if action == "settings_update":
                 key, value = portal.settings_catalog.validate_host_setting(
                     payload.get("key"), payload.get("value"))
-                self.settings[key] = value
+                # As the real room answers: stored EQ bands and language overrides read back as text.
+                self.settings[key] = portal.settings_catalog.host_setting_values(
+                    {key: value, "portal_port_custom": True})[key]
                 if key == "color_scheme":
                     self.settings["auto_theme"] = False
                 self._changed()
@@ -242,6 +244,7 @@ class RoomHost(PortalQueueMixin):
             "queue": self._portal_queue_status(), "queue_total": len(self.queue),
             "queue_revision": self._portal_observe_queue(),
             "queue_playing_id": playing_queue_id(self.queue, self.now_playing),
+            "audio_revision": portal.settings_catalog.audio_values_revision(self.settings),
         }
 
     def _changed(self) -> None:
