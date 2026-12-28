@@ -3,9 +3,12 @@ import sys
 import threading
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import cast_receiver_port  # noqa: E402
+import native_youtube  # noqa: E402
 
 
 def test_command_waits_for_the_pending_load(monkeypatch):
@@ -244,18 +247,48 @@ def test_a_backend_that_raises_is_still_a_refusal_for_external_media(monkeypatch
     assert port.control_external("pause") is False
 
 
-def test_reserved_real_port_binds_guard_to_hls_helper_and_refuses_retarget(tmp_path, monkeypatch):
-    import headless_cast_helper as helper
+def _reserved_port(tmp_path, monkeypatch, target):
     import media_worker_reservation as reservations
     import paths
 
-    target = "12345678123442348234123456789abc"
     claim = reservations.reserve_cast_target(target, root=tmp_path / "reservations")
     monkeypatch.setenv(paths.MEDIA_WORKER_ENV, claim.receipt.worker)
     monkeypatch.setattr(cast_receiver_port.streamer, "_MEDIA_WORKER", claim.receipt.worker)
     monkeypatch.setattr(cast_receiver_port.streamer, "ROOT", paths.hls_cache_dir())
     monkeypatch.setattr(cast_receiver_port, "_scoped_port_created", False)
-    port = cast_receiver_port.CastReceiverPort("127.0.0.1:8009", reservation=claim)
+    return cast_receiver_port.CastReceiverPort("127.0.0.1:8009", reservation=claim)
+
+
+@pytest.mark.parametrize("route", ["youtube", "recovery"])
+def test_reserved_real_port_refuses_unqualified_loads_for_its_own_target(
+        tmp_path, monkeypatch, route):
+    """The refusal must not depend on the receiver identity having changed (#8273)."""
+    import headless_cast_helper as helper
+
+    port = _reserved_port(tmp_path, monkeypatch, "12345678123442348234123456789abc")
+    monkeypatch.setattr(helper, "verify_target_uuid", lambda *_: None)
+    reached = []
+
+    def record(name):
+        return lambda *a, **kw: reached.append(name) or True
+
+    for name in ("_attach", "_connect", "_load", "_load_youtube"):
+        monkeypatch.setattr(port, name, record(name))
+    if route == "youtube":
+        accepted = port.load(native_youtube.item("dQw4w9WgXcQ"))
+    else:
+        accepted = port.load_recovery("/films/movie.mkv", 30.0, {
+            "receiver_session_id": "app-session", "media_session_id": 7,
+            "content_id": "http://host/movie-old.m3u8"})
+    assert not reached
+    assert accepted is False
+
+
+def test_reserved_real_port_binds_guard_to_hls_helper_and_refuses_retarget(tmp_path, monkeypatch):
+    import headless_cast_helper as helper
+
+    target = "12345678123442348234123456789abc"
+    port = _reserved_port(tmp_path, monkeypatch, target)
     seen = []
     monkeypatch.setattr(helper, "verify_target_uuid", lambda host, uuid: seen.append((host, uuid)))
     monkeypatch.setattr(port, "_attach", lambda: "TV")
@@ -276,4 +309,4 @@ def test_reserved_real_port_binds_guard_to_hls_helper_and_refuses_retarget(tmp_p
     assert not port.pause() and not port.stop()
     assert not port.control_external("stop")
     assert not sent
-    assert not port.load("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    assert not port.load(native_youtube.item("dQw4w9WgXcQ"))
