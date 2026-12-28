@@ -21,7 +21,7 @@ def put(root, name, text):
 
 def test_a_checkout_without_sources_says_not_measured_in_every_row(tmp_path):
     table = board.rows(tmp_path)
-    assert len(table) == 6
+    assert len(table) == 7
     assert all(value == measured == "not measured" for _, value, measured, _ in table)
 
 
@@ -32,10 +32,13 @@ def test_every_row_from_fixture_inputs(tmp_path):
                         ("first_segment", "1.8"), ("clean_install", "linux 5/5")):
         put(tmp_path, f"data/scoreboard/{name}.json",
             json.dumps({"measured": "2026-12-20", "value": value}))
+    put(tmp_path, "data/mesh_basics.yml", 'measured: "2026-12-22"\npromises:\n'
+        "  - {id: a, status: proven}\n  - {id: b, status: partial}\n  - {id: c, status: unproven}\n")
     board.refresh(tmp_path, ["2026-12-14T09:00:00Z", "2026-11-30T00:00:00Z"], date(2026, 12, 24))
     assert [row[1:3] for row in board.rows(tmp_path)] == [
         ("2", "2026-12-03"), ("2 of 2", "2026-12-20"), ("11/13", "2026-12-20"),
-        ("1.8", "2026-12-20"), ("linux 5/5", "2026-12-20"), ("2, oldest 24 days", "2026-12-24")]
+        ("1.8", "2026-12-20"), ("linux 5/5", "2026-12-20"), ("2, oldest 24 days", "2026-12-24"),
+        ("1 of 3", "2026-12-22")]
 
 
 def test_check_fails_only_when_a_source_changed_without_a_render(tmp_path):
