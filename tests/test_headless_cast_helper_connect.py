@@ -299,14 +299,8 @@ RECOVERY_GUARD = ('{"receiver_session_id": "app-session", "media_session_id": 7,
                   '"content_id": "http://host/movie-old.m3u8"}')
 
 
-@pytest.mark.parametrize("scope, reason", [
-    ([], "scoped Cast helper requires target UUID"),
-    (["--sc-recovery-guard", RECOVERY_GUARD], "scoped Cast helper requires target UUID"),
-    (["--sc-target-uuid", "12345678123442348234123456789abc",
-      "--sc-recovery-guard", RECOVERY_GUARD], "scoped recovery LOAD is not qualified"),
-], ids=["no-target", "guard-without-target", "target-with-guard"])
-def test_scoped_helper_refuses_unqualified_route_before_connection(
-        monkeypatch, capsys, scope, reason):
+def _scoped_refusal(monkeypatch, capsys, scope):
+    """Run a scoped helper against a fake receiver: (status, effects reached, stderr)."""
     from types import SimpleNamespace
     import sys
     import headless_cast_helper as h
@@ -322,8 +316,24 @@ def test_scoped_helper_refuses_unqualified_route_before_connection(
             media_controller=SimpleNamespace())))
     monkeypatch.setitem(sys.modules, "pychromecast.error", SimpleNamespace(NotConnected=Down))
     rc = h.main(["127.0.0.1:8009", *scope, "-d", "TV", "cast", "http://host/movie.m3u8"])
+    return rc, touched, capsys.readouterr().err
+
+
+def test_scoped_helper_refuses_missing_target_before_connection(monkeypatch, capsys):
+    rc, touched, err = _scoped_refusal(monkeypatch, capsys, [])
     assert touched == []
-    assert rc == 1 and reason in capsys.readouterr().err
+    assert rc == 1 and "scoped Cast helper requires target UUID" in err
+
+
+@pytest.mark.parametrize("scope, reason", [
+    (["--sc-recovery-guard", RECOVERY_GUARD], "scoped Cast helper requires target UUID"),
+    (["--sc-target-uuid", "12345678123442348234123456789abc",
+      "--sc-recovery-guard", RECOVERY_GUARD], "scoped recovery LOAD is not qualified"),
+], ids=["guard-without-target", "target-with-guard"])
+def test_scoped_helper_refuses_recovery_guard_before_connection(monkeypatch, capsys, scope, reason):
+    rc, touched, err = _scoped_refusal(monkeypatch, capsys, scope)
+    assert touched == []
+    assert rc == 1 and reason in err
 
 
 @pytest.mark.parametrize("observed", [None, "22345678123442348234123456789abc",
