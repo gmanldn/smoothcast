@@ -125,20 +125,21 @@ def start_held_repair(agent) -> int | None:
                                 "--label", "sc-integration-ready", "--limit", "1000", "--json",
                                 "number,headRefName,headRefOid,baseRefName,state,isCrossRepository,"
                                 "isDraft,labels,autoMergeRequest,statusCheckRollup")
-        for ticket, pr, branch, head in held_candidates(rows):
-            try:
-                if not handed_back(agent.issue_comments(ticket), pr, head):
-                    continue
-                expected = (pr, branch, head)
-                if agent_adopt.inspect(agent, ticket, expected=expected) != expected:
-                    continue
-            except (agent_adopt.Refused, agent.td.DigestError, OSError, subprocess.SubprocessError) as exc:
-                print(f"held PR #{pr}: deferred ({exc})")
-                continue
-            print(f"repair-first: adopt held PR #{pr} for issue #{ticket} at {head[:12]}")
-            # Once a claim is attempted, never fall through after an uncertain result.
-            return agent_adopt.run(agent, agent.argparse.Namespace(
-                number=ticket, why=f"coordinator handed back held PR #{pr}", expected_repair=expected))
     except (agent.td.DigestError, OSError, subprocess.SubprocessError) as exc:
         print(f"held PR discovery deferred: {exc}")
+        return None
+    for ticket, pr, branch, head in held_candidates(rows):
+        try:
+            if not handed_back(agent.issue_comments(ticket), pr, head):
+                continue
+            expected = (pr, branch, head)
+            if agent_adopt.inspect(agent, ticket, expected=expected) != expected:
+                continue
+        except (agent_adopt.Refused, agent.td.DigestError, OSError, subprocess.SubprocessError) as exc:
+            print(f"held PR #{pr}: deferred ({exc})")
+            continue
+        print(f"repair-first: adopt held PR #{pr} for issue #{ticket} at {head[:12]}")
+        # After claim attempt, no discovery catch may allow ordinary dispatch.
+        return agent_adopt.run(agent, agent.argparse.Namespace(
+            number=ticket, why=f"coordinator handed back held PR #{pr}", expected_repair=expected))
     return None
