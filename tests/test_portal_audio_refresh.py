@@ -60,7 +60,7 @@ SCENARIO
 """
 
 
-def _node(scenario: str) -> None:
+def _check_node(scenario: str) -> None:
     if not shutil.which("node"):
         pytest.skip("node is not installed")
     body = SCRIPT.split("// AUDIO_REFRESH_BEGIN", 1)[1].split("// AUDIO_REFRESH_END", 1)[0]
@@ -70,7 +70,7 @@ def _node(scenario: str) -> None:
 
 
 def test_another_persons_sound_change_is_read_once_and_only_changed_controls_are_written():
-    _node(r"""
+    _check_node(r"""
 server.eq_bands="peak 1000 4 1 on";server.compressor_preset="custom";server.eq_bypass=true;
 status("r2");await settle();status("r2");await settle();
 assert.equal(bands.value,"peak 1000 4 1 on");assert.equal(preset.value,"custom");assert.equal(bypass.checked,true);
@@ -81,7 +81,7 @@ assert.deepEqual(confirmedEq,{preset:"custom",bands:"peak 1000 4 1 on",bypass:tr
 
 
 def test_an_idle_page_makes_no_request_and_no_redraw():
-    _node(r"""
+    _check_node(r"""
 for(let i=0;i<50;i++){status("r1");await settle()}
 status(undefined);await settle();
 assert.equal(fetches,0);assert.equal(syncs,0);assert.deepEqual(writes,[]);
@@ -91,7 +91,7 @@ assert.equal(fetches,1);assert.equal(syncs,0,"the same values draw nothing");ass
 
 
 def test_a_drag_is_left_alone_and_catches_up_on_release():
-    _node(r"""
+    _check_node(r"""
 emit("pointerdown",{target:bass,pointerId:7});
 assert.equal(window.scControlHeld(bass),true);
 server.strip_bass=3;status("r2");await settle();
@@ -107,7 +107,7 @@ assert.equal(bass.value,"5");
 
 
 def test_a_drag_that_starts_while_the_answer_is_on_its_way_still_wins():
-    _node(r"""
+    _check_node(r"""
 let open;gate=new Promise(done=>{open=done});
 server.strip_bass=3;status("r2");await settle();assert.equal(fetches,1);
 emit("pointerdown",{target:bass,pointerId:7});open();await settle();
@@ -117,7 +117,7 @@ emit("pointerup",{target:bass,pointerId:7});await settle();assert.equal(bass.val
 
 
 def test_half_typed_text_stays_while_the_other_controls_follow():
-    _node(r"""
+    _check_node(r"""
 document.activeElement=bands;bands.value="half ty";emit("input",{target:bands});writes.length=0;
 server.eq_bands="theirs";server.compressor_preset="custom";
 status("r2");await settle();status("r2");await settle();
@@ -131,7 +131,7 @@ server.eq_bands="later";status("r3");await settle();assert.equal(bands.value,"la
 
 
 def test_a_focused_list_may_be_open_so_it_catches_up_on_blur():
-    _node(r"""
+    _check_node(r"""
 document.activeElement=preset;assert.equal(window.scControlHeld(preset),true);
 server.compressor_preset="custom";server.strip_bass=3;
 status("r2");await settle();status("r2");await settle();
@@ -146,7 +146,7 @@ syncs=0;emit("focusout",{target:preset});await settle();assert.equal(syncs,1);
 
 
 def test_an_answer_older_than_this_pages_own_save_is_never_shown():
-    _node(r"""
+    _check_node(r"""
 let open;gate=new Promise(done=>{open=done});
 server.strip_bass=3;status("r2");await settle();
 hostSettingsRenders++;bass.value="6";server.strip_bass=6;writes.length=0; // our own save answered meanwhile
@@ -159,7 +159,7 @@ hostSettingsWrites=0;status();await settle();assert.equal(bass.value,"7");
 
 
 def test_a_failed_read_waits_before_it_tries_again():
-    _node(r"""
+    _check_node(r"""
 ok=false;server.strip_bass=3;status("r2");await settle();status("r2");await settle();
 assert.equal(fetches,1);assert.equal(bass.value,"0");
 ok=true;clock=10001;status("r2");await settle();assert.equal(bass.value,"3");
@@ -167,8 +167,8 @@ ok=true;clock=10001;status("r2");await settle();assert.equal(bass.value,"3");
 
 
 def test_the_panel_mirror_left_focused_follows_unless_it_is_in_hand():
-    from test_portal_audio_panel import _node as panel
-    panel(r"""
+    from test_portal_audio_panel import _node as check_panel
+    check_panel(r"""
 const real=add("hostSetting-audio",{value:"dialogue"});let held=true;
 window.scControlHeld=()=>held;
 host.hidden=false;document.activeElement=profile;profile.value="night";window.scAudioTabSync();flush();
