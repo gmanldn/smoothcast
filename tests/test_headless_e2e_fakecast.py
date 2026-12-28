@@ -735,15 +735,15 @@ def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(refuse
     assert main.status()["room"]["playback"]["owner"] is None
 
 
-def kill_own_encoders(root: Path) -> None:
-    """Kill the sandbox's FFmpeg processes, on Linux, macOS and Windows."""
+def kill_own_encoders(root: Path, politely: bool = False) -> None:
+    """Kill the sandbox's FFmpeg processes, on Linux, macOS and Windows; politely sends SIGTERM."""
     for process in psutil.process_iter(["cmdline"]):
         try:
             argv = process.info["cmdline"] or []
             if (argv and Path(argv[0]).name.casefold().removesuffix(".exe") == "ffmpeg"
                     and any(os.path.normcase(str(root)) in os.path.normcase(a)
                             for a in argv)):
-                process.kill()
+                (process.terminate if politely else process.kill)()
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
 
@@ -798,6 +798,27 @@ def test_encoder_death_after_playing_is_reported(auto_advance_service):
     kill_own_encoders(service.sandbox.root)
     assert until(lambda: status().get("last_error") == "The media converter stopped unexpectedly.",
                  TRANSPORT_WAIT), service.failure()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot ask FFmpeg to finish its playlist")
+def test_an_encoder_ended_politely_mid_play_is_not_a_finished_item(auto_advance_service):
+    """#8953: on SIGTERM FFmpeg closes the playlist, so the receiver plays out and reports FINISHED."""
+    service = auto_advance_service
+    service.receiver.follow_live = True   # play on to the end of the playlist, as a TV does
+    clip = e2e.tiny_wav(service.sandbox.media / "polite.wav", 3600.0, rate=8000)
+    assert service.play(clip)["accepted"] is True
+    assert until(lambda: service.calls("LOAD"), LOAD_WAIT)
+    portal = service.client
+    portal.login()
+    status = PacedPortalStatus(portal)
+    assert until(lambda: (lambda doc: doc.get("state") == "PLAYING" and not doc.get("starting"))(status()),
+                 LOAD_WAIT), service.failure()
+    assert own_processes(service.sandbox.root, "ffmpeg"), "the encoder had already finished"
+    kill_own_encoders(service.sandbox.root, politely=True)
+    assert until(lambda: not own_processes(service.sandbox.root, "ffmpeg"), TRANSPORT_WAIT)
+    assert until(lambda: status().get("last_error", "").startswith("Playback ended early"),
+                 TRANSPORT_WAIT), service.failure()
+    assert until(lambda: status().get("cast_recovery"), TRANSPORT_WAIT), "nothing offers the rest"
 
 
 # -- 4: authenticated portal: runs today ---------------------------------------------------

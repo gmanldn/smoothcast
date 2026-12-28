@@ -9,6 +9,7 @@ Pure functions over a JSON file; only the serial coordinator writes it.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -29,6 +30,28 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 _NEW_HIT = re.compile(r"NEW ratchet hit, holding the PR: (\S+)")
 _WEAK_HIT = re.compile(r"^(tests/[\w./-]+\.py):\d+: \[[\w-]+\] ")
 _STAMP = re.compile(r"^.*?\d{4}-\d\d-\d\dT[\d:.]+Z ?")
+
+
+_METADATA_TREE_REFUSAL = "source tree changes generated metadata:"
+
+
+def metadata_policy_id() -> str | None:
+    """Pin the trusted coordinator code identity once per process, not per PR."""
+    try:
+        with Path(__file__).with_name("integration_queue.py").open("rb") as stream:
+            source = stream.read(1_000_001)
+    except OSError:
+        return None
+    return hashlib.sha256(source).hexdigest() if 0 < len(source) <= 1_000_000 else None
+
+
+_METADATA_POLICY_ID = metadata_policy_id()
+
+
+def is_metadata_tree_hold(entry: dict) -> bool:
+    reason = entry.get("reason")
+    return (isinstance(reason, str) and reason.startswith(_METADATA_TREE_REFUSAL)
+            and not any(key in entry for key in ("approvals", "retirements", "hosted")))
 
 
 def load(path: Path | None) -> dict:
@@ -77,6 +100,8 @@ def record(path: Path | None, number: int, head: str, reason: str, now: float, *
         entry["retirements"] = retirements
     if certain:
         entry["certain"] = True
+    if _METADATA_POLICY_ID and is_metadata_tree_hold(entry):
+        entry["metadata_policy_id"] = _METADATA_POLICY_ID
     data[str(number)] = entry
     store(data, path)
     return entry
@@ -119,6 +144,11 @@ def suppressed(path: Path | None, number: int, head: str, now: float) -> dict | 
     if (not isinstance(entry, dict) or entry.get("head") != head
             or not isinstance(entry.get("last"), (int, float))
             or now - entry["last"] >= delay(entry)):
+        return None
+    # A verdict from older coordinator code is not evidence under the new
+    # policy. Re-run the normal checks; record() pins a renewed refusal.
+    if (_METADATA_POLICY_ID and is_metadata_tree_hold(entry)
+            and entry.get("metadata_policy_id") != _METADATA_POLICY_ID):
         return None
     return entry
 
