@@ -268,26 +268,27 @@ def _windows_children(identity: Identity) -> list:
         if float(leader.create_time()) != identity.created_at:
             return []
         children = leader.children(recursive=True)
-    except Exception:  # noqa: BLE001 - an unreadable tree names no child to end
+    except (ps.Error, OSError):  # an unreadable tree names no child to end
         return []
     own = []
     for child in children:
         try:
             if child.username() == identity.username:
                 own.append(child)
-        except Exception:  # noqa: BLE001 - an unreadable child is never signalled
+        except (ps.Error, OSError):  # an unreadable child is never signalled
             continue
     return own
 
 
 def _end_children(children: list, deadline: float) -> None:
     """End each child; psutil refuses if its PID now names another process."""
+    ps = _psutil()
     for act in (lambda child: child.kill(),
                 lambda child: child.wait(timeout=max(0.0, deadline - time.monotonic()))):
         for child in children:
             try:
                 act(child)
-            except Exception:  # noqa: BLE001 - gone, refused or slow: go on to the next
+            except (ps.Error, OSError):  # gone, refused or slow: go on to the next
                 continue
 
 
