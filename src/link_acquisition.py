@@ -1275,12 +1275,31 @@ class CommandProvider:
             if kept is None:
                 raise
             return kept
+        sent: set[str] = set()
+
         def publish_current(source, rows):
             require_current()
-            on_source(source, rows)
+            fresh = []
+            for row in rows:
+                if len(sent) >= limit:
+                    break
+                if row["id"] not in sent:
+                    sent.add(row["id"])
+                    fresh.append(row.copy())
+            if fresh:
+                on_source(source, fresh)
 
         publisher_scope = None
         publisher_future = None
+        publisher_answer = None
+
+        def collect_publisher():
+            nonlocal publisher_answer
+            if (publisher_answer is None and publisher_future is not None
+                    and publisher_future.done() and not publisher_future.cancelled()):
+                publisher_answer = publisher_future.result() or ([], False)
+                if on_source is not None:
+                    publish_current("webtorrent", publisher_answer[0])
         try:
             require_current()
             if publisher_matches:
@@ -1291,23 +1310,21 @@ class CommandProvider:
                 publisher_future = runtime.submit("catalogue", scope, lambda worker_scope:
                     self._publisher_results(publisher_matches,
                                             lambda: cancelled() or worker_scope.revoked, deadline))
+            options = {"on_wait": collect_publisher} if publisher_matches and on_source is not None else {}
             rows, complete = self._addon_lane(
-                text, addons, cancelled, publish_current if on_source is not None else None, limit)()
+                text, addons, cancelled, publish_current if on_source is not None else None, limit, **options)()
+            addon_complete = complete
+            publisher_complete = True
             if publisher_matches:
                 # Independent bounded lane. Keep good addon results if the publisher
                 # fails, and prefer authenticated publisher identity for duplicate hashes.
                 publisher_rows, publisher_complete = [], False
                 if publisher_future is not None:
                     wait([publisher_future], timeout=max(0.0, deadline - time.monotonic()))
-                    if publisher_future.done() and not publisher_future.cancelled():
-                        answer = publisher_future.result()
-                        if answer is not None:
-                            publisher_rows, publisher_complete = answer
+                    collect_publisher()
+                    if publisher_answer is not None:
+                        publisher_rows, publisher_complete = publisher_answer
                 require_current()
-                seen = {row["id"] for row in rows}
-                fresh = [row for row in publisher_rows if row["id"] not in seen][:max(0, limit-len(seen))]
-                if on_source is not None and fresh:
-                    publish_current("webtorrent", [row.copy() for row in fresh])
                 merged = {row["id"]: row for row in rows}
                 merged.update((row["id"], row) for row in publisher_rows)
                 rows = list(merged.values())
@@ -1328,6 +1345,9 @@ class CommandProvider:
         require_current()
         found = MagnetSearchResults(rows)
         found.complete = complete
+        if not publisher_complete:
+            found.reason = ("The reviewed open-film provider did not complete; some results may be missing."
+                            if addon_complete else "The reviewed open-film provider and some addons did not complete.")
         self._measure_seeds(found, policy, cancelled)
         require_current()
         found.sort(key=lambda row: find_query.title_order(text, row.get("title")))
@@ -1360,7 +1380,7 @@ class CommandProvider:
                          "seeders": None, "seed_provenance": "unknown"})
         return rows, complete
 
-    def _addon_lane(self, text: str, addons: list[dict], cancelled, on_source, cap: int):
+    def _addon_lane(self, text: str, addons: list[dict], cancelled, on_source, cap: int, *, on_wait=None):
         """Ask the host's Stremio addons on their own lane (#9462).
 
         Returns a call that waits for ``(rows, complete)``; it never raises for an
@@ -1407,11 +1427,23 @@ class CommandProvider:
                     if future is not None:
                         until = deadline + 1
                         future.add_done_callback(lambda _: arrived.put(None))
-                        try:
-                            while (batch := arrived.get(timeout=max(0.0, until - time.monotonic()))) is not None:
-                                relay(batch)
-                        except queue.Empty:
-                            pass
+                        while not cancelled():
+                            remaining = until - time.monotonic()
+                            if remaining <= 0:
+                                break
+                            if on_wait is not None:
+                                on_wait()
+                            try:
+                                batch = arrived.get(timeout=min(0.05, remaining) if on_wait is not None else remaining)
+                            except queue.Empty:
+                                if on_wait is not None:
+                                    continue
+                                break
+                            if batch is None:
+                                break
+                            relay(batch)
+                        if on_wait is not None:
+                            on_wait()
                         if future.done() and not future.cancelled():
                             result = future.result()
                             # Runtime.submit can return None after a worker failure
