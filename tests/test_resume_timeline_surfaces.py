@@ -4,6 +4,7 @@ import subprocess
 
 import pytest
 
+import js_slice
 import portal
 import portal_mesh_panel
 import portal_screen_page
@@ -17,8 +18,8 @@ def _assert_node(program):
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_room_playback_names_resume_position_and_length_for_our_cast_only():
     page = portal._HTML
-    target = page[page.index("function playbackFeedback("):page.index("let networkActivityKey")]
-    origin = page[page.index("function sourceResumeStart(s)"):page.index("function renderTimelineStart(")]
+    target = js_slice.functions(page, "playbackFeedback", "quickCastDestinationCopy", "roomTimelineCopy", "renderQueueDestination")
+    origin = js_slice.functions(page, "sourceResumeStart")
     _assert_node(r'''
 const assert=require("node:assert/strict"),nodes={};
 const $=id=>nodes[id]??={textContent:"",hidden:false};

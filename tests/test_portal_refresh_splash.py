@@ -1,4 +1,5 @@
 """Splash readiness contract: cold loads, stale recovery, no premature login."""
+import js_slice
 import runpy
 import shutil
 import subprocess
@@ -149,9 +150,7 @@ assert.equal(reloads,1);assert.equal(saved,1);assert.equal(shows,0);
 def test_session_restore_never_treats_transient_failure_as_expiry():
     if not shutil.which("node"):
         raise unittest.SkipTest("requires Node.js")
-    start = JS.index("  async function restoreSession(){")
-    end = JS.index("  function restore(){", start)
-    source = JS[start:end]
+    source = js_slice.functions(JS, "restoreSession")
     harness = r"""
 const assert=require("node:assert/strict");
 const SESSION_RESTORE_RETRY_MS=[500,1000,2000,3000];
@@ -181,8 +180,7 @@ const response=(status,data)=>({response:{status,ok:status===200},data});
 
 
 def test_login_deadline_releases_stalled_request():
-    start = JS.index("async function post(")
-    source = JS[start:JS.index("const keepScreenOn=", start)]
+    source = js_slice.functions(JS, "post", "postWhenAllowed", "postMagnetStream")
     harness = r"""
 const assert=require("node:assert/strict");
 const stalePage=false,csrf="",clientHeaders={};
@@ -625,7 +623,7 @@ def test_launcher_refresh_reuses_shared_reload_fences_and_grace():
     """A launcher heartbeat cannot discard a local file or mask a live room."""
     if not shutil.which("node"):
         raise unittest.SkipTest("requires Node.js")
-    guard = JS[JS.index("function retainedLocalFile(){"):JS.index("function flipForward(){")]
+    guard = js_slice.functions(JS, "retainedLocalFile", "localWatching", "reloadBlocked", "reloadWithGrace")
     launcher = runpy.run_path(str(ROOT / "src/portal_launcher_tab.py"))["SCRIPT"]
     harness = r"""
 const assert=require("node:assert/strict");
