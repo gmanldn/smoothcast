@@ -245,7 +245,7 @@ def test_a_malformed_neighbour_is_refused(room, beside):
     assert "".join(room._queue_paths()) == ITEMS
 
 
-@pytest.mark.skipif(SCALE > 1, reason="the five-second budget is for the normal example count")
+@pytest.mark.skipif(SCALE > 1, reason="opt-in scale: set SMOOTHCAST_PROPERTY_SCALE=20 for deeper cases")
 def test_the_normal_run_takes_under_five_seconds_of_processor_time():
     """Processor time, not the clock: a busy machine must not fail this. Runs last in the file."""
     assert sum(_spent.values()) < 5, _spent
