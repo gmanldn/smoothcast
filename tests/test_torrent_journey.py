@@ -418,7 +418,7 @@ def test_reviewed_publisher_search_to_verified_queue_without_stream_addon(room, 
     digest = acquisition.parse_link(expected).identity
     raw, _, _ = room.swarm.torrents[expected][:3]
     monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (("Fixture Open Film", "fixture", digest),))
-    monkeypatch.setattr(acquisition.stremio_addons.Registry, "active", lambda self: [
+    monkeypatch.setattr(acquisition.stremio_addons.Registry(), "active", lambda: [
         {"url": "https://streams.example.org/manifest.json", "on": True, "manifest": {
             "id": "fixture", "name": "Fixture", "version": "", "search": [],
             "stream": {"types": ["movie"], "prefixes": []}}}] if with_addon else [])
