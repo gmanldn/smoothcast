@@ -487,9 +487,7 @@ def prepare(base, head, branch):
         source = parents[0]
         if subject == RECOVERY_SUBJECT:
             validate_recovery(head, source)
-        elif (git("diff", "--name-only", source, head) != VERSION_PATH
-                or git("show", f"{head}:{VERSION_PATH}") !=
-                shipment_source(git("show", f"{source}:{VERSION_PATH}"), source).strip()):
+        elif not published_allocation(head):
             raise SourceRefused("not an exact generated allocation")
     common, version_blob = source_merge_plan(base, source, repair=True)
     if common == base and version_blob is None:
