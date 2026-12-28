@@ -20,6 +20,7 @@ import time
 import settings
 from portal_errors import PortalRequestError, QUEUE_NOT_SAVED
 import room_store
+import portal_queue_http
 import portal_uploads
 from queue_component import QueueComponent
 import queue_duplicate
@@ -664,6 +665,8 @@ class PortalQueueController:
                 w._remove_queue(index)
             w._portal_observe_queue()
             return "Removed from the queue."
+        if operation == "queue_move" and portal_queue_http.is_neighbour_move(payload):
+            return self._portal_move_beside(payload)
         if operation in {"queue_move", "queue_next"}:
             revision = w._portal_check_queue_revision(payload)
             item_id, position = payload.get("id"), payload.get("position")
@@ -805,6 +808,41 @@ class PortalQueueController:
                 w.on_prev()
             return "Playback command sent; the dashboard will refresh with the TV or speaker's state."
         return None
+
+    def _portal_move_beside(self, payload: dict) -> portal_queue_http.MoveNotice:
+        """Move one item next to a neighbour, whatever else changed meanwhile (#9371)."""
+        w = self.w
+        neighbours = portal_queue_http.move_neighbours(payload)
+        if neighbours is None:
+            raise PortalRequestError(400, "Name one other queue item to move before or after")
+        w._portal_observe_queue()
+        item = w.queue[w._portal_queue_index(payload.get("id"))]
+        paths = {portal_queue_id(path): path for path in w.queue}
+        # An ID with no row stays as it is: it matches no path, so the store skips it.
+        beside = [(side, paths.get(ident, ident)) for side, ident in neighbours]
+        selected = getattr(w, "selected_index", None)
+        selected_path = w.queue[selected] if selected is not None and 0 <= selected < len(w.queue) else None
+        key = payload.get("_portal_command_key") or secrets.token_hex(8)
+        service = getattr(w, "_room_service", None)
+        if service is not None:
+            result = service.command({"kind": "move", "key": key, "item": item, "beside": beside})
+            reason = "" if result["ok"] else result["reason"]
+            if reason in QUEUE_NOT_SAVED:
+                raise PortalRequestError(503, QUEUE_NOT_SAVED[reason])
+            if reason == "unknown_item":
+                raise PortalRequestError(404, "That queue item is no longer here")
+            if reason and reason != "neighbour_gone":
+                raise PortalRequestError(400, "That queue item could not be moved")
+        else:
+            position = room_store.index_beside(w.queue, item, beside)
+            reason = "neighbour_gone" if position is None else ""
+            store_for(w).submit(key, "move", w.queue.index(item), -1 if position is None else position)
+        if reason:
+            return portal_queue_http.MoveNotice(portal_queue_http.MOVE_KEPT_PLACE, False)
+        w.selected_index = w.queue.index(selected_path) if selected_path in w.queue else None
+        w._rebuild_queue()
+        w._portal_observe_queue()
+        return portal_queue_http.MoveNotice("Queue order updated.", True)
 
     def _portal_batch_queue_action(self, operation: str, payload: dict) -> str:
         """Resolve all selected opaque IDs against one revision and commit once."""

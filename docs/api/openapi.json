@@ -6,11 +6,40 @@
           "action": {
             "type": "string"
           },
+          "after_id": {
+            "description": "queue_move: land directly below this item; no queue_revision needed",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "before_id": {
+            "description": "queue_move: land directly above this item; no queue_revision needed",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
           "key": {
             "pattern": "^qh:[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "next_id": {
+            "description": "queue_move fallback: the item below the drop",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "position": {
+            "description": "queue_move by place; needs queue_revision",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "prev_id": {
+            "description": "queue_move fallback: the item above the drop",
+            "maxLength": 64,
+            "minLength": 1,
             "type": "string"
           },
           "queue_command_id": {

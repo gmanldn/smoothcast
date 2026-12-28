@@ -45,6 +45,19 @@ def _int(payload: dict, name: str, default):
     return value if (value is default or (isinstance(value, int) and not isinstance(value, bool))) else None
 
 
+def _beside(payload: dict) -> tuple[tuple[str, str], ...] | None:
+    """A move's neighbour choices, best first; None when malformed (#9371)."""
+    value = payload.get("beside", ())
+    if not isinstance(value, (list, tuple)) or len(value) > 3:
+        return None
+    for choice in value:
+        if (not isinstance(choice, (list, tuple)) or len(choice) != 2
+                or choice[0] not in ("before", "after")
+                or not isinstance(choice[1], str) or not 1 <= len(choice[1]) <= MAX_ITEM):
+            return None
+    return tuple((side, item) for side, item in value)
+
+
 def _position(payload: dict) -> float | None:
     value = payload.get("position")
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -241,13 +254,16 @@ class RoomService:
             return self._reject("bad_payload")
         item, title, owner = fields["item"] or "", fields["title"] or "", fields["owner"] or ""  # None rejected above
         receiver = fields["receiver"] or ""
+        beside = _beside(payload)
+        if beside is None or (beside and kind != "move"):
+            return self._reject("bad_payload")
         position = _position(payload) if kind == "report" else None
         if kind in {"attach_poller", "detach_poller", "report"} and not receiver:
             return self._reject("bad_payload")
         if kind == "report" and position is None:
             return self._reject("bad_payload")
         if kind in QUEUE_KINDS:
-            result, revision = self._queue_command(rs.Command(kind, key, item, title, index, base))
+            result, revision = self._queue_command(rs.Command(kind, key, item, title, index, base, beside))
         elif kind in PLAYBACK_KINDS:
             with self._lock:
                 result = self._playback(kind, key, owner, receiver, item, position, base)
@@ -266,7 +282,7 @@ class RoomService:
                 if backend is not None:
                     result = self._live_queue_command(backend, command.kind, command.key,
                                                       command.item, command.index,
-                                                      command.base_revision)
+                                                      command.base_revision, command.beside)
                 else:
                     result = self.queue.submit(command, wait=False)
                 self.successors.note(before, self._queue_paths())
@@ -319,7 +335,7 @@ class RoomService:
         return [item for item, _title in self.queue.queue]
 
     def _live_queue_command(self, queue: QueuePort, kind: str, key: str, item: str,
-                            index: int, base: int | None):
+                            index: int, base: int | None, beside=()):
         """Translate the JSON queue command to the app's shared path-list store."""
         snapshot = queue.snapshot()
         items = snapshot.items
@@ -351,6 +367,12 @@ class RoomService:
             if item not in items:
                 queue.submit(key, "move", -1, index, expected_revision=base)
                 return types.SimpleNamespace(ok=False, reason="unknown_item", duplicate=False)
+            if beside:
+                target = rs.index_beside(items, item, beside)
+                if target is None:
+                    queue.submit(key, "move", -1, -1, expected_revision=base)
+                    return types.SimpleNamespace(ok=False, reason="neighbour_gone", duplicate=False)
+                index = target
             if not 0 <= index < len(items):
                 queue.submit(key, "move", items.index(item), index, expected_revision=base)
                 return types.SimpleNamespace(ok=False, reason="bad_index", duplicate=False)
