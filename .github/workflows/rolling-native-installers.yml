@@ -1,0 +1,26 @@
+name: Rolling native installers
+# Rolling test artifacts only; never tag, move main or publish stable releases.
+on:
+  push:
+    branches: [develop]
+    paths:
+      - src/version.py
+      - .github/workflows/rolling-native-installers.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+# Keep the active build intact; GitHub replaces superseded pending runs.
+concurrency:
+  group: rolling-native-installers-develop
+  cancel-in-progress: false
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/develop'
+    uses: ./.github/workflows/package.yml
+    with:
+      windows_only: true
+  debian:
+    if: github.ref == 'refs/heads/develop'
+    uses: ./.github/workflows/debian-test-deb.yml
+    with:
+      expected_sha: ${{ github.sha }}
