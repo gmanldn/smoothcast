@@ -24,6 +24,7 @@ import cache_privacy
 import early_cast_policy
 import error_log
 import growing_http
+import guest_upload_tidy
 import media_catalogue
 import mp4_index
 from portal_upload_identity import (  # noqa: F401 - re-exported
@@ -260,6 +261,8 @@ class UploadManager:
         self._clock = clock
         self._early_cast_min_bytes = max(0, int(early_cast_min_bytes))
         self._active_playback_path = active_playback_path
+        # The room's Up Next as it is now. Without it no guest upload is tidied (#10057).
+        self.live_queue: Callable[[], list[str]] | None = None
         # receiving(event, path, title, size): 'add' at create, 'drop' on cancel/expiry.
         self._receiving: Callable[[str, Path, str, int], None] | None = None
         self._uploads: dict[str, _Upload] = {}
@@ -422,6 +425,7 @@ class UploadManager:
                 # catalogue pin would exempt all of them forever. Completed
                 # files age out unless a queue, playback or pending pin holds them.
                 self._remove_stale_completed(pinned)
+                guest_upload_tidy.sweep(self, pinned)
         finally:
             self._lock.release()
 
@@ -1869,6 +1873,7 @@ class UploadManager:
             self._remove_metadata(upload.upload_id)
             raise UploadError(404, "Upload access was removed", code="upload.not_found")
         upload.receipt_saved = True
+        guest_upload_tidy.mark(self.root, upload)
 
     def finish_dispatch(self, owner: str, upload_id: str, *, accepted: bool) -> None:
         upload = self._get(owner, upload_id)

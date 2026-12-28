@@ -715,7 +715,7 @@ A growing upload may start casting when its container is progressively readable 
 
 #### Limits
 
-Three active uploads, a 512 MiB free-space reserve, staging in a mode-0700 directory with mode-0600 partial files. Audio uploads are limited to 512 MiB and 24 hours and must probe as a readable audio-only stream. Partials older than 24 hours are removed.
+Three active uploads, a 512 MiB free-space reserve, staging in a mode-0700 directory with mode-0600 partial files. Audio uploads are limited to 512 MiB and 24 hours and must probe as a readable audio-only stream. Partials older than seven days are removed. A finished file that a guest uploaded is deleted overnight, after 04:00 on this computer, unless it is still in Up Next or playing. Files uploaded by the host, and guest files from versions that did not record who uploaded them, are not part of this; they go after 14 days without use, unless queued or playing.
 
 > **Qualification.** Queue-only uploads persist a private sidecar at each durable checkpoint, but re-binding a browser to its upload after a full host restart is not yet wired (#568). A RAM-backed benchmark is recorded; disk-backed and real Wi-Fi throughput are unmeasured. The next-generation mesh transfer contract (`transfer_session.py`) is defined but not yet the live API (#569).
 
