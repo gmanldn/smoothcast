@@ -19,6 +19,7 @@ import portal_external_identify
 import portal_host_receivers
 import portal_sender_http
 import portal_transcript
+import settings_catalog
 from cast_portal_queue import PortalQueueController
 from portal_errors import PortalRequestError
 from settings import RoomSettings
@@ -160,8 +161,13 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
                     # Retry an earlier unconfirmed write, even if the in-memory name is unchanged.
                     self._save(self.cfg)
                 return renamed
+            sound = settings_catalog.audio_revision(self.cfg)
             values = portal_host_ops.settings_update(self.cfg, payload, save=self._save)
             self.owner.audio_settings_changed()
+            # Other open pages learn of a sound change now (#10336). Any other save is not announced:
+            # an early status would tell guests that the host had just changed something.
+            if settings_catalog.audio_revision(self.cfg) != sound:
+                self._publish_portal_status()
             return values if guest_keys is None else {k: v for k, v in values.items() if k in guest_keys}
         if operation == "host_receivers":
             return portal_host_receivers.apply(self, payload)

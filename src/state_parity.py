@@ -117,6 +117,8 @@ FIELDS: tuple[StateField, ...] = (
                "never null; false when the preference is unset"),
     StateField("accent", "accent.normalize(self.cfg['accent'])", "accent preset id", "none",
                "never null; defaults to the built-in accent"),
+    StateField("audio_revision", "settings_catalog.audio_revision(self.cfg)", "opaque token", "none",
+               "never null; changes when a shared sound setting changes"),
     StateField("network_activity", "network_activity.portal_entries(...)", "activity entry list",
                "none", "empty list when there is no network activity"),
     StateField("session_id", "self._portal_fence.snapshot()", "fence session id | null", "none",

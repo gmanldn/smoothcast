@@ -127,6 +127,7 @@ DESKTOP_STATE = {
     "can_seek": True,
     "music_autogain": False,
     "accent": "default",
+    "audio_revision": "0123456789abcdef",
     "network_activity": [],
     "can_delay_subtitles": False,
     "can_toggle_subtitles": False,
