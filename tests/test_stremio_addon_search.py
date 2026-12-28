@@ -96,6 +96,27 @@ def test_a_streamed_search_shows_what_is_held_then_asks_again_and_keeps_it_if_th
     assert [r["id"] for r in kept] == [A]
 
 
+@pytest.mark.parametrize("status", [429, 502, 503, 504])
+@pytest.mark.parametrize("stage", ["/catalog/", "/stream/"])
+def test_an_unavailable_addon_never_costs_the_rows_already_shown(provider, monkeypatch, status, stage):
+    """#9443: the real lane, with every reply at one stage refused the way the fetch reports it."""
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+    provider.search_magnets("big buck bunny", lambda: False)
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        if stage in url:
+            raise la.LinkError(status, "unavailable")
+        return _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    streamed = []
+    kept = provider.search_magnets("big buck bunny", lambda: False, on_source=lambda source, found: streamed.append(source))
+    assert streamed == ["retained"]
+    assert [r["id"] for r in kept] == [A] and kept.complete is False
+    assert "did not answer" in la.magnet_search_response(kept)["discovery_error"]
+
+
 def test_one_silent_addon_leaves_the_answer_marked_incomplete_and_not_replayed(provider, monkeypatch):
     _policy(monkeypatch)
     sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))

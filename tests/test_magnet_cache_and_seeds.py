@@ -389,6 +389,17 @@ def test_streamed_refresh_failure_never_returns_rows_no_longer_allowed(monkeypat
     assert refused.value.status == (403 if change == "revoked" else 502)
 
 
+def test_held_rows_are_not_shown_once_the_host_s_magnet_search_is_off(monkeypatch, tmp_path):
+    """#9443: this 503 is the permission and sandbox gate, not an outage, so nothing held is replayed."""
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    monkeypatch.setattr(la.CommandProvider, "magnet_search_available", lambda self: False)
+    with pytest.raises(la.LinkError) as refused:
+        warm["search"]()
+    assert refused.value.status == 503 and warm["events"] == []
+
+
 def test_revoked_or_reconfigured_streamed_search_emits_no_held_rows(monkeypatch, tmp_path):
     import link_acquisition as la
 
