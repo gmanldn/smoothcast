@@ -139,8 +139,8 @@ def _probe(path: Path) -> tuple[dict, bool]:
             "-show_entries", "format=duration,format_name:stream=codec_type,codec_name,width,height,channels",
             "-of", "json", "-i", str(path)]
     try:
-        result = media_probe_runner._ffprobe_cancellable(
-            args, threading.Event(), timeout=12, max_stdout=MAX_PROBE_BYTES)
+        result = media_probe_runner.in_background(
+            media_probe_runner._ffprobe_cancellable, args, threading.Event(), timeout=12, max_stdout=MAX_PROBE_BYTES, wait=60)
         if result.returncode:
             return {"probe_error": "decoder did not recognise this file"}, False
         decoded = json.loads(result.stdout)

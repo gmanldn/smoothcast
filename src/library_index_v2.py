@@ -114,8 +114,8 @@ def probe_tags(path: Path) -> dict:
             "stream_tags=language,title:stream_disposition=default,forced,attached_pic",
             "-of", "json", "-i", str(path)]
     try:
-        result = media_probe_runner._ffprobe_cancellable(
-            args, threading.Event(), timeout=12, max_stdout=256 * 1024)
+        result = media_probe_runner.in_background(
+            media_probe_runner._ffprobe_cancellable, args, threading.Event(), timeout=12, max_stdout=256 * 1024, wait=60)
         if result.returncode:
             return {}
         data = json.loads(result.stdout)
