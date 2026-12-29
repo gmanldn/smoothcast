@@ -93,3 +93,16 @@ def test_a_screen_that_is_playing_cannot_be_taken_over(quiet_quiz):
         taken = button(phone, "Hall TV · In use")
         taken.wait_for()
         assert taken.is_disabled() and "/superquiz/tv" not in tv.page.url
+
+
+def test_cast_to_tv_on_home_opens_the_picker_once_and_reaches_the_tv(quiet_quiz):
+    with party((390, 844)) as (_room, phone, tv):
+        shortcut = phone.page.get_by_role("link", name="Show an existing room on this screen")
+        assert shortcut.get_attribute("href") == "/superquiz/tv"
+        button(phone, "Cast to TV").click()
+        button(phone, "Open room & choose TV").click()      # the picker follows without another tap
+        cast_and_check(phone, tv)
+        phone.page.keyboard.press("Escape")
+        button(phone, "Hall TV").wait_for(state="hidden")
+        phone.page.wait_for_timeout(2600)                    # two room polls: the lobby must not reopen it
+        assert button(phone, "Hall TV").count() == 0
