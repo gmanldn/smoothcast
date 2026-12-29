@@ -293,6 +293,24 @@ JS = r"""(function(){
 (()=>{
   const key="sc_reload_draft_v1",find=$("findInput");
   let restored=null,read=false;
+  const pendingFind=new Set(),replayedFind=new Set(),sources=["magnet","youtube"];
+  let resumeQuery="";
+  const clearFind=()=>{pendingFind.clear();replayedFind.clear();resumeQuery=""};
+  find?.addEventListener("input",clearFind);
+  find?.addEventListener("sc-find-submit",clearFind);
+  window.scDeferFindSearch=(source,q)=>{
+    if(!sources.includes(source)||replayedFind.has(source)||location.hash!=="#findPanel"||
+        typeof q!=="string"||q.length<3||q!==find?.value.trim())return;
+    if(resumeQuery!==q)clearFind();
+    resumeQuery=q;pendingFind.add(source);
+  };
+  window.scResumeFindSearch=()=>{
+    if(!csrf||stalePage||location.hash!=="#findPanel"||find?.value.trim()!==resumeQuery)return;
+    for(const source of [...pendingFind]){
+      pendingFind.delete(source);replayedFind.add(source);
+      if(!window.findSourceOff?.(source))find.dispatchEvent(new Event("sc-find-resume-"+source));
+    }
+  };
   const dirty=new Set();
   window.scMarkDraft=control=>{if(control)dirty.add(control)};
   window.scDraftSaved=control=>dirty.delete(control);
@@ -305,7 +323,8 @@ JS = r"""(function(){
   window.scHasDrafts=()=>dirty.size>0||!!$("linkInput")?.value?.trim()||!!$("liveLinkInput")?.value?.trim();
   window.scSaveDrafts=()=>{
     try{sessionStorage.setItem(key,JSON.stringify({find:(find?.value||"").slice(0,512),
-      hash:location.hash,scroll:Math.max(0,window.scrollY||0)}))}catch(_){}
+      hash:location.hash,scroll:Math.max(0,window.scrollY||0),
+      retry:find?.value.trim()===resumeQuery?[...pendingFind]:[],saved:Date.now()}))}catch(_){}
   };
   window.scRestoreDrafts=()=>{
     if(read)return;read=true;
@@ -314,6 +333,10 @@ JS = r"""(function(){
       if(!value||value.hash!==location.hash)return;
       restored=value;
       if(find&&typeof value.find==="string"&&value.find){find.value=value.find.slice(0,512);find.dispatchEvent(new Event("input"))}
+      if(value.hash==="#findPanel"&&Array.isArray(value.retry)&&Number.isFinite(value.saved)&&
+          Date.now()>=value.saved&&Date.now()-value.saved<600000&&find?.value.trim().length>=3){
+        resumeQuery=find.value.trim();for(const source of value.retry)if(sources.includes(source))pendingFind.add(source);
+      }
     }catch(_){}
   };
   window.scRestoreScroll=()=>{
