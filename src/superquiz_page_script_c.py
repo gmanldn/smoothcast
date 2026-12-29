@@ -32,7 +32,8 @@ function hostSheet(intent) {
     picker,
     chipGroup("Questions", PARTY_LENGTHS, saved.count, (value) => { saved.count = Number(value); }),
     chipGroup("Clock per question", PARTY_CLOCKS, saved.clock, (value) => { saved.clock = Number(value); }),
-    h("div", {class: "field"}, h("span", {text: "Answer styles"}), styles),
+    h("div", {class: "field"}, h("span", {text: "Answer styles"}), styles,
+      h("small", {class: "dim", text: "Pick several to mix them. Word puzzles need exact spelling. Numbers, phrases and unsupported scripts become two-choice duels."})),
     chipGroup("Time to read the answer", READ_TIMES.map(([v, t]) => [v, t + " · " + v + "s"]), saved.read, (value) => { saved.read = Number(value); }),
     toggle("Hands-free hosting", "Reveals when everyone has answered and moves on by itself. You can still tap Reveal or Next.", saved.handsFree !== false, (on) => { saved.handsFree = on; }),
     toggle("Double-points finale", "The last question of a game of three or more counts double", saved.finale !== false, (on) => { saved.finale = on; }),
@@ -97,50 +98,108 @@ function enterRoom(seat) {
     const options = {method, cache: "no-store", credentials: "same-origin", headers: {}};
     if (body !== undefined) { options.headers["Content-Type"] = "application/json"; options.body = JSON.stringify(body); }
     if (csrf) options.headers["X-CSRF-Token"] = csrf;
-    const response = await fetch(target, options);
-    let data = null; try { data = await response.json(); } catch (_) { data = null; }
-    if (!response.ok) { const error = new Error((data && data.error) || "SmoothCast could not do that."); error.status = response.status; throw error; }
-    return data || {};
+    const controller = new AbortController();
+    options.signal = controller.signal;
+    const limit = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(target, options);
+      let data = null;
+      try { data = await response.json(); } catch (error) { if (response.ok) throw error; }
+      if (!response.ok) {
+        const error = new Error((data && data.error) || "SmoothCast could not do that.");
+        error.status = response.status; throw error;
+      }
+      return data || {};
+    } finally { clearTimeout(limit); }
   };
   const tvSheet = () => {
-    const link = snap && snap.join_url ? new URL("tv?room=" + encodeURIComponent(seat.code), snap.join_url).href
-      : location.origin + "/superquiz/tv?room=" + encodeURIComponent(seat.code);
-    const status = h("p", {class: "muted small", text: "Looking for SmoothCast screens…"}), list = h("div", {class: "stack"});
+    // Only the public spectator URL leaves this device, never a seat or host token.
+    const path = "/superquiz/tv?room=" + encodeURIComponent(seat.code);
+    const link = new URL(path, snap.join_url || location.origin).href;
+    const shareable = snap.lan_enabled && (snap.lan_address_available ||
+      !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname));
+    const status = h("p", {class: "muted small", role: "status", text: "Looking for SmoothCast screens…"});
+    const list = h("div", {class: "stack"});
+    const notice = h("p", {class: "small", role: "status"});
+    let loading = false, sending = false, previous = "";
+    const pending = new Map();
     const cast = async (screen, button) => {
-      button.disabled = true;
+      if (sending || button.disabled || !list.isConnected) return;
+      sending = true; button.disabled = true; button.textContent = "Sending…";
       try {
         const session = await roomFetch("GET", "/api/session");
-        await roomFetch("POST", "/api/screens/" + encodeURIComponent(screen.id) + "/command", {action: "board", value: seat.code}, session.csrf);
-        button.textContent = "On that screen"; toast("The quiz is on " + screen.name + ".");
-      } catch (error) { button.disabled = false; toast(error.message); }
+        if (!list.isConnected || stopped) return;
+        if (!session.csrf) throw new Error("Join SmoothCast on this phone first.");
+        const id = pending.get(screen.id) || Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+        pending.set(screen.id, id);
+        await roomFetch("POST", "/api/screens/" + encodeURIComponent(screen.id) + "/command",
+          {action: "board", value: seat.code, command_id: id}, session.csrf);
+        pending.delete(screen.id);
+        button.textContent = "Sent";
+        notice.textContent = "Sent to " + screen.name + ". Check the TV for room " + seat.code + ".";
+      } catch (error) {
+        button.disabled = false; button.textContent = "Try again";
+        notice.textContent = error.name === "AbortError" ? "No confirmation yet. Check the TV before retrying." : error.message;
+      } finally { sending = false; }
     };
     const load = async () => {
+      if (loading || sending || !list.isConnected || stopped) return;
+      loading = true;
       try {
-        const screens = ((await roomFetch("GET", "/api/screens")).screens || []);
-        status.textContent = screens.length ? "Pick a screen. It switches to the quiz straight away."
-          : "No SmoothCast screen is open yet. On the TV, open SmoothCast's address followed by /screen, then come back here.";
-        list.replaceChildren(...screens.map((screen) => h("div", {class: "item"}, h("span", {class: "grow", text: screen.name}),
-          h("button", {class: "btn small primary", type: "button", text: "Cast the quiz here", disabled: !screen.ready,
-            title: screen.ready ? "Show this room on " + screen.name : "That screen is not answering just now", onclick: (event) => cast(screen, event.currentTarget)}))));
+        const screens = (await roomFetch("GET", "/api/screens")).screens || [];
+        if (!list.isConnected || sending) return;
+        const key = JSON.stringify(screens.map((s) => [s.id, s.name, s.ready, s.state, s.item]));
+        if (previous === key) return;
+        previous = key;
+        status.textContent = screens.length ? "Choose an idle screen. Existing playback stays uninterrupted."
+          : "Open SmoothCast on the TV at /screen. It will appear here automatically.";
+        list.replaceChildren(...screens.map((screen) => {
+          const busy = screen.item && !["idle", "ended", "error"].includes(screen.state);
+          const reason = !screen.ready ? "Offline" : busy ? "In use" : "";
+          return h("div", {class: "item"}, h("span", {class: "grow", text: screen.name}),
+            h("button", {class: "btn small primary", type: "button", text: reason || "Cast the quiz here", disabled: !!reason,
+              "aria-label": screen.name + " · " + (reason || "Cast the quiz here"),
+              onclick: (event) => cast(screen, event.currentTarget)}));
+        }));
       } catch (error) {
+        if (sending) return;
+        previous = ""; list.replaceChildren();
         status.textContent = error.status === 401 || error.status === 403
-          ? "To cast to a SmoothCast screen, join the SmoothCast room on this phone first. The address below works on any TV meanwhile."
-          : "Could not reach SmoothCast's screens just now. The address below still works.";
-      }
+          ? "Join the SmoothCast room on this phone to control its screens, or open the TV board below."
+          : "Screen discovery interrupted. Retrying…";
+      } finally { loading = false; }
     };
-    const qr = qrSvg(link);
+    const qr = shareable ? qrSvg(link) : null;
+    const present = shareable && typeof window.PresentationRequest === "function" ?
+      h("button", {class: "btn small", type: "button", text: "Choose a wireless display", onclick: async (event) => {
+        const button = event.currentTarget; button.disabled = true;
+        try {
+          await new window.PresentationRequest([link]).start();
+          notice.textContent = "Presentation started. Check the display for room " + seat.code + ".";
+        } catch (error) {
+          notice.textContent = error.name === "NotAllowedError" ? "No display selected." :
+            "No compatible display connected. Open the TV board in a browser instead.";
+        } finally { button.disabled = false; }
+      }}) : null;
     sheet("Show on the TV",
-      h("p", {class: "muted", text: "Everyone answers on their own phone. The TV shows the question, the clock, who has answered, the right answer and the scores."}),
-      h("span", {class: "eyebrow", text: "SmoothCast screens"}), status, list,
-      h("span", {class: "eyebrow", text: "Any TV or laptop browser"}),
-      h("div", {class: "share"}, qr ? h("div", {class: "qr"}, qr) : null, h("div", {class: "stack"},
-        h("p", {class: "muted small", text: "Open this address on the TV. It only watches; nobody can answer from it."}),
+      h("p", {class: "muted", text: "Room " + seat.code + " · Everyone answers on their phone, including the host. Scan the TV code before starting."}),
+      h("span", {class: "eyebrow", text: "SmoothCast screens"}), status, list, notice,
+      h("button", {class: "btn small", type: "button", text: "Refresh screens", onclick: () => { previous = ""; load(); }}),
+      present,
+      h("a", {class: "btn small", href: path, target: "_blank", rel: "noopener noreferrer", text: "Open TV board in a new tab"}),
+      h("p", {class: "muted small", text: "On a computer, cast just the board tab from your browser. Keep the game controls private."}),
+      shareable ? h("div", {class: "share"}, qr ? h("div", {class: "qr"}, qr) : null, h("div", {class: "stack"},
+        h("span", {class: "eyebrow", text: "Spectator link · TV only"}),
         h("code", {class: "addr", translate: "no", text: link}),
-        h("button", {class: "btn small", type: "button", text: "Copy the TV address", onclick: () => copyText(link, "TV address copied.")}))));
+        h("button", {class: "btn small", type: "button", text: "Copy the TV address", onclick: () => copyText(link, "TV address copied.")})))
+      : h("p", {class: "muted", text: "No Wi-Fi address available. Enable LAN access in SmoothCast and reopen the room for phone play."}));
     load();
+    const refresh = setInterval(() => {
+      if (!list.isConnected || stopped) { clearInterval(refresh); return; }
+      if (!document.hidden) load();
+    }, 5000);
   };
 
-  // What happened to me on this question, in one line: place, fastest finger, and when the game moves on.
   const myLine = (mine) => {
     const ranked = snap.players.slice().sort((a, b) => b.score - a.score);
     const place = 1 + ranked.filter((p) => p.score > mine.score).length;
@@ -184,7 +243,9 @@ function enterRoom(seat) {
           h("button", {class: "btn small", type: "button", text: "Invite", onclick: async (event) => { const button = event.currentTarget; button.disabled = true;
             const ok = await act("invite", {target_id: p.id}); button.textContent = ok ? "Invited" : "Invite"; if (!ok) button.disabled = false; }}))));
     };
-    const link = snap.join_url || "";
+    const localOnly = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+    const link = snap.lan_enabled ? snap.join_url || (localOnly ? "" :
+      location.origin + "/superquiz/?room=" + encodeURIComponent(seat.code)) : "";
     const qr = link ? qrSvg(link) : null;
     show(
       h("section", {class: "card stack"}, h("span", {class: "eyebrow", text: snap.round > 1 ? "Round " + snap.round + " · same room" : "Room code"}),
@@ -192,7 +253,7 @@ function enterRoom(seat) {
         h("div", {class: "share"}, qr ? h("div", {class: "qr"}, qr) : null,
           h("div", {class: "stack"},
             h("p", {class: "muted small", text: link ? "Scan the code, or open SuperQuiz from SmoothCast's Settings and type it in. Same Wi-Fi only."
-              : "Open SuperQuiz on another device on this Wi-Fi and type the code."}),
+              : snap.lan_enabled ? "Open SuperQuiz on this Wi-Fi and type the code." : "Enable LAN access in SmoothCast and reopen the room so phones can join."}),
             link ? h("button", {class: "btn small", type: "button", text: "Copy the join link", onclick: () => copyText(link, "Join link copied.")}) : null,
             h("button", {class: "btn small", type: "button", text: "📺 Show on the TV", onclick: tvSheet}),
             h("p", {class: "dim small", text: snap.question_count + " questions" + (snap.timer_seconds ? " · " + snap.timer_seconds + "s each" : " · no clock") + (snap.auto_advance ? " · hands-free" : "")})))),
@@ -290,6 +351,7 @@ function enterRoom(seat) {
     show(
       h("div", {class: "hud"}, h("div", {class: "bar"}, h("i", {style: {width: (100 * (index + 1) / total) + "%"}})),
         h("span", {class: "pill", text: (index + 1) + " / " + total}), h("span", {class: "pill", translate: "no", text: seat.code}),
+        h("button", {class: "btn small", type: "button", text: "📺 TV", "aria-label": "Show on the TV", onclick: tvSheet}),
         snap.finale ? h("span", {class: "pill finale", title: "The last question counts double", text: "Finale ×2"}) : null),
       roster,
       h("article", {class: "qcard"}, fill ? ring : null,
@@ -356,6 +418,7 @@ function enterRoom(seat) {
           h("span", {class: "grow", text: p.name + (p.id === seat.playerId ? " (you)" : "")}),
           h("span", {class: "small muted", text: (p.correct_count || 0) + " right · 🔥" + (p.best_streak || 0)}), h("span", {class: "val", text: fmt(p.score)}))))),
       review,
+      h("button", {class: "btn small", type: "button", text: "📺 Show scores on TV", onclick: tvSheet}),
       snap.is_host ? null : h("div", {class: "wait", text: "The host can start another round in this room."}),
       h("div", {class: "actions"},
         snap.is_host ? h("button", {class: "btn danger", type: "button", text: "Close room", onclick: async () => { if (await act("close", {})) ended("Room closed", "Thanks for hosting."); }})

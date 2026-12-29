@@ -1,5 +1,6 @@
 """Home casting goes straight to screen choice after setup. New decks stay distinct."""
 from collections import Counter
+import json
 import os
 import re
 import shutil
@@ -55,7 +56,6 @@ class FrontTV(unittest.TestCase):
         page = home.PART
         script = party.PART
         harness = """
-const assert = require("node:assert/strict");
 const buttons=[], h=(tag,props)=>{buttons.push(props);return props};
 const noop=()=>{}, needName=f=>f(), sfx={tap:noop}, sheet=noop, closeSheet=noop, topicPicker=noop;
 const store={get:()=>({}),set:noop},STYLES=[],PARTY_LENGTHS=[],PARTY_CLOCKS=[],READ_TIMES=[];
@@ -68,14 +68,20 @@ let seat,opened=0;const enterRoom=s=>{seat=s},tvSheet=()=>opened++;
         harness += "function lobby(host) {" + script[script.index("    if (host && castLobby"):script.index("  // ---- a question")]
         harness += """
 (async()=>{
- assert(buttons.some(b=>b.href==="/superquiz/tv" && b.rel.includes("noopener")));
+ const opens=[], spectator=buttons.filter(b=>b.href).map(b=>[b.href,b.target,b.rel]);
  buttons.find(b=>b.text==="📺 Cast to TV").onclick();
  await buttons.find(b=>b.text==="Open room & choose TV").onclick();
- lobby(false);assert.equal(opened,0);
- lobby(true);lobby(true);assert.equal(opened,1);
+ lobby(false);opens.push(opened);
+ lobby(true);opens.push(opened);lobby(true);opens.push(opened);
  hostSheet({type:"click"});
  await buttons.find(b=>b.text==="Open the room").onclick();
- lobby(true);assert.equal(opened,1);
+ lobby(true);opens.push(opened);
+ console.log(JSON.stringify({opens,spectator,seat}));
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
-        subprocess.run(["node", "-e", harness], check=True, timeout=10)
+        done = subprocess.run(["node", "-e", harness], check=True, timeout=10, capture_output=True, encoding="utf-8")
+        seen = json.loads(done.stdout)
+        # Guest lobby, host lobby, repainted lobby, then an ordinary room that was never asked to cast.
+        self.assertEqual(seen["opens"], [0, 1, 1, 1])
+        self.assertEqual(seen["spectator"], [["/superquiz/tv", "_blank", "noopener noreferrer"]])
+        self.assertEqual(seen["seat"]["code"], "ABCDEF")
