@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 import store
+import superquiz_languages
+import superquiz_providers
 
 FILE = "asked.json"
 MAX_REMEMBERED = 8000
@@ -81,18 +83,26 @@ def _topic(question: dict[str, Any]) -> str:
     return str(question.get("category", "")).strip().casefold()
 
 
+_FAMILY = {name.casefold(): title for title, names in superquiz_providers.GROUPS for name in names}
+
+
+def _rotate(piles):
+    return (q for row in itertools.zip_longest(*piles) for q in row if q is not None)
+
+
 def pick(pool: list[dict[str, Any]], count: int, asked: dict[str, int], signature: Callable[[dict], Signature],
-         *, rng: Optional[random.Random] = None) -> list[dict[str, Any]]:
+         *, rng: Optional[random.Random] = None, balance_groups: bool = False) -> list[dict[str, Any]]:
     """``count`` questions: never asked first, then longest ago, no topic hogging the deck."""
     if count <= 0 or not pool:
         return []
     rng = rng or random.SystemRandom()
     shuffled = list(pool)
     rng.shuffle(shuffled)
-    shuffled.sort(key=lambda q: asked.get(fingerprint(signature(q)), 0))     # stable: ties stay shuffled
-    marks = [asked.get(fingerprint(signature(q)), 0) for q in shuffled]
-    fresh = [q for q, mark in zip(shuffled, marks) if not mark]
-    stale = [q for q, mark in zip(shuffled, marks) if mark]
+    # One fingerprint each, and none for a caller with no history: the pool holds thousands.
+    marked = [(asked.get(fingerprint(signature(q)), 0) if asked else 0, q) for q in shuffled]
+    marked.sort(key=lambda pair: pair[0])     # stable: ties stay shuffled
+    fresh = [q for mark, q in marked if not mark]
+    stale = [q for mark, q in marked if mark]
     chosen: list[dict[str, Any]] = []
     for tier in (fresh, stale):               # freshness always beats balance: a tier is used up before the next
         piles: dict[str, list[dict[str, Any]]] = {}
@@ -108,7 +118,22 @@ def pick(pool: list[dict[str, Any]], count: int, asked: dict[str, int], signatur
         order = list(piles.values())          # stale: the topic waiting longest goes first
         if tier is fresh:
             rng.shuffle(order)                # a big topic gets no better place in the queue
-        chosen.extend(q for turn in itertools.zip_longest(*order) for q in turn if q is not None)
+            for index, pile in enumerate(order):
+                if pile[0].get("category") in superquiz_languages.WORDS:
+                    concepts = {}
+                    for q in pile:
+                        prompt = str(q["question"])
+                        concepts.setdefault(superquiz_languages.CONCEPT.get(prompt, prompt), []).append(q)
+                    order[index] = list(_rotate(concepts.values()))
+        if balance_groups and tier is fresh:
+            # Shuffle families separately: a heading with many languages must
+            # not be more likely to start than one with only three sports.
+            families = {}
+            for pile in order:
+                families.setdefault(_FAMILY.get(_topic(pile[0]), "Other"), []).append(pile)
+            order = [_rotate(group) for group in families.values()]
+            rng.shuffle(order)
+        chosen.extend(itertools.islice(_rotate(order), count - len(chosen)))
         if len(chosen) >= count:
             break
     return chosen[:count]
