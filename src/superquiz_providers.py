@@ -39,12 +39,13 @@ GROUPS = (
     ("Science & Nature", ("Science", "Physics", "Chemistry", "Chemical Elements", "Biology", "Medicine & Anatomy", "Space & Astronomy",
                           "Mathematics", "Animals", "Nature")),
     ("History & Places", ("History", "British History", "World History", "Geography", "World Capitals")),
-    ("Arts & Culture", ("Art", "Literature", "Music", "Classical Music", "Food", "Languages", "Mythology")),
+    ("Arts & Culture", ("Art", "Literature", "Music", "Classical Music", "Food", "Languages", "Mythology", "World Traditions")),
     ("Screen & Games", ("Film & TV", "Film", "Television", "Games")),
     ("Sport", ("Sports", "Football", "Motor Sport")),
     ("Tech & Engineering", ("Technology", "Computing", "AI", "Engineering", "Architecture", "Transport")),
     ("Life & Society", ("General Knowledge", "Society", "Philosophy", "Economics")),
     ("English vocabulary", ("Word Meanings",)),
+    ("Puzzles & Wordplay", ("Puzzle Ladder", "Missing Links", "Double Meanings")),
 )
 
 

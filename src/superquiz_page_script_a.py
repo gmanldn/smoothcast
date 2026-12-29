@@ -188,7 +188,8 @@ const TOPIC_EMOJI = {"General Knowledge": "🧠", "Science": "🔬", "History": 
   "World History": "📜", "Classical Music": "🎻", "Nature": "🌿", "Philosophy": "🤔", "Economics": "📈", "Architecture": "📐",
   "Word Meanings": "📖",
   "AI": "🤖", "Languages": "🗣️", "Film": "🎞️", "Television": "📺", "Football": "🥅", "Motor Sport": "🏎️", "Transport": "🚆",
-  "Chemical Elements": "⚗️", "World Capitals": "🚩"};
+  "Chemical Elements": "⚗️", "World Capitals": "🚩", "Puzzle Ladder": "🪜", "World Traditions": "🌏",
+  "Double Meanings": "🎭", "Missing Links": "🔗"};
 
 const h = (tag, props, ...kids) => {
   const el = document.createElement(tag);
