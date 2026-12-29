@@ -77,6 +77,24 @@ function mergeTrackerDraft(current, additions, limit){
   if(entries.length>limit)return {error:"Maximum "+limit+" distinct trackers. Remove an entry first.",entries:current};
   return {entries,error:null};
 }
+function mergeUpstreamTrackerDraft(text,additions,limit){
+  const draft=tidyTrackers(text,limit);
+  if(draft.problems.length||draft.over)return {error:"Fix invalid or excess draft entries before importing upstream trackers."};
+  const upstream=mergeTrackerDraft([],additions,100);
+  if(upstream.error)return {error:"Cached upstream tracker list is invalid. Refresh status and try again."};
+  const existing=new Set(draft.entries),missing=upstream.entries.filter(url=>!existing.has(url));
+  const selected=missing.slice(0,Math.max(0,limit-draft.entries.length));
+  return {entries:[...draft.entries,...selected],added:selected.length,skipped:missing.length-selected.length,error:null};
+}
+function importUpstreamTrackers(values){
+  const box=$("magnetSettingTrackers"),feedback=$("magnetTrackerFeedback");
+  const merged=mergeUpstreamTrackerDraft(box.value,values,magnetTrackerLimit);
+  if(merged.error){feedback.textContent=merged.error;return}
+  if(merged.added)setTrackerDraft(merged.entries);
+  let text=merged.added?merged.added+" upstream trackers added to draft.":"No new trackers added.";
+  if(merged.skipped)text+=" "+merged.skipped+" not added: the "+magnetTrackerLimit+"-tracker limit is reached.";
+  feedback.textContent=text+(merged.added?" Save magnet settings to apply.":"");
+}
 function trackerTestSummary(rows,since,running){
   const can=rows.filter(row=>row.measurable!==false),done=can.filter(row=>row.probed>0&&row.probed>=since).length;
   if(!can.length)return "None of these trackers can be measured from this computer. All are still used.";
