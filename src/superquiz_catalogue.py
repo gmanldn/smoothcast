@@ -6,6 +6,7 @@ Ported from the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later). D
 """
 from __future__ import annotations
 
+import superquiz_visual
 import superquiz_wordplay
 import superquiz_older
 import superquiz_party
@@ -404,6 +405,8 @@ QUESTIONS: list[dict[str, object]] = [
 DAILY_QUESTIONS = tuple(QUESTIONS)
 
 QUESTIONS.extend(superquiz_wordplay.QUESTIONS)
+
+QUESTIONS.extend(superquiz_visual.QUESTIONS)
 
 # Original offline expansion (Refs #9859).
 QUESTIONS.extend([

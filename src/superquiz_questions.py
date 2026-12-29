@@ -302,6 +302,14 @@ def _room_question_batch(
             question["options"] = unique_options
         else:
             question["options"] = []
+        if kind == "short_answer" and question["category"] == "Time Shuffle":
+            title, *events = question["question"].split(" · ")
+            if len(events) == 4 and question["answer"] in events:
+                number = events.index(question["answer"]) + 1
+                question["question"] = " · ".join([title + " Type 1–4."] +
+                                                    [f"{i}. {event}" for i, event in enumerate(events, 1)])
+                question["explanation"] = f"{number}. {question['answer']} — {question.get('explanation', '')}"
+                question["answer"] = str(number)
         result.append(question)
     return result
 
