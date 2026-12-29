@@ -5211,7 +5211,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function magnetCoverageNote(coverage){
     if(!coverage||typeof coverage!=="object")return "";
     const labels={searched:"checked",partial:"partial",incomplete:"incomplete",cached:"cached",
-      not_configured:"not configured",not_applicable:"no matching title",not_searched:"not checked",switched_off:"switched off"};
+      not_configured:"not configured",not_applicable:"no matching title",not_searched:"not checked",switched_off:"switched off",
+      no_title_lookup:"none enabled can look up this title",no_torrent_lookup:"none enabled lists torrents for this kind of title",no_torrents:"answered, no torrents listed"};
     return [["webtorrent","Open films"],["addons","Addons"]]
       .filter(([id])=>typeof coverage[id]==="string"&&Object.prototype.hasOwnProperty.call(labels,coverage[id]))
       .map(([id,label])=>label+": "+labels[coverage[id]]).join(" · ");

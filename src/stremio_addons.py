@@ -435,13 +435,17 @@ def _sequential(jobs):
     return [job() for job in jobs]
 
 
-def _titles(text: str, named, addons, fetch, at_once, stopped) -> tuple[list[Title], bool]:
-    """The works a search names, best title match first, from every catalogue addon."""
+class AddonRows(list):
+    """Find rows whose ``coverage`` says how far the addons got; "searched" needs an answered stream request."""
+
+
+def _titles(text: str, named, addons, fetch, at_once, stopped) -> tuple[list[Title], bool, bool]:
+    """The works a search names, best title match first; whether all answered; whether any could be asked."""
     wanted = named[0] if named else text
     direct = _IMDB.search(text)
     if direct:
         return [Title(direct.group(), kind, direct.group())
-                for kind in (("series",) if named else ("movie", "series"))], True
+                for kind in (("series",) if named else ("movie", "series"))], True, True
     asks = [(addon, kind, catalog) for addon in addons for kind, catalog in addon["manifest"]["search"]
             if not named or kind == "series"]
 
@@ -461,7 +465,7 @@ def _titles(text: str, named, addons, fetch, at_once, stopped) -> tuple[list[Tit
             ranked.append((-find_query.title_identity_rank(wanted, title.name), order, title))
     ranked.sort(key=lambda item: item[:2])
     exact = [title for rank, _, title in ranked if rank < 0]
-    return (exact or [title for _, _, title in ranked[:1]])[:MAX_TITLES], all(a is not None for a in answers)
+    return (exact or [title for _, _, title in ranked[:1]])[:MAX_TITLES], None not in answers, bool(asks)
 
 
 def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_once=_sequential,
@@ -477,7 +481,7 @@ def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_on
     streamers = [addon for addon in addons if addon["manifest"]["stream"] is not None]
     if not streamers:
         return [], True
-    titles, complete = _titles(text, named, addons, fetch, at_once, stopped)
+    titles, complete, could_ask = _titles(text, named, addons, fetch, at_once, stopped)
     asks = []
     for title in titles:
         video = title.id
@@ -503,7 +507,7 @@ def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_on
     jobs = [lambda one=one: ask(*one) for one in asks]
     if show is not None and guide_for(text) is None:   # beside the streams, and never a failed search
         jobs.append(lambda: _learn_guide(text, show, addons, fetch, stopped))
-    for answer in at_once(jobs)[:len(asks)]:
+    for answer in (answers := at_once(jobs)[:len(asks)]):
         if answer is None:
             complete = False
             continue
@@ -512,7 +516,13 @@ def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_on
                 rows[row["id"]] = row
                 reported[row["id"]] = hints.pop("reported")
                 remember_hints(row["id"], hints)
-    return sorted(rows.values(), key=lambda row: -reported[row["id"]]), complete
+    found = AddonRows(sorted(rows.values(), key=lambda row: -reported[row["id"]]))
+    if complete:
+        found.coverage = ("no_title_lookup" if not could_ask else "not_applicable" if not titles
+                          else "no_torrent_lookup" if not asks else "searched" if found else "no_torrents")
+    else:
+        found.coverage = "partial" if any(answer is not None for answer in answers) else "incomplete"
+    return found, complete
 
 
 _hints: OrderedDict[str, dict] = OrderedDict()
