@@ -186,6 +186,7 @@ const TOPIC_EMOJI = {"General Knowledge": "🧠", "Science": "🔬", "History": 
   "Games": "🎮", "Animals": "🐾", "Mythology": "⚡", "Society": "🏙️", "Space & Astronomy": "🪐", "Engineering": "⚙️",
   "Physics": "⚛️", "Chemistry": "🧪", "Biology": "🧬", "Medicine & Anatomy": "🩺", "Computing": "🖥️", "British History": "👑",
   "World History": "📜", "Classical Music": "🎻", "Nature": "🌿", "Philosophy": "🤔", "Economics": "📈", "Architecture": "📐",
+  "Word Meanings": "📖",
   "AI": "🤖", "Languages": "🗣️", "Film": "🎞️", "Television": "📺", "Football": "🥅", "Motor Sport": "🏎️", "Transport": "🚆",
   "Chemical Elements": "⚗️", "World Capitals": "🚩"};
 

@@ -115,7 +115,9 @@ RECOMMENDED_TRACKERS = (
     "udp://ipv4announce.sktorrent.eu:6969/announce",
     "https://t.213891.xyz/announce",
 )
-DEFAULT_POLICY = {"dht": True, "result_limit": MAX_RESULTS, "trackers": list(RECOMMENDED_TRACKERS)}
+# ``webtorrent`` is the one built-in source: the reviewed, pinned open films (#10379).
+DEFAULT_POLICY = {"dht": True, "webtorrent": True, "result_limit": MAX_RESULTS,
+                  "trackers": list(RECOMMENDED_TRACKERS)}
 
 
 def panel_html() -> str:
@@ -130,8 +132,12 @@ def settings_script() -> str:
 
 def validate_policy(value: object) -> dict:
     """Validate owner settings without network or DNS lookups."""
+    # A file or page from before the open-film switch does not name it: the default stands.
+    value = {"webtorrent": True, **value} if isinstance(value, dict) else value
     if not isinstance(value, dict) or set(value) != set(DEFAULT_POLICY):
         raise ValueError("Supply all magnet settings.")
+    if type(value["webtorrent"]) is not bool:
+        raise ValueError("Reviewed open films must be on or off.")
     if type(value["dht"]) is not bool:
         raise ValueError("DHT must be on or off.")
     limit = value["result_limit"]
@@ -181,9 +187,10 @@ def save_settings(body: object, *, policy: Policy | None = None,
     switches = body.pop("find_features", None)
     if switches is not None:
         switches = find_extras.validate_features(switches)
-    clean = validate_policy(body)
     policy = policy if policy is not None else Policy()
     previous = policy.read()
+    # A page opened before the switch existed must not turn the source back on.
+    clean = validate_policy({"webtorrent": previous["webtorrent"], **body})
     policy.save(clean)
     if switches is not None and not (features or find_extras.Features()).save(switches):
         if not policy.store.write(previous):

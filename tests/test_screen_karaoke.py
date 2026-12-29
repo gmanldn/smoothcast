@@ -9,7 +9,7 @@ import portal_screen_page
 
 def test_screen_karaoke_controls_use_local_file_and_authoritative_clock():
     html = portal_screen_page.screen_page().decode()
-    for name in ("karaokeLoad", "karaokeFile", "karaokeEarlier", "karaokeLater",
+    for name in ("karaokeLoad", "karaokeFind", "karaokeFile", "karaokeEarlier", "karaokeLater",
                  "karaokeAlign", "karaokeSave", "karaokeReset", "karaokeClear", "karaokeLine", "karaokeNext",
                  "karaokeCadence", "karaokeBall", "karaokeCadenceToggle"):
         assert html.count(f'id="{name}"') == 1
@@ -59,6 +59,19 @@ assert.equal(karaokeExport(lines,-5),null);
 assert.equal(karaokeExport([],0),null);
 assert.equal(karaokeExport([{t:60000,text:"late",words:[]}],0),null);
 assert.equal(karaokeExport(dense,0),null);
+// Downgraded enhanced timing can expose literal LRC syntax or whitespace.
+const ambiguous=parseKaraokeLrc("[00:01.00]<00:00.00>[00:02.00]literal");
+assert.equal(ambiguous[0].text,"[00:02.00]literal");
+assert.deepEqual(ambiguous[0].words,[]);
+assert.equal(karaokeExport(ambiguous,0),null);
+const leading=parseKaraokeLrc("[00:01.00]<00:00.00> leading");
+assert.equal(leading[0].text," leading");
+assert.equal(karaokeExport(leading,.25),null);
+const repeated=parseKaraokeLrc("[00:01.000]été 🎵\n[00:01.000]次\n[00:02.000]<00:02.000>Go <00:02.000>now");
+const copied=parseKaraokeLrc(karaokeExport(repeated,.125));
+assert.deepEqual(copied.map(r=>r.text),repeated.map(r=>r.text));
+assert.deepEqual(copied.map(r=>Math.round(r.t*1000)),[1125,1125,2125]);
+assert.deepEqual(copied[2].words.map(w=>Math.round(w.t*1000)),[2125,2125]);
 const cadence=parseKaraokeLrc("[00:01.000]<00:01.000>One <00:01.400>two <00:02.400>three\n[00:08.000]Next");
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8);
 assert.equal(karaokeCadence(cadence,0,0).kind,"line-entry");
@@ -108,6 +121,8 @@ const video=element();video.ended=false;video.paused=false;
 let frame=null,motion=false;
 const requestAnimationFrame=fn=>{frame=fn;return 1},cancelAnimationFrame=()=>{frame=null};
 const matchMedia=()=>({matches:motion});
+const screenId="abcdef01";let answer,requested;
+const api=async(method,path)=>{requested=[method,path];return new Promise(resolve=>{answer=resolve})};
 const position=()=>pos;
 const event={stopPropagation(){}};
 """
@@ -150,6 +165,36 @@ const event={stopPropagation(){}};
   toggle.handlers.click(event);assert.equal(guide.hidden,true);assert.equal(frame,null);
   assert.equal(toggle.attrs["aria-pressed"],"false");
   toggle.handlers.click(event);assert.equal(guide.hidden,false);assert.ok(frame);
+  current={item:"three",seq:7};pos=1.5;globalThis.scKaraokeSync();
+  const find=$("karaokeFind"),status=$("karaokeStatus");
+  let lookup=find.handlers.click(event);
+  assert.equal(find.textContent,"Cancel lookup");
+  assert.deepEqual(requested,["GET","/api/screens/abcdef01/lyrics?item=three&play_seq=7"]);
+  assert.ok(status.textContent.includes("Checking"));
+  find.handlers.click(event);
+  answer({item:"three",play_seq:7,state:"candidate",text:"[00:01.00]Cancelled"});await lookup;
+  assert.equal(view.hidden,true);assert.equal(find.textContent,"Find lyrics");
+  lookup=find.handlers.click(event);
+  answer({item:"three",play_seq:7,state:"missing"});await lookup;
+  assert.ok(status.textContent.includes("No local lyrics"));
+  lookup=find.handlers.click(event);
+  answer({item:"three",play_seq:7,state:"candidate",text:"[00:01.00]Local"});await lookup;
+  assert.equal(line.textContent,"Local");assert.equal(pos,1.5);
+  assert.ok(status.textContent.includes("not independently verified"));
+  lookup=find.handlers.click(event);
+  picker.files=[{size:30,text:async()=>"[00:01.00]Manual"}];await picker.handlers.change();
+  answer({item:"three",play_seq:7,state:"candidate",text:"[00:01.00]Stale"});await lookup;
+  assert.equal(line.textContent,"Manual");assert.equal(find.textContent,"Find lyrics");
+  picker.files=[{size:64,text:async()=>"[00:01.00]<00:00.00>[00:02.00]literal"}];
+  await picker.handlers.change();
+  assert.equal(line.textContent,"[00:02.00]literal");
+  $("karaokeSave").handlers.click(event);
+  assert.ok(status.textContent.includes("without losing lyric text or timing"));
+  assert.equal(line.textContent,"[00:02.00]literal");assert.equal(pos,1.5);
+  lookup=find.handlers.click(event);
+  current={item:"four",seq:8};globalThis.scKaraokeSync();
+  answer({item:"three",play_seq:7,state:"candidate",text:"[00:01.00]Wrong"});await lookup;
+  assert.equal(view.hidden,true);
   csrf="replacement";globalThis.scKaraokeSync();assert.equal(view.hidden,true);
   assert.equal(frame,null);assert.equal(guide.hidden,true);
   assert.equal($("karaokeControls").hidden,true);

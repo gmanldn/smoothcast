@@ -44,6 +44,7 @@ GROUPS = (
     ("Sport", ("Sports", "Football", "Motor Sport")),
     ("Tech & Engineering", ("Technology", "Computing", "AI", "Engineering", "Architecture", "Transport")),
     ("Life & Society", ("General Knowledge", "Society", "Philosophy", "Economics")),
+    ("English vocabulary", ("Word Meanings",)),
 )
 
 

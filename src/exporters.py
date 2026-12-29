@@ -8,7 +8,6 @@ previous copy intact.
 """
 from __future__ import annotations
 
-import argparse
 from collections.abc import Iterable, Mapping
 import json
 from pathlib import Path
@@ -17,7 +16,6 @@ import sys
 import unicodedata
 from urllib.parse import quote, unquote, urlparse
 from urllib.request import url2pathname
-from xml.etree import ElementTree
 
 import cache_policy
 import room_checkpoint
@@ -80,6 +78,7 @@ def _location(item: str) -> str:
 
 def xspf_text(items: Iterable[str], names: Mapping[str, str] | None = None) -> str:
     names = names or {}
+    from xml.etree import ElementTree  # first use: the daemon imports this module at start (#9302)
     ElementTree.register_namespace("", XSPF_NS)
     root = ElementTree.Element(f"{{{XSPF_NS}}}playlist", version="1")
     ElementTree.SubElement(root, f"{{{XSPF_NS}}}title").text = "SmoothCast queue"
@@ -101,6 +100,7 @@ def read_xspf(path: Path) -> list[str]:
         raise ExportError("Playlist is too large")
     if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
         raise ExportError("Playlist uses unsupported XML declarations")
+    from xml.etree import ElementTree  # first use (#9302)
     try:
         root = ElementTree.fromstring(data)
     except ElementTree.ParseError as exc:
@@ -202,6 +202,7 @@ def _load_config(path: Path) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    import argparse  # first use (#9302)
     parser = argparse.ArgumentParser(
         prog="smoothcast export",
         description="Write queue, history, rooms and preferences as plain files (no secrets).")

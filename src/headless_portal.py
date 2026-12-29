@@ -41,6 +41,7 @@ import skip_segments
 from cast_portal_queue import PortalQueueMixin, playing_queue_id, up_next_title
 import config_defaults
 import settings
+import settings_catalog
 import paths
 import subtitle_engine
 from config_persistence import configure, flush_config, load_config, save_config
@@ -179,6 +180,13 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     @property
     def queue(self) -> list[str]:
         return [row["item"] for row in self.owner.room.snapshot()["queue"]["items"]]
+
+    def held_items(self) -> list[str]:
+        """Up Next plus whatever is on the TV, whoever controls it (guest upload tidy)."""
+        room = self.owner.room.snapshot()
+        items = [row["item"] for row in room["queue"]["items"]]
+        state = room["playback"]
+        return [*items, state["item"]] if state["item"] and state["status"] != "idle" else items
 
     def _queue_command(self, kind: str, **fields) -> bool:
         result = self.owner.room.command({"kind": kind, "key": secrets.token_hex(8), **fields})
@@ -356,6 +364,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 "levels": self.owner.playback_levels(item) if active else None,
                 "levels_note": self.owner.levels_note(item) if active else None,
                 "ab_repeat": self.owner.ab_repeat_view(),
+                "audio_revision": settings_catalog.audio_revision(self.cfg),  # open pages re-read on a change (#10336)
                 "external": None, "loopback_notice": getattr(self, "loopback_notice", None)}
         external = self.receivers.relabel(self._external_status(active))
         doc["external_app_presence"] = (self.receivers.relabel(self.owner.external.app_presence())
@@ -447,6 +456,7 @@ class HostedPortal:
         self.publish()
         uploads = portal_uploads.UploadManager(
             active_playback_path=lambda: host.now_playing)
+        uploads.live_queue = host.held_items
         uploads.set_receiving(lambda event, path, title, size: (
             host._portal_queue_announce(path, title, size) if event == "add"
             else host._portal_queue_unannounce(path)))

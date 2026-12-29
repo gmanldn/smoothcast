@@ -13,6 +13,7 @@ No portal, daemon or receiver is involved. The budgets are stated for the hosted
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 from pathlib import Path
@@ -98,7 +99,7 @@ def measure(writers: int, moves: int = MOVES) -> dict:
 
 
 def run(runner: str, moves: int = MOVES) -> dict:
-    return {"schema": SCHEMA, "runner": runner,
+    return {"schema": SCHEMA, "date": datetime.date.today().isoformat(), "runner": runner,
             "profile": {"machine": platform.machine(), "python": platform.python_version()},
             "writers": {name: measure(int(name), moves) for name in BUDGET_P95_MS}}
 

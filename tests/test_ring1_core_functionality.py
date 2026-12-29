@@ -2,11 +2,13 @@
 from collections import OrderedDict
 from dataclasses import replace
 from itertools import permutations, product
+import json
 from pathlib import Path, PurePosixPath
 import sys
 import time
 from types import SimpleNamespace
 from threading import Lock, RLock
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -17,6 +19,7 @@ from cast_agent_port import RealAgentReceiverPort
 import cast_agent_protocol as agent_proto
 import early_cast_policy
 from federated_search import FederatedSearch, merge
+import find_film_tmdb
 import find_lookup
 import find_query
 import find_schema as fs
@@ -174,6 +177,39 @@ def test_find_wholly_unreadable_reply_is_a_failed_source(apple_up, film):
 
     found = find_lookup.live_candidates("jaws", fetch, lambda: False, time.monotonic() + 8)
     assert found.coverage["film"] == film and found.coverage["show"] == "searched"
+
+
+@pytest.mark.parametrize("key,reply,titles,film", [
+    ("0" * 32, "hit", ["Example Returns"], "partial"),
+    ("0" * 32, "malformed", [], "unavailable"),
+    ("0" * 32, "offline", [], "unavailable"),
+    ("", "hit", [], "unavailable"),
+])
+def test_find_tmdb_titles_need_the_host_key_and_survive_a_dead_catalogue(
+        key, reply, titles, film):
+    """#9336: independent, key-gated title discovery over a fixed host; metadata only."""
+    asked = []
+
+    def get(url, **_kwargs):
+        asked.append(urlsplit(url))
+        if reply == "offline":
+            raise OSError("offline")
+        hit = {"id": 1, "adult": False, "title": "Example Returns", "release_date": "2020-01-01"}
+        return json.dumps({"results": [hit] if reply == "hit" else None}).encode()
+
+    def catalogue_down(_url):
+        raise OSError("down")
+
+    def tmdb_films(name, stopped, deadline):
+        return find_film_tmdb.search_titles(name, key, get, stopped, deadline)
+
+    found = find_lookup.live_candidates("Example Returns", catalogue_down, lambda: False,
+                                        time.monotonic() + 8, extra_films=tmdb_films)
+    assert [(u.scheme, u.netloc, u.path) for u in asked] == (
+        [("https", "api.themoviedb.org", "/3/search/movie")] if key else [])
+    assert [row["title"] for row in found] == titles
+    assert all(set(row) == {"kind", "title", "year", "provider"} for row in found)
+    assert found.coverage["film"] == film
 
 
 def test_find_cache_is_policy_scoped_isolated_and_expires_at_boundary():
@@ -381,7 +417,7 @@ def _verified_delivery():
     """Only persistence and owner lookup are simulated; execute production finalisation."""
     upload = _upload(lock=Lock(), recovered_final_digest=None, media_validated=True,
                      queue_only=True, receipt_saved=False, dispatch_queue_only=None,
-                     cast_submitted=False)
+                     cast_submitted=False, guest_upload=False)
     manager = object.__new__(portal_uploads.UploadManager)
     manager._get = lambda owner, uid: upload
     manager._clock = lambda: 20.0

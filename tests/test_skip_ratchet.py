@@ -21,8 +21,8 @@ def test_flaky_and_other_skips_have_not_grown():
     problems = audit.growth(audit.counts(audit.audit()), baseline)
     assert not problems, (
         f"{problems} (list them: scripts/ci/skip_audit.py --sites other). Give the new {S} a "
-        "reason naming the platform, tool, display or hardware it needs. An opt-in gate has "
-        "none of those: it counts as other until the owner decides on an opt-in group (#9223).")
+        "reason naming the platform, tool, display or hardware it needs. Clearly marked opt-in "
+        "gates are reported separately; vague skips remain ratcheted (#9223).")
 
 
 def test_each_site_is_found_with_its_line_reason_and_group(tmp_path):
@@ -61,7 +61,47 @@ def test_each_site_is_found_with_its_line_reason_and_group(tmp_path):
                      (23, "missing tool", "segno"), (24, "other", "")]
 
 
+def test_quotes_and_decorators_do_not_hide_or_invent_a_site(tmp_path):
+    """The audit reads only the statements around each mention; these are the hard cases."""
+    source = textwrap.dedent(f'''\
+        import pytest
+        # a comment with """ in it
+        QUOTE = \'"""\'
+        WHY = "no engine"
+
+        @pytest.mark.parametrize("x", [
+            1,
+        ])
+        @pytest.mark.{S}if(True, reason=WHY)
+        def test_a(x):
+            pass
+
+        def test_b():
+            text = """
+        def looks_like_code():
+            pytest.{S}("inside a string")
+        """
+            pytest.{S}("no engine")
+
+        def test_c():
+            reason = "explicit opt-in: set SMOOTHCAST_BROWSER_SMOKE=1"
+            pytest.{S}(reason)
+        ''')
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_x.py").write_text(source, encoding="utf-8")
+    found = [(site.line, site.reason) for site in audit.audit(tmp_path)]
+    assert found == [(9, "no engine"), (18, "no engine"),
+                     (22, "explicit opt-in: set SMOOTHCAST_BROWSER_SMOKE=1")]
+
+
 def test_only_the_vague_groups_are_ratcheted():
     base = dict.fromkeys(audit.GROUPS, 1)
     assert audit.growth({**base, "platform": 9, "missing tool": 9}, base) == []
     assert len(audit.growth({**base, "flaky": 2, "other": 2}, base)) == 2
+
+
+def test_explicit_opt_in_is_separate_but_unclear_skips_stay_vague():
+    assert audit.classify("skip", "", "explicit owner opt-in") == "opt-in"
+    assert audit.classify("skipif", "", "SMOOTHCAST_BROWSER_SMOKE=1") == "opt-in"
+    assert audit.classify("skip", "", "optional thing") == "other"
+    assert audit.classify("skip", "", "optional tool unavailable") == "missing tool"

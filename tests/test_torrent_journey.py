@@ -19,6 +19,7 @@ import pytest
 
 import headless_links
 import link_acquisition as acquisition
+import link_worker_stand_in
 import magnet_cache
 import magnet_sources
 import stremio_addons
@@ -76,7 +77,8 @@ class Swarm:
         self.torrents[magnet] = (raw, info, name, files)
         return magnet
 
-    def run(self, tool, args, directory, cancelled, progress, deadline, watch=None, needed=0):
+    def run(self, tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
+            retune=None, started=None):
         self.needed.append(needed)
         if "--bt-metadata-only=true" in args:
             self.commands.append("metadata")
@@ -128,9 +130,9 @@ def room(monkeypatch, tmp_path):
     provider.launcher, provider.probe = "/fixture/sandbox", "/fixture/ffprobe"
     provider.tools["magnet"] = "/fixture/aria2c"
     monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
-    monkeypatch.setattr(provider, "_run", swarm.run)
-    monkeypatch.setattr(acquisition.subprocess, "run",
-                        lambda *args, **kw: SimpleNamespace(returncode=0, stdout=b"video\n"))
+    link_worker_stand_in.install(monkeypatch, provider, swarm.run)
+    monkeypatch.setattr(acquisition.media_probe_runner, "_ffprobe_cancellable",
+                        lambda *args, **kw: SimpleNamespace(returncode=0, stdout='{"streams": [{"codec_type": "video"}]}'))
     spawned = []  # a failure raised on the job thread would only fail the job
 
     def popen(*args, **kw):
@@ -386,6 +388,7 @@ def test_addon_title_search_to_verified_queue_delivery(room, monkeypatch, title)
         return json.dumps({"streams": [{"infoHash": digest, "title": name}]}).encode()
 
     monkeypatch.setattr(acquisition, "_https_fetch", fetch)
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", ())  # addon-only synthetic journey
     monkeypatch.setattr(acquisition.CommandProvider, "magnet_search_available", lambda self: True)
     monkeypatch.setattr(acquisition.CommandProvider, "_refresh_trackers", lambda self, **kw: None)
     events = []
@@ -405,3 +408,268 @@ def test_addon_title_search_to_verified_queue_delivery(room, monkeypatch, title)
     [receipt] = _journal(jobs.root)
     assert receipt["identity"] == rows[0]["id"]
     assert receipt["sha256"] == hashlib.sha256(_content(name)).hexdigest()
+
+
+@pytest.mark.parametrize("with_addon", [False, True])
+def test_reviewed_publisher_search_to_verified_queue_without_stream_addon(room, monkeypatch, with_addon):
+    """Real metainfo validation and queue path; fixed test publisher, never live network."""
+    name = "Fixture Open Film.mp4"
+    expected = room.swarm.add(name)
+    digest = acquisition.parse_link(expected).identity
+    raw, _, _ = room.swarm.torrents[expected][:3]
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (("Fixture Open Film", "fixture", digest),))
+    monkeypatch.setattr(acquisition.stremio_addons.Registry(), "active", lambda: [
+        {"url": "https://streams.example.org/manifest.json", "on": True, "manifest": {
+            "id": "fixture", "name": "Fixture", "version": "", "search": [],
+            "stream": {"types": ["movie"], "prefixes": []}}}] if with_addon else [])
+    monkeypatch.setattr(acquisition.CommandProvider, "_addon_lane",
+                        lambda self, text, addons, cancelled, on_source, cap:
+                        lambda: ([{"id": digest, "title": "Duplicate", "seeders": None}] if with_addon else [], True))
+    monkeypatch.setattr(acquisition.CommandProvider, "magnet_search_available", lambda self: True)
+    monkeypatch.setattr(acquisition.CommandProvider, "_refresh_trackers", lambda self: None)
+    monkeypatch.setattr(acquisition.CommandProvider, "_measure_seeds", lambda self, *args: None)
+    asked = []
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline, **options):
+        asked.append(url)
+        assert options["redirects"] == 0
+        return raw
+
+    monkeypatch.setattr(acquisition, "_https_fetch", fetch)
+    rows = room.provider.search_magnets("Fixture Open Film", lambda: False)
+    assert rows.complete and len(rows) == 1
+    assert rows.coverage == {"webtorrent": "searched", "addons": "searched" if with_addon else "not_configured"}
+    assert rows[0]["id"] == digest and rows[0]["source"].startswith("WebTorrent")
+    assert asked == ["https://webtorrent.io/torrents/fixture.torrent"]
+    jobs = room.open()
+    ident = jobs.submit(OWNER, "magnet:?xt=urn:btih:" + digest, "publisher-title")
+    assert _finish(jobs, ident)["stage"] == "ready"
+    assert room.swarm.commands == ["metadata", "payload"]
+
+
+def test_reviewed_publisher_rejects_substituted_metainfo(room, monkeypatch):
+    raw, _, _ = _torrent("Unrelated.mp4")
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (("Fixture Open Film", "fixture", "a" * 40),))
+    monkeypatch.setattr(acquisition, "_https_fetch", lambda *args, **kw: raw)
+    rows, complete = room.provider._publisher_results(acquisition._publisher_matches("Fixture Open Film"),
+                                                     lambda: False, time.monotonic() + 5)
+    assert rows == [] and not complete
+
+
+@pytest.mark.parametrize("fail_publisher", [False, True])
+def test_hybrid_discovery_relays_publisher_before_slow_addon(room, monkeypatch, fail_publisher):
+    """A real addon lane waits for the publisher's request-thread event, not its worker."""
+    name = "Fixture Open Film.mp4"
+    expected = room.swarm.add(name)
+    digest = acquisition.parse_link(expected).identity
+    raw = room.swarm.torrents[expected][0]
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (("Fixture Open Film", "fixture", digest),))
+    monkeypatch.setattr(acquisition.CommandProvider, "magnet_search_available", lambda self: True)
+    monkeypatch.setattr(acquisition.CommandProvider, "_refresh_trackers", lambda self: None)
+    monkeypatch.setattr(acquisition.CommandProvider, "_measure_seeds", lambda self, *args: None)
+    publisher_seen, addon_finished = threading.Event(), threading.Event()
+    events = []
+    caller = threading.get_ident()
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline, **options):
+        if url.startswith("https://webtorrent.io/"):
+            if fail_publisher:
+                raise acquisition.LinkError(502, "fixture unavailable")
+            return raw
+        if "/catalog/" in url:
+            return json.dumps({"metas": [{"id": "tt0000001", "name": "Fixture Open Film"}]
+                               if "/movie/" in url else []}).encode()
+        if not fail_publisher:
+            assert publisher_seen.wait(4), "publisher result was held behind the slow addon"
+        addon_finished.set()
+        return json.dumps({"streams": [{"infoHash": digest, "title": name}]}).encode()
+
+    def relay(source, rows):
+        events.append((source, [row["id"] for row in rows], threading.get_ident(), addon_finished.is_set()))
+        if source == "webtorrent":
+            publisher_seen.set()
+
+    monkeypatch.setattr(acquisition, "_https_fetch", fetch)
+    rows = room.provider.search_magnets("Fixture Open Film", lambda: False, on_source=relay)
+    assert len(rows) == 1 and rows[0]["id"] == digest
+    assert len(events) == 1 and events[0][1] == [digest] and events[0][2] == caller
+    if fail_publisher:
+        assert events[0][0] == "addons" and not rows.complete
+        assert "open-film provider" in acquisition.magnet_search_response(rows)["discovery_error"]
+        assert rows.coverage == {"webtorrent": "incomplete", "addons": "searched"}
+    else:
+        assert events[0][0] == "webtorrent" and not events[0][3] and rows.complete
+        assert rows.coverage == {"webtorrent": "searched", "addons": "searched"}
+
+def test_reviewed_publisher_cooldown_is_partial_and_recovers(room, monkeypatch):
+    name = "Fixture Open Film.mp4"
+    magnet = room.swarm.add(name)
+    digest = acquisition.parse_link(magnet).identity
+    raw = room.swarm.torrents[magnet][0]
+    other_magnet = room.swarm.add("Another Open Film.mp4")
+    other_digest = acquisition.parse_link(other_magnet).identity
+    other_raw = room.swarm.torrents[other_magnet][0]
+    entries = (("Fixture Open Film", "fixture", digest), ("Another Open Film", "other", other_digest))
+    now, asked, failing = [100.0], [], [True]
+    monkeypatch.setattr(room.provider, "_publisher_retry", magnet_cache.PublisherRetry(clock=lambda: now[0]))
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline, **options):
+        asked.append(url)
+        if url.endswith("/fixture.torrent"):
+            if failing[0]:
+                raise acquisition.LinkError(502, "fixture unavailable")
+            return raw
+        return other_raw
+
+    monkeypatch.setattr(acquisition, "_https_fetch", fetch)
+    def search():
+        return room.provider._publisher_results(entries, lambda: False, time.monotonic() + 5)
+
+    rows, complete = search()
+    assert not complete and [row["id"] for row in rows] == [other_digest]
+    assert len(asked) == 2
+    rows, complete = search()
+    assert not complete and [row["id"] for row in rows] == [other_digest]
+    assert len(asked) == 3 and asked[-1].endswith("/other.torrent")
+    now[0] += 15
+    failing[0] = False
+    rows, complete = search()
+    assert complete and [row["id"] for row in rows] == [digest, other_digest]
+    assert len(asked) == 5
+
+
+def test_reviewed_publisher_cancellation_does_not_open_cooldown(room, monkeypatch):
+    digest = "a" * 40
+    stopped = [False]
+    def fetch(*args, **kw):
+        stopped[0] = True
+        raise acquisition.LinkError(403, "cancelled")
+
+    monkeypatch.setattr(acquisition, "_https_fetch", fetch)
+    rows, complete = room.provider._publisher_results(
+        (("Fixture", "fixture", digest),), lambda: stopped[0], time.monotonic() + 5)
+    assert not rows and not complete
+    assert room.provider._publisher_retry.ready(digest)
+
+
+def _hybrid(room, monkeypatch, *, on_publisher=lambda: None, listed=None):
+    """One pinned film and one addon listing it, or only ``listed``; returns the film's hash and asked URLs."""
+    name = "Fixture Open Film.mp4"
+    magnet = room.swarm.add(name)
+    digest = acquisition.parse_link(magnet).identity
+    raw = room.swarm.torrents[magnet][0]
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (("Fixture Open Film", "fixture", digest),))
+    monkeypatch.setattr(acquisition.CommandProvider, "magnet_search_available", lambda self: True)
+    monkeypatch.setattr(acquisition.CommandProvider, "_refresh_trackers", lambda self: None)
+    monkeypatch.setattr(acquisition.CommandProvider, "_measure_seeds", lambda self, *args: None)
+    asked = []
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline, **options):
+        asked.append(url)
+        if url.startswith("https://webtorrent.io/"):
+            on_publisher()
+            return raw
+        if "/catalog/" in url:
+            return json.dumps({"metas": [{"id": "tt0000001", "name": "Fixture Open Film"}]
+                               if "/movie/" in url else []}).encode()
+        return json.dumps({"streams": [{"infoHash": h, "title": name} for h in listed or (digest,)]}).encode()
+
+    monkeypatch.setattr(acquisition, "_https_fetch", fetch)
+    return digest, asked
+
+
+@pytest.mark.parametrize("change,status", [("policy", 409), ("addons", 409), ("cancelled", 403)])
+def test_hybrid_publisher_rows_are_dropped_when_the_search_is_no_longer_current(room, monkeypatch, change, status):
+    cancelled, events = [False], []
+
+    def changed():
+        if change == "policy":
+            policy = magnet_sources.Policy()
+            policy.save({**policy.read(), "result_limit": 7})
+        elif change == "addons":
+            stremio_addons.Registry().install("https://other.example.org/manifest.json", stremio_addons.parse_manifest(
+                json.dumps({"id": "org.example.other", "name": "Other", "resources": ["stream"],
+                            "types": ["movie"], "idPrefixes": ["tt"]}).encode()))
+        else:
+            cancelled[0] = True
+
+    digest, _ = _hybrid(room, monkeypatch, on_publisher=changed, listed=("b" * 40,))
+    with pytest.raises(acquisition.LinkError) as refused:
+        room.provider.search_magnets("Fixture Open Film", lambda: cancelled[0],
+                                     on_source=lambda source, rows: events.append(source))
+    assert refused.value.status == status
+    assert "webtorrent" not in events
+    assert acquisition._MAGNET_CACHE.lookup(digest) is None
+    assert acquisition._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+    acquisition._MAGNET_SEARCH_SLOT.release()
+
+
+def test_hybrid_lanes_share_one_result_cap_and_never_repeat_a_hash(room, monkeypatch):
+    policy = magnet_sources.Policy()
+    policy.save({**policy.read(), "result_limit": 2})
+    _hybrid(room, monkeypatch, listed=("b" * 40, "c" * 40))   # three different hashes, room for two
+    streamed = []
+    rows = room.provider.search_magnets("Fixture Open Film", lambda: False,
+                                        on_source=lambda source, found: streamed.extend(r["id"] for r in found))
+    assert len(streamed) == len(set(streamed)) == 2
+    assert len(rows) == len({row["id"] for row in rows}) == 2
+
+
+def test_hybrid_answer_missing_the_publisher_is_never_replayed_as_complete(room, monkeypatch):
+    failing = [True]
+
+    def publisher():
+        if failing[0]:
+            raise acquisition.LinkError(502, "fixture unavailable")
+
+    now = [100.0]
+    monkeypatch.setattr(room.provider, "_publisher_retry", magnet_cache.PublisherRetry(clock=lambda: now[0]))
+    digest, asked = _hybrid(room, monkeypatch, on_publisher=publisher)
+    first = room.provider.search_magnets("Fixture Open Film", lambda: False)
+    assert [row["id"] for row in first] == [digest] and not first.complete
+    failing[0], now[0] = False, 115.0
+    calls = len(asked)
+    second = room.provider.search_magnets("Fixture Open Film", lambda: False)
+    assert len(asked) > calls and second.complete
+    assert second[0]["source"].startswith("WebTorrent")
+    calls = len(asked)
+    third = room.provider.search_magnets("Fixture Open Film", lambda: False)
+    assert len(asked) == calls and third.coverage == {"webtorrent": "cached", "addons": "cached"}
+
+
+@pytest.mark.parametrize("with_addon", [True, False])
+def test_open_films_switched_off_are_never_asked_and_are_reported_off(room, monkeypatch, with_addon):
+    """The host's opt-out (#10379): no publisher egress, addons unaffected, and Find says why."""
+    name = "Fixture Open Film.mp4"
+    digest = acquisition.parse_link(room.swarm.add(name)).identity
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (("Fixture Open Film", "fixture", digest),))
+    monkeypatch.setattr(acquisition.CommandProvider, "magnet_search_available", lambda self: True)
+    monkeypatch.setattr(acquisition.CommandProvider, "_refresh_trackers", lambda self: None)
+    monkeypatch.setattr(acquisition.CommandProvider, "_measure_seeds", lambda self, *args: None)
+    policy = magnet_sources.Policy()
+    policy.save({**policy.read(), "webtorrent": False})
+    if not with_addon:
+        monkeypatch.setattr(stremio_addons.Registry(), "active", lambda: [])
+    asked = []
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline, **options):
+        asked.append(url)
+        if "/catalog/" in url:
+            return json.dumps({"metas": [{"id": "tt0000001", "name": "Fixture Open Film"}]
+                               if "/movie/" in url else []}).encode()
+        return json.dumps({"streams": [{"infoHash": digest, "title": name}]}).encode()
+
+    monkeypatch.setattr(acquisition, "_https_fetch", fetch)
+    if with_addon:
+        rows = room.provider.search_magnets("Fixture Open Film", lambda: False)
+        assert [row["id"] for row in rows] == [digest] and rows.complete
+        assert rows.coverage == {"webtorrent": "switched_off", "addons": "searched"}
+        assert room.provider.search_magnets("Fixture Open Film", lambda: False).coverage == {
+            "webtorrent": "switched_off", "addons": "cached"}
+    else:
+        with pytest.raises(acquisition.LinkError) as refused:
+            room.provider.search_magnets("Fixture Open Film", lambda: False)
+        assert refused.value.message == acquisition.NO_SOURCE_ON
+        assert refused.value.magnet_coverage == {"webtorrent": "switched_off", "addons": "not_configured"}
+        assert acquisition.NO_SOURCE_ON.startswith("No addon that lists torrents is installed")
+    assert not any(url.startswith("https://webtorrent.io/") for url in asked)

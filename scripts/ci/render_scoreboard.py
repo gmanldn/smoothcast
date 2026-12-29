@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render ``docs/SCOREBOARD.md``: six outcome numbers in place of ticket counts (#9221).
+"""Render ``docs/SCOREBOARD.md``: eight outcome numbers in place of ticket counts (#9221).
 
 The page is a pure function of committed files, so ``--check`` only goes red when
 a source changed without a re-render; it never depends on today's date.
@@ -7,10 +7,13 @@ a source changed without a re-render; it never depends on today's date.
 Sources:
 
 * ``data/devices/*.yaml``: one record per physical receiver (``qualify_device.py``).
-* ``data/scoreboard/{renderers,corpus,first_segment,clean_install}.json``:
+* ``data/scoreboard/{renderers,corpus,clean_install}.json``:
   ``{"measured": "YYYY-MM-DD", "value": "text"}``, written by the ticket that
   produces the number. Absent means "not measured".
+* ``docs/start-latency-baseline.json`` (#9212) and ``docs/queue-journal-baseline.json``
+  (#9375): the figures their ratchets compare against, with the runner they came from.
 * ``data/scoreboard/open_p0.json``: the open P0 snapshot taken by ``--refresh``.
+* ``data/mesh_basics.yml``: how many of the mesh promises are proven (#9315).
 """
 from __future__ import annotations
 
@@ -19,10 +22,14 @@ from datetime import date
 import json
 from pathlib import Path
 import re
+from statistics import median
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import render_mesh_basics as mesh_basics
+
 REPO = "gmanldn/smoothcast"
 PAGE = "docs/SCOREBOARD.md"
 DEVICES = "data/devices"
@@ -31,11 +38,14 @@ P0_SOURCE = f"{SNAPSHOTS}/open_p0.json"
 NOT_MEASURED = "not measured"
 RECEIVERS = "Physical receivers with a record"
 OPEN_P0 = "Open P0 issues"
+FIRST_SEGMENT = "docs/start-latency-baseline.json"
+QUEUE_EDIT = "docs/queue-journal-baseline.json"
+MESH = "data/mesh_basics.yml"
+MESH_PROVEN = "Mesh promises proven"
 # row label, snapshot file, issues that will produce it
 PENDING = (
     ("Software renderers passing", "renderers.json", "#9204, #9205"),
     ("Corpus files with a non-refusal, conforming outcome", "corpus.json", "#9202, #9203"),
-    ("Median seconds to first segment", "first_segment.json", "#9212"),
     ("Clean-install checks passing per platform", "clean_install.json", "#9228"),
 )
 
@@ -61,14 +71,49 @@ def _receivers(root: Path) -> tuple[str, str, str]:
     return str(len(records)), max(dates), f"`{DEVICES}/`"
 
 
+def _mesh_promises(root: Path) -> tuple[str, str, str]:
+    path = root / MESH
+    if not path.is_file():
+        return NOT_MEASURED, NOT_MEASURED, f"`{MESH}`"
+    doc = mesh_basics.load(path)
+    counts = mesh_basics.summary(doc)
+    measured = date.fromisoformat(doc["measured"]).isoformat()
+    return f"{counts['proven']} of {counts['promises']}", measured, f"`{MESH}`"
+
+
+def _runner(name: str) -> str:
+    """Budgets are set for the hosted runner, so a figure from any other computer says so."""
+    return "hosted runner" if name.startswith("github-") else "one local computer; hosted figure owed"
+
+
+def _baseline(root: Path, source: str, producer: str, words) -> tuple[str, str, str]:
+    path = root / source
+    if not path.is_file():
+        return NOT_MEASURED, NOT_MEASURED, f"`{source}` (from {producer})"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return f"{words(data)} ({_runner(data['runner'])})", date.fromisoformat(data["date"]).isoformat(), f"`{source}`"
+
+
+def _first_segment(data: dict) -> str:
+    cases = data["medians_s"].values()
+    return f"{median(cases):.1f}, slowest of {len(cases)} cases {max(cases):.1f}"
+
+
+def _queue_edit(data: dict) -> str:
+    return " and ".join(f"{data['writers'][n]['p95_ms']:.0f} ms with {n} {who}"
+                        for n, who in (("1", "person"), ("8", "people")))
+
+
 def rows(root: Path) -> list[tuple[str, str, str, str]]:
-    """(measure, value, date measured, source) for each of the six numbers."""
+    """(measure, value, date measured, source) for each of the eight numbers."""
     table = [(RECEIVERS, *_receivers(root))]
     for label, name, producer in PENDING:
         source = f"{SNAPSHOTS}/{name}"
         data = _load(root / source)
         table.append((label, str(data["value"]), data["measured"], f"`{source}`") if data else
                      (label, NOT_MEASURED, NOT_MEASURED, f"`{source}` (from {producer})"))
+    table.insert(3, ("Median seconds to first segment", *_baseline(root, FIRST_SEGMENT, "#9212", _first_segment)))
+    table.insert(4, ("Queue edit saved, 95 of 100 within", *_baseline(root, QUEUE_EDIT, "#9375", _queue_edit)))
     data = _load(root / P0_SOURCE)
     if data is None:
         table.append((OPEN_P0, NOT_MEASURED, NOT_MEASURED, f"`{P0_SOURCE}`"))
@@ -78,6 +123,7 @@ def rows(root: Path) -> list[tuple[str, str, str, str]]:
             age = date.fromisoformat(data["measured"]) - date.fromisoformat(data["oldest_created"])
             value += f", oldest {age.days} days"
         table.append((OPEN_P0, value, data["measured"], f"`{P0_SOURCE}`"))
+    table.append((MESH_PROVEN, *_mesh_promises(root)))
     return table
 
 
@@ -85,7 +131,7 @@ def render(root: Path) -> str:
     lines = [
         "# Outcome scoreboard",
         "",
-        "Six numbers that say whether SmoothCast works. Generated by",
+        "Eight numbers that say whether SmoothCast works. Generated by",
         "`python3 scripts/ci/render_scoreboard.py`; do not edit by hand.",
         '"not measured" means there is no source yet, not zero.',
         "",

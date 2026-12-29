@@ -1676,6 +1676,9 @@ def cmd_start(a: argparse.Namespace) -> int:
         result = start_conflict_repair(a)
         if result is not None:
             return result
+        result = agent_repair.start_held_repair(sys.modules[__name__])
+        if result is not None:
+            return result
     if getattr(a, "new", ""):
         if a.number is not None:
             raise SystemExit("start --new creates its own issue; do not also give a number")

@@ -74,16 +74,15 @@ class Room:
         return [media for name, media in self.receiver.calls if name == "load"]
 
 
-# Catalogue length: exact, unknown (oEmbed gives none), or a little off either way.
+# Catalogue length: exact, unknown (oEmbed gives none), or a little off. Cast still reports
+# the current media duration when catalogue metadata is missing.
 LENGTHS = [FILM, None, FILM + 20, FILM - 20]
 
 
 @pytest.mark.parametrize("length", LENGTHS)
 @pytest.mark.parametrize("autonext", [True, False])
 @pytest.mark.parametrize("ending", UP_NEXT.values(), ids=UP_NEXT)
-def test_the_queue_follows_our_video_exactly_once(ending, autonext, length, request):
-    if length is None and ending in (UP_NEXT["replayed by the app"],):
-        pytest.skip("a replay of the same video is only recognised with a catalogue length")
+def test_the_queue_follows_our_video_exactly_once(ending, autonext, length):
     room = Room([ITEM, SECOND, "local.mkv"], autonext, length)
     room.feed(*NEAR_END, *ending)
     assert room.loads == [ITEM, SECOND] and room.playing == SECOND and not room.ended

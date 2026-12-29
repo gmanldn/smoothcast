@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 
-from msi_install_contract import InstallerError, verify_candidate
+from msi_install_contract import InstallerError, source_commit, verify_candidate
 from smoke_windows_msi import (
     ROOT, _verified_payload_manifest, candidate_from, check_installed_payload, version_line,
 )
@@ -25,7 +25,7 @@ def require_hosted(env: dict[str, str]) -> None:
                 "RUNNER_OS": "Linux", "SMOOTHCAST_TEST_CONTEXT": "1"}
     if (sys.platform != "linux" or any(env.get(k) != v for k, v in required.items())
             or not env.get("DISPLAY", "").startswith(":")
-            or not re.fullmatch(r"[0-9a-f]{40}", env.get("GITHUB_SHA", ""))):
+            or not re.fullmatch(r"[0-9a-f]{40}", source_commit(env))):
         raise InstallerError("Wine test requires isolated hosted Linux with Xvfb and exact SHA")
 
 
@@ -150,7 +150,7 @@ def appdata(name: str, env: dict[str, str], cwd: Path) -> Path:
 def smoke(directory: Path, report: Path, local: bool = False,
           time_budget: int = 900) -> None:
     steps: dict[str, str] = {}
-    evidence = {"source_commit": os.environ.get("GITHUB_SHA"), "target": "Wine / hosted Linux",
+    evidence = {"source_commit": source_commit(os.environ) or None, "target": "Wine / hosted Linux",
                 "steps": steps, "result": "fail", "physical_gui_cast": "untested"}
     report.parent.mkdir(parents=True, exist_ok=True)
     _WRAP.clear()

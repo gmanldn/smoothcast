@@ -75,6 +75,19 @@ function karaokeExport(lines,delay){
   }
   const text=output.join("\n")+"\n";
   if(new TextEncoder().encode(text).length>524288)return null;
+  // Literal lyric text can resemble LRC syntax after word timing is downgraded.
+  // Prove the portable copy preserves every row and word before offering it.
+  const restored=parseKaraokeLrc(text),ms=t=>Math.round(t*1000);
+  if(restored.length!==lines.length)return null;
+  for(let i=0;i<lines.length;i++){
+    const original=lines[i],copy=restored[i];
+    if(copy.text!==original.text||ms(copy.t)!==ms(original.t+delay)||
+       copy.words.length!==original.words.length)return null;
+    for(let j=0;j<original.words.length;j++){
+      const word=original.words[j],saved=copy.words[j];
+      if(saved.text!==word.text||ms(saved.t)!==ms(word.t+delay))return null;
+    }
+  }
   return text;
 }
 // Bounded monophonic fundamental estimator (YIN-style cumulative difference).
@@ -159,7 +172,9 @@ function karaokeCadence(lines,pos,delay){
   const picker=$("karaokeFile"),load=$("karaokeLoad"),view=$("karaokeView"),controls=$("karaokeControls"),
         line=$("karaokeLine"),next=$("karaokeNext"),note=$("karaokeStatus");
   if(!picker||!load||!view||!controls||!line||!next||!note)return;
-  let owner=null,session="",lines=[],delay=0,revision=0,painted="",guideEnabled=true,frame=null;
+  let owner=null,session="",lines=[],delay=0,revision=0,painted="",guideEnabled=true,frame=null,finding=false;
+  const find=$("karaokeFind");
+  function findingState(value){finding=value;if(find)find.textContent=value?"Cancel lookup":"Find lyrics"}
   const cadence=$("karaokeCadence"),ball=$("karaokeBall"),cadenceLabel=$("karaokeCadenceLabel"),guideToggle=$("karaokeCadenceToggle");
   function stopFrame(){if(frame!==null){cancelAnimationFrame(frame);frame=null}}
   const reduced=()=>Boolean(document.documentElement?.hasAttribute("data-sc-reduce-motion")||
@@ -184,7 +199,7 @@ function karaokeCadence(lines,pos,delay){
   }
   function message(text){note.textContent=text;note.hidden=!text}
   function clear(){
-    revision++;lines=[];delay=0;painted="";picker.value="";
+    revision++;findingState(false);lines=[];delay=0;painted="";picker.value="";
     stopFrame();if(cadence)cadence.hidden=true;
     controls.hidden=true;view.hidden=true;line.textContent="";next.textContent="";message("");
   }
@@ -209,9 +224,28 @@ function karaokeCadence(lines,pos,delay){
   }
   globalThis.scKaraokeSync=sync;
   load.addEventListener("click",event=>{event.stopPropagation();sync();if(owner&&session)picker.click()});
+  find?.addEventListener("click",async event=>{
+    event.stopPropagation();sync();
+    if(finding){revision++;findingState(false);message("Lyric lookup cancelled.");return}
+    if(!owner||!session)return;
+    const track=owner,token=session,ticket=++revision;
+    findingState(true);message("Checking for a local lyric file…");
+    const owns=()=>ticket===revision&&current===track&&csrf===token;
+    try{
+      const result=await api("GET",`/api/screens/${encodeURIComponent(screenId)}/lyrics?item=${encodeURIComponent(track.item)}&play_seq=${encodeURIComponent(track.seq)}`);
+      if(!owns())return;
+      if(result.item!==track.item||result.play_seq!==track.seq){message("Playback changed; find lyrics again.");return}
+      if(result.state!=="candidate"){message(result.state==="missing"?"No local lyrics found. Choose an LRC file.":"Local lyric file is unusable. Choose another LRC file.");return}
+      const parsed=parseKaraokeLrc(result.text);
+      if(!parsed.some(row=>row.text.trim())){message("Local lyrics have no usable timing. Choose a timed LRC file.");return}
+      lines=parsed;delay=0;painted="";controls.hidden=false;
+      message("Local lyric timing loaded · not independently verified.");sync();
+    }catch(_){if(owns())message("Lyric lookup failed. Try again or choose an LRC file.")}
+    finally{if(owns())findingState(false)}
+  });
   picker.addEventListener("change",async()=>{
     sync();const file=picker.files?.[0],ticket=++revision,track=owner,token=session;
-    picker.value="";
+    picker.value="";findingState(false);
     if(!file||!track||!token)return;
     if(file.size>524288){message("Choose a timed LRC file under 512 KiB.");return}
     try{
@@ -234,7 +268,7 @@ function karaokeCadence(lines,pos,delay){
   $("karaokeSave").addEventListener("click",e=>{
     e.stopPropagation();sync();if(!lines.length)return;
     const data=karaokeExport(lines,delay);
-    if(data===null){message("Adjusted lyrics cannot be saved in LRC format. Try a smaller timing correction.");return}
+    if(data===null){message("Cannot save without losing lyric text or timing. Try a smaller correction or edit the original LRC file.");return}
     const link=document.createElement("a"),url=URL.createObjectURL(new Blob([data],{type:"text/plain;charset=utf-8"}));
     link.href=url;link.download="karaoke-adjusted.lrc";
     document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);

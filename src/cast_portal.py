@@ -19,6 +19,7 @@ import portal_host_ops
 import portal_uploads
 import portal_service
 import settings
+import settings_catalog
 import task_runtime
 from config_persistence import save_config
 
@@ -85,6 +86,7 @@ class PortalController:
             if uploads is None:
                 uploads = portal_uploads.UploadManager(
                     active_playback_path=lambda: w.now_playing)
+            uploads.live_queue = lambda: list(w.queue)
             uploads.set_receiving(lambda event, path, title, size: (
                 w._portal_queue_announce(path, title, size) if event == "add"
                 else w._portal_queue_unannounce(path)))
@@ -282,12 +284,15 @@ class PortalController:
                 getattr(current, "server", None), session_key, operation, payload)
             if operation == "settings_read":
                 return portal_host_ops.settings_read(w.cfg)
+            sound = settings_catalog.audio_revision(w.cfg)
             result = portal_host_ops.settings_update(
                 w.cfg, payload, save=save_config,
                 effects=w.settings_effects)
             service = getattr(w, "_portal_service", None)
             if service is not None:
                 service.prefetch_sync()  # the host setting may have changed
+            if settings_catalog.audio_revision(w.cfg) != sound:
+                w._publish_portal_status()  # a sound change only, as in headless_portal_ops (#10336)
             if guest_keys is not None:
                 return {k: v for k, v in result.items() if k in guest_keys}
             return result

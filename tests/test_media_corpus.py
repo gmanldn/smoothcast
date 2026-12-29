@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -28,6 +29,18 @@ EXPECTED = {
     "flac_stereo.flac": (None, None, None, "flac", 2, []),
     "mp3_stereo.mp3": (None, None, None, "mp3", 2, []),
 }
+
+
+@pytest.mark.parametrize("made, seconds, limit, code", [
+    (13, 60, ["--limit", "90"], 0), (13, 91, ["--limit", "90"], 1), (13, 400, [], 0), (9, 5, [], 1)])
+def test_the_script_reports_the_system_and_time_and_enforces_the_limit(
+        monkeypatch, capsys, tmp_path, made, seconds, limit, code):
+    files = [{"name": f"f{n}", "generated": n < made, "reason": "no encoder"} for n in range(13)]
+    clock = iter((0.0, float(seconds)))
+    monkeypatch.setattr(corpus_maker, "generate", lambda out: {"files": files})
+    monkeypatch.setattr(corpus_maker, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    assert corpus_maker.main(["--out", str(tmp_path), *limit]) == code
+    assert f"{made} of 13 files in {seconds}.0 s on {corpus_maker.system()}" in capsys.readouterr().out
 
 
 def _ffprobe(path, *arguments):

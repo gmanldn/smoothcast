@@ -171,6 +171,7 @@ def test_two_projects_reopen_after_the_portal_server_restarts(tmp_path, monkeypa
             ids = {project["name"]: project["id"] for project in before_restart.list()}
             current_id = before_restart.current_id()
             assert current_id == ids["Second project"]
+            assert before_restart.save_media(ids["First project"], 1, ["gone-film"])["status"] == "saved"
 
             first.close()
             rig.close()
@@ -178,7 +179,8 @@ def test_two_projects_reopen_after_the_portal_server_restarts(tmp_path, monkeypa
             rig = PortalRig()
             rig.server.pin_required = False
             rig.server.is_host_client = lambda _address: True
-            rig.server.status_snapshot = lambda: {"queue": [], "queue_revision": 1}
+            rig.server.status_snapshot = lambda: {
+                "queue": [{"id": "other-film", "title": "Other film", "duration": 60}], "queue_revision": 1}
 
             second = browser.new_context(service_workers="block")
             page = second.new_page()
@@ -193,9 +195,26 @@ def test_two_projects_reopen_after_the_portal_server_restarts(tmp_path, monkeypa
             assert page.locator("#projectSelect").input_value() == current_id
             for name in ("First project", "Second project"):
                 assert page.locator("#projectSelect option").filter(has_text=name).count() == 1
+            posts, dispatched = [], len(rig.calls)
+            page.on("request", lambda request: posts.append(request.url[len(origin):])
+                    if request.method == "POST" else None)
             page.locator("#projectSelect").select_option(label="First project")
             page.locator("#projectStatus").get_by_text("Opened “First project”", exact=False).wait_for()
             assert page.locator("#projectSelect").input_value() == ids["First project"]
+            # Missing media is said out loud, nothing stands in for it, and nothing starts.
+            page.locator("#projectMissing").get_by_text(
+                "1 saved media reference is unavailable in this room. No replacement was selected.").wait_for()
+            assert page.locator("#projectMediaList li").all_inner_texts() == [
+                "gone-film · unavailable in this room"]
+            assert "Playback was not changed" in page.locator("#projectStatus").inner_text()
+            assert portal_mix_projects.shared_store().get(ids["First project"])["media"] == ["gone-film"]
+            # Anything the open set off has been sent once two frames and a fresh read have passed.
+            page.evaluate("""async () => {
+                for (let i = 0; i < 2; i++) await new Promise(resolve => requestAnimationFrame(resolve));
+                await fetch('/api/status', {credentials: 'same-origin'});
+            }""")
+            assert set(posts) == {"/api/mix-projects"}, "opening a project only reads and selects it"
+            assert rig.calls[dispatched:] == []
             second.close()
             browser.close()
     finally:

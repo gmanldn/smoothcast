@@ -134,17 +134,35 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 @media(min-width:961px) and (max-width:1024px){#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .donate-btn{padding:0}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .donate-label{display:none}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .donate-heart{display:inline}}
 /* Heart-only alone leaves the narrowest phones about 14px short (issue 10075): tighten the bar,
    keeping Donate, the mark and the wordmark at full size. */
-@media(max-width:359px){#appBar:has(#donateButton){gap:2px;padding-inline:4px}#appBar:has(#donateButton) .brand{--masthead-brand-gap:3px}}
-/* Beside the wordmark "Automatically" broke mid-word (issue 10075): at 410px and below the tagline
-   sits under it, without the separator dash. A word still breaks if enlarged text leaves it no room. */
-@media(max-width:410px){
+@media(max-width:359px){#appBar:has(#donateButton){gap:2px;padding-inline:var(--sc-space-xs)}#appBar:has(#donateButton) .brand{--masthead-brand-gap:3px}}
+/* Beside the wordmark "Automatically" broke mid-word (issue 10075): on a narrow bar the tagline sits
+   under it, without the separator dash. The limit is in rem, so it follows the text size: 23.9rem is a
+   410px screen at the default size and proportionally wider with enlarged text (issue 10174).
+   The vw cap keeps an enlarged tagline on one line, so both lines fit inside the bar; it never
+   applies at the default size. */
+#appBar{container:masthead / inline-size}
+@container masthead (max-width:23.9rem){
  #appBar .brand{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;column-gap:var(--masthead-brand-gap);row-gap:0}
  #appBar .brand .site-mark{grid-column:1;grid-row:1 / span 2}
  #appBar .brand .brand-text{grid-column:2;grid-row:1}
- #appBar .brand .site-tagline{grid-column:2;grid-row:2;min-width:0;overflow-wrap:break-word}
+ #appBar .brand .site-tagline{grid-column:2;grid-row:2;min-width:0;overflow-wrap:break-word;font-size:min(.72rem,5vw)}
  #appBar .brand .site-tagline::before{content:none}
  #appBar .brand .sc-demo{grid-column:2;justify-self:start}
 }
+/* Above 410px that layout only appears with enlarged text: the wordmark keeps clear of Donate. */
+@media(min-width:410.02px){@container masthead (max-width:23.9rem){#appBar .brand h1{font-size:min(1.28rem,8.5vw)}}}
+/* From 761px the 45rem limit is never reached at the default size: enlarged text caps the wordmark and
+   stacks the tagline, so the header stops pushing the page sideways (issue 10229). */
+@media(min-width:761px){@container masthead (max-width:45rem){
+ #appBar .brand{display:grid;grid-template-columns:auto auto;justify-content:start;align-content:center;column-gap:var(--masthead-brand-gap);row-gap:0;min-width:min-content}
+ #appBar .brand .site-mark{grid-column:1;grid-row:1 / span 2}
+ #appBar .brand .brand-text{grid-column:2;grid-row:1}
+ #appBar .brand h1{font-size:min(1.8rem,4vw)}
+ #appBar .brand .site-tagline{grid-column:2;grid-row:2;top:0;font-size:min(.72rem,2.4vw)}
+ #appBar .brand .site-tagline::before{content:none}
+ #appBar #barNow{min-width:44px;flex-grow:1}
+ #appBar .donate-btn{padding:0}#appBar .donate-label{display:none}#appBar .donate-heart{display:inline}
+}}
 @media(forced-colors:active){#appBar .donate-btn{border:2px solid ButtonText}}
 """
 

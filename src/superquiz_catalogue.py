@@ -6,7 +6,12 @@ Ported from the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later). D
 """
 from __future__ import annotations
 
+import superquiz_thousand
+
+import superquiz_wordplay
 import superquiz_older
+import superquiz_party
+import superquiz_meanings
 import superquiz_reference
 import superquiz_specialist
 
@@ -401,6 +406,8 @@ QUESTIONS: list[dict[str, object]] = [
 # Preserve date-seeded Daily 10 decks across this catalogue upgrade.
 DAILY_QUESTIONS = tuple(QUESTIONS)
 
+QUESTIONS.extend(superquiz_wordplay.QUESTIONS)
+
 # Original offline expansion (Refs #9859).
 QUESTIONS.extend([
     {"question":"Who directed the 1993 film Jurassic Park?","answer":"Steven Spielberg","incorrect_answers":["James Cameron","Ridley Scott","George Lucas"],"category":"Film & TV","difficulty":"easy","explanation":"Spielberg adapted Michael Crichton's novel."},
@@ -463,7 +470,11 @@ QUESTIONS.extend([
 
 QUESTIONS.extend(superquiz_specialist.QUESTIONS)
 QUESTIONS.extend(superquiz_older.QUESTIONS)
+QUESTIONS.extend(superquiz_meanings.QUESTIONS)
+QUESTIONS.extend(superquiz_party.QUESTIONS)
 # Reference decks, after everything authored by hand: a prompt already asked there wins (#9870).
 _AUTHORED = {" ".join(q["question"].casefold().split()) for q in QUESTIONS}
 QUESTIONS.extend(q for q in superquiz_reference.QUESTIONS
                  if " ".join(q["question"].casefold().split()) not in _AUTHORED)
+
+QUESTIONS.extend(superquiz_thousand.QUESTIONS)

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import functools
 import gzip
 import json
 import os
@@ -30,6 +31,7 @@ for _path in (ROOT / "src", ROOT / "scripts", ROOT / "setup", ROOT):
 
 RESULTS = ROOT / "docs" / "vision-budgets.json"
 WORSENING = 0.10
+JOIN_POLL = 0.25  # a room answers four reads a second; asking faster earns a one-second wait
 # key: (budget text in docs/VISION.md, limit, unit, runner independent)
 BUDGETS = {
     "control_ack_p95_ms": ("Control action acknowledged on the LAN", 150, "ms", False),
@@ -48,11 +50,8 @@ BUDGETS = {
 NOT_MEASURED = {
     "transcode_first_frame_p95_s": "no harness times the first complete segment yet (see #9212)",
     "next_item_start_s": "no harness times a warmed queue advance yet",
-    "join_visible_typical_s": "needs two daemons on loopback; tests/mesh_sim.py is a simulation",
-    "join_visible_p99_s": "needs two daemons on loopback; tests/mesh_sim.py is a simulation",
     "leave_handoff_s": "needs two daemons with a playing stream",
     "leave_playback_gap_s": "needs two daemons with a playing stream",
-    "idle_mesh_bytes_per_s": "needs two daemons exchanging mesh traffic",
 }
 # What each number is, so a narrow proxy is not read as the whole journey.
 METHODS = {
@@ -62,9 +61,13 @@ METHODS = {
     "web_first_paint_s": "median first contentful paint, headless Chrome, 390px, loopback",
     "web_js_css_gzip_kb": "inline script and style of the served room page, gzip -9",
     "idle_cpu_core_percent": "headless daemon and children over 60 s, no mesh peer",
+    "join_visible_typical_s": "median of 6 joins of a third daemon: from its room answering to all "
+                              "three listing each other, read every 0.25 s; excludes the daemon's own start",
+    "join_visible_p99_s": "slowest of the same 6 joins, which bounds p99 only for that sample",
+    "idle_mesh_bytes_per_s": "every byte between two idle daemons over 30 s, both directions",
 }
 # Open issues that own an over-budget value.
-TRACKING = {"web_js_css_gzip_kb": 9432, "web_first_paint_s": 9432}
+TRACKING = {"web_js_css_gzip_kb": 9432, "web_first_paint_s": 9432, "join_visible_typical_s": 10311}
 DEFAULT_TRACKING = 9431
 
 
@@ -193,6 +196,56 @@ def measure_idle_cpu(window: float = 60.0, settle: float = 15.0) -> float:
         sandbox.close()
 
 
+def _cluster(n: int, **options):
+    """Real daemons on loopback aliases, their traffic through the counting proxy."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    import mesh_cluster
+
+    return mesh_cluster.Cluster(n, **options)
+
+
+def lists_all(cluster, node: int, count: int = 3) -> bool:
+    """Whether *node* lists every computer; its room can answer before its mesh runs (503)."""
+    try:
+        return len(cluster.peers(node)) == count
+    except AssertionError:  # the harness asserts 200; a node that never answers hits the deadline
+        return False
+
+
+@functools.lru_cache(maxsize=1)
+def measure_joins(joins: int = 6) -> tuple[float, ...]:
+    """Seconds from a joiner's room answering to every node listing all three, sorted."""
+    times = []
+    with _cluster(3, deferred=(2,)) as cluster:
+        cluster.wait_listed(2, nodes=(0, 1))
+        for _ in range(joins):
+            cluster.start(2)
+            start = time.monotonic()
+            deadline = start + 30
+            waiting = {0, 1, 2}
+            while waiting := {node for node in waiting if not lists_all(cluster, node)}:
+                if time.monotonic() > deadline:
+                    raise RuntimeError("a joining node was not listed everywhere within 30 s")
+                time.sleep(JOIN_POLL)
+            times.append(round(time.monotonic() - start, 3))
+            cluster.stop(2)
+            cluster.wait_listed(2, nodes=(0, 1))
+    return tuple(sorted(times))
+
+
+def measure_idle_mesh_bytes(window: float = 30.0, settle: float = 15.0) -> float:
+    """Bytes a second one idle node sends and receives, with one peer.
+
+    The regular exchanges repeat every 1, 10 and 15 s, so 30 s holds whole cycles of each.
+    """
+    with _cluster(2) as cluster:
+        cluster.wait_listed(2)
+        time.sleep(settle)
+        before, start = cluster.proxy.carried, time.monotonic()
+        time.sleep(window)
+        return round((cluster.proxy.carried - before) / (time.monotonic() - start), 1)
+
+
 MEASURES = {
     "control_ack_p95_ms": measure_control_ack,
     "direct_first_frame_p95_s": measure_direct_first_frame,
@@ -200,6 +253,12 @@ MEASURES = {
     "web_js_css_gzip_kb": lambda: js_css_gzip_kb(served_page()),
     "idle_cpu_core_percent": measure_idle_cpu,
 }
+if sys.platform.startswith("linux"):  # the cluster needs Linux loopback aliases
+    MEASURES |= {
+        "join_visible_typical_s": lambda: round(statistics.median(measure_joins()), 3),
+        "join_visible_p99_s": lambda: measure_joins()[-1],
+        "idle_mesh_bytes_per_s": measure_idle_mesh_bytes,
+    }
 
 
 def entry(key: str, value: float | None) -> dict:

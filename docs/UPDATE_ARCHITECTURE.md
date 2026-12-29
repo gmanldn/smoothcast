@@ -241,7 +241,7 @@ updates. Native package and service parity remain unverified.
 
 ## Non-negotiable contracts
 
-1. **Running ≠ installed ≠ downloaded ≠ available.** `src/version.py` reports the version imported by the running process. A file changed on disk does not replace loaded Python/GTK DLLs, and an upstream release check is never an installation. **Amendment (owner decision 2b, #1973/#1976):** `version.RUNNING_*` and `running_label()` remain frozen to the loaded code. After a silent no-restart apply, whose manifest diff proves the loaded code byte-identical (restart scope `none`; non-loaded allowlist `docs/`, `tests/`, `.github/`, `.kilo/`, root `*.md`, `LICENSE`; computed-from-diff stays authoritative), the *displayed* label may advance to the applied commit. That identity comes only from a distinct source, `applied_identity.displayed_revision()`/`displayed_label()`, which reads the `applied-build.json` receipt written by the updater (`applied_identity.record`). The receipt is bound to the process pid, boot-scoped birth and installation root, so a restarted process shows what it loaded. There is never in-process hot reload.
+1. **Running ≠ installed ≠ downloaded ≠ available.** `src/version.py` reports the version imported by the running process. A file changed on disk does not replace loaded Python/GTK DLLs, and an upstream release check is never an installation. **Amendment (owner decision 2b, #1973/#1976):** `version.RUNNING_*` and `running_label()` remain frozen to the loaded code. After a silent no-restart apply, whose manifest diff proves the loaded code byte-identical (restart scope `none`; non-loaded allowlist `docs/`, `tests/`, `.github/`, `.kilo/`, `scripts/ci/`, `packaging/`, root `*.md`, `LICENSE`, `.dockerignore`, `data/parity.yml`, `data/mesh_basics.yml`; computed-from-diff stays authoritative), the *displayed* label may advance to the applied commit. That identity comes only from a distinct source, `applied_identity.displayed_revision()`/`displayed_label()`, which reads the `applied-build.json` receipt written by the updater (`applied_identity.record`). The receipt is bound to the process pid, boot-scoped birth and installation root, so a restarted process shows what it loaded. There is never in-process hot reload.
 2. **No silent Internet use.** Startup checks require the new explicit `check_release_updates=true` preference (off by default); the legacy persisted `auto_update` key is ignored. Signature checks use the new `release_check_verify=true` preference (on by default); legacy `verify_updates=false` is ignored. Preferences toggles apply on the next launch.
 3. **Never hot-mutate the active generation.** No background `git pull`, `git merge`, `pip install`, MSI overwrite or automatic restart from GTK. Source updates use only checked metadata while the app runs. (Historical S0 contract: the installed web-sourced updater of #1695 above supersedes the checkout-based discovery described in items 2 and 4 for installed copies.) Already-playing media must continue without interruption.
 4. **Immutable target.** The updater pins a candidate SHA from `refs/remotes/origin/main` or the corresponding `master` ref, not `FETCH_HEAD` after tag retrieval. It enforces fast-forward ancestry, a strictly increasing semantic release parsed without execution, bounded blob size and, by default, a signature verified with an explicitly trusted key. Frozen apps must never source-update; installed copies update only through the web-sourced managed path above.
@@ -380,8 +380,12 @@ these is true:
   and the mesh file relay: browser playback, a
   converted stream, or a mesh peer reading or relaying a file), or one of at
   least `LINGER_MIN_BYTES` ended less than `LINGER_SECONDS` ago. The linger
-  covers the gap between one player's range requests. Smaller reads never
-  linger, so periodic probes cannot hold an update off for ever.
+  covers the gap between one player's range requests.
+  Small reads from one address add up, because mesh playback reads 256 KiB at a
+  time (#9323). The total drains over `VIEWER_WINDOW` (about 70 kbit/s), so slower
+  periodic probes never hold an update off.
+  Measured between two daemons: 0.5 s between reads at 6 Mbit/s, 4.5 s at
+  500 kbit/s; the 30 s linger covers streams down to about 70 kbit/s.
 
 A clip that a guest's browser has already buffered completely has no stream
 open, so the gate cannot see it once the linger has passed (measured with

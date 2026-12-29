@@ -4,6 +4,7 @@ The update gate asks before it restarts the single daemon. Kept apart from the
 delivery code so the gate can ask without importing FFmpeg or file serving."""
 from __future__ import annotations
 
+from collections import OrderedDict
 from contextlib import contextmanager
 import threading
 import time
@@ -13,6 +14,8 @@ from flow_ring import FlowRing
 
 LINGER_SECONDS = 30.0           # a player that paused, sought or buffered ahead asks again soon
 LINGER_MIN_BYTES = 1024 * 1024  # a probe or thumbnail-sized read is not somebody watching
+VIEWER_WINDOW = 120.0           # one viewer's small reads add up, and are forgotten, over this long
+MAX_VIEWERS = 256               # the least recently active viewer is forgotten first
 
 
 class Sent:
@@ -50,15 +53,21 @@ class StreamActivity:
 
     A restart for an update cuts every open stream: a guest watching in the browser,
     a room screen, a mesh peer playing or copying a file from this node. In flight is
-    exact. The short linger covers the gap between one player's range requests. A
-    delivery under ``LINGER_MIN_BYTES`` never lingers, so periodic small reads cannot
-    hold an update off for ever. Reads no file and does no I/O."""
+    exact. The short linger covers the gap between one player's range requests.
+
+    Only somebody who really read ``LINGER_MIN_BYTES`` lingers: in one delivery, or in
+    many small ones from the same address, as mesh playback reads (256 KiB blocks,
+    #9323). A viewer's total drains at ``LINGER_MIN_BYTES`` per ``VIEWER_WINDOW``
+    (70 kbit/s), so small reads slower than that never hold an update off, and a viewer
+    that vanished holds nothing past the linger. The address is only a counting key.
+    Reads no file and does no I/O."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._lock = threading.Lock()
         self._active = 0
         self._until = 0.0
+        self._read: OrderedDict[str, tuple[float, float]] = OrderedDict()  # viewer -> (bytes, when)
         self.flows = FlowRing()
 
     @contextmanager
@@ -76,8 +85,21 @@ class StreamActivity:
                 self.flows.record(peer, kind, "close", now=self._clock())
             with self._lock:
                 self._active -= 1
-                if sent.count >= LINGER_MIN_BYTES:
-                    self._until = max(self._until, self._clock() + LINGER_SECONDS)
+                now = self._clock()
+                if max(sent.count, self._viewer_total(peer, sent.count, now)) >= LINGER_MIN_BYTES:
+                    self._until = max(self._until, now + LINGER_SECONDS)
+
+    def _viewer_total(self, peer: str | None, count: int, now: float) -> float:
+        """With the lock held: what this viewer has read lately, this delivery included."""
+        if not peer or not count:
+            return 0.0
+        total, when = self._read.pop(peer, (0.0, now))
+        drained = max(0.0, total - (now - when) * LINGER_MIN_BYTES / VIEWER_WINDOW)
+        # Capped, so a long film is forgotten as soon as a short one.
+        self._read[peer] = total, _ = min(drained + count, 2.0 * LINGER_MIN_BYTES), now
+        if len(self._read) > MAX_VIEWERS:
+            self._read.popitem(last=False)
+        return total
 
     def busy(self) -> bool:
         with self._lock:
@@ -87,6 +109,7 @@ class StreamActivity:
         """Forget the linger (tests, and a room that is being torn down)."""
         with self._lock:
             self._until = 0.0
+            self._read.clear()
 
 
 shared = StreamActivity()

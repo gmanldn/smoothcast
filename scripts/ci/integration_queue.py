@@ -26,7 +26,7 @@ import promotion_boundary
 import visual_approval
 import hold_ledger
 from check_pr_identity import InvalidTestSource, RETIREMENT_ENV, TestRemoval, validate
-from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
+from check_version_history import RECOVERY_SUBJECT, parse_version, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
 from temp_base import configured_temp
 from ship_patch import MARKER, VERSION_PATH, PatchAllocationError, shipment_source
@@ -227,36 +227,37 @@ def _blob_text(entry):
 
 
 def _resolved_tree(tree, resolved):
-    """*tree* with each ``path: (mode, text)`` stored in place of its conflict markers."""
+    """Replace selected paths with exact (mode, blob) entries."""
     with tempfile.TemporaryDirectory() as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "index")}
         git("read-tree", tree, env=env)
-        for path, (mode, text) in sorted(resolved.items()):
-            blob = git("hash-object", "-w", "--stdin", data=text)
+        for path, (mode, blob) in sorted(resolved.items()):
             git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}", env=env)
         return git("write-tree", env=env)
 
 
-def merge_tree(base, source):
+def merge_tree(base, source, *, version=None):
     """Object-only merge. Conflicts that need no judgement are resolved; the rest name their paths."""
     code, out = git("merge-tree", "--write-tree", "--no-messages", base, source, codes=(0, 1))
     lines = out.split()
+    resolved = {VERSION_PATH: ("100644", version)} if version else {}
     if code == 1 and lines and SHA.fullmatch(lines[0]):
         stages = _stages(out)
-        resolved = {}
         for path, entries in stages.items():
+            if path in resolved:
+                continue
             if 2 not in entries or 3 not in entries or entries[2][0] != entries[3][0]:
                 continue  # deleted on one side, or the file mode changed: owner decides
             text = conflict_resolver.resolve(path, _blob_text(entries.get(1)), _blob_text(entries[2]), _blob_text(entries[3]))
             if text is not None:
-                resolved[path] = (entries[2][0], text)
+                resolved[path] = (entries[2][0], git("hash-object", "-w", "--stdin", data=text))
         unresolved = sorted(set(stages) - set(resolved))
         if stages and not unresolved:
             return identity(_resolved_tree(lines[0], resolved))
         raise Conflict(unresolved or ["(unnamed path)"])
     if code or not lines:
         raise Refused(f"git merge-tree failed ({code}): {out[:240]}")
-    return identity(lines[0])
+    return identity(_resolved_tree(lines[0], resolved) if resolved else lines[0])
 
 
 def rebase_comment(number, branch, head, paths):
@@ -348,21 +349,28 @@ def commit_tree(tree, parents, message):
     return identity(git(*args, "-m", message, env=env))
 
 
-def published_allocation(commit):
-    """True only for an exact generated PATCH commit: an earlier candidate's, not a source edit (#8842).
+def version_blob(revision):
+    """Exact canonical regular-file entry, or no eligible version blob."""
+    entry = git("ls-tree", revision, "--", VERSION_PATH)
+    match = re.fullmatch(r"100644 blob ([0-9a-f]{40})\tsrc/version\.py", entry)
+    return match[1] if match else None
 
-    A conflict repair keeps that candidate in the ticket branch so it can be published without a
-    force push. The net version file is still required to equal develop's.
-    """
+
+def published_allocation(commit):
+    """Return the exact version blob of a valid source-bound PATCH."""
     parents = git("show", "-s", "--format=%P", commit).split()
     if (len(parents) != 1 or git("show", "-s", "--format=%s", commit) != SUBJECT
             or git("diff", "--name-only", parents[0], commit) != VERSION_PATH):
-        return False
+        return None
+    old, new = version_blob(parents[0]), version_blob(commit)
+    if not old or not new:
+        return None
     try:
-        expected = shipment_source(git("show", f"{parents[0]}:{VERSION_PATH}"), parents[0])
+        original = subprocess.check_output(["git", "cat-file", "blob", old], text=True)
+        expected = shipment_source(original, parents[0])
     except PatchAllocationError:
-        return False
-    return git("show", f"{commit}:{VERSION_PATH}") == expected.strip()
+        return None
+    return new if git("hash-object", "--stdin", data=expected) == new else None
 
 
 def source_merge_base(base, source):
@@ -376,15 +384,26 @@ def source_merge_base(base, source):
     # Full history is essential: a subsequent revert must not hide an edit.
     edits = git("log", "--full-history", "--no-merges", "--format=%H",
                 f"{base}..{source}", "--", *paths).split()
-    refused = next((commit for commit in reversed(edits) if not published_allocation(commit)), None)
-    if refused:
-        touched = git("show", "--name-only", "--format=", refused, "--", *paths).split()
-        raise SourceRefused("source history changes generated metadata: version or changelog."
-                            f" First offending commit: {refused[:12]} ({', '.join(touched)})."
-                            " Neither a later commit restoring develop's copy nor merging develop clears this."
-                            " Rebuild the branch from develop without editing src/version.py or CHANGELOG.md")
+    allocations = set()
+    for commit in reversed(edits):
+        blob = published_allocation(commit)
+        if not blob:
+            touched = git("show", "--name-only", "--format=", commit, "--", *paths).split()
+            raise SourceRefused("source history changes generated metadata: version or changelog."
+                                f" First offending commit: {commit[:12]} ({', '.join(touched)})."
+                                " Neither a later commit restoring develop's copy nor merging develop clears this."
+                                " Rebuild the branch from develop without editing src/version.py or CHANGELOG.md")
+        tree = git("rev-parse", commit + "^{tree}")
+        parent = git("rev-parse", commit + "^")
+        if commit_tree(tree, [parent], SUBJECT) == commit:
+            allocations.add(blob)
     # Also catch metadata introduced solely through a merge commit.
     changed = git("diff", "--name-only", common, source, "--", *paths).split()
+    if changed == [VERSION_PATH] and allocations:
+        stale, canonical = version_blob(source), version_blob(base)
+        if (stale in allocations and canonical
+                and parse_version(git("cat-file", "blob", stale)) <= parse_version(git("cat-file", "blob", canonical))):
+            return common, canonical
     if changed:
         last = git("log", "-1", "--format=%H", source, "--", *changed)
         raise SourceRefused("source tree changes generated metadata: version or changelog."
@@ -392,7 +411,7 @@ def source_merge_base(base, source):
                             " Merge a newer develop and take its copy inside that merge commit; a separate commit"
                             " restoring it is refused for good."
                             " Or rebuild the branch from develop without editing src/version.py or CHANGELOG.md")
-    return common
+    return common, None
 
 
 _RAW_DELTA = re.compile(r":[0-7]{6} [0-7]{6} [0-9a-f]{40} [0-9a-f]{40} [AMD]")
@@ -448,13 +467,13 @@ def prepare(base, head, branch):
                 or git("show", f"{head}:{VERSION_PATH}") !=
                 shipment_source(git("show", f"{source}:{VERSION_PATH}"), source).strip()):
             raise SourceRefused("not an exact generated allocation")
-    common = source_merge_base(base, source)
-    if common == base:
+    common, version = source_merge_base(base, source)
+    if common == base and version is None:
         rebased = source
     else:
         # Object-only merge preserves source ancestry and never checks out
         # candidate files. Git refuses real conflicts, including add/add.
-        tree = merge_tree(base, source)
+        tree = merge_tree(base, source, version=version) if version else merge_tree(base, source)
         rebased = commit_tree(tree, [base, source], "chore(integration): merge current develop into source")
     # Trusted coordinator, final rebased source tree; never execute PR code.
     delta = visual_approval.protected_delta(git, base, rebased)

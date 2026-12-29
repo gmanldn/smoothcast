@@ -1,7 +1,6 @@
 """Static source imports in src/ must remain acyclic (#690), and reach every new module (#10028)."""
 from __future__ import annotations
 
-import ast
 import json
 from pathlib import Path
 import sys
@@ -14,22 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _source_imports() -> dict[str, set[str]]:
-    paths = sorted((ROOT / "src").glob("*.py"))
-    modules = {path.stem: path for path in paths}
-    graph = {name: set() for name in modules}
-    for name, path in modules.items():
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                graph[name].update(
-                    alias.name.split(".", 1)[0]
-                    for alias in node.names
-                    if alias.name.split(".", 1)[0] in modules
-                )
-            elif (isinstance(node, ast.ImportFrom) and node.level == 0
-                  and node.module and node.module.split(".", 1)[0] in modules):
-                graph[name].add(node.module.split(".", 1)[0])
-    return graph
+    texts = {path.stem: path.read_text(encoding="utf-8") for path in sorted((ROOT / "src").glob("*.py"))}
+    return {name: unwired_modules.unreached_modules.names(text)[0] & texts.keys()
+            for name, text in texts.items()}
 
 
 def _cycles(graph: dict[str, set[str]]) -> list[str]:

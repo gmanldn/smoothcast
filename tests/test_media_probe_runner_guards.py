@@ -132,6 +132,22 @@ def test_cancel_arriving_while_returning_discards_the_result():
         _run("pass", cancel=LateCancel())
 
 
+def test_cancel_as_the_child_exits_still_discards_the_result(monkeypatch):
+    """The cancel comes after the last look inside the loop, so only the final check can see it."""
+    ev = threading.Event()
+
+    class Child(subprocess.Popen):
+        def poll(self):
+            done = super().poll()
+            if done is not None:
+                ev.set()
+            return done
+
+    monkeypatch.setattr(mpr.subprocess, "Popen", Child)
+    with pytest.raises(mpr.StreamError, match="cancelled"):
+        _run("print('{}')", cancel=ev)
+
+
 def test_polling_slices_are_at_most_a_tenth_of_a_second_and_a_short_budget_still_runs():
     t = time.monotonic()
     done = _run("import time;time.sleep(0.25);print('{}')", timeout=0.5)

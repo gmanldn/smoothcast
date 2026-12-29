@@ -21,6 +21,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import agent
 
+pytestmark = pytest.mark.usefixtures("no_live_pull_requests")
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -1870,6 +1871,7 @@ def test_complete_ticket_pr_refuses_wrong_target_or_head(monkeypatch, base, head
 
     monkeypatch.setattr(agent, "git", fake_git)
     monkeypatch.setattr(agent, "gh_cli", fake)
+    monkeypatch.setattr(agent, "remote_branch_tip", lambda _branch: ("absent", ""))
     monkeypatch.setattr(agent, "persist_private_task", lambda t: pytest.fail("receipt changed"))
     assert agent.resume_queued_shipment(task) == 7
     assert task["pending_pr"] == receipt

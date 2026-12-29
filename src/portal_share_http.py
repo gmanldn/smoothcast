@@ -95,6 +95,7 @@ def create(handler, body: dict) -> None:
 
 
 def pull_start(handler, body: dict) -> None:
+    import mesh_share_app_transfer
     service = getattr(handler.server, "mesh_share_node", None)
     if service is None:
         return handler._error(503, "Mesh share transfers are unavailable on this computer.")
@@ -107,10 +108,12 @@ def pull_start(handler, body: dict) -> None:
                     or not isinstance(token, str) or re.fullmatch(r"[A-Za-z0-9_-]{43}", token) is None):
                 return handler._error(400, "Choose a valid LAN share and source computer.")
             result = service.start_pull(node, token)
-    except RuntimeError as exc:
-        return handler._error(503, str(exc))
-    except (ConnectionError, ValueError, portal_uploads.UploadError) as exc:
-        return handler._error(409, str(exc))
+    except mesh_share_app_transfer.ShareRefused as exc:
+        return handler._error(503, f"{exc}.")
+    except ConnectionError:  # its text is written for the log, not for a person
+        return handler._error(409, "The source computer did not answer. Check that it is on, then retry.")
+    except (ValueError, portal_uploads.UploadError) as exc:
+        return handler._error(409, f"{str(exc).rstrip('.')}.")
     handler._send(202, {"ok": True, **result})
 
 

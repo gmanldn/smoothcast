@@ -108,6 +108,17 @@ def _listed_test_files() -> set[str]:
     return {token for token in re.findall(r"`(tests/[\w./-]+\.py)`", _text())}
 
 
+def test_the_cutover_risk_names_every_user_of_the_surviving_cast_path_helpers():
+    """#10370: these helpers outlive the GUI text in gui_source, so the cutover must know who needs them."""
+    risk = _text().split("## F. Risks", 1)[1]
+    helpers = re.compile(r"^from gui_source import .*\b(?:cast_path_helpers|unsupplied_cast_path_names)\b", re.M)
+    users = [path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests").rglob("test_*.py"))
+             if helpers.search(path.read_text(encoding="utf-8", errors="replace"))]
+    assert users, "the helpers have no users left: drop the note from section F, risk 1"
+    unnamed = [name for name in users if f"`{name}`" not in risk]
+    assert not unnamed, f"name these in docs/GTK_DELETION_MANIFEST.md section F, risk 1: {unnamed}"
+
+
 def test_every_test_touching_gtk_is_listed_in_section_b():
     names = sorted(GTK_RUNTIME | {"gi_lazy"})
     imports = re.compile(r"^\s*(?:from|import)\s+(?:gi|gui_source|" + "|".join(names) + r")\b", re.M)
@@ -126,8 +137,20 @@ def test_every_test_touching_gtk_is_listed_in_section_b():
         f"docs/GTK_DELETION_MANIFEST.md section B: {unlisted}. Classify them (DELETE, PORT, KEEP-EDIT).")
 
 
+def _may_import_doomed(source: str, doomed: set[str]) -> bool:
+    """Cheap prefilter: AST-parse only files whose import statements name a doomed module."""
+    if not doomed:
+        return False
+    names = "(?:" + "|".join(re.escape(name) for name in sorted(doomed)) + ")"
+    logical = source.replace("\\\n", "")
+    mention = re.compile(r"^\s*from\s+" + names + r"(?:\.[A-Za-z_]\w*)*\s+import\b|"
+                         r"^\s*import\b[^\n]*\b" + names + r"\b", re.M)
+    return mention.search(logical) is not None
+
+
 def _outside_importers(doomed: set[str]) -> set[tuple[str, str]]:
-    pattern = re.compile(r"\b(" + "|".join(sorted(doomed)) + r")\b")
+    if not doomed:
+        return set()
     found: set[tuple[str, str]] = set()
     files = [*(ROOT / "src").glob("*.py"), *(ROOT / "setup").rglob("*.py"),
              *(ROOT / "scripts").rglob("*.py"), ROOT / "sc.py"]
@@ -135,7 +158,7 @@ def _outside_importers(doomed: set[str]) -> set[tuple[str, str]]:
         if path.stem in GTK_RUNTIME or path.stem == "gi_lazy":
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
-        if not pattern.search(text):
+        if not _may_import_doomed(text, doomed):
             continue
         for node in ast.walk(ast.parse(text)):
             if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
@@ -159,3 +182,13 @@ def test_no_new_non_gtk_module_imports_a_module_marked_delete():
     assert not stale, (
         f"{stale} no longer import a DELETE module: remove them from ALLOWED_OUTSIDE_IMPORTERS "
         "so the ratchet keeps the progress.")
+
+
+def test_import_prefilter_finds_direct_and_continued_imports_only():
+    doomed = {"cast_control", "cast_ui"}
+    assert _may_import_doomed("from cast_control.path import main", doomed)
+    assert _may_import_doomed("import helper, cast_ui as ui", doomed)
+    assert _may_import_doomed("import helper, \\\ncast_control", doomed)
+    assert not _may_import_doomed("from surviving_module import cast_control", doomed)
+    assert not _may_import_doomed("# import cast_control\nvalue = 'cast_ui'", doomed)
+    assert not _may_import_doomed("from cast_control import main", set())

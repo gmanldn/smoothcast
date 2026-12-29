@@ -743,8 +743,8 @@ queueElement.addEventListener("click",event=>{
   const button=event.target?.closest?.("[data-queue-action]");
   if(button&&queueElement.contains(button))queueAction(button);
 });
-// One Pointer Events reorder for mouse, pen, touch and keyboard (issue 9370). A move uses the
-// revision seen when it began, never a newer revision with a stale target index.
+// One Pointer Events reorder for mouse, pen, touch and keyboard (issue 9370). A move names the row
+// it lands beside, never a position, so other people's edits cannot misplace it (issue 9371).
 let queueDrag=null,queuePress=null;
 const QUEUE_EDGE=56,QUEUE_HOLD_MS=250;
 const queueNoMotion=()=>document.documentElement?.hasAttribute?.("data-sc-reduce-motion")||
@@ -756,14 +756,17 @@ function queueMovable(row){return !!row&&!queueCurrentRow(row)&&!queueBulkRemovi
 function queueSlots(){
   // Layout positions in document coordinates, with every transform cleared.
   const rows=Array.from(queueElement.children).filter(row=>row.dataset?.queueId);
-  for(const row of rows){row.style.transition="none";row.style.transform=""}
-  return rows.map(row=>{const box=row.getBoundingClientRect();return {row,top:box.top+window.scrollY,height:box.height}});
+  // Every write restyles a row, so in a long queue only rows a drag has touched are written (#9370).
+  const touched=rows.map(row=>!!(row.style.transform||row.style.transition||/drag-/.test(row.className)));
+  rows.forEach((row,i)=>{if(touched[i]){row.style.transition="none";row.style.transform=""}});
+  return rows.map((row,i)=>{const box=row.getBoundingClientRect();
+    return {row,top:box.top+window.scrollY,height:box.height,place:touched[i]?null:"0"}});
 }
 function startQueueDrag(row,y,keyboard){
   queueElement.dataset.dragging="true"; // collapses hover detail before anything is measured
   const slots=queueSlots(),from=slots.findIndex(slot=>slot.row===row);
   const title=row.querySelector("strong")?.textContent||"item";
-  queueDrag={id:row.dataset.queueId,row,title,revision:queueRevision,slots,from,to:from,keyboard,y,
+  queueDrag={id:row.dataset.queueId,row,title,slots,from,to:from,keyboard,y,
     startY:y+window.scrollY,frame:0};
   row.classList.add("drag-lifted");
 }
@@ -773,11 +776,14 @@ function paintQueueDrag(){
   const gap=parseFloat(getComputedStyle(queueElement).rowGap)||0,shift=moving.height+gap;
   slots.forEach((slot,i)=>{
     const row=slot.row,target=i===to&&to!==from;
+    const offset=i===from||still?0:from<to&&i>from&&i<=to?-shift:to<from&&i>=to&&i<from?shift:0;
+    const place=(target?to<from?"before":"after":"")+offset;
+    if(slot.place===place)return;
+    slot.place=place;
     row.classList.toggle("drag-target",target);
     row.classList.toggle("drag-before",target&&to<from);
     row.classList.toggle("drag-after",target&&to>from);
     if(i===from)return;
-    const offset=!still&&from<to&&i>from&&i<=to?-shift:!still&&to<from&&i>=to&&i<from?shift:0;
     row.style.transition=still?"none":"transform 120ms ease";
     row.style.transform=offset?"translateY("+offset+"px)":"";
   });
@@ -814,7 +820,8 @@ function finishQueueDrag(){
   const drag=queueDrag;if(!drag)return null;
   queueDrag=null;
   cancelAnimationFrame(drag.frame);
-  for(const {row} of drag.slots){
+  for(const {row,place} of drag.slots){
+    if(place==="0"&&row!==drag.row&&!row.style.transition)continue;
     row.style.transition="";row.style.transform="";
     row.classList.remove("drag-target","drag-before","drag-after","drag-lifted");
   }
@@ -826,22 +833,85 @@ function cancelQueueDrag(message="Cancelled."){
 }
 function dropQueueDrag(){
   const drag=finishQueueDrag();if(!drag||queueBulkRemoving)return;
-  if(drag.revision!==queueRevision){queueAnnounce("Up Next changed while dragging. Try the move again.");return}
   const target=drag.slots[drag.to]?.row.dataset.queueId;
   const from=queueIndexOf(drag.id),position=queueIndexOf(target);
   if(from<0||position<0||from===position){if(drag.keyboard)queueAnnounce("Dropped.");return}
   queueAnnounce(drag.keyboard?"Dropped.":"Moving item to position "+(position+1)+"…");
-  void act("queue_move",undefined,{id:drag.id,position,queue_revision:drag.revision});
+  void moveQueueItem(drag.id,drag.title,target,position>from);
 }
-// The list was rebuilt under a live drag: a new revision ends it, anything else is re-measured.
+// The list was rebuilt under a live drag: the drag goes on, still aimed at the same row.
 function queueDragRerendered(){
   const drag=queueDrag;if(!drag)return;
-  if(drag.revision!==queueRevision){cancelQueueDrag("Up Next changed while dragging. Try the move again.");return}
+  const aimed=drag.slots[drag.to]?.row,top=drag.slots[drag.from].top;
   const slots=queueSlots(),from=slots.findIndex(slot=>slot.row===drag.row);
-  if(from<0){cancelQueueDrag();return}
-  drag.slots=slots;drag.from=from;drag.to=Math.min(drag.to,slots.length-1);
+  if(from<0){cancelQueueDrag(drag.title+" is no longer in Up Next.");return}
+  if(queueCurrentRow(drag.row)){cancelQueueDrag(drag.title+" is playing now.");return}
+  const to=slots.findIndex(slot=>slot.row===aimed&&!queueCurrentRow(slot.row));
+  drag.startY+=slots[from].top-top; // the lifted row stays under the pointer
+  drag.slots=slots;drag.from=from;drag.to=to<0?from:to;
   drag.row.classList.add("drag-lifted");
-  paintQueueDrag();
+  if(to<0&&!drag.keyboard)aimQueueDrag();else paintQueueDrag();
+  if(to<0&&drag.keyboard)queueAnnounce("Up Next changed. Back at position "+(queueIndexOf(drag.id)+1)+" of "+queueState.length+".");
+}
+// Rows dropped here show in their new place at once. Each move is laid over the room's own list
+// by item id until that list includes it, so an update in between cannot pull the row back.
+const queueMoves=new Map();
+let queueRows=[];
+function queueWithMoves(rows,revision){
+  for(const [id,move] of queueMoves){
+    if(move.revision!==null&&revision>=move.revision){queueMoves.delete(id);continue}
+    const item=rows.find(row=>String(row.id)===id),rest=rows.filter(row=>row!==item);
+    if(!item)continue;
+    for(const [after,neighbour] of move.beside){ // the same order of choices as the server
+      const at=rest.findIndex(row=>String(row.id)===neighbour);
+      if(at<0)continue;
+      rest.splice(at+after,0,item);rows=rest;break;
+    }
+  }
+  return rows;
+}
+function paintQueueMoves(glide=false){
+  const rows=()=>Array.from(queueElement.children).filter(row=>row.dataset?.queueId);
+  const tops=glide&&!queueDrag&&!queueNoMotion()?new Map(rows().map(row=>[row,row.getBoundingClientRect().top])):null;
+  renderQueue(queueRows,queueRevision);
+  for(const row of rows()){
+    if(queueMoves.get(row.dataset.queueId)?.revision===null)row.setAttribute("aria-busy","true");else row.removeAttribute("aria-busy");
+    const shift=tops?.has(row)?tops.get(row)-row.getBoundingClientRect().top:0;
+    if(shift)row.animate?.([{transform:"translateY("+shift+"px)"},{transform:"none"}],{duration:160,easing:"ease"});
+  }
+}
+async function moveQueueItem(id,title,target,after){
+  if(statusFailures>0||Date.now()<rateDelayUntil){
+    queueAnnounce(title+" was not moved because the room is not taking changes right now.");return;
+  }
+  const others=queueState.map(item=>String(item.id)).filter(other=>other!==id),at=others.indexOf(target);
+  const prev=others[at-1],next=others[at+1];
+  const move={revision:null,beside:(after?[[1,target],[0,next],[1,prev]]:[[0,target],[1,prev],[0,next]]).filter(([,row])=>row)};
+  const body={action:"queue_move",id,[after?"after_id":"before_id"]:target,prev_id:prev,next_id:next,
+    queue_command_id:"q"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)};
+  queueMoves.delete(id);queueMoves.set(id,move);
+  // Move the one row in place: re-attaching them all took most of a 90 ms drop, and the focus with it.
+  const row=beside=>Array.from(queueElement.children).find(item=>item.dataset?.queueId===beside);
+  if(row(id)&&row(target))queueElement.moveBefore?.(row(id),after?row(target).nextElementSibling:row(target));
+  paintQueueMoves();
+  const mine=()=>queueMoves.get(id)===move;
+  let refused="";
+  try{
+    const reply=await post("/api/action",body);
+    if(reply.moved===false)refused=reply.message;
+    else move.revision=Number.isSafeInteger(reply.queue_revision)?reply.queue_revision:0;
+  }catch(error){
+    refused=title+" went back because "+(error.status?"the room refused the move: "+error.message:"the room did not confirm the move.");
+  }
+  if(!mine())return; // dropped again since: the later move decides
+  if(refused){queueMoves.delete(id);paintQueueMoves(true);queueAnnounce(refused)}
+  else{
+    paintQueueMoves();
+    queueAnnounce(title+" moved to position "+(queueIndexOf(id)+1)+" of "+queueState.length+" in Up Next.");
+    // A restarted room counts revisions afresh; never hold a confirmed row over its list for long.
+    setTimeout(()=>{if(mine()){queueMoves.delete(id);paintQueueMoves()}},4000);
+  }
+  void refresh();
 }
 queueElement.addEventListener("pointerdown",event=>{
   if(queueDrag||queuePress){if(event.pointerId!==(queueDrag||queuePress).pointer)cancelQueueDrag();clearQueuePress();return}
@@ -918,7 +988,9 @@ queueElement.addEventListener("keydown",event=>{
   queueAnnounce("Moved to position "+at()+" of "+count()+".");
 });
 queueElement.addEventListener("focusout",event=>{
-  if(queueDrag?.keyboard&&event.target?.classList?.contains("queue-position"))cancelQueueDrag();
+  if(!queueDrag?.keyboard||!event.target?.classList?.contains("queue-position"))return;
+  // An update that re-orders the rows takes the focus and gives it straight back.
+  setTimeout(()=>{if(queueDrag?.keyboard&&!queueDrag.row.contains(document.activeElement))cancelQueueDrag()},0);
 });
 // Rows stay draggable elements for assistive naming; the native drag itself is never used.
 queueElement.addEventListener("dragstart",event=>{if(event.target?.closest?.("[data-queue-id]"))event.preventDefault()});
@@ -954,9 +1026,11 @@ function clearQueueWatchLinks(){
   for(const row of queueElement.children)row._resetWatchLink?.();
 }
 function renderQueue(items,revision=queueRevision){
-  const queue=queueElement,rows=Array.isArray(items)?items:[];
+  const queue=queueElement;
+  let rows=Array.isArray(items)?items:[];
   if(queuePressed){deferredQueue={rows,revision};return}
   queueRevision=revision;
+  queueRows=rows;rows=queueWithMoves(rows,revision);
   queueState=rows;
   const queueIds=new Set(rows.map(item=>String(item.id)));
   for(const id of selectedQueueIds)if(!queueIds.has(id))selectedQueueIds.delete(id);
@@ -1176,7 +1250,7 @@ function renderQueue(items,revision=queueRevision){
       button.addEventListener("click",event=>{
       queueLimit+=100;
       queueRenderKey=null;
-      renderQueue(queueState,queueRevision);
+      renderQueue(queueRows,queueRevision);
       const total=Math.max(queueState.length,queueTotal);
       const shown=Math.min(queueLimit,queueState.length);
       // The playing item stays listed but is not waiting for its turn.
@@ -1209,6 +1283,8 @@ function renderQueue(items,revision=queueRevision){
   announceQueueMove();
 }
 let statusRequest=null,statusTimer=null,statusFailures=0,lastRoomStatusAt=0,statusDue=0;
+// #317: set when the screen may be out of date (a long sleep, a lost link); cleared by the next room status.
+let roomUnconfirmed=false,hiddenSince=0;
 function scheduleRefresh(){
   clearTimeout(statusTimer);
   if(!csrf||stalePage||document.hidden||roomEvents.healthy())return;
@@ -1477,7 +1553,7 @@ function updateLinkControls(){
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=false;
     magnetAvailability.hidden=!!linkCapabilities.magnet_search&&!!linkCapabilities.magnet;
-    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search by title with the addons the host has installed. Results come from those addons; make sure you may use what you pick.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
+    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search reviewed open films and the addons the host has installed. Make sure you may use what you pick.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
   }
   const input=$("linkInput"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!button||!label)return false;
@@ -2237,6 +2313,7 @@ function applyStatus(d){
     renderExternalCast(s);
     window.scLocalPreview?.update(s,csrf);
     syncExternalAcquire(raw);
+    window.scNoteAudioRevision?.(raw.audio_revision);
     // Queue and contribution progress are independent of pending transport commands.
     // Do not discard their SSE snapshots while a control is awaiting acknowledgement.
     renderRoomTransfers(s);renderSharedQueue(raw);renderLibraryCopies(raw);renderLinkJobs(raw);
@@ -2320,7 +2397,7 @@ $("musicAutogain").checked=!!raw.music_autogain;
 renderQueueDestination(raw);
 window.scRenderScreens&&window.scRenderScreens(s);
 if(statusFailures)showError("errorDash","");
-statusFailures=0;lastRoomStatusAt=Date.now();noteRecovery({live:[s,position]});renderRecoveryStrip(true);
+statusFailures=0;lastRoomStatusAt=Date.now();roomUnconfirmed=false;noteRecovery({live:[s,position]});renderRecoveryStrip(true);
 try{if(roomSnapshotEpoch)sessionStorage.setItem("sc_room_epoch",roomSnapshotEpoch)}catch(_){}
 showJoinedRoom();
   return true;
@@ -2397,6 +2474,7 @@ function paintLiveSnapshot(s){
   monitorText("state","Last known"+(s.state_label?" · "+s.state_label:"")+" · updating…");
   // Same toggle as renderSmartSubtitles, so the heading does not reflow on reconcile.
   const captions=$("subtitlesOpen");if(captions){captions.hidden=!s.active;captions.disabled=true}
+  const words=$("transcriptOpen");if(words){words.hidden=!s.active||s.external_view;words.disabled=true}
   const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
   renderNowIdentity(s,titleCopy);
     const app=$("nowApp");if(app){app.textContent=s.external_view?"From "+(s.external_app||"another app"):"";app.hidden=!s.external_view}
@@ -2570,12 +2648,13 @@ function renderGlanceQueue(items,total){
 }
 __SC_MAGNET_SCRIPT__
 let hostSettingsLoaded=false,hostSettingsLoading=false,hostSettingsRetryAt=0;
-let hostSettingsWrites=0,compressorRestorePending=false,eqRestorePending=false;
+let hostSettingsRenders=0,hostSettingsWrites=0,compressorRestorePending=false,eqRestorePending=false;
 let confirmedEq=null;
 const eqStateFromSettings=s=>typeof s?.eq_preset==="string"&&typeof s.eq_bands==="string"&&typeof s.eq_bypass==="boolean"?
   {preset:s.eq_preset,bands:s.eq_bands,bypass:s.eq_bypass}:null;
 const sameEqState=(a,b)=>!!a&&!!b&&a.preset===b.preset&&a.bands===b.bands&&a.bypass===b.bypass;
 function renderHostSettings(values){
+  hostSettingsRenders++;
   confirmedEq=eqStateFromSettings(values);
   for(const [key,value] of Object.entries(values||{})){
     const input=$("hostSetting-"+key);if(!input)continue;
@@ -2620,6 +2699,80 @@ async function loadHostSettings(guest=typeof lastRoom!=="undefined"&&lastRoom?.c
   }finally{hostSettingsLoading=false}
 }
 window.scLoadGuestAudio=()=>loadHostSettings(true);
+// AUDIO_REFRESH_BEGIN
+// #10336: the room status names the current sound settings. When someone else changes them, read
+// them once and show them; an unchanged name costs no request and no redraw.
+(()=>{
+  let seen=null,due=false,loading=false,retryAt=0,editing=null,skipped=false;
+  const pointers=new Set();
+  const PANES="#audioPanel,#hostSettingsControls,#liveToneStrip,#audioMasterTrim";
+  // A control in someone's hand: a pointer is down on a sound control, its text is half typed, or it
+  // is a focused list (the page cannot tell whether that is open), which catches up on blur.
+  const listInUse=node=>node?.tagName==="SELECT"&&document.activeElement===node;
+  window.scControlHeld=node=>pointers.size>0||(!!node&&(node===editing||listInUse(node)));
+  async function refreshSharedAudio(){
+    if(!due||loading||!hostSettingsLoaded||hostSettingsLoading||hostSettingsWrites||compressorRestorePending||eqRestorePending||
+      pointers.size||!csrf||stalePage||Date.now()<retryAt)return;
+    const session=csrf,renders=hostSettingsRenders;
+    due=false;loading=true;
+    try{
+      const response=await fetch("/api/settings/shared",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+      const data=await response.json();
+      if(csrf!==session||stalePage)return;
+      if(!response.ok||!data.settings)throw Error("Sound settings are unavailable");
+      // A save, a reload or a hand on a control since then: this answer may be older. Read again.
+      if(renders!==hostSettingsRenders||!hostSettingsLoaded||hostSettingsWrites||compressorRestorePending||eqRestorePending||pointers.size)due=true;
+      else apply(data.settings);
+    }catch(_){due=true;retryAt=Date.now()+10000}
+    finally{loading=false}
+    void refreshSharedAudio();
+  }
+  function apply(settings){
+    let changed=false;
+    for(const [key,value] of Object.entries(settings)){
+      const input=GUEST_AUDIO_KEY.test(key)?$("hostSetting-"+key):null;if(!input)continue;
+      const box=input.type==="checkbox",next=box?value===true:String(value);
+      if((box?input.checked:input.value)===next)continue;
+      if(input===editing||listInUse(input)){skipped=true;continue}
+      if(box)input.checked=next;else input.value=next;
+      changed=true;
+    }
+    const eq=eqStateFromSettings(settings);
+    if(!sameEqState(eq,confirmedEq)){confirmedEq=eq;changed=true}
+    if(changed)window.scAudioTabSync?.();
+  }
+  window.scNoteAudioRevision=revision=>{
+    if(typeof revision==="string"&&revision!==seen){
+      seen=revision;
+      // Before the first load there is nothing to refresh: that load reads the current values.
+      if(hostSettingsLoaded||hostSettingsLoading)due=true;
+    }
+    if(due)void refreshSharedAudio();
+  };
+  function released(){
+    if(skipped){skipped=false;due=true}
+    if(due)void refreshSharedAudio();
+  }
+  const letGo=event=>{if(pointers.delete(event.pointerId)&&!pointers.size){if(editing?.type==="range")editing=null;released();window.scAudioTabSync?.()}};
+  document.addEventListener("pointerdown",event=>{
+    // A list opens its own popup, which can swallow the release.
+    if(event.target?.closest?.(PANES)&&!event.target.closest("select"))pointers.add(event.pointerId);
+  },true);
+  document.addEventListener("pointerup",letGo);document.addEventListener("pointercancel",letGo);
+  window.addEventListener?.("blur",()=>{if(pointers.size){pointers.clear();released()}});
+  document.addEventListener("input",event=>{
+    const t=event.target;
+    if(t?.closest?.(PANES)&&t.type!=="checkbox"&&t.tagName!=="SELECT")editing=t;
+  });
+  const settled=event=>{if(editing&&event.target===editing){editing=null;released();window.scAudioTabSync?.()}};
+  document.addEventListener("change",settled);
+  document.addEventListener("focusout",event=>{
+    if(event.target?.tagName!=="SELECT"||!event.target.closest(PANES))return settled(event);
+    if(document.activeElement===event.target)return; // the window lost focus, not the list
+    released();window.scAudioTabSync?.();
+  });
+})();
+// AUDIO_REFRESH_END
 async function saveHostSetting(key,input){
   if(stalePage||!csrf||compressorRestorePending||eqRestorePending)return false;
   const previousEq=confirmedEq,recordEq=hostSettingsWrites===0&&["eq_preset","eq_bands","eq_bypass"].includes(key);
@@ -2642,7 +2795,7 @@ async function saveHostSetting(key,input){
     }
     $("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false;return false
   }
-  finally{hostSettingsWrites--;window.scAudioTabSync?.()}
+  finally{hostSettingsWrites--;window.scNoteAudioRevision?.();window.scAudioTabSync?.()}
 }
 // One host-authorized compare-and-set request for all compressor parameters.
 window.scRestoreCompressorSnapshot=async snapshot=>{
@@ -3451,6 +3604,7 @@ async function act(action,value,extra={}){
   if(!csrf||stalePage){showError("errorDash","Reconnect to control this room");return}
   // #317: while room updates are failing, discard the control; never replay it after recovery.
   if(statusFailures>0&&Date.now()>=rateDelayUntil){showError("errorDash","Reconnecting to SmoothCast; that control was not sent. Try again once it is back.");return}
+  if(roomUnconfirmed){showError("errorDash","Checking what the room is doing now; that control was not sent. Try again in a moment.");return}
   // Queue edits are revision-fenced on the server, independently of transport.
   const queueEdit=["queue_remove","queue_move","queue_next","queue_clear"].includes(action);
   if(queueEdit&&extra.queue_revision===undefined){
@@ -3512,7 +3666,10 @@ async function act(action,value,extra={}){
     }
   }catch(err){
     if(!queueEdit)rollbackTransport();
-    showError("errorDash",err.message);
+    // #317: no answer means the link is gone. Controls waiting behind this one are dropped, never sent later.
+    const lost=!queueEdit&&pendingControls.size>0&&(err instanceof TypeError||err.name==="AbortError");
+    if(lost)pendingControls.clear();
+    showError("errorDash",lost?"The connection was lost; the controls you pressed after that were not sent.":err.message);
     if(action.startsWith("queue_"))$("queueFeedback").textContent="Queue action was not applied: "+err.message;
     if(["queue_move","queue_next"].includes(action)&&pendingQueueAnnouncement&&
        pendingQueueAnnouncement.id===String(extra.id||""))pendingQueueAnnouncement=null;
@@ -4161,7 +4318,8 @@ async function checkUnjoinedBuild(){
 }
 document.addEventListener("visibilitychange",()=>{
   void syncRemoteWakeLock();
-  if(document.hidden){stopPlayhead();clearTimeout(statusTimer);statusRequest?.abort("superseded");roomEvents.stop();return}
+  if(document.hidden){hiddenSince=Date.now();stopPlayhead();clearTimeout(statusTimer);statusRequest?.abort("superseded");roomEvents.stop();return}
+  if(statusFailures>0||(hiddenSince&&Date.now()-hiddenSince>30000))roomUnconfirmed=true;
   statusFailures=0;
   if(csrf&&!stalePage){
     // A retained room is already usable. Revalidate in place regardless of
@@ -4171,7 +4329,7 @@ document.addEventListener("visibilitychange",()=>{
   if(!csrf){if(window.scBootPending?.())window.scRetrySession?.();else void checkUnjoinedBuild()}
   refresh();
 });
-window.addEventListener("online",()=>{statusFailures=0;if(!csrf&&window.scBootPending?.())window.scRetrySession?.();else refresh()});
+window.addEventListener("online",()=>{if(statusFailures>0)roomUnconfirmed=true;statusFailures=0;if(!csrf&&window.scBootPending?.())window.scRetrySession?.();else refresh()});
 $("scBootRetry")?.addEventListener("click",()=>{
   statusFailures=0;
   if(csrf&&!stalePage)refresh();
@@ -4634,6 +4792,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     status.textContent=n?n+(n===1?" result":" results")+(pending?" - still checking "+pending+(pending===1?" computer":" computers"):""):
       (pending?"Still checking "+pending+(pending===1?" computer":" computers")+"…":availableOnly?"No currently available matches. Turn off Available now to see offline media.":input.value.trim()?"No shared library matches "+JSON.stringify(input.value.trim())+". Try another title or search YouTube.":"No shared media matches this filter.");
   }
+  // A status line that wraps moves every row below it, just as new rows do (#9452).
+  function say(paint){const restore=globalThis.scCaptureFindViewport?.()||(()=>{});try{paint()}finally{restore()}}
   function stop(){searchGeneration++;if(source){source.close();source=null}if(controller){controller.abort();controller=null}}
   async function run(){
     clearTimeout(timer);stop();const typed=input.value.trim();
@@ -4641,7 +4801,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const current=()=>generation===searchGeneration&&csrf===session;
     if(!session)return;
     if(reset)reset.hidden=!kind&&!availableOnly;
-    syncClear();
+    if(typeof syncClear==="function")syncClear();
     if(empty)empty.hidden=Boolean(typed||kind);
     if(!typed&&!kind){out.replaceChildren();status.textContent=availableOnly?"Choose a media type or enter a search term to filter available media.":"";return}
     const q=(typed+(kind?" kind:"+kind:"")).trim();
@@ -4657,15 +4817,15 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(!current()||source!==stream)return;
         try{
           const d=JSON.parse(e.data);
-          renderMeshStatus(typeof d.partial==="boolean"?d:{partial:Boolean(renderedPending),pending_origins:Array(renderedPending)},renderedCount,true);
+          say(()=>renderMeshStatus(typeof d.partial==="boolean"?d:{partial:Boolean(renderedPending),pending_origins:Array(renderedPending)},renderedCount,true));
         }catch(_){status.textContent="Search completion could not be read. Try again."}
         stop();
       });
       stream.addEventListener("off",()=>{
         if(!current()||source!==stream)return;
-        status.textContent="House search is off on the SmoothCast computer, so shared libraries were not searched.";stop();
+        say(()=>{status.textContent="House search is off on the SmoothCast computer, so shared libraries were not searched."});stop();
       });
-      stream.onerror=()=>{if(current()&&source===stream){status.textContent="Search connection interrupted. Change the query or filter to retry.";stop()}};
+      stream.onerror=()=>{if(current()&&source===stream){say(()=>{status.textContent="Search connection interrupted. Change the query or filter to retry."});stop()}};
       return;
     }
     const request=new AbortController();controller=request;
@@ -4703,7 +4863,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   if(clear)clear.addEventListener("click",()=>{resetFilters();input.value="";input.dispatchEvent(new Event("input"));run();input.focus()});
   // The clear control lives inside the search field and shows only when there is something to clear (#10131).
   function syncClear(){const control=$("findClear");if(control)control.hidden=!(input.value||kind||availableOnly)}
-  const info=$("findInfo"),hint=$("smartFindHint");
+  const info=$("findInfo"),hint=$("findInfoPop");
   const setInfo=open=>{if(!info||!hint)return;hint.hidden=!open;info.setAttribute("aria-expanded",String(open))};
   if(info&&hint){
     info.addEventListener("click",()=>setInfo(hint.hidden));
@@ -4851,12 +5011,16 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   }
   // The end of the list is said under the last row too: the status line is far above by then.
   function showEnd(text){const note=$("youtubeEnd");if(note){note.textContent=text||"";note.hidden=!text}}
+  // The status sits above the rows: when its words wrap differently, hold the row being read (#9452).
+  function say(text){const restore=globalThis.scCaptureFindViewport?.()||(()=>{});try{status.textContent=text}finally{restore()}}
   function invalidate(){
     generation++;pending=null;paging=null;showMore("");showEnd("");panel.hidden=true;out.replaceChildren();
   }
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
   function request(){
+    // An excluded source receives no request (#10133).
+    if(typeof findSourceOff==="function"&&findSourceOff("youtube"))return;
     const q=input.value.trim(),session=csrf;
     if(!session)return;
     panel.hidden=false;out.replaceChildren();showMore("");showEnd("");
@@ -4880,7 +5044,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(youtubeSearchBusy||!pending)return;
     const page=pending,{q,session,current,offset,seen}=page;pending=null;
     youtubeSearchBusy=true;updateLinkControls();
-    status.textContent=offset?"Loading more YouTube results…":"Searching YouTube…";
+    say(offset?"Loading more YouTube results…":"Searching YouTube…");
     if(!offset){paging=null;showMore("");showEnd("")}
     try{
       const response=await post("/api/search/youtube",offset?{q,offset}:{q});
@@ -4919,10 +5083,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
             const receipt=await post(native?"/api/link-jobs/playback":"/api/link-jobs",{url:"https://www.youtube.com/watch?v="+result.id,request_id,
               ...(native?{title:title.textContent.slice(0,120)}:{})});
             add.textContent=native?"Queued":"Download requested";add.dataset.added="Add to queue";
-            if(current===generation&&csrf===session)status.textContent=receipt.message||"Download accepted; follow its progress in Queue.";
+            if(current===generation&&csrf===session)say(receipt.message||"Download accepted; follow its progress in Queue.");
             void refresh();
           }catch(err){
-            if(current===generation&&csrf===session)status.textContent=err.message;
+            if(current===generation&&csrf===session)say(err.message);
             add.disabled=false;add.textContent="Retry add to Up Next";
           }
         });
@@ -4945,8 +5109,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       else{paging=page;status.textContent=count+". Choose a video to add to Up Next.";showMore("More YouTube results")}
       }finally{restore()}
     }catch(err){if(current===generation&&csrf===session){
-      status.textContent=err.message||"YouTube search unavailable.";
-      if(offset){status.textContent+=" Results already shown are kept.";showMore("Retry more YouTube results")}
+      say((err.message||"YouTube search unavailable.")+(offset?" Results already shown are kept.":""));
+      if(offset)showMore("Retry more YouTube results");
     }}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
@@ -4955,6 +5119,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   }
   search.addEventListener("click",()=>request());
   input.addEventListener("sc-find-external",request);
+  input.addEventListener("sc-find-source-off",event=>{if(event.detail==="youtube")invalidate()});
 })();
 (()=>{
   const input=$("findInput"),button=$("magnetSearch"),panel=$("magnetResultsPanel"),
@@ -4968,10 +5133,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
   const seasonItems=new Map(),seasonOpen={};  // #8070 season sections; declared with the other row maps
   let kindOverride="",kindSession="",kindBox=null,kindChip=null,kindMenu=null;
-  let workBox=null,worksHeld=false,magnetIncomplete=false;
+  let workBox=null,worksHeld=false,magnetIncomplete=false,magnetSetupNeeded=false,magnetCoverageText="";
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;homeWorks()}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers()}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;magnetSetupNeeded=false;addonHint("");magnetCoverageText="";out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;homeWorks()}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers()}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -4984,6 +5149,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     panel.hidden=true;forget();
   }
   function request(){
+    // An excluded source receives no request (#10133).
+    if(typeof findSourceOff==="function"&&findSourceOff("magnet"))return;
     const q=input.value.trim(),session=csrf;
     syncKindSession(session);
     if(!session){invalidate();return}
@@ -4992,6 +5159,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(q!==shownQuery||session!==shownSession)forget();
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";paintMagnetSummary(status.textContent);input.focus();return}
     pending={q,session,generation:current,kind:kindOverride};
+    magnetSetupNeeded=false;addonHint("");magnetCoverageText="";
     if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}
     panel.hidden=false;
     searchNote=busy?"Waiting for the previous search…":"Searching SmoothCast’s known sources…";
@@ -5035,9 +5203,22 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     pickBar.add.disabled=pickBar.cast.disabled=linkCapabilities.magnet===false;
   }
   // No stream addon is a setup step, not a failed search: the host gets the way there.
+  function needsStreamAddon(message){return String(message||"").startsWith("No addon that lists torrents is installed")}
+  function magnetSummary(count,total,incomplete,setupNeeded,filmsOff){
+    if(!count&&!total&&setupNeeded)return (filmsOff?"Open films switched off":"No reviewed built-in match")+" · No enabled torrent-listing addon";
+    return (count?count+" magnet "+(count===1?"result":"results"):total?"No magnets match this filter":"No magnets found")+(incomplete?" · Search incomplete":"");
+  }
+  function magnetCoverageNote(coverage){
+    if(!coverage||typeof coverage!=="object")return "";
+    const labels={searched:"checked",partial:"partial",incomplete:"incomplete",cached:"cached",
+      not_configured:"not configured",not_applicable:"no matching title",not_searched:"not checked",switched_off:"switched off"};
+    return [["webtorrent","Open films"],["addons","Addons"]]
+      .filter(([id])=>typeof coverage[id]==="string"&&Object.prototype.hasOwnProperty.call(labels,coverage[id]))
+      .map(([id,label])=>label+": "+labels[coverage[id]]).join(" · ");
+  }
   function addonHint(message){
     let link=$("magnetAddonHint");
-    const show=typeof lastRoom!=="undefined"&&lastRoom?.can_rename===true&&String(message||"").startsWith("No addon that lists torrents is installed");
+    const show=typeof lastRoom!=="undefined"&&lastRoom?.can_rename===true&&needsStreamAddon(message);
     if(!link&&show){link=document.createElement("a");link.id="magnetAddonHint";link.href="#addonSection";link.textContent="Open Addons settings";$("magnetLiveSummary")?.after(link)}
     if(link)link.hidden=!show;
   }
@@ -5101,7 +5282,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(total&&kindFilter)status.textContent=(shown?shown+" of "+total+" open torrents match this filter.":"No open torrents match this filter. Clear it to see all "+total+".")+(staleNote?" "+staleNote:"");
     else if(total&&lastStatus)status.textContent=lastStatus+(staleNote?" "+staleNote:"");
     const count=shown+partial;
-    paintMagnetSummary((count?count+" magnet "+(count===1?"result":"results"):total+provisional?"No magnets match this filter":"No magnets found")+(magnetIncomplete?" · Search incomplete":""));
+    const summary=magnetSummary(count,total+provisional,magnetIncomplete,magnetSetupNeeded,magnetCoverageText.includes("Open films: switched off"));
+    paintMagnetSummary(summary+((!count||magnetIncomplete)&&!magnetSetupNeeded&&magnetCoverageText?" · "+magnetCoverageText:""));
     return {count,total:total+provisional};
   }
   input.addEventListener("sc-find-kind",event=>{kindFilter=typeof event.detail==="string"?event.detail:"";applyKind();syncPicks()});
@@ -5151,10 +5333,12 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   }
   // A row stays live while it is still the shown row for this hash and session, so its
   // buttons keep working across in-place count updates and die when the query changes.
+  let casting=false;
   // #8641: one TV confirmation, then one request at a time so the download order is the pick order.
   async function castRows(items){
     const session=csrf;
-    if(!items.length)return;
+    if(!items.length||casting)return;
+    casting=true;  // a second press while the TV is being confirmed must not ask or send again (#7349)
     try{
       const target=await confirmDeviceTarget(session);
       if(!target){status.textContent="Cast now not requested.";return}
@@ -5164,6 +5348,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         await send({target,batch,rank});
       }
     }catch(err){status.textContent=err.message}
+    finally{casting=false}
   }
   function makeRow(result,session){
     const entry={kind:groupKind(result)},alive=()=>rows.get(result.id)===entry&&csrf===session;
@@ -5267,7 +5452,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(!workBox){
       if(typeof panel.after!=="function")return;
       workBox=document.createElement("section");workBox.className="find-work-catalogue";
-      workBox.setAttribute("aria-label","Recognised media (not magnet results)");homeWorks();
+      workBox.setAttribute("aria-label","Recognised media (not magnet results)");
+      if(typeof homeWorks==="function")homeWorks();else panel.after(workBox);
     }
     const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{group,open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
     const previousWorks=new Map([...workBox.querySelectorAll("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
@@ -5670,13 +5856,15 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
       syncPicks();
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
-      magnetIncomplete=Boolean(response.discovery_error||response.incomplete===true);addonHint(response.discovery_error);
-      staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
+      magnetIncomplete=Boolean(response.discovery_error||response.incomplete===true);magnetSetupNeeded=needsStreamAddon(response.discovery_error);addonHint(response.discovery_error);
+      magnetCoverageText=magnetCoverageNote(response.magnet_coverage);
+      staleNote=[coverageNote(response),magnetCoverageText].filter(Boolean).join(" ")+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
       status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error&&!results.length?"No fresh results.":shown?shown+" magnet "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Make sure you may use what you pick.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
+      if(!shown&&magnetSetupNeeded)status.textContent=response.discovery_error+(magnetCoverageText?" "+magnetCoverageText:"");
       applyKind();
       }finally{restore()}
     }catch(err){
@@ -5690,14 +5878,15 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       try{
       searchNote="";magnetIncomplete=true;
       const message=err.message||"Magnet search unavailable.";
-      addonHint(message);
+      magnetCoverageText=message.includes("open films are switched off")?magnetCoverageNote({webtorrent:"switched_off"}):"";
+      magnetSetupNeeded=needsStreamAddon(message);addonHint(message);
       const haveProgress=Boolean(progressBox&&progressRows.size);
       if(haveProgress)progressBox.hidden=false;
       // Kept rows from the last good search must not pass for fresh counts (#2070).
       if(rows.size&&job.q===shownQuery){staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";applyKind();if(!status.textContent.includes(staleNote))status.textContent=staleNote}
       else status.textContent=haveProgress?"Some results arrived before search stopped. "+message:message;
       const kept=applyKind();
-      paintMagnetSummary((kept.count?kept.count+" magnet "+(kept.count===1?"result":"results")+" retained":kept.total?"No magnets match this filter":"No magnets returned")+" · Search incomplete"+(kept.total?"":": "+message));  // #9138: the sr-only status is not enough
+      paintMagnetSummary(!kept.count&&!kept.total&&magnetSetupNeeded?magnetSummary(0,0,true,true):(kept.count?kept.count+" magnet "+(kept.count===1?"result":"results")+" retained":kept.total?"No magnets match this filter":"No magnets returned")+" · Search incomplete"+(kept.total?"":": "+message));  // #9138: the sr-only status is not enough
       }finally{restore()}
     }
     finally{activeMagnetController=null;busy=false;if(pending)void drain()}
@@ -5707,6 +5896,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-find-external",request);
   button.addEventListener("click",()=>request());
+  input.addEventListener("sc-find-source-off",event=>{if(event.detail==="magnet")invalidate()});
 })();
 // #591: the Home control is always in the sticky app bar. It returns to the top
 // of the room and moves keyboard/screen-reader focus there; the now-playing pill
@@ -5927,6 +6117,10 @@ JS += FIND_SUGGEST_JS  # #8909
 from portal_find_hold_js import JS as FIND_HOLD_JS
 
 JS += FIND_HOLD_JS  # #10131
+
+from portal_find_sources_js import JS as FIND_SOURCES_JS
+
+JS += FIND_SOURCES_JS  # #10133
 
 from portal_page_update_js import JS as UPDATE_JS
 

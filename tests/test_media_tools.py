@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import ast
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -9,7 +12,9 @@ import pytest
 
 import errors
 import media_tools
+import streamer
 
+ENCODER_CHECK = streamer.require_compatible_ffmpeg   # the real one: conftest replaces it in every test
 SRC = Path(__file__).resolve().parents[1] / "src"
 
 
@@ -44,6 +49,49 @@ def test_frozen_windows_uses_the_shipped_absolute_path_never_path(frozen_windows
         assert path.parent == (frozen_windows / "ffmpeg").resolve()
         assert media_tools.find_media_tool(name) == str(path)
     assert hostile == []                           # PATH was never consulted
+
+
+@pytest.fixture
+def hostile_copies(tmp_path, monkeypatch):
+    """Another ffmpeg first on PATH, and one more in the folder the application runs from."""
+    on_path, here = tmp_path / "evil tools", tmp_path / "Téléchargements 映画"
+    for folder in (on_path, here):
+        folder.mkdir()
+        for name in media_tools.TOOLS:
+            for file in (name, f"{name}.exe"):
+                (folder / file).write_bytes(b"MZ evil")
+                (folder / file).chmod(0o755)
+    monkeypatch.setenv("PATH", str(on_path) + os.pathsep + os.environ.get("PATH", ""))
+    monkeypatch.chdir(here)
+    assert Path(shutil.which("ffmpeg")).parent in (on_path, Path("."), here), "the hostile copy must win PATH"
+
+
+def test_a_hostile_copy_on_path_or_in_the_current_folder_is_never_run(frozen_windows, hostile_copies):
+    """#530: install and working folders with spaces and non-English letters, real PATH lookup."""
+    _ship(frozen_windows, "ffmpeg", "ffprobe", "ffplay")
+    ran = []
+
+    def run(argv, **_kw):
+        ran.append(Path(argv[0]))
+        return subprocess.CompletedProcess(argv, 0, stdout=f"{Path(argv[0]).stem} version 7.1", stderr="")
+    assert media_tools.report(run=run)["ok"] is True
+    trusted = (frozen_windows / "ffmpeg").resolve()
+    assert ran == [trusted / f"{name}.exe" for name in media_tools.TOOLS]
+    assert all(path.read_bytes() == b"MZ" for path in ran)
+
+
+def test_a_missing_copy_stops_a_cast_before_anything_starts(frozen_windows, hostile_copies, monkeypatch):
+    """#530: a clear failure, no other ffmpeg, no process and no receiver address looked up."""
+    started = []
+    monkeypatch.setattr(streamer, "require_compatible_ffmpeg", ENCODER_CHECK)
+    monkeypatch.setattr(streamer.subprocess, "Popen", lambda *a, **k: started.append(a))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: started.append(a))
+    monkeypatch.setattr(streamer, "host_ip", lambda *a, **k: started.append("host_ip"))
+    with pytest.raises(media_tools.MediaToolMissing) as caught:
+        streamer.Session().start_transcode(
+            streamer.MediaInfo(path=Path("/no/film.mkv"), duration=100), 0, device="TV", quality="balanced",
+            audio_profile="original", subs_file=None, burn_subs=False, title="Film")
+    assert "Reinstall SmoothCast" in caught.value.user_message and started == []
 
 
 def test_missing_sidecar_fails_closed_with_a_catalogued_error(frozen_windows, monkeypatch):

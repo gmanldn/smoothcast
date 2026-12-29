@@ -59,8 +59,6 @@ def validate(req: AsrRequest, model_languages: Iterable[str]) -> AsrRequest:
     lang = (req.language or AUTO).strip().lower()
     if lang not in available_languages(model_languages):
         raise AsrRefused(f"language {lang!r} is unsupported by the installed model")
-    if lang == AUTO and req.task == "translate":
-        pass  # translation target is fixed by the model; source may be detected
     return AsrRequest(True, req.source, lang, req.task, req.remote,
                       req.remote_consent, False)
 
@@ -83,6 +81,11 @@ class AnalysisProgress:
         self.warm = False
         self.valid = True
 
+    def begin_full_stage(self) -> None:
+        """Keep coverage, but wait for fresh throughput after lifting look-ahead."""
+        self.rates.clear()
+        self.warm = False  # The first result may already have been in flight.
+
     @staticmethod
     def _number(value: object) -> bool:
         return type(value) in (int, float) and -MAX_ANALYSIS_SECONDS <= value <= MAX_ANALYSIS_SECONDS
@@ -95,11 +98,9 @@ class AnalysisProgress:
             return False
         if not 0 <= first < last or not 0 < elapsed or last - first > 20.001:
             return False
-        if self.duration is not None:
-            last = min(last, self.duration)
+        last = min(last, self.duration or last)
         if last <= first:
             return False
-        before = sum(b - a for a, b in self.intervals)
         merged: list[tuple[float, float]] = []
         for a, b in sorted([*self.intervals, (first, last)]):
             if merged and a <= merged[-1][1]:
@@ -111,7 +112,7 @@ class AnalysisProgress:
             self.intervals.clear()
             self.rates.clear()
             return False
-        added = sum(b - a for a, b in merged) - before
+        added = sum(b - a for a, b in merged) - sum(b - a for a, b in self.intervals)
         if added <= 1e-9:
             return False
         self.intervals = merged

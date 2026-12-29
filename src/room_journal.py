@@ -699,6 +699,41 @@ def recovered_items(path) -> tuple[list[str] | None, str | None]:
     return [item for item, _title in room.queue], room.recovery_notice
 
 
+def peek_items(path) -> list[str] | None:
+    """The queue a journal records, for a reader beside its live writer; ``None`` if in doubt.
+
+    Unlike recovery this never repairs, truncates, moves or locks anything. Records past
+    the commit mark may still be rolled back, so items queued before or after them count.
+    """
+    journal = RoomJournal(path)
+    try:
+        if journal._quarantined():
+            return None
+        mark = journal._read_commit()  # first: records may be appended after it, never lost
+        with os.fdopen(journal._open_regular(os.O_RDONLY), "rb") as handle:
+            data = handle.read(MAX_JOURNAL_BYTES + 1)
+    except (OSError, ValueError, _CommitMarkUnreadable):
+        return None
+    if len(data) > MAX_JOURNAL_BYTES or not data.startswith(_HEADER):
+        return None
+    events: list[room_store.Event] = []
+    for line in data[len(_HEADER):].split(b"\n")[:-1]:  # the last piece has no newline: a torn tail
+        parsed = _decode(line) if len(line) < MAX_RECORD_BYTES else None
+        if parsed is None or parsed[0].seq != len(events) + 1:
+            return None
+        events.append(parsed[0])
+    committed = len(events) if mark is None else mark[0]
+    if committed > len(events):
+        return None
+    found: dict[str, None] = {}
+    for prefix in (events[:committed], events):
+        keep, queue, _ids = _replayable_fold(prefix)
+        if keep < len(prefix):
+            return None
+        found.update(dict.fromkeys(item for item, _title in queue))
+    return list(found)
+
+
 def queue_for(checkpoint: Path, log) -> list[str] | None:
     """The journal's queue beside ``checkpoint``, reporting any recovery notice to ``log``."""
     items, notice = recovered_items(Path(checkpoint).with_name(JOURNAL_NAME))

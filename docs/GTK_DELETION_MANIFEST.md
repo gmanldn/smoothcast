@@ -19,8 +19,8 @@ drag-drop are dropped; cutover is one step once `tests/test_headless_e2e.py` is 
 | `GTK_RUNTIME` modules (import-time: `GTK_DEPENDENT` 0) | 0 modules; `gi_lazy` deleted (step 6) |
 | Verdicts in A1 | DELETE 35, KEEP-EDIT 1, MOVE-FIRST 7 |
 | Engine/helper modules only reachable through `cast_control` (A2) | 62 |
-| Tests importing `gi`, a doomed module or `gui_source` (section B) | 152 files (65 import gi/doomed modules, 60 import `gui_source`, overlap counted once) |
-| Tests using `gui_source` (reads GUI source text) | 60; these all break on deletion unless `GUI_MODULES` is cut first (risk 1) |
+| Tests importing `gi`, a doomed module or `gui_source` (section B) | 66 files (1 imports `gi`/`gi_lazy`, 2 use `importorskip("gi")`, 63 import `gui_source`; no overlap) |
+| Tests using `gui_source` (reads GUI source text) | 63; these all break on deletion unless `GUI_MODULES` is cut first (risk 1) |
 | Non-test scripts importing a doomed module | 0 (the GUI harness scripts were deleted at cutover) |
 | Modules named in `pyproject.toml` `py-modules` | 43 to remove (lines 79-516), plus A2 deletions |
 
@@ -248,6 +248,7 @@ verify by running each file after PR 1 of section E).
 | `tests/test_cast_retry_action.py` | REVIEW | names doomed module(s) `cast_control`: delete the assertions on them, retarget the rest |
 | `tests/test_chapter_navigation.py` | REVIEW | names doomed module(s) `bookmark_ui`, `cast_control`, `cast_queue`, `cast_ui`: delete the assertions on them, retarget the rest |
 | `tests/test_direct_failover_probe.py` | KEEP | no doomed module named; reads engine source via `gui_source`: retarget once `GUI_MODULES` is cut (static heuristic, not measured) |
+| `tests/test_direct_learning_boundary.py` | KEEP | exact-source direct handoff tests use `gui_source` for the helper namespace; retarget to the surviving `cast_path` seam when `GUI_MODULES` is cut |
 | `tests/test_discovery_identity.py` | KEEP | no doomed module named; reads engine source via `gui_source`: retarget once `GUI_MODULES` is cut (static heuristic, not measured) |
 | `tests/test_dlna_discovery_budget.py` | KEEP | no doomed module named; reads engine source via `gui_source`: retarget once `GUI_MODULES` is cut (static heuristic, not measured) |
 | `tests/test_ffmpeg_version_guard.py` | KEEP | no doomed module named; reads engine source via `gui_source`: retarget once `GUI_MODULES` is cut (static heuristic, not measured) |
@@ -293,9 +294,9 @@ verify by running each file after PR 1 of section E).
 | `tests/test_subtitle_search.py` | KEEP | cutover marks the native-source assertions with `requires_gui_modules` (skip once the GUI source is gone); the packaging and per-file assertions run unconditionally |
 | `tests/test_video_policy.py` | KEEP | cutover marks the native-source assertions with `requires_gui_modules` (skip once the GUI source is gone); the packaging and per-file assertions run unconditionally |
 
-B3 totals: KEEP 35, REVIEW 14.
+B3 totals: KEEP 43, REVIEW 14.
 
-B3 result (#3170, measured, not heuristic): all 60 files that import `gui_source` (49 here, 11 in B1/B2) now declare
+B3 result (#3170, measured, not heuristic): all 63 files that import `gui_source` (54 here, 9 in B1/B2) now declare
 what happens when GUI modules are gone. the tolerance ratchet failed any new reader without
 `requires_gui_modules(...)` and capped the tolerance-skipped file count (48, only shrinks); it was deleted with the
 GTK code at the cutover (#3492 group 11). Verified by copying the tree,
@@ -393,7 +394,7 @@ a test that asserts GTK behaviour is deleted with its module, a test that assert
 
 ## F. Risks and native-only verification
 
-1. **`tests/gui_source.py` fan-out (mitigated by PR 1, #3170).** 60 test files read `GUI_MODULES` source text; each now skips with a reason when its module is gone, ratcheted by a tolerance test (deleted at the cutover). Residual: a skip hides lost coverage, so port each behaviour to its GTK-free owner before the cutover and shrink the cap.
+1. **`tests/gui_source.py` fan-out (mitigated by PR 1, #3170).** 60 test files read `GUI_MODULES` source text; each now skips with a reason when its module is gone, ratcheted by a tolerance test (deleted at the cutover). Residual: a skip hides lost coverage, so port each behaviour to its GTK-free owner before the cutover and shrink the cap. `cast_path_helpers` and `unsupplied_cast_path_names` in that file serve the engine, not the GUI: keep them when the file is cut, because `tests/test_direct_failover_probe.py` and `tests/test_direct_learning_boundary.py` import them.
 2. **The engine is only reachable through `cast_control` today.** `cast_session`, `cast_lifecycle`, `cast_path` and the A2 ENGINE modules are GTK-free but imported only by `MainWindow`. Deleting `cast_control` without `HeadlessHost` (steps 2-3) orphans the session engine; the daemon refuses commands with `no_receiver_owner` until then.
 3. **Launch, update and single-instance coupling.** Auto-update health probe, restart and quit paths addressed the deleted `cast_control` entry and `org.gtk.Application` D-Bus actions (D table). A wrong restart path strands an installed user without a UI after an update. Coordinate with #1695/#580 and `setup/restart_scope.py`; two live leases (#3106, #3111) hold `setup/launch.py`, `setup/bootstrap.py`, `setup/native_runtime.py`.
 4. **Frozen payload.** Removing the `gi` hooks changes the PyInstaller payload on three OSes; `scripts/ci/verify_frozen_artifact.py`, `windows_payload.py` markers and the MSI footprint checks may encode the old size or DLL set. Only a native Windows build (UCRT64 and a plain CPython alternative), a macOS build with DMG, and a Flatpak build can verify this; the headless suite cannot.

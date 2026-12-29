@@ -564,6 +564,14 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
 - Try:
   1. Choose a different file.
 
+<a id="errors-media-probe-busy"></a>
+## `media.probe_busy`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast is busy checking other files. Try again in a moment.
+- Try:
+  1. Try again in a moment.
+
 <a id="errors-media-probe-failed"></a>
 ## `media.probe_failed`
 

@@ -394,6 +394,32 @@ def test_high_contrast_and_forced_colours_drop_the_glow(browser):
         room.close()
 
 
+@pytest.mark.parametrize("width", [390, 1180])
+def test_reloading_any_pane_shows_its_heading_and_no_focus_box(room_page, width):
+    """#7342/#7313: a refreshed pane is not opened with a control or its title already boxed."""
+    page = room_page(width)
+    boxed = """() => { const n = document.activeElement;
+        if (!n || n === document.body || n === document.documentElement) return null;
+        const s = getComputedStyle(n);
+        return s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 ? n.id || n.outerHTML.slice(0, 80) : null; }"""
+    for panel in ORDER:
+        page.locator(f'#dashboard nav a[href="#{panel}"]').focus()
+        page.keyboard.press("Enter")   # the browser now draws focus as for a keyboard user
+        page.wait_for_function("id => document.getElementById(id).getClientRects().length > 0", arg=PANES[panel])
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("""id => { const n = document.getElementById(id);
+            return !document.getElementById('dashboard').hidden && !window.scBootPending?.()
+                && n.getClientRects().length > 0; }""", arg=PANES[panel])
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        shown = page.evaluate(LOOK, PANES[panel])
+        assert shown["visible"] and shown["size"] > 0, (panel, shown)
+        assert page.locator(f"#{PANES[panel]}").inner_text().strip(), panel
+        assert page.evaluate("location.hash") in (f"#{panel}", ""), panel
+        assert page.evaluate(boxed) is None, (panel, page.evaluate(boxed))
+    page.keyboard.press("Tab")   # and a real key press still shows where focus went
+    assert page.evaluate(boxed) is not None
+
+
 def test_keyboard_focus_on_a_title_draws_no_box_but_menu_focus_does(room_page):
     page = room_page()
     page.locator('#dashboard nav a[href="#audioPanel"]').click()

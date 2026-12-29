@@ -74,3 +74,7 @@ Mesh sync and copying never stall a cast that is already playing.
 - Budget: No playback gap over 1 s while a sync or a copy runs (proposed).
 - Source: proposed
 - Still to prove: Play on one daemon while another syncs and copies from it, and measure gaps.
+
+## While computers update
+
+An update never cuts a film. A computer that is playing, or that another computer is reading a film or a copy from, waits. It updates after the reading stops: 30 seconds after the last read, also when the viewer crashed or left the network. A paused film still counts for as long as the playing computer keeps reading ahead. Computers on different versions keep seeing each other and playing from each other while the updates go round. tests/test_mesh_update_end_to_end.py runs this with real daemons on Linux loopback.

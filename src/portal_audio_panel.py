@@ -787,6 +787,8 @@ SCRIPT = r"""<script>
   // Guests share the sound controls while the rest of host settings stays hidden.
   const audioOpen=gate=>!!gate&&(!gate.hidden||gate.dataset?.guestAudio==="1");
   const usable=node=>!!node&&!node.disabled&&!node.closest("[hidden]");
+  // Focus alone is not an edit (#10336): a control left focused still follows someone else's change.
+  const inHand=node=>document.activeElement===node&&window.scControlHeld?.(node)!==false;
   function fire(node,type){node.dispatchEvent(new Event(type,{bubbles:true}))}
   function sync(){
     const real={volume:get("volume"),mute:get("toggleMute"),track:get("audioTrackJump")};
@@ -833,7 +835,7 @@ SCRIPT = r"""<script>
     if(open){
       for(const mine of mirrors){
         const theirs=get(mine.dataset.audioMirror);if(!theirs){flag(mine,"disabled",true);continue}
-        if(document.activeElement!==mine){
+        if(!inHand(mine)){
           if(mine.type==="checkbox")flag(mine,"checked",theirs.checked);
           else if(mine.value!==theirs.value)mine.value=theirs.value;
         }
@@ -847,7 +849,7 @@ SCRIPT = r"""<script>
       // Do not overwrite an in-flight preview, but invalidate it if authority or the saved value changes.
       if(rotary?.drag&&!rotary.valid())rotary.cancel();
       if(rotary?.drag)box.value=range.value;
-      else if(document.activeElement!==range&&box.value!==""&&range.value!==box.value)range.value=box.value;
+      else if(!inHand(range)&&box.value!==""&&range.value!==box.value)range.value=box.value;
       flag(range,"disabled",box.disabled||!open);
       if(rotary)rotary.paint();
     }
@@ -1060,11 +1062,11 @@ SCRIPT = r"""<script>
       const row=get("audioEqBand"+i),b=rows[i];if(!row)continue;
       flag(row,"hidden",!b);if(!b)continue;
       const type=eqInput(i,"type");
-      if(type){if(document.activeElement!==type)flag(type,"value",b[0]);flag(type,"disabled",!usable)}
+      if(type){if(inHand(type))eqEditor.dataset.shown="";else flag(type,"value",b[0]);flag(type,"disabled",!usable)}
       EQ_FIELDS.forEach((f,at)=>{
         const input=eqInput(i,f);if(!input)return;
         const pass=/pass$/.test(b[0]);
-        if(document.activeElement!==input&&input.value!==String(f==="q"&&pass?18:b[at+1]))input.value=String(f==="q"&&pass?18:b[at+1]);
+        if(inHand(input))eqEditor.dataset.shown="";else if(input.value!==String(f==="q"&&pass?18:b[at+1]))input.value=String(f==="q"&&pass?18:b[at+1]);
         if(f==="q")text(get("audioEqBand"+i+"-q-label"),pass?"dB/oct":"Q");
         flag(input,"disabled",!usable||(f==="gain"&&pass)||(f==="q"&&pass));
       });

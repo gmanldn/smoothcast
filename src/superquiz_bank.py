@@ -40,6 +40,7 @@ LANE_SECONDS = 8.0
 MIN_INTERVAL = 30.0          # while the bank is small
 SETTLED_INTERVAL = 600.0     # once it holds SETTLED questions
 SETTLED = 1_500
+ACTIVE_INTERVAL = 90.0       # shared by all players while questions advance
 FULL_INTERVAL = 6 * 3600.0
 THIN_TOPIC = 200             # fewer banked than this and a played topic is topped up early
 DEMAND_SECONDS = 1800.0      # how long a played topic stays wanted
@@ -257,7 +258,8 @@ class Bank:
                 due.append((want["passed"], topic != asked, topic))
         return min(due)[2] if due else None
 
-    def request_refill(self, topic: Optional[str] = None, difficulty: Optional[str] = None, shortfall: int = 0) -> bool:
+    def request_refill(self, topic: Optional[str] = None, difficulty: Optional[str] = None, shortfall: int = 0,
+                       *, playing: bool = False) -> bool:
         """Start one background top-up if it is due. Never blocks; True when one was started.
 
         ``topic`` records that it is being played; a later call without one can still serve it.
@@ -277,7 +279,8 @@ class Bank:
             if self._running or now - self._last_refill < MIN_INTERVAL:
                 return False
             chosen = self._due(topic, now)
-            if chosen is None and shortfall <= 0 and now - self._last_refill < self._interval():
+            interval = min(ACTIVE_INTERVAL, self._interval()) if playing else self._interval()
+            if chosen is None and shortfall <= 0 and now - self._last_refill < interval:
                 return False
             self._running, self._last_refill = True, now
             level = difficulty if shortfall > 0 else None

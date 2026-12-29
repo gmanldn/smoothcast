@@ -48,7 +48,7 @@ _STYLE = """#dashboard #playback #transcriptOpen{grid-column:1/-1;flex:0 0 auto;
 #transcriptList mark{background:var(--mark);color:var(--on-mark)}
 #transcriptList .rollup{border-top:2px solid var(--border);padding-top:8px}
 #transcriptList .rollup ul{margin:4px 0;padding-left:20px}
-#transcriptList .rollup li{padding:3px 6px;border-radius:4px;margin-bottom:3px}
+#transcriptList .rollup li{padding:3px 6px;border-radius:var(--sc-radius-sm);margin-bottom:3px}
 """ + (f"#transcriptDialog{{--mark:{_MARK[0]};--on-mark:{_MARK[1]};{_LIGHT}}}" + _SPEAKERS
        + "\n@media(prefers-color-scheme:dark){#transcriptDialog{" + _DARK + "}}")
 
@@ -281,7 +281,8 @@ get("transcriptResume").addEventListener("click",()=>{
   if(search.value){search.value="";search.dispatchEvent(new Event("input"))}else follow();
 });
 setInterval(()=>{
-  get("transcriptOpen").hidden=!casting()&&!cues.length;
+  // The last known picture keeps the button's place until the first status arrives (#9787).
+  if(!get("playback")?.dataset?.stale){const open=get("transcriptOpen");open.hidden=!casting()&&!cues.length;open.disabled=false}
   return poll();
 },1000);
 })();""".replace("__COLOURS__", str(len(SPEAKER_COLOURS)))

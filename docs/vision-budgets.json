@@ -2,6 +2,16 @@
   "date": "2026-12-26",
   "commit": "2525c4736f61f047946e7d09562fc59b87b4500f",
   "runner": "local-debian13-4core",
+  "measured_later": {
+    "date": "2026-12-28",
+    "commit": "e2d125215902d1b9effdcd7c3f49996e7d5d788c",
+    "runner": "local-debian13-4core",
+    "budgets": [
+      "join_visible_typical_s",
+      "join_visible_p99_s",
+      "idle_mesh_bytes_per_s"
+    ]
+  },
   "budgets": {
     "control_ack_p95_ms": {
       "budget": "Control action acknowledged on the LAN",
@@ -41,19 +51,18 @@
       "budget": "Node joins, visible everywhere (typical)",
       "limit": 1,
       "unit": "s",
-      "value": null,
-      "status": "not_measured",
-      "reason": "needs two daemons on loopback; tests/mesh_sim.py is a simulation",
-      "issue": 9431
+      "value": 2.282,
+      "method": "median of 6 joins of a third daemon: from its room answering to all three listing each other, read every 0.25 s; excludes the daemon's own start",
+      "status": "over",
+      "issue": 10311
     },
     "join_visible_p99_s": {
       "budget": "Node joins, visible everywhere (p99)",
       "limit": 3,
       "unit": "s",
-      "value": null,
-      "status": "not_measured",
-      "reason": "needs two daemons on loopback; tests/mesh_sim.py is a simulation",
-      "issue": 9431
+      "value": 2.381,
+      "method": "slowest of the same 6 joins, which bounds p99 only for that sample",
+      "status": "pass"
     },
     "leave_handoff_s": {
       "budget": "Node leaves, streams handed off",
@@ -103,10 +112,9 @@
       "budget": "Idle node mesh traffic",
       "limit": 2048,
       "unit": "B/s",
-      "value": null,
-      "status": "not_measured",
-      "reason": "needs two daemons exchanging mesh traffic",
-      "issue": 9431
+      "value": 1031.2,
+      "method": "every byte between two idle daemons over 30 s, both directions",
+      "status": "pass"
     }
   }
 }

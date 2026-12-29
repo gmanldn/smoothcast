@@ -86,6 +86,7 @@ def test_literal_only_assertions_are_not_regression_evidence(tmp_path, body):
     ("@unittest.expectedFailure\n", "assert check()"),
     ("pytestmark = [pytest.mark.skip(reason='disabled')]\n", "assert check()"),
     ("pytestmark: list = [pytest.mark.xfail]\n", "assert check()"),
+    ("pytestmark = [SKIP_UNLESS_PERF]\n", "assert check()"),
     ("", "pytest.skip('disabled')\n    assert check()"),
     ("", "pytest.xfail('disabled')\n    assert check()"),
 ])

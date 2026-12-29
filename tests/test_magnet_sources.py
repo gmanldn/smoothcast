@@ -14,9 +14,9 @@ def policy_at(tmp_path):
 
 
 def test_defaults_are_dht_on_the_full_limit_and_the_bundled_trackers(tmp_path):
-    assert policy_at(tmp_path).read() == {"dht": True, "result_limit": ms.MAX_RESULTS,
+    assert policy_at(tmp_path).read() == {"dht": True, "webtorrent": True, "result_limit": ms.MAX_RESULTS,
                                           "trackers": list(ms.RECOMMENDED_TRACKERS)}
-    assert set(ms.DEFAULT_POLICY) == {"dht", "result_limit", "trackers"}   # no source switches: addons decide
+    assert set(ms.DEFAULT_POLICY) == {"dht", "webtorrent", "result_limit", "trackers"}   # one built-in source; addons are their own list
 
 
 @pytest.mark.parametrize("bad", [
@@ -26,6 +26,7 @@ def test_defaults_are_dht_on_the_full_limit_and_the_bundled_trackers(tmp_path):
     {"dht": True, "result_limit": 5, "trackers": ["https://127.0.0.1/announce"]},
     {"dht": True, "result_limit": 5, "trackers": [T + "?passkey=1"]},
     {"dht": True, "result_limit": 5, "trackers": [f"https://t{n}.example.org/announce" for n in range(101)]},
+    {"dht": True, "result_limit": 5, "trackers": [], "webtorrent": 1},
     {"dht": True, "result_limit": 5, "trackers": [], "archive": True}])
 def test_invalid_settings_are_refused_whole(bad):
     with pytest.raises(ValueError):
@@ -45,7 +46,7 @@ def test_a_file_saved_with_the_old_catalogue_switches_keeps_the_owners_other_cho
     policy = policy_at(tmp_path)
     policy.store.write({"archive": False, "webtorrent": True, "archive_texts": True, "dht": False,
                         "result_limit": 12, "trackers": [T]})
-    assert policy.read() == {"dht": False, "result_limit": 12, "trackers": [T]}
+    assert policy.read() == {"dht": False, "webtorrent": True, "result_limit": 12, "trackers": [T]}
     policy.store.write({"dht": "yes"})
     assert policy.read()["trackers"] == list(ms.RECOMMENDED_TRACKERS)   # unreadable: defaults
 
@@ -63,7 +64,7 @@ def test_saving_validates_everything_before_anything_is_written(tmp_path):
     policy, features = policy_at(tmp_path), find_extras.Features(tmp_path / "find-extras.json")
     body = {"dht": True, "result_limit": 9, "trackers": [T], "test_trackers": True,
             "find_features": {"seasons": False}}
-    assert ms.save_settings(body, policy=policy, features=features) == {"dht": True, "result_limit": 9, "trackers": [T]}
+    assert ms.save_settings(body, policy=policy, features=features) == {"dht": True, "webtorrent": True, "result_limit": 9, "trackers": [T]}
     assert features.read()["seasons"] is False and "test_trackers" not in json.loads(policy.store.path.read_text())
     for bad in ({**body, "result_limit": 99}, {**body, "find_features": {"nope": True}}, {**body, "test_trackers": "yes"},
                 {**body, "search_links": []}, {**body, "use_harvested_trackers": True}, None):
@@ -83,7 +84,7 @@ def test_a_refused_list_switch_write_restores_the_previous_policy(tmp_path):
     with pytest.raises(OSError):
         ms.save_settings({"dht": False, "result_limit": 3, "trackers": [], "find_features": {"seasons": True}},
                          policy=policy, features=Refusing())
-    assert policy.read() == {"dht": True, "result_limit": 9, "trackers": [T]}
+    assert policy.read() == {"dht": True, "webtorrent": True, "result_limit": 9, "trackers": [T]}
 
 
 def test_the_host_view_has_addons_and_the_guest_view_has_neither_addons_nor_trackers(tmp_path, monkeypatch):
@@ -102,3 +103,14 @@ def test_the_bundled_default_trackers_are_valid_distinct_and_fit_the_owner_limit
     assert [ms.tracker_book.canonical(url) for url in bundled] == bundled
     assert ms.validate_policy({**ms.DEFAULT_POLICY})["trackers"] == bundled   # a new install starts with all of them
     assert {url.split(":", 1)[0] for url in bundled} == {"http", "https", "udp"}
+
+
+def test_open_films_stay_off_for_old_files_and_old_pages(tmp_path):
+    policy = policy_at(tmp_path)
+    policy.store.write({"dht": True, "result_limit": 9, "trackers": [T]})
+    assert policy.read()["webtorrent"] is True   # saved before the switch existed
+    policy.store.write({"webtorrent": False, "archive": True, "dht": True, "result_limit": 9, "trackers": [T]})
+    assert policy.read()["webtorrent"] is False   # an owner who had switched this source off keeps that choice
+    page_without_the_switch = {"dht": False, "result_limit": 9, "trackers": [T]}
+    assert ms.save_settings(page_without_the_switch, policy=policy)["webtorrent"] is False
+    assert ms.save_settings({**page_without_the_switch, "webtorrent": True}, policy=policy)["webtorrent"] is True

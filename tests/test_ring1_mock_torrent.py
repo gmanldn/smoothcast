@@ -13,6 +13,7 @@ import pytest
 
 import link_acquisition as links
 import link_sandbox_probe as probe
+import link_worker_stand_in
 import magnet_sources
 import stremio_addons
 import tracker_book
@@ -84,7 +85,8 @@ def mock_torrent(monkeypatch, tmp_path):
         return json.dumps({"streams": [{"infoHash": digest, "title": TITLE,
                                         "behaviorHints": {"videoSize": len(PAYLOAD)}}]}).encode()
 
-    def run(tool, args, directory, cancelled, progress, deadline, **kwargs):
+    def run(tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
+            retune=None, started=None):
         assert tool == provider.tools["magnet"]
         assert not cancelled()
         assert "--enable-rpc=false" in args and "--seed-time=0" in args
@@ -107,21 +109,22 @@ def mock_torrent(monkeypatch, tmp_path):
             (directory / "payload" / NAME).write_bytes(payload)
             progress(len(payload), len(PAYLOAD))
 
-    def media_probe(command, **kwargs):
+    def media_probe(command, cancel, **kwargs):
         fixture.probes.append(command)
         assert command[:2] == [provider.launcher, provider.probe]
         assert command[command.index("-protocol_whitelist") + 1] == "file,pipe"
         assert Path(command[-1]).read_bytes() == PAYLOAD
         return SimpleNamespace(returncode=1 if fixture.failure == "probe" else 0,
-                               stdout=b"video\n")
+                               stdout='{"streams": [{"codec_type": "video"}]}')
 
     def forbidden(*args, **kwargs):
         pytest.fail("Ring1 fixture attempted real process or polling sleep")
 
     monkeypatch.setattr(links, "_https_fetch", fetch)
     monkeypatch.setattr(links.find_extras, "refresh_in_background", lambda fetch, **kw: False)  # no daily check here
-    monkeypatch.setattr(provider, "_run", run)
-    monkeypatch.setattr(links.subprocess, "run", media_probe)
+    link_worker_stand_in.install(monkeypatch, provider, run)
+    monkeypatch.setattr(links.media_probe_runner, "_ffprobe_cancellable", media_probe)
+    monkeypatch.setattr(links.subprocess, "run", forbidden)
     monkeypatch.setattr(links.subprocess, "Popen", forbidden)
     monkeypatch.setattr(links.time, "sleep", forbidden)
 
