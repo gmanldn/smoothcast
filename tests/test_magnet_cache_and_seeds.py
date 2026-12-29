@@ -18,6 +18,8 @@ def _addon_rows(monkeypatch, la, answer):
     addon = {"url": "https://streams.example.org/manifest.json", "on": True, "manifest": {
         "id": "x", "name": "Fixture", "version": "", "search": [], "stream": {"types": ["movie"], "prefixes": []}}}
     monkeypatch.setattr(la.stremio_addons.Registry, "active", lambda self: [addon])
+    # "Sintel" is also a pinned publisher title: keep that lane, and its fetch, out of addon tests.
+    monkeypatch.setattr(la, "_WEBTORRENT_FILMS", ())
     monkeypatch.setattr(la.CommandProvider, "_addon_lane",
                         lambda self, text, addons, cancelled, on_source, cap: lambda: (answer(), True))
 
