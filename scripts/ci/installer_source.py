@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from candidate_verify import SHA, git, verify_untagged  # noqa: E402
+from candidate_verify import SHA, git, verify_untagged
 
 
 def admit(develop: str, wanted: str, *, read=git) -> str:

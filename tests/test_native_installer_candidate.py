@@ -7,8 +7,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import installer_source  # noqa: E402
-from tests.test_candidate_untagged import Repo  # noqa: E402
+import installer_source
+from tests.test_candidate_untagged import Repo
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 LANES = {"windows", "debian", "ubuntu-2604", "ubuntu-2404"}
