@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import random
+import re
 import secrets
 from typing import Optional
 
@@ -269,6 +270,9 @@ def _normalize_room_formats(formats: object = None) -> list[str]:
     return list(dict.fromkeys(selected)) or ["multiple_choice"]
 
 
+_ASKS_OF_A_LIST = re.compile(r"\b(?:of|from) these\b|\bthe following\b", re.IGNORECASE)
+
+
 def _party_variant(question, style):
     """Use existing wire types so a TV or phone on an older build can still play."""
     answer = question["answer"]
@@ -362,9 +366,10 @@ def _room_question_batch(
             random.SystemRandom().shuffle(unique_options)
             question["options"] = unique_options
         else:
-            if kind == "short_answer" and not question.get("style") and question["category"] == "Word Meanings":
-                # Synonyms are rarely unique. Let phone players submit the number
-                # instead of requiring an exact dictionary definition.
+            if kind == "short_answer" and not question.get("style") and (
+                    question["category"] == "Word Meanings" or _ASKS_OF_A_LIST.search(str(question["question"]))):
+                # Synonyms are rarely unique, and "which of these" means nothing without the list.
+                # Let phone players submit the number instead of an exact dictionary definition.
                 choices = [question["answer"], *question["incorrect_answers"]]
                 random.SystemRandom().shuffle(choices)
                 labels = " / ".join(f"{i}. {term}" for i, term in enumerate(choices, 1))
