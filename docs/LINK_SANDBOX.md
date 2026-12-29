@@ -115,7 +115,10 @@ sudo apt install aria2 bubblewrap slirp4netns nftables iproute2 ffmpeg curl
 smoothcast --link-check --setup-peer
 ```
 
-Check that the isolation and engine qualification pass; restart the room
+The host can press **Set up BitTorrent worker (Linux)** in Settings →
+Maintenance instead of running the second command; that also reconnects the
+running room, so a restart is needed only when its message says so. After the
+command, check that the isolation and engine qualification pass, restart the room
 and check its magnet capability. The owner permission remains unchanged.
 Startup preserves the selected mode and invalidates stale dependency
 identities. To restore the HTTP-only launcher, run

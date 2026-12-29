@@ -552,20 +552,34 @@ def install_link_tools(target: str, env: dict[str, str], *, check: bool = False)
         "an owner-configured isolated worker is still required.")
 
 
+ADMIN_DIRS = ("/usr/sbin", "/sbin")  # Debian keeps nft here, outside a user's PATH
+
+
 def install_link_search_tools(env: dict[str, str]) -> None:
-    """Default Linux search/acquisition engines; peer permission remains explicit."""
-    packages = {"yt-dlp": "yt-dlp", "curl": "curl", "bwrap": "bubblewrap", "aria2c": "aria2"}
+    """Default Linux search/acquisition engines; peer permission remains explicit.
+
+    The peer isolation packages come second: a distribution without one of them
+    still gets search and YouTube. Installing them never selects the peer worker.
+    """
+    manager = manager_for_linux()
+    _install_missing_tools({"yt-dlp": "yt-dlp", "curl": "curl", "bwrap": "bubblewrap",
+                            "aria2c": "aria2"}, manager, env)
+    _install_missing_tools({"slirp4netns": "slirp4netns", "nft": "nftables",
+                            "ip": "iproute" if manager == "dnf" else "iproute2"}, manager, env)
+
+
+def _install_missing_tools(packages: dict[str, str], manager: str | None, env: dict[str, str]) -> None:
+    path = os.pathsep.join((env.get("PATH") or os.defpath, *ADMIN_DIRS))
     missing = [package for command, package in packages.items()
-               if not shutil.which(command, path=env.get("PATH"))]
+               if not shutil.which(command, path=path)]
     if not missing:
         return
-    manager = manager_for_linux()
     if manager not in LINUX_PACKAGES:
         raise SetupError("No supported Linux package manager for search tools.")
     command = ([manager, "-S", "--needed", "--noconfirm"] if manager == "pacman"
                else [manager, "install", "-y"])
     checked_run(privileged([*command, *missing]), env=env)
-    if any(not shutil.which(tool, path=env.get("PATH")) for tool in packages):
+    if any(not shutil.which(tool, path=path) for tool in packages):
         raise SetupError("Search/acquisition tool installation incomplete.")
 
 

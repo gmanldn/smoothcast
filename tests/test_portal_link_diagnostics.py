@@ -23,6 +23,29 @@ assert.equal(updateLinkControls(),false);assert($("linkAvailability").textConten
                    text=True, check=True, timeout=30)
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
+def test_find_says_how_to_get_a_download_worker():
+    page = portal._HTML
+    controls = page[page.index("function updateLinkControls("):page.index("function renderLinkJobs(")]
+    harness = """
+const assert=require("node:assert/strict");
+const elements={};const $=id=>elements[id]||={};
+let linkCapabilities={magnet_search:true,magnet:false},linkOwnerEnabled={youtube:true,magnet:true},linkStorageAvailable=true,linkPosting=false,youtubeSearchBusy=false,
+linkLocalPrerequisites={youtube:{engine:true,probe:true,isolation:true},magnet:{engine:false,probe:true,isolation:true}};
+"""
+    checks = """
+const shown=()=>{updateLinkControls();return $("magnetAvailability").textContent};
+assert.match(shown(),/no qualified download worker available\\..*aria2c.*Maintenance → Set up BitTorrent worker/);
+linkLocalPrerequisites.magnet.engine=true;
+assert.match(shown(),/Maintenance → Set up BitTorrent worker/);assert(!shown().includes("missing"));
+linkOwnerEnabled.magnet=false;
+assert.match(shown(),/enable guest downloads/);assert(!shown().includes("Set up BitTorrent worker"));
+linkOwnerEnabled.magnet=true;linkCapabilities.magnet=true;
+assert(!shown().includes("worker"));
+"""
+    subprocess.run(["node", "-"], input=harness + controls + checks, text=True, check=True, timeout=30)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_live_maintenance_readiness_tracks_worker_not_last_setup_message():
     page = portal._HTML
     assert 'id="hostLinkLiveStatus"' in page

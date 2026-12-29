@@ -30,6 +30,8 @@ DENIED = (
     "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
 )
 REQUIRED = ("bwrap", "unshare", "slirp4netns", "nft", "ip")
+# Debian keeps nft here, outside an ordinary user's PATH; same folders as src/link_provision.py.
+ADMIN_DIRS = ("/usr/sbin", "/sbin")
 START_SECONDS = 10
 DNS = "10.0.2.3"
 RUNTIME = ("/usr", "/bin", "/lib", "/lib64", "/sbin")
@@ -218,7 +220,8 @@ def main(argv):
     if not argv or not sys.platform.startswith("linux") or os.geteuid() == 0:
         print("Peer isolation needs Linux and an unprivileged owner account.", file=sys.stderr)
         return 2
-    tools = {name: shutil.which(name) for name in REQUIRED}
+    search = os.pathsep.join((os.environ.get("PATH") or os.defpath, *ADMIN_DIRS))
+    tools = {name: shutil.which(name, path=search) for name in REQUIRED}
     if not all(tools.values()):
         print("Peer isolation missing: " + ", ".join(k for k, v in tools.items() if not v),
               file=sys.stderr)
