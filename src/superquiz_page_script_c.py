@@ -279,7 +279,7 @@ function enterRoom(seat) {
       h("article", {class: "qcard"}, fill ? ring : null,
         h("div", {class: "qmeta"}, h("span", {class: "tag", text: (TOPIC_EMOJI[q.category] || "") + " " + (q.category || "General")}),
           h("span", {class: "tag " + (q.difficulty || "medium"), text: q.difficulty || "medium"}), h("span", {class: "tag src", text: sourceLabel(q)})),
-        h("h2", {class: "qtext", tabindex: "-1", text: q.question || ""})),
+        quizClue(q, false)),
       answers, status, reactBar(), snap.is_host ? hostBar : null);
     paint();
     if (typed && !sent && !snap.revealed) input.focus({preventScroll: true});
