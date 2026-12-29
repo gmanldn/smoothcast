@@ -37,6 +37,7 @@ TOPICS = ("General Knowledge", "Science", "History", "Geography", "Literature", 
           "Space & Astronomy", "Engineering")
 # Headings for the topic picker (#9899). A topic listed nowhere here is shown under "Other".
 GROUPS = (
+    ("Visual rounds", ("Link Three", "Time Shuffle", "Turn Tracker")),
     ("Science & Nature", ("Science", "Physics", "Chemistry", "Chemical Elements", "Biology", "Medicine & Anatomy", "Space & Astronomy",
                           "Mathematics", "Animals", "Nature")),
     ("History & Places", ("History", "British History", "World History", "Geography", "World Capitals")),

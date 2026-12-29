@@ -7,6 +7,7 @@ topics. ``arrange`` orders the result so topics rotate and the difficulty climbs
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import superquiz_meanings
 import itertools
@@ -26,7 +27,8 @@ _RANK = {"easy": 0, "medium": 1, "hard": 2}
 Signature = tuple[str, str, str]
 
 
-def fingerprint(signature: Iterable[str]) -> str:
+@functools.lru_cache(maxsize=20_000)   # the packaged catalogue and a full live bank
+def fingerprint(signature: Signature) -> str:
     """A short stable mark for one question; the question itself is not stored."""
     return hashlib.sha256("\x1f".join(str(part) for part in signature).encode("utf-8")).hexdigest()[:16]
 

@@ -4,6 +4,8 @@ The QR encoder is carried over from the owner's actifix ``superquiz`` module 1.3
 """
 from __future__ import annotations
 
+import superquiz_clues
+
 PART = r"""// Dependency-free QR encoder (byte mode, versions 1-10, ECC L or M) after the public QR Code Model 2 spec.
 // Carried over unchanged from the original SuperQuiz page.
 const superquizQr = (text, level, forcedMask) => {
@@ -175,6 +177,7 @@ const qrSvg = (text) => {
   return svg;
 };
 "use strict";
+""" + superquiz_clues.SCRIPT + r"""
 // SuperQuiz for SmoothCast: shared pieces (helpers, storage, sound, confetti, sources, home, settings).
 const VERSION = "__VERSION__";
 const API = "/superquiz/api";
@@ -182,6 +185,7 @@ const view = document.getElementById("view");
 const layer = document.getElementById("layer");
 const TONES = ["#32CFDB", "#42A6FF", "#F5C451", "#7EE0A2", "#FFB4A9", "#BEC9D3"];
 const TOPIC_EMOJI = {"General Knowledge": "🧠", "Science": "🔬", "History": "🏛️", "Geography": "🌍", "Literature": "📚",
+  "Link Three": "🧷", "Time Shuffle": "⏳", "Turn Tracker": "🧭",
   "Mathematics": "➗", "Technology": "💻", "Art": "🎨", "Sports": "⚽", "Music": "🎵", "Food": "🍜", "Film & TV": "🎬",
   "Games": "🎮", "Animals": "🐾", "Mythology": "⚡", "Society": "🏙️", "Space & Astronomy": "🪐", "Engineering": "⚙️",
   "Everyday Skills": "🧰", "World Flavours": "🥘",
