@@ -56,9 +56,12 @@ are ignored by Git.
   `<folder with SmoothCast.exe>/ffmpeg/{ffmpeg,ffprobe,ffplay}.exe`, resolved by
   `src/media_tools.py`, and never searches PATH. A missing or relocated tool
   fails with `ffmpeg.bundled_missing`. Source checkouts and the Linux/macOS
-  bundles keep using PATH. Staging those files is #529's job.
-- FFmpeg, ffprobe and ffplay are **still native external executables**,
-  not redistributed in the bundle. Install compatible versions on the host
+  bundles keep using PATH.
+- The Windows MSI and zip include one fixed, verified FFmpeg build with its
+  licence and source details; see [Windows FFmpeg provenance](windows-ffmpeg-provenance.md).
+  `--_smoothcast-media-selftest` proves the installed copy can check and convert a film.
+- On Linux and macOS, FFmpeg, ffprobe and ffplay are **still native external
+  executables**, not redistributed in the bundle. Install compatible versions on the host
   and ensure they are on PATH. This avoids silently changing FFmpeg's
   licensing/distribution obligations. Gtk's native GStreamer backend and
   hardware drivers can require host libraries/plugins; packaging success does
@@ -89,7 +92,7 @@ unlisted files; links and case-duplicate paths; any binary that is not x64; a GU
 DLLs that are neither Windows system files nor in the payload; and launch files
 that point at the build machine (MSYS2). The CI step is advisory until the first
 native run confirms the system-DLL allow-list in `scripts/ci/windows_payload.py`.
-The tools staged by #529 will be covered by the same manifest.
+The bundled FFmpeg files are covered by the same manifest.
 
 ## Windows MSI build (issue #534)
 
@@ -98,15 +101,17 @@ On Windows x64, from the MSYS2 UCRT64 Python that built the payload:
 ```sh
 dotnet tool install --global wix --version 6.0.2   # once per build machine
 python scripts/build_windows_msi.py --check
-python scripts/build_windows_msi.py                # unsigned test MSI + SHA-256
+python scripts/packaging/stage_windows_ffmpeg.py --out build/windows-ffmpeg
+python scripts/build_windows_msi.py --media-dir build/windows-ffmpeg   # unsigned test MSI + SHA-256
 ```
 
 CI exports `SMOOTHCAST_WIX` to the absolute `wix.exe` path because the msys2
 shell does not inherit runner PATH additions; the script also accepts `wix`
 from PATH.
 The one command validates the UCRT64/GTK/PyInstaller/WiX prerequisites, calls
-`scripts/build_release.py` once, optionally stages approved media sidecars
-(`--media-dir` with `ffmpeg.exe`, `ffprobe.exe`, `ffplay.exe` from #529),
+`scripts/build_release.py` once, stages FFmpeg (`--media-dir`, the folder made by
+`scripts/packaging/stage_windows_ffmpeg.py`) and refuses to build unless it is
+exactly what `packaging/windows-ffmpeg.lock.json` names,
 freezes and verifies `dist/SmoothCast/payload-manifest.json`, generates
 `build/msi/Payload.wxs`, runs pinned WiX v6 against
 `packaging/windows/Product.wxs`, reads the result back with
@@ -129,8 +134,6 @@ workflow builds on manual dispatch and on `develop` pushes that touch the
 workflow, native packaging inputs, MSI lifecycle harnesses, or frozen-runtime
 checks. `Package SmoothCast release tag` calls the same reusable workflow for
 `v*` tags. These runs upload artefacts but do not sign or publish a release.
-Until #529 is approved, the MSI contains no bundled
-FFmpeg sidecars and is not a qualified public installer.
 
 ## Windows MSI lifecycle matrix (issue #535)
 
