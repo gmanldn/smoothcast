@@ -42,13 +42,12 @@ GROUPS = (
     ("History & Places", ("History", "British History", "World History", "Geography", "World Capitals")),
     ("Arts & Culture", ("Art", "Literature", "Music", "Classical Music", "Food", "Languages", "Mythology", "World Traditions")),
     ("Language practice", tuple(superquiz_languages.WORDS)),
-    ("Puzzles & Wordplay", ("Puzzle Ladder", "Missing Links", "Double Meanings", "What Connects?")),
+    ("Puzzles & Wordplay", ("Puzzle Ladder", "Missing Links", "Double Meanings", "What Connects?", "Word Meanings")),
     ("Screen & Games", ("Film & TV", "Film", "Television", "Games")),
     ("Sport", ("Sports", "Football", "Motor Sport")),
     ("Tech & Engineering", ("Technology", "Computing", "AI", "Engineering", "Architecture", "Transport")),
     ("Everyday Life", ("Everyday Skills", "World Flavours")),
     ("Life & Society", ("General Knowledge", "Society", "Philosophy", "Economics")),
-    ("English vocabulary", ("Word Meanings",)),
 )
 
 

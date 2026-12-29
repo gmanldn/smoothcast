@@ -44,7 +44,7 @@ An anchor `json:a.b=value` is a key path in a JSON file.
 | `packaging/flatpak/io.github.gmanldn.SmoothCast.desktop` | `Exec=smoothcast-flatpak`, `Terminal=false` | DONE (#4133): `StartupWMClass`/`StartupNotify` dropped; the launcher starts the web daemon | none |
 | `.github/workflows/package.yml` | `Install Python and media prerequisites`, `sudo apt-get install -y python3-venv ffmpeg`, `/usr/bin/python3 -m venv .packaging-venv` | DONE in source: native packaging uses ordinary isolated venv | native Linux artifact qualification pending |
 | `.github/workflows/flatpak.yml` | `packaging/flatpak/**` | none beyond the manifest smoke it already builds | unchanged |
-| `setup/bootstrap.py` | `GUI_CHECK`, `LINUX_CORE_PACKAGES`, `def gtk_required`, `SMOOTHCAST_REQUIRE_GTK` | DONE in source: only core packages, stale opt-in ignored, isolated venv creation; compatibility shims remain | Historical GUI check is confined to old native-only generation validation; native installer qualification pending |
+| `setup/bootstrap.py` | `GUI_CHECK`, `LINUX_CORE_PACKAGES` | DONE in source: only core packages, isolated venv creation; the GTK opt-in and its shims are deleted, so a stale `SMOOTHCAST_REQUIRE_GTK` has no effect | Historical GUI check is confined to old native-only generation validation; native installer qualification pending |
 
 ## 4. macOS
 

@@ -146,8 +146,12 @@ def _randomize_unique_questions(
     count: int,
     *,
     excluded_signatures: Optional[set[tuple[str, str, str]]] = None,
+    ready: bool = False,
 ) -> list[dict[str, object]]:
-    """Deduplicate questions and return a randomized batch without repeats."""
+    """Deduplicate questions and return a randomized batch without repeats.
+
+    ``ready`` says they are already normalized, which is most of the cost for a whole pool.
+    """
     if count <= 0:
         return []
 
@@ -156,7 +160,7 @@ def _randomize_unique_questions(
     for question in questions:
         if not isinstance(question, dict):
             continue
-        normalized = _normalize_question(question, str(question.get("source", "Local")))
+        normalized = question if ready else _normalize_question(question, str(question.get("source", "Local")))
         if not normalized["question"] or not normalized["answer"]:
             continue
         prompt = _prompt_key(normalized["question"])
@@ -173,6 +177,13 @@ def _randomize_unique_questions(
     return shuffled[:count]
 
 
+def _local_matches(category: Optional[str]) -> list[dict[str, object]]:
+    """Normalized packaged questions for a topic, in catalogue order."""
+    selected = (_normalize_question(question, "Local") for question in _load_local_question_catalog()
+                if _category_matches(category, str(question.get("category", ""))))
+    return [question for question in selected if question["question"] and question["answer"]]
+
+
 def _local_questions(
     category: Optional[str],
     count: int,
@@ -181,14 +192,8 @@ def _local_questions(
     """Return local fallback questions, optionally filtered by category."""
     if count <= 0:
         return []
-    selected: list[dict[str, object]] = []
-    for question in _load_local_question_catalog():
-        if not _category_matches(category, str(question.get("category", ""))):
-            continue
-        normalized = _normalize_question(question, "Local")
-        if normalized["question"] and normalized["answer"]:
-            selected.append(normalized)
-    return _randomize_unique_questions(selected, count, excluded_signatures=excluded_signatures)
+    selected = _local_matches(category)
+    return _randomize_unique_questions(selected, count, excluded_signatures=excluded_signatures, ready=True)
 
 
 def _quiz_category_names() -> list[str]:
@@ -430,7 +435,7 @@ def _generated(category: Optional[str], count: int, taken: set[tuple[str, str, s
 def availability(category: Optional[str] = None) -> dict[str, int]:
     """Unique playable questions per difficulty right now: the live bank plus the catalogue."""
     counts = {"easy": 0, "medium": 0, "hard": 0}
-    for question in _randomize_unique_questions(_pool(category, set()), 10**9):
+    for question in _randomize_unique_questions(_pool(category, set()), 10**9, ready=True):
         level = str(question["difficulty"]).casefold()
         if level in counts:
             counts[level] += 1
@@ -438,11 +443,14 @@ def availability(category: Optional[str] = None) -> dict[str, int]:
 
 
 def _pool(category: Optional[str], excluded: set[tuple[str, str, str]]) -> list[dict[str, object]]:
-    """Every playable question for a topic: the live bank first, then the packaged catalogue."""
+    """Every playable question for a topic: the live bank first, then the packaged catalogue.
+
+    Neither shuffled nor deduplicated: every deck builder does both once, over the whole pool.
+    """
     banked = [_normalize_question(q, str(q.get("source", "Online"))) for q in superquiz_bank.shared().all(_topic(category))]
-    local = _local_questions(category, len(_load_local_question_catalog()), excluded_signatures=excluded)
     played = _prompts(excluded)
-    return [q for q in banked if _prompt_key(q["question"]) not in played] + local
+    return [q for q in banked + _local_matches(category)
+            if not played or _prompt_key(q["question"]) not in played]
 
 
 def gather_questions(category: Optional[str], count: int,
@@ -458,7 +466,7 @@ def gather_questions(category: Optional[str], count: int,
     ledger = superquiz_deck.shared()
 
     def fresh_first(pool, wanted):   # never asked in this household first, then asked longest ago
-        unseen = _randomize_unique_questions(pool, len(pool), excluded_signatures=excluded)
+        unseen = _randomize_unique_questions(pool, len(pool), excluded_signatures=excluded, ready=True)
         return superquiz_deck.pick(unseen, wanted, ledger.asked(), _question_signature, balance_groups=not category)
 
     gathered = fresh_first(_pool(category, excluded), count)
@@ -488,7 +496,7 @@ def get_questions(category: Optional[str], count: int, *,
             pool = [q for q in pool if _difficulty_matches(difficulty, q)]
     if excluded_openings:
         pool = [q for q in pool if _opening_key(q["question"]) not in excluded_openings]
-    drawn = _randomize_unique_questions(pool, len(pool), excluded_signatures=excluded)
+    drawn = _randomize_unique_questions(pool, len(pool), excluded_signatures=excluded, ready=True)
     shortfall = max(0, count - len(drawn))
     _request_refill(category, None if difficulty == "challenge" else difficulty, shortfall)
     # Balanced by topic, so "Any topic" is not ruled by whichever subjects hold the most questions.

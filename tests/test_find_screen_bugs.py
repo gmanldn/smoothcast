@@ -1,4 +1,5 @@
 """#9117: no dead torrent buttons, an honest works heading, and singular counts."""
+import js_slice
 import portal_page_js
 
 JS = portal_page_js.JS
@@ -62,7 +63,7 @@ const previous=node();previous.className="find-group";previous.dataset.kind="fil
 for(let i=0;i<48;i++){const item=node();item.className="queue-item";previous.append(item)}
 out.append(previous);
 const rows=new Map(Array.from({length:48},(_,i)=>[i.toString(16).padStart(40,"0"),{}]));
-const progressRows=new Map();let progressBox=null,kindFilter="",searchNote="",staleNote="",lastStatus="",magnetIncomplete=false;
+const progressRows=new Map();let progressBox=null,kindFilter="",searchNote="",staleNote="",lastStatus="",magnetIncomplete=false,magnetSetupNeeded=false,magnetCoverageText="";
 const magnetResultLimit=50,applyWorkKind=()=>{},groupKind=r=>r.kind||"other",metaText=r=>r.title;
 let summary="",copies=0,current=true;const paintMagnetSummary=text=>summary=text;
 const copyField=async()=>{copies++;return true};
@@ -97,5 +98,5 @@ assert.deepEqual(applyKind(),{count:48,total:48});
 await filmCopy.events.click();assert.equal(copies,1);
 })().catch(err=>{console.error(err);process.exitCode=1});
 """
-    subprocess.run(["node", "-"], input=harness + filter_source + JS[start:end] + checks,
+    subprocess.run(["node", "-"], input=harness + js_slice.functions(JS, "magnetSummary") + filter_source + JS[start:end] + checks,
                    text=True, check=True, timeout=30)
