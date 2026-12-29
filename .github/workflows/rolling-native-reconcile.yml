@@ -1,0 +1,28 @@
+name: Rolling native installers / recover
+# Starts a missed build or re-runs a failed one, at most three attempts per version (#10361).
+# It cannot publish: contents stay read-only.
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: rolling-native-reconcile
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: Recover the newest version's build if it is missing or failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/rolling_reconcile.py --repo "$GITHUB_REPOSITORY"
