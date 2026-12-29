@@ -56,7 +56,7 @@ const pressed=()=>events.filter(e=>e.startsWith("sc-find-resume"));
 """
 
 
-def _node(checks: str, *, before: str = "", drafts: str = DRAFTS) -> None:
+def _check_in_node(checks: str, *, before: str = "", drafts: str = DRAFTS) -> None:
     script = (HARNESS + PAGE + before + drafts
               + "\n(async()=>{" + checks + "})().catch(e=>{console.error(e);process.exitCode=1});")
     result = subprocess.run(["node", "-"], input=script, text=True, capture_output=True, timeout=20)
@@ -71,7 +71,7 @@ def _next_page(at: str = "", *, retry: str = '["magnet","youtube"]') -> str:
 
 @pytest.mark.parametrize("first", ["magnet", "youtube"])
 def test_a_stale_reply_reloads_once_and_hands_on_every_search_still_out(first):
-    _node(f"""
+    _check_in_node(f"""
 scFindStarted("magnet",Q);scFindStarted("youtube",Q);answer=reply(409,STALE);
 await assert.rejects({first}());
 assert.equal(reloads,1);assert.equal(scFindHeld(),"Waiting for this page to refresh…");
@@ -83,7 +83,7 @@ assert.equal(reloads,1);assert.equal(sent.length,1,"a stale page sends nothing m
 
 
 def test_a_repeated_search_never_reloads_even_if_the_server_stays_stale():
-    _node("""
+    _check_in_node("""
 answer=reply(409,STALE);
 await assert.rejects(magnet(true),{message:REPEAT_STALE_COPY});
 await assert.rejects(youtube(true),{message:REPEAT_STALE_COPY});
@@ -94,7 +94,7 @@ reloadWithGrace();assert.equal(saved().again,undefined);
 
 
 def test_only_searches_are_handed_on_never_a_change_to_the_room():
-    _node("""
+    _check_in_node("""
 answer=reply(409,STALE);
 for(const path of ["/api/action","/api/link-jobs","/api/settings","/api/uploads/target","/api/profile"]){
   stalePage=false;await assert.rejects(post(path,{q:Q}));assert.equal(saved().again,undefined,path);
@@ -103,7 +103,7 @@ for(const path of ["/api/action","/api/link-jobs","/api/settings","/api/uploads/
 stalePage=false;scFindStarted("magnet",Q);scFindSettled("magnet");
 await assert.rejects(post("/api/action",{}));assert.equal(saved().again,undefined);
 """)
-    _node("""
+    _check_in_node("""
 scRestoreDrafts();scResumeFind();assert.deepEqual(pressed(),["sc-find-resume-magnet"]);
 assert.deepEqual(sent,[]);
 """, before=_next_page(retry='["magnet","/api/action","queue"]'))
@@ -123,7 +123,7 @@ assert.deepEqual(sent,[]);
     ('$("projectCreateName").value="Half a na"', '$("projectCreateName").value=""'),
 ], ids=["upload", "cast", "this-device", "chosen-file", "local-film", "name", "link", "list-emptied", "list-searched", "project"])
 def test_work_in_progress_holds_the_reload_and_the_search_waits_for_it(start, finish):
-    _node(f"""
+    _check_in_node(f"""
 {start};scFindStarted("magnet",Q);answer=reply(409,STALE);
 await assert.rejects(magnet());
 assert.equal(reloads,0);assert.match(scFindHeld(),/refreshes by itself when your playback, transfer or unsaved/);
@@ -138,10 +138,10 @@ def test_a_search_held_for_too_long_or_changed_meanwhile_is_not_repeated():
 uploading=true;scFindStarted("magnet",Q);answer=reply(409,STALE);await assert.rejects(magnet());
 """
     end = 'uploading=false;watches[0]();assert.equal(reloads,1);assert.equal(saved().again,undefined);'
-    _node(start + "now+=600001;" + end)
-    _node(start + 'find.value="New title";find.dispatchEvent(new Event("input"));' + end)
-    _node(start + 'find.value=Q+" 2";' + end)
-    _node(start + 'location.hash="#queuePanel";' + end)
+    _check_in_node(start + "now+=600001;" + end)
+    _check_in_node(start + 'find.value="New title";find.dispatchEvent(new Event("input"));' + end)
+    _check_in_node(start + 'find.value=Q+" 2";' + end)
+    _check_in_node(start + 'location.hash="#queuePanel";' + end)
 
 
 @pytest.mark.parametrize("answer,message", [
@@ -153,7 +153,7 @@ uploading=true;scFindStarted("magnet",Q);answer=reply(409,STALE);await assert.re
 @pytest.mark.parametrize("source", ["magnet", "youtube"])
 def test_an_ordinary_failure_keeps_its_own_message_and_the_page(source, answer, message):
     expected = f"{{message:{message!r}}}" if message else "Error"
-    _node(f"""
+    _check_in_node(f"""
 scFindStarted({source!r},Q);answer={answer};
 await assert.rejects({source}(),{expected});scFindSettled({source!r});
 assert.equal(reloads,0);assert.equal(stalePage,false);assert.equal(scFindHeld(),"");
@@ -162,7 +162,7 @@ assert.equal(store.size,0);reloadWithGrace();assert.equal(saved().again,undefine
 
 
 def test_the_next_page_repeats_only_after_sign_in_only_once_and_cleans_up():
-    _node("""
+    _check_in_node("""
 csrf="";scRestoreDrafts();scResumeFind();
 assert.equal(find.value,Q);assert.deepEqual(pressed(),[]);assert.equal(store.has(KEY),false);
 csrf="room";scResumeFind();scResumeFind();
@@ -179,14 +179,14 @@ assert.equal(location.hash,"#findPanel");
     ('off.add("youtube")', ["sc-find-resume-magnet"]),
 ], ids=["typed", "changed", "left-find", "expired", "source-off"])
 def test_the_next_page_drops_a_search_that_no_longer_applies(change, expected):
-    _node(f"""
+    _check_in_node(f"""
 csrf="";scRestoreDrafts();{change};csrf="room";scResumeFind();
 assert.deepEqual(pressed(),{expected});
 """, before=_next_page())
 
 
 def test_youtube_waits_until_the_restarted_host_offers_it_without_clearing_magnet_rows():
-    _node("""
+    _check_in_node("""
 linkCapabilities={youtube_search:false};scRestoreDrafts();scResumeFind();scResumeFind();
 assert.deepEqual(pressed(),["sc-find-resume-magnet"]);
 linkCapabilities={youtube_search:true};scResumeFind();scResumeFind();
@@ -196,12 +196,12 @@ assert.equal(events.filter(e=>e==="sc-find-submit").length,1);
 
 
 def test_saved_words_leave_storage_on_time_when_nobody_signs_in_again():
-    _node("""
+    _check_in_node("""
 assert.equal(timers[0].ms,600000-120000);timers[0].fn();assert.equal(store.size,0);
 """, before=_next_page() + "now+=120000;")
-    _node("assert.equal(store.size,0);", before=_next_page() + "now+=600000;")
+    _check_in_node("assert.equal(store.size,0);", before=_next_page() + "now+=600000;")
     # A page that waits for a restart but stays keeps no search for a later manual refresh.
-    _node("""
+    _check_in_node("""
 scFindStarted("magnet",Q);scSaveDrafts();assert.equal(saved().again,undefined);
 timers.at(-1).fn();assert.equal(store.size,0);
 """)
