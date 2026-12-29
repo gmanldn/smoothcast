@@ -245,6 +245,10 @@ def advance(current: dict | None, candidate: dict) -> dict:
         if identity(current) != identity(candidate):
             raise Refused(f"{candidate['version']} is already published from other bytes or commit")
         return current
+    # Advance the qualified packages without hiding a later failed build.
+    latest = current["last_attempt"]
+    if latest["result"] == "failed" and version_key(latest["version"]) > version_key(candidate["last_attempt"]["version"]):
+        return validate({**candidate, "last_attempt": dict(latest)})
     return candidate
 
 
