@@ -76,7 +76,7 @@ def test_external_webp_art_decodes_to_visible_live_canvas():
             page.add_script_tag(content=poster.SCRIPT)
             page.evaluate("""scLivePoster.update({active:true,title:"Darling",cover_year:1965,
                 session_id:"film",external_view:true,cover_id:"a".repeat(32)},"session",{})""")
-            page.wait_for_function("document.querySelector('#livePoster').dataset.kind==='art'")
+            page.wait_for_function("() => document.querySelector('#livePoster').dataset.kind==='art'")
             canvas = page.locator("#livePoster canvas.on")
             assert canvas.evaluate("c=>[c.width,c.height]") == [2, 2]
             assert canvas.evaluate("c=>Array.from(c.getContext('2d').getImageData(0,0,1,1).data)") == [255, 0, 0, 255]
@@ -315,7 +315,7 @@ def test_local_browser_preview_plays_and_scrubs_without_room_actions(tmp_path, k
                 window.replayTrack=v.addTextTrack('subtitles','English','en');
                 replayTrack.mode='hidden';replayTrack.addCue(new VTTCue(0,4,'Test dialogue'));
             }""")
-            page.wait_for_function("replayTrack.mode==='hidden'")
+            page.wait_for_function("() => replayTrack.mode==='hidden'")
             page.locator("#localPlaybackOptions > summary").click()
             page.locator("#localDialogueLength").select_option("5")
             page.locator("#localDialogueReplay").click()
@@ -370,7 +370,7 @@ def test_local_browser_preview_plays_and_scrubs_without_room_actions(tmp_path, k
             page.wait_for_function("() => {const v=document.querySelector('#localPreviewVideo');return !v.seeking && Math.abs(v.currentTime-v.duration)<.1}")
             # Native controls remain reflected in the custom transport.
             video.evaluate("(v)=>{v.playbackRate=.75;v.volume=.2}")
-            page.wait_for_function("document.querySelector('#localPreviewRate').value==='0.75' && document.querySelector('#localPreviewVolumeText').textContent==='20%'")
+            page.wait_for_function("() => document.querySelector('#localPreviewRate').value==='0.75' && document.querySelector('#localPreviewVolumeText').textContent==='20%'")
             page.locator("#localPreviewStop").click()
             assert page.locator("#localPreviewControls").is_hidden()
             assert page.locator("#localPreviewVideo").is_hidden()
@@ -501,7 +501,7 @@ def test_local_playlist_is_independent_of_receiver_and_queue_edits():
             page.locator("#localPreviewPrevious").click()
             playing("b")
             video.evaluate("(v)=>{v.currentTime=v.duration-.15}")
-            page.wait_for_function("document.querySelector('#localPreviewVideo').ended")
+            page.wait_for_function("() => document.querySelector('#localPreviewVideo').ended")
             assert picker.input_value() == "b"
             assert "Finished here" in page.locator("#localPreviewStatus").inner_text()
             # Removal must stop, clear the media URL, and stay visibly explained.
@@ -696,9 +696,9 @@ def test_local_preparation_cancellation_and_generation_fences(action):
                     page.locator("#localPreviewDisclosure").click()
                 page.locator("#localPreviewPlay").click()
             assert pending.value.status == 202
-            page.wait_for_function("document.querySelector('#localPreviewStatus').textContent.includes('Preparing')")
+            page.wait_for_function("() => document.querySelector('#localPreviewStatus').textContent.includes('Preparing')")
             # The first request must finish before stopping the polling loop.
-            page.wait_for_function("scLocalPreview.active()")
+            page.wait_for_function("() => scLocalPreview.active()")
             if action == "stop":
                 page.locator("#localPreviewStop").click()
             elif action == "logout":
@@ -707,7 +707,7 @@ def test_local_preparation_cancellation_and_generation_fences(action):
                 page.evaluate("scLocalPreview.update({active:false,queue:[]},'session')")
             else:
                 page.clock.run_for(2000)
-                page.wait_for_function("!scLocalPreview.active()")
+                page.wait_for_function("() => !scLocalPreview.active()")
                 assert "source changed" in page.locator("#localPreviewStatus").inner_text()
             page.clock.run_for(5000)
             assert not sc_active(page)
@@ -814,18 +814,18 @@ def test_cover_body_survives_metadata_enrichment_but_not_identity_rotation():
             }""")
             page.add_script_tag(content=poster.SCRIPT)
             page.evaluate("scLivePoster.update(sample,'session',{})")
-            page.wait_for_function("requests.length===1 && requests[0].response.bodyUsed")
+            page.wait_for_function("() => requests.length===1 && requests[0].response.bodyUsed")
             page.evaluate("scLivePoster.update({...sample,cover_title:'Film enriched',cover_year:2026},'session',{})")
             assert page.evaluate("requests.length") == 1
             assert not page.evaluate("requests[0].signal.aborted")
             assert page.locator(".lp-card strong").text_content() == "Film enriched"
             page.evaluate("requests[0].finish()")
-            page.wait_for_function("!scLivePoster._debug().cover")
+            page.wait_for_function("() => !scLivePoster._debug().cover")
             assert "Finding artwork" not in page.locator(".lp-card span").text_content()
             page.evaluate("scLivePoster.update({...sample,cover_id:'d'.repeat(32)},'session',{})")
-            page.wait_for_function("requests.length===2 && requests[1].response.bodyUsed")
+            page.wait_for_function("() => requests.length===2 && requests[1].response.bodyUsed")
             page.evaluate("scLivePoster.update({...sample,cover_id:'d'.repeat(32)},'new-session',{})")
-            page.wait_for_function("requests.length===3 && requests[2].response.bodyUsed")
+            page.wait_for_function("() => requests.length===3 && requests[2].response.bodyUsed")
             assert page.evaluate("requests[1].signal.aborted")
             page.evaluate("scLivePoster.update(sample,null,{})")
             assert page.evaluate("requests[2].signal.aborted")
@@ -866,7 +866,7 @@ def test_completed_stale_cover_json_is_consumed_without_retry_or_repaint(status)
             # The test double models Fetch having already buffered its response
             # before cancellation, with its continuation delivered afterwards.
             page.evaluate("requests[0].resolve()")
-            page.wait_for_function("requests[0].response.bodyUsed")
+            page.wait_for_function("() => requests[0].response.bodyUsed")
             page.clock.run_for(2000)
             assert page.evaluate("requests.length") == 2
             assert page.evaluate("scLivePoster._debug().cover")
@@ -921,19 +921,19 @@ def test_same_session_cover_rotation_drains_only_one_flight_and_fences_aba(timeo
             assert page.evaluate("requests.length") == 1
             assert not page.evaluate("requests[0].signal.aborted")
             page.evaluate("requests[0].headers()")
-            page.wait_for_function("requests[0].response.bodyUsed")
+            page.wait_for_function("() => requests[0].response.bodyUsed")
             if timeout:
                 page.clock.run_for(5001)
                 assert page.evaluate("requests[0].signal.aborted")
             else:
                 page.evaluate("requests[0].finish()")
                 assert not page.evaluate("requests[0].signal.aborted")
-            page.wait_for_function("requests.length===2")
+            page.wait_for_function("() => requests.length===2")
             assert page.evaluate("requests[1].token") == "a" * 32
             assert "Finding artwork" in page.locator(".lp-card span").text_content()
             assert page.evaluate("scLivePoster._debug().cover")
             page.evaluate("requests[1].headers(); requests[1].finish()")
-            page.wait_for_function("!scLivePoster._debug().cover")
+            page.wait_for_function("() => !scLivePoster._debug().cover")
             assert page.locator(".lp-card span").text_content() == "External media"
             assert page.evaluate("requests.length") == 2
         finally:
@@ -992,7 +992,7 @@ def test_slow_external_artwork_fallback_is_visible_or_exhausts_bounded_retry(rea
                 assert "Finding artwork" not in page.locator(".lp-card span").text_content()
                 assert page.evaluate("calls.length") == poster.COVER_MAX_TRIES
             else:
-                page.wait_for_function("document.querySelector('#livePoster').dataset.kind==='art'")
+                page.wait_for_function("() => document.querySelector('#livePoster').dataset.kind==='art'")
                 assert page.locator("#livePoster canvas.on").evaluate(
                     "c => Array.from(c.getContext('2d').getImageData(0,0,1,1).data)") == [255, 0, 0, 255]
                 assert poster.MAX_TRIES < page.evaluate("calls.length") <= poster.COVER_MAX_TRIES
@@ -1034,12 +1034,12 @@ def test_metadata_enrichment_preserves_retry_and_painted_cover():
             }""")
             page.add_script_tag(content=poster.SCRIPT)
             page.evaluate("scLivePoster.update(sample,'session',{})")
-            page.wait_for_function("calls.length===1&&!scLivePoster._debug().cover")
+            page.wait_for_function("() => calls.length===1&&!scLivePoster._debug().cover")
             page.evaluate("scLivePoster.update({...sample,cover_year:1965},'session',{})")
             assert page.evaluate("calls.length") == 1  # do not skip the existing backoff
             page.evaluate("ready=true")
             page.clock.run_for(1000)
-            page.wait_for_function("document.querySelector('#livePoster').dataset.kind==='art'")
+            page.wait_for_function("() => document.querySelector('#livePoster').dataset.kind==='art'")
             assert page.evaluate("calls.length") == 2
             page.evaluate("scLivePoster.update({...sample,cover_year:1965,cover_title:'Darling (1965)'},'session',{})")
             assert page.locator('#livePoster').get_attribute('data-kind') == 'art'
@@ -1100,7 +1100,7 @@ def test_local_transport_reports_metadata_buffering_and_seek_state():
             if page.locator("#localPreviewChooser:not([open])").count():
                 page.locator("#localPreviewDisclosure").click()
             page.locator("#localPreviewPlay").click()
-            page.wait_for_function("document.getElementById('localPreviewVideo').hasAttribute('src')")
+            page.wait_for_function("() => document.getElementById('localPreviewVideo').hasAttribute('src')")
             assert page.locator("#localPreviewForward").is_disabled()
             assert page.locator("#localPreviewBack").is_disabled()
             assert page.evaluate("keySeek()") == 20
@@ -1208,7 +1208,7 @@ def test_timeout_late_success_clears_pending():
             assert page.evaluate("requests[0].signal.aborted")
             assert page.locator(".lp-card span").text_content() == "External media"
             page.evaluate("requests[0].finish()")
-            page.wait_for_function("!scLivePoster._debug().cover")
+            page.wait_for_function("() => !scLivePoster._debug().cover")
             assert page.locator(".lp-card span").text_content() == "External media"
             page.clock.run_for(60_000)
             assert page.evaluate("requests.length") == 1
@@ -1254,14 +1254,14 @@ def test_local_track_discovery_is_cancelled_and_source_scoped():
             if page.locator("#localPreviewChooser:not([open])").count():
                 page.locator("#localPreviewDisclosure").click()
             page.locator("#localPreviewPlay").click()
-            page.wait_for_function("trackCalls.length===1")
+            page.wait_for_function("() => trackCalls.length===1")
             page.locator("#localPreviewStop").click()
             assert page.evaluate("cancelled") == 1
             page.evaluate("selectSource('b')")
             if page.locator("#localPreviewChooser:not([open])").count():
                 page.locator("#localPreviewDisclosure").click()
             page.locator("#localPreviewPlay").click()
-            page.wait_for_function("trackCalls.length===2")
+            page.wait_for_function("() => trackCalls.length===2")
             # A successful HTTP response for another generation is not a valid menu.
             page.evaluate("trackCalls[1].finish('a'.repeat(64),rows)")
             page.evaluate("async()=>{await new Promise(resolve=>setTimeout(resolve,0))}")
@@ -1272,7 +1272,7 @@ def test_local_track_discovery_is_cancelled_and_source_scoped():
             if page.locator("#localPreviewChooser:not([open])").count():
                 page.locator("#localPreviewDisclosure").click()
             page.locator("#localPreviewPlay").click()
-            page.wait_for_function("trackCalls.length===3")
+            page.wait_for_function("() => trackCalls.length===3")
             page.evaluate("trackCalls[2].finish('a'.repeat(64),rows)")
             page.locator("#localPreviewAudio option[value='2']").wait_for(state="attached")
             assert page.locator("#localPreviewAudioRow").is_visible()

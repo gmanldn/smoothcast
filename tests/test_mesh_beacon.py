@@ -160,6 +160,32 @@ def test_seed_address_connects_a_multicast_blocked_network():
     assert elapsed is not None and elapsed < 1.0 + mb.SEED_DELAY_S
 
 
+def test_a_seeded_computer_is_listed_within_the_budget_when_a_fifth_of_datagrams_are_lost():
+    """#10477: one lost hello used to cost a whole five-second retry (docs/MESH_DESIGN.md: 3 s at p99)."""
+    trials, late = 100, []
+    for seed in range(trials):
+        w = ms.SimWorld(seed, BeaconNode)
+        w.set_multicast(False)
+        nodes = [w.add(f"n{index}", start=False) for index in range(3)]
+        addresses = [node.address for node in nodes]
+
+        def start(index):
+            w._node_kwargs = {"seeds": tuple(a for a in addresses if a != addresses[index])}
+            w.start(nodes[index])
+
+        start(0)
+        start(1)
+        w.run(6.0 + seed % 50 / 10)     # any phase of the running computers' own retries
+        for a in addresses:
+            for b in addresses:
+                if a != b:
+                    w.net.set_link(a, b, ms.LinkProfile(loss=0.2))
+        start(2)
+        if (elapsed := w.time_to_converge(20.0)) is None or elapsed > 3.0:
+            late.append((seed, elapsed))
+    assert len(late) <= trials // 100, late
+
+
 def test_peer_list_gossip_discovers_members_that_only_know_the_seed():
     w = ms.SimWorld(6, BeaconNode)
     w.set_multicast(False)
@@ -428,7 +454,7 @@ def _beacon_for_timer_test(clock, *, burst=()):
     return beacon, transport
 
 
-@pytest.mark.parametrize("delay", [1.0, 2.0, 10.0])
+@pytest.mark.parametrize("delay", [1.0, mb.SEED_DELAY_S, 10.0])
 def test_beacon_recovers_one_refused_periodic_chain(delay):
     class RefusingClock(ms.SimClock):
         refused = False

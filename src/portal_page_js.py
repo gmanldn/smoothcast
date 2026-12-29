@@ -4807,7 +4807,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const q=(typed+(kind?" kind:"+kind:"")).trim();
     const url="/api/search"+(typeof EventSource==="function"?"/stream":"")+"?q="+encodeURIComponent(q);
     renderedCount=0;renderedPending=0;
-    out.replaceChildren();status.textContent="Searching shared libraries…";
+    say(()=>{out.replaceChildren();status.textContent="Searching shared libraries…"});  // may start after faster results are being read
     if(typeof EventSource==="function"){
       const stream=new EventSource(url);source=stream;
       const accept=e=>{if(!current()||source!==stream)return;try{render(JSON.parse(e.data))}catch(_){status.textContent="Search update could not be read.";stop()}};

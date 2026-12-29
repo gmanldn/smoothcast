@@ -54,8 +54,8 @@ def test_a_longer_status_never_moves_the_row_being_read(viewport, ending, gate, 
     sources.release("metadata")
     with _find(sources, viewport) as ann:
         page = ann.page
-        if viewport[0] > 320:  # a wide page fits these words on one line; make them wrap there too
-            page.add_style_tag(content="#findStatus,#youtubeSearchStatus{max-width:200px}")
+        # Equal letters make each message wrap to the same lines whatever fonts the machine has.
+        page.add_style_tag(content="#findStatus,#youtubeSearchStatus{max-width:24ch;font:16px/20px monospace}")
         _smartfind(page)
         _count(page, PROVISIONAL, 24)
         _count(page, LIBRARY, 0 if ending == "off" else 7)

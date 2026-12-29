@@ -509,7 +509,7 @@ def test_ranked_candidate_artwork_is_rendered_as_same_origin_image(journey, monk
     image = live.locator("#identifyChoices img")
     expect(image).to_be_visible()
     assert image.get_attribute("src").startswith("/api/external/artwork?token=")
-    live.wait_for_function("document.querySelector('#identifyChoices img')?.naturalWidth > 0")
+    live.wait_for_function("() => document.querySelector('#identifyChoices img')?.naturalWidth > 0")
     expect(live.locator("#identifyChoices button")).to_contain_text("Heaven Can Wait (1978)")
     assert not room.actions
 

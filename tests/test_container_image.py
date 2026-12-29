@@ -122,7 +122,7 @@ def test_an_existing_config_or_a_missing_media_folder_is_left_alone(tmp_path):
 
 
 def test_plan_sets_the_room_up_and_says_how_to_reach_it(tmp_path, monkeypatch):
-    monkeypatch.setattr(entry.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(entry.os, "geteuid", lambda: 1000, raising=False)  # Windows has none
     media = tmp_path / "media"
     media.mkdir()
     env = {"XDG_CONFIG_HOME": str(tmp_path / "config"), "PATH": "/usr/bin"}
@@ -139,7 +139,7 @@ def test_plan_sets_the_room_up_and_says_how_to_reach_it(tmp_path, monkeypatch):
 
 
 def test_a_chosen_pin_is_kept_and_never_printed_and_no_pin_mode_makes_none(tmp_path, monkeypatch):
-    monkeypatch.setattr(entry.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(entry.os, "geteuid", lambda: 1000, raising=False)  # Windows has none
     base = {"XDG_CONFIG_HOME": str(tmp_path / "config")}
     chosen = entry.plan({**base, "SMOOTHCAST_PIN": "738291"}, lambda: "10.1.1.1", tmp_path / "none")
     assert chosen["env"]["SMOOTHCAST_PIN"] == "738291" and not any("738291" in line for line in chosen["lines"])
@@ -150,7 +150,7 @@ def test_a_chosen_pin_is_kept_and_never_printed_and_no_pin_mode_makes_none(tmp_p
 
 @pytest.mark.parametrize("pin", ["1234", "1234567", "12a456", "１２３４５６", "123 456"])
 def test_a_pin_the_sign_in_could_never_accept_is_refused_at_start(tmp_path, monkeypatch, pin):
-    monkeypatch.setattr(entry.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(entry.os, "geteuid", lambda: 1000, raising=False)  # Windows has none
     with pytest.raises(SystemExit) as stop:
         entry.plan({"XDG_CONFIG_HOME": str(tmp_path / "config"), "SMOOTHCAST_PIN": pin}, lambda: "10.1.1.1", tmp_path / "none")
     assert "exactly 6 digits" in str(stop.value) and pin not in str(stop.value)
@@ -158,7 +158,7 @@ def test_a_pin_the_sign_in_could_never_accept_is_refused_at_start(tmp_path, monk
 
 
 def test_running_as_root_stops_before_anything_is_written(tmp_path, monkeypatch):
-    monkeypatch.setattr(entry.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(entry.os, "geteuid", lambda: 0, raising=False)  # Windows has none
     media = tmp_path / "media"
     media.mkdir()
     with pytest.raises(SystemExit) as stop:

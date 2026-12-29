@@ -84,7 +84,7 @@ def test_host_can_create_rename_and_reopen_a_project_without_playback(tmp_path, 
                 assert page.locator("#projectHeaderEdit").inner_text() == "New project"
                 page.locator("#projectHeaderEdit").click()
                 page.locator("#projectsPanel").wait_for(state="visible")
-                page.wait_for_function("document.getElementById('hostSettingsStatus')?.textContent.includes('Saved on this computer')")
+                page.wait_for_function("() => document.getElementById('hostSettingsStatus')?.textContent.includes('Saved on this computer')")
                 page.locator("#projectCreateName").fill("Night Mix")
                 page.locator("#projectCreateButton").click()
                 page.locator("#projectStatus").get_by_text("Saved “Night Mix” · revision 1.").wait_for()
@@ -161,7 +161,7 @@ def test_two_projects_reopen_after_the_portal_server_restarts(tmp_path, monkeypa
             page.locator("#loginForm button").click()
             page.locator("#dashboard").wait_for(state="visible")
             page.locator('nav a[href="#projectsPanel"]').click()
-            page.wait_for_function("document.getElementById('hostSettingsStatus')?.textContent.includes('Saved on this computer')")
+            page.wait_for_function("() => document.getElementById('hostSettingsStatus')?.textContent.includes('Saved on this computer')")
             for name in ("First project", "Second project"):
                 page.locator("#projectCreateName").fill(name)
                 page.locator("#projectCreateButton").click()
@@ -245,7 +245,7 @@ def test_save_choices_reconciles_a_successful_write_when_its_reply_is_lost(tmp_p
             page.locator("#loginForm button").click()
             page.locator("#dashboard").wait_for(state="visible")
             page.locator('nav a[href="#projectsPanel"]').click()
-            page.wait_for_function("document.getElementById('hostSettingsStatus')?.textContent.includes('Saved on this computer')")
+            page.wait_for_function("() => document.getElementById('hostSettingsStatus')?.textContent.includes('Saved on this computer')")
             page.locator("#projectCreateName").fill("Reply recovery")
             page.locator("#projectCreateButton").click()
             page.locator("#projectStatus").get_by_text('Saved “Reply recovery” · revision 1.').wait_for()
