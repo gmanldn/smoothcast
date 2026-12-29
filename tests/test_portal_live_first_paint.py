@@ -224,6 +224,13 @@ def test_browser_live_renders_snapshot_then_reconciles_without_layout_shift():
             settled = page.locator("#playback").bounding_box()
             assert abs(settled["y"] - before["y"]) < 2, (before, settled)
             assert abs(settled["height"] - before["height"]) < 2, (before, settled)
+            # The two heading buttons fit side by side or on their own rows, never over each other (#10210).
+            for width in (390, 320):
+                page.set_viewport_size({"width": width, "height": 900})
+                heading = page.locator("#playback .room-heading").bounding_box()
+                one, two = (page.locator(name).bounding_box() for name in ("#subtitlesOpen", "#transcriptOpen"))
+                assert (one["x"] + one["width"] <= two["x"] or one["y"] + one["height"] <= two["y"]), (width, one, two)
+                assert max(b["x"] + b["width"] for b in (one, two)) <= heading["x"] + heading["width"] + 1, (width, one, two)
             assert page.locator("#timelineStart").text_content() == "0:00"
             assert not errors, errors
             browser.close()
