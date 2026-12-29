@@ -8,6 +8,7 @@ topics. ``arrange`` orders the result so topics rotate and the difficulty climbs
 from __future__ import annotations
 
 import hashlib
+import superquiz_meanings
 import itertools
 import random
 import threading
@@ -97,6 +98,13 @@ def pick(pool: list[dict[str, Any]], count: int, asked: dict[str, int], signatur
         piles: dict[str, list[dict[str, Any]]] = {}
         for question in tier:
             piles.setdefault(_topic(question), []).append(question)
+        vocabulary = superquiz_meanings.TOPIC.casefold()
+        if tier is fresh and vocabulary in piles:
+            by_word = {}
+            for q in piles[vocabulary]:
+                text = q["question"]
+                by_word.setdefault(superquiz_meanings.HEADWORDS.get(text, text), []).append(q)
+            piles[vocabulary] = [q for row in itertools.zip_longest(*by_word.values()) for q in row if q]
         order = list(piles.values())          # stale: the topic waiting longest goes first
         if tier is fresh:
             rng.shuffle(order)                # a big topic gets no better place in the queue

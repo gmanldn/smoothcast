@@ -301,6 +301,14 @@ def _room_question_batch(
             random.SystemRandom().shuffle(unique_options)
             question["options"] = unique_options
         else:
+            if kind == "short_answer" and not question.get("style") and question["category"] == "Word Meanings":
+                # Synonyms are rarely unique. Let phone players submit the number
+                # instead of requiring an exact dictionary definition.
+                choices = [question["answer"], *question["incorrect_answers"]]
+                random.SystemRandom().shuffle(choices)
+                labels = " / ".join(f"{i}. {term}" for i, term in enumerate(choices, 1))
+                question["question"] += f" Type the number: {labels}"
+                question["answer"] = str(choices.index(question["answer"]) + 1)
             question["options"] = []
         result.append(question)
     return result
