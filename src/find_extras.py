@@ -17,6 +17,7 @@ from urllib.parse import urlencode
 
 import paths
 import task_runtime
+import tracker_book
 from store import Store
 
 # id -> (row title, what it does). Every switch is on until the host unticks it.
@@ -33,11 +34,17 @@ FEATURES = {
                    "Find each song in an m3u or plain song list on YouTube and add it to Up Next."),
     "health": ("Daily source check",
                "Once a day while in use, check that each search source answers and whether "
-               "rssnyder/fetch-movies has new commits."),
+               "rssnyder/fetch-movies has new commits. Also refresh the public ngosang tracker list."),
 }
 DAY = 86400
 MAX_BYTES = 256 * 1024
 MAX_RELEASES = 40
+TRACKER_MAX_BYTES = 64 * 1024
+TRACKER_FEEDS = (
+    "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all.txt",
+    "https://ngosang.github.io/trackerslist/trackers_all.txt",
+    "https://cdn.jsdelivr.net/gh/ngosang/trackerslist@master/trackers_all.txt",
+)
 # The reviewed head of https://github.com/rssnyder/fetch-movies (2018-08-07).
 UPSTREAM_REVIEWED = "f31c51541f7d9ab0fa876b9e0b86168e7c7450be"
 UPSTREAM_URL = f"https://api.github.com/repos/rssnyder/fetch-movies/compare/{UPSTREAM_REVIEWED}...master"
@@ -104,6 +111,35 @@ def parse_upstream(raw: bytes) -> dict | None:
     return {"commit": head[:12], "files": [name for name in files if name.isprintable()]}
 
 
+def _tracker_rows(rows: list[str]) -> list[str]:
+    """Keep upstream rank, deduplicate, and reject the whole invalid feed."""
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("empty tracker feed")
+    result: dict[str, None] = {}
+    for row in rows:
+        url = tracker_book.canonical(row)
+        if url is None:
+            raise ValueError("invalid tracker address")
+        result[url] = None
+    return list(result)[:tracker_book.MAX_OWNER]
+
+
+def parse_tracker_feed(raw: bytes) -> list[str]:
+    if not isinstance(raw, bytes) or not 0 < len(raw) <= TRACKER_MAX_BYTES:
+        raise ValueError("invalid tracker feed size")
+    return _tracker_rows([line.strip() for line in raw.decode("utf-8-sig").splitlines() if line.strip()])
+
+
+def fetch_tracker_feed(fetch) -> list[str] | None:
+    """One logical source; stop after the first valid upstream mirror."""
+    for url in TRACKER_FEEDS:
+        try:
+            return parse_tracker_feed(fetch(url, TRACKER_MAX_BYTES))
+        except Exception:  # noqa: BLE001 - a bad mirror must not erase last-good state
+            continue
+    return None
+
+
 def run(fetch, *, path: Path | None = None, clock=time.time) -> None:
     """One bounded pass. A failed request keeps the last good releases and notice."""
     store, now = _state(path), clock()
@@ -133,13 +169,23 @@ def run(fetch, *, path: Path | None = None, clock=time.time) -> None:
         except Exception:  # noqa: BLE001 - keep the last good value
             ok = False
         sources["Wikidata new releases" if key == "releases" else "fetch-movies commits"] = ok
+    if switches["health"]:
+        trackers = fetch_tracker_feed(fetch)
+        sources["ngosang public trackers"] = trackers is not None
+        if trackers is not None:
+            found.update(upstream_trackers=trackers, tracker_checked=now)
     store.update(lambda data: data.update(found, sources=sources, checked=now))
 
 
 def snapshot(path: Path | None = None) -> dict:
     data = _state(path).read()
+    try:
+        trackers = _tracker_rows(data.get("upstream_trackers", []))
+    except ValueError:
+        trackers = []
     return {"checked": data.get("checked", 0), "sources": data.get("sources", {}),
-            "releases": data.get("releases", []), "upstream": data.get("upstream")}
+            "releases": data.get("releases", []), "upstream": data.get("upstream"),
+            "upstream_trackers": trackers, "tracker_checked": data.get("tracker_checked", 0) if trackers else 0}
 
 
 _LOCK = threading.Lock()

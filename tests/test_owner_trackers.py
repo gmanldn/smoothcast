@@ -421,7 +421,8 @@ def test_one_large_box_replaces_the_three_tracker_editors():
     assert html.count('id="magnetSettingTrackers"') == 1 and 'rows="14"' in html
     for gone in ("magnetTrackerImport", "magnetTrackerAdd", "Bulk edit entire priority list", "Move up"):
         assert gone not in html and gone not in magnet_sources.settings_script()
-    for present in ("magnetTrackerTidy", "magnetTrackerBundled", "magnetTrackerTest", "magnetTrackerProblems",
+    for present in ("magnetTrackerTidy", "magnetTrackerBundled", "magnetTrackerUpstream", "magnetTrackerUpstreamStatus",
+                    "magnetTrackerTest", "magnetTrackerProblems",
                     "magnetTrackerRows", "magnetTrackerFeedback"):
         assert f'id="{present}"' in html
     assert "cannot search by title" in html and "learns your IP address" in html
