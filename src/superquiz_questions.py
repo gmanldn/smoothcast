@@ -15,6 +15,7 @@ import superquiz_bank
 import superquiz_catalogue
 import superquiz_deck
 import superquiz_generators
+import superquiz_party
 import superquiz_providers
 
 VERSION = "2.0.0-sc2"
@@ -290,6 +291,8 @@ def _room_question_batch(
                 question["question"] = f"{prompt} True or false: {str(shown_answer).strip().rstrip('.')}."
                 question["explanation"] = (f"True: it is {question['answer']}." if truthful
                                            else f"False: it is {question['answer']}, not {shown_answer}.")
+                if original.get("explanation"):
+                    question["explanation"] += " " + str(original["explanation"])
                 question["answer"] = "True" if truthful else "False"
         question["type"] = kind
         if kind == "multiple_choice":
@@ -432,6 +435,8 @@ def get_questions(category: Optional[str], count: int, *,
     shortfall = max(0, count - len(drawn))
     _request_refill(category, None if difficulty == "challenge" else difficulty, shortfall)
     # Balanced by topic, so "Any topic" is not ruled by whichever subjects hold the most questions.
+    if _topic(category) == superquiz_party.LADDER:
+        return superquiz_party.climb(drawn, max(0, count))
     deck = superquiz_deck.pick(drawn, count, {}, _question_signature)
     if difficulty != "challenge":
         taken = excluded | {_question_signature(q) for q in drawn}
