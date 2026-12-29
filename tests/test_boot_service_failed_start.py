@@ -104,6 +104,10 @@ def world(tmp_path, monkeypatch):
     ma.acknowledge(root, ma.activate(root, A, probe=ok, runtime=runtime), A)
     (root / install_location.BOOT_SERVICE_MARKER).write_bytes(boot_service.MARKER)
 
+    # run_service exports these for good; left set, a later test's launch opens no browser (#10477).
+    for name in ("SMOOTHCAST_LAUNCH", "SMOOTHCAST_NO_BROWSER", "SMOOTHCAST_BOOT_FOREGROUND"):
+        monkeypatch.setenv(name, "")  # delenv alone records no undo for an absent key
+        monkeypatch.delenv(name)
     w = World(root)
     monkeypatch.setattr(ms, "_adopted", None)
     monkeypatch.setattr(boot_service, "validate_root", lambda _root: None)

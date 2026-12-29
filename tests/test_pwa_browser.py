@@ -55,7 +55,7 @@ def test_install_button_appears_on_beforeinstallprompt_and_prompts_once(room):
         box = button.bounding_box()
         assert box["height"] >= 40 and box["x"] >= 0 and box["x"] + box["width"] <= 390 + 1
         button.click()
-        g.page.wait_for_function("window.__prompted === 1", timeout=30000)
+        g.page.wait_for_function("() => window.__prompted === 1", timeout=30000)
         button.click(force=True)                       # the saved event is spent: no second prompt
         g.page.wait_for_timeout(200)
         assert g.page.evaluate("window.__prompted") == 1

@@ -568,7 +568,7 @@ def test_queue_title_drag_reorders_and_file_drop_selects_without_casting():
                 # Chromium needs a subsequent move over the final target to
                 # deliver dragover consistently.
                 page.mouse.move(tx + 1, ty)
-                page.wait_for_function("!!document.querySelector('#queue .drag-target')")
+                page.wait_for_function("() => !!document.querySelector('#queue .drag-target')")
             finally:
                 page.mouse.up()
             page.wait_for_function("() => document.querySelector('#queue').dataset.dragging !== 'true'")
@@ -576,6 +576,8 @@ def test_queue_title_drag_reorders_and_file_drop_selects_without_casting():
                 "(expected) => JSON.stringify([...document.querySelectorAll('#queue [data-queue-id] strong')].map(x=>x.textContent)) === JSON.stringify(expected)",
                 arg=[before[i] for i in (1, 2, 0, 3)])
             assert rig.host_obj.queue == [paths[i] for i in (1, 2, 0, 3)]
+            # The row moves before the room answers; its reply is announced, and only then is a file dropped.
+            page.locator("#queueFeedback").filter(has_text="moved to position 3 of 4").wait_for(timeout=8000)
             page.evaluate("""() => {
                 const data = new DataTransfer();
                 data.items.add(new File(["test"], "example.mp4", {type:"video/mp4"}));
@@ -660,9 +662,9 @@ def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(w
                     assert page.locator('nav a[aria-current="page"]').count() == 1
                     assert page.locator(f'nav a[href="#{blade}"]').get_attribute("aria-current") == "page"
                 page.go_back()
-                page.wait_for_function("document.getElementById('dashboard').dataset.roomBlade==='peoplePanel'")
+                page.wait_for_function("() => document.getElementById('dashboard').dataset.roomBlade==='peoplePanel'")
                 page.go_forward()
-                page.wait_for_function("document.getElementById('dashboard').dataset.roomBlade==='advancedPanel'")
+                page.wait_for_function("() => document.getElementById('dashboard').dataset.roomBlade==='advancedPanel'")
                 page.evaluate("location.hash='#nonexistent-pane'")
                 page.wait_for_function("() => !document.getElementById('dashboard').dataset.roomBlade")
                 assert page.locator("#homePanel").is_visible()
@@ -1404,6 +1406,7 @@ def _touch(session, kind, x=None, y=None):
     session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
 
 
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
 @pytest.mark.parametrize("pointer", ("mouse", "touch", "keyboard"))
 def test_row_five_moves_to_position_two_with_every_pointer(pointer):
     """Issue 9370: Up Next reorders by mouse, by touch at 375 px and by keyboard alone."""
@@ -1613,6 +1616,7 @@ def test_a_refused_or_unanswered_drop_goes_back_and_says_why():
             browser.close()
 
 
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
 def test_cancelled_and_swiped_gestures_move_nothing():
     """Escape and pointer cancel send no command; a swipe off the handle scrolls the page."""
     from playwright.sync_api import sync_playwright
@@ -1655,6 +1659,7 @@ def test_cancelled_and_swiped_gestures_move_nothing():
             browser.close()
 
 
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
 def test_phone_bars_rest_thin_and_a_tap_opens_one_without_moving_it():
     """Issue 7791: thin at 375 px; a tap opens one bar, and every button under a finger lands."""
     from playwright.sync_api import sync_playwright, expect
@@ -1739,7 +1744,7 @@ def test_every_phone_queue_row_rests_at_the_same_height_whatever_its_source():
                 page.locator("#name").fill("Phone")
                 page.locator("#loginForm button").click()
                 page.locator('nav a[href="#queuePanel"]').first.click()
-                page.wait_for_function("document.querySelector('#queue .queue-thumbnail')?.naturalWidth > 0")
+                page.wait_for_function("() => document.querySelector('#queue .queue-thumbnail')?.naturalWidth > 0")
                 page.evaluate(SETTLED)
                 rows = page.evaluate("""() => [...document.querySelectorAll('#queue [data-queue-id]')].map(row => {
                     const box = node => node.getBoundingClientRect(), title = box(row.querySelector('strong')),

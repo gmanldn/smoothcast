@@ -5,7 +5,9 @@ mandatory pre-merge guard; the runner file itself needs a real daemon and stays 
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -64,3 +66,48 @@ def test_importorskip_suite_cannot_escape_inventory(tmp_path):
     gated = {"tests/test_direct.py"}
     assert browser_suite_paths(tmp_path) - gated == {"tests/test_optional.py"}
     assert browser_suite_paths(tmp_path) - (gated | {"tests/test_optional.py"}) == set()
+
+
+def ungated_playwright_cases(source):
+    """Test functions that launch Playwright themselves with no opt-in mark: they fail where it is missing."""
+    tree = ast.parse(source)
+    if any(isinstance(node, ast.Assign) and "pytestmark" in ast.unparse(node.targets[0])
+           and re.search("skipif|SKIP_UNLESS", ast.unparse(node.value)) for node in tree.body):
+        return []
+    return [case.name for case in ast.walk(tree)
+            if isinstance(case, ast.FunctionDef) and case.name.startswith("test_")
+            and any(isinstance(node, ast.ImportFrom) and any(n.name == "sync_playwright" for n in node.names)
+                    for node in ast.walk(case))
+            and not any(re.search("skipif|SKIP_UNLESS", ast.unparse(mark))
+                        for mark in case.decorator_list)]
+
+
+def evaluated_waits(source):
+    """Lines whose ``wait_for_function`` gets a bare expression, not a function."""
+    return [node.lineno for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "wait_for_function" and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and not re.match(r"\s*(async\s+)?(function\b|\w+\s*=>|\([^()]*\)\s*=>)", node.args[0].value)]
+
+
+def test_every_playwright_case_is_opt_in():
+    """#10477: the regression jobs have no Playwright; the browser shards set the opt-in and refuse skips."""
+    sources = {path.name: path.read_text(encoding="utf-8") for path in sorted(ROOT.glob("tests/test_*.py"))}
+    found = {name: cases for name, source in sources.items()
+             if "import sync_playwright" in source and (cases := ungated_playwright_cases(source))}
+    assert not found, f"mark these skipif not opted in: {found}"
+    assert ungated_playwright_cases("def test_a():\n    from playwright.sync_api import sync_playwright") == ["test_a"]
+
+
+def test_waits_on_the_real_room_pass_a_function():
+    """#10477: the room's CSP blocks a bare expression as soon as it is polled twice, so it passes only by luck."""
+    found = {}
+    for path in sorted(ROOT.glob("tests/*.py")):
+        source = path.read_text(encoding="utf-8")
+        if "wait_for_function(" in source and ("browser_journeys import" in source or "PortalRig" in source):
+            if lines := evaluated_waits(source):
+                found[path.name] = lines
+    assert not found, f"pass '() => ...' to wait_for_function: {found}"
+    assert evaluated_waits("page.wait_for_function('window.ready')") == [1]
+    assert evaluated_waits("page.wait_for_function('([a, b]) => a')\npage.wait_for_function('() => 1')") == []
