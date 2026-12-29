@@ -28,7 +28,6 @@ import select
 import socket
 import stat
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -244,7 +243,11 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
     path = Path(launcher) if launcher else None
     if path is None or not path.is_absolute() or not path.is_file() or not os.access(path, os.X_OK):
         return Qualification(False, {name: "not_run" for name in CHECKS}, "launcher missing or not executable")
-    python = python or sys.executable
+    if not python:
+        import link_provision
+        python = link_provision.interpreter()  # a package's own executable is not Python
+    if not python:
+        return Qualification(False, {name: "not_run" for name in CHECKS}, "no trusted Python to run the probe")
     loop = loop6 = private = None
     canary = None
     tag = "smoothcast-qualify-" + secrets.token_hex(6)

@@ -39,7 +39,18 @@ linkLocalPrerequisites.magnet.engine=true;
 assert.match(shown(),/Maintenance → Set up BitTorrent worker/);assert(!shown().includes("missing"));
 linkOwnerEnabled.magnet=false;
 assert.match(shown(),/enable guest downloads/);assert(!shown().includes("Set up BitTorrent worker"));
-linkOwnerEnabled.magnet=true;linkCapabilities.magnet=true;
+linkOwnerEnabled.magnet=true;
+globalThis.linkWorkerUnsupported="Windows";
+for(const search of [true,false]){linkCapabilities.magnet_search=search;
+assert.match(shown(),/Magnet search and downloads are not available in SmoothCast for Windows yet/);
+assert(!/install|curl|setup|Set up/i.test(shown()));}
+$("linkInput").value="magnet:?xt=urn:btih:"+"a".repeat(40);updateLinkControls();
+assert.match($("linkAvailability").textContent,/not available in SmoothCast for Windows yet/);
+$("linkInput").value="";updateLinkControls();
+assert.match($("linkAvailability").textContent,/not available in SmoothCast for Windows yet/);
+assert(!/Maintenance|Ask the host/.test($("linkAvailability").textContent));
+globalThis.linkWorkerUnsupported="";linkCapabilities.magnet_search=true;
+linkCapabilities.magnet=true;
 assert(!shown().includes("worker"));
 """
     subprocess.run(["node", "-"], input=harness + controls + checks, text=True, check=True, timeout=30)

@@ -134,3 +134,39 @@ jobs:
           path: dist/debian-test/
           if-no-files-found: error
           retention-days: 30
+  # The app's own isolation test, as an ordinary user on a machine that did not build it (#9905).
+  link-worker:
+    needs: debian
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.expected_sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: smoothcast-debian-13-amd64-test-${{ inputs.expected_sha }}
+          path: package
+      # The container borrows this Ubuntu kernel. Debian 13's own kernel has no AppArmor limit on
+      # user namespaces, and a real computer has no container around it, so remove both here.
+      - name: Qualify the installed link worker on Debian 13
+        run: |
+          set -euo pipefail
+          sudo modprobe tun
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker run --rm --privileged -v "$PWD:/work" -w /work \
+            -e GITHUB_ACTIONS -e RUNNER_ENVIRONMENT -e RUNNER_OS -e SMOOTHCAST_TEST_CONTEXT -e EXPECTED_SHA -e TARGET \
+            debian:13 bash -euo pipefail -c '
+              apt-get update
+              apt-get install -y --no-install-recommends python3 sudo
+              useradd --create-home --uid "$(stat -c %u /work)" guest
+              echo "guest ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/guest
+              exec sudo -u guest --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS,SMOOTHCAST_TEST_CONTEXT \
+                python3 scripts/ci/deb_link_worker.py --package package/*.deb --target "$TARGET" --commit "$EXPECTED_SHA" --report deb-link-worker.json'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: link-worker-debian-13-${{ inputs.expected_sha }}
+          path: deb-link-worker.json
+          retention-days: 30
