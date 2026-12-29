@@ -166,6 +166,18 @@ def _valid_token(text: object) -> bool:
             and not any(c.isspace() or unicodedata.category(c).startswith("C") for c in text))
 
 
+# Whitespace alone cannot establish lexical word boundaries for these scripts.
+# Keep this conservative until a language-aware segmentation policy is qualified.
+_SEGMENTATION_SCRIPTS = (
+    "CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH", "HIRAGANA", "KATAKANA",
+    "HENTAIGANA", "THAI", "LAO", "KHMER", "MYANMAR", "TIBETAN",
+)
+
+
+def _requires_segmentation(text: str) -> bool:
+    return any(unicodedata.name(c, "").startswith(_SEGMENTATION_SCRIPTS) for c in text)
+
+
 def _bounded_number(value: object, upper: float) -> bool:
     return type(value) in (int, float) and 0 <= value <= upper
 
@@ -206,6 +218,8 @@ def verify_word_agreement(recording: str, lyrics: str, duration: float, primary:
     authored = lyrics.split()
     if not 0 < len(authored) <= MAX_EVIDENCE_WORDS or not all(_valid_token(t) for t in authored):
         return WordAgreement("unsupported_lyrics")
+    if _requires_segmentation(lyrics):
+        return WordAgreement("unsupported_segmentation")
     expected = [_lexical_token(t) for t in authored]
     for reason in (_check_pass(evidence, expected, duration) for evidence in (primary, secondary)):
         if reason != "agreement":
