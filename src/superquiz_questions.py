@@ -15,6 +15,7 @@ import superquiz_bank
 import superquiz_catalogue
 import superquiz_deck
 import superquiz_generators
+import superquiz_languages
 import superquiz_party
 import superquiz_providers
 
@@ -278,6 +279,16 @@ def _room_question_batch(
         question["source"] = str(question["source"])[:80]
         question["incorrect_answers"] = [str(value)[:200] for value in question.get("incorrect_answers", [])[:6]]
         kind = format_order[index % len(format_order)]
+        if kind == "short_answer" and question["question"] in superquiz_languages.CONCEPT:
+            if question["difficulty"] == "medium":
+                # A guest need not install a different keyboard to play.
+                terms = [question["answer"], *question["incorrect_answers"]]
+                random.SystemRandom().shuffle(terms)
+                labels = " / ".join(f"{i} · {term}" for i, term in enumerate(terms, 1))
+                question["question"] += f" Type the number: {labels}"
+                question["answer"] = str(terms.index(question["answer"]) + 1)
+            elif question["difficulty"] == "hard":
+                question["question"] += " Separate the English words with ‘and’."
         if kind == "true_false":
             choices = [str(value) for value in question.get("incorrect_answers", []) if str(value).strip()]
             if not choices:
@@ -359,11 +370,13 @@ def _request_refill(category: Optional[str], difficulty: Optional[str] = None, s
 
 def _generated(category: Optional[str], count: int, taken: set[tuple[str, str, str]],
                difficulty: Optional[str] = None, openings: Optional[set[str]] = None) -> list[dict[str, object]]:
-    """Maths and logic made here fill a shortfall. No network, so the live switch does not apply."""
+    """Locally generated questions fill a shortfall. No network, so the live switch does not apply."""
     if count <= 0:
         return []
-    if _topic(category) == superquiz_party.LADDER:
-        candidates = superquiz_party.extra(count * 3, difficulty)
+    topic = _topic(category)
+    if topic == superquiz_party.LADDER or topic in superquiz_languages.WORDS:
+        candidates = (superquiz_party.extra(count * 3, difficulty) if topic == superquiz_party.LADDER
+                      else superquiz_languages.extra(topic, count * 3, difficulty))
         made = [_normalize_question(q, superquiz_generators.LABEL) for q in candidates
                 if not openings or _opening_key(q["question"]) not in openings]
         return _randomize_unique_questions(made, count, excluded_signatures=taken)
@@ -407,7 +420,7 @@ def gather_questions(category: Optional[str], count: int,
 
     def fresh_first(pool, wanted):   # never asked in this household first, then asked longest ago
         unseen = _randomize_unique_questions(pool, len(pool), excluded_signatures=excluded)
-        return superquiz_deck.pick(unseen, wanted, ledger.asked(), _question_signature)
+        return superquiz_deck.pick(unseen, wanted, ledger.asked(), _question_signature, balance_groups=not category)
 
     gathered = fresh_first(_pool(category, excluded), count)
     shortfall = count - len(gathered)
@@ -445,7 +458,7 @@ def get_questions(category: Optional[str], count: int, *,
             taken = excluded | {_question_signature(q) for q in drawn}
             drawn.extend(_generated(category, shortfall, taken, difficulty, excluded_openings))
         return superquiz_party.climb(drawn, max(0, count))
-    deck = superquiz_deck.pick(drawn, count, {}, _question_signature)
+    deck = superquiz_deck.pick(drawn, count, {}, _question_signature, balance_groups=not category)
     if difficulty != "challenge":
         taken = excluded | {_question_signature(q) for q in drawn}
         deck.extend(_generated(category, shortfall, taken, difficulty, excluded_openings))
