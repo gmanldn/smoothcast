@@ -116,6 +116,9 @@ def test_pictures_of_the_settings_page(app, private, name, viewport, theme):   #
             page = host.page
             page.emulate_media(color_scheme=theme, reduced_motion="reduce")
             _open(page)
+            # The room's sticky bars would cover the top of a picture this tall.
+            page.evaluate("""() => { for (const el of document.querySelectorAll('body *'))
+                if (['sticky', 'fixed'].includes(getComputedStyle(el).position)) el.style.position = 'static'; }""")
             page.locator("#magnetSettingsPanel").screenshot(path=str(Path(SHOTS) / f"s23-settings-{name}-{theme}.png"))
     finally:
         room.close()
