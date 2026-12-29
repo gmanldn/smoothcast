@@ -9,6 +9,7 @@ from __future__ import annotations
 import superquiz_wordplay
 import superquiz_older
 import superquiz_party
+import superquiz_meanings
 import superquiz_reference
 import superquiz_specialist
 
@@ -467,6 +468,7 @@ QUESTIONS.extend([
 
 QUESTIONS.extend(superquiz_specialist.QUESTIONS)
 QUESTIONS.extend(superquiz_older.QUESTIONS)
+QUESTIONS.extend(superquiz_meanings.QUESTIONS)
 QUESTIONS.extend(superquiz_party.QUESTIONS)
 # Reference decks, after everything authored by hand: a prompt already asked there wins (#9870).
 _AUTHORED = {" ".join(q["question"].casefold().split()) for q in QUESTIONS}
