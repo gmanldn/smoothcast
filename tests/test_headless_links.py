@@ -209,6 +209,7 @@ def test_daemon_room_status_reports_link_readiness_and_close_stops_jobs(tmp_path
         assert state["link_owner_enabled"] == {"youtube": True, "magnet": False}
         assert state["link_local_prerequisites"]["youtube"] == {
             "engine": True, "probe": True, "isolation": True}
+        assert state["link_worker_unsupported"] == ""  # the owner has a launcher
         assert state["link_storage_available"] is True
         # Only fixed flags reach the browser, never tool or launcher paths.
         assert "/usr/bin" not in json.dumps(state) and "/opt/launcher" not in json.dumps(state)
