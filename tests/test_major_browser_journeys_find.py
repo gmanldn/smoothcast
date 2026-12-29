@@ -780,3 +780,88 @@ def test_magnet_panel_never_contains_online_metadata_even_when_no_hashes_return(
         room.close()
 
 
+
+
+@pytest.mark.parametrize("host", [True, False])
+def test_missing_addon_is_a_setup_step_and_never_outlives_its_search(host):
+    """#10377: setup needed, complete empty, incomplete and retained read differently, on screen and in the status."""
+    from playwright.sync_api import expect
+    import link_acquisition as la
+
+    def found(rows=(), reason=""):
+        results = la.MagnetSearchResults(_fresh_rows(rows))
+        results.complete, results.reason = not reason, reason
+        return results
+
+    class Provider(FixtureProvider):
+        answer = None
+
+        def search_magnets(self, value, cancelled, on_source=None):
+            self.queries.append(value)
+            if isinstance(self.answer, Exception):
+                raise self.answer
+            return self.answer
+
+    silent = "Your addons did not answer. Try again shortly."
+    provider = Provider()
+    room = Room([])
+    room.server.is_host_client = lambda client: host
+    room.server.link_readiness_provider = provider
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Host" if host else "Guest", (390, 844))
+            guest.open("findPanel")
+            page = guest.page
+            summary, status = page.locator("#magnetLiveSummary"), page.locator("#magnetSearchStatus")
+            hint = page.locator("#magnetAddonHint")
+            setup = "No reviewed built-in match · No enabled torrent-listing addon"
+
+            def search(query, answer):
+                provider.answer = answer
+                if page.locator("#findInput").input_value() != query:  # a retry only presses the button
+                    page.locator("#findInput").fill(query)
+                page.locator("#magnetSearch").click()
+
+            def needs_setup():
+                expect(summary).to_have_text(setup)
+                expect(status).to_contain_text("No addon that lists torrents is installed")
+                expect(hint).to_be_visible() if host else expect(hint).to_have_count(0)
+                # Whether this computer can download is a separate question with its own line.
+                expect(page.locator("#magnetAvailability")).to_contain_text("no qualified download worker available")
+
+            def setup_is_gone():
+                expect(hint).to_be_hidden()
+                expect(status).not_to_contain_text("No addon")
+
+            search("first film", la.LinkError(503, la.NO_STREAM_ADDON))
+            needs_setup()
+            page.locator("#findInput").fill("first film again")  # typing alone drops the old answer
+            expect(hint).to_be_hidden()
+            expect(summary).to_be_hidden()
+
+            search("second film", found())
+            expect(summary).to_have_text("No magnets found")
+            setup_is_gone()
+
+            search("third film", found(reason=silent))
+            expect(summary).to_contain_text("No magnets found · Search incomplete")
+            setup_is_gone()
+
+            search("fourth film", la.LinkError(503, la.NO_STREAM_ADDON))
+            needs_setup()
+            search("fourth film", found(FIXTURE[:1]))  # the host added an addon; the same search again
+            expect(summary).to_have_text("1 magnet result")
+            setup_is_gone()
+
+            search("fourth film", la.LinkError(502, silent))
+            expect(summary).to_contain_text("1 magnet result · Search incomplete")
+            expect(status).to_contain_text("1 previous result retained.")
+            expect(page.locator("#magnetResults .queue-item")).to_have_count(1)
+            setup_is_gone()
+            assert provider.queries == ["first film", "second film", "third film", "fourth film",
+                                        "fourth film", "fourth film"]
+            guest.assert_clean()
+    finally:
+        room.close()
