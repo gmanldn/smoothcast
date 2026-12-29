@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from concurrent.futures import wait
 from dataclasses import dataclass, field, replace
+import functools
 import hashlib
 import hmac
 import json
@@ -84,7 +85,7 @@ class Indexer:
         return [n for n in self.caps["categories"] if not self.categories or n in self.categories]
 
 
-def _caps(value: object) -> dict:
+def _caps(value: dict) -> dict:
     modes, limit = value["modes"], value["limit"]
     if (not isinstance(modes, dict) or type(limit) is not int or not 1 <= limit <= torznab.MAX_ROWS
             or any(t not in torznab.MODES.values() or not isinstance(p, list) or not set(p) <= set(torznab.PARAMETERS)
@@ -223,10 +224,10 @@ class Health:
             state.running.add(request)
             return request
 
-    def finish(self, request: _Request, fault: Fault | None = None) -> None:
+    def finish(self, request: _Request | None, fault: Fault | None = None) -> None:
         with self._lock:
-            state = self._states.get(request.indexer)
-            if state is None or request not in state.running:
+            state = self._states.get(request.indexer) if request is not None else None
+            if state is None or request is None or request not in state.running:
                 return   # removed or changed meanwhile
             state.running.discard(request)
             if request.expired or (fault is not None and fault.kind == "cancelled"):
@@ -240,11 +241,11 @@ class Health:
             else:
                 self._failed(state, fault.kind, fault.retry_after)
 
-    def expire(self, request: _Request) -> None:
+    def expire(self, request: _Request | None) -> None:
         """The search stopped waiting for this request."""
         with self._lock:
-            state = self._states.get(request.indexer)
-            if state is not None and request in state.running and not request.expired:
+            state = self._states.get(request.indexer) if request is not None else None
+            if state is not None and request is not None and request in state.running and not request.expired:
                 request.expired = True
                 self._overran(state, request)
 
@@ -370,7 +371,7 @@ class Search:
                 continue
             self.report["asked"] += 1
             future = runtime.submit("indexers", self._scope,
-                                    lambda _scope, e=entry, w=wanted, r=request: self._ask(e, w, r))
+                                    functools.partial(self._ask, entry, wanted, request))
             if future is None:
                 self.health.finish(request, Fault("cancelled"))
                 self.report["failed"] += 1
@@ -380,7 +381,7 @@ class Search:
     def _stopped(self) -> bool:
         return self._scope.revoked or self.cancelled()
 
-    def _ask(self, entry: Indexer, wanted: list[dict], request: _Request) -> bool:
+    def _ask(self, entry: Indexer, wanted: list[dict], request: _Request, _scope) -> bool:
         """Ask one indexer; True when it answered everything it was asked."""
         fault: Fault | None = None
         try:
@@ -400,7 +401,7 @@ class Search:
         return fault is None
 
     def fresh(self) -> list[dict]:
-        found = []
+        found: list[dict] = []
         while True:
             try:
                 batch = self._arrived.get_nowait()
@@ -555,7 +556,8 @@ def _saved(body: dict, registry: Registry) -> tuple[str, dict]:
 def change(body: object, registry: Registry | None = None) -> dict | None:
     """Apply one host action. Returns a test result for ``save`` and ``test``."""
     registry = registry or Registry()
-    action = body.get("action") if isinstance(body, dict) else None
+    body = body if isinstance(body, dict) else {}
+    action = body.get("action")
     if action not in _ACTIONS or not set(body) <= _ACTIONS[action] | {"action"}:
         raise ValueError("Choose to save, test, switch or remove an indexer.")
     if action == "save":

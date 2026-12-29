@@ -276,7 +276,8 @@ def _get(address: Address, target: str, limit: int, cancelled, deadline: float, 
         sock.sendall((f"GET {target} HTTP/1.1\r\nHost: {host}{'' if default else ':%d' % address.port}\r\n"
                       "User-Agent: SmoothCast\r\nAccept: */*\r\nAccept-Encoding: identity\r\n"
                       "Connection: close\r\n\r\n").encode("ascii"))
-        response = http.client.HTTPResponse(_Reply(_Wire(sock, check, limit + MAX_HEADER_BYTES)), method="GET")
+        response = http.client.HTTPResponse(
+            _Reply(_Wire(sock, check, limit + MAX_HEADER_BYTES)), method="GET")   # type: ignore[arg-type]
         response.begin()
         declared = response.getheader("Content-Length") or ""
         if response.status == 200 and declared.isdigit() and int(declared) > limit:
