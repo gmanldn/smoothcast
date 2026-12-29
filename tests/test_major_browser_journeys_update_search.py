@@ -32,6 +32,7 @@ class Searches:
         self.asked: list[tuple[str, str]] = []
         self.refused: list[str] = []
         self.loads = 0
+        self.on_refusal = lambda: None
         self.stale_loads = 1     # how many document loads the host treats as out of date
         self.hold_youtube = threading.Event()
         self.hold_youtube.set()
@@ -55,7 +56,7 @@ class Searches:
 @contextmanager
 def _guest(monkeypatch):
     searches, room = Searches(), Room([])
-    compatible = portal._PortalHandler._client_compatible
+    compatible = portal._Handler._client_compatible
 
     def judged(handler) -> bool:
         path = handler._path()
@@ -63,10 +64,11 @@ def _guest(monkeypatch):
             if path == YOUTUBE:
                 searches.hold_youtube.wait(15)
             searches.refused.append(path)
+            searches.on_refusal()
             handler.headers.replace_header("X-SmoothCast-Client-Build", "2.8.0-000000000000")
         return compatible(handler)
 
-    monkeypatch.setattr(portal._PortalHandler, "_client_compatible", judged)
+    monkeypatch.setattr(portal._Handler, "_client_compatible", judged)
     room.server.link_readiness_provider = searches
     room.server.is_host_client = lambda client: False
     room.server.library_search_stream = lambda text, limit: iter(
@@ -131,8 +133,10 @@ def test_a_guest_who_must_sign_in_again_gets_the_search_only_afterwards(monkeypa
     with _guest(monkeypatch) as (ann, room, searches):
         page = ann.page
         # The restarted host has a House PIN and knows none of the old sessions.
-        room.server.pin_required = True
-        room.server._sessions.clear()
+        def restarted() -> None:
+            room.server.pin_required = True
+            room.server._sessions.clear()
+        searches.on_refusal = restarted
         _search(ann)
         page.locator("#pin").wait_for(state="visible", timeout=20000)
         assert searches.loads == 2 and searches.asked == []
