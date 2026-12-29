@@ -82,8 +82,10 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #9223: a new skipped test must say which platform, tool or hardware it needs.
     "test_skip_ratchet.py",
     # #10375: catch page-JavaScript helper-slice regressions before the full portal suite.
-    "test_portal_transfer_journey.py"))
-MAX_EARLY_WARNING_TESTS = 49
+    "test_portal_transfer_journey.py",
+    # #10388: keep authenticated demo-badge markup checks ahead of promotion CI.
+    "test_portal_demo_badge.py"))
+MAX_EARLY_WARNING_TESTS = 50
 # #8882: the quick guards any src/ change can break. Ship runs them first, in one
 # process: as separate files they queued for test slots and a busy host ran none.
 SOURCE_GUARDS = tuple("tests/" + name for name in (
