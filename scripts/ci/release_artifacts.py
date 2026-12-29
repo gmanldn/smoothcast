@@ -90,9 +90,9 @@ def notes(tag: str, previous: str | None = None, *, ref: str | None = None,
     body = "\n".join(f"- {line}" for line in subjects if line.strip()) or "- No changes recorded."
     since = f" since {previous}" if previous else ""
     return (f"# SmoothCast {tag}\n\nChanges{since}:\n\n{body}\n\n"
-            "Verify downloads with `sha256sum -c SHA256SUMS`. These are Python "
-            "source and wheel artifacts; CI success is not native receiver, "
-            "macOS or Windows qualification (see docs/RELEASE_QUALIFICATION.md).\n")
+            "Verify the Python source and wheel with `sha256sum -c SHA256SUMS`, and any other "
+            "file with its own `.sha256`. Native packages are unsigned. CI success is not native "
+            "receiver, macOS or Windows qualification (see docs/RELEASE_QUALIFICATION.md).\n")
 
 
 def main(argv: list[str] | None = None) -> int:
