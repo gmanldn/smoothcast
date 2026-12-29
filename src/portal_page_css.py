@@ -467,7 +467,7 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #indexerForm .source-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:var(--sc-space-md)}
 #indexerForm .source-fields label{display:grid;gap:var(--sc-space-xs);min-width:0;margin:0}
 #indexerForm .source-fields input{width:100%;min-width:0;min-height:44px;margin:0}
-#magnetSettingsPanel .indexer-row .indexer-about{display:grid;flex:1 1 200px;gap:2px;min-width:0}
+#magnetSettingsPanel .indexer-row .indexer-about{display:grid;flex:1 1 200px;gap:var(--sc-space-xs);min-width:0}
 #magnetSettingsPanel .indexer-row .indexer-about>*{overflow-wrap:anywhere}
 #magnetSettingsPanel .indexer-categories{display:flex;flex:1 1 100%;flex-wrap:wrap;gap:0 var(--sc-space-md);min-width:0;margin:0;padding:0;border:0}
 #magnetSettingsPanel .indexer-categories legend{float:left;padding:0;margin-right:var(--sc-space-md);font-weight:600;line-height:44px}

@@ -66,6 +66,14 @@ def test_the_host_connects_changes_and_removes_an_indexer(app, private, width): 
             row.get_by_text("Test", exact=True).click()
             page.wait_for_function(said, arg="answered")
             assert page.evaluate("document.documentElement.scrollWidth") <= width + 1
+            row.get_by_text("Change", exact=True).click()
+            assert page.locator("#indexerName").input_value() == "<b>Mine</b>"
+            assert page.locator("#indexerKey").input_value() == ""            # a saved key is never sent back
+            page.locator("#indexerName").fill("Something else")
+            asked = len(app.seen)
+            page.locator("#indexerCancel").click()
+            assert not page.locator("#indexerCancel").is_visible() and page.locator("#indexerName").input_value() == ""
+            assert len(app.seen) == asked and indexers.Registry().read()[0].name == "<b>Mine</b>"
             row.get_by_text("Remove", exact=True).click()
             row.get_by_text("Press again to remove", exact=True).click()
             page.wait_for_function(said, arg="removed, and its key deleted")

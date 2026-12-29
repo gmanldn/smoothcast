@@ -37,7 +37,7 @@ _PANEL = """
 <form id="magnetSettingsForm">
 <section class="source-group" aria-labelledby="peerGroupHeading">
 <h5 id="peerGroupHeading">How downloads find people</h5>
-<p>Once you pick a torrent, these find the people sharing it. They cannot look up a title.</p>
+<p>Once you pick a torrent, these find the people sharing it. They cannot search by title.</p>
 <div class="tracker-manager source-card">
 <div class="tracker-heading"><h6>Trackers</h6><span id="magnetTrackerCount" class="field-hint"></span></div>
 <p>A tracker keeps a list of who is sharing a torrent. Every tracker here is asked for every download.</p>

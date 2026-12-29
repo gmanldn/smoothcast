@@ -5127,8 +5127,6 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   if(!input||!button||!panel||!status||!out)return;
   let generation=0,busy=false,pending=null,activeMagnetController=null,progressBox=null,rejoinedFor="",corrected=null;
   const progressRows=new Map();
-  // An infohash, or the name of an indexer's .torrent that the computer reads when it is picked (#10479).
-  const magnetRowId=/^(?:file-)?[a-f0-9]{40}$/,rowLink=id=>id.startsWith("file-")?id:"magnet:?xt=urn:btih:"+id;
   const magnetResultLimit=50; // Match the server policy maximum; retained rows share this cap.
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
@@ -5375,7 +5373,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(copied){copy.textContent="Copied";status.textContent="Magnet copied.";setTimeout(()=>{copy.textContent="Copy magnet"},2000)}
       else status.textContent="Select and copy the magnet link."
     });
-    if(rowLink(result.id)!==result.id){actions.append(copy);info.append(link)}   // no magnet is known for a file yet
+    if(!result.id.startsWith("file-")){actions.append(copy);info.append(link)}   // no magnet is known for a file yet
     const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
     const cast=document.createElement("button");cast.type="button";cast.className="tiny secondary";cast.textContent="Cast now";
     cast.setAttribute("aria-label","Cast "+(result.title||"Open media")+" when downloaded");if(!discoveryOnly)actions.append(cast);
@@ -5385,7 +5383,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       add.disabled=true;cast.disabled=true;add.textContent="Submitting…";
       try{
         // A second request for the same download needs its own id, or it only replays the first receipt.
-        const receipt=await post("/api/link-jobs",{url:rowLink(result.id),
+        const receipt=await post("/api/link-jobs",{...(result.id.startsWith("file-")?{url:result.id}:{url:"magnet:?xt=urn:btih:"+result.id}),
           request_id:intent?"c-"+request_id:request_id,...(intent?{cast_when_ready:intent}:{})});
         if(alive()){
           add.textContent="Download requested";cast.disabled=Boolean(intent);
@@ -5736,8 +5734,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       out.before(progressBox);
     }
     progressBox.hidden=false;
+    // "file-…" names an indexer's .torrent that the computer reads when it is picked (#10479).
     for(const result of payload.results.slice(0,magnetResultLimit)){
-      if(!result||typeof result.id!=="string"||!magnetRowId.test(result.id))continue;
+      if(!result||typeof result.id!=="string"||!/^(?:file-)?[a-f0-9]{40}$/.test(result.id))continue;
       const id=result.id;
       if(rows.has(id))continue;
       let row=progressRows.get(id);
@@ -5758,7 +5757,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
           status.textContent=copied?"Magnet copied.":"Select and copy the magnet link.";
         });
         meta.className="muted";actions.className="queue-actions";info.append(title,meta);
-        if(rowLink(id)!==id){actions.append(copy);info.append(link)}
+        if(!id.startsWith("file-")){actions.append(copy);info.append(link)}
         row.append(info,actions);row._title=title;row._meta=meta;
         progressRows.set(id,row);progressBox.append(row);
       }
@@ -5824,7 +5823,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       void showWatch(response,job,current);
       const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
       for(const result of results){
-        if(!result||typeof result.id!=="string"||!magnetRowId.test(result.id)||seen.has(result.id))continue;
+        if(!result||typeof result.id!=="string"||!/^(?:file-)?[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
         seen.add(result.id);
         let entry=rows.get(result.id);
         if(entry&&entry.kind!==groupKind(result)){entry.row.remove();entry=null}
