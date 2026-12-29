@@ -319,8 +319,9 @@ const confetti = (amount) => {
 };
 
 // ---- server ----
-const api = async (method, path, body, headers) => {
+const api = async (method, path, body, headers, signal) => {
   const options = {method, headers: Object.assign({}, headers || {}), cache: "no-store", credentials: "same-origin"};
+  if (signal) options.signal = signal;
   if (body !== undefined) { options.headers["Content-Type"] = "application/json"; options.body = JSON.stringify(body); }
   let response;
   try { response = await fetch(API + path, options); }
