@@ -442,6 +442,52 @@ def test_typed_answers_forgive_one_slip_in_a_longer_word_but_never_in_a_number(g
     assert superquiz_rooms.answer_matches(given, wanted) is ok
 
 
+def _typed(question, given):
+    """What a type-it-in room decides about one typed answer."""
+    dealt, = questions._room_question_batch([question], ["short_answer"])
+    store = superquiz_rooms.RoomStore()
+    room = store.create([dealt])
+    store.start(room["code"], room["host_token"])
+    store.answer(room["code"], room["host_player_id"], given)
+    return store.reveal(room["code"], room["host_token"])["players"][0]["correct"]
+
+
+def _card(answer, *wrong, prompt="A question?"):
+    return {"question": prompt, "answer": answer, "incorrect_answers": list(wrong), "category": "Science"}
+
+
+@pytest.mark.parametrize("given, wanted", [
+    ("Pele", "Pelé"), ("Gabriel Garcia Marquez", "Gabriel García Márquez"), ("epee", "Épée"), ("3x2", "3x²"),
+    ("Jorn Utzon", "Jørn Utzon"), ("1024", "1,024"), ("x ray", "X-ray"), ("ガス", "ガス"),
+])
+def test_a_typed_answer_needs_no_special_keyboard(given, wanted):
+    assert _typed(_card(wanted, "Something else"), given) is True
+
+
+@pytest.mark.parametrize("given, wanted, wrong", [
+    ("Henry VII", "Henry VIII", "Henry VII"), ("Ireland", "Iceland", "Ireland"), ("10 yards", "12 yards", "10 yards"),
+    ("11 yards", "12 yards", "10 yards"), ("George IV", "George VI", "George V"), ("Vitamin B", "Vitamin C", "Vitamin A"),
+    ("-5", "5", "-5"), ("40", "-40", "0"), ("-1", "1", "\u22121"), ("カス", "ガス", "水"),
+])
+def test_a_different_answer_is_not_a_typing_slip(given, wanted, wrong):
+    assert _typed(_card(wanted, wrong), given) is False
+
+
+def test_no_packaged_question_marks_its_own_wrong_answer_right():
+    import superquiz_catalogue
+    for question in superquiz_catalogue.QUESTIONS:
+        answer, wrong = question["answer"], question["incorrect_answers"]
+        assert superquiz_rooms.answer_matches(answer, answer, wrong), question
+        assert not [w for w in wrong if superquiz_rooms.answer_matches(w, answer, wrong)], question
+
+
+def test_a_typed_question_about_a_list_shows_the_list():
+    question = _card("Dolphin", "Shark", "Trout", "Newt", prompt="Which of these is a mammal?")
+    dealt, = questions._room_question_batch([question], ["short_answer"])
+    assert all(choice in dealt["question"] for choice in ("Dolphin", "Shark", "Trout", "Newt"))
+    assert dealt["answer"] in {"1", "2", "3", "4"} and f"{dealt['answer']}. Dolphin" in dealt["question"]
+
+
 def test_daily_ten_is_the_same_for_everyone_and_the_house_board_is_bounded(rig, tmp_path):
     first, again = call(rig, "GET", "/api/daily")[1], call(rig, "GET", "/api/daily")[1]
     assert first["questions"] == again["questions"] and len(first["questions"]) == 10

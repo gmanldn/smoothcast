@@ -7,9 +7,11 @@ carries nothing an answer could be read from until the reveal.
 """
 from __future__ import annotations
 
+import re
 import secrets
 import threading
 import time
+import unicodedata
 from typing import Any
 
 import superquiz_board
@@ -42,15 +44,46 @@ def _answer_key(value: object) -> str:
     return " ".join("".join(char.lower() if char.isalnum() else " " for char in str(value or "")).split())
 
 
-def answer_matches(given: object, wanted: object) -> bool:
-    """Typed answers: ignore case, punctuation and a leading article; forgive one slip in a longer word."""
-    def key(value: object) -> str:
-        words = _answer_key(value).split()
-        return " ".join(words[1:] if len(words) > 1 and words[0] in {"the", "a", "an"} else words)
-    a, b = key(given), key(wanted)
+_LETTERS = str.maketrans({"ø": "o", "ł": "l", "đ": "d", "ı": "i", "ß": "ss", "æ": "ae", "œ": "oe"})
+
+
+def _keyboard(value: object) -> str:
+    """Lower case as a plain keyboard types it: é is e and ² is 2. Other scripts keep every mark."""
+    out = []
+    for char in unicodedata.normalize("NFC", str(value or "")).lower().translate(_LETTERS):
+        plain = "".join(c for c in unicodedata.normalize("NFKD", char) if not unicodedata.combining(c))
+        out.append(plain if plain and plain[0].isascii() else char)
+    return re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", "".join(out))   # 1,024 is 1024
+
+
+def _typed_key(value: object) -> str:
+    words = _answer_key(_keyboard(value)).split()
+    return " ".join(words[1:] if len(words) > 1 and words[0] in {"the", "a", "an"} else words)
+
+
+def _exact_parts(key: str) -> list[str]:
+    """Words where one character is the whole answer: numbers, initials and regnal numerals."""
+    return [word for word in key.split() if len(word) == 1 or set(word) <= set("ivx") or any(c.isdigit() for c in word)]
+
+
+def answer_matches(given: object, wanted: object, wrong: object = ()) -> bool:
+    """Typed answers: ignore case, accents, punctuation and a leading article; forgive one slip in a
+    longer word, but never in a number or a numeral, nor when it spells one of the ``wrong`` answers."""
+    a, b = _typed_key(given), _typed_key(wanted)
+    literal = [str(value or "").strip().casefold().replace("\u2212", "-") for value in (given, wanted)]
+    if literal[0] == literal[1]:
+        return bool(a)
+    if bool(re.match(r"-\d", literal[0])) != bool(re.match(r"-\d", literal[1])):
+        return False   # punctuation is ignored, but a minus sign is part of a number
+    for other in wrong if isinstance(wrong, list) else ():
+        key = _typed_key(other)
+        if literal[0] == str(other).strip().casefold().replace("\u2212", "-") or (a == key and key != b):
+            return False
     if a == b:
         return bool(a)
-    if min(len(a), len(b)) < 5 or abs(len(a) - len(b)) > 1 or a.isdigit() or b.isdigit():
+    if a.replace(" ", "") == b.replace(" ", "") and not any(c.isdigit() for c in a):
+        return True   # "x ray" for "X-ray"
+    if min(len(a), len(b)) < 5 or abs(len(a) - len(b)) > 1 or _exact_parts(a) != _exact_parts(b):
         return False
     if len(a) == len(b):   # one wrong letter, or two neighbours swapped
         diff = [i for i in range(len(a)) if a[i] != b[i]]
@@ -403,7 +436,7 @@ class RoomStore:
                 # A transposition can be the unsolved clue itself.
                 correct = normalized.casefold() == str(question["answer"]).casefold()
             elif typed:
-                correct = answer_matches(normalized, question.get("answer"))
+                correct = answer_matches(normalized, question.get("answer"), question.get("incorrect_answers"))
             else:
                 correct = _choice_matches(normalized, question.get("answer"), question.get("options"))
             taken = self._clock() - room["shown_at"] if room.get("shown_at") is not None else 0.0
