@@ -635,3 +635,41 @@ def test_hybrid_answer_missing_the_publisher_is_never_replayed_as_complete(room,
     calls = len(asked)
     third = room.provider.search_magnets("Fixture Open Film", lambda: False)
     assert len(asked) == calls and third.coverage == {"webtorrent": "cached", "addons": "cached"}
+
+
+@pytest.mark.parametrize("with_addon", [True, False])
+def test_open_films_switched_off_are_never_asked_and_are_reported_off(room, monkeypatch, with_addon):
+    """The host's opt-out (#10379): no publisher egress, addons unaffected, and Find says why."""
+    name = "Fixture Open Film.mp4"
+    digest = acquisition.parse_link(room.swarm.add(name)).identity
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (("Fixture Open Film", "fixture", digest),))
+    monkeypatch.setattr(acquisition.CommandProvider, "magnet_search_available", lambda self: True)
+    monkeypatch.setattr(acquisition.CommandProvider, "_refresh_trackers", lambda self: None)
+    monkeypatch.setattr(acquisition.CommandProvider, "_measure_seeds", lambda self, *args: None)
+    policy = magnet_sources.Policy()
+    policy.save({**policy.read(), "webtorrent": False})
+    if not with_addon:
+        monkeypatch.setattr(stremio_addons.Registry(), "active", lambda: [])
+    asked = []
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline, **options):
+        asked.append(url)
+        if "/catalog/" in url:
+            return json.dumps({"metas": [{"id": "tt0000001", "name": "Fixture Open Film"}]
+                               if "/movie/" in url else []}).encode()
+        return json.dumps({"streams": [{"infoHash": digest, "title": name}]}).encode()
+
+    monkeypatch.setattr(acquisition, "_https_fetch", fetch)
+    if with_addon:
+        rows = room.provider.search_magnets("Fixture Open Film", lambda: False)
+        assert [row["id"] for row in rows] == [digest] and rows.complete
+        assert rows.coverage == {"webtorrent": "switched_off", "addons": "searched"}
+        assert room.provider.search_magnets("Fixture Open Film", lambda: False).coverage == {
+            "webtorrent": "switched_off", "addons": "cached"}
+    else:
+        with pytest.raises(acquisition.LinkError) as refused:
+            room.provider.search_magnets("Fixture Open Film", lambda: False)
+        assert refused.value.message == acquisition.NO_SOURCE_ON
+        assert refused.value.magnet_coverage == {"webtorrent": "switched_off", "addons": "not_configured"}
+        assert acquisition.NO_SOURCE_ON.startswith("No addon that lists torrents is installed")
+    assert not any(url.startswith("https://webtorrent.io/") for url in asked)

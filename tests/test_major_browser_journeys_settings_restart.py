@@ -144,6 +144,8 @@ def test_host_settings_saved_in_the_page_survive_a_daemon_restart_and_guests_are
             limit = page.locator("#magnetSettingLimit")
             new_limit = "3" if limit.input_value() != "3" else "5"
             limit.fill(new_limit)
+            assert page.locator("#magnetSettingOpenFilms").is_checked(), "the reviewed open films start on"
+            page.locator("#magnetSettingOpenFilms").set_checked(False)
             page.locator("#magnetSettingsSave").click()
             page.wait_for_function("() => /^Saved/.test(document.getElementById('magnetSettingsStatus').textContent)")
 
@@ -168,6 +170,7 @@ def test_host_settings_saved_in_the_page_survive_a_daemon_restart_and_guests_are
             _select_group(page, "magnetSettingsPanel")
             page.locator("#magnetSettingLimit").wait_for(state="visible")
             assert page.locator("#magnetSettingLimit").input_value() == new_limit, "magnet limit reverted"
+            assert not page.locator("#magnetSettingOpenFilms").is_checked(), "the open-film switch turned itself back on"
             state = page.evaluate("async () => JSON.stringify(await post('/api/update', {action: 'folders', op: 'state'}))")
             assert str(shelf) in state, f"library folder lost after restart: {state}"
             context.close()

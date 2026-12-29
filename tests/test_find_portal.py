@@ -692,6 +692,7 @@ for(const other of [null,"Your addons did not answer. Try again shortly.","Magne
   assert.equal(needsStreamAddon(other),false);
 }
 assert.equal(magnetSummary(0,0,true,true),"No reviewed built-in match · No enabled torrent-listing addon");
+assert.equal(magnetSummary(0,0,true,true,true),"Open films switched off · No enabled torrent-listing addon");
 assert.equal(magnetSummary(0,0,false,false),"No magnets found");
 assert.equal(magnetSummary(0,0,true,false),"No magnets found · Search incomplete");
 assert.equal(magnetSummary(0,2,false,false),"No magnets match this filter");
@@ -717,5 +718,6 @@ assert.equal(magnetCoverageNote({webtorrent:"incomplete",addons:"partial"}),
 assert.equal(magnetCoverageNote({webtorrent:"cached",addons:"searched",secret:"private"}),
  "Open films: cached · Addons: checked");
 assert.equal(magnetCoverageNote({webtorrent:"not_searched",addons:"constructor"}),"Open films: not checked");
+assert.equal(magnetCoverageNote({webtorrent:"switched_off",addons:"searched"}),"Open films: switched off · Addons: checked");
 """
     subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)

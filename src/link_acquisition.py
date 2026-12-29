@@ -115,6 +115,8 @@ def _release_search_slot() -> None:
 _MAGNET_CACHE = magnet_cache.Cache()
 NO_STREAM_ADDON = ("No addon that lists torrents is installed. No reviewed built-in title matches this query. "
                    "The host can add an authorised source in Settings, under Addons.")
+NO_SOURCE_ON = ("No addon that lists torrents is installed, and reviewed open films are switched off. "
+                "The host can change both in Settings, under Magnets.")
 
 # Reviewed open-film metadata from https://webtorrent.io/free-torrents.
 # Neither the search term nor an addon response can change these origins or hashes.
@@ -161,9 +163,10 @@ class MagnetSearchResults(list):
     coverage: dict[str, str] | None = None
 
 
-def _magnet_coverage(have_addons: bool, have_publisher: bool, state: str = "not_searched") -> dict[str, str]:
+def _magnet_coverage(have_addons: bool, have_publisher: bool, state: str = "not_searched",
+                     *, publisher_on: bool = True) -> dict[str, str]:
     """Fixed public family names only; no addon addresses, keys or history."""
-    return {"webtorrent": state if have_publisher else "not_applicable",
+    return {"webtorrent": "switched_off" if not publisher_on else state if have_publisher else "not_applicable",
             "addons": state if have_addons else "not_configured"}
 
 
@@ -1255,11 +1258,12 @@ class CommandProvider:
                                     json.dumps(policy, sort_keys=True), stremio_addons.signature(addons))
 
         policy, addons, key = current()
-        publisher_matches = _publisher_matches(text)
+        publisher_on = policy["webtorrent"]
+        publisher_matches = _publisher_matches(text) if publisher_on else ()
         have_addons = any(addon["manifest"]["stream"] for addon in addons)
-        coverage = _magnet_coverage(have_addons, bool(publisher_matches))
+        coverage = _magnet_coverage(have_addons, bool(publisher_matches), publisher_on=publisher_on)
         if not have_addons and not publisher_matches:
-            raise LinkError(503, NO_STREAM_ADDON, magnet_coverage=coverage)
+            raise LinkError(503, NO_STREAM_ADDON if publisher_on else NO_SOURCE_ON, magnet_coverage=coverage)
         self._refresh_trackers()
         limit = policy["result_limit"]
         cached = _MAGNET_CACHE.get(key)
@@ -1273,7 +1277,8 @@ class CommandProvider:
         if cached is not None:
             if on_source is None:
                 result = MagnetSearchResults(cached)
-                result.coverage = _magnet_coverage(have_addons, bool(publisher_matches), "cached")
+                result.coverage = _magnet_coverage(have_addons, bool(publisher_matches), "cached",
+                                                   publisher_on=publisher_on)
                 return result
             # An explicit streamed Find is a refresh: show what is held, then ask again.
             on_source("retained", cached[:limit])
