@@ -110,6 +110,9 @@ def verify(dist: Path) -> None:
     # The MSI job checks Windows after FFmpeg is added; Homebrew's FFmpeg may lack captions.
     if check_media_probe(executable) and sys.platform == "linux":
         check_media_selftest(executable)
+        print("frozen media self-test: passed")
+    else:
+        print("frozen media self-test: NOT RUN here (needs Linux with FFmpeg)")
 
 
 if __name__ == "__main__":
