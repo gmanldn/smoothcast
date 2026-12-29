@@ -74,7 +74,14 @@ function enterRoom(seat) {
   let snap = null, screenKey = "", timer = 0, busy = false, deadline = 0, lastTick = 0, celebrated = -1, paint = () => {}, offline = false, stopped = false;
   const me = () => (snap ? snap.players.find((p) => p.id === seat.playerId) : null);
   const leaveLocal = () => { stopped = true; clearInterval(timer); party = null; store.drop("party"); window.sqBusy = false; window.sqLeave = null; };
-  window.sqLeave = leaveLocal;
+  window.sqLeave = () => {   // the logo leaves too: tell the room, or the others wait for someone who has gone
+    const last = snap;
+    leaveLocal();
+    if (!last) return;
+    const runsItself = last.state === "playing" && last.auto_advance && last.timer_seconds;
+    const action = last.is_host ? (last.state === "finished" || runsItself ? "" : "close") : last.state === "waiting" ? "leave" : "";
+    if (action) post(action).catch(() => {});
+  };
   const act = async (action, body, quiet) => {
     if (busy) return null; busy = true;
     try { const reply = await post(action, body); return reply; }
