@@ -1399,6 +1399,7 @@ def test_smartfind_starts_both_provider_requests_without_waiting_for_local_or_ot
     magnet_request = excerpt("  function request(){", "  const groupOpen=", mag)
     yt_listeners = excerpt('  search.addEventListener("click",()=>request());', "\n})();", yt)
     mag_listeners = excerpt('  input.addEventListener("input",invalidate);', "\n})();", mag)
+    setup_hint = js_slice.functions(JS, "needsStreamAddon", "addonHint")
     harness = r"""
 const assert=require("node:assert/strict"),events=[],calls=[],listeners={};
 let csrf="paired",youtubeSearchBusy=false;
@@ -1416,7 +1417,7 @@ function initYoutube(){
 }
 function initMagnets(){
   let generation=0,pending=null,busy=false,shownQuery="",shownSession="",staleNote="",searchNote="";
-  let kindOverride="",progressBox=null;
+  let kindOverride="",progressBox=null,magnetSetupNeeded=false,magnetCoverageText="";
   const rows=new Map(),progressRows=new Map();
   function applyKind(){}
   function syncKindSession(){}
@@ -1441,7 +1442,7 @@ assert.deepEqual(calls,["local"]);
 console.log("ok");
 """
     result = subprocess.run([node, "-"], input=submit + harness + youtube_request + yt_listeners
-                            + middle + magnet_request + mag_listeners + checks,
+                            + middle + setup_hint + magnet_request + mag_listeners + checks,
                             text=True, capture_output=True, check=False, timeout=15)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
@@ -1452,7 +1453,7 @@ def test_smartfind_repeat_preserves_magnet_rows_only_for_same_query_and_session(
     if node is None:
         pytest.skip("Node.js unavailable; Find refresh identity unverified")
     start = JS.index("  const rows=new Map(),groupItems=new Map();let shownQuery=", JS.index('const input=$("findInput"),button=$("magnetSearch")'))
-    source = JS[start:JS.index("  const groupOpen=", start)]
+    source = JS[start:JS.index("  const groupOpen=", start)] + js_slice.functions(JS, "needsStreamAddon", "addonHint")
     harness = r"""
 const assert=require("node:assert/strict");
 let csrf="paired",generation=0,pending=null,busy=false,staleNote="";
@@ -1514,7 +1515,8 @@ const groups=[{dataset:{kind:"film"},hidden:false,querySelectorAll:()=>[{},{}]},
 const out={querySelectorAll:s=>s===".find-group"?groups:[{},{},{}]};
 const applyWorkKind=()=>{}; // work-identity sections are outside this slice
 const $=()=>null,magnetIncomplete=false,progressBox=null,progressRows=new Map();
-"""
+const magnetSetupNeeded=false,magnetCoverageText="";
+""" + js_slice.functions(JS, "magnetSummary")
     checks = r"""
 searchNote="Searching trusted open-media sources…";
 kindFilter="film";applyKind();
