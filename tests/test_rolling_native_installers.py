@@ -18,8 +18,12 @@ def test_version_change_requests_both_native_packages():
     assert config["concurrency"]["cancel-in-progress"] == "false"
     assert config["permissions"] == {"contents": "read"}
     jobs = config["jobs"]
-    assert set(jobs) == {"windows", "debian", "ubuntu-2604", "ubuntu-2404"}
-    assert all(job["if"] == "github.ref == 'refs/heads/develop'" for job in jobs.values())
+    builds = {"windows", "debian", "ubuntu-2604", "ubuntu-2404"}
+    assert set(jobs) == builds | {"qualify", "publish"}
+    assert all(jobs[name]["if"] == "github.ref == 'refs/heads/develop'" for name in builds | {"qualify"})
+    # The manifest needs every build; one missing target means no manifest at all.
+    assert set(jobs["qualify"]["needs"]) == builds
+    assert set(jobs["publish"]["needs"]) == builds | {"qualify"}
     assert jobs["windows"]["uses"] == "./.github/workflows/package.yml"
     assert jobs["windows"]["with"]["windows_only"] == "true"
     assert jobs["debian"]["uses"] == "./.github/workflows/debian-test-deb.yml"
@@ -38,12 +42,12 @@ def test_debian_reusable_preserves_manual_contract_and_native_checks():
     job = config["jobs"]["debian"]
     assert job["container"]["image"] == "debian:13"
     commands = "\n".join(step.get("run", "") for step in job["steps"])
-    for required in ('test "$GITHUB_SHA" = "$EXPECTED_SHA"', 'Source-Sha',
+    for required in ('test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"', "scripts/ci/installer_source.py", 'Source-Sha',
                      'sha256sum -c', 'apt-get install', 'apt-get purge'):
         assert required in commands
     uploads = [s for s in job["steps"] if s.get("uses", "").startswith("actions/upload-artifact@")]
     assert len(uploads) == 1
-    assert uploads[0]["with"]["name"] == "smoothcast-debian-13-amd64-test-${{ github.sha }}"
+    assert uploads[0]["with"]["name"] == "smoothcast-debian-13-amd64-test-${{ inputs.expected_sha }}"
 
 
 
@@ -69,16 +73,16 @@ def test_ubuntu_reusable_preserves_native_and_manual_contract():
         assert manual[key]["required"] == "true"
     assert set(manual["target"]["options"]) == {"ubuntu-26.04", "ubuntu-24.04"}
     assert call["maintainer"]["default"] == manual["maintainer"]["default"]
-    assert config["concurrency"]["group"] == "ubuntu-test-deb-${{ inputs.target }}"
+    assert config["concurrency"]["group"] == "ubuntu-test-deb-${{ inputs.target }}-${{ inputs.expected_sha }}"
     assert config["concurrency"]["cancel-in-progress"] == "false"
     job = config["jobs"]["ubuntu"]
     assert "ubuntu-24.04" in job["runs-on"] and "ubuntu-26.04" in job["runs-on"]
     commands = "\n".join(step.get("run", "") for step in job["steps"])
-    for required in ('test "$GITHUB_SHA" = "$EXPECTED_SHA"', 'test "$ID" = ubuntu',
+    for required in ('test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"', "scripts/ci/installer_source.py", 'test "$ID" = ubuntu',
                      'test "$VERSION_ID" = 24.04', 'test "$VERSION_ID" = 26.04',
                      'Source-Sha', 'Build-Target', 'sha256sum -c', 'apt-get install',
                      'apt-get purge', 'test "$(id -u)" != 0', 'Depends'):
         assert required in commands
     uploads = [s for s in job["steps"] if s.get("uses", "").startswith("actions/upload-artifact@")]
     assert len(uploads) == 1
-    assert uploads[0]["with"]["name"] == "smoothcast-${{ inputs.target }}-amd64-test-${{ github.sha }}"
+    assert uploads[0]["with"]["name"] == "smoothcast-${{ inputs.target }}-amd64-test-${{ inputs.expected_sha }}"

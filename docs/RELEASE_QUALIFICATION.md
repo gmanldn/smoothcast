@@ -63,6 +63,11 @@ dated HTTPS evidence, and `notes` must quote the clean-run line
 `major-browser-smoke: PASS sha=<commit>` from `scripts/ci/major_browser_smoke.py`;
 an UNQUALIFIED or FAIL run never qualifies.
 
+**Native installers (#10361):** from 2.9.0 the four `installer-*` checks are mandatory. Each
+`pass` needs `notes` quoting `rolling-installers: PASS sha=<commit>`, printed by
+`scripts/ci/rolling_installers.py admit` for that commit's
+[four-target run of the exact commit](release/rolling-native-installers.md).
+
 To record a known issue separately from check status:
 
 ```json

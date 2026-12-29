@@ -23,22 +23,70 @@ dispatch can recover a missed event. Existing packaging and CI2 lanes are
 preserved. These are unsigned expiring test artifacts, not public stable
 downloads or CI2 qualification.
 
+## Native lifecycle and the qualified manifest
+
+Every DEB lane runs `scripts/ci/deb_lifecycle.py` on its disposable worker: install, headless
+start, upgrade from an older package, refused downgrade, a failed upgrade that must keep the
+working version, repair of damaged files, removal, and a settings file that must survive all of
+it. The older and the broken package are repacked from the candidate and never uploaded. The
+Windows lanes cover the same ground with the MSI reports.
+
+The `qualify` job then builds `latest-qualified.json` with `scripts/ci/rolling_installers.py`.
+It holds the version, commit, size, SHA-256 and lifecycle steps of all four packages. If a
+package, checksum or passed step is missing or belongs to another commit, there is no manifest.
+Each run keeps it as the `rolling-installer-manifest-<sha>` artifact for 90 days.
+
+## Test one exact commit on all four targets
+
+Use this for the final 2.9 commit:
+
+```sh
+gh workflow run native-installer-candidate.yml --ref develop -f source_sha=<full commit SHA>
+```
+
+The commit must be on develop, or be the head of its own `candidates/v<version>-<sha8>` branch
+(the rule Verify uses for an untagged candidate). Anything else is refused before it is built.
+The run builds, installs, upgrades, repairs and removes all four packages, and has passed only if
+its `qualify` job is green. That job prints `rolling-installers: PASS sha=<commit>` and keeps
+`installer-evidence.json` for 90 days. The run is read-only, cannot publish, and its evidence is
+refused as a rolling manifest.
+
+## Publication: built, but switched off
+
+The `publish` job is skipped, and `scripts/ci/publish_rolling_installers.py` exits before its
+first request, until the variable below is set. Without the pre-release it refuses to write.
+The owner switches it on by doing both of these:
+
+1. Create a published pre-release with the tag `rolling-unsigned` and a title containing
+   "unsigned". Its description is replaced by the download page.
+2. Set the repository variable `ROLLING_INSTALLERS_PUBLISH` to `enabled`.
+
+Agents must do neither. To switch publication off, delete the variable; published files stay.
+
+When on, packages are uploaded first under names that are never reused for other bytes. The
+manifest is the pre-release description and changes in one request, so readers see the whole
+old version or the whole new one. An older run finishing late changes nothing, and the same
+version from another commit is refused. A failed newer build is shown above the last good
+packages. The newest 100 versions are kept, because GitHub limits a release to 1,000 files.
+
+There are two channels. **Rolling** is this unsigned pre-release: it never updates itself, adds
+no APT source and is not a stable release. **Stable** releases remain owner-only.
+
+## Missed and failed builds
+
+`rolling-native-reconcile.yml` runs hourly. If the newest version has no build it starts one. If
+its build failed it re-runs the failed part, waiting at least 15 and then 30 minutes. After three
+attempts it stops and fails, naming the run a person must look at. Older versions are not retried.
+
 ## Release-blocking acceptance still required
 
-- Durable immutable version/SHA/target artifacts, including both Ubuntu LTS
-  variants when qualified; checksums, sizes and lifecycle evidence.
-- A durable latest-qualified download manifest, advanced atomically only after
-  identity, integrity and native validation. Never regress or replace a
-  same-version package with different provenance. Preserve previous good files.
-- Reconcile missed pushes and failed builds with bounded retry, report packaging
-  lag, and reject stale/missing native evidence during owner release admission.
-- Native A-to-B upgrades, repair, removal, settings retention and negative
-  rollback scenarios; actual exact-SHA build receipts plus CI2 qualification.
-- Explicit stable versus rolling channels. No automatic main/tag publication,
-  silent APT enrolment or source updates to package-owned files.
+- A passed run of the exact-commit dispatch above for the final commit.
+- Publication switched on by the owner, and one published version checked by download.
+- The four `installer-*` results recorded for the final commit in the
+  [release qualification](../RELEASE_QUALIFICATION.md), which refuses 2.9.0 without them.
+- An audit of each DEB's library dependencies; the Ubuntu lists are still provisional.
 
-Until those are implemented and proven, #10361 stays open. No claim of native
-success follows from a green static scheduling test.
+Until those are proven, #10361 stays open. A green unit test is not native success.
 
 ## Download and verify test artifacts
 

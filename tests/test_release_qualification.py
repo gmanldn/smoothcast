@@ -275,3 +275,41 @@ def test_270_native_macos_deferred_status_not_claimed_pass_and_271_stays_advisor
     assert qualification.is_required("regression-windows", False, "2.7.1")
     assert qualification.is_required("setup-macos", False, "2.7.0")
     assert qualification.is_required("wheel-macos", False, "2.7.0")
+
+
+INSTALLERS = ("installer-windows-x64", "installer-debian-13",
+              "installer-ubuntu-26.04", "installer-ubuntu-24.04")
+
+
+def installer_release(release="2.9.0"):
+    line = f"rolling-installers: PASS sha={SHA}"
+    return {release: {"commit": SHA, "known_failures": [], "checks": {
+        key: {**passing(key), **({"notes": line} if key in INSTALLERS else {})}
+        for key in qualification.CHECKS if qualification.is_required(key, False, release)}}}
+
+
+def test_all_four_installers_are_required_from_29():
+    for key in INSTALLERS:
+        assert not qualification.is_required(key, False, "2.8.9999")
+        for release in ("2.9.0", "2.10.0", "3.0.0"):
+            assert qualification.is_required(key, False, release)
+    ready = qualification.summary({"releases": installer_release()}, "2.9.0")
+    assert ready["ready"] is True
+
+
+@pytest.mark.parametrize("key", INSTALLERS)
+def test_a_missing_stale_failed_or_unproven_installer_blocks_29(key):
+    def ready(change):
+        releases = installer_release()
+        checks = releases["2.9.0"]["checks"]
+        checks[key] = {**checks[key], **change} if change else {}
+        if not change:
+            del checks[key]
+        return qualification.summary({"releases": releases}, "2.9.0")["ready"]
+    other = "b" * 40
+    assert ready(None) is False
+    assert ready({"status": "fail"}) is False
+    assert ready({"commit": other, "notes": f"rolling-installers: PASS sha={other}"}) is False
+    for unproven in ({"notes": ""}, {"status": "unsupported", "notes": "no machine"}):
+        with pytest.raises(qualification.QualificationError):
+            ready(unproven)

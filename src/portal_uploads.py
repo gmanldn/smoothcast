@@ -1790,9 +1790,12 @@ class UploadManager:
                         raise
                 upload.directory_synced = True
             if intent and not upload.media_validated:
+                import media_probe_runner
                 try:
                     import streamer
-                    media = streamer.ffprobe(upload.complete_path)
+                    media = media_probe_runner.in_background(streamer.ffprobe, upload.complete_path)
+                except media_probe_runner.ProbeBusy as exc:
+                    raise UploadError(503, media_probe_runner.BUSY) from exc  # the file is kept for the retry
                 except Exception as exc:  # noqa: BLE001 - an unprobeable upload is discarded
                     if upload.complete_path != upload.partial_path:
                         upload.complete_path.unlink(missing_ok=True)
