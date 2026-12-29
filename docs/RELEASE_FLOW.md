@@ -312,8 +312,8 @@ git push origin "<head>:refs/heads/release/v2.9.0-reconcile-$BASE"
 gh pr create --base develop --head "release/v2.9.0-reconcile-$BASE" --title "Release 2.9.0, rebuilt" --body "Release 2.9.0"
 ```
 
-Close the old PR and run both `admit_release.py` commands again. The release can be published, but
-the Runner cannot confirm a rebuilt PR by itself and keeps the cycle at RELEASED until it is fixed.
+Close the old PR and run both `admit_release.py` commands again. The Runner confirms a rebuilt PR by
+itself once it is merged: it checks the same tag and commit and records the new branch in its receipt.
 
 If step 4 fails:
 
