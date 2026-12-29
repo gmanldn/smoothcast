@@ -100,9 +100,6 @@ def dispatch_frozen_helper(args: list[str]) -> int | None:
         from server import main as serve
         serve(args[1:])
         return 0
-    if args[0] == CAST_HELPER_FLAG:
-        import headless_cast_helper
-        return headless_cast_helper.main(args[1:])
     if args[0] == CATT_FLAG:
         from catt.cli import main as catt_main
 

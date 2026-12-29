@@ -45,7 +45,6 @@ class FrozenRuntimeTests(unittest.TestCase):
         with mock.patch.object(frozen_runtime, "is_frozen", return_value=False):
             self.assertEqual(frozen_runtime.cast_helper_command(script, ["h:1", "url"]),
                              [sys.executable, str(script), "h:1", "url"])
-            self.assertIsNone(frozen_runtime.dispatch_frozen_helper([frozen_runtime.CAST_HELPER_FLAG, "h:1"]))
         helper = types.ModuleType("headless_cast_helper")
         helper.main = mock.Mock(return_value=7)
         with mock.patch.object(frozen_runtime, "is_frozen", return_value=True), \
@@ -53,7 +52,8 @@ class FrozenRuntimeTests(unittest.TestCase):
              mock.patch.dict(sys.modules, {"headless_cast_helper": helper}):
             command = frozen_runtime.cast_helper_command(script, ["h:1", "url"])
             self.assertEqual(command[0], str(Path("/tmp/SmoothCastCLI")))
-            self.assertEqual(frozen_runtime.dispatch_frozen_helper(command[1:]), 7)
+            with mock.patch.object(sys, "argv", command):
+                self.assertEqual(cli.main(), 7)
         helper.main.assert_called_once_with(["h:1", "url"])
 
     def test_frozen_catt_requires_console_companion(self):
