@@ -137,7 +137,7 @@ jobs:
   # The app's own isolation test, as an ordinary user on a machine that did not build it (#9905).
   link-worker:
     needs: debian
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -165,7 +165,6 @@ jobs:
               exec sudo -u guest --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS,SMOOTHCAST_TEST_CONTEXT \
                 python3 scripts/ci/deb_link_worker.py --package package/*.deb --target "$TARGET" --commit "$EXPECTED_SHA" --report deb-link-worker.json'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
         with:
           name: link-worker-debian-13-${{ inputs.expected_sha }}
           path: deb-link-worker.json
