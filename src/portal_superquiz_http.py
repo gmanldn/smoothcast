@@ -485,11 +485,14 @@ def _post(handler, rest: str) -> None:
         if payload is None:
             return
         try:
-            return _json(handler, presence_store().heartbeat(
+            reply = presence_store().heartbeat(
                 handler.headers.get("X-SuperQuiz-Presence", ""), payload.get("name"), payload.get("dismiss"),
-                owner=_peer(handler)))
+                owner=_peer(handler))
         except ValueError as exc:
             return _fail(handler, str(exc), 400)
+        if payload.get("playing") is True:
+            superquiz_bank.shared().request_refill(playing=True)
+        return _json(handler, reply)
     if rest == "/api/sources":
         if not handler.server.is_host_client(handler.client_address[0]):
             return _fail(handler, "Only the computer running SmoothCast can change the question sources", 403)
