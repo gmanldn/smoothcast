@@ -24,8 +24,9 @@ import tempfile
 from typing import Callable
 
 SCHEMA = "smoothcast-deb-lifecycle/1"
-STEPS = ("install", "headless", "upgrade", "downgrade_refused",
+STEPS = ("install", "headless", "cast", "upgrade", "downgrade_refused",
          "failed_upgrade_keeps_previous", "repair", "remove", "settings_retained")
+PACKAGED_CAST = Path(__file__).with_name("packaged_cast.py")
 SETTINGS = b'{"deb_lifecycle_fixture":"must-survive"}\n'
 LIBRARY = "usr/lib/smoothcast"
 RETIRED = f"{LIBRARY}/retired-in-the-next-version.txt"
@@ -75,7 +76,7 @@ class Lifecycle:
     def must(self, args: list[str], why: str, *, env: dict[str, str] | None = None) -> str:
         done = self.run(args, env=env)
         if done.returncode:
-            raise LifecycleError(f"{why}: exit {done.returncode}: {(done.stderr or done.stdout)[-600:]}")
+            raise LifecycleError(f"{why}: exit {done.returncode}: {(done.stderr or done.stdout)[-6000:]}")
         return done.stdout
 
     def apt(self, *args: str) -> "subprocess.CompletedProcess[str]":
@@ -163,6 +164,11 @@ class Lifecycle:
     def headless(self) -> None:
         self.expect_runs()
         self.expect_settings()
+
+    def cast(self) -> None:
+        """The installed package delivers a film to a fake receiver on this worker (#10484)."""
+        self.must([sys.executable, str(PACKAGED_CAST), str(self.root / LIBRARY / "SmoothCast")], "packaged cast")
+        self.expect_healthy(self.version)
 
     def upgrade(self) -> None:
         self.apt_ok("return to the older package", "--allow-downgrades", str(self.older))

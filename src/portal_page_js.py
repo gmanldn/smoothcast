@@ -1393,7 +1393,7 @@ function showJoinedRoom(){
   if(window.scBootReady)window.scBootReady();
 }
 const linkForm=$("linkForm");
-let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
+let linkCapabilities={},linkWorkerUnsupported="",linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
 const linkShortcut=$("openLinkAcquisition");
 function closeQueueAddDialog(){
   const dialog=$("queueAddDialog");
@@ -1553,7 +1553,7 @@ function updateLinkControls(){
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=false;
     magnetAvailability.hidden=!!linkCapabilities.magnet_search&&!!linkCapabilities.magnet;
-    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search reviewed open films and the addons the host has installed. Make sure you may use what you pick.":"Search and copy magnets now; no qualified download worker available. "+linkWorkerExplanation("magnet")):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
+    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search reviewed open films and the addons the host has installed. Make sure you may use what you pick.":"Search and copy magnets now; no qualified download worker available. "+linkWorkerExplanation("magnet")):linkPlatformGap("magnet")||"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
   }
   const input=$("linkInput"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!button||!label)return false;
@@ -1578,7 +1578,7 @@ function updateLinkControls(){
   }else if(kind){
     label.textContent=linkSourceName(kind)+" recognised. Ready to request download; playback will not be interrupted.";
   }else{
-    label.textContent=sources.length?"Available: "+sources.join(" and ")+".":"Downloads are not ready. Ask the host to enable guest downloads in Settings → Shared room, or check the acquisition worker in Settings → Maintenance. You can still add files or use shared libraries.";
+    label.textContent=sources.length?"Available: "+sources.join(" and ")+".":linkPlatformGap("magnet")||"Downloads are not ready. Ask the host to enable guest downloads in Settings → Shared room, or check the acquisition worker in Settings → Maintenance. You can still add files or use shared libraries.";
   }
   return !button.disabled;
 }
@@ -1621,7 +1621,13 @@ function classifyLink(text){
     return fail("Looking for a title? Use Find. To add a download, paste a YouTube video or magnet link.");
   }catch(_){return fail("The link contains invalid parameters. Copy a fresh Share link and try again.")}
 }
+// A system SmoothCast has no isolated worker for: nothing the host installs can help.
+function linkPlatformGap(kind){
+  const system=typeof linkWorkerUnsupported==="undefined"?"":linkWorkerUnsupported;
+  return system?(kind==="magnet"?"Magnet":"YouTube")+" search and downloads are not available in SmoothCast for "+system+" yet. You can still add files or use shared libraries.":"";
+}
 function linkWorkerExplanation(kind){
+  const gap=linkPlatformGap(kind);if(gap)return gap;
   const owner=typeof linkOwnerEnabled==="undefined"?null:linkOwnerEnabled;
   const prerequisites=typeof linkLocalPrerequisites==="undefined"?null:linkLocalPrerequisites;
   if(owner?.[kind]===false)return "Ask the host to enable guest downloads in Settings → Shared room on the SmoothCast computer.";
@@ -1643,6 +1649,7 @@ function linkRefusal(kind){
 }
 function hostLinkReadiness(state){
   const describe=kind=>{
+    if(state.link_worker_unsupported)return "Not available on "+state.link_worker_unsupported+" yet";
     if(state.link_owner_enabled?.[kind]===false)return "Off";
     if(state.link_storage_available===false)return "Storage unavailable";
     if(state.link_capabilities?.[kind]===true)return "Ready";
@@ -1667,6 +1674,7 @@ function renderLinkJobs(state){
   linkCapabilities={...(state.link_capabilities||{}),youtube_search:state.link_search_available,magnet_search:state.magnet_search_available,
     youtube_playback:state.youtube_playback_available===true};
   linkOwnerEnabled=state.link_owner_enabled||null;
+  linkWorkerUnsupported=state.link_worker_unsupported||"";
   linkLocalPrerequisites=state.link_local_prerequisites||null;
   linkStorageAvailable=state.link_storage_available;
   renderHostLinkReadiness(state);

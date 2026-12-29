@@ -31,6 +31,8 @@ DEB_TARGETS = ("debian-13", "ubuntu-26.04", "ubuntu-24.04")
 TARGETS = (WINDOWS, *DEB_TARGETS)
 DEB_STEPS = ("install", "headless", "upgrade", "settings_retained",
              "failed_upgrade_keeps_previous", "repair", "remove")
+# Required of new evidence only: the live rolling manifest may predate it (#10484).
+DEB_CAST = "cast"
 MSI_STEPS = ("preflight", "payload_parity", "install", "repair", "uninstall")
 MSI_UPGRADE_STEPS = ("install_fixture_a", "registered_version_a", "upgrade_to_fixture_b",
                      "registered_version_b", "downgrade_to_a_rejected", "uninstall_fixture_b")
@@ -161,8 +163,9 @@ def _deb_evidence(folder: Path, target: str, version: str, sha: str, sha256: str
     report = load(folder / "deb-lifecycle.json")
     _bound(report, target, schema=DEB_SCHEMA, target=target, commit=sha, version=version,
            sha256=sha256, ok=True)
-    _passed(report.get("steps"), DEB_STEPS, target)
-    return list(DEB_STEPS)
+    steps = (*DEB_STEPS, DEB_CAST)
+    _passed(report.get("steps"), steps, target)
+    return list(steps)
 
 
 def package_path(artifacts: Path, target: str, version: str, sha: str) -> Path:
@@ -217,6 +220,8 @@ def validate(manifest: object) -> dict:
         if type(entry.get("size")) is not int or entry["size"] <= 0:
             raise Refused(f"{target}: size is not positive")
         needed = {*MSI_STEPS, *MSI_UPGRADE_STEPS} if target == WINDOWS else set(DEB_STEPS)
+        if target != WINDOWS and manifest["channel"] == EVIDENCE:
+            needed.add(DEB_CAST)
         recorded = entry.get("lifecycle")
         if not isinstance(recorded, list) or not needed <= {str(name) for name in recorded}:
             raise Refused(f"{target}: lifecycle coverage is incomplete")
@@ -245,6 +250,10 @@ def advance(current: dict | None, candidate: dict) -> dict:
         if identity(current) != identity(candidate):
             raise Refused(f"{candidate['version']} is already published from other bytes or commit")
         return current
+    # Advance the qualified packages without hiding a later failed build.
+    latest = current["last_attempt"]
+    if latest["result"] == "failed" and version_key(latest["version"]) > version_key(candidate["last_attempt"]["version"]):
+        return validate({**candidate, "last_attempt": dict(latest)})
     return candidate
 
 

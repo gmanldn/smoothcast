@@ -409,7 +409,8 @@ def _run(checks: str) -> str:
     if not shutil.which("node"):
         pytest.skip("node is not installed")
     script = magnet_sources.settings_script()
-    pure = js_slice.functions(script, "trackerCandidate", "trackerProblem", "trackerTokens", "tidyTrackers", "mergeTrackerDraft", "trackerTestSummary")
+    pure = js_slice.functions(script, "trackerCandidate", "trackerProblem", "trackerTokens", "tidyTrackers", "mergeTrackerDraft",
+                              "mergeUpstreamTrackerDraft", "trackerTestSummary")
     result = subprocess.run(["node", "-"], input='const assert=require("node:assert/strict");' + pure + checks,
                             capture_output=True, text=True, timeout=20)
     return result.stderr if result.returncode else result.stdout
@@ -421,7 +422,8 @@ def test_one_large_box_replaces_the_three_tracker_editors():
     assert html.count('id="magnetSettingTrackers"') == 1 and 'rows="14"' in html
     for gone in ("magnetTrackerImport", "magnetTrackerAdd", "Bulk edit entire priority list", "Move up"):
         assert gone not in html and gone not in magnet_sources.settings_script()
-    for present in ("magnetTrackerTidy", "magnetTrackerBundled", "magnetTrackerTest", "magnetTrackerProblems",
+    for present in ("magnetTrackerTidy", "magnetTrackerBundled", "magnetTrackerUpstream", "magnetTrackerUpstreamStatus",
+                    "magnetTrackerTest", "magnetTrackerProblems",
                     "magnetTrackerRows", "magnetTrackerFeedback"):
         assert f'id="{present}"' in html
     assert "cannot search by title" in html and "learns your IP address" in html
@@ -490,3 +492,23 @@ def test_the_box_and_the_server_agree_on_every_address_in_a_corpus():
     assert len(page) == len(CORPUS) and sum(shown is not None for shown in page) >= 8
     for value, shown in zip(CORPUS, page):
         assert tb.canonical(value) == shown, value      # same verdict and the same canonical form, both ways
+
+
+def test_upstream_tracker_import_preserves_owner_and_fills_only_remaining_slots():
+    assert _run(r"""
+const a="https://mine.example.org/announce",b="https://b.example.org/announce",c="udp://c.example.org:6969/announce",d="https://d.example.org/announce";
+let result=mergeUpstreamTrackerDraft(a+"\n"+b,[b,c,d],3);
+assert.deepEqual(result,{entries:[a,b,c],added:1,skipped:1,error:null});
+assert.deepEqual(mergeUpstreamTrackerDraft(result.entries.join("\n"),[b,c,d],3),{entries:[a,b,c],added:0,skipped:1,error:null});
+assert.deepEqual(mergeUpstreamTrackerDraft("",[b,c,d],3),{entries:[b,c,d],added:3,skipped:0,error:null});
+assert.deepEqual(mergeUpstreamTrackerDraft(a+","+b,[b,c,d],3),{entries:[a,b,c],added:1,skipped:1,error:null});
+assert.ok(mergeUpstreamTrackerDraft(a+"\ninvalid",[c],3).error);
+assert.ok(mergeUpstreamTrackerDraft([a,b,c].join("\n"),[d],2).error);
+assert.ok(mergeUpstreamTrackerDraft(a,["invalid"],3).error);
+const owner=Array.from({length:92},(_,i)=>"https://t"+i+".example.org/announce");
+const feed=[...owner.slice(0,68),...Array.from({length:25},(_,i)=>"https://new"+i+".example.org/announce")];
+result=mergeUpstreamTrackerDraft(owner.join("\n"),feed,100);
+assert.deepEqual(result.entries,[...owner,...feed.slice(68,76)]);
+assert.equal(result.added,8);assert.equal(result.skipped,17);
+process.stdout.write("ok");
+""") == "ok"

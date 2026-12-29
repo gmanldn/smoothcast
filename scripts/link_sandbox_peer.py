@@ -32,6 +32,7 @@ DENIED = (
 REQUIRED = ("bwrap", "unshare", "slirp4netns", "nft", "ip")
 # Debian keeps nft here, outside an ordinary user's PATH; same folders as src/link_provision.py.
 ADMIN_DIRS = ("/usr/sbin", "/sbin")
+ALTERNATIVES = Path("/etc/alternatives")
 START_SECONDS = 10
 DNS = "10.0.2.3"
 RUNTIME = ("/usr", "/bin", "/lib", "/lib64", "/sbin")
@@ -99,6 +100,22 @@ def firewall(networks, *, peers):
 """
 
 
+def library_links():
+    """Recreate Debian's links for shared libraries, not the host's folder of them.
+
+    ffprobe finds libblas through /etc/alternatives. Each link leads into a runtime
+    folder the worker can read already, so it gains no file, only the name.
+    """
+    links = []
+    for entry in sorted(ALTERNATIVES.iterdir()) if ALTERNATIVES.is_dir() else ():
+        if ".so" not in entry.name or not entry.is_symlink():
+            continue
+        target = Path(os.path.realpath(entry))
+        if target.is_file() and any(target.is_relative_to(root) for root in RUNTIME):
+            links += ["--symlink", str(target), str(ALTERNATIVES / entry.name)]
+    return links
+
+
 def worker_command(bwrap, argv, staging, resolver):
     exe = Path(argv[0])
     if not exe.is_absolute():
@@ -122,7 +139,7 @@ def worker_command(bwrap, argv, staging, resolver):
     for path in (*RUNTIME, *ETC):
         if Path(path).exists():
             command += ["--ro-bind", path, path]
-    command += ["--ro-bind", str(resolver), "/etc/resolv.conf"]
+    command += ["--ro-bind", str(resolver), "/etc/resolv.conf", *library_links()]
     if not any(exe.is_relative_to(root) for root in RUNTIME):
         # Only the installed yt-dlp entry point and its reviewed venv dependency
         # roots may be mounted; never arbitrary user-selected executable folders.

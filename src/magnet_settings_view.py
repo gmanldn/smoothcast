@@ -22,7 +22,8 @@ _PANEL = """
 <p class="field-hint">One box for every announce tracker you want used. Paste anything: one per line, separated by commas or spaces, or whole magnet links (their trackers are taken out for you). Every tracker here is given to every download, best measured first, followed by any the addon lists for that torrent.</p>
 <label for="magnetSettingTrackers" class="sr-only">My trackers, one announce address per line</label>
 <textarea id="magnetSettingTrackers" title="Why use it: keep every announce tracker you trust in one place. Paste a list, add a line or delete a line; nothing changes until you save." rows="14" maxlength="40000" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="magnetTrackerFeedback" placeholder="One announce address per line. Paste a whole list or magnet links; they are sorted out for you."></textarea>
-<div class="queue-actions"><button id="magnetTrackerTidy" title="Why use it: put one tracker on each line, merge repeats and unpack pasted magnet links. Lines that cannot be used are kept so you can fix them." type="button" class="secondary">Tidy the list</button><button id="magnetTrackerBundled" title="Why use it: add the bundled public trackers that are missing from your list, without removing any of yours." type="button" class="secondary">Add the bundled trackers</button><button id="magnetTrackerTest" title="Why use it: save this list, then measure each of your trackers now: how fast it answers and how many peers it returns. The order of use follows the result." type="button" class="secondary">Save and test my trackers</button></div>
+<div class="queue-actions"><button id="magnetTrackerTidy" title="Why use it: put one tracker on each line, merge repeats and unpack pasted magnet links. Lines that cannot be used are kept so you can fix them." type="button" class="secondary">Tidy the list</button><button id="magnetTrackerBundled" title="Why use it: add the bundled public trackers that are missing from your list, without removing any of yours." type="button" class="secondary">Add the bundled trackers</button><button id="magnetTrackerUpstream" title="Fill available slots with the highest-ranked missing cached ngosang trackers, keeping your entries. Review and save; maximum 100." type="button" class="secondary">Add latest upstream trackers</button><button id="magnetTrackerTest" title="Why use it: save this list, then measure each of your trackers now: how fast it answers and how many peers it returns. The order of use follows the result." type="button" class="secondary">Save and test my trackers</button></div>
+<p id="magnetTrackerUpstreamStatus" class="field-hint" role="status"></p>
 <p id="magnetTrackerFeedback" class="field-hint" role="status" aria-live="polite"></p>
 <ul id="magnetTrackerProblems" class="tracker-problems" aria-label="Lines that cannot be used"></ul>
 <div class="tracker-heading"><h6>Order of use, as measured</h6><span id="magnetTrackerMeasured" class="field-hint"></span></div>
@@ -46,7 +47,13 @@ def settings_script() -> str:
 
 
 _SETTINGS_SCRIPT = r"""let magnetSettingsLoaded=false,magnetSettingsLoading=false,magnetDefaults=null,magnetSettingsRetryAt=0;
-let magnetTrackerLimit=100,magnetOwnerReport=[],magnetTestPolls=0;
+let magnetTrackerLimit=100,magnetOwnerReport=[],magnetTestPolls=0,magnetUpstreamTrackers=[];
+function paintUpstreamTrackers(daily){
+  const status=$("magnetTrackerUpstreamStatus");if(!status)return;
+  magnetUpstreamTrackers=Array.isArray(daily?.upstream_trackers)?daily.upstream_trackers:[];
+  const when=Number(daily?.tracker_checked);
+  status.textContent=magnetUpstreamTrackers.length?magnetUpstreamTrackers.length+" upstream trackers cached"+(when>0?" · "+new Date(when*1000).toLocaleString():"")+(daily.sources?.["ngosang public trackers"]===false?" · last good list (refresh failed)":"")+".":"No upstream list cached yet. Enable Daily source check.";
+}
 function magnetSettingsUsable(on){for(const el of $("magnetSettingsForm").elements)el.disabled=!on;if(on)paintMagnetTrackers()}
 """ + magnet_tracker_box.SCRIPT + r"""function renderMagnetSettings(data){
   const policy=data.policy;
@@ -60,6 +67,7 @@ function magnetSettingsUsable(on){for(const el of $("magnetSettingsForm").elemen
   if(Array.isArray(data.owner_trackers))magnetOwnerReport=data.owner_trackers;
   setTrackerDraft(policy.trackers);
   if(data.find_features)paintFindExtras(data);
+  if(data.find_daily)paintUpstreamTrackers(data.find_daily);
 }
 async function loadMagnetSettings(){
   if(magnetSettingsLoaded||magnetSettingsLoading||!csrf||stalePage||Date.now()<magnetSettingsRetryAt)return;
@@ -101,6 +109,10 @@ $("magnetSettingTrackers").addEventListener("paste",()=>setTimeout(tidyTrackerBo
 $("magnetTrackerTidy").addEventListener("click",tidyTrackerBox);
 $("magnetTrackerTest").addEventListener("click",()=>saveMagnetSettings(true));
 $("magnetTrackerBundled").addEventListener("click",()=>{if(magnetDefaults)addMagnetTrackers(magnetDefaults.trackers||[])});
+$("magnetTrackerUpstream").addEventListener("click",()=>{
+  if(magnetUpstreamTrackers.length)importUpstreamTrackers(magnetUpstreamTrackers);
+  else $("magnetTrackerFeedback").textContent="No upstream trackers cached. Refresh status after the daily source check.";
+});
 $("magnetSettingsDefaults").addEventListener("click",()=>{if(magnetDefaults){renderMagnetSettings({policy:magnetDefaults});$("magnetTrackerFeedback").textContent="Defaults restored to draft; save to apply."}});
 $("magnetSettingsRefresh").addEventListener("click",async()=>{
   if(!csrf||stalePage||lastRoom?.can_rename!==true||magnetSettingsLoading)return;
@@ -110,7 +122,7 @@ $("magnetSettingsRefresh").addEventListener("click",async()=>{
     const response=await fetch("/api/settings/magnets",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
     const data=await response.json();
     if(!response.ok)throw Error(data.error||"Tracker status unavailable.");
-    if(session===csrf&&lastRoom?.can_rename===true){if(Array.isArray(data.owner_trackers)){magnetOwnerReport=data.owner_trackers;paintMagnetTrackers()}status.textContent="Tracker status refreshed. Unsaved settings preserved."}
+    if(session===csrf&&lastRoom?.can_rename===true){if(Array.isArray(data.owner_trackers)){magnetOwnerReport=data.owner_trackers;paintMagnetTrackers()}if(data.find_daily)paintUpstreamTrackers(data.find_daily);status.textContent="Tracker status refreshed. Unsaved settings preserved."}
   }catch(error){if(session===csrf)status.textContent=error.message||"Could not refresh tracker status."}
   finally{button.disabled=false;magnetSettingsLoading=false}
 });

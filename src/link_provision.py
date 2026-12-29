@@ -10,13 +10,32 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
+import stat
 import sys
 
+import frozen_runtime
 import store
 
-_SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "link_sandbox_bwrap.py"
+
+def _sandbox_root() -> Path:
+    """Folder holding ``scripts`` and ``src`` for the launchers.
+
+    A package carries its own copy in ``sandbox`` (SmoothCast.spec), away from
+    the bundled Python modules, so the launchers never import those.
+    """
+    bundle = getattr(sys, "_MEIPASS", None)
+    if frozen_runtime.is_frozen() and bundle:
+        return Path(bundle) / "sandbox"
+    return Path(__file__).resolve().parent.parent
+
+
+_SCRIPT = _sandbox_root() / "scripts" / "link_sandbox_bwrap.py"
+# A package's own executable is not a Python interpreter. Never taken from PATH.
+_SYSTEM_PYTHON = Path("/usr/bin/python3")
+_MIN_PYTHON = 10
 _PEER_MARKER = "# SmoothCast peer network v1\n"
 _PEER_PACKAGES = {"unshare": "util-linux", "slirp4netns": "slirp4netns", "nft": "nftables", "ip": "iproute2"}
 _PEER_TOOLS = tuple(_PEER_PACKAGES)
@@ -36,6 +55,36 @@ def _peer_tool(name: str) -> str | None:
     return None
 
 
+def interpreter() -> str:
+    """The Python that runs the launchers and the probe; empty when there is none to trust.
+
+    A source install uses its own. A package uses the distribution's, and only a
+    root-owned one that no other account can change.
+    """
+    if not frozen_runtime.is_frozen():
+        return sys.executable or ""
+    try:
+        real = _SYSTEM_PYTHON.resolve(strict=True)
+        info = real.stat()
+        version = re.fullmatch(r"python3\.(\d+)", real.name)
+        trusted = (version is not None and int(version[1]) >= _MIN_PYTHON
+                   and real.parent == _SYSTEM_PYTHON.parent.resolve()
+                   and stat.S_ISREG(info.st_mode) and info.st_uid == 0
+                   and not info.st_mode & 0o022 and os.access(real, os.X_OK))
+    except (OSError, RuntimeError):
+        return ""
+    return str(real) if trusted else ""
+
+
+def unsupported_platform() -> str:
+    """Name of a system with no bundled launcher at all, or empty on Linux."""
+    if sys.platform.startswith("linux"):
+        return ""
+    if sys.platform.startswith(("win", "cygwin")):
+        return "Windows"
+    return "macOS" if sys.platform == "darwin" else "this system"
+
+
 def wrapper_path() -> Path:
     import paths
     return paths.config_dir() / "link-sandbox"
@@ -47,12 +96,26 @@ def _wrapper_body(*, peer=False) -> str:
     if not bwrap:
         raise FileNotFoundError("bubblewrap is missing")
     binary = Path(bwrap).resolve(strict=True)
+    python = interpreter()
+    if not python:
+        raise FileNotFoundError("Python for the launcher is missing")
     policy = hashlib.sha256()
-    sources = [_SCRIPT, _SCRIPT.parent.parent / "src" / "link_egress.py", binary]
+    modules = _SCRIPT.parent.parent / "src"
+    sources = [_SCRIPT, modules / "link_egress.py", binary]
+    prepare = ""
+    command = [python]
+    if frozen_runtime.is_frozen():
+        # Every new package must qualify again, even with identical launchers.
+        policy.update((frozen_runtime.build_commit() or "").encode("ascii"))
+        sources += [modules / "task_runtime.py", Path(python)]
+        # The bundle's private libraries must not reach system tools, nor the
+        # user's PYTHON* settings and site folder the launcher.
+        prepare = "unset LD_LIBRARY_PATH\n"
+        command.append("-EsB")
     script = _SCRIPT
     if peer:
         script = _SCRIPT.with_name("link_sandbox_peer.py")
-        sources.extend([script, Path(sys.executable).resolve(strict=True)])
+        sources.extend([script, Path(python).resolve(strict=True)])
         for tool in _PEER_TOOLS:
             path = _peer_tool(tool)
             if not path:
@@ -64,7 +127,7 @@ def _wrapper_body(*, peer=False) -> str:
         policy.update(hashlib.sha256(source.read_bytes()).digest())
     marker = _PEER_MARKER if peer else ""
     return (f"#!/bin/sh\n{marker}# SmoothCast policy {policy.hexdigest()}\n"
-            f"exec {shlex.quote(sys.executable)} {shlex.quote(str(script))} \"$@\"\n")
+            f"{prepare}exec {shlex.join([*command, str(script)])} \"$@\"\n")
 
 
 def _matches(path: Path, body: str) -> bool:
@@ -110,26 +173,33 @@ def default_launcher() -> str:
 
 
 def unsupported_reason(*, peer=False) -> str:
-    if not sys.platform.startswith("linux"):
-        return ("the shipped reference launcher is Linux-only; this platform needs its own "
-                "launcher (set SMOOTHCAST_LINK_SANDBOX) that passes 'smoothcast --link-check --qualify'")
-    if not shutil.which("bwrap"):
-        return "install bubblewrap (package 'bubblewrap'), then run 'smoothcast --link-check --setup'"
-    if not sys.executable:
-        return "cannot determine the Python interpreter path for the launcher"
-    if not _SCRIPT.is_file():
-        return "scripts/link_sandbox_bwrap.py is missing from this installation; reinstall SmoothCast"
+    platform = unsupported_platform()
+    if platform:
+        return f"magnet search and downloads are not available in SmoothCast for {platform} yet"
+    python = interpreter()
     if peer:
         if os.geteuid() == 0:
             return "peer isolation must be set up as the unprivileged SmoothCast owner, not root"
-        if not _SCRIPT.with_name("link_sandbox_peer.py").is_file():
-            return "peer launcher is missing; reinstall SmoothCast"
         missing = [package for tool, package in _PEER_PACKAGES.items() if not _peer_tool(tool)]
+        if not shutil.which("bwrap"):
+            missing.insert(0, "bubblewrap")
+        if not python and frozen_runtime.is_frozen():
+            missing.append("python3")
         if missing:
             if not shutil.which("aria2c"):
                 missing.append("aria2")  # the next refusal otherwise; ask once
             return ("install " + ", ".join(missing) + " on the SmoothCast computer (Debian or Ubuntu: sudo apt install "
                     + " ".join(missing) + "), then run BitTorrent setup again")
+    if not shutil.which("bwrap"):
+        return "install bubblewrap (package 'bubblewrap'), then run 'smoothcast --link-check --setup'"
+    if not python:
+        return (f"install the system's own Python 3.{_MIN_PYTHON} or newer (package 'python3'), "
+                "then run 'smoothcast --link-check --setup'" if frozen_runtime.is_frozen()
+                else "cannot determine the Python interpreter path for the launcher")
+    if not _SCRIPT.is_file():
+        return "scripts/link_sandbox_bwrap.py is missing from this installation; reinstall SmoothCast"
+    if peer and not _SCRIPT.with_name("link_sandbox_peer.py").is_file():
+        return "peer launcher is missing; reinstall SmoothCast"
     return ""
 
 

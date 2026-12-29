@@ -13,7 +13,6 @@ from __future__ import annotations
 import functools
 import math
 import pathlib
-import sys
 import threading
 import time
 import uuid
@@ -29,6 +28,7 @@ from cast_receiver_subtitles import CastReceiverSubtitlesMixin, captions_suspect
 from cast_receiver_youtube import CastReceiverYouTubeMixin
 import config_defaults
 import error_log
+import frozen_runtime
 import growing_http
 import headless_pace
 import headless_position
@@ -249,9 +249,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 castctl.set_backend(self._backend)
                 target = (["--sc-target-uuid", self._reservation.receipt.target]
                           if self._reservation is not None else [])
-                castctl.set_cast_helper(lambda args: [
-                    sys.executable, str(pathlib.Path(__file__).with_name("headless_cast_helper.py")),
-                    self.name, *target, *args])
+                castctl.set_cast_helper(lambda args: frozen_runtime.cast_helper_command(
+                    pathlib.Path(__file__).with_name("headless_cast_helper.py"),
+                    [self.name, *target, *args]))
                 self._passive = False
                 self._routing_bound = True
             return device

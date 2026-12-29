@@ -234,7 +234,23 @@ Only the owner does this. 2.9.0 is the example. `promote.py` pushes the tag befo
 expected**; the steps below replace them. The draft's text comes from the tagged commit, so
 notes changed after the tag are not in it.
 
-1. Merge the release PR (`release/v2.9.0` into `develop`) with a **merge commit**.
+1. Publish the tag, then merge the release PR (`release/v2.9.0` into `develop`). The PR's own
+   first check is always red: the gate also needs a one-use value that lives for two minutes, so
+   it cannot be merged by button. `admit_release.py` sets that value, runs the check again,
+   merges with a merge commit and removes the value. Nothing else may enter `develop` in
+   between, so stop the coordinator first:
+
+   ```sh
+   systemctl --user stop smoothcast-integration.service
+   (cd ~/Repos/smoothcast-runner && python3 promote.py --apply)
+   cd ~/Repos/smoothcast && git switch develop && git pull --ff-only
+   python3 scripts/ci/admit_release.py --tag v2.9.0            # changes nothing; must not say "refused"
+   python3 scripts/ci/admit_release.py --tag v2.9.0 --apply    # about a minute; ends "is merged"
+   systemctl --user start smoothcast-integration.service
+   ```
+
+   Always start the coordinator again, also after a failure. `gh variable list` must not show
+   `SC_RELEASE_ADMISSION` afterwards; if it does, `gh variable delete SC_RELEASE_ADMISSION`.
 2. Put the tagged commit into `main`, also with a **merge commit**. A squash or rebase
    makes a different commit, and the workflows refuse it. A temporary branch at the tagged
    commit avoids losing the runner's candidate branch, because GitHub deletes merged branches:
@@ -244,7 +260,8 @@ notes changed after the tag are not in it.
    SHA="$(git rev-parse 'v2.9.0^{commit}')"
    git push origin "$SHA:refs/heads/to-main-v2.9.0"
    gh pr create --base main --head to-main-v2.9.0 --title "SmoothCast 2.9.0" --body "Release 2.9.0"
-   gh pr merge to-main-v2.9.0 --merge     # or press "Merge" on GitHub; main accepts only the owner
+   gh pr merge to-main-v2.9.0 --merge     # or press "Merge" on GitHub; main accepts only the owner,
+                                          # so if gh names the branch policy, add --admin
    ```
 
    `main` must contain the commit before step 3. This prints `ready` when it does:
@@ -283,6 +300,20 @@ The expected files for 2.9.0. Each one except the first three also has a `.sha25
 | `smoothcast-linux.tar.gz` | Linux archive |
 | `smoothcast-darwin.tar.gz` | macOS archive |
 | `smoothcast-macos.dmg` | macOS disk image |
+
+If develop moved before step 1 finished, `admit_release.py` refuses the PR for good. Never
+force-push it or move the tag. With the coordinator still stopped, rebuild it on the new develop:
+
+```sh
+git fetch origin develop --tags && BASE="$(git rev-parse origin/develop)"
+python3 scripts/ci/reconstruct_release.py --base "$BASE" --candidate "$(git rev-parse 'v2.9.0^{commit}')" \
+  --tag-object "$(git rev-parse v2.9.0)" --branch "release/v2.9.0-reconcile-$BASE"    # prints "head"
+git push origin "<head>:refs/heads/release/v2.9.0-reconcile-$BASE"
+gh pr create --base develop --head "release/v2.9.0-reconcile-$BASE" --title "Release 2.9.0, rebuilt" --body "Release 2.9.0"
+```
+
+Close the old PR and run both `admit_release.py` commands again. The Runner confirms a rebuilt PR by
+itself once it is merged: it checks the same tag and commit and records the new branch in its receipt.
 
 If step 4 fails:
 

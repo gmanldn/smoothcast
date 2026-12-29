@@ -28,7 +28,7 @@ def run_artifacts(root, version="2.8.10", sha=SHA):
         if target != ri.WINDOWS:
             write(package.parent / "deb-lifecycle.json", {
                 "schema": ri.DEB_SCHEMA, "target": target, "commit": sha, "version": version,
-                "sha256": digest, "ok": True, "steps": dict.fromkeys(ri.DEB_STEPS, "pass")})
+                "sha256": digest, "ok": True, "steps": dict.fromkeys((*ri.DEB_STEPS, ri.DEB_CAST), "pass")})
             continue
         write(root / "windows-msi-lifecycle/windows-msi-test-results.json", {
             "source_commit": sha, "version": version, "sha256": digest, "result": "pass",
@@ -80,7 +80,7 @@ def test_deb_evidence_must_bind_the_same_package(tmp_path, field, value):
         ri.collect(tmp_path, version="2.8.10", sha=SHA, run_url=RUN, now=NOW)
 
 
-@pytest.mark.parametrize("step", ri.DEB_STEPS)
+@pytest.mark.parametrize("step", (*ri.DEB_STEPS, ri.DEB_CAST))
 def test_each_deb_lifecycle_step_is_mandatory(tmp_path, step):
     run_artifacts(tmp_path)
     path = ri.package_path(tmp_path, "ubuntu-26.04", "2.8.10", SHA).parent / "deb-lifecycle.json"
@@ -100,6 +100,16 @@ def test_each_msi_upgrade_step_is_mandatory(tmp_path, step):
     write(path, report)
     with pytest.raises(ri.Refused, match=step):
         ri.collect(tmp_path, version="2.8.10", sha=SHA, run_url=RUN, now=NOW)
+
+
+def test_release_evidence_needs_a_real_cast_but_the_live_manifest_may_predate_it(tmp_path):
+    live = collected(tmp_path / "live")
+    for target in ri.DEB_TARGETS:
+        live["targets"][target]["lifecycle"].remove(ri.DEB_CAST)
+    newer = collected(tmp_path / "new", "2.8.11")
+    assert ri.advance(live, newer) is newer
+    with pytest.raises(ri.Refused, match="coverage is incomplete"):
+        ri.validate({**live, "channel": ri.EVIDENCE})
 
 
 def test_newer_replaces_older_and_a_late_older_run_does_not_regress(tmp_path):
@@ -175,3 +185,18 @@ def test_cli_leaves_the_previous_manifest_when_a_run_is_refused(tmp_path, capsys
     assert f"rolling-installers: PASS sha={SHA}" in capsys.readouterr().out
     assert ri.main(["admit", "--manifest", str(tmp_path / "absent"), "--version", "2.8.10",
                     "--sha", SHA]) == 1
+
+
+def test_intermediate_success_preserves_newer_failed_attempt(tmp_path):
+    live = collected(tmp_path / "live", "2.8.10")
+    failed = ri.note_failure(live, version="2.8.12", sha=OTHER, run_url=RUN, now=NOW)
+    intermediate = collected(tmp_path / "intermediate", "2.8.11")
+    selected = ri.advance(failed, intermediate)
+    assert selected["version"] == "2.8.11"
+    assert selected["targets"] == intermediate["targets"]
+    assert selected["last_attempt"] == failed["last_attempt"]
+    assert intermediate["last_attempt"]["result"] == "qualified"  # candidate not mutated
+    assert ri.advance(selected, intermediate) is selected
+    recovered = collected(tmp_path / "recovered", "2.8.12", OTHER)
+    assert ri.advance(selected, recovered) is recovered
+    assert recovered["last_attempt"]["result"] == "qualified"

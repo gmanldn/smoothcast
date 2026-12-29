@@ -1,4 +1,4 @@
-"""Modules loaded by name must be listed for PyInstaller, or packaged builds lack them (#530)."""
+"""What the app loads or starts only at run time must work in packaged builds (#10484)."""
 import ast
 from pathlib import Path
 
@@ -38,3 +38,29 @@ def test_every_module_loaded_by_name_is_in_the_packaged_app():
     missing = {module: user for module, user in modules_loaded_only_by_name(("frozen_entry", "portal")).items()
                if module not in strings(SPEC)}
     assert missing == {}, "add these to hiddenimports in packaging/SmoothCast.spec"
+
+
+# Run a script with this Python, which a packaged app cannot do. Each is guarded or known.
+SCRIPT_RUNNERS = {
+    "castctl": "demo mode only; packaged builds have no demo",
+    "daemon_launch": "packaged builds take the --core and LAN-check branches",
+    "demo_launch": "demo mode only; packaged builds have no demo",
+    "frozen_runtime": "chooses the packaged command itself",
+    "link_sandbox_probe": "link sandbox (#9905)",
+    "subtitle_engine": "speech recognition cannot be installed into a packaged app",
+    "update_action": "updates a source install",
+    "update_installed": "updates a source install",
+}
+
+
+def test_no_new_code_starts_a_python_script_that_a_packaged_app_does_not_have():
+    found = set()
+    for path in SRC.glob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if "sys.executable" not in text:
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, (ast.List, ast.Tuple)) and any(
+                    ast.unparse(item).endswith("sys.executable") for item in node.elts):
+                found.add(path.stem)
+    assert found - set(SCRIPT_RUNNERS) == set(), "use frozen_runtime to start it (see cast_helper_command)"

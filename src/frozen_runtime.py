@@ -12,6 +12,7 @@ import sys
 
 SERVER_FLAG = "--_smoothcast-hls-server"
 CATT_FLAG = "--_smoothcast-catt"
+CAST_HELPER_FLAG = "--_smoothcast-cast-helper"
 
 
 def is_frozen() -> bool:
@@ -78,6 +79,13 @@ def catt_command(external_binary: str, args: list[str]) -> list[str]:
     if is_frozen():
         return [str(companion_executable()), CATT_FLAG, *args]
     return [external_binary, *args]
+
+
+def cast_helper_command(source_script: Path, args: list[str]) -> list[str]:
+    """Command for ``headless_cast_helper``, which offers a film to a Cast receiver (#10484)."""
+    if is_frozen():
+        return [str(companion_executable()), CAST_HELPER_FLAG, *args]
+    return [sys.executable, str(source_script), *args]
 
 
 def dispatch_frozen_helper(args: list[str]) -> int | None:

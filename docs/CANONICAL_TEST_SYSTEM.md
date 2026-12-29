@@ -77,6 +77,10 @@ the replacement is verified. Existing Runner receipt readers must be updated
 and tested before live adoption; this is not permission to invoke the legacy
 publisher or to change a live ref.
 
+The owner command that does this is `scripts/ci/admit_release.py`; the order of steps is in
+[release flow](RELEASE_FLOW.md#from-promotepy---apply-to-a-published-release). It takes the
+coordinator's lease directly while the coordinator is stopped, instead of using the mailbox.
+
 Owner-side adoption is mandatory before attempting the release. The
 repository-admin-controlled Actions variable `SC_RELEASE_ADMISSION` is the
 transport for one short-lived owner attestation, NOT a candidate-supplied PR
