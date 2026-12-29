@@ -90,14 +90,20 @@ let before = {}, standings = {}, seatCount = 0, failures = 0, held = "", returnT
 const roomChip = document.getElementById("roomChip"), progress = document.getElementById("progress"), leave = document.getElementById("leave");
 
 const api = async (path) => {
-  const response = await fetch(API + path, {cache: "no-store", credentials: "same-origin"});
+  const options = {cache: "no-store", credentials: "same-origin"};
+  if (activePoll && activePoll.controller && path.endsWith("/board")) options.signal = activePoll.controller.signal;
+  const response = await fetch(API + path, options);
   let data = null; try { data = await response.json(); } catch (_) { data = null; }
   if (!response.ok) { const error = new Error((data && data.error) || "Something went wrong."); error.status = response.status; throw error; }
   return data || {};
 };
 
 const backToScreen = () => location.assign("/screen");
-const stop = () => { clearInterval(timer); timer = 0; clearTimeout(returnTimer); snap = null; screenKey = ""; roomChip.hidden = true; progress.hidden = true; leave.hidden = true; };
+let activePoll = null;
+const stop = () => {
+  if (activePoll && activePoll.controller) activePoll.controller.abort();
+  activePoll = null;
+  clearInterval(timer); timer = 0; clearTimeout(returnTimer); snap = null; screenKey = ""; roomChip.hidden = true; progress.hidden = true; leave.hidden = true; };
 
 const enter = (message) => {
   stop(); code = "";
@@ -130,19 +136,40 @@ leave.addEventListener("click", () => enter(""));
 const back = document.getElementById("back");
 back.hidden = !fromScreen; back.addEventListener("click", backToScreen);
 
-async function poll() {
-  if (!code) return;
-  const asked = code;
-  let fresh;
-  try { fresh = await api("/rooms/" + encodeURIComponent(asked) + "/board"); }
-  catch (error) {
-    if (asked !== code) return;
-    if (error.status === 404) return gone();
-    failures += 1;
-    if (failures === 3) { held = note.textContent; note.textContent = "Lost touch with SmoothCast. Trying again every second; the game carries on from the phones."; }
-    return;
+function lostContact() {
+  failures += 1;
+  if (failures === 3) {
+    held = note.textContent;
+    note.textContent = "Reconnecting to SmoothCast… Keep playing on your phones.";
   }
-  if (asked !== code) return;
+}
+
+async function poll() {
+  if (!code || activePoll) return;
+  const asked = code;
+  const request = {controller: typeof AbortController === "function" ? new AbortController() : null};
+  activePoll = request;
+  const limit = setTimeout(() => {
+    if (activePoll !== request) return;
+    activePoll = null;
+    if (request.controller) request.controller.abort();
+    lostContact();
+  }, 5000);
+  let fresh;
+  try {
+    fresh = await api("/rooms/" + encodeURIComponent(asked) + "/board");
+    if (!fresh || !Array.isArray(fresh.players)) throw new Error("Incomplete board");
+  } catch (error) {
+    if (activePoll !== request) return;
+    if (error.status === 404) return gone();
+    lostContact();
+    return;
+  } finally {
+    clearTimeout(limit);
+    if (activePoll !== request) fresh = null;
+    else activePoll = null;
+  }
+  if (!fresh || asked !== code) return;
   if (failures) { if (failures >= 3) note.textContent = held; failures = 0; }
   snap = fresh;
   if (snap.time_remaining_ms !== null && snap.time_remaining_ms !== undefined) deadline = performance.now() + snap.time_remaining_ms;
