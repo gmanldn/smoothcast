@@ -24,6 +24,7 @@ import tempfile
 
 SCHEMA = "smoothcast-rolling-installers/1"
 CHANNEL = "rolling-unsigned"
+EVIDENCE = "candidate-evidence"  # one named commit; never replaces the rolling manifest
 DEB_SCHEMA = "smoothcast-deb-lifecycle/1"
 WINDOWS = "windows-x64"
 DEB_TARGETS = ("debian-13", "ubuntu-26.04", "ubuntu-24.04")
@@ -168,7 +169,8 @@ def package_path(artifacts: Path, target: str, version: str, sha: str) -> Path:
     return artifacts / artifact_dir(target, sha) / built_name(target, version)
 
 
-def collect(artifacts: Path, *, version: str, sha: str, run_url: str, now: datetime) -> dict:
+def collect(artifacts: Path, *, version: str, sha: str, run_url: str, now: datetime,
+            channel: str = CHANNEL) -> dict:
     """Build the manifest for one run, or refuse it whole; never a partial set of targets."""
     version_key(version)
     _sha(sha)
@@ -180,7 +182,7 @@ def collect(artifacts: Path, *, version: str, sha: str, run_url: str, now: datet
                      else _deb_evidence(folder, target, version, sha, sha256))
         targets[target] = {"asset": asset_name(target, version), "sha256": sha256,
                            "size": package.stat().st_size, "lifecycle": lifecycle}
-    manifest = {"schema": SCHEMA, "channel": CHANNEL, "signed": False, "version": version,
+    manifest = {"schema": SCHEMA, "channel": channel, "signed": False, "version": version,
                 "source_sha": sha, "qualified_at": stamp(now), "run_url": run_url,
                 "targets": targets,
                 "last_attempt": {"version": version, "source_sha": sha, "result": "qualified",
@@ -192,7 +194,9 @@ def validate(manifest: object) -> dict:
     """Return the manifest if it is complete and well formed."""
     if not isinstance(manifest, dict) or set(manifest) != _KEYS:
         raise Refused("manifest fields are not the expected set")
-    _bound(manifest, "manifest", schema=SCHEMA, channel=CHANNEL)
+    _bound(manifest, "manifest", schema=SCHEMA)
+    if manifest["channel"] not in (CHANNEL, EVIDENCE):
+        raise Refused(f"unknown channel {manifest['channel']!r}")
     if manifest["signed"] is not False:
         raise Refused("rolling packages are unsigned; the manifest must say so")
     version = manifest["version"]
@@ -227,10 +231,11 @@ def validate(manifest: object) -> dict:
 
 def advance(current: dict | None, candidate: dict) -> dict:
     """Return the manifest that should be live: newer replaces older, never the reverse."""
-    validate(candidate)
+    for manifest in (candidate, current):
+        if manifest is not None:
+            _bound(validate(manifest), "rolling manifest", channel=CHANNEL)
     if current is None:
         return candidate
-    validate(current)
     old, new = version_key(current["version"]), version_key(candidate["version"])
     if new < old:
         return current
@@ -286,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
     make = commands.add_parser("collect", help="build a manifest from one run's artifacts")
     make.add_argument("--artifacts", type=Path, required=True)
     make.add_argument("--run-url", required=True)
+    make.add_argument("--channel", choices=(CHANNEL, EVIDENCE), default=CHANNEL)
     make.add_argument("--out", type=Path, required=True)
     check = commands.add_parser("admit", help="exit nonzero unless a candidate has all installers")
     check.add_argument("--manifest", type=Path, required=True)
@@ -297,13 +303,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "collect":
             write_atomic(args.out, collect(args.artifacts, version=args.version, sha=args.sha,
-                                           run_url=args.run_url, now=now))
+                                           run_url=args.run_url, now=now, channel=args.channel))
         else:
             admit(load(args.manifest), version=args.version, sha=args.sha, now=now)
     except Refused as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
     print(f"{args.command}: {args.version} at {args.sha[:12]} has all {len(TARGETS)} installers")
+    if args.command == "admit":  # quoted in docs/release_qualification.json
+        print(f"rolling-installers: PASS sha={args.sha}")
     return 0
 
 

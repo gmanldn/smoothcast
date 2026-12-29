@@ -1,0 +1,88 @@
+name: Native installers for one commit
+run-name: Native installers for ${{ inputs.source_sha }}
+# Builds, installs, upgrades, repairs and removes all four packages from one exact commit.
+#   gh workflow run native-installer-candidate.yml --ref develop -f source_sha=<full SHA>
+# Read-only evidence: it has no publish job and its manifest cannot become the rolling one.
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full SHA on develop, or the head of a candidates/v* branch
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: native-installer-candidate-${{ inputs.source_sha }}
+  cancel-in-progress: false
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      EXPECTED_SHA: ${{ inputs.source_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: Admit one exact develop or candidate commit
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/develop
+          python3 scripts/ci/installer_source.py
+  windows:
+    needs: source
+    uses: ./.github/workflows/package.yml
+    with:
+      windows_only: true
+      source_sha: ${{ inputs.source_sha }}
+  debian:
+    needs: source
+    uses: ./.github/workflows/debian-test-deb.yml
+    with:
+      expected_sha: ${{ inputs.source_sha }}
+  # The dependency lists must match rolling-native-installers.yml; a test compares them.
+  ubuntu-2604:
+    needs: source
+    uses: ./.github/workflows/ubuntu-test-deb.yml
+    with:
+      expected_sha: ${{ inputs.source_sha }}
+      target: ubuntu-26.04
+      dependencies: "ffmpeg, libc6 (>= 2.43), libgcc-s1, libstdc++6, zlib1g"
+  ubuntu-2404:
+    needs: source
+    uses: ./.github/workflows/ubuntu-test-deb.yml
+    with:
+      expected_sha: ${{ inputs.source_sha }}
+      target: ubuntu-24.04
+      dependencies: "ffmpeg, libc6 (>= 2.39), libgcc-s1, libstdc++6, zlib1g"
+  qualify:
+    needs: [windows, debian, ubuntu-2604, ubuntu-2404]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      EXPECTED_SHA: ${{ inputs.source_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.source_sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '{smoothcast-windows,windows-msi-*,smoothcast-*-amd64-test-*}'
+          path: artifacts
+      - name: Require all four packages at this version and commit
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          version="$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(canonical_version())')"
+          python3 scripts/ci/rolling_installers.py collect --channel candidate-evidence --artifacts artifacts --version "$version" --sha "$EXPECTED_SHA" --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --out evidence/installer-evidence.json
+          python3 scripts/ci/rolling_installers.py admit --manifest evidence/installer-evidence.json --version "$version" --sha "$EXPECTED_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-evidence-${{ inputs.source_sha }}
+          path: evidence/installer-evidence.json
+          if-no-files-found: error
+          retention-days: 90

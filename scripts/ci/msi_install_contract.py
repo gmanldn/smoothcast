@@ -5,6 +5,7 @@ on a disposable Windows target. These functions do not launch SmoothCast.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 import hashlib
 from pathlib import Path
 import re
@@ -13,6 +14,11 @@ import subprocess
 
 class InstallerError(RuntimeError):
     """Candidate validation or Windows Installer operation failed."""
+
+
+def source_commit(environ: Mapping[str, str], default: str = "") -> str:
+    """The commit under test, which a dispatched run may set apart from the triggering one."""
+    return environ.get("SMOOTHCAST_SOURCE_SHA") or environ.get("GITHUB_SHA") or default
 
 
 def verify_candidate(msi: Path, expected_sha256: str) -> str:

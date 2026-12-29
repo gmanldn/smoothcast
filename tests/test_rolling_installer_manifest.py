@@ -117,6 +117,17 @@ def test_same_version_from_another_commit_is_refused(tmp_path):
         ri.advance(live, collected(tmp_path / "other", sha=OTHER))
 
 
+def test_evidence_for_one_named_commit_never_becomes_the_rolling_manifest(tmp_path):
+    live = collected(tmp_path / "live")
+    run_artifacts(tmp_path / "named", "2.9.0", OTHER)
+    named = ri.collect(tmp_path / "named", version="2.9.0", sha=OTHER, run_url=RUN, now=NOW,
+                       channel=ri.EVIDENCE)
+    assert ri.admit(named, version="2.9.0", sha=OTHER, now=NOW) is named
+    for current, candidate in ((live, named), (None, named), (named, live)):
+        with pytest.raises(ri.Refused, match="channel"):
+            ri.advance(current, candidate)
+
+
 def test_failed_build_is_visible_and_keeps_the_last_good_packages(tmp_path):
     live = collected(tmp_path)
     failed = ri.note_failure(live, version="2.8.12", sha=OTHER, run_url=RUN, now=NOW)
@@ -161,5 +172,6 @@ def test_cli_leaves_the_previous_manifest_when_a_run_is_refused(tmp_path, capsys
     assert out.read_bytes() == before
     assert [path.name for path in tmp_path.glob(".installers-*")] == []
     assert ri.main(["admit", "--manifest", str(out), "--version", "2.8.10", "--sha", SHA]) == 0
+    assert f"rolling-installers: PASS sha={SHA}" in capsys.readouterr().out
     assert ri.main(["admit", "--manifest", str(tmp_path / "absent"), "--version", "2.8.10",
                     "--sha", SHA]) == 1
