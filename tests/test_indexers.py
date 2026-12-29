@@ -360,19 +360,19 @@ def test_a_result_with_only_a_torrent_file_is_read_when_picked_and_checked_like_
     assert ix.TICKET.match(row["id"]) and KEY not in json.dumps(row)
     app.answers["/1/download"] = torrent_file()
     expected = torrent_intake.inspect_file(torrent_file())["url"]
-    assert ix.resolve(row["id"]) == expected == ix.resolve(row["id"])
+    assert torrent_intake.listed(row["id"]) == expected == torrent_intake.listed(row["id"])
     assert [kind for kind, _ in app.seen].count("/1/download") == 1   # a repeated pick is the same torrent
     app.answers["search"] = feed(("Program", f'<guid>2</guid><enclosure url="{link}2" type="application/x-bittorrent"/>'))
     [other] = provider.search_magnets("program", lambda: False)
     app.answers["/1/download"] = torrent_file(b"setup.exe")
     with pytest.raises(la.LinkError):
-        ix.resolve(other["id"])
+        torrent_intake.listed(other["id"])
     app.answers["/1/download"] = status(302, Location="http://example.org/")
     with pytest.raises(la.LinkError) as refused:
-        ix.resolve(other["id"])
+        torrent_intake.listed(other["id"])
     assert KEY not in refused.value.message and "example.org" not in refused.value.message
     with pytest.raises(la.LinkError) as gone:
-        ix.resolve("file-" + "0" * 40)
+        torrent_intake.listed("file-" + "0" * 40)
     assert gone.value.status == 410
 
 

@@ -2813,10 +2813,9 @@ class _Handler(BaseHTTPRequestHandler):
                                        code="portal.missing_capability")
                 url = body.get("url")
                 if isinstance(url, str) and url.startswith("file-"):   # an indexer result with only a .torrent (#10479)
-                    import indexers
                     if not jobs.capabilities().get("magnet"):
                         return self._error(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
-                    url = indexers.resolve(url)
+                    url = torrent_intake.listed(url)
                 job_id = jobs.submit(owner, url, body.get("request_id"), cast=cast)
                 return self._send(202, {"ok": True, "id": job_id,
                                         "message": "Download accepted; Up Next updates when the media is ready"})

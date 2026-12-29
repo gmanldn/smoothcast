@@ -460,40 +460,35 @@ class Search:
         return "searched" if rows else "no_torrents"
 
 
-def resolve(ticket: str, registry: Registry | None = None) -> str:
-    """The magnet link for a picked result that had only a .torrent link.
+def picked(ticket: str, registry: Registry | None = None) -> dict | None:
+    """The listed ``title`` and ``size`` of a result that had only a .torrent link, with its
+    ``digest`` once known or else ``answer``: the file's bytes, or an infohash. None when it is gone.
 
-    The file is read from the indexer itself, checked exactly like one a guest uploads,
-    and only its infohash is used.
+    The file is read from the indexer itself. ``torrent_intake.listed`` checks it.
     """
-    from link_acquisition import _MAGNET_CACHE, LinkError, Source
-    import torrent_intake
-
-    gone = LinkError(410, "That result is no longer available. Search again.")
     with _tickets_lock:
         held = dict(_tickets.get(ticket) or {})
     if not held:
-        raise gone
+        return None
+    link, owner = held.pop("link"), held.pop("indexer")
     if held["digest"] is None:
         try:
-            entry = next((e for e in (registry or Registry()).active() if e.id == held["indexer"]), None)
+            entry = next((e for e in (registry or Registry()).active() if e.id == owner), None)
         except OSError:
             entry = None
         if entry is None:
-            raise gone
-        try:
-            deadline = time.monotonic() + FILE_SECONDS
-            answer = _bounded(lambda stopped: torznab.fetch_torrent(entry.address, held["link"], stopped, deadline),
-                              FILE_SECONDS)
-        except Fault:
-            raise LinkError(502, "The indexer did not hand over that torrent. Try again, or pick another result.") from None
-        held["digest"] = answer if isinstance(answer, str) else torrent_intake.inspect_file(answer)["url"][-40:]
-        with _tickets_lock:
-            if ticket in _tickets:
-                _tickets[ticket]["digest"] = held["digest"]
-    # The download then shows the title it was listed with, as for a result found by infohash.
-    _MAGNET_CACHE.put(("file", ticket), [{"id": held["digest"], "title": held["title"], "size": held["size"]}])
-    return Source("magnet", held["digest"]).url
+            return None
+        deadline = time.monotonic() + FILE_SECONDS
+        held["answer"] = _bounded(lambda stopped: torznab.fetch_torrent(entry.address, link, stopped, deadline),
+                                  FILE_SECONDS)
+    return held
+
+
+def remember_pick(ticket: str, digest: str) -> None:
+    """A repeated pick is the same torrent, without asking the indexer again."""
+    with _tickets_lock:
+        if ticket in _tickets:
+            _tickets[ticket]["digest"] = digest
 
 
 # ---------------------------------------------------------------- settings, host only
