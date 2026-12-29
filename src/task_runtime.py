@@ -27,6 +27,8 @@ LIMITS = {"network": 4, "network_probe": 2, "discovery_protocol": 2,
           # Stremio addon requests in one magnet search; a lane of their own
           # because the catalogue worker running that search waits for them.
           "addons": 6,
+          # One request to each of the host's own indexers (at most eight), and the host's Test.
+          "indexers": 9,
           # Optional tracker scrapes cannot occupy live title search workers.
           "magnet_seed_probe": 2,
           # Independent Find metadata lanes must not wait behind torrent probes.
