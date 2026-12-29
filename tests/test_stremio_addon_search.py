@@ -589,4 +589,87 @@ def test_complete_empty_addon_reply_is_checked_not_failed(provider, monkeypatch)
     assert rows == [] and rows.complete
     payload = la.magnet_search_response(rows)
     assert "incomplete" not in payload
-    assert payload["magnet_coverage"] == {"webtorrent": "not_applicable", "addons": "searched"}
+    assert payload["magnet_coverage"] == {"webtorrent": "not_applicable", "addons": "not_applicable"}   # no title, so no addon was asked (#10463)
+
+
+LOOKUP = {"id": "org.names", "name": "Example Names", "resources": ["catalog"], "types": ["movie"],
+          "catalogs": [{"type": "movie", "id": "top", "extraSupported": ["search"]}]}
+NAMES = "https://names.example.org/manifest.json"
+DOWN = "https://down.example.org/manifest.json"
+
+
+def _streams_for(**changes):
+    return {**json.loads(MANIFEST), **changes}
+
+
+@pytest.mark.parametrize("installed, empty, catalogue, stream, state", [
+    # Nothing can look a title up: no request of either kind is possible.
+    ({STREAMS: _streams_for()}, "", 0, 0, "no_title_lookup"),
+    # The catalogue answered and knows no such title, as for a novel.
+    ({NAMES: LOOKUP, STREAMS: _streams_for()}, "/catalog/", 1, 0, "not_applicable"),
+    # The title is known, but no torrent-listing addon serves its type or its id.
+    ({NAMES: LOOKUP, STREAMS: _streams_for(types=["series"])}, "", 1, 0, "no_torrent_lookup"),
+    ({NAMES: LOOKUP, STREAMS: _streams_for(idPrefixes=["kitsu:"])}, "", 1, 0, "no_torrent_lookup"),
+    # Asked, and answered with no torrents.
+    ({NAMES: LOOKUP, STREAMS: _streams_for()}, "/stream/", 1, 1, "no_torrents"),
+    ({NAMES: LOOKUP, STREAMS: _streams_for()}, "", 1, 1, "searched"),
+], ids=["no-catalogue", "no-title", "wrong-type", "wrong-prefix", "no-torrents", "found"])
+def test_addon_coverage_says_how_far_the_search_really_got(
+        provider, monkeypatch, installed, empty, catalogue, stream, state):
+    """#10463: "checked" needs a stream request that was sent and answered."""
+    _policy(monkeypatch)
+    monkeypatch.setattr(sa.Registry, "active", lambda self: [
+        {"url": url, "on": True, "manifest": sa.parse_manifest(json.dumps(manifest).encode())}
+        for url, manifest in installed.items()])
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        provider.asked.append(url)
+        if empty and empty in url:
+            return b'{"metas": [], "streams": []}'
+        return _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    rows = provider.search_magnets("big buck bunny", lambda: False)
+    assert (sum("/catalog/" in url for url in provider.asked),
+            sum("/stream/" in url for url in provider.asked)) == (catalogue, stream)
+    assert [row["id"] for row in rows] == ([A] if state == "searched" else []) and rows.complete is True
+    payload = la.magnet_search_response(rows)
+    assert payload["magnet_coverage"] == {"webtorrent": "not_applicable", "addons": state}
+    assert "example.org" not in json.dumps(payload["magnet_coverage"])
+
+
+def test_one_empty_answer_and_one_failure_is_partial_not_silence(provider, monkeypatch):
+    """#10463: two addons were asked; one answered, so "your addons did not answer" would be untrue."""
+    _policy(monkeypatch)
+    for url in (STREAMS, DOWN):
+        sa.Registry().install(url, sa.parse_manifest(MANIFEST))
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        provider.asked.append(url)
+        if "down.example.org" in url:
+            raise la.LinkError(502, "down")
+        return b'{"streams": []}' if "/stream/" in url else _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    with pytest.raises(la.LinkError) as failed:
+        provider.search_magnets("big buck bunny", lambda: False)
+    assert sum("/stream/" in url for url in provider.asked) == 2
+    assert failed.value.magnet_coverage == {"webtorrent": "not_applicable", "addons": "partial"}
+    assert failed.value.message == "Some of your addons did not answer. Try again shortly."
+
+
+def test_a_repeat_search_keeps_the_addon_coverage_it_was_found_with(provider, monkeypatch):
+    """#10463: open-film rows from memory do not turn an addon that was never asked into a cached answer."""
+    _policy(monkeypatch)
+    monkeypatch.setattr(la, "_WEBTORRENT_FILMS", (("Big Buck Bunny", "big-buck-bunny", B),))
+    monkeypatch.setattr(la.CommandProvider, "_publisher_results", lambda self, *args: (
+        [{"id": B, "title": "Big Buck Bunny", "kind": "film", "source": "Fixture publisher"}], True))
+    monkeypatch.setattr(la, "_https_fetch",
+                        lambda launcher, curl, url, *a, **k: provider.asked.append(url) or b'{"metas": []}')
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+    first = provider.search_magnets("big buck bunny", lambda: False)
+    assert first.coverage == {"webtorrent": "searched", "addons": "not_applicable"}
+    calls = len(provider.asked)
+    again = provider.search_magnets("big buck bunny", lambda: False)
+    assert again == first and len(provider.asked) == calls and not any("/stream/" in url for url in provider.asked)
+    assert again.coverage == {"webtorrent": "cached", "addons": "not_applicable"}

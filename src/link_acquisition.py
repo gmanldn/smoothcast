@@ -1276,8 +1276,10 @@ class CommandProvider:
         if cached is not None:
             if on_source is None:
                 result = MagnetSearchResults(cached)
-                result.coverage = _magnet_coverage(have_addons, bool(publisher_matches), "cached",
-                                                   publisher_on=publisher_on)
+                # Only a source that was really searched has a cached answer (#10463).
+                result.coverage = {source: "cached" if state == "searched" else state for source, state in (
+                    getattr(cached, "coverage", None) or _magnet_coverage(
+                        have_addons, bool(publisher_matches), "cached", publisher_on=publisher_on)).items()}
                 return result
             # An explicit streamed Find is a refresh: show what is held, then ask again.
             on_source("retained", cached[:limit])
@@ -1342,7 +1344,7 @@ class CommandProvider:
                 text, addons, cancelled, publish_current if on_source is not None else None, limit, **options)()
             addon_complete = complete
             if have_addons:
-                coverage["addons"] = _source_coverage(rows, addon_complete)
+                coverage["addons"] = getattr(rows, "coverage", "") or _source_coverage(rows, addon_complete)
             publisher_complete = True
             if publisher_matches:
                 # Independent bounded lane. Keep good addon results if the publisher
@@ -1367,7 +1369,8 @@ class CommandProvider:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if not rows and not complete:
             silent = ("Reviewed media sources did not answer. Try again shortly." if publisher_matches
-                      else "Your addons did not answer. Try again shortly.")
+                      else "Some of your addons did not answer. Try again shortly."
+                      if coverage["addons"] == "partial" else "Your addons did not answer. Try again shortly.")
             kept = held(silent)
             if kept is not None:
                 return kept
