@@ -23,22 +23,41 @@ dispatch can recover a missed event. Existing packaging and CI2 lanes are
 preserved. These are unsigned expiring test artifacts, not public stable
 downloads or CI2 qualification.
 
+## Native lifecycle and the qualified manifest
+
+Every DEB lane runs `scripts/ci/deb_lifecycle.py` on its disposable worker: install, headless
+start, upgrade from an older package, refused downgrade, a failed upgrade that must keep the
+working version, repair of damaged files, removal, and a settings file that must survive all of
+it. The older and the broken package are repacked from the candidate and never uploaded. The
+Windows lanes cover the same ground with the MSI reports.
+
+`scripts/ci/rolling_installers.py` turns one run's packages and reports into a manifest with the
+version, commit, size, SHA-256 and lifecycle steps of all four. If a package, checksum or passed
+step is missing or belongs to another commit, there is no manifest.
+
+## Test one exact commit on all four targets
+
+Use this for the final 2.9 commit:
+
+```sh
+gh workflow run native-installer-candidate.yml --ref develop -f source_sha=<full commit SHA>
+```
+
+The commit must be on develop, or be the head of its own `candidates/v<version>-<sha8>` branch
+(the rule Verify uses for an untagged candidate). Anything else is refused before it is built.
+The run builds, installs, upgrades, repairs and removes all four packages, and has passed only if
+its `qualify` job is green. That job prints `rolling-installers: PASS sha=<commit>` and keeps
+`installer-evidence.json` for 90 days. The run is read-only, cannot publish, and its evidence is
+refused as a rolling manifest.
+
 ## Release-blocking acceptance still required
 
-- Durable immutable version/SHA/target artifacts, including both Ubuntu LTS
-  variants when qualified; checksums, sizes and lifecycle evidence.
-- A durable latest-qualified download manifest, advanced atomically only after
-  identity, integrity and native validation. Never regress or replace a
-  same-version package with different provenance. Preserve previous good files.
-- Reconcile missed pushes and failed builds with bounded retry, report packaging
-  lag, and reject stale/missing native evidence during owner release admission.
-- Native A-to-B upgrades, repair, removal, settings retention and negative
-  rollback scenarios; actual exact-SHA build receipts plus CI2 qualification.
-- Explicit stable versus rolling channels. No automatic main/tag publication,
-  silent APT enrolment or source updates to package-owned files.
+- A passed run of the dispatch above for the final commit.
+- Durable downloads with an atomic latest-qualified manifest, built but off until the owner acts.
+- Recovery of missed and failed builds, and release admission that requires this evidence.
+- An audit of each DEB's library dependencies; the Ubuntu lists are still provisional.
 
-Until those are implemented and proven, #10361 stays open. No claim of native
-success follows from a green static scheduling test.
+Until those are proven, #10361 stays open. A green unit test is not native success.
 
 ## Download and verify test artifacts
 

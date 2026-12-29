@@ -181,4 +181,4 @@ def test_every_deb_lane_uploads_the_lifecycle_report(name):
     assert "continue-on-error" not in steps[index] and "if" not in steps[index]
     folder = steps[upload]["with"]["path"].rstrip("/")
     assert f"--report {folder}/deb-lifecycle.json" in steps[index]["run"]
-    assert '--commit "$GITHUB_SHA"' in steps[index]["run"]
+    assert '--commit "$EXPECTED_SHA"' in steps[index]["run"]
