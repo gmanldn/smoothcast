@@ -169,7 +169,7 @@ def test_a_seeded_computer_is_listed_within_the_budget_when_a_fifth_of_datagrams
         nodes = [w.add(f"n{index}", start=False) for index in range(3)]
         addresses = [node.address for node in nodes]
 
-        def start(index):
+        def start(index, w=w, nodes=nodes, addresses=addresses):
             w._node_kwargs = {"seeds": tuple(a for a in addresses if a != addresses[index])}
             w.start(nodes[index])
 
