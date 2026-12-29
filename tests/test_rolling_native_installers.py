@@ -18,8 +18,12 @@ def test_version_change_requests_both_native_packages():
     assert config["concurrency"]["cancel-in-progress"] == "false"
     assert config["permissions"] == {"contents": "read"}
     jobs = config["jobs"]
-    assert set(jobs) == {"windows", "debian", "ubuntu-2604", "ubuntu-2404"}
-    assert all(job["if"] == "github.ref == 'refs/heads/develop'" for job in jobs.values())
+    builds = {"windows", "debian", "ubuntu-2604", "ubuntu-2404"}
+    assert set(jobs) == builds | {"qualify", "publish"}
+    assert all(jobs[name]["if"] == "github.ref == 'refs/heads/develop'" for name in builds | {"qualify"})
+    # The manifest needs every build; one missing target means no manifest at all.
+    assert set(jobs["qualify"]["needs"]) == builds
+    assert set(jobs["publish"]["needs"]) == builds | {"qualify"}
     assert jobs["windows"]["uses"] == "./.github/workflows/package.yml"
     assert jobs["windows"]["with"]["windows_only"] == "true"
     assert jobs["debian"]["uses"] == "./.github/workflows/debian-test-deb.yml"
