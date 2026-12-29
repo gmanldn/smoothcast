@@ -355,7 +355,12 @@ def test_full_start_retains_current_child_and_rejects_stale_cast(room):
         portal_transcript.apply(room, {**payload, "_portal_host": False})
     assert forbidden.value.status == 403
     assert "all\n" not in room.child.stdin.getvalue()
-    portal_transcript.apply(room, payload)
+    child = room.speech._child
+    for _press in range(2):  # a second press never starts a second job
+        portal_transcript.apply(room, payload)
+    assert room.speech._child is child
+    room.publish()  # nobody is reading: closing the view leaves the full job running
+    assert room.speech._child is child
     assert read(room, host=True)["whole"] is True
     assert read(room, host=True)["token"] == first["token"]
     assert room.child.stdin.getvalue().count("all\n") == 1

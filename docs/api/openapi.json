@@ -871,6 +871,10 @@
       },
       "Transcript": {
         "properties": {
+          "cast_session": {
+            "description": "required by start_full: the cast the host reviewed",
+            "type": "integer"
+          },
           "name": {
             "maxLength": 80,
             "type": "string"
@@ -882,6 +886,7 @@
               "whole",
               "rename",
               "start",
+              "start_full",
               "stop",
               "install",
               "tv_on",
