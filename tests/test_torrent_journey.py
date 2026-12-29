@@ -550,3 +550,88 @@ def test_reviewed_publisher_cancellation_does_not_open_cooldown(room, monkeypatc
         (("Fixture", "fixture", digest),), lambda: stopped[0], time.monotonic() + 5)
     assert not rows and not complete
     assert room.provider._publisher_retry.ready(digest)
+
+
+def _hybrid(room, monkeypatch, *, on_publisher=lambda: None, listed=None):
+    """One pinned film and one addon listing it, or only ``listed``; returns the film's hash and asked URLs."""
+    name = "Fixture Open Film.mp4"
+    magnet = room.swarm.add(name)
+    digest = acquisition.parse_link(magnet).identity
+    raw = room.swarm.torrents[magnet][0]
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (("Fixture Open Film", "fixture", digest),))
+    monkeypatch.setattr(acquisition.CommandProvider, "magnet_search_available", lambda self: True)
+    monkeypatch.setattr(acquisition.CommandProvider, "_refresh_trackers", lambda self: None)
+    monkeypatch.setattr(acquisition.CommandProvider, "_measure_seeds", lambda self, *args: None)
+    asked = []
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline, **options):
+        asked.append(url)
+        if url.startswith("https://webtorrent.io/"):
+            on_publisher()
+            return raw
+        if "/catalog/" in url:
+            return json.dumps({"metas": [{"id": "tt0000001", "name": "Fixture Open Film"}]
+                               if "/movie/" in url else []}).encode()
+        return json.dumps({"streams": [{"infoHash": h, "title": name} for h in listed or (digest,)]}).encode()
+
+    monkeypatch.setattr(acquisition, "_https_fetch", fetch)
+    return digest, asked
+
+
+@pytest.mark.parametrize("change,status", [("policy", 409), ("addons", 409), ("cancelled", 403)])
+def test_hybrid_publisher_rows_are_dropped_when_the_search_is_no_longer_current(room, monkeypatch, change, status):
+    cancelled, events = [False], []
+
+    def changed():
+        if change == "policy":
+            policy = magnet_sources.Policy()
+            policy.save({**policy.read(), "result_limit": 7})
+        elif change == "addons":
+            stremio_addons.Registry().install("https://other.example.org/manifest.json", stremio_addons.parse_manifest(
+                json.dumps({"id": "org.example.other", "name": "Other", "resources": ["stream"],
+                            "types": ["movie"], "idPrefixes": ["tt"]}).encode()))
+        else:
+            cancelled[0] = True
+
+    digest, _ = _hybrid(room, monkeypatch, on_publisher=changed, listed=("b" * 40,))
+    with pytest.raises(acquisition.LinkError) as refused:
+        room.provider.search_magnets("Fixture Open Film", lambda: cancelled[0],
+                                     on_source=lambda source, rows: events.append(source))
+    assert refused.value.status == status
+    assert "webtorrent" not in events
+    assert acquisition._MAGNET_CACHE.lookup(digest) is None
+    assert acquisition._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+    acquisition._MAGNET_SEARCH_SLOT.release()
+
+
+def test_hybrid_lanes_share_one_result_cap_and_never_repeat_a_hash(room, monkeypatch):
+    policy = magnet_sources.Policy()
+    policy.save({**policy.read(), "result_limit": 2})
+    _hybrid(room, monkeypatch, listed=("b" * 40, "c" * 40))   # three different hashes, room for two
+    streamed = []
+    rows = room.provider.search_magnets("Fixture Open Film", lambda: False,
+                                        on_source=lambda source, found: streamed.extend(r["id"] for r in found))
+    assert len(streamed) == len(set(streamed)) == 2
+    assert len(rows) == len({row["id"] for row in rows}) == 2
+
+
+def test_hybrid_answer_missing_the_publisher_is_never_replayed_as_complete(room, monkeypatch):
+    failing = [True]
+
+    def publisher():
+        if failing[0]:
+            raise acquisition.LinkError(502, "fixture unavailable")
+
+    now = [100.0]
+    monkeypatch.setattr(room.provider, "_publisher_retry", magnet_cache.PublisherRetry(clock=lambda: now[0]))
+    digest, asked = _hybrid(room, monkeypatch, on_publisher=publisher)
+    first = room.provider.search_magnets("Fixture Open Film", lambda: False)
+    assert [row["id"] for row in first] == [digest] and not first.complete
+    failing[0], now[0] = False, 115.0
+    calls = len(asked)
+    second = room.provider.search_magnets("Fixture Open Film", lambda: False)
+    assert len(asked) > calls and second.complete
+    assert second[0]["source"].startswith("WebTorrent")
+    calls = len(asked)
+    third = room.provider.search_magnets("Fixture Open Film", lambda: False)
+    assert len(asked) == calls and third.coverage == {"webtorrent": "cached", "addons": "cached"}
