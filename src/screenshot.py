@@ -213,8 +213,8 @@ def capture_frame(
 def cover_art(source: Path, *, timeout: int = 8) -> bytes:
     """Extract a small JPEG of a track's embedded artwork, in memory only.
 
-    Runs in a worker thread. Raises CaptureError when the file has no
-    attached picture; it never reads a motion-video stream (#64).
+    Runs in a worker thread. Raises CaptureError when the file has no attached picture and ProbeBusy
+    when nobody could look yet; it never reads a motion-video stream (#64).
     """
     source = Path(source).expanduser()
     try:
@@ -249,8 +249,8 @@ def cover_art(source: Path, *, timeout: int = 8) -> bytes:
         result = subprocess.run(command, capture_output=True, timeout=remaining, check=False)
     except subprocess.TimeoutExpired as exc:
         raise CaptureError("Cover art extraction timed out") from exc
-    except media_probe_runner.ProbeBusy as exc:
-        raise CaptureError("Cover art extraction timed out") from exc
+    except media_probe_runner.ProbeBusy:
+        raise                          # not a miss: the caller asks again later
     except media_probe_runner.StreamError as exc:
         raise CaptureError("No embedded cover art") from exc
     except (OSError, ValueError, RecursionError) as exc:
