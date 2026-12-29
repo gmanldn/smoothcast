@@ -7,7 +7,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import threading
 
@@ -40,7 +39,7 @@ def _qualify_builtin(provider, launcher: str, *, require_peer=False) -> tuple[bo
         return True, ("BitTorrent worker already qualified; restart the room if downloads remain unavailable."
                       if require_peer else "Search isolation already qualified.")
     identity = probe._identity(launcher)
-    result = probe.qualify(launcher, python=str(Path(sys.executable).resolve()))
+    result = probe.qualify(launcher, python=str(Path(link_provision.interpreter()).resolve()))
     if not result.verified:
         return False, "Search isolation failed: " + result.detail
     engines, observed = {}, {}
