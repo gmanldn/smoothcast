@@ -50,6 +50,8 @@ def test_daily_pass_records_status_releases_and_new_commit_and_keeps_last_good(t
             return _compare(1)
         if "www.wikidata.org" in url:
             raise OSError("down")
+        if url == find_extras.TRACKER_FEEDS[0]:
+            return b"udp://a.example.org:6969/announce\n"
         return b"{}"
 
     # An addon address may carry a key: the check asks only its fixed hosts, never an addon.
@@ -61,7 +63,7 @@ def test_daily_pass_records_status_releases_and_new_commit_and_keeps_last_good(t
     assert seen["releases"] == [{"title": "A Film", "date": "2026-11-04"}]
     assert seen["upstream"] == {"commit": "a" * 12, "files": ["getShows.py"]}
     assert seen["sources"]["Wikidata"] is False and seen["sources"]["Wikidata new releases"] is True
-    assert {urlsplit(u).hostname for u in asked} == {"www.wikidata.org", "query.wikidata.org", "api.github.com"}
+    assert {urlsplit(u).hostname for u in asked} == {"www.wikidata.org", "query.wikidata.org", "api.github.com", "raw.githubusercontent.com"}
     query = parse_qs(urlsplit(find_extras.releases_url(1_798_000_000)).query)["query"][0]
     assert "wd:Q11424" in query and "LIMIT 40" in query
 
@@ -69,6 +71,8 @@ def test_daily_pass_records_status_releases_and_new_commit_and_keeps_last_good(t
     later = find_extras.snapshot(path)
     assert later["releases"] == seen["releases"] and later["upstream"] == seen["upstream"]
     assert not any(later["sources"].values())
+    assert seen["upstream_trackers"] == later["upstream_trackers"] == ["udp://a.example.org:6969/announce"]
+    assert later["tracker_checked"] == seen["tracker_checked"] == 1_798_000_000
 
 
 def test_nothing_new_upstream_clears_the_notice():
@@ -134,3 +138,55 @@ def test_daily_check_neither_starts_nor_fetches_once_access_is_removed(monkeypat
     with pytest.raises(link_acquisition.LinkError):
         started[0]("https://archive.org/", 10)
     assert sent == []
+
+
+def test_upstream_tracker_feed_mirror_order_and_validation():
+    asked = []
+    good = b"HTTPS://A.example.org:443/announce\n\nudp://b.example.org:6969/announce\nhttps://a.example.org/announce"
+
+    def fetch(url, limit):
+        asked.append((url, limit))
+        if url == find_extras.TRACKER_FEEDS[0]:
+            raise OSError("down")
+        if url == find_extras.TRACKER_FEEDS[1]:
+            return b"\xff"
+        return good
+
+    assert find_extras.fetch_tracker_feed(fetch) == [
+        "https://a.example.org/announce", "udp://b.example.org:6969/announce"]
+    assert asked == [(url, find_extras.TRACKER_MAX_BYTES) for url in find_extras.TRACKER_FEEDS]
+    asked.clear()
+    assert find_extras.fetch_tracker_feed(lambda url, limit: (asked.append(url), good)[1])
+    assert asked == [find_extras.TRACKER_FEEDS[0]]
+    assert find_extras.fetch_tracker_feed(lambda *_: b"") is None
+
+
+@pytest.mark.parametrize("bad", [
+    b"", b"\xff", b"<html>not a list</html>",
+    b"https://127.0.0.1/announce", b"wss://a.example.org/announce",
+    b"https://a.example.org/announce?key=123", b"x" * (find_extras.TRACKER_MAX_BYTES + 1),
+])
+def test_invalid_tracker_feed_is_refused(bad):
+    with pytest.raises(ValueError):
+        find_extras.parse_tracker_feed(bad)
+
+
+def test_tracker_cache_respects_daily_health_switch_and_does_not_change_owner(tmp_path, monkeypatch):
+    monkeypatch.setattr(find_extras.paths, "state_dir", lambda: tmp_path)
+    policy = magnet_sources.Policy()
+    before = policy.save({**magnet_sources.DEFAULT_POLICY, "trackers": ["https://mine.example.org/announce"]})
+    asked = []
+
+    def fetch(url, limit):
+        asked.append(url)
+        return b"https://a.example.org/announce" if url in find_extras.TRACKER_FEEDS else b"{}"
+
+    find_extras.run(fetch)
+    assert find_extras.snapshot()["upstream_trackers"] == ["https://a.example.org/announce"]
+    assert policy.read() == before
+    assert "upstream_trackers" not in magnet_sources.shared_snapshot()["find_daily"]
+    find_extras.Features().save({"health": False})
+    asked.clear()
+    find_extras.run(fetch)
+    assert not set(asked).intersection(find_extras.TRACKER_FEEDS)
+    assert policy.read() == before
