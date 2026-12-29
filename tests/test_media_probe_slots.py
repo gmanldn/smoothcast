@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -13,14 +14,24 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import library_folders
+import library_index
+import library_index_v2
 import link_acquisition
 import media_probe_runner as mpr
 import media_probe_slots as slots_module
+import media_tools
+import portal_cover
 import portal_uploads
 import queue_crawl
+import queue_metadata
+import screenshot
 import streamer
 
 EMPTY = subprocess.CompletedProcess([], 0, '{"streams": [{"codec_type": "audio"}], "format": {"duration": "1"}}', "")
+
+
+_STARTED: list[threading.Thread] = []
 
 
 class Gate:
@@ -49,8 +60,12 @@ class Gate:
 def gate(monkeypatch):
     gate = Gate()
     monkeypatch.setattr(mpr, "_run_bounded", gate)
+    _STARTED.clear()
     yield gate
     gate.open.set()
+    for thread in _STARTED:  # a probe still waiting for a slot must not run into the next test
+        thread.join(5)
+        assert not thread.is_alive()
 
 
 def _start(call, *args, **kwargs):
@@ -63,6 +78,7 @@ def _start(call, *args, **kwargs):
             box.error = error
     box.thread = threading.Thread(target=run, daemon=True)
     box.thread.start()
+    _STARTED.append(box.thread)
     return box
 
 
@@ -205,15 +221,156 @@ def test_a_busy_host_keeps_the_upload_and_the_retry_succeeds(tmp_path, monkeypat
     assert path.read_bytes() == b"song"
 
 
-def test_a_busy_host_leaves_the_queue_check_waiting_and_the_download_is_not_called_unreadable(tmp_path, monkeypatch):
+def test_a_busy_host_leaves_the_queue_check_waiting(monkeypatch):
     monkeypatch.setattr(mpr, "in_background", _busy)
     crawl = queue_crawl.QueueCrawler.__new__(queue_crawl.QueueCrawler)
     crawl.store, crawl._probe, crawl._allowed = SimpleNamespace(get=lambda _key: None), object(), lambda: True
+    crawl._prepare = crawl._on_change = None
     job = queue_crawl.Job(path="film")
     job.key = "key"
     crawl._work(job)
     assert job.state == "waiting"
-    runner = SimpleNamespace(launcher="launcher", probe="ffprobe")
-    with pytest.raises(link_acquisition.LinkError) as refused:
-        link_acquisition.CommandProvider._verify_media(runner, tmp_path / "film", tmp_path, lambda: False)
-    assert refused.value.status == 503 and str(refused.value) == mpr.BUSY
+    crawl.store = SimpleNamespace(get=lambda _key: SimpleNamespace(video_stream=None))
+    crawl._prepare, job.state = _busy, "queued"          # its cover art met a busy host
+    crawl._work(job)
+    assert (job.state, job.prepared) == ("waiting", False)
+
+
+@pytest.fixture
+def all_busy(monkeypatch):
+    """Both background slots are taken, and callers with a limit give up soon."""
+    real = mpr.in_background
+    monkeypatch.setattr(mpr, "in_background", lambda *args, wait=0.1, **kwargs: real(
+        *args, wait=wait if wait == float("inf") else 0.1, **kwargs))
+    monkeypatch.setattr(link_acquisition, "_VERIFY_WAIT", 0.1, raising=False)
+    monkeypatch.setattr(media_tools, "find_media_tool", lambda name: name)
+    monkeypatch.setattr(media_tools, "resolve_media_tool", lambda name: name)
+    held = [slots_module._BACKGROUND_SLOTS] * 2
+    for slot in held:
+        assert slot.acquire(timeout=1)
+
+    def free():
+        while held:
+            held.pop().release()
+    yield free
+    free()
+
+
+class _Downloads(link_acquisition.CommandProvider):
+    """The real check of a finished download, without the download."""
+
+    def __init__(self):
+        super().__init__(("magnet", "youtube"))
+        self.launcher, self.probe, self.file = "launcher", "ffprobe", None
+
+    def capabilities(self):
+        return {"youtube": True, "magnet": True}
+
+    def acquire(self, _source, directory, stage, _progress, cancelled, **_options):
+        self.file = directory / "film.mp4"
+        self.file.write_bytes(b"film")
+        stage("verifying")
+        self._verify_media(self.file, directory, cancelled)
+        return self.file
+
+
+def _download(tmp_path):
+    provider, delivered = _Downloads(), []
+    jobs = link_acquisition.LinkJobs(tmp_path, provider, lambda _owner, path: delivered.append(path), lambda _owner: True)
+    return provider, delivered, jobs, jobs.submit("owner", "https://youtu.be/abcdefghijk", "request-0001")
+
+
+def _until(check, seconds=5.0) -> bool:
+    limit = time.monotonic() + seconds
+    while not check() and time.monotonic() < limit:
+        time.sleep(0.01)
+    return check()
+
+
+def _stage(jobs) -> str:
+    return jobs.snapshot("owner")[0]["stage"]
+
+
+def test_a_finished_download_waits_out_a_busy_host_and_completes(tmp_path, all_busy, monkeypatch):
+    monkeypatch.setattr(mpr, "_run_bounded", lambda *_args: EMPTY)
+    provider, delivered, jobs, _job = _download(tmp_path)
+    try:
+        assert _until(lambda: _stage(jobs) == "verifying")
+        assert not _until(lambda: _stage(jobs) != "verifying", 0.6)      # well past the shortened limit
+        assert provider.file.read_bytes() == b"film" and not delivered
+        all_busy()
+        assert _until(lambda: _stage(jobs) == "ready"), jobs.snapshot("owner")
+        assert delivered == [provider.file] and provider.file.read_bytes() == b"film"
+    finally:
+        jobs.close()
+
+
+def test_cancel_ends_a_downloads_wait_for_a_busy_host(tmp_path, all_busy):
+    _provider, delivered, jobs, job = _download(tmp_path)
+    try:
+        assert _until(lambda: _stage(jobs) == "verifying")
+        jobs.cancel("owner", job)
+        assert _until(lambda: _stage(jobs) == "cancelled", 2), jobs.snapshot("owner")
+        assert not delivered
+    finally:
+        jobs.close()
+
+
+FILM = subprocess.CompletedProcess([], 0, json.dumps({
+    "format": {"duration": "60"}, "streams": [
+        {"index": 0, "codec_type": "audio", "codec_name": "aac", "tags": {"language": "fra"}}]}), "")
+
+
+def test_a_busy_host_does_not_mark_a_library_file_unreadable(tmp_path, all_busy, monkeypatch):
+    monkeypatch.setattr(mpr, "_run_bounded", lambda *_args: FILM)
+    films, db = tmp_path / "films", tmp_path / "v1.sqlite"
+    films.mkdir()
+    (films / "film.mkv").write_bytes(b"film")
+    library_index.scan(films, db, probe=True)
+    assert library_index.list_media(db)[0]["metadata"] == {}
+    all_busy()
+    assert library_index.scan(films, db, probe=True)["probed"] == 1
+    assert library_index.list_media(db)[0]["metadata"]["streams"]
+
+
+def test_a_busy_host_leaves_a_library_film_for_the_next_scan(tmp_path, all_busy, monkeypatch):
+    monkeypatch.setattr(mpr, "_run_bounded", lambda *_args: FILM)
+    films = tmp_path / "films"
+    films.mkdir()
+    (films / "film.mkv").write_bytes(b"film")
+    folder = library_folders.LibraryFolder("f1", str(films), "Films")
+    index = library_index_v2.LibraryIndexer(tmp_path / "v2.sqlite")
+    index._folders = [folder]
+    try:
+        assert index.scan_folder(folder)["added"] == 0 and index.count() == 0
+        all_busy()
+        assert index.scan_folder(folder)["added"] == 1
+        assert index.snapshot_page(None)[0][0]["langs"] == "fra"
+    finally:
+        index.stop()
+
+
+def test_a_busy_host_leaves_a_queue_length_unknown_not_zero():
+    def probe(path):
+        if path == "busy":
+            _busy()
+        return 60.0
+    assert queue_metadata.inspect(("busy", "film"), probe) == {"film": 60.0}
+
+
+def test_a_busy_host_is_not_remembered_as_no_artwork(tmp_path, all_busy):
+    song = tmp_path / "song.mp3"
+    song.write_bytes(b"song")
+    with pytest.raises(mpr.ProbeBusy):
+        screenshot.cover_art(song)
+    looks = []
+
+    def embedded(_path):
+        looks.append(1)
+        return _busy() if len(looks) == 1 else b"\xff\xd8\xff" + b"x" * 40 + b"\xff\xd9"
+    cover = portal_cover.Cover(song, "Song", None, True, True)
+    bridge = portal_cover.CoverBridge(lambda work: work(), resolve=lambda c: portal_cover.find_art(c, embedded=embedded))
+    bridge.publish(cover)
+    bridge._retry_at = 0.0                               # the short pause before the next try is over
+    assert bridge.request(bridge.publish(cover)), "the picture was given up after one busy look"
+    assert len(looks) == 2

@@ -6,6 +6,7 @@ pruning occurs only after a complete, error-free scan of the selected root.
 from __future__ import annotations
 
 import argparse
+import contextlib
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -148,6 +149,8 @@ def _probe(path: Path) -> tuple[dict, bool]:
             raise ValueError("expected an object")
         return {"format": decoded.get("format", {}),
                 "streams": decoded.get("streams", [])}, True
+    except media_probe_runner.ProbeBusy:
+        raise                          # says nothing about the file: scan() leaves it for the next run
     except media_probe_runner.StreamPreparationError as exc:
         if getattr(exc, "code", "") == "media.probe_limit":
             return {"probe_error": "decoder metadata exceeded output limit"}, False
@@ -231,7 +234,8 @@ def scan(root: Path, db: Path, *, probe: bool = False, max_files: int = 10000,
                                 probed = 0
                                 counts["hashed"] += 1
                             if probe and not probed:
-                                metadata, probed = _probe(path)
+                                with contextlib.suppress(media_probe_runner.ProbeBusy):
+                                    metadata, probed = _probe(path)
                                 counts["probed"] += int(bool(probed))
                             connection.execute("""INSERT INTO media (
                                 path,root,size,mtime_ns,ctime_ns,dev,inode,sha256,metadata,probed,scan_id,indexed_at
