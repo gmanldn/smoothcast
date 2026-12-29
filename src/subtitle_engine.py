@@ -357,14 +357,16 @@ class SpeechEngine:
                 names[str(speaker)] = name
             self._names = (cast, names)
 
-    def keep_whole(self) -> None:
-        """The host wants the full transcript: read to the end, whatever the TV needs."""
+    def keep_whole(self) -> bool:
+        """Keep a running transcript and request full coverage; False if none."""
         with self._lock:
             if not self._full and self._child is not None and self._analysis is not None:
                 self._analysis.begin_full_stage()
             self._full = self._child is not None
-        if self._full:
+            full = self._full
+        if full:
             self.read_whole_film()
+        return full
 
     def _send(self, child, position: float) -> None:
         # Owner polls, guest polls and the reader may overlap; one position line at a time is enough.

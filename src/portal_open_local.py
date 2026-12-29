@@ -22,7 +22,7 @@ CSS = """
 #openLocalViewSwitch{display:none!important;justify-self:start;min-height:44px}
 #openLocalViewSwitch:has(+ #openLocal[data-view]:not([hidden])){display:inline-flex!important;align-items:center}
 #playback>#openLocal[data-view=room]{display:none}
-#playback:has(>#openLocal[data-view=local]:not([hidden]))>:is(.np-overview,.np-timeline,.np-control-deck,#livePlaybackExtras,#liveToneStrip,#transcriptLine){display:none!important}
+#playback:has(>#openLocal[data-view=local]:not([hidden]))>:is(.np-overview,.np-timeline,.np-control-deck,#livePlaybackExtras,#liveToneStrip,#transcriptLine,#transcriptProgress){display:none!important}
 #playback:has(>#openLocal[data-view=local]:not([hidden]))>.room-heading>:not(h2){display:none!important}
 #openLocalAudioPreview{display:none}
 #openLocalStage[data-kind=audio] #openLocalAudioPreview{display:grid;place-content:center;justify-items:center;gap:var(--sc-space-sm);min-height:clamp(100px,24vw,240px);background:var(--media-surface);color:var(--text);border-radius:var(--sc-radius-sm);text-align:center}

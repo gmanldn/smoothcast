@@ -9,7 +9,7 @@ import native_youtube
 from portal_errors import PortalRequestError
 
 # Starting, stopping and TV captions reload the film: the host's alone. Guests read the text.
-OPS = {"status": "room:read", "cues": "room:read", "whole": "room:host", "rename": "room:host", "start": "room:host", "stop": "room:host", "install": "room:host",
+OPS = {"status": "room:read", "cues": "room:read", "whole": "room:host", "rename": "room:host", "start": "room:host", "start_full": "room:host", "stop": "room:host", "install": "room:host",
        "tv_on": "room:host", "tv_off": "room:host"}
 READS = ("status", "cues")  # what a guest may ask
 HOST_ONLY = "Only the SmoothCast computer can control the live transcript"
@@ -87,6 +87,7 @@ def apply(w, payload: dict) -> dict:
     with _owner_settled(w.owner, 1.0) as settled:
         # Mid-change the room may look idle; a poll must not discard the job for that.
         item = _current_item(w, engine) if settled else engine.item or None
+        cast_session = w.owner.cast_session if settled and item else None
     display = w.owner.playback_display(item) if item else None
     position = display[0] if display else None
     youtube = native_youtube.video_id(item) is not None
@@ -100,17 +101,24 @@ def apply(w, payload: dict) -> dict:
     elif op == "stop":
         engine.stop()
         engine.held = (item, w.owner.cast_session)
-    elif op == "start":
+    elif op in ("start", "start_full"):
+        if op == "start_full" and (not settled or type(payload.get("cast_session")) is not int
+                or payload["cast_session"] != cast_session or cast_session != w.owner.cast_session):
+            raise PortalRequestError(409, "Playback changed. Review the current recording before starting.")
         engine.held = None
         if item is None or position is None:
             raise PortalRequestError(409, "Start a film on the TV or speaker first.")
         if youtube:
             import youtube_transcript  # first use: not at daemon import (import budget)
             reason = youtube_transcript.start(w, engine, item)
+        elif op == "start_full" and engine.item == item and engine.keep_whole():
+            reason = ""  # retain the already analysed audio and the existing child
         else:
             reason = engine.start(item, position, w.owner.playback_duration(item), w.speech_ffmpeg())
         if reason:
             raise PortalRequestError(409, reason)
+        if op == "start_full" and not youtube:
+            engine.keep_whole()
     elif op == "tv_on":
         reason = NO_TV if youtube else engine.tv.request(w, engine, item, position)
         if reason:
@@ -122,8 +130,11 @@ def apply(w, payload: dict) -> dict:
     view = engine.view(item, position, showing)
     if op == "cues":  # a pure read: the status poll drives the TV captions
         stopped = engine.held is not None and engine.held == (item, w.owner.cast_session)
+        duration = w.owner.playback_duration(item) if item and not youtube and settled else None
+        duration = duration if type(duration) in (int, float) and 0 < duration <= 7 * 86400 else None
         return {**view, **_page(w, engine, payload, position if showing else None), "stopped": stopped,
-                "can_control": host}
+                "can_control": host, "source_duration": duration,
+                "cast_session": cast_session if cast_session == w.owner.cast_session else None}
     tv = engine.tv.tick(w, engine, item, position, host)
     return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"], "can_control": host}
 
@@ -169,6 +180,8 @@ def respond(handler, body: dict) -> None:
     try:
         where = {name: body[name] for name in ("token", "since")
                  if op == "cues" and type(body.get(name)) is int and body[name] >= 0}
+        if op == "start_full":
+            where = {"cast_session": body.get("cast_session")}
         if op == "rename":
             where = {"speaker": body.get("speaker"), "name": body.get("name")}
         result = server.dispatch("transcript", {

@@ -7,7 +7,7 @@ CSS = """
 /* Local queue selection changes presentation, not room or receiver authority. */
 #localPreviewViewSwitch{justify-self:start;min-height:44px}
 #localPreviewViewSwitch[hidden],#localPreview[data-view=room],#localPreviewTitle[hidden],#localPreviewAudioCard[hidden]{display:none!important}
-#playback:has(#localPreview[data-view=local]:not([hidden]))>:is(.np-overview,.np-timeline,.np-control-deck,#liveToneStrip,#transcriptLine){display:none!important}
+#playback:has(#localPreview[data-view=local]:not([hidden]))>:is(.np-overview,.np-timeline,.np-control-deck,#liveToneStrip,#transcriptLine,#transcriptProgress){display:none!important}
 #playback:has(#localPreview[data-view=local]:not([hidden]))>.room-heading>:not(h2){display:none!important}
 #playback:has(#localPreview[data-view=local]:not([hidden])) #livePlaybackExtras>:is(#npFine,#nowMore){display:none!important}
 #localPreviewTitle{margin:0;overflow-wrap:anywhere}
