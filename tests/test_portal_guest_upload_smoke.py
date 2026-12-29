@@ -63,6 +63,34 @@ def guest_room(tmp_path, monkeypatch):
         uploads.close()
 
 
+def _open_home_upload(page):
+    """Home -> Upload or transfer (#558): the press itself opens the device's file picker.
+
+    The upload card stays folded, with nothing to press, until files are chosen (#4995, #10048).
+    """
+    from playwright.sync_api import expect
+
+    page.locator("#homeAddToggle").click()
+    with page.expect_file_chooser() as chosen:
+        page.locator("#homeUpload").click()
+    assert chosen.value.element.get_attribute("id") == "videoFile"
+    assert page.evaluate("location.hash") == "#uploadCard"
+    expect(page.locator("#queuePanel")).to_be_visible()
+    expect(page.locator("#uploadCard")).to_have_attribute("data-review", "idle")
+    expect(page.locator("#uploadButton")).to_be_hidden()
+    expect(page.locator("#uploadButton")).to_be_disabled()
+
+
+def _choose_files(page, path):
+    """Files chosen on the device open the card for review, naming the file."""
+    from playwright.sync_api import expect
+
+    page.locator("#videoFile").set_input_files(str(path))
+    expect(page.locator("#uploadCard")).to_have_attribute("data-review", "active")
+    expect(page.locator("#uploadCard")).to_be_visible()
+    expect(page.locator("#uploadSelectionSummary")).to_contain_text(Path(path).name)
+
+
 def test_guest_cast_target_preflight_and_upload_fence(guest_room):
     rig, uploads, _deliveries = guest_room
     origin = f"http://{rig.host}"
@@ -203,10 +231,8 @@ def test_guest_upload_real_browser_smoke(guest_room, monkeypatch, tmp_path):
             expect(page.locator("#pinRow")).to_be_hidden()
             page.locator("#name").fill("Smoke guest")
             page.locator("#loginForm button").click()
-            page.locator("#homeAddToggle").click()
-            page.locator("#homeUpload").click()  # Home -> Upload or transfer (#558)
-            expect(page.locator("#uploadCard")).to_be_visible()
-            page.locator("#videoFile").set_input_files(str(audio))
+            _open_home_upload(page)
+            _choose_files(page, audio)
             expect(page.locator("#uploadButton")).to_be_enabled()
             page.locator("#uploadButton").click()
             expect(page.locator("#transferDelivery")).to_have_text("Added to Up Next", timeout=20000)
@@ -323,10 +349,8 @@ def test_guest_upload_cancel_mid_transfer_delivers_nothing(guest_room, monkeypat
             page.goto(origin + "/", wait_until="domcontentloaded")
             page.locator("#name").fill("Cancel guest")
             page.locator("#loginForm button").click()
-            page.locator("#homeAddToggle").click()
-            page.locator("#homeUpload").click()  # Home -> Upload or transfer (#558)
-            expect(page.locator("#uploadCard")).to_be_visible()
-            page.locator("#videoFile").set_input_files(str(audio))
+            _open_home_upload(page)
+            _choose_files(page, audio)
             page.locator("#uploadButton").click()
             for _ in range(100):  # never block Playwright's loop with a threading wait
                 if entered.is_set():
@@ -380,10 +404,8 @@ def test_guest_upload_pause_then_resume_delivers_once(guest_room, monkeypatch, t
             page.goto(origin + "/", wait_until="domcontentloaded")
             page.locator("#name").fill("Pause guest")
             page.locator("#loginForm button").click()
-            page.locator("#homeAddToggle").click()
-            page.locator("#homeUpload").click()  # Home -> Upload or transfer (#558)
-            expect(page.locator("#uploadCard")).to_be_visible()
-            page.locator("#videoFile").set_input_files(str(audio))
+            _open_home_upload(page)
+            _choose_files(page, audio)
             page.locator("#uploadButton").click()
             for _ in range(100):  # never block Playwright's loop with a threading wait
                 if entered.is_set():
@@ -453,10 +475,8 @@ def test_guest_upload_resumes_after_page_reload(guest_room, monkeypatch, tmp_pat
             page.goto(origin + "/", wait_until="domcontentloaded")
             page.locator("#name").fill("Reload guest")
             page.locator("#loginForm button").click()
-            page.locator("#homeAddToggle").click()
-            page.locator("#homeUpload").click()  # Home -> Upload or transfer (#558)
-            expect(page.locator("#uploadCard")).to_be_visible()
-            page.locator("#videoFile").set_input_files(str(audio))
+            _open_home_upload(page)
+            _choose_files(page, audio)
             page.locator("#uploadButton").click()
             for _ in range(100):  # never block Playwright's loop with a threading wait
                 if entered.is_set():
@@ -470,7 +490,9 @@ def test_guest_upload_resumes_after_page_reload(guest_room, monkeypatch, tmp_pat
             expect(page.locator("#uploadButton")).to_be_enabled()
             page.reload(wait_until="domcontentloaded")
             expect(page.locator("#uploadCard")).to_be_visible()
-            page.locator("#videoFile").set_input_files(str(audio))
+            expect(page.locator("#uploadStatus")).to_contain_text(
+                f"Choose {audio.name} again to resume from", timeout=15000)
+            _choose_files(page, audio)
             expect(page.locator("#uploadButton")).to_contain_text("Resume", timeout=15000)
             expect(page.locator("#uploadButton")).to_be_enabled()
             page.locator("#uploadButton").click()
@@ -519,10 +541,8 @@ def test_guest_upload_resume_rejects_a_different_file_then_accepts_original(gues
             page.goto(origin + "/", wait_until="domcontentloaded")
             page.locator("#name").fill("Mismatch guest")
             page.locator("#loginForm button").click()
-            page.locator("#homeAddToggle").click()
-            page.locator("#homeUpload").click()  # Home -> Upload or transfer (#558)
-            expect(page.locator("#uploadCard")).to_be_visible()
-            page.locator("#videoFile").set_input_files(str(audio))
+            _open_home_upload(page)
+            _choose_files(page, audio)
             page.locator("#uploadButton").click()
             for _ in range(100):  # never block Playwright's loop with a threading wait
                 if entered.is_set():
@@ -536,16 +556,18 @@ def test_guest_upload_resume_rejects_a_different_file_then_accepts_original(gues
             expect(page.locator("#uploadButton")).to_be_enabled()
             page.reload(wait_until="domcontentloaded")
             expect(page.locator("#uploadCard")).to_be_visible()
+            expect(page.locator("#uploadStatus")).to_contain_text(
+                f"Choose {audio.name} again to resume from", timeout=15000)
             other = tmp_path / "other.wav"
             other.write_bytes(_audio_bytes() + b"\x00" * 64)
-            page.locator("#videoFile").set_input_files(str(other))
+            _choose_files(page, other)
             expect(page.locator("#uploadButton")).to_be_enabled(timeout=15000)
             page.locator("#uploadButton").click()
             expect(page.locator("#uploadStatus")).to_contain_text(
                 "does not match the original. Choose mismatch.wav to resume.")
             expect(page.locator("#videoFile")).to_have_value("")
             assert deliveries == []
-            page.locator("#videoFile").set_input_files(str(audio))
+            _choose_files(page, audio)
             expect(page.locator("#uploadButton")).to_contain_text("Resume", timeout=15000)
             expect(page.locator("#uploadButton")).to_be_enabled()
             page.locator("#uploadButton").click()
@@ -585,12 +607,10 @@ def test_two_phones_upload_at_once_without_crosstalk(guest_room, tmp_path):
                 page.goto(origin + "/", wait_until="domcontentloaded")
                 page.locator("#name").fill(guest)
                 page.locator("#loginForm button").click()
-                page.locator("#homeAddToggle").click()
-                page.locator("#homeUpload").click()  # Home -> Upload or transfer (#558)
-                expect(page.locator("#uploadCard")).to_be_visible()
+                _open_home_upload(page)
                 pages.append(page)
             for page, name in zip(pages, files):
-                page.locator("#videoFile").set_input_files(str(files[name]))
+                _choose_files(page, files[name])
             for page in pages:
                 page.locator("#uploadButton").click()
             for page in pages:
@@ -637,17 +657,15 @@ def test_cast_confirm_journey_no_target_and_declined(guest_room, tmp_path):
             page.goto(origin + "/", wait_until="domcontentloaded")
             page.locator("#name").fill("Cast guest")
             page.locator("#loginForm button").click()
-            page.locator("#homeAddToggle").click()
-            page.locator("#homeUpload").click()  # Home -> Upload or transfer (#558)
-            expect(page.locator("#uploadCard")).to_be_visible()
-            page.locator("#videoFile").set_input_files(str(video))
+            _open_home_upload(page)
+            _choose_files(page, video)
             page.locator("#uploadQueue").uncheck()
             page.locator("#uploadButton").click()
             expect(page.locator("#uploadStatus")).to_contain_text(
                 "No reachable casting target. Choose Add to Up Next instead.")
             assert deliveries == [] and dialogs == []
             state["target"] = {"receiver": "Test TV", "target_id": "a" * 64, "active": True}
-            page.locator("#videoFile").set_input_files(str(video))
+            _choose_files(page, video)
             page.locator("#uploadQueue").uncheck()
             page.locator("#uploadButton").click()
             # The question is asked in the page (#5510): a browser that hides native popups still asks.
@@ -696,10 +714,8 @@ def test_cast_target_changes_after_confirm_requires_reconfirmation(guest_room, t
             page.goto(origin + "/", wait_until="domcontentloaded")
             page.locator("#name").fill("Fence guest")
             page.locator("#loginForm button").click()
-            page.locator("#homeAddToggle").click()
-            page.locator("#homeUpload").click()  # Home -> Upload or transfer (#558)
-            expect(page.locator("#uploadCard")).to_be_visible()
-            page.locator("#videoFile").set_input_files(str(video))
+            _open_home_upload(page)
+            _choose_files(page, video)
             page.locator("#uploadQueue").uncheck()
             page.locator("#uploadButton").click()
             page.locator("#castConfirmYes").click()
@@ -747,10 +763,8 @@ def test_busy_receiver_at_completion_shows_guidance_without_false_success(guest_
             page.goto(origin + "/", wait_until="domcontentloaded")
             page.locator("#name").fill("Busy guest")
             page.locator("#loginForm button").click()
-            page.locator("#homeAddToggle").click()
-            page.locator("#homeUpload").click()  # Home -> Upload or transfer (#558)
-            expect(page.locator("#uploadCard")).to_be_visible()
-            page.locator("#videoFile").set_input_files(str(video))
+            _open_home_upload(page)
+            _choose_files(page, video)
             page.locator("#uploadQueue").uncheck()
             page.locator("#uploadButton").click()
             page.locator("#castConfirmYes").click()
@@ -807,9 +821,7 @@ def test_throttled_upload_progress_cadence_is_steady_and_coalesced(guest_room, m
             page.goto(origin + "/", wait_until="domcontentloaded")
             page.locator("#name").fill("Cadence guest")
             page.locator("#loginForm button").click()
-            page.locator("#homeAddToggle").click()
-            page.locator("#homeUpload").click()  # Home -> Upload or transfer (#558)
-            expect(page.locator("#uploadCard")).to_be_visible()
+            _open_home_upload(page)
             page.evaluate("""() => {
                 window.__progressTicks = [];
                 window.__firstResponses = [];
@@ -842,7 +854,7 @@ def test_throttled_upload_progress_cadence_is_steady_and_coalesced(guest_room, m
                 window.__clickAt = null;
             }""")
             for audio in audios:
-                page.locator("#videoFile").set_input_files(str(audio))
+                _choose_files(page, audio)
                 expect(page.locator("#uploadButton")).to_be_enabled()
                 page.evaluate("window.__clickAt = performance.now()")
                 page.locator("#uploadButton").click()

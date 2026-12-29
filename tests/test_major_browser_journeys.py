@@ -489,10 +489,14 @@ def test_guest_upload_to_up_next_reaches_the_host_and_every_guest():
             expect(ann.page.locator("#homeActions")).to_be_hidden()
             expect(add).to_be_focused()
             add.click()
-            ann.page.locator("#homeUpload").click()
+            # The press opens the file picker; the card stays folded until a file is chosen (#4995, #10048).
+            with ann.page.expect_file_chooser() as chosen:
+                ann.page.locator("#homeUpload").click()
             expect(ann.page.locator("#uploadQueue")).to_be_checked()
+            expect(ann.page.locator("#uploadCard")).to_have_attribute("data-review", "idle")
+            chosen.value.set_files(str(song))
+            expect(ann.page.locator("#uploadCard")).to_have_attribute("data-review", "active")
             ann.page.locator("#uploadCard").wait_for(state="visible")
-            ann.page.locator("#videoFile").set_input_files(str(song))
             upload = ann.page.locator("#uploadButton")
             wait_until(upload.is_enabled, "Upload and add to enable", pump=ann.page)
             upload.click()

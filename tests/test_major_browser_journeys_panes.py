@@ -159,7 +159,9 @@ def test_signature_sweep_entry_actions_across_room_panes(width, scheme):
                         "previous", "play_pause", "next", "stop")
                     assert (state.get("persistent") == "persistent") == persistent, (pane, state)
                     if state["disabled"] and not persistent:
-                        assert state["bg"] == "none" and state["shadow"] == "none", (pane, state)
+                        assert state["bg"] == "none", (pane, state)
+                        # Greyed-out buttons keep a soft blue glow (#9978), smaller than an enabled one.
+                        assert "0px 0px 9px" in state["shadow"], (pane, state)
                         assert state["fill"] == "rgb(40, 93, 140)", (pane, state)
                     else:
                         assert "linear-gradient(135deg" in state["bg"], (pane, state)

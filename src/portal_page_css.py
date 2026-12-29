@@ -447,6 +447,7 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .host-setting{display:grid;gap:6px;align-content:start}
 .tracker-manager{display:grid;gap:var(--sc-space-sm);min-width:0;margin-top:var(--sc-space-md)}
 .tracker-heading{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sc-space-sm)}
+#magnetSettingsPanel #addonRows button{min-width:44px}
 #magnetSettingsPanel #addonStatus[data-ok="true"]{color:var(--ok)}
 #magnetSettingsPanel #addonStatus[data-ok="false"]{color:var(--danger)}
 #magnetEpisodes{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}
