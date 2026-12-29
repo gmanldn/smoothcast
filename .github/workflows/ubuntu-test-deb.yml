@@ -129,6 +129,14 @@ jobs:
           printf 'source=%s\nversion=%s\ntarget=%s-amd64\ninstall=pass\nheadless=pass\nrepair=pass\nremove=pass\n' "$GITHUB_SHA" "$version" "$TARGET" > dist/ubuntu-test/smoke.txt
           trap - EXIT
           rm -rf -- "$smoke"
+      # A-to-B upgrade, a failed upgrade, repair of real damage and settings (#8400, #10361).
+      - name: Disposable upgrade, rollback, repair and settings retention
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(dist/ubuntu-test/*.deb)
+          test "${#packages[@]}" = 1
+          .packaging-venv/bin/python scripts/ci/deb_lifecycle.py --package "${packages[0]}" --target "$TARGET" --commit "$GITHUB_SHA" --report dist/ubuntu-test/deb-lifecycle.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoothcast-${{ inputs.target }}-amd64-test-${{ github.sha }}
