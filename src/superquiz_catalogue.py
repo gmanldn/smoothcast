@@ -6,6 +6,8 @@ Ported from the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later). D
 """
 from __future__ import annotations
 
+import superquiz_thousand
+
 import superquiz_wordplay
 import superquiz_older
 import superquiz_party
@@ -474,3 +476,5 @@ QUESTIONS.extend(superquiz_party.QUESTIONS)
 _AUTHORED = {" ".join(q["question"].casefold().split()) for q in QUESTIONS}
 QUESTIONS.extend(q for q in superquiz_reference.QUESTIONS
                  if " ".join(q["question"].casefold().split()) not in _AUTHORED)
+
+QUESTIONS.extend(superquiz_thousand.QUESTIONS)
