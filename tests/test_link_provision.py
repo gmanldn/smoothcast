@@ -19,6 +19,8 @@ def installation(monkeypatch, tmp_path):
     monkeypatch.setattr(link_provision, "_SCRIPT", script)
     monkeypatch.setattr(link_provision, "wrapper_path", lambda: wrapper)
     monkeypatch.setattr(link_provision.sys, "platform", "linux")
+    # The host's own /usr/sbin must never answer for a tool the test left out.
+    monkeypatch.setattr(link_provision, "_ADMIN_DIRS", (str(tmp_path / "sbin"),), raising=False)
     monkeypatch.setattr(link_provision.shutil, "which", lambda name: str(bwrap) if bwrap.is_file() else None)
     return wrapper, script, egress, bwrap
 
@@ -166,3 +168,37 @@ def test_failed_peer_install_preserves_working_http_selection(installation, monk
     assert not ok and "slirp4netns" in detail
     assert wrapper.read_bytes() == before
     assert link_provision.default_launcher() == str(wrapper)
+
+
+def test_peer_setup_finds_admin_tools_outside_an_ordinary_path(installation, monkeypatch, tmp_path):
+    """Debian keeps nft in /usr/sbin, which a desktop user's and the service's PATH leave out."""
+    wrapper, script, _, bwrap = installation
+    script.with_name("link_sandbox_peer.py").write_text("peer policy", encoding="utf-8")
+    monkeypatch.setattr(link_provision.os, "geteuid", lambda: 1000, raising=False)
+    on_path = {"bwrap": bwrap}
+    for name in ("unshare", "slirp4netns", "ip"):
+        on_path[name] = bwrap.with_name(name)
+        on_path[name].write_bytes(name.encode())
+    monkeypatch.setattr(link_provision.shutil, "which", lambda name: str(on_path[name]) if name in on_path else None)
+    nft = tmp_path / "sbin" / "nft"
+    nft.parent.mkdir()
+    nft.write_bytes(b"nft")
+    nft.chmod(0o644)
+    assert "nftables" in link_provision.unsupported_reason(peer=True), "a non-executable file is not the tool"
+    nft.chmod(0o755)
+    assert link_provision.unsupported_reason(peer=True) == ""
+    assert link_provision.install(peer=True) == (True, str(wrapper))
+    assert link_provision.is_peer_launcher(str(wrapper))
+    nft.write_bytes(b"replaced")
+    assert not link_provision.is_peer_launcher(str(wrapper)), "still bound to the exact binary"
+
+
+def test_missing_peer_tools_name_every_package_and_the_next_step(installation, monkeypatch):
+    _, script, _, bwrap = installation
+    script.with_name("link_sandbox_peer.py").write_text("peer policy", encoding="utf-8")
+    monkeypatch.setattr(link_provision.os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(link_provision.shutil, "which",
+                        lambda name: str(bwrap) if name in ("bwrap", "unshare", "ip") else None)
+    reason = link_provision.unsupported_reason(peer=True)
+    assert "sudo apt install slirp4netns nftables aria2" in reason
+    assert "again" in reason

@@ -35,7 +35,7 @@ class SetupContractTests(unittest.TestCase):
                 ("dnf", ["dnf", "install", "-y", "aria2"]),
                 ("pacman", ["pacman", "-S", "--needed", "--noconfirm", "aria2"])):
             with self.subTest(manager=manager):
-                installed = {"yt-dlp", "curl", "bwrap"}
+                installed = {"yt-dlp", "curl", "bwrap", "slirp4netns", "nft", "ip"}
 
                 def which(tool, *, installed=installed, **_kwargs):
                     return "/trusted/" + tool if tool in installed else None
@@ -51,6 +51,42 @@ class SetupContractTests(unittest.TestCase):
                     run.assert_called_once_with(command, env=env)
                     bootstrap.install_link_search_tools(env)
                     self.assertEqual(run.call_count, 1)
+
+    def test_default_linux_link_tools_add_the_peer_isolation_packages(self):
+        """aria2 alone cannot qualify: the peer launcher also needs these (#9905)."""
+        for manager, route in (("apt-get", "iproute2"), ("pacman", "iproute2"), ("dnf", "iproute")):
+            with self.subTest(manager=manager):
+                installed = {"yt-dlp", "curl", "bwrap", "aria2c"}
+
+                def which(tool, *, installed=installed, **_kwargs):
+                    return "/trusted/" + tool if tool in installed else None
+
+                def install(_command, *, installed=installed, **_kwargs):
+                    installed.update(("slirp4netns", "nft", "ip"))
+
+                with mock.patch.object(bootstrap.shutil, "which", side_effect=which), \
+                     mock.patch.object(bootstrap, "manager_for_linux", return_value=manager), \
+                     mock.patch.object(bootstrap, "privileged", side_effect=lambda cmd: cmd), \
+                     mock.patch.object(bootstrap, "checked_run", side_effect=install) as run:
+                    bootstrap.install_link_search_tools({"PATH": "/trusted"})
+                    self.assertEqual(run.call_args.args[0][-3:], ["slirp4netns", "nftables", route])
+                    bootstrap.install_link_search_tools({"PATH": "/trusted"})
+                    self.assertEqual(run.call_count, 1)
+
+    def test_installed_nft_outside_the_user_path_is_not_reinstalled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            user, admin = Path(directory, "bin"), Path(directory, "sbin")
+            for folder, names in ((user, ("yt-dlp", "curl", "bwrap", "aria2c", "slirp4netns", "ip")),
+                                  (admin, ("nft",))):
+                folder.mkdir()
+                for name in names:
+                    (folder / name).write_text("#!/bin/sh\n", encoding="utf-8")
+                    (folder / name).chmod(0o755)
+            with mock.patch.object(bootstrap, "ADMIN_DIRS", (str(admin),), create=True), \
+                 mock.patch.object(bootstrap, "manager_for_linux", return_value="apt-get"), \
+                 mock.patch.object(bootstrap, "checked_run") as run:
+                bootstrap.install_link_search_tools({"PATH": str(user)})
+            run.assert_not_called()
 
     def test_default_linux_link_tools_report_missing_aria2_after_install(self):
         with mock.patch.object(bootstrap.shutil, "which",

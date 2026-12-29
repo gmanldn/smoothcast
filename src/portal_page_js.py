@@ -1553,7 +1553,7 @@ function updateLinkControls(){
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=false;
     magnetAvailability.hidden=!!linkCapabilities.magnet_search&&!!linkCapabilities.magnet;
-    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search reviewed open films and the addons the host has installed. Make sure you may use what you pick.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
+    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search reviewed open films and the addons the host has installed. Make sure you may use what you pick.":"Search and copy magnets now; no qualified download worker available. "+linkWorkerExplanation("magnet")):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
   }
   const input=$("linkInput"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!button||!label)return false;
@@ -1629,8 +1629,8 @@ function linkWorkerExplanation(kind){
   if(local?.engine===false)missing.push(kind==="youtube"?"yt-dlp":"aria2c");
   if(local?.probe===false)missing.push("FFprobe");
   if(local?.isolation===false)missing.push("isolated worker launcher");
-  const setup=kind==="magnet"?"BitTorrent peer setup (smoothcast --link-check --setup-peer)":"Set up link isolation";
-  if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer, run "+setup+", then restart SmoothCast.";
+  const setup=kind==="magnet"?"BitTorrent peer setup (Settings → Maintenance → Set up BitTorrent worker, or smoothcast --link-check --setup-peer)":"Set up link isolation";
+  if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer, run "+setup+", then restart SmoothCast if this message stays.";
   return "Ask the host to check the acquisition worker: "+setup+". You can keep the link here.";
 }
 const LINK_STORAGE_BUSY="Download storage is busy or unavailable. Ask whoever runs SmoothCast to check it and restart the room. Existing media is preserved.";
