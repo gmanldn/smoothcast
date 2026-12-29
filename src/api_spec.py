@@ -502,14 +502,23 @@ SCHEMAS = {
     "Action": {"type": "object", "required": ["action"], "properties": {
         "action": {"type": "string"}, "value": {}, "id": {"type": "string"},
         "key": {"type": "string", "pattern": "^qh:[0-9a-f]{32}$"},
+        "position": {"type": "integer", "minimum": 0,
+                     "description": "queue_move by place; needs queue_revision"},
+        **{name: {"type": "string", "minLength": 1, "maxLength": 64, "description": text}
+           for name, text in (
+               ("before_id", "queue_move: land directly above this item; no queue_revision needed"),
+               ("after_id", "queue_move: land directly below this item; no queue_revision needed"),
+               ("prev_id", "queue_move fallback: the item above the drop"),
+               ("next_id", "queue_move fallback: the item below the drop"))},
         "queue_revision": {"type": "integer"}, "queue_command_id": {"type": "string"}}},
     "YouTubeSearch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200},
         "offset": {"type": "integer", "minimum": 0, "maximum": 90}}},
     "MagnetSettings": {"type": "object", "additionalProperties": False,
-        "description": "Either every setting (dht, result_limit, trackers) or one addon action alone.",
+        "description": "Either every setting (dht, webtorrent, result_limit, trackers) or one addon action alone.",
         "properties": {
-            "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 50},
+            "dht": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
+            "result_limit": {"type": "integer", "minimum": 1, "maximum": 50},
             "trackers": {"type": "array", "maxItems": 100, "items": {"type": "string", "maxLength": 256}},
             "test_trackers": {"type": "boolean"},
             "find_features": {"type": "object", "maxProperties": 12,

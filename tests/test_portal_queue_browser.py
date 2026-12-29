@@ -84,6 +84,9 @@ class _RealQueueRig(PortalRig):
             def _rebuild_queue(self):
                 pass
 
+            def _remove_queue(self, index, expected_revision=None):
+                self.queue.pop(index)
+
         self.host_obj = host = Host()
         host.queue = list(paths)
         self.calls = []
@@ -1104,6 +1107,8 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                         const a=lum(rgb(foreground,background)), b=lum(rgb(background));
                         return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
                       }
+                      // A gradient hides the flat colour, so its every stop must be readable.
+                      const painted = s => s.backgroundImage.match(/(?:rgba?|color|oklab|oklch)[(][^()]*[)]/g) || [s.backgroundColor];
                       return els.map((row, index) => {
                         const bounds = row.getBoundingClientRect();
                         const style = getComputedStyle(row);
@@ -1126,7 +1131,7 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                           return {action:b.dataset.queueAction, classic:b.dataset.entryAction,
                             label:b.getAttribute('aria-label'), tip:b.title, disabled:b.disabled,
                             pressed:b.getAttribute('aria-pressed'), secondary:b.classList.contains('secondary'),
-                            dangerContrast:b.dataset.queueAction==='remove'?contrast(s.color,s.backgroundColor):null,
+                            dangerContrast:b.dataset.queueAction==='remove'?Math.min(...painted(s).map(fill=>contrast(s.color,fill))):null,
                             height:box.height, width:box.width,
                             y:box.y, left:box.left, right:box.right,
                             inside:box.left >= bounds.left - 1 && box.right <= bounds.right + 1,
@@ -1443,6 +1448,171 @@ def test_row_five_moves_to_position_two_with_every_pointer(pointer):
             browser.close()
 
 
+ORDER = "() => [...document.querySelectorAll('#queue [data-queue-id]')].map(row => row.dataset.queueId)"
+
+
+def _lift_row(page, source, target):
+    """Pick a row up with the mouse and hold it over another, without letting go."""
+    rows = page.locator("#queue [data-queue-id]")
+    handle = rows.nth(source).locator(".queue-position")
+    for _ in range(10):  # the bar left behind closes as the pointer goes, which moves the others
+        x, y = _centre(handle)
+        page.mouse.move(x, y)
+        page.evaluate(SETTLED)
+        if (x, y) == _centre(handle):
+            break
+    page.mouse.down()
+    page.mouse.move(x, y + (10 if target > source else -10), steps=3)
+    page.mouse.move(*_centre(rows.nth(target).locator(".queue-position")), steps=6)
+    page.wait_for_function("at => document.querySelectorAll('#queue [data-queue-id]')[at]"
+                           ".classList.contains('drag-target')", arg=target)
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("pointer", ("mouse", "keyboard"))
+def test_a_drop_lands_beside_its_row_while_someone_else_edits(pointer):
+    """Issue 9371: B removes row 1 and a new row arrives while A is dragging row 6 above row 2."""
+    from playwright.sync_api import sync_playwright
+
+    from cast_portal_queue import portal_queue_id
+
+    paths = [f"/private/song{i}.mp3" for i in range(7)]
+    rig = _RealQueueRig(list(paths))
+    ids = [portal_queue_id(path) for path in paths]
+    new = "/private/new.mp3"
+    expected = [new] + [paths[i] for i in (5, 1, 2, 3, 4, 6)]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            ann, ben = _reorder_page(browser, rig, 1280), _reorder_page(browser, rig, 1280)
+            if pointer == "mouse":
+                _lift_row(ann, 5, 1)
+            else:
+                ann.locator("#queue [data-queue-id]").nth(5).locator(".queue-position").focus()
+                ann.keyboard.press("Space")
+                for _ in range(4):
+                    ann.keyboard.press("ArrowUp")
+            ben.on("dialog", lambda dialog: dialog.accept())
+            ben.locator("#queue [data-queue-id]").nth(0).locator('[data-queue-action="remove"]').click()
+            ben.wait_for_function("id => !document.querySelector(`#queue [data-queue-id=\"${id}\"]`)", arg=ids[0])
+            rig.host_obj.queue.insert(0, new)
+            for page in (ann, ben):
+                page.wait_for_function("([gone, came]) => { const at = id => document.querySelector("
+                                       "`#queue [data-queue-id=\"${id}\"]`); return !at(gone) && at(came) }",
+                                       arg=[ids[0], portal_queue_id(new)])
+            assert ann.locator("#queue").get_attribute("data-dragging") == "true", "the drag was cancelled"
+            assert ann.locator("#queue .drag-target").get_attribute("data-queue-id") == ids[1]
+            if pointer == "mouse":
+                ann.mouse.up()
+            else:
+                ann.keyboard.press("Enter")
+            _wait_order(rig, expected)
+            shown = [portal_queue_id(path) for path in expected]
+            for page in (ann, ben):
+                page.wait_for_function(f"order => JSON.stringify(({ORDER})()) === JSON.stringify(order)", arg=shown)
+            moves = [payload for action, payload in rig.calls if action == "queue_move"]
+            assert len(moves) == 1 and moves[0]["before_id"] == ids[1]
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_a_dropped_row_rests_at_once_however_slow_the_room_is():
+    """Issue 9371: median drop-to-rest under 50 ms, each time before the room has answered."""
+    from playwright.sync_api import sync_playwright
+
+    paths = [f"/private/song{i}.mp3" for i in range(6)]
+    rig = _RealQueueRig(list(paths))
+    answer = rig.server.dispatch
+    rested = threading.Event()
+
+    def slow(action, payload):
+        if action == "queue_move":
+            rested.wait(10)  # the room answers only once the row has been seen at rest
+        return answer(action, payload)
+
+    rig.server.dispatch = slow
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = _reorder_page(browser, rig, 1280)
+            page.evaluate("""() => {
+                window.rests = [];
+                document.addEventListener('pointerup', () => {
+                    const row = document.querySelector('#queue .drag-lifted'), began = performance.now();
+                    if (!row) return;
+                    const place = () => [...document.querySelectorAll('#queue [data-queue-id]')].indexOf(row);
+                    const from = place();
+                    const look = () => {
+                        const still = getComputedStyle(row).transform === 'none' && !row.getAnimations().length;
+                        if (place() !== from && still)
+                            rests.push({ms: performance.now() - began, pending: row.getAttribute('aria-busy')});
+                        else requestAnimationFrame(look);
+                    };
+                    requestAnimationFrame(look);
+                }, true);
+            }""")
+            for turn in range(7):
+                rested.clear()
+                _lift_row(page, 4, 1)
+                page.mouse.up()
+                page.wait_for_function("count => rests.length === count", arg=turn + 1)
+                rested.set()
+                page.wait_for_function("() => !document.querySelector('#queue [aria-busy=true]')")
+            rests = page.evaluate("rests")
+            assert all(rest["pending"] == "true" for rest in rests), rests  # before any acknowledgement
+            assert sorted(rest["ms"] for rest in rests)[3] < 50, rests
+        finally:
+            rested.set()
+            browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_a_refused_or_unanswered_drop_goes_back_and_says_why():
+    from playwright.sync_api import sync_playwright
+
+    import portal_queue_http
+
+    paths = [f"/private/song{i}.mp3" for i in range(6)]
+    rig = _RealQueueRig(list(paths))
+    link = {"action": True, "stale": None}
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = _reorder_page(browser, rig, 1280)
+
+            def gate(route):
+                url = route.request.url
+                if link["stale"] and "/api/status" in url:
+                    route.fulfill(content_type="application/json", body=link["stale"])
+                elif ("/api/action" in url and not link["action"]) or (link["stale"] and "/api/events" in url):
+                    route.abort()
+                else:
+                    route.continue_()
+
+            page.route("**/api/**", gate)
+            before = page.evaluate(ORDER)
+            # No answer at all.
+            link["action"] = False
+            _lift_row(page, 4, 1)
+            page.mouse.up()
+            page.locator("#queueFeedback").filter(has_text="went back because the room did not confirm").wait_for()
+            assert page.evaluate(ORDER) == before and rig.host_obj.queue == paths
+            assert page.locator("#queue [aria-busy=true]").count() == 0
+            # Every row around the drop has gone, and this page has not heard yet.
+            link["action"] = True
+            link["stale"] = page.evaluate("async () => (await fetch('/api/status')).text()")
+            page.evaluate("roomEvents.stop()")
+            page.evaluate(SETTLED)
+            _lift_row(page, 4, 1)
+            rig.host_obj.queue[:] = paths[3:]
+            page.mouse.up()
+            page.locator("#queueFeedback").filter(has_text=portal_queue_http.MOVE_KEPT_PLACE).wait_for()
+            assert page.evaluate(ORDER) == before and rig.host_obj.queue == paths[3:]
+        finally:
+            browser.close()
+
+
 def test_cancelled_and_swiped_gestures_move_nothing():
     """Escape and pointer cancel send no command; a swipe off the handle scrolls the page."""
     from playwright.sync_api import sync_playwright
@@ -1539,3 +1709,58 @@ def test_phone_bars_rest_thin_and_a_tap_opens_one_without_moving_it():
             expect(page.locator("#queue [data-queue-action]:visible")).to_have_count(0)
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_every_phone_queue_row_rests_at_the_same_height_whatever_its_source():
+    """Issue 7791: artwork must not push a YouTube row's state label onto a third line."""
+    from playwright.sync_api import sync_playwright
+
+    facts = {"media_kind": "video", "duration": 312, "contributor": "Ann"}
+    rig = PortalRig(queue=[
+        {**facts, "id": "a00000000001", "title": "Harbour at Dawn (1958)", "source_kind": "library"},
+        {**facts, "id": "a00000000002", "title": "Garden party clip.mp4", "source_kind": "upload"},
+        {**facts, "id": "a00000000003", "title": "How to fold a paper boat in five minutes",
+         "source_kind": "youtube", "channel": "Example Crafts", "thumbnail": "0123456789abcdef"},
+        {**facts, "id": "a00000000004", "title": "Paper Moons (2019)", "source_kind": "link"},
+        {**facts, "id": "a00000000005", "title": "Not fetched yet", "source_kind": "youtube"},
+    ])
+    rig.server.pin_required = False
+    picture = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="36"><rect width="64" height="36"/></svg>'
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            try:
+                page = browser.new_page(viewport={"width": 390, "height": 844}, service_workers="block",
+                                        has_touch=True, is_mobile=True)
+                page.route("**/api/link-jobs/thumbnail*",
+                           lambda route: route.fulfill(content_type="image/svg+xml", body=picture))
+                page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
+                page.locator("#name").fill("Phone")
+                page.locator("#loginForm button").click()
+                page.locator('nav a[href="#queuePanel"]').first.click()
+                page.wait_for_function("document.querySelector('#queue .queue-thumbnail')?.naturalWidth > 0")
+                page.evaluate(SETTLED)
+                rows = page.evaluate("""() => [...document.querySelectorAll('#queue [data-queue-id]')].map(row => {
+                    const box = node => node.getBoundingClientRect(), title = box(row.querySelector('strong')),
+                          chip = box(row.querySelector('.chip'));
+                    return {id: row.dataset.queueId, height: Math.round(box(row).height), title: title.width,
+                            chipBesideTitle: chip.left >= title.right && chip.top < title.bottom,
+                            chipInset: Math.round(box(row).right - chip.right)};
+                })""")
+                assert len(rows) == 5
+                assert len({row["height"] for row in rows}) == 1 and rows[0]["height"] <= 60, rows
+                assert all(row["chipBesideTitle"] for row in rows), rows
+                assert len({row["chipInset"] for row in rows}) == 1, rows
+                assert min(row["title"] for row in rows) >= 90, rows  # the first words of a title still show
+                # Opened, the title has the width beside the picture to itself and the label goes below it.
+                row = page.locator('#queue [data-queue-id="a00000000003"]')
+                row.locator("strong").tap()
+                page.wait_for_function("e => e.dataset.open !== undefined", arg=row.element_handle())
+                title, chip = row.locator("strong").bounding_box(), row.locator(".chip").bounding_box()
+                assert title["width"] >= 150 and chip["y"] >= title["y"] + title["height"], (title, chip)
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            finally:
+                browser.close()
+    finally:
+        rig.close()

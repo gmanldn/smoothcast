@@ -39,6 +39,15 @@ the runner process's peak-RSS delta after a warm-up, not a peak for every child
 process. The test also checks an owned descendant is killed while a bystander
 process stays alive.
 
+## Checks added on 2026-12-28
+
+- The probe also has a memory limit (#10331).
+- Each limit was removed on a scratch copy to see whether its test notices: output cap, cap off by
+  one, stderr tail, deadline, cancel while running, cancel as the child exits, killing the whole
+  process group, nesting limit and memory limit. The test for a cancel as the child exits did not
+  notice, so an exact one was added; the others did.
+- A probe stopped at a limit is not stored in the media index, and the next one runs again.
+
 ## Remaining evidence
 
 Windows and macOS native evidence is unavailable in this Linux run. Cold-cache

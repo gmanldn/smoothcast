@@ -29,6 +29,7 @@ def _doc(status, tests):
     ("import pytest\n@pytest.mark.skip\ndef test_x():\n    pass\n", "is skipped"),
     ("import pytest\n@pytest.mark.skipif(True, reason='r')\ndef test_x():\n    pass\n", "is skipped"),
     ("import pytest\ndef test_x():\n    pytest.skip('later')\n", "is skipped"),
+    ("from gate import SKIP_UNLESS_PERF\npytestmark = [SKIP_UNLESS_PERF]\ndef test_x():\n    pass\n", "skipped as a module"),
     ("import pytest\npytestmark = pytest.mark.skip\ndef test_x():\n    pass\n", "skipped as a module"),
     ("import pytest\npytest.importorskip('nope')\ndef test_x():\n    pass\n", "skipped as a module"),
 ])

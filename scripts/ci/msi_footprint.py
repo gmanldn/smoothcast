@@ -187,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
-        result = run(args.candidate_dir, args.report, commit=os.environ.get("GITHUB_SHA", "local"))
+        result = run(args.candidate_dir, args.report, commit=smoke.source_commit(os.environ, "local"))
     except Exception as exc:  # noqa: BLE001
         result = {"ok": False, "steps": {"preflight": {"status": "fail", "detail": str(exc)[:600]}}}
         args.report.parent.mkdir(parents=True, exist_ok=True)

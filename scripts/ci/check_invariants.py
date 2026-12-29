@@ -54,7 +54,8 @@ def _disabled_guard(scopes: list[ast.AST]) -> bool:
             elif (isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name)
                   and statement.target.id == "pytestmark" and statement.value is not None):
                 marks.append(statement.value)
-        if any(_name(part) in _DISABLED_MARKS for mark in marks for part in ast.walk(mark)):
+        if any(_name(part) in _DISABLED_MARKS or _name(part).startswith("SKIP_UNLESS_")  # a shared gate
+               for mark in marks for part in ast.walk(mark)):
             return True
     return any(isinstance(part, ast.Call) and _name(part.func) in _DISABLED_CALLS
                for part in ast.walk(scopes[-1]))

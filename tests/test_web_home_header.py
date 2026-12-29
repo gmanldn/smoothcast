@@ -518,7 +518,7 @@ def test_masthead_tagline_has_equal_dash_gaps_and_optical_alignment(server, sche
                     reason="explicit opt-in: installed Playwright Chromium")
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_enlarged_text_keeps_the_stacked_wordmark_clear_of_donate(server, scheme):
-    """Issue 10075: at 200% text the wordmark must not run under Donate on narrow phones."""
+    """At 200% text the title and whole tagline words fit beside Donate (#10174)."""
     from playwright.sync_api import sync_playwright
 
     origin = f"http://127.0.0.1:{server.server_address[1]}"
@@ -536,7 +536,7 @@ def test_enlarged_text_keeps_the_stacked_wordmark_clear_of_donate(server, scheme
                 document.getElementById("dashboard").hidden = false;
                 document.documentElement.style.fontSize = "200%";
             }""")
-            for width in (320, 360, 361, 390, 400, 401, 406, 410):
+            for width in (320, 360, 361, 390, 400, 401, 406, 410, 411, 430, 480, 559, 560, 561):
                 page.set_viewport_size({"width": width, "height": 900})
                 result = page.locator("#appBar").evaluate("""bar => {
                     const box = s => bar.querySelector(s).getBoundingClientRect();
@@ -545,14 +545,128 @@ def test_enlarged_text_keeps_the_stacked_wordmark_clear_of_donate(server, scheme
                     return {titleRight: title.getBoundingClientRect().right,
                             taglineRight: box(".site-tagline").right,
                             donateLeft: box("#donateButton").left,
+                            brandHeight: box(".brand").height, barHeight: bar.getBoundingClientRect().height,
                             overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
                 }""")
                 case = (scheme, width, result)
                 assert result["titleRight"] <= result["donateLeft"] + 1, case
                 assert result["taglineRight"] <= result["donateLeft"] + 1, case
                 assert result["overflow"] <= 1, case
+                assert result["brandHeight"] <= result["barHeight"], case
                 words = page.locator("#appBar .site-tagline").evaluate(_WORD_LINES)
                 assert words == [1, 1], (case, words)
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+def test_masthead_layout_follows_the_text_size_not_only_the_screen_width(server):
+    """Issue 10174: enlarged text stacks the tagline at any width that has no room beside the wordmark."""
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(java_script_enabled=False, service_workers="block",
+                                    reduced_motion="reduce")
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                document.getElementById("dashboard").hidden = false;
+            }""")
+
+            def measure(width, percent):
+                page.set_viewport_size({"width": width, "height": 900})
+                page.evaluate("size => {document.documentElement.style.fontSize = size + '%'}", percent)
+                result = page.locator("#appBar").evaluate("""bar => {
+                    const box = s => bar.querySelector(s).getBoundingClientRect();
+                    const text = document.createRange();
+                    text.selectNodeContents(bar.querySelector("h1"));
+                    const title = text.getBoundingClientRect(), tagline = box(".site-tagline");
+                    const frame = bar.getBoundingClientRect();
+                    return {stacked: tagline.left <= title.left + 1, height: frame.height,
+                            brand: box(".brand").height, titleRight: title.right, taglineRight: tagline.right,
+                            donateLeft: box("#donateButton").left,
+                            above: frame.top - Math.min(box("h1").top, tagline.top),
+                            below: Math.max(box("h1").bottom, tagline.bottom) - frame.bottom,
+                            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+                }""")
+                result["words"] = page.locator("#appBar .site-tagline").evaluate(_WORD_LINES)
+                return result
+
+            for width in (411, 430, 480, 559, 560, 561, 680, 760):
+                usual = measure(width, 100)
+                assert not usual["stacked"], (width, usual)  # the default header is unchanged
+                for percent in (130, 150, 200):
+                    result = measure(width, percent)
+                    case = (width, percent, result)
+                    assert result["words"] == [1, 1], case
+                    assert result["titleRight"] <= result["donateLeft"] + 1, case
+                    assert result["taglineRight"] <= result["donateLeft"] + 1, case
+                    assert result["overflow"] <= 1, case
+                    assert result["height"] == usual["height"], case
+                    assert result["brand"] <= result["height"], case
+                    assert result["above"] <= 1 and result["below"] <= 1, case
+                assert result["stacked"], case
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+def test_enlarged_text_never_scrolls_a_desktop_room_sideways(server):
+    """Issue 10229: from 761px up, enlarged text must fit the header instead of widening the page."""
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(java_script_enabled=False, service_workers="block", reduced_motion="reduce")
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                const dashboard = document.getElementById("dashboard");
+                dashboard.hidden = false;
+                dashboard.setAttribute("data-room-blade", "queuePanel");
+                document.getElementById("updateBtn").textContent = "Update available";
+                document.getElementById("barNowTitle").textContent = "A long currently playing title";
+            }""")
+            for percent in (150, 200):
+                page.evaluate("size => {document.documentElement.style.fontSize = size + '%'}", percent)
+                for update, playing in ((False, False), (True, False), (False, True), (True, True)):
+                    page.evaluate("""([update, playing]) => {
+                        document.getElementById("updateBtn").hidden = !update;
+                        document.getElementById("barNow").hidden = !playing;
+                    }""", [update, playing])
+                    for width in (761, 800, 900, 960, 961, 1024, 1200, 1300, 1440):
+                        page.set_viewport_size({"width": width, "height": 900})
+                        result = page.locator("#appBar").evaluate("""bar => {
+                            const rect = n => {const r = n.getBoundingClientRect();
+                                return {left:r.left, right:r.right, top:r.top, bottom:r.bottom}};
+                            const text = document.createRange();
+                            text.selectNodeContents(bar.querySelector("h1"));
+                            const controls = [...bar.querySelectorAll("#donateButton,#homeButton,#updateBtn,#barNow")]
+                                .filter(n => !n.hidden && getComputedStyle(n).display !== "none");
+                            return {title: rect(text), tagline: rect(bar.querySelector(".site-tagline")),
+                                controls: controls.map(rect),
+                                overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+                        }""")
+                        case = (percent, update, playing, width, result)
+                        assert result["overflow"] <= 1, case
+                        for text in (result["title"], result["tagline"]):
+                            for control in result["controls"]:
+                                assert (text["right"] <= control["left"] + 1 or control["right"] <= text["left"] + 1
+                                        or text["bottom"] <= control["top"] + 1
+                                        or control["bottom"] <= text["top"] + 1), case
         finally:
             browser.close()
 

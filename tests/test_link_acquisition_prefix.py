@@ -12,6 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import link_acquisition as la  # noqa: E402
+import link_worker_stand_in
 import magnet_sources
 import tracker_book
 import torrent_frontier as tf  # noqa: E402
@@ -176,7 +177,7 @@ else:
     monkeypatch.setattr(la.shutil, "disk_usage", lambda path: SimpleNamespace(free=64 * 1024**3))
     provider = la.CommandProvider(("magnet",))
     provider.launcher = _script(tmp_path / "launcher", '#!/bin/sh\nexec "$@"\n')
-    provider.probe = _script(tmp_path / "ffprobe", "#!/bin/sh\necho video\n")
+    provider.probe = _script(tmp_path / "ffprobe", "#!/bin/sh\necho '{\"streams\": [{\"codec_type\": \"video\"}]}'\n")
     provider.tools["magnet"] = aria2c
     monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
     directory = tmp_path / "job"
@@ -204,7 +205,8 @@ def test_the_prefix_is_read_from_the_control_file_aria2_writes(tmp_path, monkeyp
     identity = hashlib.sha1(info).hexdigest()
     relative = Path("movie.mp4") if folder is None else Path(folder, "movie.mp4")
 
-    def run(_tool, args, directory, _cancelled, _progress, _deadline, watch=None, needed=0):
+    def run(_tool, args, directory, _cancelled, _progress, _deadline, watch=None, needed=0,
+            retune=None, started=None):
         if "--bt-metadata-only=true" in args:
             (directory / (identity + ".torrent")).write_bytes(b"d4:info" + info + b"e")
             return
@@ -224,9 +226,9 @@ def test_the_prefix_is_read_from_the_control_file_aria2_writes(tmp_path, monkeyp
     provider.launcher = provider.probe = "unused"
     provider.tools["magnet"] = "aria2c"
     monkeypatch.setattr(provider, "capabilities", lambda: {"magnet": True})
-    monkeypatch.setattr(provider, "_run", run)
-    monkeypatch.setattr(la.subprocess, "run",
-                        lambda *a, **k: SimpleNamespace(returncode=0, stdout=b"video\n"))
+    link_worker_stand_in.install(monkeypatch, provider, run)
+    monkeypatch.setattr(la.media_probe_runner, "_ffprobe_cancellable",
+                        lambda *a, **k: SimpleNamespace(returncode=0, stdout='{"streams": [{"codec_type": "video"}]}'))
     frontier = []
 
     path = provider.acquire(la.Source("magnet", identity), tmp_path, lambda stage: None,

@@ -79,7 +79,8 @@ def test_occasional_features_are_not_loaded_at_daemon_import():
                 "portal_browser_ranges", "portal_route_label", "portal_share_files", "torrent_intake", "upload_probe",
                 "cast_receiver_subtitles", "streamer", "transcript_tv",
                 "magnet_settings_view", "stremio_addons", "stremio_addons_view",
-                "link_acquisition", "youtube_order", "portal_float_transport", "magnet_sources", "magnet_cache")
+                "link_acquisition", "youtube_order", "portal_float_transport", "magnet_sources", "magnet_cache",
+                "xml.etree.ElementTree", "zipfile", "argparse")
     script = ("import sys\nimport sc_core_daemon\n"
               f"print([m for m in {deferred!r} if m in sys.modules])\n")
     result = subprocess.run([sys.executable, "-B", "-c", script], cwd=ROOT / "src",

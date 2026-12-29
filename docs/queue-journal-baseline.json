@@ -1,5 +1,6 @@
 {
   "schema": 1,
+  "date": "2026-12-27",
   "runner": "local",
   "profile": {
     "machine": "x86_64",

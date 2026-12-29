@@ -360,6 +360,8 @@ class SpeechEngine:
     def keep_whole(self) -> bool:
         """Keep a running transcript and request full coverage; False if none."""
         with self._lock:
+            if not self._full and self._child is not None and self._analysis is not None:
+                self._analysis.begin_full_stage()
             self._full = self._child is not None
             full = self._full
         if full:

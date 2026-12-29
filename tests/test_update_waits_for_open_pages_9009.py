@@ -82,6 +82,39 @@ def test_the_limit_releases_the_restart_even_as_newer_builds_arrive(logged):
     assert logged.count("Update bounce no longer deferred: reason=page_open_limit") == 1
 
 
+def test_playback_and_transfers_pause_the_page_hold(logged):
+    """#9045, owner 28 Dec: a page keeps its idle hour when a film ends, and gets no more than that."""
+    clock, live = Clock(), [False]
+    runner, inner, quits = _runner(clock, lambda: True, busy=lambda: live[0])
+
+    def run(seconds):
+        for _ in range(seconds // 60):
+            clock.now += 60
+            runner.check()
+
+    runner.check()
+    run(1800)
+    for _ in range(2):  # two films: each pauses the hour, neither refills it
+        live[0] = True
+        runner.check()
+        run(3 * 3600)
+        live[0] = False
+        runner.check()
+        run(600)
+        assert quits == []
+    inner.check = lambda: {"discovery_failed": True}  # nothing advances, the page still waits
+    live[0] = True
+    run(3 * 3600)
+    live[0] = False
+    run(60)
+    inner.check = lambda: None
+    run(480)
+    assert quits == []
+    run(120)
+    assert quits == [TIP]
+    assert logged.count("Update bounce no longer deferred: reason=page_open_limit") == 1
+
+
 def test_the_limit_never_restarts_over_a_cast():
     clock, casting = Clock(), [False]
     runner, _, quits = _runner(clock, lambda: True, busy=lambda: casting[0])
@@ -194,6 +227,25 @@ def test_a_page_seen_closed_gives_the_next_page_a_full_hold():
     opened[0], casting[0] = True, False
     assert runner.check()["bounce_blocked"] == "page_open"
     assert quits == []
+
+
+def test_a_page_closed_while_a_newer_build_waits_for_the_cast_still_ends_its_hold(logged):
+    """A build that arrives mid-cast cannot be prepared yet; the closed page must be noticed anyway."""
+    clock, opened, casting = Clock(), [True], [False]
+    runner, inner, quits = _runner(clock, lambda: opened[0], busy=lambda: casting[0])
+    runner._prepare = lambda tip: True
+    assert runner.check()["bounce_blocked"] == "page_open"
+    casting[0], inner.tip = True, "d" * 40
+    opened[0] = False
+    runner.check()
+    assert any("reason=prepare_busy" in line for line in logged)
+    clock.now += 2 * LIMIT
+    opened[0], casting[0] = True, False
+    assert runner.check()["bounce_blocked"] == "page_open"
+    assert quits == []
+    clock.now += LIMIT  # the new page's hold is bounded too
+    runner.check()
+    assert quits == ["d" * 40]
 
 
 @pytest.mark.parametrize("blocked, interval", [("page_open", 30), ("uptime", 10)])

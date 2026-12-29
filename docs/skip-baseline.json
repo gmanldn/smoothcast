@@ -1,8 +1,9 @@
 {
   "platform": 272,
-  "missing tool": 675,
-  "missing display": 4,
-  "hardware": 0,
+  "missing tool": 680,
+  "missing display": 5,
+  "hardware": 2,
   "flaky": 0,
-  "other": 81
+  "opt-in": 70,
+  "other": 3
 }

@@ -44,6 +44,23 @@ def absolute_encoded_position(
     return min(position, duration) if duration > 0 else position
 
 
+def stopped_short(offset: float, encoded: float, duration: float, *, speed: float = 1.0,
+                  clean: bool = False, estimated: bool = False) -> float | None:
+    """Source second where a stream ended clearly before its source did, or None (#8953).
+
+    ``clean``: the converter reached what it took for the end of its source, so a small
+    gap is only an imprecise length, and an ``estimated`` length proves nothing. One
+    that was ended leaves no such doubt, so ten seconds are enough.
+    """
+    end = absolute_encoded_position(offset, encoded, speed=speed)
+    if not encoded or end is None or not math.isfinite(duration) or duration <= 0:
+        return None
+    if clean and estimated:
+        return None
+    slack = max(60.0, duration * 0.1) if clean else 10.0
+    return end if duration - end > slack else None
+
+
 def playback_ended(previous: str, current: str, *, has_session: bool, busy: bool) -> bool:
     """The device, not the encoder/catt CLI, decides playback completion."""
     return has_session and not busy and previous in PLAYING_STATES and current == "IDLE"

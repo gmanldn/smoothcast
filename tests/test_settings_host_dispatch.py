@@ -492,6 +492,27 @@ def test_guest_audio_write_needs_room_write(server):
     assert refused.value.status == 403 and not window.saved
 
 
+@pytest.mark.parametrize("preset", ["house_guest", "view_only"])
+def test_each_setting_under_each_room_preset_a_guest_can_hold(preset):
+    """#9396: house guests write every audio setting and no other; view-only guests write none."""
+    import room_policy
+    window = _window(is_host=False)
+    window._portal = SimpleNamespace(server=_HostServer(False, room_policy.capabilities_for(preset)))
+    written, refused = set(), set()
+    for name, value in settings_catalog.host_setting_values({}).items():
+        saves = len(window.saved)
+        try:
+            window._portal_handle("settings_update", {"_portal_auth_key": "a" * 64, "key": name, "value": value})
+        except portal_host_ops.PortalRequestError as denied:
+            assert denied.status == 403 and len(window.saved) == saves, (name, denied)
+            refused.add(name)
+        else:
+            assert len(window.saved) > saves, name
+            written.add(name)
+    assert written == (settings_catalog.AUDIO_KEYS if preset == "house_guest" else set())
+    assert written | refused == set(settings_catalog.HOST_CONTROLS)
+
+
 def test_the_guest_audio_keys_are_exactly_the_audio_group_and_the_page_knows_them_all():
     import re
 
@@ -530,3 +551,25 @@ def test_the_guest_audio_keys_are_exactly_the_audio_group_and_the_page_knows_the
     with open(source, encoding="utf-8") as handle:
         pattern = re.compile(re.search(r"const GUEST_AUDIO_KEY=/(.*)/;", handle.read()).group(1))
     assert {key for key in settings_catalog.HOST_CONTROLS if pattern.match(key)} == settings_catalog.AUDIO_KEYS
+
+
+def test_a_saved_sound_setting_is_announced_in_the_room_status_at_once():
+    """#10336: every other open page learns of it from the status it already reads."""
+    window = _window()
+    window._publish_portal_status()
+
+    def save(key, value):
+        window._portal_handle("settings_update", {"_portal_auth_key": "a" * 64, "key": key, "value": value})
+        version, published = window._portal_status.peek()
+        return version, published["audio_revision"]
+
+    before, first = window._portal_status.peek()[0], window._portal_status.peek()[1]["audio_revision"]
+    version, revision = save("compressor_preset", "warm")
+    assert version > before and revision != first
+    published = []
+    publish, window._publish_portal_status = window._publish_portal_status, lambda: published.append(1)
+    assert save("auto_shutdown", True) == (version, revision)
+    assert save("density", "compact") == (version, revision)
+    assert not published, "a host-only save is not announced, not even by an earlier status"
+    window._publish_portal_status = publish
+    assert save("eq_bypass", True)[1] not in {first, revision}

@@ -4,8 +4,12 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import agent
+
+pytestmark = pytest.mark.usefixtures("no_live_pull_requests")
 
 
 def _setup(monkeypatch, candidates):

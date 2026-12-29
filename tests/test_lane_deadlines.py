@@ -97,10 +97,12 @@ def test_every_lane_with_observed_successes_is_mapped_to_a_workflow_job():
 
 @pytest.mark.parametrize("lane", sorted(ld.load()["lanes"]))
 def test_workflow_deadlines_leave_a_diagnostic_record(lane):
+    """Check mapped lanes against deadlines; retired lanes must be allowlisted explicitly."""
     workflows = _workflows()
     mapped = ld.job_lanes(workflows)
     if lane not in mapped:
-        pytest.skip("matrix-named lane; its job deadline is checked through the named jobs")
+        assert lane in ld.UNMAPPED_OK, f"observed lane {lane!r} has no workflow job deadline"
+        return
     file, job_id = mapped[lane]
     assert ld.workflow_problems(workflows[file]["jobs"][job_id], ld.load()["lanes"][lane], lane) == []
 

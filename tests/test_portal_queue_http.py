@@ -178,3 +178,31 @@ def test_play_key_routes_through_the_receipt_and_rejects_a_malformed_key():
         host, "participant", "play_key", {"action": "play_key", "key": "../x"})
     assert reply == portal_queue_http.QueueReply(400, "That search result is not valid")
     assert not host.calls
+
+
+def test_neighbour_move_needs_no_position_and_carries_moved():
+    for moved in (True, False):
+        host = FakePortalHost(result=(202, portal_queue_http.MoveNotice("reply", moved, 7)))
+        reply = portal_queue_http.dispatch_queue_edit(
+            host, "p", "queue_move", {"id": "q1", "before_id": "q2", "queue_command_id": "c"})
+        assert (reply.status, reply.message, reply.moved, reply.revision) == (202, "reply", moved, 7)
+
+
+def test_neighbour_choices_are_ordered_nearest_first():
+    neighbours = portal_queue_http.move_neighbours
+    assert neighbours({"id": "x", "before_id": "c", "prev_id": "b", "next_id": "d"}) == [
+        ("before", "c"), ("after", "b"), ("before", "d")]
+    assert neighbours({"id": "x", "after_id": "b", "prev_id": "a", "next_id": None}) == [
+        ("after", "b"), ("after", "a")]
+
+
+def test_malformed_neighbour_moves_are_rejected_before_dispatch():
+    host = FakePortalHost()
+    for fields in ({"before_id": "q2", "after_id": "q3"}, {"before_id": "q2", "position": 0},
+                   {"prev_id": "q2"}, {"before_id": None}, {"before_id": "q1"}, {"before_id": 2},
+                   {"after_id": ""}, {"after_id": "x" * 65}, {"after_id": "q2", "next_id": "q1"}):
+        assert portal_queue_http.dispatch_queue_edit(
+            host, "p", "queue_move", {"id": "q1", **fields}).status == 400, fields
+    assert portal_queue_http.dispatch_queue_edit(
+        host, "p", "queue_move", {"ids": ["q1"], "direction": "later", "before_id": "q2"}).status == 400
+    assert not host.calls

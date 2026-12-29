@@ -21,7 +21,7 @@ def _fixture(kind: str) -> tuple[acquisition.Source, str]:
     url = os.environ.get(prefix + "_URL", "")
     expected = os.environ.get(prefix + "_SHA256", "")
     if not url or not expected:
-        pytest.skip(f"set {prefix}_URL and {prefix}_SHA256 for this fixture")
+        pytest.skip(f"opt-in fixture: set {prefix}_URL and {prefix}_SHA256 for this fixture")
     if len(expected) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in expected):
         pytest.fail(f"{prefix}_SHA256 must be a full SHA-256 hex digest")
     try:

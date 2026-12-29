@@ -10,18 +10,13 @@ import threading
 import time
 from typing import Any
 
-from async_jobs import UserFacingError
+from async_jobs import UserFacingError as UserFacingError
 import media_tools
+from media_probe_slots import (  # noqa: F401 - callers use these through this module
+    _PLAYBACK_SLOT, BUSY, SLOT_WAIT_SECONDS, ProbeBusy, StreamError, StreamPreparationError, _slot,
+    in_background)
 import process_identity
 import task_runtime
-
-
-class StreamError(RuntimeError):
-    pass
-
-
-class StreamPreparationError(StreamError, UserFacingError):
-    """An expected playback preparation failure with copy safe to display."""
 
 
 MAX_JSON_DEPTH = 16
@@ -46,6 +41,19 @@ def check_json_shape(data: object, max_depth: int = MAX_JSON_DEPTH,
             stack.extend((child, depth + 1) for child in value.values())
         elif isinstance(value, list):
             stack.extend((child, depth + 1) for child in value)
+
+
+_INDEX_ENTRY_BYTES = 24  # FFmpeg's size for one frame in a stream's index
+UNREADABLE = "This file can't be read. It may be damaged."
+
+
+def check_index(data: dict) -> None:
+    """Refuse a file the probe could not fully read within its memory limit, before anything plays it."""
+    streams = [s for s in data.get("streams") or () if isinstance(s, dict)]
+    counts = {n: int(s["nb_frames"]) for n, s in enumerate(streams) if str(s.get("nb_frames", "")).isdecimal()}
+    if (sum(counts.values()) * _INDEX_ENTRY_BYTES > media_tools.PROBE_BLOCK_BYTES
+            and any("start_time" not in streams[n] for n in counts)):
+        raise StreamPreparationError(UNREADABLE, code="media.probe_failed")
 
 
 def _env_limit(name: str, default: int) -> int:
@@ -107,10 +115,20 @@ def _drain_scoped(stream, sink: bytearray, cap: int, tail: bool, over: threading
 
 
 def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: float = 30,
-                         max_stdout: int | None = None, max_stderr: int | None = None):
-    """Run FFprobe as a killable child with bounded output, deadline and reaping."""
+                         max_stdout: int | None = None, max_stderr: int | None = None,
+                         cwd: str | os.PathLike[str] | None = None):
+    """Run FFprobe as a killable child with bounded memory, output, deadline and reaping.
+
+    At most two background probes and one for playback run at once; *timeout* starts after the wait.
+    """
     if cancel.is_set():
         raise StreamError("Next-item prewarm cancelled")
+    with _slot(_PLAYBACK_SLOT, SLOT_WAIT_SECONDS, cancel):
+        return _run_bounded(args, cancel, timeout, max_stdout, max_stderr, cwd)
+
+
+def _run_bounded(args: list[str], cancel: threading.Event, timeout: float, max_stdout: int | None,
+                 max_stderr: int | None, cwd: str | os.PathLike[str] | None):
     cap_out = MAX_STDOUT_BYTES if max_stdout is None else max_stdout
     cap_err = MAX_STDERR_TAIL if max_stderr is None else max_stderr
     kwargs: dict[str, Any] = {}
@@ -118,11 +136,12 @@ def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: floa
         kwargs["start_new_session"] = True
     try:
         proc = subprocess.Popen(
-            args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            media_tools.limited_probe(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
             env=process_identity.tagged_environment("probe"), **kwargs,
         )
     except OSError as exc:
         raise StreamError(f"ffprobe could not be started: {exc}") from exc
+    media_tools.limit_memory(proc, media_tools.probe_memory(os.path.join(cwd or "", args[-1])))
     setattr(proc, "_sc_group", bool(kwargs))
     out, err, over = bytearray(), bytearray(), threading.Event()
     runtime = task_runtime.shared()
@@ -231,6 +250,7 @@ def _run_ffprobe_json(input_name: str, *, cancel: threading.Event | None,
         if not isinstance(data, dict):
             raise ValueError("ffprobe JSON is not an object")
         check_json_shape(data)
+        check_index(data)
     except (ValueError, TypeError, AttributeError, ArithmeticError, RecursionError) as exc:
         # ffprobe output is untrusted (damaged file, replaced binary): any
         # malformed shape is one clear error, never a crash in the GTK thread.

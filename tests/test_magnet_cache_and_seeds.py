@@ -18,6 +18,8 @@ def _addon_rows(monkeypatch, la, answer):
     addon = {"url": "https://streams.example.org/manifest.json", "on": True, "manifest": {
         "id": "x", "name": "Fixture", "version": "", "search": [], "stream": {"types": ["movie"], "prefixes": []}}}
     monkeypatch.setattr(la.stremio_addons.Registry, "active", lambda self: [addon])
+    # "Sintel" is also a pinned publisher title: keep that lane, and its fetch, out of addon tests.
+    monkeypatch.setattr(la, "_WEBTORRENT_FILMS", ())
     monkeypatch.setattr(la.CommandProvider, "_addon_lane",
                         lambda self, text, addons, cancelled, on_source, cap: lambda: (answer(), True))
 
@@ -372,6 +374,9 @@ def test_streamed_refresh_that_cannot_run_keeps_held_rows_as_incomplete(monkeypa
     payload = la.magnet_search_response(found)
     assert payload["incomplete"] is True
     assert ("busy" if failure == "busy" else "did not answer") in payload["discovery_error"]
+    # Held rows are not a check: the answer says what this attempt reached (#10384).
+    assert payload["magnet_coverage"] == {
+        "webtorrent": "not_applicable", "addons": "not_searched" if failure == "busy" else "incomplete"}
 
 
 @pytest.mark.parametrize("change", ["policy", "expiry", "revoked"])
@@ -387,6 +392,17 @@ def test_streamed_refresh_failure_never_returns_rows_no_longer_allowed(monkeypat
     with pytest.raises(la.LinkError) as refused:
         warm["search"]()
     assert refused.value.status == (403 if change == "revoked" else 502)
+
+
+def test_held_rows_are_not_shown_once_the_host_s_magnet_search_is_off(monkeypatch, tmp_path):
+    """#9443: this 503 is the permission and sandbox gate, not an outage, so nothing held is replayed."""
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    monkeypatch.setattr(la.CommandProvider, "magnet_search_available", lambda self: False)
+    with pytest.raises(la.LinkError) as refused:
+        warm["search"]()
+    assert refused.value.status == 503 and warm["events"] == []
 
 
 def test_revoked_or_reconfigured_streamed_search_emits_no_held_rows(monkeypatch, tmp_path):
@@ -478,3 +494,33 @@ def test_refresh_does_not_emit_addon_rows_after_policy_change(monkeypatch, tmp_p
     assert la._MAGNET_CACHE.lookup(fresh["id"]) is None
     assert la._MAGNET_SEARCH_SLOT.acquire(blocking=False)
     la._MAGNET_SEARCH_SLOT.release()
+
+
+def test_publisher_retry_bounded_backoff_and_recovery():
+    from magnet_cache import PublisherRetry
+
+    now = [100.0]
+    retry = PublisherRetry(clock=lambda: now[0])
+    for delay in (15, 30, 60, 120, 120):
+        assert retry.ready("one")
+        retry.failed("one")
+        assert retry.ready("other")
+        now[0] += delay - 0.01
+        assert not retry.ready("one")
+        now[0] += 0.01
+        assert retry.ready("one")
+    retry.succeeded("one")
+    retry.failed("one")
+    now[0] += 15
+    assert retry.ready("one")
+
+
+def test_publisher_retry_state_has_a_hard_bound():
+    from magnet_cache import PublisherRetry
+
+    retry = PublisherRetry(clock=lambda: 100.0)
+    for i in range(17):
+        retry.failed(str(i))
+    assert retry.ready("0")
+    assert not retry.ready("1")
+    assert not retry.ready("16")

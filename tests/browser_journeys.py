@@ -21,6 +21,8 @@ import time
 from types import SimpleNamespace
 from typing import Callable, Iterator
 
+import pytest
+
 import portal
 import portal_commands
 import portal_host_folders
@@ -36,6 +38,8 @@ from test_portal import PortalRig
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"  # the existing browser-smoke opt-in
 OPT_IN = os.environ.get(OPT_IN_ENV) == "1"
 SKIP_REASON = f"MAJOR-release browser journey: set {OPT_IN_ENV}=1 (run scripts/ci/major_browser_smoke.py)"
+# The one gate for these journeys: add it to ``pytestmark`` instead of repeating the condition.
+SKIP_UNLESS_BROWSER_SMOKE = pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)
 DURATION = 600.0
 # Declared states of a hermetic room, not failures: the pre-join session probe,
 # and no updater or mesh attached. Anything else >= 400 fails the journey.
@@ -174,7 +178,9 @@ class RoomHost(PortalQueueMixin):
             if action == "settings_update":
                 key, value = portal.settings_catalog.validate_host_setting(
                     payload.get("key"), payload.get("value"))
-                self.settings[key] = value
+                # As the real room answers: stored EQ bands and language overrides read back as text.
+                self.settings[key] = portal.settings_catalog.host_setting_values(
+                    {key: value, "portal_port_custom": True})[key]
                 if key == "color_scheme":
                     self.settings["auto_theme"] = False
                 self._changed()
@@ -238,6 +244,7 @@ class RoomHost(PortalQueueMixin):
             "queue": self._portal_queue_status(), "queue_total": len(self.queue),
             "queue_revision": self._portal_observe_queue(),
             "queue_playing_id": playing_queue_id(self.queue, self.now_playing),
+            "audio_revision": portal.settings_catalog.audio_values_revision(self.settings),
         }
 
     def _changed(self) -> None:

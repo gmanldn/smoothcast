@@ -37,6 +37,7 @@ import unicodedata
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 from typing import Callable
+import media_probe_runner
 import media_tools
 import find_extras
 import magnet_sources
@@ -112,7 +113,26 @@ def _release_search_slot() -> None:
 
 
 _MAGNET_CACHE = magnet_cache.Cache()
-NO_STREAM_ADDON = "No addon that lists torrents is installed. The host can add one in Settings, under Addons."
+NO_STREAM_ADDON = ("No addon that lists torrents is installed. No reviewed built-in title matches this query. "
+                   "The host can add an authorised source in Settings, under Addons.")
+NO_SOURCE_ON = ("No addon that lists torrents is installed, and reviewed open films are switched off. "
+                "The host can change both in Settings, under Magnets.")
+
+# Reviewed open-film metadata from https://webtorrent.io/free-torrents.
+# Neither the search term nor an addon response can change these origins or hashes.
+_WEBTORRENT_FILMS = (
+    ("Big Buck Bunny", "big-buck-bunny", "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c"),
+    ("Cosmos Laundromat", "cosmos-laundromat", "c9e15763f722f23e98a29decdfae341b98d53056"),
+    ("Sintel", "sintel", "08ada5a7a6183aae1e09d831df6748d566095a10"),
+    ("Tears of Steel", "tears-of-steel", "209c8226b299b308beaf2b9cd3fb49212dbd13ec"),
+)
+
+
+def _publisher_matches(text):
+    terms = set(re.findall(r"[^\W_]+", text.casefold()))
+    return tuple(entry for entry in _WEBTORRENT_FILMS
+                 if terms and terms.issubset(set(re.findall(r"[^\W_]+", entry[0].casefold()))))
+
 # Live length resolution has its own bounded capacity; guest discovery cannot
 # starve the current playback metadata. All existing isolation gates still apply.
 _DURATION_SLOT = threading.BoundedSemaphore(1)
@@ -122,10 +142,11 @@ _TITLE_DURATION_SLOT = threading.BoundedSemaphore(2)
 
 
 class LinkError(ValueError):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, *, magnet_coverage: dict[str, str] | None = None):
         super().__init__(message)
         self.status = status
         self.message = message
+        self.magnet_coverage = magnet_coverage
 
 
 class OversizedResponse(LinkError):
@@ -136,9 +157,21 @@ class OversizedResponse(LinkError):
 
 
 class MagnetSearchResults(list):
-    """Magnet rows, and whether every addon that was asked gave an answer."""
+    """Magnet rows, and whether every applicable source gave an answer."""
     complete: bool = True
     reason: str = ""   # why nothing fresh came at all; empty when only some addons failed
+    coverage: dict[str, str] | None = None
+
+
+def _magnet_coverage(have_addons: bool, have_publisher: bool, state: str = "not_searched",
+                     *, publisher_on: bool = True) -> dict[str, str]:
+    """Fixed public family names only; no addon addresses, keys or history."""
+    return {"webtorrent": "switched_off" if not publisher_on else state if have_publisher else "not_applicable",
+            "addons": state if have_addons else "not_configured"}
+
+
+def _source_coverage(rows: list, complete: bool) -> str:
+    return "searched" if complete else "partial" if rows else "incomplete"
 
 
 def season_groups(results: list[dict]) -> list[dict]:
@@ -203,6 +236,8 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
     guide = stremio_addons.guide_for(query) if isinstance(query, str) else None
     if guide:
         payload["episode_guide"] = guide
+    if source_coverage := getattr(results, "coverage", None):
+        payload["magnet_coverage"] = dict(source_coverage)
     if getattr(results, "complete", True) is False:
         payload["incomplete"] = True
         if reason := getattr(results, "reason", ""):
@@ -228,6 +263,8 @@ def magnet_discovery_response(search, query, kind, lookup, cancelled):
             if exc.status == 429 or not payload.get("metadata_coverage"):
                 raise
         payload["discovery_error"] = exc.message
+        if exc.magnet_coverage:
+            payload["magnet_coverage"] = dict(exc.magnet_coverage)
         return payload
     if cancelled():
         raise LinkError(403, guest_messages.ACCESS_REMOVED)
@@ -1012,6 +1049,21 @@ def catalogue_title_metadata(query: tuple, cancelled, *, provider=None) -> dict 
         _TITLE_DURATION_SLOT.release()
 
 
+_VERIFY_WAIT = 120.0  # nobody is waiting on a page, and a finished download is worth it
+_VERIFY_OUTPUT = 1024 * 1024  # a few short fields for each stream
+
+
+class _CancelledBy(threading.Event):
+    """The probe runner's cancel event, answered by a job's ``cancelled`` check."""
+
+    def __init__(self, cancelled: Callable[[], bool]):
+        super().__init__()
+        self._cancelled = cancelled
+
+    def is_set(self) -> bool:
+        return self._cancelled()
+
+
 class CommandProvider:
     """Real command adapters; only an owner-configured isolation launcher may run them.
 
@@ -1044,6 +1096,7 @@ class CommandProvider:
         self.kinds = frozenset(kinds)
         self._walks: dict[str, SearchWalk] = {}
         self._walk_lock = threading.Lock()
+        self._publisher_retry = magnet_cache.PublisherRetry()
         self.playback_state = None  # optional callable -> playback dict (#8193); None keeps defaults
 
     def _isolation_verified(self, kind: str) -> bool:
@@ -1192,7 +1245,7 @@ class CommandProvider:
         return self._search_verified("magnet", "curl", self.search_curl)
 
     def search_magnets(self, value: object, cancelled, on_source=None) -> list[dict]:
-        """Ask the host's Stremio addons (#9462); they are the whole magnet search."""
+        """Search reviewed open-film publishers and host addons independently (#10379)."""
         if not isinstance(value, str) or not 3 <= len(value.strip()) <= 200:
             raise LinkError(400, "Enter a search of 3 to 200 characters.")
         text = _search_text(value)
@@ -1205,8 +1258,12 @@ class CommandProvider:
                                     json.dumps(policy, sort_keys=True), stremio_addons.signature(addons))
 
         policy, addons, key = current()
-        if not any(addon["manifest"]["stream"] for addon in addons):
-            raise LinkError(503, NO_STREAM_ADDON)
+        publisher_on = policy["webtorrent"]
+        publisher_matches = _publisher_matches(text) if publisher_on else ()
+        have_addons = any(addon["manifest"]["stream"] for addon in addons)
+        coverage = _magnet_coverage(have_addons, bool(publisher_matches), publisher_on=publisher_on)
+        if not have_addons and not publisher_matches:
+            raise LinkError(503, NO_STREAM_ADDON if publisher_on else NO_SOURCE_ON, magnet_coverage=coverage)
         self._refresh_trackers()
         limit = policy["result_limit"]
         cached = _MAGNET_CACHE.get(key)
@@ -1219,7 +1276,10 @@ class CommandProvider:
         require_current()
         if cached is not None:
             if on_source is None:
-                return MagnetSearchResults(cached)
+                result = MagnetSearchResults(cached)
+                result.coverage = _magnet_coverage(have_addons, bool(publisher_matches), "cached",
+                                                   publisher_on=publisher_on)
+                return result
             # An explicit streamed Find is a refresh: show what is held, then ask again.
             on_source("retained", cached[:limit])
 
@@ -1232,6 +1292,7 @@ class CommandProvider:
                 return None
             kept = MagnetSearchResults(rows[:limit])
             kept.complete, kept.reason = False, reason
+            kept.coverage = dict(coverage)
             return kept
 
         try:
@@ -1239,29 +1300,86 @@ class CommandProvider:
         except LinkError as exc:
             kept = held(exc.message)
             if kept is None:
+                exc.magnet_coverage = dict(coverage)
                 raise
             return kept
+        sent: set[str] = set()
+
         def publish_current(source, rows):
             require_current()
-            on_source(source, rows)
+            fresh = []
+            for row in rows:
+                if len(sent) >= limit:
+                    break
+                if row["id"] not in sent:
+                    sent.add(row["id"])
+                    fresh.append(row.copy())
+            if fresh:
+                on_source(source, fresh)
 
+        publisher_scope = None
+        publisher_future = None
+        publisher_answer = None
+
+        def collect_publisher():
+            nonlocal publisher_answer
+            if (publisher_answer is None and publisher_future is not None
+                    and publisher_future.done() and not publisher_future.cancelled()):
+                publisher_answer = publisher_future.result() or ([], False)
+                if on_source is not None:
+                    publish_current("webtorrent", publisher_answer[0])
         try:
             require_current()
+            if publisher_matches:
+                runtime = task_runtime.shared()
+                publisher_scope = runtime.scope(deadline=6.0)
+                deadline = time.monotonic() + 5.5
+                scope = publisher_scope
+                publisher_future = runtime.submit("catalogue", scope, lambda worker_scope:
+                    self._publisher_results(publisher_matches,
+                                            lambda: cancelled() or worker_scope.revoked, deadline))
+            options = {"on_wait": collect_publisher} if publisher_matches and on_source is not None else {}
             rows, complete = self._addon_lane(
-                text, addons, cancelled, publish_current if on_source is not None else None, limit)()
+                text, addons, cancelled, publish_current if on_source is not None else None, limit, **options)()
+            addon_complete = complete
+            if have_addons:
+                coverage["addons"] = _source_coverage(rows, addon_complete)
+            publisher_complete = True
+            if publisher_matches:
+                # Independent bounded lane. Keep good addon results if the publisher
+                # fails, and prefer authenticated publisher identity for duplicate hashes.
+                publisher_rows, publisher_complete = [], False
+                if publisher_future is not None:
+                    wait([publisher_future], timeout=max(0.0, deadline - time.monotonic()))
+                    collect_publisher()
+                    if publisher_answer is not None:
+                        publisher_rows, publisher_complete = publisher_answer
+                require_current()
+                coverage["webtorrent"] = _source_coverage(publisher_rows, publisher_complete)
+                merged = {row["id"]: row for row in rows}
+                merged.update((row["id"], row) for row in publisher_rows)
+                rows = list(merged.values())
+                complete = complete and publisher_complete
         finally:
+            if publisher_scope is not None:
+                publisher_scope.cancel()
             _release_search_slot()
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if not rows and not complete:
-            silent = "Your addons did not answer. Try again shortly."
+            silent = ("Reviewed media sources did not answer. Try again shortly." if publisher_matches
+                      else "Your addons did not answer. Try again shortly.")
             kept = held(silent)
             if kept is not None:
                 return kept
-            raise LinkError(502, silent)
+            raise LinkError(502, silent, magnet_coverage=coverage)
         require_current()
         found = MagnetSearchResults(rows)
         found.complete = complete
+        found.coverage = dict(coverage)
+        if not publisher_complete:
+            found.reason = ("The reviewed open-film provider did not complete; some results may be missing."
+                            if addon_complete else "The reviewed open-film provider and some addons did not complete.")
         self._measure_seeds(found, policy, cancelled)
         require_current()
         found.sort(key=lambda row: find_query.title_order(text, row.get("title")))
@@ -1272,7 +1390,36 @@ class CommandProvider:
             _MAGNET_CACHE.discard(key)
         return found
 
-    def _addon_lane(self, text: str, addons: list[dict], cancelled, on_source, cap: int):
+    def _publisher_results(self, entries, cancelled, deadline):
+        """Authenticate only pinned open-film metainfo; never fetch media in Find."""
+        rows, complete = [], True
+        for title, slug, digest in entries:
+            if cancelled() or time.monotonic() >= deadline:
+                return rows, False
+            if not self._publisher_retry.ready(digest):
+                complete = False
+                continue
+            try:
+                raw = _https_fetch(self.launcher, str(self.search_curl),
+                                   f"https://webtorrent.io/torrents/{slug}.torrent",
+                                   2 * 1024**2, cancelled, deadline, redirects=0)
+                media = inspect_torrent(raw, digest)
+            except (LinkError, OSError) as exc:
+                if cancelled() or (isinstance(exc, LinkError) and exc.status == 403):
+                    return rows, False
+                self._publisher_retry.failed(digest)
+                complete = False
+                continue
+            if cancelled():
+                return rows, False
+            self._publisher_retry.succeeded(digest)
+            rows.append({"id": digest, "title": title, "size": media.size,
+                         "source": "WebTorrent · Blender Foundation", "kind": "film",
+                         "format": media.relative.suffix[1:].upper(),
+                         "seeders": None, "seed_provenance": "unknown"})
+        return rows, complete
+
+    def _addon_lane(self, text: str, addons: list[dict], cancelled, on_source, cap: int, *, on_wait=None):
         """Ask the host's Stremio addons on their own lane (#9462).
 
         Returns a call that waits for ``(rows, complete)``; it never raises for an
@@ -1319,11 +1466,23 @@ class CommandProvider:
                     if future is not None:
                         until = deadline + 1
                         future.add_done_callback(lambda _: arrived.put(None))
-                        try:
-                            while (batch := arrived.get(timeout=max(0.0, until - time.monotonic()))) is not None:
-                                relay(batch)
-                        except queue.Empty:
-                            pass
+                        while not cancelled():
+                            remaining = until - time.monotonic()
+                            if remaining <= 0:
+                                break
+                            if on_wait is not None:
+                                on_wait()
+                            try:
+                                batch = arrived.get(timeout=min(0.05, remaining) if on_wait is not None else remaining)
+                            except queue.Empty:
+                                if on_wait is not None:
+                                    continue
+                                break
+                            if batch is None:
+                                break
+                            relay(batch)
+                        if on_wait is not None:
+                            on_wait()
                         if future.done() and not future.cancelled():
                             result = future.result()
                             # Runtime.submit can return None after a worker failure
@@ -1562,6 +1721,32 @@ class CommandProvider:
             if process.stdout is not None:
                 process.stdout.close()
 
+    def _verify_media(self, path: Path, directory: Path, cancelled: Callable[[], bool]) -> None:
+        """Refuse a finished download that ffprobe cannot read as audio or video."""
+        # ffprobe receives a local file, with network protocols disabled.
+        stop = _CancelledBy(cancelled)
+        try:
+            result = media_probe_runner.in_background(
+                media_probe_runner._ffprobe_cancellable,
+                [str(self.launcher), str(self.probe), "-v", "error", "-protocol_whitelist", "file,pipe",
+                 "-show_entries", "stream=codec_type,nb_frames,start_time", "-of", "json", str(path)],
+                stop, timeout=30, max_stdout=_VERIFY_OUTPUT, cwd=directory, wait=_VERIFY_WAIT, stop=stop)
+            found = json.loads(result.stdout or "{}") if not result.returncode else {}
+            media_probe_runner.check_index(found)
+            kinds = {stream.get("codec_type") for stream in found.get("streams", ())}
+        except media_probe_runner.StreamError as error:
+            if cancelled():
+                raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED) from None
+            if isinstance(error, media_probe_runner.ProbeBusy):
+                raise LinkError(503, media_probe_runner.BUSY) from None
+            text = str(error)
+            raise LinkError(422, text if text == media_probe_runner.UNREADABLE
+                            else "The acquired media could not be verified.") from None
+        except (ValueError, TypeError, AttributeError, RecursionError):
+            raise LinkError(422, media_probe_runner.UNREADABLE) from None
+        if not {"audio", "video"} & kinds:
+            raise LinkError(422, "The acquired file has no readable audio or video stream.")
+
     def _download_at_live_limit(self, tool, args, live, control, directory, cancelled, progress,
                                 deadline, needed, **extra):
         """``_run`` the torrent download, restarting it when playback changes its limit (#10113).
@@ -1707,16 +1892,7 @@ class CommandProvider:
         stage("verifying")
         if cancelled():
             raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
-        # ffprobe receives a local file, with network protocols disabled.
-        try:
-            result = subprocess.run(
-                [self.launcher, str(self.probe), "-v", "error", "-protocol_whitelist", "file,pipe",
-                 "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(path)],
-                cwd=directory, capture_output=True, timeout=30, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            raise LinkError(422, "The acquired media could not be verified.") from None
-        if result.returncode or not {b"audio", b"video"} & set(result.stdout.splitlines()):
-            raise LinkError(422, "The acquired file has no readable audio or video stream.")
+        self._verify_media(path, directory, cancelled)
         return path
 
 

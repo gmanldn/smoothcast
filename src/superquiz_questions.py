@@ -15,6 +15,7 @@ import superquiz_bank
 import superquiz_catalogue
 import superquiz_deck
 import superquiz_generators
+import superquiz_party
 import superquiz_providers
 
 VERSION = "2.0.0-sc2"
@@ -290,6 +291,8 @@ def _room_question_batch(
                 question["question"] = f"{prompt} True or false: {str(shown_answer).strip().rstrip('.')}."
                 question["explanation"] = (f"True: it is {question['answer']}." if truthful
                                            else f"False: it is {question['answer']}, not {shown_answer}.")
+                if original.get("explanation"):
+                    question["explanation"] += " " + str(original["explanation"])
                 question["answer"] = "True" if truthful else "False"
         question["type"] = kind
         if kind == "multiple_choice":
@@ -298,6 +301,14 @@ def _room_question_batch(
             random.SystemRandom().shuffle(unique_options)
             question["options"] = unique_options
         else:
+            if kind == "short_answer" and not question.get("style") and question["category"] == "Word Meanings":
+                # Synonyms are rarely unique. Let phone players submit the number
+                # instead of requiring an exact dictionary definition.
+                choices = [question["answer"], *question["incorrect_answers"]]
+                random.SystemRandom().shuffle(choices)
+                labels = " / ".join(f"{i}. {term}" for i, term in enumerate(choices, 1))
+                question["question"] += f" Type the number: {labels}"
+                question["answer"] = str(choices.index(question["answer"]) + 1)
             question["options"] = []
         result.append(question)
     return result
@@ -359,6 +370,11 @@ def _generated(category: Optional[str], count: int, taken: set[tuple[str, str, s
     """Maths and logic made here fill a shortfall. No network, so the live switch does not apply."""
     if count <= 0:
         return []
+    if _topic(category) == superquiz_party.LADDER:
+        candidates = superquiz_party.extra(count * 3, difficulty)
+        made = [_normalize_question(q, superquiz_generators.LABEL) for q in candidates
+                if not openings or _opening_key(q["question"]) not in openings]
+        return _randomize_unique_questions(made, count, excluded_signatures=taken)
     # Over-asked because difficulty is fixed per kind of question, so a strict round keeps only some.
     made = [_normalize_question(q, superquiz_generators.LABEL)
             for q in superquiz_generators.generate(_topic(category), count * 12) if _difficulty_matches(difficulty, q)]
@@ -432,6 +448,11 @@ def get_questions(category: Optional[str], count: int, *,
     shortfall = max(0, count - len(drawn))
     _request_refill(category, None if difficulty == "challenge" else difficulty, shortfall)
     # Balanced by topic, so "Any topic" is not ruled by whichever subjects hold the most questions.
+    if _topic(category) == superquiz_party.LADDER:
+        if shortfall and difficulty != "challenge":
+            taken = excluded | {_question_signature(q) for q in drawn}
+            drawn.extend(_generated(category, shortfall, taken, difficulty, excluded_openings))
+        return superquiz_party.climb(drawn, max(0, count))
     deck = superquiz_deck.pick(drawn, count, {}, _question_signature)
     if difficulty != "challenge":
         taken = excluded | {_question_signature(q) for q in drawn}

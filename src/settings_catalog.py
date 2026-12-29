@@ -12,6 +12,9 @@ row, so parity cannot silently regress.
 """
 from __future__ import annotations
 
+import functools
+import hashlib
+import json
 import math
 
 import dialogue_compressor
@@ -690,6 +693,12 @@ HOST_CONTROLS: dict[str, HostControl] = {
     },
 }
 
+# Controls that would do nothing yet. The page and the API neither list nor accept them; a value
+# saved earlier stays in the config and is ignored. Remove a key here to offer it again (#10280).
+# prefetch_next_item: no queue path records a link, and the daemon never starts the loop (#8193).
+WITHHELD_CONTROLS: dict[str, HostControl] = {
+    key: HOST_CONTROLS.pop(key) for key in ("prefetch_next_item",)}
+
 # First step of splitting the mixed /api/settings route (#7615): keys that stay
 # host-only because they change machine reach, trust, updates or the room's own
 # admission. Every other catalogue key is a shared media/appearance control that
@@ -702,11 +711,12 @@ HOST_ADMIN_KEYS: frozenset[str] = frozenset({
     "update_channel", "check_release_updates", "release_check_verify",
     "auto_update_installed", "external_duration_lookup",
     "external_title_duration_lookup", "prefetch_next_item",
-})
+}) - WITHHELD_CONTROLS.keys()
 SHARED_MEDIA_KEYS: frozenset[str] = frozenset(HOST_CONTROLS) - HOST_ADMIN_KEYS
 # The sound controls guests may also change (owner 2026-12-25). Nothing else is writable by a guest.
 AUDIO_KEYS: frozenset[str] = frozenset(
     key for key in SHARED_MEDIA_KEYS if HOST_CONTROLS[key]["group"] == "Audio")
+_AUDIO_ORDER = tuple(sorted(AUDIO_KEYS))
 
 
 # Desktop Preferences that cannot cross the browser boundary because they name a
@@ -922,6 +932,28 @@ def host_setting_values(config: object) -> dict[str, object]:
             safe = descriptor["default"]
         result[key] = safe
     return result
+
+
+def audio_values_revision(values: dict[str, object]) -> str:
+    """Name a set of read-back sound settings: a digest of what any guest may already read."""
+    shown = json.dumps([values.get(key) for key in _AUDIO_ORDER], default=str)
+    return hashlib.sha256(shown.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+@functools.lru_cache(maxsize=8)
+def _audio_revision(raw: str) -> str:
+    return audio_values_revision(host_setting_values(json.loads(raw)))
+
+
+def audio_revision(config: object) -> str:
+    """A short token that changes when the shared sound settings change (#10336).
+
+    It goes to guests in the room status, so it is made only from the values they may read, as
+    they read them: neither a host-only setting nor an unreadable stored value can move it.
+    """
+    values = config if isinstance(config, dict) else {}
+    return _audio_revision(json.dumps({key: values[key] for key in _AUDIO_ORDER if key in values},
+                                      sort_keys=True, default=str))
 
 
 def page_for_group(group: str) -> str:

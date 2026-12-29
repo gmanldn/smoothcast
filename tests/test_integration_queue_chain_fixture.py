@@ -73,7 +73,7 @@ def test_source_merge_base_batches_checks(fixture, monkeypatch):
         return real_git(*args, **kwargs)
 
     monkeypatch.setattr(q, "git", git)
-    assert q.source_merge_base(base, head) == base
+    assert q.source_merge_base(base, head) == (base, None)
     assert [args[0] for args in calls] == ["merge-base", "log", "diff"]
     assert calls[1][-2:] == (VERSION, "CHANGELOG.md")
     assert calls[2][-2:] == (VERSION, "CHANGELOG.md")
@@ -116,7 +116,7 @@ def test_source_merge_base_refuses_integrated_source(fixture):
 
 def test_source_merge_base_preserves_divergent_common_ancestor(fixture):
     base, head_a, head_b = fixture
-    assert q.source_merge_base(head_a, head_b) == base
+    assert q.source_merge_base(head_a, head_b) == (base, None)
 
 
 @pytest.mark.parametrize("raw", ["", "invalid", "a" * 40 + "\n" + "b" * 40])
@@ -262,7 +262,7 @@ def test_an_unlanded_patch_is_named_and_only_a_merge_commit_may_take_develops_co
     assert merged.returncode   # both sides changed the version file
     _git(".", "checkout", newer, "--", VERSION)
     _git(".", "commit", "-q", "--no-edit")
-    assert q.source_merge_base(newer, _git(".", "rev-parse", "HEAD")) == newer
+    assert q.source_merge_base(newer, _git(".", "rev-parse", "HEAD")) == (newer, None)
     _git(".", "reset", "-q", "--hard", fix)
     _git(".", "checkout", base, "--", VERSION)
     _git(".", "commit", "-qm", "restore it on its own")
@@ -277,7 +277,8 @@ def test_the_steps_told_to_the_author_clear_the_refusal_and_keep_everyones_work(
     base, _patch_commit, newer = _pushed_with_coordinator_patch(tmp_path)
     head = _commit_fix(restore_from=base if restore else None)
     _git(".", "push", "-q", "origin", BRANCH)
-    body = hold_ledger.owner_comment(5, {"head": head, "count": 1, "reason": _refusal(newer)}, BRANCH)
+    refusal_base = newer if restore else base  # an allocation ahead of develop still needs repair
+    body = hold_ledger.owner_comment(5, {"head": head, "count": 1, "reason": _refusal(refusal_base)}, BRANCH)
     assert "Never force-push" not in body and "agent.py start 1 " in body
     steps = [line for line in body.split("```sh\n")[1].split("\n```")[0].splitlines()
              if not line.startswith("python3 scripts/agent.py")]
@@ -303,3 +304,66 @@ def test_metadata_changed_only_inside_a_merge_commit_names_that_merge(fixture, t
     why = _refusal(newer)
     assert why.startswith("source tree changes generated metadata: version or changelog.")
     assert f"{VERSION} differs from develop, last set by {_git('.', 'rev-parse', 'HEAD')[:12]}." in why
+
+
+def test_retained_coordinator_patch_is_normalised_without_rewriting_source(fixture):
+    base, head_a, head_b = fixture
+    old_patch = q.prepare(base, head_a, BRANCH)
+    develop = q.prepare(base, head_b, "sc/issue-2-b")
+    assert _patch(old_patch) == _patch(develop)
+    assert _git(".", "show", f"{old_patch}:{VERSION}") != _git(".", "show", f"{develop}:{VERSION}")
+    _git(".", "checkout", "-q", "--detach", old_patch)
+    fix = _commit_fix()
+
+    candidate = q.prepare(develop, fix, BRANCH)
+    assert _patch(candidate) == START_PATCH + 2
+    assert _git(".", "show", f"{candidate}^:{VERSION}") == _git(".", "show", f"{develop}:{VERSION}")
+    assert _git(".", "show", f"{candidate}:a.py") == "a = 2"
+    assert _git(".", "show", f"{candidate}:b.py") == "b = 1"
+    _git(".", "merge-base", "--is-ancestor", fix, candidate)
+    validate(develop, candidate, BRANCH)
+    assert q.prepare(develop, candidate, BRANCH) == candidate
+
+
+def test_stale_patch_recovery_reports_only_the_real_source_conflict(fixture):
+    base, head_a, _ = fixture
+    old_patch = q.prepare(base, head_a, BRANCH)
+    Path("a.py").write_text("a = 9\n")
+    _git(".", "commit", "-qam", "different develop edit")
+    develop = q.prepare(base, _git(".", "rev-parse", "HEAD"), "sc/issue-2-b")
+    _git(".", "checkout", "-q", "--detach", old_patch)
+    with pytest.raises(q.Conflict) as refused:
+        q.prepare(develop, _commit_fix(), BRANCH)
+    assert refused.value.paths == ["a.py"]
+
+
+@pytest.mark.parametrize("damage", ["ahead", "forged", "copied", "mode"])
+def test_stale_patch_recovery_refuses_ineligible_metadata(fixture, damage):
+    base, head_a, head_b = fixture
+    old_patch = q.prepare(base, head_a, BRANCH)
+    develop = base if damage == "ahead" else q.prepare(base, head_b, "sc/issue-2-b")
+    _git(".", "checkout", "-q", "--detach", old_patch)
+    if damage == "forged":
+        with Path(VERSION).open("a", encoding="utf-8") as version:
+            version.write("# forged allocation\n")
+        _git(".", "commit", "-qam", q.SUBJECT)
+    elif damage == "copied":
+        _git(".", "reset", "-q", "--soft", head_a)
+        _git(".", "commit", "-qm", q.SUBJECT)  # exact bytes, different commit provenance
+    elif damage == "mode":
+        _git(".", "update-index", "--chmod=+x", VERSION)
+        _git(".", "commit", "-qm", "change version file mode")
+    with pytest.raises(q.SourceRefused, match="source (history|tree) changes generated metadata"):
+        q.prepare(develop, _commit_fix(), BRANCH)
+
+
+def test_stale_patch_recovery_does_not_hide_a_regressed_merge(fixture):
+    base, head_a, head_b = fixture
+    old_patch = q.prepare(base, head_a, BRANCH)
+    develop = q.prepare(base, head_b, "sc/issue-2-b")
+    # Simulate an author merge that lowered the version, then another merge
+    # that lifted it back to the exact previously allocated bytes.
+    lowered = q.commit_tree(_git(".", "rev-parse", head_a + "^{tree}"), [old_patch, head_b], "lowered merge")
+    restored = q.commit_tree(_git(".", "rev-parse", old_patch + "^{tree}"), [lowered, old_patch], "restored merge")
+    with pytest.raises(q.VersionHistoryError, match="merge"):
+        q.prepare(develop, restored, BRANCH)

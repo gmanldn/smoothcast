@@ -61,3 +61,13 @@ class InstallerContractTests(unittest.TestCase):
         with self.assertRaises(contract.InstallerError):
             contract.run_installer(["msiexec.exe"], timeout=0, run=run)
         run.assert_not_called()
+
+
+def test_reports_name_the_dispatched_commit_not_the_triggering_one():
+    from msi_install_contract import source_commit
+
+    triggered = {"GITHUB_SHA": "a" * 40}
+    assert source_commit(triggered) == "a" * 40
+    assert source_commit({**triggered, "SMOOTHCAST_SOURCE_SHA": "b" * 40}) == "b" * 40
+    assert source_commit({**triggered, "SMOOTHCAST_SOURCE_SHA": ""}) == "a" * 40
+    assert source_commit({}, "local") == "local"

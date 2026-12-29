@@ -37,8 +37,9 @@ class PersistentStageRunner:
         self._step_diagnostic_failed = False
         # A click during a cast arms the restart for when casting stops (#3987).
         self._restarting = self._armed = False
-        # First page deferral. A newer tip does not reset it: develop moves too often.
-        self._page_open, self._held_since, self._expiry_logged = page_open, None, False
+        # Idle time already held for an open page. A newer tip does not reset it: develop moves too often.
+        self._page_open, self._held_s, self._expiry_logged = page_open, 0.0, False
+        self._hold_checked, self._hold_idle = None, False
         self._clock, self._min_uptime = clock, min_uptime
         self._started, self._refuse = clock(), update_admission.RefusalLog(clock)  # last refusal (#4081)
 
@@ -51,21 +52,34 @@ class PersistentStageRunner:
         except Exception:  # noqa: BLE001 - never report idle when unsure
             return True
 
+    def _page_seen_closed(self) -> bool:
+        """Seen closed ends the hold: a page opened later gets its own full one."""
+        try:
+            if self._page_open() is not False:
+                return False
+        except Exception as exc:  # noqa: BLE001 - never report closed when unsure
+            self._step_diagnostic_failed = not update_admission.log_failure("update_page_probe", exc)
+            return False
+        self._hold_checked, self._held_s, self._expiry_logged = None, 0.0, False
+        return True
+
+    def _count_hold(self) -> None:
+        """Only idle time uses up the hold: playback and transfers pause it (#9045).
+
+        A gap between two checks counts when nothing was live at its start."""
+        now = self._clock()
+        if self._hold_checked is not None and self._hold_idle:
+            self._held_s += now - self._hold_checked
+        self._hold_checked, self._hold_idle = now, not self._casting()
+
     def _page_holds(self) -> bool:
         """An open web page defers the restart up to the limit; an unreadable probe counts as open."""
         if self._page_open is None:
             return False
-        try:
-            if self._page_open() is False:
-                # Seen closed: a page opened later gets its own full hold.
-                self._held_since, self._expiry_logged = None, False
-                return False
-        except Exception as exc:  # noqa: BLE001 - never report closed when unsure
-            self._step_diagnostic_failed = not update_admission.log_failure("update_page_probe", exc)
-        now = self._clock()
-        if self._held_since is None:
-            self._held_since = now
-        if now - self._held_since < self.PAGE_HOLD_LIMIT_S:
+        if self._page_seen_closed():
+            return False
+        self._count_hold()
+        if self._held_s < self.PAGE_HOLD_LIMIT_S:
             return True
         if not self._expiry_logged:
             self._expiry_logged = update_admission.log_hold_expired()
@@ -110,6 +124,8 @@ class PersistentStageRunner:
         if not self._advance_lock.acquire(blocking=False):
             return self.snapshot()
         try:
+            if self._hold_checked is not None:
+                self._count_hold()  # also when discovery fails and nothing advances
             if self.enabled() and not self._restarting:
                 answer = self.runner.check()
                 # A candidate kept through a failed discovery is shown, never acted on:
@@ -135,6 +151,9 @@ class PersistentStageRunner:
     def _advance(self, *, asked: bool = False) -> bool:
         """With the operation lock held, settle or bounce the same candidate."""
         self._restart_proven_tip = None
+        if self._hold_checked is not None:
+            # A cast or a newer build can stop this check before the page fence below.
+            self._page_seen_closed()
         tip = getattr(self.runner, "tip", None)
         if not tip and self.runner.snapshot().get("state") == "available":
             return self._refuse("no_candidate")
@@ -143,7 +162,7 @@ class PersistentStageRunner:
         settlement_failed = False
         try:
             if self._settle is not None and self._settle(tip) is True:
-                self._held_since = None
+                self._hold_checked, self._held_s = None, 0.0
                 return True
         except Exception as exc:  # noqa: BLE001 - settlement is not restart authority
             settlement_failed = True

@@ -73,6 +73,7 @@ for(const b of buttons)assert.equal(b.disabled,true,"no control is sent from a s
 assert.equal(floatCalls.at(-1).state,"PLAYING");assert.equal(floatCalls.at(-1).room.can_manage_receivers,true,"the quick-control row is reserved");
 assert.equal(liveSnapshotOf({...status,room:{can_manage_receivers:false}},0).quick_controls,false);
 assert.equal(buttons[1].textContent,"Pause");
+assert.equal($("transcriptOpen").hidden,false,"the transcript button's row is reserved");assert.equal($("transcriptOpen").disabled,true);
 assert.equal(posterCalls.length,1);assert.equal(posterCalls[0][1],null,"no session token reaches the poster while stale");
 assert.deepEqual(levelCalls,[null],"the output-meter row is reserved before the first status");
 clearLiveSnapshotMarker();
@@ -86,7 +87,7 @@ assert.equal(odd.state,"");assert.equal(odd.receiver.length,120);
 // An idle last state paints the idle card the same way the live status would.
 paintLiveSnapshot(readLiveSnapshot(JSON.stringify({...liveSnapshotOf({state:"IDLE",state_label:"Ready",receiver:""},0),at:now}),now));
 assert.equal($("title").textContent,"Nothing playing");assert.equal($("idleHint").hidden,false);
-assert.equal($("seek").hidden,true);assert.equal($("progress").hidden,false);
+assert.equal($("seek").hidden,true);assert.equal($("progress").hidden,false);assert.equal($("transcriptOpen").hidden,true);
 console.log("ok");
 """
 

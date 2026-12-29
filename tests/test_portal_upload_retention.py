@@ -2,7 +2,12 @@
 import os
 import time
 
+import pytest
+
 import portal_uploads
+import room_checkpoint
+import room_journal
+import room_store
 
 
 def _touch(path, age):
@@ -133,3 +138,82 @@ def test_published_catalogue_upload_ages_out_unless_pinned(tmp_path):
     assert not old.exists()
     assert queued.exists()
     assert [row["id"] for row in manager.completed_media()] == [queued.stem]
+
+
+def test_guest_room_upload_provenance_survives_partial_and_receipt_recovery(tmp_path, monkeypatch):
+    from io import BytesIO
+    import shutil
+    from types import SimpleNamespace
+
+    monkeypatch.setattr("streamer.ffprobe", lambda _path: SimpleNamespace(
+        duration=1.0, audio_streams=[], has_video=True))
+
+    def reopen():
+        return portal_uploads.UploadManager(tmp_path, disk_usage=shutil.disk_usage)
+
+    manager = reopen()
+    guest = manager.create("guest", "guest.mkv", 3, queue_only=True, guest_upload=True)["id"]
+    legacy = manager.create("owner", "owner.mkv", 3, queue_only=True)["id"]
+    manager.close()
+
+    manager = reopen()
+    assert manager._uploads[guest].guest_upload
+    assert not manager._uploads[legacy].guest_upload
+    manager.append("guest", guest, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    manager.finalize("guest", guest, queue_only=True)
+    manager.finish_dispatch("guest", guest, accepted=True)
+    manager.close()
+
+    manager = reopen()
+    assert manager._uploads[guest].receipt_saved
+    assert manager._uploads[guest].guest_upload
+    manager.close()
+
+
+def _journaled_queue(checkpoint, *queued):
+    """A real journal holding the queue beside a saved copy that is out of date (#10307)."""
+    log = checkpoint.with_name(room_journal.JOURNAL_NAME)
+    store = room_store.RoomStore()
+    store.adopt_journal(room_journal.RoomJournal(log))
+    for number, path in enumerate(queued):
+        assert store.submit(room_store.Command(room_store.ADD, f"k{number}", str(path), path.name)).ok
+    room_checkpoint.write_checkpoint(checkpoint, [], journaled=True)
+    return log
+
+
+def _aged_manager(tmp_path, *paths):
+    (tmp_path / "config").mkdir()
+    manager = portal_uploads.UploadManager(tmp_path / "uploads", disk_usage=lambda p: None)
+    manager._checkpoint = tmp_path / "config" / "room-checkpoint.json"
+    for path in paths:
+        _touch(path, 20 * 24 * 3600)
+    return manager
+
+
+@pytest.mark.parametrize("suffix", [".mkv", ".partial"])
+def test_an_old_upload_queued_only_in_the_journal_is_kept(tmp_path, suffix):
+    """``.partial`` is a finished early-cast upload still queued under its first name."""
+    root = tmp_path / "uploads"
+    queued, idle = root / ("J" * 32 + ".mkv"), root / ("K" * 32 + ".mkv")
+    manager = _aged_manager(tmp_path, queued, idle)
+    log = _journaled_queue(manager._checkpoint, queued.with_suffix(suffix))
+    before = log.read_bytes()
+    manager.sweep_stale(force=True)
+    assert queued.exists() and not idle.exists()
+    assert log.read_bytes() == before
+    room_checkpoint.write_checkpoint(manager._checkpoint, [])  # saved without a journal: it alone counts
+    manager.sweep_stale(force=True)
+    assert not queued.exists()
+
+
+@pytest.mark.parametrize("damage", ["missing", "corrupt"])
+def test_an_untrusted_journal_keeps_every_old_upload(tmp_path, damage):
+    path = tmp_path / "uploads" / ("L" * 32 + ".mkv")
+    manager = _aged_manager(tmp_path, path)
+    log = _journaled_queue(manager._checkpoint, tmp_path / "other.mkv")
+    if damage == "missing":
+        log.unlink()
+    else:
+        log.write_bytes(log.read_bytes() + b"rubbish\n")
+    manager.sweep_stale(force=True)
+    assert path.exists()

@@ -290,6 +290,53 @@ def test_the_next_read_lands_just_after_a_playing_track_ends():
     assert paused.next_interval() == he.ACTIVE_INTERVAL
 
 
+def test_time_from_a_receiver_change_to_the_frame_a_page_gets(stream, monkeypatch, capsys):
+    """Fake receiver, real watch thread, real event stream: how late the playhead is (#4000)."""
+    port = _Port({**PLAYING, "player_state": "PAUSED", "title": "Clip"})
+    model, reads, settled = he.ExternalPlayback(), [], threading.Event()
+
+    def external_info():
+        reads.append(1)
+        if len(reads) == 2:
+            settled.set()
+        return port.info
+    port.external_info = external_info
+
+    def publish():
+        shown = model.snapshot() or {}
+        stream.snapshot.publish({**FILM, "state": "EXTERNAL", "position": shown.get("position"),
+                                 "external": shown})
+    watch = he.ExternalWatch(model, lambda: port, lambda: False, publish)
+    monkeypatch.setattr(he, "NEW_MEDIA_READS", 1)
+    late = {}
+
+    def change(name, *, command, **info):
+        since, port.info = len(stream.frames), {**port.info, **info}
+        changed = time.monotonic()
+        if command:
+            watch.poke()
+        want = info.get("current_time")
+        at = stream.wait_for(lambda s: (s.get("external") or {}).get("position") == want, since, timeout=15.0)
+        assert at is not None, f"{name}: no frame"
+        late[name] = at - changed
+
+    watch.start()
+    try:
+        assert stream.wait_for(lambda s: (s.get("external") or {}).get("position") == 61.0)
+        assert settled.wait(5)                              # past the quick read a new cast gets
+        change("seek with the TV remote", command=False, current_time=200.0)
+        monkeypatch.setattr(he, "ACTIVE_INTERVAL", 60.0)    # from here only the early read can explain a frame
+        change("one last ordinary read", command=False, current_time=250.0)
+        change("seek from the page", command=True, current_time=300.0)
+    finally:
+        watch.close()
+    with capsys.disabled():
+        print("\n" + "; ".join(f"{name}: {seconds:.2f} s" for name, seconds in late.items()
+                               if not name.startswith("one last")))
+    assert late["seek with the TV remote"] < 1.5 + 2.0      # one ordinary read, and a loaded host
+    assert late["seek from the page"] < he.COMMAND_SETTLE + 2.0
+
+
 # -- page: optimistic seek and pause, reconcile, frame-synced painting ---------------------
 def _playhead_source() -> str:
     source = portal._HTML

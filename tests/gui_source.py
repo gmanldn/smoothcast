@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ast
 import atexit
+import inspect
 import os
 import shutil
 import tempfile
@@ -243,6 +244,27 @@ def _cached_main_window_methods() -> dict[str, str]:
     return {}
 
 
+def cast_path_helpers() -> dict:
+    """The real module-level functions of cast_path, so a slice gets a new one by itself (#10296)."""
+    import cast_path
+    return {name: value for name, value in vars(cast_path).items()
+            if inspect.isfunction(value) and value.__module__ == cast_path.__name__}
+
+
+def unsupplied_cast_path_names(function) -> list[str]:
+    """Names a function lifted from cast_path.py reads, that file defines and its namespace lacks."""
+    tree = ast.parse((ROOT / "src" / "cast_path.py").read_text(encoding="utf-8"))
+    defined = {node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+    defined |= {target.id for node in tree.body if isinstance(node, ast.Assign)
+                for target in node.targets if isinstance(target, ast.Name)}
+    codes, read = [function.__code__], set()
+    while codes:
+        code = codes.pop()
+        read.update(code.co_names)
+        codes.extend(const for const in code.co_consts if inspect.iscode(const))
+    return sorted((read & defined) - function.__globals__.keys())
+
+
 def handler_globals() -> dict:
     """Globals every ``exec``-ed GUI handler needs, with a throwaway CONFIG_DIR.
 
@@ -259,6 +281,7 @@ def handler_globals() -> dict:
     import fingerprint
     import install_store
     import low_end_policy
+    import media_probe_runner
     import picture_adjustments
     import receiver_memory
     import room_events
@@ -266,14 +289,12 @@ def handler_globals() -> dict:
     import session_plan
     import settings
     import task_runtime
-    from cast_path import _ladder_fields, observe_ladder
     from queue_component import QueueComponent
 
     config_dir = Path(tempfile.mkdtemp(prefix="smoothcast-test-config-"))
     atexit.register(shutil.rmtree, config_dir, ignore_errors=True)
     return {
-        "_ladder_fields": _ladder_fields,
-        "observe_ladder": observe_ladder,
+        **cast_path_helpers(),
         "capability_gate": capability_gate,
         "command_trace": command_trace,
         "fingerprint": fingerprint,
@@ -281,6 +302,7 @@ def handler_globals() -> dict:
         "room_events": room_events,
         "secrets": secrets,
         "low_end_policy": low_end_policy,
+        "media_probe_runner": media_probe_runner,
         "picture_adjustments": picture_adjustments,
         "receiver_memory": receiver_memory,
         "session_plan": session_plan,

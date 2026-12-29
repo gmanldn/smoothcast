@@ -3,13 +3,15 @@
 
 The table is a pure function of ``data/platform_status/<system>.json``, which only
 ``platform_journey.py`` writes. A system or value with no measurement says "not
-measured"; nothing here can be typed in as a pass.
+measured". A report that does not name the hosted run and commit it came from is refused,
+so a result cannot be typed in: anyone can open the run and compare.
 """
 from __future__ import annotations
 
 import argparse
 import json
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,6 +31,8 @@ BUDGETS = (
 )
 ISSUE = "[#9438](https://github.com/gmanldn/smoothcast/issues/9438)"
 UNMEASURED = f"not measured ({ISSUE})"
+RUN_URL = re.compile(r"https://github\.com/gmanldn/smoothcast/actions/runs/\d+")
+RESULTS = {"pass", "fail", "not run"}
 # Budgets whose overrun already has an owning issue (scripts/ci/vision_budgets.py TRACKING).
 TRACKING = {"web_js_css_gzip_kb": 9432, "web_first_paint_s": 9432}
 
@@ -64,11 +68,28 @@ def _skipped(data: dict) -> str:
     return f"{sum(found.values())}: {reasons} ({ISSUE})"
 
 
+def _refusal(key: str, data: dict) -> str | None:
+    """Why a report cannot be a hosted measurement of system ``key``; None when it can."""
+    steps = {**(data.get("journey") or {}), "install": data.get("install") or {"result": "not run"}}
+    if data.get("system") != key:
+        return f"is a report for {data.get('system')!r}"
+    if not RUN_URL.fullmatch(str(data.get("run_url") or "")):
+        return "names no hosted run"
+    if not re.fullmatch(r"[0-9a-f]{40}", str(data.get("commit") or "")):
+        return "names no full commit"
+    if unknown := sorted(name for name, step in steps.items() if step.get("result") not in RESULTS):
+        return f"has an unknown result for: {', '.join(unknown)}"
+    return None
+
+
 def table(root: Path) -> str:
     measured = {}
     for key, _ in SYSTEMS:
         source = root / DATA / f"{key}.json"
         measured[key] = json.loads(source.read_text("utf-8")) if source.is_file() else {}
+        refusal = _refusal(key, measured[key]) if source.is_file() else None
+        if refusal:
+            raise ValueError(f"{DATA}/{key}.json {refusal}; only platform_journey.py on a hosted runner writes it")
     rows: list[tuple[str, list[str]]] = []
 
     def row(label: str, cell) -> None:
@@ -77,8 +98,7 @@ def table(root: Path) -> str:
     row("Measured", lambda d: f"{d['measured']}, {d['runner']}" if d else UNMEASURED)
     row("Commit", lambda d: (f"[{d['commit'][:12]}](https://github.com/gmanldn/smoothcast/commit/{d['commit']})"
                              if d else UNMEASURED))
-    row("Run", lambda d: (f"[hosted run]({d['run_url']})" if d.get("run_url")
-                          else "not a hosted run" if d else UNMEASURED))
+    row("Run", lambda d: f"[hosted run]({d['run_url']})" if d else UNMEASURED)
     for name in JOURNEY:
         row(f"Journey: {name}", lambda d, name=name: _step((d.get("journey") or {}).get(name)))
     row("Install from the packaged artefact", lambda d: _step(d.get("install")))
@@ -106,7 +126,11 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     args = parser.parse_args(argv)
     target = root / PAGE
     current = target.read_text(encoding="utf-8")
-    wanted = render(root, current)
+    try:
+        wanted = render(root, current)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 1
     if not args.check:
         target.write_text(wanted, encoding="utf-8")
         print(f"wrote {PAGE}")

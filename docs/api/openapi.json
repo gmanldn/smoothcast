@@ -6,11 +6,40 @@
           "action": {
             "type": "string"
           },
+          "after_id": {
+            "description": "queue_move: land directly below this item; no queue_revision needed",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "before_id": {
+            "description": "queue_move: land directly above this item; no queue_revision needed",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
           "key": {
             "pattern": "^qh:[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "next_id": {
+            "description": "queue_move fallback: the item below the drop",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "position": {
+            "description": "queue_move by place; needs queue_revision",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "prev_id": {
+            "description": "queue_move fallback: the item above the drop",
+            "maxLength": 64,
+            "minLength": 1,
             "type": "string"
           },
           "queue_command_id": {
@@ -227,7 +256,6 @@
               "portal_screens",
               "preferred_audio_languages",
               "preferred_subtitle_languages",
-              "prefetch_next_item",
               "quality",
               "quality_auto",
               "release_check_verify",
@@ -368,7 +396,7 @@
       },
       "MagnetSettings": {
         "additionalProperties": false,
-        "description": "Either every setting (dht, result_limit, trackers) or one addon action alone.",
+        "description": "Either every setting (dht, webtorrent, result_limit, trackers) or one addon action alone.",
         "properties": {
           "addon": {
             "additionalProperties": false,
@@ -421,6 +449,9 @@
             },
             "maxItems": 100,
             "type": "array"
+          },
+          "webtorrent": {
+            "type": "boolean"
           }
         },
         "type": "object"

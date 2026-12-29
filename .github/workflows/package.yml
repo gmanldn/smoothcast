@@ -10,6 +10,10 @@ on:
         description: Run only Windows packaging and lifecycle qualification
         type: boolean
         default: false
+      source_sha:
+        description: Exact develop commit to package (default is the triggering commit)
+        type: string
+        default: ''
       qualification:
         description: Keep the full qualification run isolated from standalone builds
         type: boolean
@@ -49,6 +53,7 @@ concurrency:
 # Never start the actual GUI or contact a receiver during artifact checks.
 env:
   SMOOTHCAST_TEST_CONTEXT: '1'
+  SMOOTHCAST_SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
 
 jobs:
   linux:
@@ -58,6 +63,8 @@ jobs:
     timeout-minutes: 21
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pip
@@ -102,6 +109,8 @@ jobs:
     timeout-minutes: 22
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/pip
@@ -140,6 +149,8 @@ jobs:
     timeout-minutes: 42
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
         with:
           msystem: UCRT64
@@ -247,6 +258,8 @@ jobs:
     timeout-minutes: 19
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: smoothcast-windows
@@ -301,6 +314,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: smoothcast-windows
@@ -342,6 +357,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: smoothcast-windows-upgrade-fixtures
@@ -356,7 +373,7 @@ jobs:
           if ($a[0].Name -match '^SmoothCast-(\d+\.\d+\.\d+)-x64\.msi$') {
             $baseVersion = $Matches[1]
           } else { throw 'Invalid A fixture filename' }
-          py -3 scripts/ci/msi_upgrade_matrix.py --fixture-a $a[0].FullName --fixture-b $b[0].FullName --base-version $baseVersion --commit "$env:GITHUB_SHA" --runner "$env:RUNNER_NAME" --os-build ([System.Environment]::OSVersion.VersionString) --report dist/windows-msi-upgrade-results.json
+          py -3 scripts/ci/msi_upgrade_matrix.py --fixture-a $a[0].FullName --fixture-b $b[0].FullName --base-version $baseVersion --commit "$env:SMOOTHCAST_SOURCE_SHA" --runner "$env:RUNNER_NAME" --os-build ([System.Environment]::OSVersion.VersionString) --report dist/windows-msi-upgrade-results.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5
         if: always()
@@ -376,14 +393,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: smoothcast-windows
           path: candidate
       - name: Verify exact checkout and test harness
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$SMOOTHCAST_SOURCE_SHA"
           python3 -m unittest discover -s tests -p 'test_smoke_wine_msi.py' -v
       - name: Provision Wine and isolated virtual display
         run: |
@@ -407,7 +424,7 @@ jobs:
         timeout-minutes: 5
         if: always()
         with:
-          name: wine-msi-evidence-${{ github.sha }}
+          name: wine-msi-evidence-${{ inputs.source_sha || github.sha }}
           path: |
             dist/wine-msi-results.json
             dist/wine-*.log

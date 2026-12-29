@@ -58,6 +58,8 @@ ATTACH_RETRY = 30.0  # back-off after a failed passive attach for external obser
 # segments ahead of the target to resume without buffering.
 SEEK_WINDOW_MARGIN = 2 * streamer.HLS_SEGMENT_SECONDS
 _SCOPED_PORT_LOCK = threading.Lock()
+# Containers that store no length: ffprobe estimates it from the bitrate or timestamps.
+_ESTIMATED_LENGTH = frozenset({".aac", ".ac3", ".mp3", ".mpg", ".mpeg", ".vob", ".ts", ".m2ts", ".mts"})
 _scoped_port_created = False
 
 
@@ -713,6 +715,23 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
     def duration(self) -> float | None:
         """Source runtime of the current stream, or None."""
         return self.clock.duration()
+
+    def stopped_short(self, media: str) -> float | None:
+        """The source second at which our converter stopped before the end of ``media``, or None.
+
+        A converter that is ended, or that loses its source, can still close the playlist
+        properly, so the TV reports an ordinary finish (#8953)."""
+        with self._lock:
+            session = self._session if self._loaded.is_set() else None
+        state = getattr(session, "state", None)
+        encoder, progress = getattr(session, "ffmpeg", None), getattr(session, "progress", None)
+        code = encoder.poll() if encoder is not None else None
+        if (code is None or not callable(progress) or getattr(state, "mode", None) != "transcode"
+                or state.file != str(pathlib.Path(media))):
+            return None
+        return playback_state.stopped_short(
+            state.offset, progress().out_time, state.duration, speed=state.speed,
+            clean=code == 0, estimated=pathlib.Path(media).suffix.lower() in _ESTIMATED_LENGTH)
 
     def connect(self) -> str:
         """Connect (once) and return the device name, for status subscription before a LOAD."""

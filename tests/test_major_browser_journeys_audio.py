@@ -5,6 +5,8 @@ volume is asserted next to the DOM, and every journey ends with the console-erro
 """
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
@@ -149,10 +151,11 @@ def test_guest_shapes_the_sound_and_still_cannot_change_anything_else():
             guest.assert_clean()
 
             # Everything else stays host-only, even with the guest's own valid token.
-            status = page.evaluate("""async () => (await fetch('/api/settings', {method: 'POST',
+            autonext = room.app.settings["autonext"]
+            status = page.evaluate("""async value => (await fetch('/api/settings', {method: 'POST',
               credentials: 'same-origin', headers: {...clientHeaders, 'Content-Type': 'application/json',
-              'X-CSRF-Token': csrf}, body: JSON.stringify({key: 'autonext', value: true})})).status""")
-            assert status == 403 and room.app.settings["autonext"] is False
+              'X-CSRF-Token': csrf}, body: JSON.stringify({key: 'autonext', value})})).status""", not autonext)
+            assert status == 403 and room.app.settings["autonext"] is autonext
     finally:
         room.close()
 
@@ -175,6 +178,58 @@ def test_host_gets_shaping_controls_and_an_edit_lands_in_the_host_store():
             select.select_option(other)
             wait_until(lambda: room.app.settings["audio"] == other, "host store takes the Audio edit", pump=page)
             host.assert_clean()
+    finally:
+        room.close()
+
+
+def test_a_guests_sound_change_shows_on_the_hosts_open_page_and_spares_the_control_in_hand():
+    """#10336: no reload; a half-typed value stays until the host lets go of it."""
+    room = Room(SONGS)
+    shown = "([id, want]) => document.getElementById(id).value === want"
+    try:
+        with chromium() as browser:
+            room.server.is_host_client = lambda client: True  # the role is fixed at login
+            host = Guest(browser, room, "Host", (1280, 900))
+            host.open("advancedPanel")
+            host.page.wait_for_function(SETTLED, timeout=20000)
+            host.open("audioPanel")
+            room.server.is_host_client = lambda client: False
+            guest = Guest(browser, room, "Guest", (1280, 900))
+            guest.open("audioPanel")
+            for page in (host.page, guest.page):
+                page.wait_for_function("() => !document.getElementById('audioShaping').hidden", timeout=10000)
+
+            def change(page, key, value):
+                started = time.monotonic()
+                page.evaluate("""([key, value]) => { const n = document.getElementById('hostSetting-' + key);
+                  n.value = value; n.dispatchEvent(new Event('change', {bubbles: true})); }""", [key, value])
+                wait_until(lambda: str(room.app.settings[key]) == value, f"{key} reaches the host store", pump=page)
+                return started
+
+            def change_and_wait(source_page, key, value, target_page, target_id, expected):
+                started = change(source_page, key, value)
+                target_page.wait_for_function(shown, arg=[target_id, expected], timeout=1000)
+                elapsed = time.monotonic() - started
+                assert elapsed <= 1.0, f"{target_id} took {elapsed:.3f}s to reflect {key}"
+
+            bands = "highpass 80 0 0.7 on | peak 1000 4 1 on | peak 2500 0 1 on | peak 4000 0 1 on | peak 8000 0 1 on | highshelf 9000 0 0.7 on"
+            change_and_wait(guest.page, "eq_bands", bands, host.page, "hostSetting-eq_bands", bands)
+            change_and_wait(
+                guest.page, "compressor_preset", "custom", host.page, "audioSetting-compressor_preset", "custom")
+
+            # The other way, with the guest part-way through typing in another sound control.
+            guest.page.evaluate("""() => { const n = document.getElementById('hostSetting-language_overrides');
+              n.value = 'half ty'; n.dispatchEvent(new Event('input', {bubbles: true})); }""")
+            change(host.page, "language_overrides", "some show: audio=fra")
+            change_and_wait(
+                host.page, "compressor_preset", "warm", guest.page, "hostSetting-compressor_preset", "warm")
+            assert guest.page.evaluate("document.getElementById('hostSetting-language_overrides').value") == "half ty"
+            guest.page.evaluate("""() => document.getElementById('hostSetting-language_overrides')
+              .dispatchEvent(new Event('focusout', {bubbles: true}))""")
+            guest.page.wait_for_function(
+                "() => document.getElementById('hostSetting-language_overrides').value.includes('audio=fra')", timeout=5000)
+            host.assert_clean()
+            guest.assert_clean()
     finally:
         room.close()
 

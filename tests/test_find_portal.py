@@ -348,7 +348,8 @@ const event=type=>input.dispatchEvent(new Event(type));
   assert.equal(progressiveList.children.length,1,"repeated source event must not duplicate a row");
   assert.equal(progressiveList.children[0],sameRow,"do not replace a streamed row");
   const firstCopy=progressiveList.children[0].children[1].children[0];
-  assert.equal(firstCopy.textContent,"Copy magnet");
+  assert.deepEqual(progressiveList.children[0].children[1].children.map(button=>button.textContent),["Copy magnet"],
+    "a row still arriving can be copied, never queued or cast");
   firstCopy.dispatchEvent(new Event("click"));await tick();
   assert.deepEqual(copiedMagnets,["magnet:?xt=urn:btih:"+"c".repeat(40)]);
   assert.equal(firstCopy.textContent,"Copied");
@@ -666,11 +667,57 @@ def test_find_header_is_one_field_with_clear_info_and_smartfind():
     assert "find-sources" not in html[html.index('id="findPanel"'):html.index('id="peoplePanel"')]
     pills = html[html.index('<div class="find-pills">'):html.index('id="magnetAvailability"')]
     assert pills.index('id="findSourcePills"') < pills.index('id="magnetSearch"') < pills.index('id="youtubeSearch"') < pills.index('id="findChips"') < pills.index('id="findInfo"')
-    assert 'id="findInfo" type="button" class="find-icon" aria-label="What SmartFind searches and sends" aria-expanded="false" aria-controls="smartFindHint">' in pills
-    assert 'id="smartFindHint" class="field-hint find-popover" hidden>' in pills
+    assert 'id="findInfo" type="button" class="find-icon" aria-label="Online sources and what SmartFind sends" aria-expanded="false" aria-controls="findInfoPop">' in pills
+    # The popover holds the two source choices and the privacy note (#10133).
+    popover = pills[pills.index('<div id="findInfoPop" class="find-popover" hidden>'):]
+    assert popover.index('id="findUseMagnet" type="checkbox" checked') < popover.index('id="findUseYoutube" type="checkbox" checked') < popover.index('<p id="smartFindHint" class="field-hint">')
+    assert 'aria-pressed="true">Magnet</button>' in pills and 'aria-pressed="true">YouTube</button>' in pills
 
 
 def test_find_result_sections_run_library_magnet_youtube():
     html = page()
     order = [html.index(f'id="{ident}"') for ident in ("findResults", "magnetResultsPanel", "youtubeResultsPanel", "findOnlineOffers")]
     assert order == sorted(order)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_magnet_setup_summary_distinguishes_missing_addon_from_empty_and_partial():
+    html = page()
+    source = js_slice.functions(html, "needsStreamAddon", "magnetSummary")
+    checks = r"""
+const assert=require("node:assert/strict");
+const setup="No addon that lists torrents is installed. The host can add one in Settings, under Addons.";
+assert.equal(needsStreamAddon(setup),true);
+for(const other of [null,"Your addons did not answer. Try again shortly.","Magnet search is busy. Try again shortly."]){
+  assert.equal(needsStreamAddon(other),false);
+}
+assert.equal(magnetSummary(0,0,true,true),"No reviewed built-in match · No enabled torrent-listing addon");
+assert.equal(magnetSummary(0,0,true,true,true),"Open films switched off · No enabled torrent-listing addon");
+assert.equal(magnetSummary(0,0,false,false),"No magnets found");
+assert.equal(magnetSummary(0,0,true,false),"No magnets found · Search incomplete");
+assert.equal(magnetSummary(0,2,false,false),"No magnets match this filter");
+assert.equal(magnetSummary(1,1,true,true),"1 magnet result · Search incomplete");
+"""
+    subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
+    assert 'magnetSetupNeeded=needsStreamAddon(response.discovery_error)' in html
+    assert 'magnetSetupNeeded=needsStreamAddon(message)' in html
+    assert 'magnetSetupNeeded=false;addonHint("");' in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_magnet_coverage_is_explicit_bounded_and_legacy_compatible():
+    html = page()
+    source = js_slice.functions(html, "magnetCoverageNote")
+    checks = r"""
+const assert=require("node:assert/strict");
+assert.equal(magnetCoverageNote(undefined),"");
+assert.equal(magnetCoverageNote({webtorrent:"not_applicable",addons:"not_configured"}),
+ "Open films: no matching title · Addons: not configured");
+assert.equal(magnetCoverageNote({webtorrent:"incomplete",addons:"partial"}),
+ "Open films: incomplete · Addons: partial");
+assert.equal(magnetCoverageNote({webtorrent:"cached",addons:"searched",secret:"private"}),
+ "Open films: cached · Addons: checked");
+assert.equal(magnetCoverageNote({webtorrent:"not_searched",addons:"constructor"}),"Open films: not checked");
+assert.equal(magnetCoverageNote({webtorrent:"switched_off",addons:"searched"}),"Open films: switched off · Addons: checked");
+"""
+    subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)

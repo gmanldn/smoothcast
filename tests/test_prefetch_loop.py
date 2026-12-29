@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import link_acquisition as acquisition
+import link_worker_stand_in
 import portal_service
 import prefetch_loop
 from prefetch_loop import PrefetchLoop
@@ -175,11 +176,12 @@ def test_byte_cap_limits_youtube_download(monkeypatch, tmp_path):
     monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
     seen = []
 
-    def fake_run(tool, args, directory, cancelled, progress, deadline):
+    def fake_run(tool, args, directory, cancelled, progress, deadline, watch=None, needed=0,
+                 retune=None, started=None):
         seen.append(args[args.index("--max-filesize") + 1])
         (directory / "e.mp4").write_bytes(b"x")
 
-    monkeypatch.setattr(provider, "_run", fake_run)
+    link_worker_stand_in.install(monkeypatch, provider, fake_run)
     monkeypatch.setattr(acquisition.subprocess, "run", lambda *a, **k: SimpleNamespace(
         returncode=0, stdout=b"audio\nvideo\n"))
     source = acquisition.parse_link("https://youtu.be/abcdefghijk")
