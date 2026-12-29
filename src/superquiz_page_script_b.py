@@ -484,7 +484,8 @@ async function copyText(text, done) {
 const PARTY_LENGTHS = [[5, "5"], [10, "10"], [15, "15"], [20, "20"], [30, "30"]];
 const PARTY_CLOCKS = [[0, "No clock"], [10, "10s"], [15, "15s"], [20, "20s"], [30, "30s"]];
 const READ_TIMES = [[3, "Quick"], [5, "Comfortable"], [8, "Relaxed"]];
-const STYLES = [["multiple_choice", "Multiple choice"], ["true_false", "True or false"], ["short_answer", "Type it in"]];
+const STYLES = [["multiple_choice", "Multiple choice"], ["true_false", "True or false"], ["short_answer", "Type it in"],
+  ["duel", "Two-choice duel"], ["anagram", "Unscramble"], ["missing_letters", "Missing letters"]];
 let party = null;   // {code, playerId, hostToken}
 
 function partyStart(prefill) {

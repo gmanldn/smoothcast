@@ -183,7 +183,8 @@ const render = () => {
 // ---- lobby ----
 const lobby = () => {
   const link = snap.join_url || (location.origin + "/superquiz/?room=" + code);
-  const qr = qrSvg(link);
+  const qr = snap.lan_enabled && (snap.lan_address_available ||
+    !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) ? qrSvg(link) : null;
   const seats = h("div", {class: "seat-grid"}), heading = h("h2", {});
   paint = () => {
     if (snap.players.length > seatCount && seatCount) sfx.join();
@@ -195,7 +196,8 @@ const lobby = () => {
   note.textContent = snap.question_count + " questions" + (snap.timer_seconds ? " · " + snap.timer_seconds + " seconds each" : " · no clock") + " · the game starts from the phone that made the room";
   show(h("section", {class: "lobby"},
     h("div", {class: "join"}, qr ? h("div", {class: "qr"}, qr) : null, h("div", {class: "code", translate: "no", text: code}),
-      h("p", {class: "how", text: "Scan with your phone camera, or open SuperQuiz in SmoothCast and type the code. Same Wi-Fi."})),
+      h("p", {class: "how", text: qr ? "Scan with your phone camera, or open SuperQuiz in SmoothCast and type the code. Same Wi-Fi."
+        : snap.lan_enabled ? "Open SuperQuiz on the same Wi-Fi and enter this code." : "Enable LAN access in SmoothCast and reopen the room for phone play."})),
     h("div", {class: "seats"}, heading, seats)));
 };
 
@@ -239,7 +241,7 @@ const playing = () => {
       const path = document.createElementNS(NS, "path"); path.setAttribute("d", SHAPES[i % SHAPES.length]); svg.append(path);
       const who = h("span", {class: "who"}), share = h("i", {class: "share", "aria-hidden": "true"}); whoBoxes.push(who); shareBars.push(share);
       tiles.append(h("div", {class: "tile" + (String(text).length > 22 ? " wordy" : "") + (snap.revealed && same(text, q.answer) ? " right" : "")},
-        svg, h("span", {class: "label"}, h("span", {text}), who), share));
+        svg, h("span", {class: "label"}, h("span", {text: ("ABCD"[i] || "") + " · " + text}), who), share));
     });
   }
   const answered = h("div", {class: "answered"}), callout = h("div", {class: "callout"});
