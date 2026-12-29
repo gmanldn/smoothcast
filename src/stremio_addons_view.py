@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 SECTION_HTML = """
-<div class="tracker-manager" id="addonSection">
-<div class="tracker-heading"><h5 id="addonHeading" tabindex="-1">Addons</h5><span id="addonCount" class="field-hint"></span></div>
-<p class="field-hint">Find includes reviewed built-in open films from WebTorrent. Addons extend the sources, using the Stremio protocol. Paste an addon's install link and press Add. Cinemeta names films and shows; stream addons list files. SmoothCast does not choose or check what an addon lists, so only configure sources you are authorised to use. An install link can hold your own key: guests never see it.</p>
+<div class="tracker-manager source-card" id="addonSection">
+<div class="tracker-heading"><h6 id="addonHeading" tabindex="-1">Add-ons</h6><span id="addonCount" class="field-hint"></span></div>
+<p>An add-on is a service on the internet that you add by its link. Some name films and shows; others list the torrents for them. You need at least one that lists torrents.</p>
+<p id="addonState" class="source-state"></p>
 <ul id="addonRows" aria-label="Installed addons"></ul>
 <div class="queue-actions"><label for="addonUrl" class="sr-only">Addon install link</label><input id="addonUrl" type="text" inputmode="url" maxlength="2048" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste the install link; it ends with /manifest.json" title="Why use it: paste the install link an addon gives you. It is read once to learn what the addon offers."><button id="addonAdd" type="button" title="Why use it: install the pasted addon. It is used from the next search.">Add addon</button></div>
 <p id="addonStatus" class="field-hint" role="status" aria-live="polite"></p>
+<p class="field-hint">Add-ons use the Stremio protocol. A link can hold your own key, so guests never see it. SmoothCast does not choose or check what an add-on lists, so only add sources you are allowed to use.</p>
 </div>
 """
 
@@ -33,6 +35,9 @@ function paintAddons(data){
     test.addEventListener("click",()=>changeAddon({action:"test",url:addon.url},""));
     row.append(on,name,what,test,remove);list.append(row);
   }
+  const listing=data.addons.filter(a=>a.on&&a.streams).length;
+  $("addonState").textContent=listing?listing+(listing===1?" add-on that lists torrents is on.":" add-ons that list torrents are on."):"None that lists torrents is on.";
+  $("addonState").dataset.tone=listing?"good":"idle";paintSources();
   if(!data.addons.some(a=>a.on&&a.streams)&&!$("addonStatus").textContent)$("addonStatus").textContent="No stream addons enabled. Reviewed built-in open films remain searchable.";
 }
 async function changeAddon(change,done){

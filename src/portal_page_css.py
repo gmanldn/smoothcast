@@ -447,9 +447,32 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .host-setting{display:grid;gap:6px;align-content:start}
 .tracker-manager{display:grid;gap:var(--sc-space-sm);min-width:0;margin-top:var(--sc-space-md)}
 .tracker-heading{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sc-space-sm)}
-#magnetSettingsPanel #addonRows button{min-width:44px}
-#magnetSettingsPanel #addonStatus[data-ok="true"]{color:var(--ok)}
-#magnetSettingsPanel #addonStatus[data-ok="false"]{color:var(--danger)}
+#magnetSettingsPanel :is(#addonRows,#indexerRows) button{min-width:44px}
+#magnetSettingsPanel :is(#addonStatus,#indexerStatus,#dhtStatus)[data-ok="true"]{color:var(--ok)}
+#magnetSettingsPanel :is(#addonStatus,#indexerStatus,#dhtStatus)[data-ok="false"]{color:var(--danger)}
+#magnetSettingsPanel>#sourceSummary{margin:0 0 var(--sc-space-sm);padding:var(--sc-space-md);border-left:3px solid var(--ok);background:var(--input);font-weight:600}
+#magnetSettingsPanel>#sourceSummary[data-tone="bad"]{border-left-color:var(--warn)}
+#magnetSettingsPanel>#sourceSummary:empty{display:none}
+#magnetSettingsPanel .source-group{margin-top:var(--sc-space-xl)}
+#magnetSettingsPanel .source-group>h5{margin:0;font-size:1.05rem}
+#magnetSettingsPanel .source-group>p{margin:var(--sc-space-xs) 0 0;color:var(--muted)}
+#magnetSettingsPanel .source-card{padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md)}
+#magnetSettingsPanel .source-card>p{margin:0}
+#magnetSettingsPanel .source-card .tracker-heading h6{font-size:.95rem}
+#magnetSettingsPanel .source-state{margin:0;font-size:.84rem;font-weight:600;color:var(--muted)}
+#magnetSettingsPanel .source-state[data-tone="good"]{color:var(--ok)}
+#magnetSettingsPanel .source-state[data-tone="bad"]{color:var(--danger)}
+#indexerForm{display:grid;gap:var(--sc-space-sm);min-width:0}
+#indexerForm p{margin:0}
+#indexerForm .source-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:var(--sc-space-md)}
+#indexerForm .source-fields label{display:grid;gap:var(--sc-space-xs);min-width:0;margin:0}
+#indexerForm .source-fields input{width:100%;min-width:0;min-height:44px;margin:0}
+#magnetSettingsPanel .indexer-row .indexer-about{display:grid;flex:1 1 200px;gap:2px;min-width:0}
+#magnetSettingsPanel .indexer-row .indexer-about>*{overflow-wrap:anywhere}
+#magnetSettingsPanel .indexer-categories{display:flex;flex:1 1 100%;flex-wrap:wrap;gap:0 var(--sc-space-md);min-width:0;margin:0;padding:0;border:0}
+#magnetSettingsPanel .indexer-categories legend{float:left;padding:0;margin-right:var(--sc-space-md);font-weight:600;line-height:44px}
+#magnetSettingsPanel .indexer-categories label{display:flex;align-items:center;gap:var(--sc-space-xs);min-height:44px;margin:0}
+#magnetSettingsPanel .indexer-row input[type="checkbox"]{flex:0 0 20px;width:20px;height:20px;min-height:20px;margin:0;padding:0;accent-color:var(--accent)}
 #magnetEpisodes{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}
 #magnetEpisodes[hidden]{display:none}
 #magnetEpisodes label{display:flex;align-items:center;gap:6px;min-width:0;margin:0;font-size:.85rem}
