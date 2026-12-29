@@ -230,19 +230,21 @@ Local `batch_certify.py` and `result_cache.py` reuse proven passing files using 
 ### From `promote.py --apply` to a published release
 
 Only the owner does this. 2.9.0 is the example. `promote.py` pushes the tag before
-`main` contains its commit, so the two workflow runs started by the tag **fail within
-minutes. That is expected**; the steps below replace them.
+`main` contains its commit, so the two workflow runs started by the tag **fail. That is
+expected**; the steps below replace them. The draft's text comes from the tagged commit, so
+notes changed after the tag are not in it.
 
 1. Merge the release PR (`release/v2.9.0` into `develop`) with a **merge commit**.
 2. Put the tagged commit into `main`, also with a **merge commit**. A squash or rebase
-   makes a different commit, and the workflows refuse it. The `candidates/v2.9.0-<sha8>`
-   branch is exactly the tagged commit, so it can be the head of the pull request:
+   makes a different commit, and the workflows refuse it. A temporary branch at the tagged
+   commit avoids losing the runner's candidate branch, because GitHub deletes merged branches:
 
    ```sh
    git fetch origin --tags
    SHA="$(git rev-parse 'v2.9.0^{commit}')"
-   gh pr create --base main --head "candidates/v2.9.0-${SHA:0:8}" --title "SmoothCast 2.9.0" --body "Release 2.9.0"
-   gh pr merge "candidates/v2.9.0-${SHA:0:8}" --merge
+   git push origin "$SHA:refs/heads/to-main-v2.9.0"
+   gh pr create --base main --head to-main-v2.9.0 --title "SmoothCast 2.9.0" --body "Release 2.9.0"
+   gh pr merge to-main-v2.9.0 --merge     # or press "Merge" on GitHub; main accepts only the owner
    ```
 
    `main` must contain the commit before step 3. This prints `ready` when it does:
