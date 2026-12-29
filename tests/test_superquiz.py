@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime
 import json
 import re
+from collections import Counter
 
 import pytest
 
@@ -69,7 +70,10 @@ def test_settings_pane_carries_the_quiet_link():
 
 def test_catalogue_is_offline_complete_and_well_formed():
     catalogue = questions._load_local_question_catalog()
-    assert len(catalogue) == 2705 and len(questions._quiz_category_names()) == 39
+    # Decks may only grow: a floor catches a dropped deck without failing every time one is added (#10438).
+    assert len(catalogue) >= 4353 and len(questions._quiz_category_names()) >= 44
+    prompts = Counter(questions._prompt_key(item["question"]) for item in catalogue)
+    assert [prompt for prompt, times in prompts.items() if times > 1] == []
     for item in catalogue:
         assert item["question"].strip() and item["answer"].strip() and item["category"].strip()
         assert item["difficulty"] in {"easy", "medium", "hard"} and len(item["incorrect_answers"]) >= 1
@@ -94,7 +98,8 @@ def test_challenge_is_the_curated_medium_and_hard_deck(rig):
 
 
 def test_a_narrow_topic_never_recycles_seen_questions(rig):
-    everything = call(rig, "POST", "/api/questions", {"count": 100, "category": "Food"})[1]["questions"]
+    # The whole pool, not one deck: Food outgrew the 100-question request cap (#10438).
+    everything = [q for q in questions._load_local_question_catalog() if questions._category_matches("Food", q["category"])]
     seen = [[q["question"], q["answer"], q["category"]] for q in everything[:-2]]
     body = call(rig, "POST", "/api/questions", {"count": 6, "category": "Food", "exclude_questions": seen})[1]
     assert body["count"] == body["unseen_count"] == 2 and body["reused_count"] == 0
@@ -342,7 +347,8 @@ def test_live_sources_can_be_switched_off_and_the_choice_is_kept(rig, tmp_path, 
     bank = _bank(tmp_path)
     superquiz_bank.install(bank)
     status = call(rig, "GET", "/api/sources")[1]
-    assert status["online"] is True and status["bank_size"] == 6 and status["catalogue_size"] == 2705
+    assert status["online"] is True and status["bank_size"] == 6
+    assert status["catalogue_size"] == len(questions._load_local_question_catalog()) >= 4353
     assert "Science" in status["topics"] and len(status["sources"]) == len(providers.NETWORK_LANES)
     assert call(rig, "POST", "/api/sources", {"online": "no"})[0] == 400
     off = call(rig, "POST", "/api/sources", {"online": False})[1]
