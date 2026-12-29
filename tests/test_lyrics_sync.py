@@ -145,3 +145,36 @@ def test_lyric_revision_is_exact_and_bounded():
     assert ly.lyric_revision(" ") is None
     assert ly.lyric_revision("é" * ly.MAX_BYTES) is None
     assert ly.lyric_revision("\ud800") is None
+
+
+@pytest.mark.parametrize("lyrics,expected", [
+    ("我爱唱歌", "unsupported_segmentation"),
+    ("歌を歌う", "unsupported_segmentation"),
+    ("うたいます", "unsupported_segmentation"),
+    ("カラオケ", "unsupported_segmentation"),
+    ("ร้องเพลง", "unsupported_segmentation"),
+    ("ຮ້ອງເພງ", "unsupported_segmentation"),
+    ("ច្រៀងចម្រៀង", "unsupported_segmentation"),
+    ("သီချင်းဆို", "unsupported_segmentation"),
+    ("གླུ་གཞས", "unsupported_segmentation"),
+    ("Sing 東京 tonight", "unsupported_segmentation"),
+    ("\U00020000歌", "unsupported_segmentation"),
+    ("Sing café tonight!", "agreement"),
+    ("أغني الآن", "agreement"),
+    ("אני שר", "agreement"),
+    ("노래를 불러요", "agreement"),
+    ("मैं गाता हूँ", "agreement"),
+    ("Я пою", "agreement"),
+])
+def test_word_agreement_requires_supported_segmentation(lyrics, expected):
+    words = tuple(ly.TimedWord(token, i, i + 0.5, 0.99) for i, token in enumerate(lyrics.split()))
+    revision = ly.lyric_revision(lyrics)
+    first = ly.WordPass(RECORDING, revision, "model-a", words)
+    second = ly.WordPass(RECORDING, revision, "model-b", words)
+    result = ly.verify_word_agreement(RECORDING, lyrics, 20, first, second)
+    assert result.reason == expected
+    if expected == "agreement":
+        assert result.words == words
+    else:
+        assert not result.agreed and not result.words
+        assert result.max_onset_delta is None and result.max_end_delta is None
