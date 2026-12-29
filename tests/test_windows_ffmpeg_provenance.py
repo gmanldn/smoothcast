@@ -67,7 +67,7 @@ def test_notices_name_every_library_the_build_enables():
              "libopenmpt": "openmpt", "libopus": "opus", "libspeex": "speex", "libvorbis": "vorbis", "libtheora": "theora",
              "librubberband": "rubberband", "libsrt": "srt", "libzmq": "zeromq", "libgsm": "gsm", "libxvid": "xvidcore",
              "libvmaf": "vmaf", "sdl2": "sdl", "libfreetype": "freetype", "libfribidi": "fribidi", "libharfbuzz": "harfbuzz",
-             "libcurl": "curl", "iconv": "libiconv", "lzma": "xz (liblzma)", "amf": "amfheaders", "avisynth": "avisynth+",
+             "bzlib": "bzip2", "libcurl": "curl", "iconv": "libiconv", "lzma": "xz (liblzma)", "amf": "amfheaders", "avisynth": "avisynth+",
              "libopencoreamrwb": "opencoreamr", "libopencoreamrnb": "opencoreamr", "vaapi": "vaapi (libva)", "openal": "openalsoft"}
     not_libraries = {"gpl", "version3", "static", "mediafoundation", "cudallvm", "cuvid", "dxva2", "d3d11va", "d3d12va",
                      "nvdec", "nvenc"}  # build switches, and Windows or driver interfaces loaded at run time
