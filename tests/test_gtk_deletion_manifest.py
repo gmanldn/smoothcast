@@ -108,6 +108,17 @@ def _listed_test_files() -> set[str]:
     return {token for token in re.findall(r"`(tests/[\w./-]+\.py)`", _text())}
 
 
+def test_the_cutover_risk_names_every_user_of_the_surviving_cast_path_helpers():
+    """#10370: these helpers outlive the GUI text in gui_source, so the cutover must know who needs them."""
+    risk = _text().split("## F. Risks", 1)[1]
+    helpers = re.compile(r"^from gui_source import .*\b(?:cast_path_helpers|unsupplied_cast_path_names)\b", re.M)
+    users = [path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests").rglob("test_*.py"))
+             if helpers.search(path.read_text(encoding="utf-8", errors="replace"))]
+    assert users, "the helpers have no users left: drop the note from section F, risk 1"
+    unnamed = [name for name in users if f"`{name}`" not in risk]
+    assert not unnamed, f"name these in docs/GTK_DELETION_MANIFEST.md section F, risk 1: {unnamed}"
+
+
 def test_every_test_touching_gtk_is_listed_in_section_b():
     names = sorted(GTK_RUNTIME | {"gi_lazy"})
     imports = re.compile(r"^\s*(?:from|import)\s+(?:gi|gui_source|" + "|".join(names) + r")\b", re.M)
