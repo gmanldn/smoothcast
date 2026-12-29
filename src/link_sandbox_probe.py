@@ -237,6 +237,19 @@ print(json.dumps({"raw_denied": raw_denied, "caps_zero": int(caps, 16) == 0,
     return checks
 
 
+_USERNS_LIMIT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+
+
+def _namespace_limit() -> str:
+    """Name Ubuntu's own restriction when it is on; reinstalling anything cannot help then."""
+    try:
+        limited = _USERNS_LIMIT.read_text(encoding="ascii").strip() == "1"
+    except (OSError, UnicodeError):
+        limited = False
+    return (". Ubuntu's AppArmor setting limits the user namespaces this isolation needs, "
+            "so downloads stay off on this computer" if limited else "")
+
+
 def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0,
             python: str | None = None) -> Qualification:
     """Run the probe through *launcher* (``launcher EXECUTABLE ARGV...``)."""
@@ -293,7 +306,7 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
                 report, ipv6=loop6 is not None, private=private is not None):
             return Qualification(False, {n: "not_run" for n in CHECKS},
                                  f"launcher did not run the probe successfully (exit {done.returncode}); "
-                                 "complete qualification evidence required")
+                                 "complete qualification evidence required" + _namespace_limit())
         time.sleep(0.4)  # let a well-behaved launcher finish tearing the tree down
         checks = {"probe_ran": "pass"}
         checks["loopback_denied"] = "pass" if loop.count == 0 and not report.get("loopback") else "FAIL"

@@ -182,3 +182,39 @@ def test_launcher_finds_admin_tools_outside_an_ordinary_path(peer, monkeypatch, 
 def test_setup_and_launcher_search_the_same_admin_folders(peer):
     import link_provision
     assert peer.ADMIN_DIRS == link_provision._ADMIN_DIRS == ("/usr/sbin", "/sbin")
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux mount paths")
+def test_worker_gets_library_names_but_not_the_hosts_alternatives_folder(peer, monkeypatch, tmp_path):
+    """Debian's ffprobe reaches libblas through /etc/alternatives; without the name it cannot start (#7424)."""
+    system, folder, private = tmp_path / "usr", tmp_path / "alternatives", tmp_path / "private"
+    for path in (system, folder, private):
+        path.mkdir()
+    (system / "libblas.so.3").write_bytes(b"")
+    (private / "libsecret.so.1").write_bytes(b"")
+    for name, target in (("libblas.so.3-x86", system / "libblas.so.3"), ("libsecret.so.1", private / "libsecret.so.1"),
+                         ("libgone.so.2", system / "absent"), ("editor", system / "libblas.so.3")):
+        (folder / name).symlink_to(target)
+    monkeypatch.setattr(peer, "ALTERNATIVES", folder)
+    monkeypatch.setattr(peer, "RUNTIME", (str(system),))
+    assert peer.library_links() == ["--symlink", str(system / "libblas.so.3"), str(folder / "libblas.so.3-x86")]
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    cmd = peer.worker_command("bwrap", [str(system / "ffprobe")], stage, tmp_path / "resolv.conf")
+    assert "--symlink" in cmd and "/etc/alternatives" not in cmd
+    monkeypatch.setattr(peer, "ALTERNATIVES", tmp_path / "none")
+    assert peer.library_links() == []
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux AppArmor setting")
+def test_a_refused_probe_names_ubuntus_namespace_limit_only_when_it_is_on(monkeypatch, tmp_path):
+    launcher = tmp_path / "launcher"
+    launcher.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    launcher.chmod(0o755)
+    setting = tmp_path / "setting"
+    monkeypatch.setattr(probe, "_USERNS_LIMIT", setting)
+    for value, named in ((None, False), ("0\n", False), ("1\n", True)):
+        if value is not None:
+            setting.write_text(value, encoding="ascii")
+        result = probe.qualify(str(launcher), lan_ip=None)
+        assert not result.verified and ("AppArmor" in result.detail) is named

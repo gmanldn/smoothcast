@@ -27,8 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from deb_lifecycle import LifecycleError, Run, require_disposable, run_command
 
 SCHEMA = "smoothcast-deb-link-worker/1"
-STEPS = ("without_recommends", "recommends_by_default", "files_are_root_owned",
-         "http_worker_qualified", "peer_worker_qualified", "local_files_through_peer_worker")
+STEPS = ("recommends_by_default", "files_are_root_owned", "http_worker_qualified",
+         "peer_worker_qualified", "local_files_through_peer_worker", "without_recommends")
 APP = "/usr/bin/smoothcast"
 SANDBOX = Path("/usr/lib/smoothcast/_internal/sandbox")
 # Hosted images may already have these; a user's computer may not.
@@ -52,14 +52,12 @@ def fixture_torrent(name: str, data: bytes) -> bytes:
 class LinkWorker:
     def __init__(self, package: Path, work: Path, *, run: Run = run_command):
         self.package, self.run, self.work = package, run, work
-        home = work / "home"
+        # The account's own home, as in real use: the launchers mask that folder.
         self.env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LC_ALL": "C.UTF-8",  # no sbin, as on a desktop
-                    "HOME": str(home), "SMOOTHCAST_TEST_CONTEXT": "1"}
-        for name in ("CONFIG", "CACHE", "DATA", "STATE"):
-            self.env[f"XDG_{name}_HOME"] = str(home / name.lower())
-        home.mkdir()
+                    "HOME": str(Path.home()), "SMOOTHCAST_TEST_CONTEXT": "1"}
         self.reports: dict[str, object] = {}
         self.launcher = ""
+        self.refusals: dict[str, str] = {}
 
     def apt(self, *args: str) -> None:
         done = self.run(["sudo", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", *args])
@@ -80,7 +78,7 @@ class LinkWorker:
         return done.returncode, report
 
     def without_recommends(self) -> None:
-        self.apt("remove", "-y", *DOWNLOAD_ONLY)
+        self.apt("purge", "-y", "smoothcast", *DOWNLOAD_ONLY)
         self.apt("install", "-y", "--no-install-recommends", str(self.package))
         for probe in ("--_smoothcast-package-check", "--_smoothcast-media-probe"):
             if self.run(["/usr/lib/smoothcast/SmoothCastCLI", probe], env=self.env).returncode:
@@ -88,14 +86,20 @@ class LinkWorker:
         for mode in ("--setup-http", "--setup-peer"):
             code, report = self.link_check(mode)
             repair = str(report.get("repair", ""))
+            if mode == "--setup-http" and self.installed("bubblewrap"):
+                continue  # another package brought it (on Ubuntu 26.04 FFmpeg does); nothing is missing
             if code == 0 or "nstall" not in repair or "reinstall" in repair.lower():
                 raise LifecycleError(f"{mode} did not name the missing packages: {repair!r}")
-        self.apt("purge", "-y", "smoothcast")
 
     def recommends_by_default(self) -> None:
+        self.apt("remove", "-y", *DOWNLOAD_ONLY)
         self.apt("install", "-y", str(self.package))
         field = self.run(["dpkg-deb", "-f", str(self.package), "Recommends"]).stdout
         missing = [name for name in package_names(field) if not self.installed(name)]
+        if missing:  # fetch them, so the later steps still say something; this step stays failed
+            self.refusals["apt"] = self.run(["apt-config", "dump", "APT::Install-Recommends"]).stdout + self.run(
+                ["apt-cache", "policy", *missing]).stdout[-1500:]
+            self.apt("install", "-y", *missing)
         if missing or not field.strip():
             raise LifecycleError(f"a plain install left out {missing or 'every Recommends'}")
 
@@ -112,13 +116,25 @@ class LinkWorker:
         checks = report.get("isolation_checks", {})
         failed = {name: value for name, value in checks.items() if value != "pass"}
         through = report.get("engines_via_launcher", {})
+        if "setup_launcher" in report:
+            self.launcher = str(report["setup_launcher"])
+            for name in engines:
+                done = self.staged([f"/usr/bin/{name}", "-version" if name == "ffprobe" else "--version"])
+                if done.returncode:
+                    self.refusals[f"{mode} {name}"] = f"exit {done.returncode}: {done.stderr[-400:]}"
         refused = [name for name in engines if through.get(name) != "executable"]
         if report.get("isolation_verified") is not True or not checks or failed or refused:
             raise LifecycleError(f"not qualified: {report.get('isolation_detail') or report.get('repair')}; "
                                  f"checks {failed}; engines refused {refused}")
-        self.launcher = str(report["setup_launcher"])
         if mode == "--setup-peer" and (code or "peer_namespace_distinct" not in checks):
             raise LifecycleError(f"peer setup exit {code} without the peer checks")
+
+    def staged(self, args: list[str]) -> "subprocess.CompletedProcess[str]":
+        """One command through the current launcher, which makes only this folder writable."""
+        staging = self.work / "staging"
+        staging.mkdir(exist_ok=True)
+        return self.run(["sh", "-c", 'cd "$1" && shift && exec "$@"', "sh",
+                         str(staging), self.launcher, *args], env=self.env)
 
     def http_worker_qualified(self) -> None:
         self.qualified("--setup-http", ("curl", "ffprobe"))
@@ -130,7 +146,7 @@ class LinkWorker:
         if self.reports.get("--setup-peer", {}).get("isolation_verified") is not True:  # type: ignore[attr-defined]
             raise LifecycleError("the peer worker did not qualify")
         staging = self.work / "staging"
-        staging.mkdir()
+        staging.mkdir(exist_ok=True)
         with wave.open(str(staging / "tone.wav"), "wb") as sound:
             sound.setnchannels(1)
             sound.setsampwidth(2)
@@ -138,12 +154,11 @@ class LinkWorker:
             sound.writeframes(b"\0\0" * 8000)
         (staging / "tone.torrent").write_bytes(
             fixture_torrent("tone.wav", (staging / "tone.wav").read_bytes()[:16384]))
-        script = 'cd "$1" && shift && exec "$@"'
         for args, wanted in (
                 (["/usr/bin/aria2c", "--no-conf", "--show-files", "tone.torrent"], "tone.wav"),
                 (["/usr/bin/ffprobe", "-v", "error", "-show_entries", "format=duration",
                   "-of", "csv=p=0", "tone.wav"], "1.0")):
-            done = self.run(["sh", "-c", script, "sh", str(staging), self.launcher, *args], env=self.env)
+            done = self.staged(args)
             if done.returncode or wanted not in done.stdout:
                 raise LifecycleError(f"{args[0]}: exit {done.returncode}: {(done.stderr or done.stdout)[-400:]}")
 
@@ -156,7 +171,7 @@ class LinkWorker:
             except (LifecycleError, OSError, KeyError, subprocess.SubprocessError) as exc:
                 steps[name], details[name] = "fail", f"{type(exc).__name__}: {exc}"
         return {"ok": all(value == "pass" for value in steps.values()),
-                "steps": steps, "details": details, "link_check": self.reports}
+                "steps": steps, "details": details, "refusals": self.refusals, "link_check": self.reports}
 
 
 def kernel_facts(root: Path = Path("/proc/sys")) -> dict[str, str]:

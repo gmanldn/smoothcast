@@ -15,7 +15,7 @@ GOOD = {"isolation_verified": True, "isolation_checks": {"loopback_denied": "pas
 
 
 def fake(tmp_path, *, qualified=GOOD, repair="install aria2"):
-    calls, state = [], {"recommends": False}
+    calls, state = [], {"recommends": True}
 
     def run(args, env=None):
         calls.append(args)
@@ -43,7 +43,8 @@ def test_a_good_package_passes_every_step(tmp_path):
     report = check.execute()
     assert report["ok"], report["details"]
     assert tuple(report["steps"]) == worker.STEPS
-    assert not any("--no-install-recommends" in call for call in calls[-6:])
+    installs = [call for call in calls if "apt-get" in call and "install" in call]
+    assert ["--no-install-recommends" in call for call in installs] == [False, True]
 
 
 @pytest.mark.parametrize("change, detail", [
@@ -80,3 +81,13 @@ def test_the_fixture_torrent_names_no_tracker_or_seed():
     data = worker.fixture_torrent("a.wav", b"x")
     assert data.startswith(b"d4:infod6:lengthi1e4:name5:a.wav") and data.endswith(b"7:privatei1eee")
     assert b"announce" not in data and b"url-list" not in data
+
+
+def test_missing_recommends_fail_but_later_steps_still_report(tmp_path):
+    check, calls = fake(tmp_path)
+    real = check.installed
+    check.installed = lambda name: name != "aria2" and real(name)
+    report = check.execute()
+    assert report["steps"]["recommends_by_default"] == "fail" and "aria2" in report["details"]["recommends_by_default"]
+    assert any(call[-2:] == ["-y", "aria2"] for call in calls) and "apt" in report["refusals"]
+    assert report["steps"]["peer_worker_qualified"] == "pass" and not report["ok"]
