@@ -4,7 +4,7 @@ from __future__ import annotations
 SECTION_HTML = """
 <div class="tracker-manager source-card" id="addonSection">
 <div class="tracker-heading"><h6 id="addonHeading" tabindex="-1">Add-ons</h6><span id="addonCount" class="field-hint"></span></div>
-<p>An add-on is a service on the internet that you add by its link. Some name films and shows; others list the torrents for them. To find torrents you need an add-on that lists them, or an indexer.</p>
+<p>An add-on is an internet service, added by its link, that names films and shows or lists the torrents for them.</p>
 <p id="addonState" class="source-state"></p>
 <ul id="addonRows" aria-label="Installed add-ons"></ul>
 <div class="queue-actions"><label for="addonUrl" class="sr-only">Add-on install link</label><input id="addonUrl" type="text" inputmode="url" maxlength="2048" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste the install link; it ends with /manifest.json" title="Why use it: paste the install link an add-on gives you. It is read once to learn what the add-on offers."><button id="addonAdd" type="button" title="Why use it: install the pasted add-on. It is used from the next search.">Add</button></div>

@@ -36,7 +36,7 @@ MAX_NAME = 40
 MAX_FILE = 64 * 1024
 CHECK_SECONDS = 10.0
 FILE_SECONDS = 8.0            # the page gives a download request ten
-MAX_TICKETS = 512
+MAX_TICKETS = 1024        # more than one search can name
 TICKET = re.compile(r"file-[0-9a-f]{40}\Z")
 BACKOFF, MAX_BACKOFF = 30, 900
 # Outrunning our own time share once may be a slow query. Twice in a row is a
@@ -326,7 +326,8 @@ def _ticket(indexer: str, item: torznab.Item) -> str:
     name = "file-" + hmac.new(_ticket_secret, f"{indexer}\n{item.guid or item.link}".encode(), hashlib.sha256).hexdigest()[:40]
     with _tickets_lock:
         held = _tickets.get(name)
-        _tickets[name] = {"indexer": indexer, "link": item.link, "digest": held["digest"] if held else None}
+        _tickets[name] = {"indexer": indexer, "link": item.link, "digest": held["digest"] if held else None,
+                          "title": item.title, "size": item.size}
         _tickets.move_to_end(name)
         while len(_tickets) > MAX_TICKETS:
             _tickets.popitem(last=False)
@@ -465,7 +466,7 @@ def resolve(ticket: str, registry: Registry | None = None) -> str:
     The file is read from the indexer itself, checked exactly like one a guest uploads,
     and only its infohash is used.
     """
-    from link_acquisition import LinkError, Source
+    from link_acquisition import _MAGNET_CACHE, LinkError, Source
     import torrent_intake
 
     gone = LinkError(410, "That result is no longer available. Search again.")
@@ -490,6 +491,8 @@ def resolve(ticket: str, registry: Registry | None = None) -> str:
         with _tickets_lock:
             if ticket in _tickets:
                 _tickets[ticket]["digest"] = held["digest"]
+    # The download then shows the title it was listed with, as for a result found by infohash.
+    _MAGNET_CACHE.put(("file", ticket), [{"id": held["digest"], "title": held["title"], "size": held["size"]}])
     return Source("magnet", held["digest"]).url
 
 

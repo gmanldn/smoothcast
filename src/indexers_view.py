@@ -8,7 +8,7 @@ from __future__ import annotations
 SECTION_HTML = """
 <div class="tracker-manager source-card" id="indexerSection">
 <div class="tracker-heading"><h6 id="indexerHeading" tabindex="-1">Indexers</h6><span id="indexerCount" class="field-hint"></span></div>
-<p>An indexer app that you run yourself, such as Prowlarr or Jackett, searches torrent sites for you. Connect it and everyone in the room can search through it.</p>
+<p>An indexer is an app you run yourself, such as Prowlarr or Jackett, that searches torrent sites for everyone in the room.</p>
 <p id="indexerState" class="source-state"></p>
 <ul id="indexerRows" aria-label="Connected indexers"></ul>
 <form id="indexerForm" autocomplete="off" aria-labelledby="indexerFormTitle">

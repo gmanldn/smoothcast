@@ -40,7 +40,7 @@ _PANEL = """
 <p>Once you pick a torrent, these find the people sharing it. They cannot search by title.</p>
 <div class="tracker-manager source-card">
 <div class="tracker-heading"><h6>Trackers</h6><span id="magnetTrackerCount" class="field-hint"></span></div>
-<p>A tracker keeps a list of who is sharing a torrent. Every tracker here is asked for every download.</p>
+<p>A tracker keeps a list of who is sharing a torrent, and every one here is asked for every download.</p>
 <p id="trackerState" class="source-state"></p>
 <p class="field-hint">Paste anything: one per line, separated by commas or spaces, or whole magnet links (their trackers are taken out for you).</p>
 <label for="magnetSettingTrackers" class="sr-only">Trackers, one announce address per line</label>

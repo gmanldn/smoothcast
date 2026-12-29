@@ -424,6 +424,86 @@ def test_only_the_host_reaches_indexer_settings_and_no_reply_holds_the_key(rig, 
         assert KEY not in shown and str(app.server_port) not in shown and "Mine" not in shown
 
 
+def test_a_guest_searches_and_picks_a_torrent_only_result_through_the_real_routes(rig, app, provider, tmp_path):
+    from test_link_acquisition import FakeProvider
+    from test_portal import PIN, decode
+    connect(app, name="Private Name")
+    link = f"http://127.0.0.1:{app.server_port}/1/download?apikey={KEY}"
+    app.answers["search"] = feed(("Night Film 1968", f'<size>700</size><enclosure url="{link}" type="application/x-bittorrent"/>'))
+    app.answers["/1/download"] = torrent_file()
+    downloads = FakeProvider()                      # accepts a download and holds it
+    downloads.magnet_search_available = lambda: True
+    downloads.search_magnets = provider.search_magnets
+    jobs = la.LinkJobs(tmp_path / "jobs", downloads, lambda owner, path: None, rig.server.session_key_active)
+    rig.server.link_jobs = jobs
+    try:
+        token, csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
+        with_guest = {"cookie": f"sc_portal_session={token}", "csrf": csrf, "origin": f"http://{rig.host}"}
+        code, raw, _ = rig.request("POST", "/api/search/magnets", {"q": "night film"}, **with_guest)
+        body = decode(raw)
+        assert code == 200, body
+        assert body["results"], body
+        [row] = body["results"]
+        assert (row["title"], row["size"], row["source"]) == ("Night Film 1968", 700, "Indexer")
+        assert body["magnet_coverage"]["indexers"] == "searched" and body["indexer_report"]["answered"] == 1
+        assert not any(secret in json.dumps(body) for secret in (*SECRETS, str(app.server_port)))
+        pick = {"url": row["id"], "request_id": "pick-1"}
+        code, raw, _ = rig.request("POST", "/api/link-jobs", pick, **with_guest)
+        assert code == 202, decode(raw)
+        again = decode(rig.request("POST", "/api/link-jobs", pick, **with_guest)[1])
+        assert again["id"] == decode(raw)["id"]                       # a repeated request is the same download
+        [job] = jobs.snapshot()
+        assert "Night Film 1968" in job["title"] and KEY not in json.dumps(job)
+        code, raw, _ = rig.request("POST", "/api/link-jobs", {"url": "file-" + "0" * 40, "request_id": "pick-2"}, **with_guest)
+        assert code == 410 and "Search again" in decode(raw)["error"]
+    finally:
+        downloads.resume.set()
+        jobs.close()
+
+
+STREAMS = "https://streams.example.org/manifest.json"
+
+
+@pytest.fixture
+def addon(provider, monkeypatch):
+    """A torrent-listing addon beside the indexer; ``state["down"]`` makes it fail."""
+    from test_stremio_addon_search import MANIFEST, _answers
+    state = {"down": False}
+
+    def fetch(_launcher, _curl, url, *_args, **_kwargs):
+        if state["down"]:
+            raise la.LinkError(502, "down")
+        return _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+    return state
+
+
+def test_an_addon_and_an_indexer_answer_together(app, provider, addon):
+    connect(app)
+    app.answers["search"] = feed(("Big Buck Bunny", hashed(A, 900)), ("Big Buck Bunny 720p", hashed(B, 3)),
+                                 ("Big Buck Bunny 480p", f'<torznab:attr name="infohash" value="{"c" * 40}"/>'))
+    found = provider.search_magnets("big buck bunny", lambda: False)
+    assert sorted(row["id"] for row in found) == [A, B, "c" * 40]
+    [shared] = [row for row in found if row["id"] == A]
+    assert "indexer" not in shared and shared["reported_seeders"] == 40       # the addon named it first
+    assert found.complete and found.coverage["addons"] == found.coverage["indexers"] == "searched"
+
+
+def test_one_failing_source_never_discards_the_other(app, provider, addon):
+    connect(app)
+    app.answers["search"] = status(500)
+    found = provider.search_magnets("big buck bunny", lambda: False)
+    assert [row["id"] for row in found] == [A] and not found.complete
+    assert (found.coverage["addons"], found.coverage["indexers"]) == ("searched", "incomplete")
+    ix.HEALTH.forget(ix.Registry().read()[0].id)
+    app.answers["search"], addon["down"] = feed(("Big Buck Bunny 720p", hashed(B))), True
+    found = provider.search_magnets("big buck bunny 720p", lambda: False)
+    assert [row["id"] for row in found] == [B] and not found.complete
+    assert (found.coverage["addons"], found.coverage["indexers"]) == ("incomplete", "searched")
+
+
 SECRETS = (KEY, "Private Name")
 
 
@@ -474,6 +554,36 @@ def test_the_page_sets_indexer_text_as_text_and_names_the_two_groups():
     assert panel.index("Where results come from") < panel.index('id="addonSection"') < panel.index('id="indexerSection"') \
         < panel.index("How downloads find people") < panel.index('id="magnetSettingTrackers"') < panel.index('id="dhtTest"')
     assert 'id="indexerKey" type="password"' in panel and "Usenet" in panel and "needs none of it" in panel
+
+
+def test_find_labels_indexer_rows_and_coverage():
+    import shutil
+    import subprocess
+    import js_slice
+    from portal_page_js import JS
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    start = JS.index("  const seedRank=result=>{")
+    source = JS[start:JS.index("  function expireSeeds(", start)] + js_slice.functions(JS, "magnetCoverageNote")
+    checks = r"""
+const assert=require("node:assert/strict");
+const seedSeen=new Map(),SEED_FRESH_MS=900000;function scheduleSeedExpiry(){}
+assert.equal(seedText({id:"a",seeders:null,seed_provenance:"provider",reported_seeders:5,indexer:true}),"5 seeds (reported by indexer)");
+const report={enabled:3,asked:2,answered:1,failed:1,resting:1};
+assert.equal(magnetCoverageNote({addons:"searched",indexers:"partial"},report),"Addons: checked · Indexers: 1 of 3 answered, 1 failed, 1 resting");
+assert.equal(magnetCoverageNote({indexers:"searched"},report),"Indexers: checked");
+assert.equal(magnetCoverageNote({indexers:"resting"},report),"Indexers: resting after a fault, not asked");
+assert.equal(magnetCoverageNote({indexers:"partial"}),"Indexers: partial");
+"""
+    ran = subprocess.run(["node", "-"], input=source + checks, text=True, capture_output=True, timeout=10)
+    assert ran.returncode == 0, ran.stderr
+
+
+def test_find_sends_a_torrent_only_row_by_name_and_offers_no_magnet_to_copy():
+    from portal_page_js import JS
+    assert JS.count('/^(?:file-)?[a-f0-9]{40}$/.test(result.id)') == 2
+    assert 'if(!result.id.startsWith("file-")){actions.append(copy);info.append(link)}' in JS
+    assert '{...(result.id.startsWith("file-")?{url:result.id}:{url:"magnet:?xt=urn:btih:"+result.id}),' in JS
 
 
 def dht_socket(reply):
