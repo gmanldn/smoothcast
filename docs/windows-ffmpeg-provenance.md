@@ -22,7 +22,7 @@ page and the lock disagree.
 | Licences | GPL-3.0-or-later as a whole. `THIRD_PARTY_NOTICES.txt` lists 63 included libraries with their licences. |
 | Declared DLLs, including ffplay SDL and display libraries | None: the programs are static and import only Windows system DLLs |
 | Source distribution path | https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz, SHA-256 `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433`, commit `74e4393595cf2b5857f0da925c4e0dd74ea306e5`; its signature by the FFmpeg release key was checked |
-| Installed size | 333 MB for the three programs, about 0.5 MB for the notices |
+| Size added | MSI 64 to 170 MB, zip 69 to 191 MB, installed app 117 to 451 MB (Windows run 52622784446) |
 | Security-update process | See below |
 
 GitHub does not mark the publisher's releases as immutable, so the publisher could
