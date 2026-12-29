@@ -5,6 +5,8 @@ volume is asserted next to the DOM, and every journey ends with the console-erro
 """
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
@@ -198,22 +200,29 @@ def test_a_guests_sound_change_shows_on_the_hosts_open_page_and_spares_the_contr
                 page.wait_for_function("() => !document.getElementById('audioShaping').hidden", timeout=10000)
 
             def change(page, key, value):
+                started = time.monotonic()
                 page.evaluate("""([key, value]) => { const n = document.getElementById('hostSetting-' + key);
                   n.value = value; n.dispatchEvent(new Event('change', {bubbles: true})); }""", [key, value])
                 wait_until(lambda: str(room.app.settings[key]) == value, f"{key} reaches the host store", pump=page)
+                return started
+
+            def change_and_wait(source_page, key, value, target_page, target_id, expected):
+                started = change(source_page, key, value)
+                target_page.wait_for_function(shown, arg=[target_id, expected], timeout=1000)
+                elapsed = time.monotonic() - started
+                assert elapsed <= 1.0, f"{target_id} took {elapsed:.3f}s to reflect {key}"
 
             bands = "highpass 80 0 0.7 on | peak 1000 4 1 on | peak 2500 0 1 on | peak 4000 0 1 on | peak 8000 0 1 on | highshelf 9000 0 0.7 on"
-            change(guest.page, "eq_bands", bands)
-            change(guest.page, "compressor_preset", "custom")
-            host.page.wait_for_function(shown, arg=["hostSetting-eq_bands", bands], timeout=5000)
-            host.page.wait_for_function(shown, arg=["audioSetting-compressor_preset", "custom"], timeout=5000)
+            change_and_wait(guest.page, "eq_bands", bands, host.page, "hostSetting-eq_bands", bands)
+            change_and_wait(
+                guest.page, "compressor_preset", "custom", host.page, "audioSetting-compressor_preset", "custom")
 
             # The other way, with the guest part-way through typing in another sound control.
             guest.page.evaluate("""() => { const n = document.getElementById('hostSetting-language_overrides');
               n.value = 'half ty'; n.dispatchEvent(new Event('input', {bubbles: true})); }""")
             change(host.page, "language_overrides", "some show: audio=fra")
-            change(host.page, "compressor_preset", "warm")
-            guest.page.wait_for_function(shown, arg=["hostSetting-compressor_preset", "warm"], timeout=5000)
+            change_and_wait(
+                host.page, "compressor_preset", "warm", guest.page, "hostSetting-compressor_preset", "warm")
             assert guest.page.evaluate("document.getElementById('hostSetting-language_overrides').value") == "half ty"
             guest.page.evaluate("""() => document.getElementById('hostSetting-language_overrides')
               .dispatchEvent(new Event('focusout', {bubbles: true}))""")
