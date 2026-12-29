@@ -7,9 +7,13 @@ file from exhausting memory: 5000 lines, 500 chars per line, 512 KB of text acce
 from __future__ import annotations
 
 import bisect
+from dataclasses import dataclass, replace
+import hashlib
 import re
+import unicodedata
 from pathlib import Path
 
+import fingerprint
 import store
 
 MAX_LINES, MAX_LINE_CHARS, MAX_BYTES = 5000, 500, 512 * 1024
@@ -108,6 +112,109 @@ def pick_sidecar(names: list[str], track_stem: str, lang: str = "en") -> str | N
 
 def to_payload(parsed: dict) -> dict:
     return {"synced": parsed["synced"], "lines": [{"t": line["t"], "text": line["text"], "words": line["words"]} for line in parsed["lines"]]}
+
+
+# These are conservative agreement gates, not a calibrated singing-quality test.
+MAX_EVIDENCE_WORDS, MAX_EVIDENCE_DURATION = 20000, 7 * 86400
+MIN_EVIDENCE_PROBABILITY, MAX_BOUNDARY_DISAGREEMENT = 0.70, 0.20
+_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,159}")
+
+
+def lyric_revision(text: str) -> str | None:
+    """Exact authorised lyric revision, distinct from its lexical comparison."""
+    try:
+        data = text.encode("utf-8") if isinstance(text, str) and text.strip() and len(text) <= MAX_BYTES else b""
+    except UnicodeError:
+        data = b""
+    return f"sha256:{hashlib.sha256(data).hexdigest()}" if 0 < len(data) <= MAX_BYTES else None
+
+
+@dataclass(frozen=True)
+class TimedWord:
+    text: str
+    start: float
+    end: float
+    probability: float
+
+
+@dataclass(frozen=True)
+class WordPass:
+    recording: str
+    revision: str
+    model: str
+    words: tuple[TimedWord, ...]
+
+
+@dataclass(frozen=True)
+class WordAgreement:
+    reason: str  # "agreement", or why the evidence was refused; refused evidence carries no words
+    words: tuple[TimedWord, ...] = ()
+    max_onset_delta: float | None = None
+    max_end_delta: float | None = None
+    agreed = property(lambda self: self.reason == "agreement")
+
+
+def _lexical_token(token: str) -> str:
+    # Preserve diacritics and internal apostrophes. No fuzzy/phonetic guessing.
+    token = unicodedata.normalize("NFC", token.replace("’", "'").casefold())
+    kept = [i for i, c in enumerate(token) if unicodedata.category(c)[0] not in "PS"]
+    return token[kept[0]:kept[-1] + 1] if kept else ""
+
+
+def _valid_token(text: object) -> bool:
+    return (isinstance(text, str) and 0 < len(text) <= 256 and any(c.isalnum() for c in text)
+            and not any(c.isspace() or unicodedata.category(c).startswith("C") for c in text))
+
+
+def _bounded_number(value: object, upper: float) -> bool:
+    return type(value) in (int, float) and 0 <= value <= upper
+
+
+def _check_pass(evidence: WordPass, expected: list[str], duration: float) -> str:
+    if not isinstance(evidence.words, tuple) or len(evidence.words) != len(expected):
+        return "lexical_mismatch"
+    previous = 0.0
+    for token, word in zip(expected, evidence.words):
+        if not isinstance(word, TimedWord) or not isinstance(word.text, str):
+            return "invalid_word"
+        if not _valid_token(word.text.strip()) or _lexical_token(word.text.strip()) != token:
+            return "lexical_mismatch"
+        if not all(_bounded_number(t, duration) for t in (word.start, word.end)) or not previous <= word.start < word.end:
+            return "invalid_timing"
+        if not _bounded_number(word.probability, 1.0) or word.probability < MIN_EVIDENCE_PROBABILITY:
+            return "weak_evidence"
+        previous = word.end
+    return "agreement"
+
+
+def verify_word_agreement(recording: str, lyrics: str, duration: float, primary: WordPass, secondary: WordPass) -> WordAgreement:
+    """Strict whole-sequence agreement, never an automatic karaoke-ready decision.
+
+    The worker must obtain both passes independently from authorised vocals; distinct
+    model identifiers alone do not prove that. Unsegmented languages abstain here."""
+    if not fingerprint.valid_exact_key(recording) or not all(
+            isinstance(p, WordPass) and p.recording == recording for p in (primary, secondary)):
+        return WordAgreement("recording_mismatch")
+    revision = lyric_revision(lyrics)
+    if not revision or any(p.revision != revision for p in (primary, secondary)):
+        return WordAgreement("revision_mismatch")
+    models = [p.model if isinstance(p.model, str) else "" for p in (primary, secondary)]
+    if not all(map(_MODEL_ID.fullmatch, models)) or models[0].casefold() == models[1].casefold():
+        return WordAgreement("model_identity")
+    if not _bounded_number(duration, MAX_EVIDENCE_DURATION) or duration == 0:
+        return WordAgreement("invalid_duration")
+    authored = lyrics.split()
+    if not 0 < len(authored) <= MAX_EVIDENCE_WORDS or not all(_valid_token(t) for t in authored):
+        return WordAgreement("unsupported_lyrics")
+    expected = [_lexical_token(t) for t in authored]
+    for reason in (_check_pass(evidence, expected, duration) for evidence in (primary, secondary)):
+        if reason != "agreement":
+            return WordAgreement(reason)
+    pairs = list(zip(primary.words, secondary.words))
+    onset, ending = (max(abs(getattr(a, edge) - getattr(b, edge)) for a, b in pairs) for edge in ("start", "end"))
+    if max(onset, ending) > MAX_BOUNDARY_DISAGREEMENT + 1e-9:
+        return WordAgreement("boundary_disagreement", max_onset_delta=onset, max_end_delta=ending)
+    return WordAgreement("agreement", tuple(replace(w, text=t) for t, w in zip(authored, primary.words)), onset, ending)
 
 
 class Offsets:

@@ -245,7 +245,7 @@ const profile = Object.assign({name: ""}, store.get("profile", {}));
 const stats = Object.assign({games: 0, answered: 0, correct: 0, bestStreak: 0, bestScore: 0, dailyDay: "", dailyScore: 0}, store.get("stats", {}));
 const calm = () => prefs.calm || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 const SEEN_CAP = 4000;  // full signatures: daily, generated and older history
-const SEEN_ID_CAP = 16000;  // short server ids: more than the catalogue plus a full bank
+const SEEN_ID_CAP = 20000;  // short server ids: more than the catalogue plus a full bank
 const SEEN_BYTES = 640 * 1024;  // headroom under the server's 768 KiB body cap
 const sigOf = (q) => q.sid || [q.question, q.answer, q.category || "General"].map((s) => String(s).trim().toLowerCase()).join("\u241f");
 function recentSeen(previous, questions = []) {

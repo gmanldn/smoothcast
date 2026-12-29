@@ -182,8 +182,8 @@ def test_byte_cap_limits_youtube_download(monkeypatch, tmp_path):
         (directory / "e.mp4").write_bytes(b"x")
 
     link_worker_stand_in.install(monkeypatch, provider, fake_run)
-    monkeypatch.setattr(acquisition.subprocess, "run", lambda *a, **k: SimpleNamespace(
-        returncode=0, stdout=b"audio\nvideo\n"))
+    monkeypatch.setattr(acquisition.media_probe_runner, "_ffprobe_cancellable", lambda *a, **k: SimpleNamespace(
+        returncode=0, stdout='{"streams": [{"codec_type": "audio"}, {"codec_type": "video"}]}'))
     source = acquisition.parse_link("https://youtu.be/abcdefghijk")
     provider.acquire(source, tmp_path, lambda s: None, lambda *a: None, lambda: False, byte_cap=1234)
     assert seen == ["1234"]

@@ -35,6 +35,56 @@ def quick_hash(path: str | os.PathLike[str]) -> str:
     return PREFIX + hasher.hexdigest()[:32]
 
 
+# Timing profiles require every byte, not the fast sampled library identity.
+EXACT_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
+EXACT_BLOCK = 1024 * 1024
+
+
+def valid_exact_key(value: object) -> str | None:
+    return value if isinstance(value, str) and EXACT_PATTERN.fullmatch(value) else None
+
+
+def exact_hash(path: str | os.PathLike[str], *, scope: task_runtime.Scope | None = None) -> str:
+    """Worker-only full-file SHA-256; never reuse a partial or changing recording.
+
+    Caller must resolve authorised media first. Descriptor and path metadata
+    are checked before and after streaming; this detects ordinary replacement
+    or concurrent edits, not an adversarially mutable filesystem.
+    """
+    import stat
+
+    def identity(info):
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    if scope is not None:
+        scope.check()
+    before = os.stat(path)
+    if not stat.S_ISREG(before.st_mode):
+        raise OSError("Exact identity requires a regular file")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as handle:
+        opened = os.fstat(handle.fileno())
+        if not stat.S_ISREG(opened.st_mode) or identity(opened) != identity(before):
+            raise OSError("Recording changed before hashing")
+        digest = hashlib.sha256()
+        remaining = opened.st_size
+        while remaining:
+            if scope is not None:
+                scope.check()
+            block = handle.read(min(EXACT_BLOCK, remaining))
+            if not block:
+                raise OSError("Recording shortened during hashing")
+            digest.update(block)
+            remaining -= len(block)
+        if scope is not None:
+            scope.check()
+        if handle.read(1) or identity(os.fstat(handle.fileno())) != identity(opened):
+            raise OSError("Recording changed during hashing")
+        if identity(os.stat(path)) != identity(opened):
+            raise OSError("Recording replaced during hashing")
+    return "sha256:" + digest.hexdigest()
+
+
 KEY_PATTERN = re.compile(r"qh:[0-9a-f]{32}")
 
 

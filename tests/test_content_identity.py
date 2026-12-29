@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
 import sys
 import threading
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import fingerprint
+import task_runtime
 import watch_history
 
 KEY_A = "qh:" + "a" * 32
@@ -120,3 +124,43 @@ def test_invalid_stored_keys_are_dropped_on_load_and_old_entries_still_load():
     assert watch_history.clean([legacy])[0]["content_key"] is None
     good = watch_history.clean([{**entry, "content_key": KEY_A}])
     assert good[0]["content_key"] == KEY_A
+
+
+def test_exact_hash_distinguishes_recordings_with_identical_sampled_regions(tmp_path, monkeypatch):
+    monkeypatch.setattr(fingerprint, "CHUNK", 8)
+    monkeypatch.setattr(fingerprint, "EXACT_BLOCK", 7)
+    first = media(tmp_path, "first.wav", b"x" * 64)
+    second = media(tmp_path, "second.wav", b"x" * 10 + b"y" + b"x" * 53)
+    assert fingerprint.quick_hash(first) == fingerprint.quick_hash(second)
+    assert fingerprint.exact_hash(first) == "sha256:" + hashlib.sha256(first.read_bytes()).hexdigest()
+    assert fingerprint.exact_hash(first) != fingerprint.exact_hash(second)
+    renamed = first.rename(tmp_path / "renamed.wav")
+    assert fingerprint.exact_hash(renamed) == "sha256:" + hashlib.sha256(b"x" * 64).hexdigest()
+    assert fingerprint.valid_exact_key(fingerprint.quick_hash(second)) is None
+    assert fingerprint.valid_exact_key(fingerprint.exact_hash(second)) == fingerprint.exact_hash(second)
+
+
+def test_exact_hash_cancels_and_rejects_nonregular_input(tmp_path):
+    scope = task_runtime.Scope()
+    scope.cancel()
+    with pytest.raises(task_runtime.Cancelled):
+        fingerprint.exact_hash(media(tmp_path), scope=scope)
+    with pytest.raises(OSError):
+        fingerprint.exact_hash(tmp_path)
+
+
+def test_exact_hash_rejects_input_changed_during_read(tmp_path, monkeypatch):
+    path = media(tmp_path, data=b"x" * 64)
+    monkeypatch.setattr(fingerprint, "EXACT_BLOCK", 8)
+
+    class Change:
+        calls = 0
+
+        def check(self):
+            self.calls += 1
+            if self.calls == 3:
+                with path.open("ab") as handle:
+                    handle.write(b"changed")
+
+    with pytest.raises(OSError, match="changed"):
+        fingerprint.exact_hash(path, scope=Change())

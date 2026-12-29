@@ -140,7 +140,7 @@ function lostContact() {
   failures += 1;
   if (failures === 3) {
     held = note.textContent;
-    note.textContent = "Reconnecting to SmoothCast… Keep playing on your phones.";
+    note.textContent = "Lost touch with SmoothCast. Reconnecting… Keep playing on your phones.";
   }
 }
 
