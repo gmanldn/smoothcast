@@ -306,7 +306,7 @@ global.csrf="t";global.setInterval=()=>{};
     await get("transcriptOpen").handlers.click();
     const initial={ops:posts.filter(p=>p.op!=="cues"),estimate:get("transcriptViewEstimate").textContent,
       install:!get("transcriptViewInstall").hidden};
-    if(["host","guest","partial","idle","refused"].includes(name))
+    if(["host","guest","stopped","partial","running","idle","refused"].includes(name))
       await get("transcriptViewStart").handlers.click();
     out[name]={...initial,started:posts.filter(p=>p.op!=="cues"),
       status:get("transcriptViewStatus").textContent,after:get("transcriptViewEstimate").textContent};
@@ -316,20 +316,35 @@ global.csrf="t";global.setInterval=()=>{};
 """
 
 
-@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
-def test_opening_transcribe_is_read_only_and_explicit_start_is_fenced():
+def _opened():
     source = f"const SCRIPT={json.dumps(portal_transcript_view._SCRIPT)};\n{_OPEN}"
     done = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=30, check=True)
-    out = json.loads(done.stdout)
-    assert all(row["ops"] == [] for row in out.values())
+    return json.loads(done.stdout)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_opening_the_view_starts_only_for_a_host_who_has_not_stopped():
+    """#10210: opening starts nothing for anyone, so a host's Stop holds until they press Start."""
+    out = _opened()
+    assert {name: row["ops"] for name, row in out.items()} == {
+        "host": [], "guest": [], "stopped": [], "complete": [], "running": [], "partial": [], "idle": [],
+        "missing": [], "unknown": [], "refused": []}
+    # Pressing Start names the cast that was reviewed; a guest, an idle room or a full job sends nothing.
     assert {name: row["started"] for name, row in out.items() if row["started"]} == {
-        name: [{"op": "start_full", "cast_session": 7}] for name in ("host", "partial", "refused")}
+        name: [{"op": "start_full", "cast_session": 7}] for name in ("host", "stopped", "partial", "refused")}
     assert [name for name, row in out.items() if row["install"]] == ["missing"]
+    assert out["refused"]["status"] == "Turn it on."
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_the_full_file_time_is_worded_as_an_estimate():
+    out = _opened()
+    assert out["host"]["estimate"].startswith("Recording: ") and "Planning estimate" in out["host"]["estimate"]
+    assert "It may take longer" in out["host"]["estimate"] and out["guest"]["estimate"] == ""
     assert "1 min 00 s – 4 min 00 s" in out["host"]["estimate"]
     assert "not benchmarked" in out["host"]["estimate"]
     assert "25%" in out["host"]["after"] and "Estimated remaining" in out["host"]["after"]
     assert "duration is known" in out["unknown"]["estimate"]
-    assert out["refused"]["status"] == "Turn it on."
 
 
 def test_full_start_retains_current_child_and_rejects_stale_cast(room):
@@ -348,6 +363,19 @@ def test_full_start_retains_current_child_and_rejects_stale_cast(room):
     with pytest.raises(PortalRequestError) as stale:
         portal_transcript.apply(room, payload)
     assert stale.value.status == 409
+
+
+def test_the_route_forwards_the_reviewed_cast_only_for_a_host():
+    sent, errors = [], []
+    server = SimpleNamespace(session_participant=lambda _t: "p", _session_key=lambda _t: "key",
+                             dispatch=lambda _n, payload: sent.append(payload) or {})
+    handler = SimpleNamespace(server=server, _cookie_token=lambda: "t",
+                              _error=lambda status, _text: errors.append(status), _send=lambda *a: None)
+    for allowed in ("room:read", "room:host"):
+        server.session_key_has_capability = lambda _k, capability, allowed=allowed: capability == allowed
+        portal_transcript.respond(handler, {"op": "start_full", "cast_session": 3})
+    assert errors == [403]
+    assert sent == [{"op": "start_full", "cast_session": 3, "_portal_auth_key": "key", "_portal_host": True}]
 
 
 def test_earlier_lines_are_served_after_later_ones_and_the_view_sorts_them(room):
