@@ -1,0 +1,95 @@
+"""A SuperQuiz room reaches a real SmoothCast screen page, and only when that screen is free (#10398).
+
+The phone and the screen are separate Chromium contexts on one loopback room. Run through
+``scripts/ci/major_browser_smoke.py``.
+"""
+from __future__ import annotations
+
+import contextlib
+
+import pytest
+
+import portal_superquiz_http as superquiz
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
+
+pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
+              pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
+
+HOST = 'localStorage.setItem("sq2.profile", JSON.stringify({name: "Uma"}))'
+
+
+@pytest.fixture
+def quiet_quiz(monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_SUPERQUIZ_ONLINE", "off")   # no live question source is contacted
+    superquiz.reset_for_tests()
+    yield
+    superquiz.reset_for_tests()
+
+
+@contextlib.contextmanager
+def party(viewport):
+    """A phone on the SuperQuiz home page and a TV waiting on ``/screen``, in one room."""
+    with chromium() as browser:
+        room = Room([])
+        try:
+            phone = Guest(browser, room, "Uma", viewport)
+            tv = Guest(browser, room, "Hall TV", (1280, 720))
+            tv.page.goto(room.origin + "/screen", wait_until="domcontentloaded")
+            if not tv.page.locator("#startView").is_visible():
+                tv.page.locator("#name").fill("Hall TV")
+                tv.page.locator("#loginSubmit").click()
+            tv.page.locator("#startButton").click()
+            wait_until(lambda: any(s["ready"] for s in room.server.screens.snapshot()), "the TV to register")
+            phone.context.add_init_script(HOST)
+            phone.page.goto(room.origin + "/superquiz/", wait_until="domcontentloaded")
+            yield room, phone, tv
+            phone.assert_clean()
+            tv.assert_clean()
+        finally:
+            room.close()
+
+
+def button(phone, name):
+    return phone.page.get_by_role("button", name=name)
+
+
+def cast_and_check(phone, tv):
+    """Press the one free screen and follow the board onto the TV."""
+    button(phone, "Hall TV · Cast the quiz here").click()
+    phone.page.get_by_text("Sent to Hall TV.").wait_for()
+    tv.page.wait_for_url("**/superquiz/tv?room=*")
+    code = tv.page.locator("#roomCode")
+    code.wait_for(state="visible")
+    assert phone.page.get_by_text("Room " + code.inner_text()).count() >= 1
+    tv.page.locator(".seat-grid").get_by_text("Uma").wait_for()
+    # The board only watches: the TV never receives the seat or the host's key.
+    seat = phone.page.evaluate('JSON.parse(localStorage.getItem("sq2.party"))')
+    assert seat["hostToken"] and seat["playerId"]
+    page = tv.page.url + tv.page.content()
+    assert seat["hostToken"] not in page and seat["playerId"] not in page
+
+
+@pytest.mark.parametrize("viewport", [(320, 800), (1280, 900)], ids=["phone-320", "desktop"])
+def test_the_lobby_picker_puts_the_board_on_a_free_screen(viewport, quiet_quiz):
+    with party(viewport) as (_room, phone, tv):
+        button(phone, "Party").click()
+        button(phone, "Set up a room").click()
+        button(phone, "Open the room").click()
+        button(phone, "Show on the TV").click()
+        cast_and_check(phone, tv)
+        assert phone.page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_a_screen_that_is_playing_cannot_be_taken_over(quiet_quiz):
+    with party((390, 844)) as (room, phone, tv):
+        tv.page.route("**/api/media/**", lambda route: None)    # the film never arrives, so the TV stays busy
+        screen, = room.server.screens.snapshot()
+        room.server.screens.command(screen["id"], "play", item="film", suffix=".mp4")
+        wait_until(lambda: room.server.screens.snapshot()[0]["state"] == "loading", "the TV to start the film")
+        button(phone, "Party").click()
+        button(phone, "Set up a room").click()
+        button(phone, "Open the room").click()
+        button(phone, "Show on the TV").click()
+        taken = button(phone, "Hall TV · In use")
+        taken.wait_for()
+        assert taken.is_disabled() and "/superquiz/tv" not in tv.page.url
