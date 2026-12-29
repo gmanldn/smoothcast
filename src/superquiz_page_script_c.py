@@ -6,7 +6,9 @@ from __future__ import annotations
 
 PART = r"""}
 
-function hostSheet() {
+let castLobby = "";
+function hostSheet(intent) {
+  const casting = intent === "cast";  // normal setup receives a click event
   const saved = Object.assign({count: 10, clock: 20, read: 5, listed: true, handsFree: true, finale: true, styles: ["multiple_choice"]}, store.get("partySetup", {}));
   const picker = topicPicker(saved);
   const styles = h("div", {class: "chips", role: "group", "aria-label": "Answer styles"}, STYLES.map(([value, text]) =>
@@ -16,15 +18,17 @@ function hostSheet() {
       saved.styles = on ? saved.styles.concat(value) : saved.styles.filter((s) => s !== value);
       event.currentTarget.setAttribute("aria-pressed", String(on)); sfx.tap();
     }})));
-  const go = h("button", {class: "btn primary wide", type: "button", text: "Open the room", onclick: async () => {
+  const go = h("button", {class: "btn primary wide", type: "button", text: casting ? "Open room & choose TV" : "Open the room", onclick: async () => {
     store.set("partySetup", saved); go.disabled = true; go.textContent = "Opening…";
     try {
       const room = await api("POST", "/rooms", {count: saved.count, host_name: profile.name, categories: saved.topics, reveal_seconds: saved.read,
         listed: saved.listed, formats: saved.styles, timer_seconds: saved.clock, auto_advance: saved.handsFree !== false, finale: saved.finale !== false});
+      castLobby = casting ? room.code : "";
       closeSheet(); enterRoom({code: room.code, playerId: room.host_player_id, hostToken: room.host_token});
     } catch (error) { toast(error.message); go.disabled = false; go.textContent = "Try again"; }
   }});
-  sheet("Host a room",
+  sheet(casting ? "Cast to TV" : "Host a room",
+    casting ? h("p", {class: "muted small", text: "Choose your round, then pick a display. Everyone joins from a phone on the same Wi-Fi. You play too."}) : null,
     picker,
     chipGroup("Questions", PARTY_LENGTHS, saved.count, (value) => { saved.count = Number(value); }),
     chipGroup("Clock per question", PARTY_CLOCKS, saved.clock, (value) => { saved.clock = Number(value); }),
@@ -259,6 +263,10 @@ function enterRoom(seat) {
           : h("button", {class: "btn ghost", type: "button", text: "Leave", onclick: async () => { await act("leave", undefined, true); leaveLocal(); home(); }}),
         host ? start : ready));
     paint(); loadNearby(); every(6000, loadNearby);
+    if (host && castLobby === seat.code) {
+      castLobby = "";
+      tvSheet();
+    }
   };
 
   // ---- a question ----
