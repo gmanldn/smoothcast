@@ -13,7 +13,7 @@ def policy_at(tmp_path):
     return ms.Policy(tmp_path / "magnet-discovery.json")
 
 
-def test_defaults_are_dht_and_open_films_on_the_full_limit_and_the_bundled_trackers(tmp_path):
+def test_defaults_are_dht_on_the_full_limit_and_the_bundled_trackers(tmp_path):
     assert policy_at(tmp_path).read() == {"dht": True, "webtorrent": True, "result_limit": ms.MAX_RESULTS,
                                           "trackers": list(ms.RECOMMENDED_TRACKERS)}
     assert set(ms.DEFAULT_POLICY) == {"dht", "webtorrent", "result_limit", "trackers"}   # one built-in source; addons are their own list
