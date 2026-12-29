@@ -33,23 +33,24 @@ WORDS = {
 CONCEPT = {}
 
 
+def _card(language, meaning, level, prompt, choices, explanation):
+    CONCEPT[prompt] = meaning
+    return {"category": language, "difficulty": level, "question": prompt,
+            "answer": choices[0], "incorrect_answers": choices[1:], "explanation": explanation}
+
+
 def _cards():
     for language, row in WORDS.items():
         for meanings, terms in zip(ENGLISH.split("|"), row.split("|"), strict=True):
             english, local = meanings.split(), terms.split()
             for i, (meaning, term) in enumerate(zip(english, local, strict=True)):
-                def card(level, prompt, choices, explanation):
-                    CONCEPT[prompt] = meaning
-                    return {"category": language, "difficulty": level, "question": prompt,
-                            "answer": choices[0], "incorrect_answers": choices[1:], "explanation": explanation}
-
                 en, native = english[i:] + english[:i], local[i:] + local[:i]
                 reveal = f"“{term}” means “{meaning}” in {language}."
-                yield card("easy", f"In {language}, what does “{term}” mean?", en, reveal)
-                yield card("medium", f"How do you write “{meaning}” in {language}?", native, reveal)
+                yield _card(language, meaning, "easy", f"In {language}, what does “{term}” mean?", en, reveal)
+                yield _card(language, meaning, "medium", f"How do you write “{meaning}” in {language}?", native, reveal)
                 # Equal use of each candidate in each position removes frequency clues.
                 pairs = [f"{en[a]} and {en[b]}" for a, b in ((0, 1), (0, 3), (2, 1), (2, 3))]
-                yield card("hard", f"Translate these {language} words in order: “{term}” then “{native[1]}”.",
+                yield _card(language, meaning, "hard", f"Translate these {language} words in order: “{term}” then “{native[1]}”.",
                            pairs, f"{reveal} “{native[1]}” means “{en[1]}”.")
 
 
