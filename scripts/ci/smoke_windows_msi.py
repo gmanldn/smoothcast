@@ -1,5 +1,6 @@
 """Headless install/repair/uninstall of the exact MSI on a disposable CI worker.
 
+The installed app also converts a short film with its own FFmpeg (#530).
 No GUI, receiver, real-user machine, or claim of a pristine offline VM.
 Upgrade fixtures and physical Windows qualification are separate gates.
 """
@@ -182,6 +183,42 @@ def check_installed_package(cli: Path, version: str, env: dict[str, str],
     cli_check(cli, ["--_smoothcast-package-check"], expected, env, cwd)
 
 
+def _media_selftest(cli: Path, env: dict[str, str], cwd: Path) -> tuple[int, dict, str]:
+    result = subprocess.run([str(cli), "--_smoothcast-media-selftest"], cwd=cwd, env=env,
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", timeout=300, check=False)
+    try:
+        report = json.loads(result.stdout)
+        report["media"]["tools"]["ffmpeg"]["found"]
+    except (ValueError, KeyError, TypeError):
+        raise InstallerError(f"installed media self-test gave no report ({result.returncode}): "
+                             f"{(result.stderr or result.stdout)[-1500:]}") from None
+    return result.returncode, report, result.stderr[-1500:]
+
+
+def check_installed_media(cli: Path, env: dict[str, str], cwd: Path) -> dict:
+    """The installed app must check and convert a film with only its own FFmpeg (#530)."""
+    if any(shutil.which(name, path=env["PATH"]) for name in ("ffmpeg", "ffprobe", "ffplay")):
+        raise InstallerError("another FFmpeg is on PATH; the self-test would prove nothing")
+    code, report, errors = _media_selftest(cli, env, cwd)
+    if code or report.get("ok") is not True or report["media"].get("strict") is not True:
+        raise InstallerError(f"installed media self-test failed ({code}): {json.dumps(report)} {errors}")
+    return report
+
+
+def check_missing_media_is_reported(cli: Path, env: dict[str, str], cwd: Path) -> None:
+    """Remove one installed tool; the app must name it, not use a working copy on PATH."""
+    decoy = cwd / "other ffmpeg"
+    decoy.mkdir()
+    installed = cli.parent / "ffmpeg" / "ffprobe.exe"
+    shutil.move(installed, decoy / installed.name)
+    code, report, _errors = _media_selftest(
+        cli, {**env, "PATH": os.pathsep.join((str(decoy), env["PATH"]))}, cwd)
+    problems = {name: tool.get("problem") for name, tool in report["media"]["tools"].items()}
+    if code != 1 or problems != {"ffmpeg": None, "ffprobe": "missing", "ffplay": None}:
+        raise InstallerError(f"a missing ffprobe was not reported ({code}): {problems}")
+
+
 def _keep_logs(source: Path, destination: Path) -> None:
     """Keep msiexec logs and print the lines that explain a failure (UTF-16 or ANSI)."""
     for log in source.glob("*.log"):
@@ -198,7 +235,8 @@ def _keep_logs(source: Path, destination: Path) -> None:
 
 
 def smoke(directory: Path, report: Path) -> None:
-    steps: dict[str, str] = {"preflight": "pending", "payload_parity": "pending"}
+    steps: dict[str, str] = {"preflight": "pending", "payload_parity": "pending",
+                             "media": "pending", "missing_media_reported": "pending"}
     evidence: dict[str, object] = {
         "source_commit": source_commit(os.environ) or None, "version": None,
         "sha256": None, "os": platform.version(),
@@ -244,9 +282,13 @@ def smoke(directory: Path, report: Path) -> None:
                         check_installed_payload(install, manifest)
                         steps["payload_parity"] = "pass"
                         check_installed_package(cli, version, env, root)
+                        evidence["media"] = check_installed_media(cli, env, root)
+                        steps["media"] = "pass"
                         current = hashlib.sha256(cli.read_bytes()).hexdigest()
                         if operation == "install":
                             original = current
+                            check_missing_media_is_reported(cli, env, root)
+                            steps["missing_media_reported"] = "pass"
                             cli.unlink()
                             (install / "_internal" / "legal" / "LICENSE").unlink()
                         elif current != original:

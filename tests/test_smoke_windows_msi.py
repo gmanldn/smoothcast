@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
@@ -135,6 +136,49 @@ class LifecyclePreflightTests(unittest.TestCase):
                 )
                 with self.assertRaises(smoke.InstallerError):
                     smoke._verified_payload_manifest(root, "2.1.0")
+
+    def _media_result(self, code, strict=True, ok=True, **problems):
+        tools = {name: {"found": name not in problems, "ok": name not in problems,
+                        **({"problem": problems[name]} if name in problems else {})}
+                 for name in ("ffmpeg", "ffprobe", "ffplay")}
+        return SimpleNamespace(returncode=code, stderr="", stdout=json.dumps(
+            {"ok": ok, "media": {"strict": strict, "tools": tools}}))
+
+    def test_installed_app_must_convert_with_its_own_ffmpeg(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, env = Path(folder), {"PATH": folder}
+            def outcome(result):
+                with patch.object(smoke.subprocess, "run", return_value=result):
+                    return smoke.check_installed_media(root / "SmoothCastCLI.exe", env, root)
+            self.assertTrue(outcome(self._media_result(0))["ok"])
+            for bad in (self._media_result(1, ok=False), self._media_result(0, ok=False),
+                        self._media_result(0, strict=False),
+                        SimpleNamespace(returncode=0, stdout="not json", stderr="")):
+                with self.assertRaises(smoke.InstallerError):
+                    outcome(bad)
+            with patch.object(smoke.shutil, "which", return_value="C:/other/ffmpeg.exe"), \
+                    self.assertRaisesRegex(smoke.InstallerError, "another FFmpeg"):
+                outcome(self._media_result(0))
+
+    def test_a_missing_tool_must_be_named_even_with_another_on_path(self):
+        for result, accepted in ((self._media_result(1, ok=False, ffprobe="missing"), True),
+                                 (self._media_result(0), False),
+                                 (self._media_result(1, ok=False), False),
+                                 (self._media_result(1, ok=False, ffprobe="TimeoutExpired"), False)):
+            with self.subTest(accepted=accepted), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                tool = root / "app" / "ffmpeg" / "ffprobe.exe"
+                tool.parent.mkdir(parents=True)
+                tool.write_bytes(b"MZ")
+                with patch.object(smoke.subprocess, "run", return_value=result) as run:
+                    if accepted:
+                        smoke.check_missing_media_is_reported(root / "app" / "cli.exe", {"PATH": "x"}, root)
+                    else:
+                        with self.assertRaisesRegex(smoke.InstallerError, "not reported"):
+                            smoke.check_missing_media_is_reported(root / "app" / "cli.exe", {"PATH": "x"}, root)
+                decoy = Path(run.call_args.kwargs["env"]["PATH"].split(smoke.os.pathsep)[0])
+                self.assertFalse(tool.exists())
+                self.assertTrue((decoy / "ffprobe.exe").is_file())
 
     def test_installed_cli_version_must_match_exactly(self):
         expected = "SmoothCast v2.1.6"

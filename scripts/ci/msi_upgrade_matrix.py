@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 import paths as app_paths  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(ROOT / "scripts" / "packaging"))
+import stage_windows_ffmpeg  # noqa: E402
 from msi_install_contract import (  # noqa: E402
     InstallerError, installer_command, run_installer, verify_candidate,
 )
@@ -180,6 +182,17 @@ def _restore_user_settings(path: Path, original: bytes, existed: bool,
             pass
 
 
+def _assert_media(folder: Path, *, installed: bool) -> None:
+    """The ffmpeg folder must match the lock after an install or upgrade and be gone after removal."""
+    if not installed:
+        if folder.exists():
+            raise UpgradeError("uninstall left the ffmpeg folder")
+        return
+    problems = stage_windows_ffmpeg.check_staged(folder, stage_windows_ffmpeg.load_lock())
+    if problems:
+        raise UpgradeError("installed FFmpeg differs from the lock: " + "; ".join(problems))
+
+
 def step_record(spec: dict, *, ok: bool, detail: str) -> dict:
     return {"name": spec["name"], "action": spec["action"], "fixture": spec["fixture"],
             "status": "pass" if ok else "fail", "detail": detail}
@@ -241,6 +254,7 @@ def run_matrix(fixture_a: Path, fixture_b: Path, version_a: str, version_b: str,
     logs.mkdir(exist_ok=True)
     fixtures = {"a": fixture_a, "b": fixture_b}
     settings_path = user_settings_path()
+    media = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "smoothcast" / "ffmpeg"
     settings_bytes, settings_existed, created_dirs = _prepare_user_settings(settings_path)
     try:
         for spec in plan():
@@ -254,9 +268,11 @@ def run_matrix(fixture_a: Path, fixture_b: Path, version_a: str, version_b: str,
                     _operation(executable, action, msi, log)
                     if action == "uninstall" and registered_version(run):
                         raise UpgradeError("uninstall left a registered SmoothCast product")
+                    _assert_media(media, installed=action == "install")
                     _assert_user_settings(settings_path, settings_bytes)
                     steps.append(step_record(
-                        spec, ok=True, detail=f"{action} returned 0; user settings preserved",
+                        spec, ok=True, detail=f"{action} returned 0; FFmpeg "
+                               f"{'matches the lock' if action == 'install' else 'removed'}; user settings preserved",
                     ))
                 elif action == "expect_version":
                     found = registered_version(run)

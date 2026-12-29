@@ -16,3 +16,6 @@ Project source and release information:
 https://github.com/gmanldn/smoothcast
 
 Third-party components remain subject to their respective licences.
+The Windows packages include FFmpeg under the GNU General Public License,
+version 3 or later. Its licence, notices and source details are in the ffmpeg
+folder.
