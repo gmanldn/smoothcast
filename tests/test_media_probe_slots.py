@@ -270,6 +270,66 @@ def all_busy(monkeypatch):
     free()
 
 
+class _Downloads(link_acquisition.CommandProvider):
+    """The real check of a finished download, without the download."""
+
+    def __init__(self):
+        super().__init__(("magnet", "youtube"))
+        self.launcher, self.probe, self.file = "launcher", "ffprobe", None
+
+    def capabilities(self):
+        return {"youtube": True, "magnet": True}
+
+    def acquire(self, _source, directory, stage, _progress, cancelled, **_options):
+        self.file = directory / "film.mp4"
+        self.file.write_bytes(b"film")
+        stage("verifying")
+        self._verify_media(self.file, directory, cancelled)
+        return self.file
+
+
+def _download(tmp_path):
+    provider, delivered = _Downloads(), []
+    jobs = link_acquisition.LinkJobs(tmp_path, provider, lambda _owner, path: delivered.append(path), lambda _owner: True)
+    return provider, delivered, jobs, jobs.submit("owner", "https://youtu.be/abcdefghijk", "request-0001")
+
+
+def _until(check, seconds=5.0) -> bool:
+    limit = time.monotonic() + seconds
+    while not check() and time.monotonic() < limit:
+        time.sleep(0.01)
+    return check()
+
+
+def _stage(jobs) -> str:
+    return jobs.snapshot("owner")[0]["stage"]
+
+
+def test_a_finished_download_waits_out_a_busy_host_and_completes(tmp_path, all_busy, monkeypatch):
+    monkeypatch.setattr(mpr, "_run_bounded", lambda *_args: EMPTY)
+    provider, delivered, jobs, _job = _download(tmp_path)
+    try:
+        assert _until(lambda: _stage(jobs) == "verifying")
+        assert not _until(lambda: _stage(jobs) != "verifying", 0.6)      # well past the shortened limit
+        assert provider.file.read_bytes() == b"film" and not delivered
+        all_busy()
+        assert _until(lambda: _stage(jobs) == "ready"), jobs.snapshot("owner")
+        assert delivered == [provider.file] and provider.file.read_bytes() == b"film"
+    finally:
+        jobs.close()
+
+
+def test_cancel_ends_a_downloads_wait_for_a_busy_host(tmp_path, all_busy):
+    _provider, delivered, jobs, job = _download(tmp_path)
+    try:
+        assert _until(lambda: _stage(jobs) == "verifying")
+        jobs.cancel("owner", job)
+        assert _until(lambda: _stage(jobs) == "cancelled", 2), jobs.snapshot("owner")
+        assert not delivered
+    finally:
+        jobs.close()
+
+
 FILM = subprocess.CompletedProcess([], 0, json.dumps({
     "format": {"duration": "60"}, "streams": [
         {"index": 0, "codec_type": "audio", "codec_name": "aac", "tags": {"language": "fra"}}]}), "")
