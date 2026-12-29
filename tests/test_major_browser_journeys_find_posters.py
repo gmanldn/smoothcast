@@ -15,7 +15,7 @@ import pytest
 import find_watch
 import portal_catalogue_art
 import task_runtime
-from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
@@ -154,26 +154,30 @@ def test_with_title_lookup_off_the_film_has_no_poster_and_no_poster_is_asked(bro
 
 def test_a_suggestion_reply_for_older_text_is_ignored(browser, room):
     guest = _guest(browser, room, "desktop")
-    page, held = guest.page, []
+    page, held, dropped = guest.page, [], []
 
     def suggest(route):
-        typed = json.loads(route.request.post_data)["q"]
-        if typed == "old":
-            held.append(route)
+        body = json.loads(route.request.post_data)
+        if body["q"] == "old":
+            held.append((route.request, body["online"]))
             return
         route.fulfill(json={"ok": True, "online": False, "suggestions": [
             {"title": "Newer title", "year": 2001, "kind": "film", "source": "library"}]})
 
     page.route("**/api/find/suggest", suggest)
+    page.on("requestfailed", lambda request: dropped.append(request))
     box = page.locator("#findInput")
-    with page.expect_request("**/api/find/suggest"):
-        box.fill("old")
-    # Typing on abandons the held request, so its late answer has nowhere to land.
-    with page.expect_event("requestfailed", lambda request: "/api/find/suggest" in request.url):
-        box.fill("new")
+    box.fill("old")
+    # A pause in typing asks for local titles, then online ones; both are left unanswered here.
+    wait_until(lambda: len(held) == 2, "both requests for the older text", pump=page)
+    assert [online for _request, online in held] == [False, True]
+    # Typing on abandons both, so neither late answer has anywhere to land.
+    box.fill("new")
+    wait_until(lambda: all(request in dropped for request, _online in held),
+               "both older requests to be abandoned", pump=page)
     options = page.locator("#findSuggest [role=option]")
     options.filter(has_text="Newer title").wait_for()
-    assert len(held) == 1
+    assert len(held) == 2
     assert options.count() == 1 and "Newer title" in options.first.inner_text()
     assert box.input_value() == "new"
     guest.context.close()
