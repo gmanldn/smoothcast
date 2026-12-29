@@ -10,6 +10,7 @@ import threading
 import time
 from typing import Any
 
+from async_jobs import UserFacingError as UserFacingError
 import media_tools
 from media_probe_slots import (  # noqa: F401 - callers use these through this module
     _PLAYBACK_SLOT, BUSY, SLOT_WAIT_SECONDS, ProbeBusy, StreamError, StreamPreparationError, _slot,

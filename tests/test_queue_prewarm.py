@@ -7,6 +7,7 @@ import threading
 from types import SimpleNamespace
 from unittest import mock
 
+import media_probe_runner
 import playback_state
 import queue_metadata
 import queue_successor
@@ -20,6 +21,7 @@ def load_mixin(async_jobs, ffprobe):
     namespace = {
         "pathlib": pathlib,
         "threading": threading,
+        "media_probe_runner": media_probe_runner,
         "playback_state": playback_state,
         "queue_metadata": queue_metadata,
         "queue_successor": queue_successor,

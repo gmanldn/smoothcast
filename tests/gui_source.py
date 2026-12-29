@@ -281,6 +281,7 @@ def handler_globals() -> dict:
     import fingerprint
     import install_store
     import low_end_policy
+    import media_probe_runner
     import picture_adjustments
     import receiver_memory
     import room_events
@@ -301,6 +302,7 @@ def handler_globals() -> dict:
         "room_events": room_events,
         "secrets": secrets,
         "low_end_policy": low_end_policy,
+        "media_probe_runner": media_probe_runner,
         "picture_adjustments": picture_adjustments,
         "receiver_memory": receiver_memory,
         "session_plan": session_plan,
