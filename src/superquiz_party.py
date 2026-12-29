@@ -2,6 +2,7 @@
 See the entries for reggae, wayang, kimjang, tango, capoeira, batik and the other
 named traditions. No external question text, media or runtime requests.
 """
+import random
 from itertools import zip_longest
 
 from superquiz_older import parse
@@ -61,3 +62,35 @@ A Japanese actor freezes in a dramatic pose called a mie. Which theatre form are
 In a West African ensemble, a musician plays a kora. Which part is traditionally made from a large calabash?|Resonator|Strings|Bridge|Tuning rings|A hollowed half-gourd covered with hide forms the resonating body.
 What do Belgian shrimp fishers traditionally ride into the sea at Oostduinkerke to pull their nets?|Horses|Camels|Oxen|Donkeys|Powerful draught horses tow nets through the shallow coastal water.
 """)
+
+
+
+def extra(count, difficulty=None, rng=None):
+    """Fresh short-answer-safe ladder puzzles when the authored pool runs out."""
+    if difficulty and difficulty not in LEVELS:
+        return
+    rng = rng or random.SystemRandom()
+    names = "Ada Ben Cleo Dev Ema Finn Gia Hugo Iris Jay Kai Liv Max Nia Oli Pia".split()
+    for index in range(count):
+        level = difficulty or LEVELS[index % len(LEVELS)]
+        order = rng.sample(names, 4)
+        a, b, c, d = order
+        target = rng.randrange(4)
+        if level == "easy":
+            place = ("first", "second", "third", "fourth")[target]
+            prompt = f"{a}, {b}, {c}, {d} queue in that order, front first. {d} moves to the front. Who is {place}?"
+            answer = (d, a, b, c)[target]
+            why = f"The new queue is {d}, {a}, {b}, {c}."
+        elif level == "medium":
+            prompt = (f"{a}, {b}, {c}, {d} sit clockwise around a table. "
+                      f"{a} swaps seats with {b}. Who now sits opposite {order[target]}?")
+            answer = (d, c, b, a)[target]
+            why = f"Clockwise from the original first seat the order is {b}, {a}, {c}, {d}."
+        else:
+            item = rng.choice(("map", "key"))
+            prompt = (f"{a} has the key and {b} has the map. {c} and {d} hold nothing. "
+                      f"{a} swaps belongings with {c}, then {c} with {b}, then {c} with {d}. Who has the {item}?")
+            answer = d if item == "map" else b
+            why = f"The map moves from {b} to {c} to {d}. The key ends with {b}."
+        yield {"question": prompt, "answer": answer, "incorrect_answers": [n for n in order if n != answer],
+               "explanation": why, "category": LADDER, "difficulty": level}

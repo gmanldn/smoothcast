@@ -24,10 +24,15 @@ if (/^superquiz\.local\.?$/.test(location.hostname))
 // ---- presence: who else has SuperQuiz open on this Wi-Fi ----
 const presence = {secret: "", id: "", invites: [], dismissed: []};
 try { presence.secret = sessionStorage.getItem("sq2.presence") || ""; } catch (_) { /* no session storage */ }
+// A new card signals play once. An unattended tab must not keep fetching.
+let lastPlayedCard = null;
 const heartbeat = async () => {
   if (!profile.name || document.hidden) return;
   try {
-    const reply = await api("POST", "/presence", {name: profile.name, dismiss: presence.dismissed.splice(0)}, {"X-SuperQuiz-Presence": presence.secret});
+    const card = document.querySelector(".qcard");
+    const playing = !!card && card !== lastPlayedCard;
+    const reply = await api("POST", "/presence", {playing, name: profile.name, dismiss: presence.dismissed.splice(0)}, {"X-SuperQuiz-Presence": presence.secret});
+    lastPlayedCard = card;
     if (reply.secret) { presence.secret = reply.secret; try { sessionStorage.setItem("sq2.presence", reply.secret); } catch (_) { /* fine */ } }
     presence.id = reply.id || presence.id;
     const fresh = (reply.invites || []).filter((i) => !presence.invites.some((old) => old.code === i.code));
