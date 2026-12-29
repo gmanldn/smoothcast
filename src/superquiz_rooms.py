@@ -399,8 +399,13 @@ class RoomStore:
             if not normalized:
                 raise ValueError("Enter an answer before locking it in")
             typed = str(question.get("type") or "") == "short_answer"
-            correct = (answer_matches(normalized, question.get("answer")) if typed
-                       else _choice_matches(normalized, question.get("answer"), question.get("options")))
+            if typed and question.get("style") in {"anagram", "missing_letters"}:
+                # A transposition can be the unsolved clue itself.
+                correct = normalized.casefold() == str(question["answer"]).casefold()
+            elif typed:
+                correct = answer_matches(normalized, question.get("answer"))
+            else:
+                correct = _choice_matches(normalized, question.get("answer"), question.get("options"))
             taken = self._clock() - room["shown_at"] if room.get("shown_at") is not None else 0.0
             player["answers"][index] = {"answer": normalized, "correct": correct, "seconds": max(0.0, taken)}
             room["updated_at"] = self._clock()
