@@ -9,9 +9,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import admit_release as admit  # noqa: E402
-import check_pr_identity as guard  # noqa: E402
-import integration_queue as queue  # noqa: E402
+import admit_release as admit
+import check_pr_identity as guard
+import integration_queue as queue
 
 TAG = "v2.9.0"
 BRANCH = f"release/{TAG}"
