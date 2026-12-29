@@ -6,8 +6,10 @@ One real-bus test runs only when dbus-fast and ``dbus-run-session`` exist.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
+import site
 import subprocess
 import sys
 import textwrap
@@ -248,7 +250,10 @@ def test_real_session_bus_round_trip():
         m.stop()
         print(json.dumps([status, calls]))
     ''')
+    env = dict(os.environ)
+    if site.ENABLE_USER_SITE and site.USER_BASE:  # conftest isolates HOME, hiding a user-site dbus-fast
+        env.setdefault("PYTHONUSERBASE", site.USER_BASE)
     out = subprocess.run(["dbus-run-session", "--", sys.executable, "-c", script, str(ROOT / "src")],
-                         capture_output=True, text=True, timeout=60)
+                         capture_output=True, text=True, timeout=60, env=env)
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout.splitlines()[-1]) == ["Playing", ["play_pause"]]
