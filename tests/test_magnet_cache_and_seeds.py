@@ -374,6 +374,9 @@ def test_streamed_refresh_that_cannot_run_keeps_held_rows_as_incomplete(monkeypa
     payload = la.magnet_search_response(found)
     assert payload["incomplete"] is True
     assert ("busy" if failure == "busy" else "did not answer") in payload["discovery_error"]
+    # Held rows are not a check: the answer says what this attempt reached (#10384).
+    assert payload["magnet_coverage"] == {
+        "webtorrent": "not_applicable", "addons": "not_searched" if failure == "busy" else "incomplete"}
 
 
 @pytest.mark.parametrize("change", ["policy", "expiry", "revoked"])
