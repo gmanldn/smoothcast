@@ -35,10 +35,13 @@ def _main() -> int:
         return demo_launch.run(sys.argv[1:])
     import win_console
     win_console.install()  # no-op off Windows or with a console (#265)
-    from frozen_runtime import build_commit, dispatch_frozen_helper, is_frozen
+    from frozen_runtime import CAST_HELPER_FLAG, build_commit, dispatch_frozen_helper, is_frozen
     child = dispatch_frozen_helper(sys.argv[1:])
     if child is not None:
         return child
+    if is_frozen() and sys.argv[1:2] == [CAST_HELPER_FLAG]:
+        import headless_cast_helper  # it imports frozen_runtime, so it is started from here
+        return headless_cast_helper.main(sys.argv[2:])
     if sys.argv[1:2] == ["--core"]:
         # Windowless GTK-free daemon (#1232, #2007). In a bundle sys.executable is
         # SmoothCast, not python, so it cannot be started as `python sc_core_daemon.py`.
