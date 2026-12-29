@@ -243,6 +243,9 @@ class QueueCrawler:
                 return
             try:
                 self._prepare(job.path, summary, cancelled)
+            except media_probe_runner.ProbeBusy:
+                job.state = "waiting"
+                return
             except Exception:  # noqa: BLE001 - optional enrichment must not stop the crawl
                 import error_log
                 error_log.log_throttled("queue-prepare",

@@ -37,12 +37,13 @@ def _slot(slots: threading.Semaphore, wait: float, cancel: threading.Event | Non
     if _holds_slot.get():
         yield
         return
-    limit = time.monotonic() + wait
-    while not slots.acquire(timeout=0.05):
-        if cancel is not None and cancel.is_set():
-            raise StreamError("Next-item prewarm cancelled")
-        if time.monotonic() >= limit:
-            raise ProbeBusy(BUSY, code="media.probe_busy")
+    if not slots.acquire(blocking=False):  # a free slot costs nothing, not even a clock read
+        limit = time.monotonic() + wait
+        while not slots.acquire(timeout=0.05):
+            if cancel is not None and cancel.is_set():
+                raise StreamError("Next-item prewarm cancelled")
+            if time.monotonic() >= limit:
+                raise ProbeBusy(BUSY, code="media.probe_busy")
     try:
         token = _holds_slot.set(True)
         try:
