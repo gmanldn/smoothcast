@@ -6,6 +6,7 @@ Ported from the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later). D
 """
 from __future__ import annotations
 
+import superquiz_wordplay
 import superquiz_older
 import superquiz_party
 import superquiz_reference
@@ -401,6 +402,8 @@ QUESTIONS: list[dict[str, object]] = [
 
 # Preserve date-seeded Daily 10 decks across this catalogue upgrade.
 DAILY_QUESTIONS = tuple(QUESTIONS)
+
+QUESTIONS.extend(superquiz_wordplay.QUESTIONS)
 
 # Original offline expansion (Refs #9859).
 QUESTIONS.extend([
