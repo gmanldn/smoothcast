@@ -58,10 +58,16 @@ async function joinRoom(code) {
 
 function enterRoom(seat) {
   party = seat; store.set("party", seat); window.sqBusy = true;
+  // Once joined, refreshing after an explicit leave must not rejoin the QR room.
+  const url = new URL(location.href);
+  if (url.searchParams.has("room")) {
+    url.searchParams.delete("room");
+    history.replaceState(history.state, "", url.href);
+  }
   const path = "/rooms/" + encodeURIComponent(seat.code);
   const headers = {"X-SuperQuiz-Player": seat.playerId || "", "X-SuperQuiz-Host": seat.hostToken || ""};
   const post = (action, body) => api("POST", path + "/" + action, Object.assign({host_token: seat.hostToken, player_id: seat.playerId}, body || {}), headers);
-  let snap = null, screenKey = "", timer = 0, busy = false, deadline = 0, lastTick = 0, readDoneAt = 0, celebrated = -1, paint = () => {}, offline = false, stopped = false;
+  let snap = null, screenKey = "", timer = 0, busy = false, deadline = 0, lastTick = 0, celebrated = -1, paint = () => {}, offline = false, stopped = false;
   const me = () => (snap ? snap.players.find((p) => p.id === seat.playerId) : null);
   const leaveLocal = () => { stopped = true; clearInterval(timer); party = null; store.drop("party"); window.sqBusy = false; window.sqLeave = null; };
   window.sqLeave = leaveLocal;
@@ -284,6 +290,8 @@ function enterRoom(seat) {
     const answers = h("div", {class: "answers" + (!typed && options.every((o) => String(o).length <= 28) ? " grid" : ""), role: "group", "aria-label": "Answers"});
     const input = h("input", {class: "input grow", maxlength: "200", placeholder: "Type your answer", autocomplete: "off", "aria-label": "Your answer"});
     const paintAnswers = () => {
+      // Recover a lock whose POST reached the server but whose receipt was lost.
+      if (!sent && me() && me().answered) sent = "sent";
       if (typed) {
         const done = !!sent || snap.revealed;
         input.disabled = done;
@@ -421,29 +429,38 @@ function enterRoom(seat) {
     } else { paint(); }
   };
 
+  let activePoll = null;
   async function poll() {
-    if (stopped) return;
+    if (stopped || activePoll) return;
+    const request = {controller: typeof AbortController === "function" ? new AbortController() : null};
+    activePoll = request;
+    const limit = setTimeout(() => {
+      if (activePoll !== request) return;
+      activePoll = null;
+      if (request.controller) request.controller.abort();
+      if (!stopped && !offline) { offline = true; toast("Reconnecting to the room…"); }
+    }, 5000);
     let fresh;
-    try { fresh = await api("GET", path, undefined, headers); }
-    catch (error) {
-      if (stopped) return;
+    try {
+      fresh = await api("GET", path, undefined, headers, request.controller && request.controller.signal);
+      if (!fresh || !Array.isArray(fresh.players)) throw new Error("Incomplete room update");
+    } catch (error) {
+      if (stopped || activePoll !== request) return;
       if (error.status === 404) return ended("This room has ended", "The host closed it, or it sat idle for too long.");
       if (error.status === 403) return ended("You're no longer in this room", "The host may have removed you. You can join again with the code.");
       if (!offline) { offline = true; toast("Reconnecting to the room…"); }
       return;
+    } finally {
+      clearTimeout(limit);
+      if (activePoll !== request) fresh = null;
+      else activePoll = null;
     }
-    if (stopped) return;
+    if (stopped || !fresh) return;
+    if (offline) toast("Back in the room.");
     offline = false; snap = fresh;
     if (snap.time_remaining_ms !== null && snap.time_remaining_ms !== undefined) deadline = performance.now() + snap.time_remaining_ms;
     render();
-    if (snap.is_host && snap.state === "playing" && !busy) {
-      if (!snap.revealed && snap.all_answered) { act("reveal", {round: snap.round}, true); }
-      else if (snap.revealed && prefs.autoNext) {
-        if (snap.reveal_remaining_ms > 0) readDoneAt = 0;
-        else if (!readDoneAt) readDoneAt = performance.now();
-        else if (performance.now() - readDoneAt > 1400) { readDoneAt = 0; act("next", {round: snap.round}, true); }
-      }
-    }
+    // Only the server runs hands-free transitions. Manual rooms wait for host actions.
   }
   timer = setInterval(poll, 1200);
   show(h("div", {class: "wait", text: "Joining room " + seat.code + "…"}));
@@ -453,14 +470,15 @@ function enterRoom(seat) {
 // ---- boot ----
 savePrefs(); paintLive();
 (async () => {
-  await loadSources();
   const wanted = (new URLSearchParams(location.search).get("room") || "").replace(/[^a-z0-9]/gi, "").toUpperCase().slice(0, 12);
   const saved = store.get("party", null);
-  if (wanted) { home(); needName(() => joinRoom(wanted)); return; }
-  if (saved && saved.code && (saved.playerId || saved.hostToken)) {
-    try { await api("GET", "/rooms/" + encodeURIComponent(saved.code), undefined, {"X-SuperQuiz-Player": saved.playerId || "", "X-SuperQuiz-Host": saved.hostToken || ""}); enterRoom(saved); return; }
-    catch (_) { store.drop("party"); }
+  // A refresh of the original QR link should resume the same seat, even mid-round.
+  if (saved && saved.code && (!wanted || wanted === saved.code) && (saved.playerId || saved.hostToken)) {
+    enterRoom(saved);
+    return;
   }
+  if (wanted) { home(); needName(() => joinRoom(wanted)); return; }
+  await loadSources();
   home();
   if (!profile.name) askName();
 })();

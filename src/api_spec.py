@@ -515,9 +515,10 @@ SCHEMAS = {
         "q": {"type": "string", "minLength": 1, "maxLength": 200},
         "offset": {"type": "integer", "minimum": 0, "maximum": 90}}},
     "MagnetSettings": {"type": "object", "additionalProperties": False,
-        "description": "Either every setting (dht, result_limit, trackers) or one addon action alone.",
+        "description": "Either every setting (dht, webtorrent, result_limit, trackers) or one addon action alone.",
         "properties": {
-            "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 50},
+            "dht": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
+            "result_limit": {"type": "integer", "minimum": 1, "maximum": 50},
             "trackers": {"type": "array", "maxItems": 100, "items": {"type": "string", "maxLength": 256}},
             "test_trackers": {"type": "boolean"},
             "find_features": {"type": "object", "maxProperties": 12,

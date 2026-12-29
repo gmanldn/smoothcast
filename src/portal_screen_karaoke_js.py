@@ -75,6 +75,19 @@ function karaokeExport(lines,delay){
   }
   const text=output.join("\n")+"\n";
   if(new TextEncoder().encode(text).length>524288)return null;
+  // Literal lyric text can resemble LRC syntax after word timing is downgraded.
+  // Prove the portable copy preserves every row and word before offering it.
+  const restored=parseKaraokeLrc(text),ms=t=>Math.round(t*1000);
+  if(restored.length!==lines.length)return null;
+  for(let i=0;i<lines.length;i++){
+    const original=lines[i],copy=restored[i];
+    if(copy.text!==original.text||ms(copy.t)!==ms(original.t+delay)||
+       copy.words.length!==original.words.length)return null;
+    for(let j=0;j<original.words.length;j++){
+      const word=original.words[j],saved=copy.words[j];
+      if(saved.text!==word.text||ms(saved.t)!==ms(word.t+delay))return null;
+    }
+  }
   return text;
 }
 // Bounded monophonic fundamental estimator (YIN-style cumulative difference).
@@ -255,7 +268,7 @@ function karaokeCadence(lines,pos,delay){
   $("karaokeSave").addEventListener("click",e=>{
     e.stopPropagation();sync();if(!lines.length)return;
     const data=karaokeExport(lines,delay);
-    if(data===null){message("Adjusted lyrics cannot be saved in LRC format. Try a smaller timing correction.");return}
+    if(data===null){message("Cannot save without losing lyric text or timing. Try a smaller correction or edit the original LRC file.");return}
     const link=document.createElement("a"),url=URL.createObjectURL(new Blob([data],{type:"text/plain;charset=utf-8"}));
     link.href=url;link.download="karaoke-adjusted.lrc";
     document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);

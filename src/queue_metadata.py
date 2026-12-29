@@ -12,6 +12,8 @@ import hashlib
 from pathlib import Path
 import time
 
+from media_probe_slots import ProbeBusy
+
 
 @lru_cache(maxsize=2048)
 def portal_queue_id(path: str) -> str:
@@ -177,6 +179,8 @@ def inspect(paths: Iterable[str], probe: Callable[[str], float]) -> dict[str, fl
     for path in paths:
         try:
             durations[path] = probe(path)
+        except ProbeBusy:
+            continue                   # unknown, not zero: the next look asks again
         except Exception:  # noqa: BLE001 - a corrupt or missing film must not block the other items
             # A corrupt or missing film must not prevent the other queue items
             # from receiving a duration. Existing zero-duration semantics.

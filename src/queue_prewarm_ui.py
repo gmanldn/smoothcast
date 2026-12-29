@@ -4,6 +4,7 @@ from __future__ import annotations
 import pathlib
 import threading
 
+import media_probe_runner
 import playback_state
 import settings
 import queue_successor
@@ -66,7 +67,8 @@ class QueuePrewarmController:
         def work():
             return queue_metadata.inspect_media(
                 (target,),
-                lambda path: streamer.ffprobe(pathlib.Path(path), cancel=cancel),
+                lambda path: media_probe_runner.in_background(
+                    streamer.ffprobe, pathlib.Path(path), stop=cancel, cancel=cancel),
                 cancelled=cancel,
             )
 

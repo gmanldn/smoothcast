@@ -21,9 +21,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import os
 import threading
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable
 
 import media_index
+import media_probe_runner
 import still_index
 
 MAX_QUEUE = 200
@@ -219,10 +220,13 @@ class QueueCrawler:
             if not self._allowed():
                 job.state = "waiting"
                 return
-            if self._probe is media_index.run_probe:
-                summary = self._probe(job.path, cancel=job.cancel, index=self.store, key=job.key)
-            else:
-                summary = self._probe(job.path, cancel=job.cancel)
+            extra: dict[str, Any] = {"index": self.store, "key": job.key} if self._probe is media_index.run_probe else {}
+            try:
+                summary = media_probe_runner.in_background(
+                    self._probe, job.path, stop=job.cancel, cancel=job.cancel, **extra)
+            except media_probe_runner.ProbeBusy:
+                job.state = "waiting"
+                return
             if cancelled():
                 return
             if summary is None:
@@ -239,6 +243,9 @@ class QueueCrawler:
                 return
             try:
                 self._prepare(job.path, summary, cancelled)
+            except media_probe_runner.ProbeBusy:
+                job.state = "waiting"
+                return
             except Exception:  # noqa: BLE001 - optional enrichment must not stop the crawl
                 import error_log
                 error_log.log_throttled("queue-prepare",

@@ -28,7 +28,7 @@ A stream's `fileIdx` is a hint for which file of a pack to take: it is used only
 
 ## Settings
 
-Magnet settings have four parts: Addons, My trackers (with the measured order of use), DHT, and the maximum number of results. List and automatic search switches sit below them. `magnet-discovery.json` holds `dht`, `result_limit` and `trackers`; a file saved by an older build keeps those three and its catalogue switches are ignored. `magnet-trackers.json` holds the measurements of the owner's trackers; the managed list an older build kept there is dropped on the next write.
+Magnet settings have five parts: Addons, My trackers (with the measured order of use), reviewed open films, DHT, and the maximum number of results. Open films are on by default; switched off, webtorrent.io is never asked and coverage says `switched_off`. List and automatic search switches sit below them. `magnet-discovery.json` holds `dht`, `webtorrent`, `result_limit` and `trackers`; a file saved by an older build keeps those, including an earlier choice to switch WebTorrent off, and its other catalogue switches are ignored. `magnet-trackers.json` holds the measurements of the owner's trackers; the managed list an older build kept there is dropped on the next write.
 
 ## Not done
 
@@ -36,6 +36,6 @@ Direct (`url`) streams are not offered. When a search names a show, **Season** a
 
 Hybrid streaming relays reviewed publisher results on the request thread while addons are still answering, with one shared deduplicated fresh-result cap. Publisher failures are identified separately in partial coverage; no partial response is stored as a complete query result.
 
-Final search responses now include `magnet_coverage` with fixed provider-family keys `webtorrent` and `addons`: `searched`, `partial`, `incomplete`, `cached`, `not_searched`, `not_applicable` or `not_configured`. These describe this query, not ongoing provider health or peer availability. Cached answers are explicitly marked cached. No addon URL, key or query history is exposed. Metadata-only error fallback and retained answers preserve known coverage. Find shows compact source coverage on empty or partial searches and includes it in the accessible status for successful searches.
+Final search responses now include `magnet_coverage` with fixed provider-family keys `webtorrent` and `addons`: `searched`, `partial`, `incomplete`, `cached`, `not_searched`, `not_applicable`, `not_configured` or `switched_off`. These describe this query, not ongoing provider health or peer availability. Cached answers are explicitly marked cached. No addon URL, key or query history is exposed. Metadata-only error fallback and retained answers preserve known coverage. Find shows compact source coverage on empty or partial searches and includes it in the accessible status for successful searches.
 
 Reviewed built-in publisher failures use per-identity, in-memory retry backoff (15, 30, 60, then 120 seconds maximum). A subsequent eligible search retries automatically when the cooldown expires; successful metainfo authentication resets it. Cooldown skips remain incomplete, never complete empty responses. Cancellation is not a provider failure, unrelated identities and addons remain independent, and no search history or retry state is stored on disk.
