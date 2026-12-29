@@ -157,3 +157,28 @@ def test_native_peer_launcher_attacks_are_denied():
     result = probe.qualify(launcher)
     assert result.verified, result.as_dict()
     assert all(result.checks[name] == "pass" for name in probe.PEER_CHECKS)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux launcher")
+def test_launcher_finds_admin_tools_outside_an_ordinary_path(peer, monkeypatch, tmp_path):
+    """The launcher must agree with setup, or a qualified worker refuses at download time."""
+    user, admin = tmp_path / "bin", tmp_path / "sbin"
+    for folder, names in ((user, ("bwrap", "unshare", "slirp4netns", "ip")), (admin, ("nft",))):
+        folder.mkdir()
+        for name in names:
+            (folder / name).write_text("#!/bin/sh\n", encoding="utf-8")
+            (folder / name).chmod(0o755)
+    seen = {}
+    monkeypatch.setenv("PATH", str(user))
+    monkeypatch.setattr(peer, "ADMIN_DIRS", (str(admin),), raising=False)
+    monkeypatch.setattr(peer.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(peer.subprocess, "check_output", lambda *a, **k: "[]")
+    monkeypatch.setattr(peer, "host_networks", lambda rows: [])
+    monkeypatch.setattr(peer, "run", lambda argv, tools, *rest: seen.update(tools) or 0)
+    assert peer.main(["/usr/bin/aria2c", "--version"]) == 0
+    assert seen["nft"] == str(admin / "nft")
+
+
+def test_setup_and_launcher_search_the_same_admin_folders(peer):
+    import link_provision
+    assert peer.ADMIN_DIRS == link_provision._ADMIN_DIRS == ("/usr/sbin", "/sbin")

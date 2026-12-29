@@ -18,7 +18,22 @@ import store
 
 _SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "link_sandbox_bwrap.py"
 _PEER_MARKER = "# SmoothCast peer network v1\n"
-_PEER_TOOLS = ("unshare", "slirp4netns", "nft", "ip")
+_PEER_PACKAGES = {"unshare": "util-linux", "slirp4netns": "slirp4netns", "nft": "nftables", "ip": "iproute2"}
+_PEER_TOOLS = tuple(_PEER_PACKAGES)
+# Debian keeps nft here, outside a desktop user's and a user service's PATH.
+# scripts/link_sandbox_peer.py searches the same folders.
+_ADMIN_DIRS = ("/usr/sbin", "/sbin")
+
+
+def _peer_tool(name: str) -> str | None:
+    found = shutil.which(name)
+    if found:
+        return found
+    for folder in _ADMIN_DIRS:
+        path = Path(folder) / name
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    return None
 
 
 def wrapper_path() -> Path:
@@ -39,7 +54,7 @@ def _wrapper_body(*, peer=False) -> str:
         script = _SCRIPT.with_name("link_sandbox_peer.py")
         sources.extend([script, Path(sys.executable).resolve(strict=True)])
         for tool in _PEER_TOOLS:
-            path = shutil.which(tool)
+            path = _peer_tool(tool)
             if not path:
                 raise FileNotFoundError(tool + " is missing")
             sources.append(Path(path).resolve(strict=True))
@@ -109,9 +124,12 @@ def unsupported_reason(*, peer=False) -> str:
             return "peer isolation must be set up as the unprivileged SmoothCast owner, not root"
         if not _SCRIPT.with_name("link_sandbox_peer.py").is_file():
             return "peer launcher is missing; reinstall SmoothCast"
-        missing = [tool for tool in _PEER_TOOLS if not shutil.which(tool)]
+        missing = [package for tool, package in _PEER_PACKAGES.items() if not _peer_tool(tool)]
         if missing:
-            return "install peer isolation prerequisites: " + ", ".join(missing)
+            if not shutil.which("aria2c"):
+                missing.append("aria2")  # the next refusal otherwise; ask once
+            return ("install " + ", ".join(missing) + " on the SmoothCast computer (Debian or Ubuntu: sudo apt install "
+                    + " ".join(missing) + "), then run BitTorrent setup again")
     return ""
 
 
