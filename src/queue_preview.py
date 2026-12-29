@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pathlib
 
+import media_probe_runner
 import playback_state
 import queue_metadata
 import settings
@@ -94,7 +95,7 @@ class QueuePreviewController:
                                    w.queue_durations.get(path, 0.0), 0.0)
 
         def work():
-            return path, streamer.ffprobe(pathlib.Path(path))
+            return path, media_probe_runner.in_background(streamer.ffprobe, pathlib.Path(path))
 
         def done(result):
             path_result, media = result

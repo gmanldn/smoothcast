@@ -2474,6 +2474,7 @@ function paintLiveSnapshot(s){
   monitorText("state","Last known"+(s.state_label?" · "+s.state_label:"")+" · updating…");
   // Same toggle as renderSmartSubtitles, so the heading does not reflow on reconcile.
   const captions=$("subtitlesOpen");if(captions){captions.hidden=!s.active;captions.disabled=true}
+  const words=$("transcriptOpen");if(words){words.hidden=!s.active||s.external_view;words.disabled=true}
   const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
   renderNowIdentity(s,titleCopy);
     const app=$("nowApp");if(app){app.textContent=s.external_view?"From "+(s.external_app||"another app"):"";app.hidden=!s.external_view}
@@ -5203,14 +5204,14 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   }
   // No stream addon is a setup step, not a failed search: the host gets the way there.
   function needsStreamAddon(message){return String(message||"").startsWith("No addon that lists torrents is installed")}
-  function magnetSummary(count,total,incomplete,setupNeeded){
-    if(!count&&!total&&setupNeeded)return "No reviewed built-in match · No enabled torrent-listing addon";
+  function magnetSummary(count,total,incomplete,setupNeeded,filmsOff){
+    if(!count&&!total&&setupNeeded)return (filmsOff?"Open films switched off":"No reviewed built-in match")+" · No enabled torrent-listing addon";
     return (count?count+" magnet "+(count===1?"result":"results"):total?"No magnets match this filter":"No magnets found")+(incomplete?" · Search incomplete":"");
   }
   function magnetCoverageNote(coverage){
     if(!coverage||typeof coverage!=="object")return "";
     const labels={searched:"checked",partial:"partial",incomplete:"incomplete",cached:"cached",
-      not_configured:"not configured",not_applicable:"no matching title",not_searched:"not checked"};
+      not_configured:"not configured",not_applicable:"no matching title",not_searched:"not checked",switched_off:"switched off"};
     return [["webtorrent","Open films"],["addons","Addons"]]
       .filter(([id])=>typeof coverage[id]==="string"&&Object.prototype.hasOwnProperty.call(labels,coverage[id]))
       .map(([id,label])=>label+": "+labels[coverage[id]]).join(" · ");
@@ -5281,7 +5282,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(total&&kindFilter)status.textContent=(shown?shown+" of "+total+" open torrents match this filter.":"No open torrents match this filter. Clear it to see all "+total+".")+(staleNote?" "+staleNote:"");
     else if(total&&lastStatus)status.textContent=lastStatus+(staleNote?" "+staleNote:"");
     const count=shown+partial;
-    const summary=magnetSummary(count,total+provisional,magnetIncomplete,magnetSetupNeeded);
+    const summary=magnetSummary(count,total+provisional,magnetIncomplete,magnetSetupNeeded,magnetCoverageText.includes("Open films: switched off"));
     paintMagnetSummary(summary+((!count||magnetIncomplete)&&!magnetSetupNeeded&&magnetCoverageText?" · "+magnetCoverageText:""));
     return {count,total:total+provisional};
   }
@@ -5875,8 +5876,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(!current())return;
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
       try{
-      searchNote="";magnetIncomplete=true;magnetCoverageText="";
+      searchNote="";magnetIncomplete=true;
       const message=err.message||"Magnet search unavailable.";
+      magnetCoverageText=message.includes("open films are switched off")?magnetCoverageNote({webtorrent:"switched_off"}):"";
       magnetSetupNeeded=needsStreamAddon(message);addonHint(message);
       const haveProgress=Boolean(progressBox&&progressRows.size);
       if(haveProgress)progressBox.hidden=false;

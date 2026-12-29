@@ -10,18 +10,13 @@ import threading
 import time
 from typing import Any
 
-from async_jobs import UserFacingError
+from async_jobs import UserFacingError as UserFacingError
 import media_tools
+from media_probe_slots import (  # noqa: F401 - callers use these through this module
+    _PLAYBACK_SLOT, BUSY, SLOT_WAIT_SECONDS, ProbeBusy, StreamError, StreamPreparationError, _slot,
+    in_background)
 import process_identity
 import task_runtime
-
-
-class StreamError(RuntimeError):
-    pass
-
-
-class StreamPreparationError(StreamError, UserFacingError):
-    """An expected playback preparation failure with copy safe to display."""
 
 
 MAX_JSON_DEPTH = 16
@@ -122,9 +117,18 @@ def _drain_scoped(stream, sink: bytearray, cap: int, tail: bool, over: threading
 def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: float = 30,
                          max_stdout: int | None = None, max_stderr: int | None = None,
                          cwd: str | os.PathLike[str] | None = None):
-    """Run FFprobe as a killable child with bounded memory, output, deadline and reaping."""
+    """Run FFprobe as a killable child with bounded memory, output, deadline and reaping.
+
+    At most two background probes and one for playback run at once; *timeout* starts after the wait.
+    """
     if cancel.is_set():
         raise StreamError("Next-item prewarm cancelled")
+    with _slot(_PLAYBACK_SLOT, SLOT_WAIT_SECONDS, cancel):
+        return _run_bounded(args, cancel, timeout, max_stdout, max_stderr, cwd)
+
+
+def _run_bounded(args: list[str], cancel: threading.Event, timeout: float, max_stdout: int | None,
+                 max_stderr: int | None, cwd: str | os.PathLike[str] | None):
     cap_out = MAX_STDOUT_BYTES if max_stdout is None else max_stdout
     cap_err = MAX_STDERR_TAIL if max_stderr is None else max_stderr
     kwargs: dict[str, Any] = {}

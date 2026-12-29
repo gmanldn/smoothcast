@@ -273,7 +273,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--candidate-dir", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args(argv)
-    commit = os.environ.get("GITHUB_SHA", "local")
+    commit = smoke.source_commit(os.environ, "local")
     try:
         result = run(args.candidate_dir, args.report, commit=commit)
     except Exception as exc:  # noqa: BLE001

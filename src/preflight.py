@@ -199,6 +199,8 @@ def check_media(
             )
             streams = (json.loads(verify.stdout or "{}").get("streams") or [])
             frames = int(streams[0].get("nb_read_frames") or 0) if streams else 0
+        except media_probe_runner.ProbeBusy as exc:
+            raise PreflightError(media_probe_runner.BUSY, code="media.probe_busy") from exc
         except (OSError, media_probe_runner.StreamError, subprocess.TimeoutExpired, ValueError, TypeError, IndexError) as exc:
             raise PreflightError("Could not verify decoded sample video frames", code="ffmpeg.decoder_failed") from exc
         if verify.returncode != 0 or frames < 1:

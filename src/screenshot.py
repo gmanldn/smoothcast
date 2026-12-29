@@ -213,8 +213,8 @@ def capture_frame(
 def cover_art(source: Path, *, timeout: int = 8) -> bytes:
     """Extract a small JPEG of a track's embedded artwork, in memory only.
 
-    Runs in a worker thread. Raises CaptureError when the file has no
-    attached picture; it never reads a motion-video stream (#64).
+    Runs in a worker thread. Raises CaptureError when the file has no attached picture and ProbeBusy
+    when nobody could look yet; it never reads a motion-video stream (#64).
     """
     source = Path(source).expanduser()
     try:
@@ -225,12 +225,12 @@ def cover_art(source: Path, *, timeout: int = 8) -> bytes:
         raise CaptureError(f"Source is not a regular file: {source.name}")
     deadline = time.monotonic() + timeout
     try:
-        probe = media_probe_runner._ffprobe_cancellable([
+        probe = media_probe_runner.in_background(media_probe_runner._ffprobe_cancellable, [
             media_tools.resolve_media_tool("ffprobe"), "-v", "error",
             "-protocol_whitelist", "file", "-select_streams", "v",
             "-show_entries", "stream=index,codec_type:stream_disposition=attached_pic",
             "-of", "json", "-i", str(source),
-        ], threading.Event(), timeout=timeout, max_stdout=128 * 1024)
+        ], threading.Event(), timeout=timeout, max_stdout=128 * 1024, wait=timeout)
         if probe.returncode:
             raise CaptureError("No embedded cover art")
         index = art_source.embedded_art_index(json.loads(probe.stdout))
@@ -249,6 +249,8 @@ def cover_art(source: Path, *, timeout: int = 8) -> bytes:
         result = subprocess.run(command, capture_output=True, timeout=remaining, check=False)
     except subprocess.TimeoutExpired as exc:
         raise CaptureError("Cover art extraction timed out") from exc
+    except media_probe_runner.ProbeBusy:
+        raise                          # not a miss: the caller asks again later
     except media_probe_runner.StreamError as exc:
         raise CaptureError("No embedded cover art") from exc
     except (OSError, ValueError, RecursionError) as exc:
