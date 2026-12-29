@@ -104,5 +104,7 @@ def test_cast_to_tv_on_home_opens_the_picker_once_and_reaches_the_tv(quiet_quiz)
         cast_and_check(phone, tv)
         phone.page.keyboard.press("Escape")
         button(phone, "Hall TV").wait_for(state="hidden")
-        phone.page.wait_for_timeout(2600)                    # two room polls: the lobby must not reopen it
+        for _ in range(2):                                   # the lobby repaints on each poll and must not reopen it
+            with phone.page.expect_response(lambda reply: "/superquiz/api/rooms/" in reply.url):
+                pass
         assert button(phone, "Hall TV").count() == 0
