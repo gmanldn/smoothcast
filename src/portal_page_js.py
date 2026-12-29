@@ -132,13 +132,10 @@ $("roomLinkCopy").addEventListener("click",async()=>{
     :"Link selected. Copy it manually and share it on the same Wi-Fi.";
 });
 
-function deferStaleFind(path,body){
-  const source=path==="/api/search/youtube"?"youtube":
-    ["/api/search/magnets","/api/search/magnets/stream"].includes(path)?"magnet":"";
-  if(source)window.scDeferFindSearch?.(source,body?.q);
-}
 async function post(path,body){
-  if(stalePage){deferStaleFind(path,body);throw Error(STALE_PAGE_COPY)}
+  const source=path==="/api/search/youtube"?"youtube":path==="/api/search/magnets"?"magnet":"";
+  const deferFind=()=>{if(source)globalThis.window?.scDeferFindSearch?.(source,body?.q)};
+  if(stalePage){deferFind();throw Error(STALE_PAGE_COPY)}
   // A missing action response must not indefinitely block every room control.
   const joining=path==="/api/login";
   const updating=path==="/api/update";
@@ -151,7 +148,7 @@ async function post(path,body){
     const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
     const d=await r.json();
     if(updating&&(updateSession!==csrf||stalePage))throw Error("Update response belongs to an earlier room session. Check current update status.");
-    if(d.code==="client_reload_required"){deferStaleFind(path,body);showUpdateNotice();throw Error(d.error||STALE_PAGE_COPY)}
+    if(d.code==="client_reload_required"){deferFind();showUpdateNotice();throw Error(d.error||STALE_PAGE_COPY)}
     if(r.status===429){const retryAfter=retryAfterSeconds(r);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error((path==="/api/action"?"Too many controls at once. ":"Too many requests at once. ")+waitCopy(retryAfter)),{status:429,retryAfter})}
     // Never replay an action here: recover the room and let the person decide to repeat it.
     // A dead session refuses a change with 403 (and some routes with 401).
@@ -181,7 +178,7 @@ async function postWhenAllowed(path,body,stillWanted){
   }
 }
 async function postMagnetStream(body,signal,onSource){
-  if(stalePage){deferStaleFind("/api/search/magnets/stream",body);throw Error(STALE_PAGE_COPY)}
+  if(stalePage){globalThis.window?.scDeferFindSearch?.("magnet",body?.q);throw Error(STALE_PAGE_COPY)}
   const response=await fetch("/api/search/magnets/stream",{
     method:"POST",credentials:"same-origin",signal,
     headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},
@@ -190,7 +187,7 @@ async function postMagnetStream(body,signal,onSource){
   if(!response.ok){
     let data={};
     try{data=await response.json()}catch(_){}
-    if(data.code==="client_reload_required"){deferStaleFind("/api/search/magnets/stream",body);showUpdateNotice();throw Error(STALE_PAGE_COPY)}
+    if(data.code==="client_reload_required"){globalThis.window?.scDeferFindSearch?.("magnet",body?.q);showUpdateNotice();throw Error(STALE_PAGE_COPY)}
     if(response.status===429){const seconds=retryAfterSeconds(response);rateDelayUntil=Date.now()+seconds*1000;throw Error("Too many requests at once. "+waitCopy(seconds))}
     throw Object.assign(Error(data.error||FAILED_REQUEST_COPY),{status:response.status});
   }
@@ -4832,7 +4829,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(!current()||source!==stream)return;
         say(()=>{status.textContent="House search is off on the SmoothCast computer, so shared libraries were not searched."});stop();
       });
-      stream.onerror=()=>{if(current()&&source===stream){say(()=>{status.textContent="Search connection interrupted. Change the query or filter to retry."});stop()}};
+      stream.onerror=()=>{if(current()&&source===stream){say(()=>{status.textContent=stalePage?"Waiting for SmoothCast to reconnect…":"Search connection interrupted. Change the query or filter to retry."});stop()}};
       return;
     }
     const request=new AbortController();controller=request;
