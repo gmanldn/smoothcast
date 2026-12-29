@@ -51,6 +51,9 @@ a = Analysis(
         # MPRIS uses lazy D-Bus imports and is supported on Linux only.
         *(collect_submodules("dbus_fast") if sys.platform == "linux" else []),
         "portal",
+        # Loaded by name at run time, so PyInstaller cannot see them. Without
+        # subtitle_upload no packaged build can start a cast.
+        "portal_cover_route", "subtitle_cues", "subtitle_upload",
         # The install-state store uses stdlib sqlite3. Keep its native module
         # in every frozen OS payload instead of relying on host Python.
         "sqlite3",

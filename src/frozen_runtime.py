@@ -12,6 +12,7 @@ import sys
 
 SERVER_FLAG = "--_smoothcast-hls-server"
 CATT_FLAG = "--_smoothcast-catt"
+CAST_HELPER_FLAG = "--_smoothcast-cast-helper"
 
 
 def is_frozen() -> bool:
@@ -80,6 +81,13 @@ def catt_command(external_binary: str, args: list[str]) -> list[str]:
     return [external_binary, *args]
 
 
+def cast_helper_command(source_script: Path, args: list[str]) -> list[str]:
+    """Command for ``headless_cast_helper``, which offers a film to a Cast receiver (#10484)."""
+    if is_frozen():
+        return [str(companion_executable()), CAST_HELPER_FLAG, *args]
+    return [sys.executable, str(source_script), *args]
+
+
 def dispatch_frozen_helper(args: list[str]) -> int | None:
     """Handle only our frozen subprocess roles; ordinary CLI remains unchanged."""
     if not is_frozen() or not args:
@@ -92,6 +100,9 @@ def dispatch_frozen_helper(args: list[str]) -> int | None:
         from server import main as serve
         serve(args[1:])
         return 0
+    if args[0] == CAST_HELPER_FLAG:
+        import headless_cast_helper
+        return headless_cast_helper.main(args[1:])
     if args[0] == CATT_FLAG:
         from catt.cli import main as catt_main
 
