@@ -17,6 +17,7 @@ from threading import Lock
 import time
 from typing import NamedTuple
 
+from media_probe_slots import ProbeBusy
 from portal_cover_external import MAX_ART_BYTES as MAX_ART_BYTES, Art as Art, ExternalCover, _sniff
 
 _STEMS = ("poster", "folder", "cover", "front", "movie", "thumb")
@@ -92,6 +93,8 @@ def generate_art(cover: Cover, *, embedded=None) -> Art | None:
         else:
             from screenshot import poster_frame
             data = poster_frame(cover.path)
+    except ProbeBusy:
+        raise
     except Exception:  # noqa: BLE001 - a miss is normal; never fail the room
         return None
     mime = _sniff(data) if isinstance(data, bytes) and len(data) <= MAX_ART_BYTES else None
@@ -153,6 +156,13 @@ class CoverBridge:
         try:
             art = (resolve(cover, lambda: not self.current(token))
                    if resolve is not None else self._resolve(cover))
+        except ProbeBusy:              # nobody looked: retry like work the scheduler refused
+            with self._lock:
+                if token == self._token:
+                    self._result = (token, None)
+                    self._admission_rejected = True
+                    self._retry_at = max(self._retry_at, time.monotonic() + 2.0)
+            return
         except Exception:  # noqa: BLE001
             art = None
         with self._lock:

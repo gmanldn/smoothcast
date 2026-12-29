@@ -20,7 +20,7 @@ import zipfile
 from pathlib import PurePosixPath
 
 from msi_install_contract import (
-    InstallerError, installer_command, run_installer, verify_candidate,
+    InstallerError, installer_command, run_installer, source_commit, verify_candidate,
 )
 import windows_payload
 from verify_frozen_artifact import ROOT, check_project_legal
@@ -200,7 +200,7 @@ def _keep_logs(source: Path, destination: Path) -> None:
 def smoke(directory: Path, report: Path) -> None:
     steps: dict[str, str] = {"preflight": "pending", "payload_parity": "pending"}
     evidence: dict[str, object] = {
-        "source_commit": os.environ.get("GITHUB_SHA"), "version": None,
+        "source_commit": source_commit(os.environ) or None, "version": None,
         "sha256": None, "os": platform.version(),
         "target": "separate github-hosted Windows worker; sanitised CLI PATH",
         "upgrade": "untested", "physical_gui_cast": "untested",

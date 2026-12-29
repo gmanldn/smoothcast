@@ -30,6 +30,7 @@ _PANEL = """
 <ul id="magnetTrackerRows" aria-label="My trackers in order of use"></ul>
 </div>
 <div class="host-setting-grid">
+<label class="host-setting" for="magnetSettingOpenFilms"><strong>Search reviewed open films</strong><input id="magnetSettingOpenFilms" type="checkbox" aria-describedby="magnetOpenFilmsHelp"><span id="magnetOpenFilmsHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: finds four Creative Commons films from the Blender Foundation with no addon installed: Big Buck Bunny, Cosmos Laundromat, Sintel and Tears of Steel. webtorrent.io is asked only when a search matches one of these titles. Default on.</span></label>
 <label class="host-setting" for="magnetSettingDht"><strong>Enable DHT peer discovery</strong><input id="magnetSettingDht" type="checkbox" aria-describedby="magnetDhtHelp"><span id="magnetDhtHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: finds peers without any tracker, so downloads still start when trackers are down. Default on.</span></label>
 <label class="host-setting" for="magnetSettingLimit"><strong>Maximum search results</strong><input id="magnetSettingLimit" type="number" min="1" max="50" step="1" required aria-describedby="magnetLimitHelp"><span id="magnetLimitHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: keep Find short on a phone, or raise it to see more of what your addons list (1 to 50).</span></label>
 </div>
@@ -53,6 +54,7 @@ function magnetSettingsUsable(on){for(const el of $("magnetSettingsForm").elemen
   paintAddons(data.addons);
   if(!policy)return;
   $("magnetSettingDht").checked=policy.dht;
+  $("magnetSettingOpenFilms").checked=policy.webtorrent;
   $("magnetSettingLimit").value=String(policy.result_limit);
   if(Number.isSafeInteger(data.tracker_limit)&&data.tracker_limit>0)magnetTrackerLimit=data.tracker_limit;
   if(Array.isArray(data.owner_trackers))magnetOwnerReport=data.owner_trackers;
@@ -133,7 +135,7 @@ async function saveMagnetSettings(test){
   const tidy=tidyTrackers($("magnetSettingTrackers").value,magnetTrackerLimit);
   if(tidy.problems.length||tidy.over){status.textContent="Not saved. "+trackerDraftNote();$("magnetTrackerFeedback").textContent=trackerDraftNote();$("magnetSettingTrackers").focus();return}
   magnetSettingsUsable(false);status.textContent="Saving magnet settings…";
-  const policy={dht:$("magnetSettingDht").checked,result_limit:Number($("magnetSettingLimit").value),trackers:tidy.entries};
+  const policy={dht:$("magnetSettingDht").checked,webtorrent:$("magnetSettingOpenFilms").checked,result_limit:Number($("magnetSettingLimit").value),trackers:tidy.entries};
   if(test)policy.test_trackers=true;
   policy.find_features=Object.fromEntries([...document.querySelectorAll("input[data-find-feature]")].map(box=>[box.dataset.findFeature,box.checked]));
   try{

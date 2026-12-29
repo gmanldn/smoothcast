@@ -40,10 +40,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ubuntu-test-deb-${{ inputs.target }}
+  group: ubuntu-test-deb-${{ inputs.target }}-${{ inputs.expected_sha }}
   cancel-in-progress: false
 env:
   SMOOTHCAST_TEST_CONTEXT: '1'
+  EXPECTED_SHA: ${{ inputs.expected_sha }}
   TARGET: ${{ inputs.target }}
 jobs:
   ubuntu:
@@ -51,8 +52,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Admit exact integrated source
-        env:
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/develop
@@ -65,10 +64,18 @@ jobs:
             *) exit 1 ;;
           esac
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
-          test "$GITHUB_SHA" = "$EXPECTED_SHA"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      # The dispatched develop checkout decides; only then does the tree become the wanted commit.
+      - name: Admit and check out one exact develop or candidate commit
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/installer_source.py
+          git checkout --quiet --detach "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Native build prerequisites
         run: |
           set -euo pipefail
@@ -91,7 +98,7 @@ jobs:
           MAINTAINER: ${{ inputs.maintainer }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           .packaging-venv/bin/python -m pytest -q tests/test_build_debian_deb.py tests/test_build_release.py tests/test_frozen_runtime.py
           .packaging-venv/bin/python scripts/build_release.py --debian --debian-target "$TARGET" --debian-dependencies "$DEPENDS" --debian-maintainer "$MAINTAINER" --debian-output dist/ubuntu-test
           shopt -s nullglob
@@ -99,7 +106,7 @@ jobs:
           test "${#packages[@]}" = 1
           package="$(realpath "${packages[0]}")"
           (cd dist/ubuntu-test && sha256sum -c -- *.deb.sha256)
-          test "$(dpkg-deb -f "$package" Source-Sha)" = "$GITHUB_SHA"
+          test "$(dpkg-deb -f "$package" Source-Sha)" = "$EXPECTED_SHA"
           test "$(dpkg-deb -f "$package" Build-Target)" = "$TARGET"
           test "$(dpkg-deb -f "$package" Architecture)" = amd64
           test "$(dpkg-deb -f "$package" Package)" = smoothcast
@@ -119,19 +126,27 @@ jobs:
           sudo apt-get install -y "$package"
           test "$(dpkg-query -W -f='${Version}' smoothcast)" = "$version"
           export HOME="$smoke" XDG_CONFIG_HOME="$smoke/config" XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data" XDG_STATE_HOME="$smoke/state"
-          timeout 30 /usr/bin/smoothcast --version | grep -Fx "SmoothCast v$version+g${GITHUB_SHA:0:12}"
+          timeout 30 /usr/bin/smoothcast --version | grep -Fx "SmoothCast v$version+g${EXPECTED_SHA:0:12}"
           timeout 30 /usr/lib/smoothcast/SmoothCastCLI --_smoothcast-package-check
           timeout 30 /usr/lib/smoothcast/SmoothCastCLI --_smoothcast-media-probe
           sudo apt-get install --reinstall -y "$package"
           timeout 30 /usr/bin/smoothcast --version | grep -Ex "SmoothCast v${version//./\\.}\+g[0-9a-f]{12}"
           sudo apt-get purge -y smoothcast
           test ! -e /usr/bin/smoothcast
-          printf 'source=%s\nversion=%s\ntarget=%s-amd64\ninstall=pass\nheadless=pass\nrepair=pass\nremove=pass\n' "$GITHUB_SHA" "$version" "$TARGET" > dist/ubuntu-test/smoke.txt
+          printf 'source=%s\nversion=%s\ntarget=%s-amd64\ninstall=pass\nheadless=pass\nrepair=pass\nremove=pass\n' "$EXPECTED_SHA" "$version" "$TARGET" > dist/ubuntu-test/smoke.txt
           trap - EXIT
           rm -rf -- "$smoke"
+      # A-to-B upgrade, a failed upgrade, repair of real damage and settings (#8400, #10361).
+      - name: Disposable upgrade, rollback, repair and settings retention
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(dist/ubuntu-test/*.deb)
+          test "${#packages[@]}" = 1
+          .packaging-venv/bin/python scripts/ci/deb_lifecycle.py --package "${packages[0]}" --target "$TARGET" --commit "$EXPECTED_SHA" --report dist/ubuntu-test/deb-lifecycle.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: smoothcast-${{ inputs.target }}-amd64-test-${{ github.sha }}
+          name: smoothcast-${{ inputs.target }}-amd64-test-${{ inputs.expected_sha }}
           path: dist/ubuntu-test/
           if-no-files-found: error
           retention-days: 30

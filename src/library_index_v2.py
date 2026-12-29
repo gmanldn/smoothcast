@@ -114,11 +114,13 @@ def probe_tags(path: Path) -> dict:
             "stream_tags=language,title:stream_disposition=default,forced,attached_pic",
             "-of", "json", "-i", str(path)]
     try:
-        result = media_probe_runner._ffprobe_cancellable(
-            args, threading.Event(), timeout=12, max_stdout=256 * 1024)
+        result = media_probe_runner.in_background(
+            media_probe_runner._ffprobe_cancellable, args, threading.Event(), timeout=12, max_stdout=256 * 1024, wait=60)
         if result.returncode:
             return {}
         data = json.loads(result.stdout)
+    except media_probe_runner.ProbeBusy:
+        raise                          # says nothing about the file: the scan leaves it for the next one
     except (OSError, media_probe_runner.StreamError, subprocess.TimeoutExpired, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -478,6 +480,8 @@ class LibraryIndexer:
                 entry = build_entry(folder, rel, info, key, self.probe(path))
                 if signature(path.stat()) != signature(info):
                     continue  # do not attach facts to bytes changed during probing
+            except media_probe_runner.ProbeBusy:
+                continue
             except Exception as exc:  # noqa: BLE001 - one bad file must not abort the folder scan
                 if not isinstance(exc, OSError):
                     _log_scan_failure()

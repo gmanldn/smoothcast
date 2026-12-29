@@ -1,4 +1,5 @@
 """Run the served phone and TV polling code against controllable Wi-Fi delays."""
+import json
 import shutil
 import subprocess
 import unittest
@@ -8,15 +9,17 @@ from superquiz_tv_script import PART as TV
 
 
 def run_js(source):
-    subprocess.run(["node", "-e", 'const assert=require("node:assert/strict");\n' + source],
-                   check=True, timeout=10)
+    """The JSON the harness prints last. A harness that dies early reports nothing and fails."""
+    done = subprocess.run(["node", "-e", 'const assert=require("node:assert/strict");\n' + source],
+                          check=True, timeout=10, capture_output=True, text=True)
+    return json.loads(done.stdout)
 
 
 @unittest.skipUnless(shutil.which("node"), "Node required")
 class RoomRecovery(unittest.TestCase):
     def test_qr_reload_resumes_before_join_or_download(self):
         boot = PHONE[PHONE.index("(async () => {", PHONE.index("// ---- boot")):PHONE.index("</script>")]
-        run_js("""
+        actions = run_js("""
 const saved={code:"ABCDEF",playerId:"seat",hostToken:"host"};
 const location={search:"?room=abcdef"},store={get:()=>saved};
 const actions=[],enterRoom=s=>actions.push(s),home=()=>{},needName=f=>f(),joinRoom=c=>actions.push(c);
@@ -27,15 +30,17 @@ async function boot(){
 (async()=>{
   await boot(); location.search="?room=GHIJKL"; await boot();
   location.search=""; await boot();
-  assert.deepEqual(actions,[saved,"GHIJKL",saved]);
+  console.log(JSON.stringify(actions));
 })().catch(e=>{console.error(e);process.exitCode=1});
 """)
+        seat = {"code": "ABCDEF", "playerId": "seat", "hostToken": "host"}
+        self.assertEqual(actions, [seat, "GHIJKL", seat])
 
     def test_slow_requests_never_rewind_a_question(self):
         phone = PHONE[PHONE.index("  let activePoll = null;"):PHONE.index("  timer = setInterval(poll")]
         tv = "let activePoll = null;\n" + TV[TV.index("function lostContact()"):TV.index("const gone =")]
         for script in (phone, tv):
-            run_js("""
+            seen = run_js("""
 let offline=false, stopped=false, snap=null, failures=0, held="", busy=false;
 const path="/rooms/ABCDEF",headers={},code="ABCDEF",prefs={autoNext:true};
 const requests=[], timers=[], renders=[], errors=[];
@@ -54,6 +59,7 @@ const frame=question_index=>({players:[],state:"playing",is_host:true,all_answer
  const late=poll();timers[3]();
  const next=poll();requests[4].resolve(frame(5));await next;
  requests[3].reject({status:404});await late;
- assert.deepEqual(renders,[4,5]);assert.deepEqual(errors,[]);
+ console.log(JSON.stringify({renders,errors}));
 })().catch(e=>{console.error(e);process.exitCode=1});
 """)
+            self.assertEqual(seen, {"renders": [4, 5], "errors": []})

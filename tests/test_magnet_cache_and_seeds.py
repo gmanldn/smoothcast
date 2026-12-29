@@ -18,6 +18,8 @@ def _addon_rows(monkeypatch, la, answer):
     addon = {"url": "https://streams.example.org/manifest.json", "on": True, "manifest": {
         "id": "x", "name": "Fixture", "version": "", "search": [], "stream": {"types": ["movie"], "prefixes": []}}}
     monkeypatch.setattr(la.stremio_addons.Registry, "active", lambda self: [addon])
+    # "Sintel" is also a pinned publisher title: keep that lane, and its fetch, out of addon tests.
+    monkeypatch.setattr(la, "_WEBTORRENT_FILMS", ())
     monkeypatch.setattr(la.CommandProvider, "_addon_lane",
                         lambda self, text, addons, cancelled, on_source, cap: lambda: (answer(), True))
 
@@ -372,6 +374,9 @@ def test_streamed_refresh_that_cannot_run_keeps_held_rows_as_incomplete(monkeypa
     payload = la.magnet_search_response(found)
     assert payload["incomplete"] is True
     assert ("busy" if failure == "busy" else "did not answer") in payload["discovery_error"]
+    # Held rows are not a check: the answer says what this attempt reached (#10384).
+    assert payload["magnet_coverage"] == {
+        "webtorrent": "not_applicable", "addons": "not_searched" if failure == "busy" else "incomplete"}
 
 
 @pytest.mark.parametrize("change", ["policy", "expiry", "revoked"])

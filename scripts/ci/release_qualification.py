@@ -33,6 +33,11 @@ CHECKS = {
     "wheel-macos": ("Artifact", "macOS installed wheel", True, False),
     "wheel-windows": ("Artifact", "Windows installed wheel", True, False),
     # Also required for the 2.7 release series (owner policy, #4377).
+    # Required from 2.9.0 (owner policy, #10361): each target's package on the exact commit.
+    "installer-windows-x64": ("Installer", "Windows x64 MSI lifecycle", False, False),
+    "installer-debian-13": ("Installer", "Debian 13 DEB lifecycle", False, False),
+    "installer-ubuntu-26.04": ("Installer", "Ubuntu 26.04 DEB lifecycle", False, False),
+    "installer-ubuntu-24.04": ("Installer", "Ubuntu 24.04 DEB lifecycle", False, False),
     "browser-journeys": ("Web", "Real-browser journeys (major_browser_smoke.py)", False, False),
     "regression-linux": ("CI", "Full Linux automated regression suite", False, False),
     "regression-macos": ("CI", "Full macOS automated regression suite", False, False),
@@ -51,6 +56,7 @@ CHECKS = {
 MAJOR_ONLY = frozenset({"browser-journeys"})
 STRICT_27 = frozenset({"browser-journeys", "regression-linux", "regression-macos",
                        "regression-windows", "simulated-receivers"})
+INSTALLERS = frozenset(key for key in CHECKS if key.startswith("installer-"))
 STATUSES = frozenset({"pending", "pass", "fail", "unsupported"})
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
@@ -146,6 +152,10 @@ def validate_entry(release: str, entry: object) -> None:
                     f"major-browser-smoke: PASS sha={item['commit']}" not in str(item.get("notes", ""))):
                 raise QualificationError(f"{release}/{key}: notes must quote the runner's "
                                          f"'major-browser-smoke: PASS sha={item['commit']}' line")
+            if key in INSTALLERS and status == "pass" and (
+                    f"rolling-installers: PASS sha={item['commit']}" not in str(item.get("notes", ""))):
+                raise QualificationError(f"{release}/{key}: notes must quote rolling_installers.py's "
+                                         f"'rolling-installers: PASS sha={item['commit']}' line")
             if CHECKS[key][3] and (not str(item.get("device_model", "")).strip()
                                     or not str(item.get("notes", "")).strip()):
                 raise QualificationError(f"{release}/{key}: device model and test notes required")
@@ -178,6 +188,8 @@ def is_required(key: str, major_transition: bool, release: str = "") -> bool:
     """Owner-approved 2.7 automated release gates, without changing historical policy."""
     if key == "regression-macos" and macos_native_advisory(release):
         return False
+    if key in INSTALLERS and VERSION.fullmatch(release):
+        return tuple(map(int, release.split("."))) >= (2, 9, 0)
     if release.split(".")[:2] == ["2", "7"]:
         if key == "cast-chromecast":
             return False

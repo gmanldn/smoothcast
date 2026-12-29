@@ -281,7 +281,8 @@ get("transcriptResume").addEventListener("click",()=>{
   if(search.value){search.value="";search.dispatchEvent(new Event("input"))}else follow();
 });
 setInterval(()=>{
-  get("transcriptOpen").hidden=!casting()&&!cues.length;
+  // The last known picture keeps the button's place until the first status arrives (#9787).
+  if(!get("playback")?.dataset?.stale){const open=get("transcriptOpen");open.hidden=!casting()&&!cues.length;open.disabled=false}
   return poll();
 },1000);
 })();""".replace("__COLOURS__", str(len(SPEAKER_COLOURS)))

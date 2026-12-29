@@ -396,7 +396,7 @@
       },
       "MagnetSettings": {
         "additionalProperties": false,
-        "description": "Either every setting (dht, result_limit, trackers) or one addon action alone.",
+        "description": "Either every setting (dht, webtorrent, result_limit, trackers) or one addon action alone.",
         "properties": {
           "addon": {
             "additionalProperties": false,
@@ -449,6 +449,9 @@
             },
             "maxItems": 100,
             "type": "array"
+          },
+          "webtorrent": {
+            "type": "boolean"
           }
         },
         "type": "object"

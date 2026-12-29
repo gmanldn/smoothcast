@@ -115,6 +115,8 @@ def _release_search_slot() -> None:
 _MAGNET_CACHE = magnet_cache.Cache()
 NO_STREAM_ADDON = ("No addon that lists torrents is installed. No reviewed built-in title matches this query. "
                    "The host can add an authorised source in Settings, under Addons.")
+NO_SOURCE_ON = ("No addon that lists torrents is installed, and reviewed open films are switched off. "
+                "The host can change both in Settings, under Magnets.")
 
 # Reviewed open-film metadata from https://webtorrent.io/free-torrents.
 # Neither the search term nor an addon response can change these origins or hashes.
@@ -161,9 +163,10 @@ class MagnetSearchResults(list):
     coverage: dict[str, str] | None = None
 
 
-def _magnet_coverage(have_addons: bool, have_publisher: bool, state: str = "not_searched") -> dict[str, str]:
+def _magnet_coverage(have_addons: bool, have_publisher: bool, state: str = "not_searched",
+                     *, publisher_on: bool = True) -> dict[str, str]:
     """Fixed public family names only; no addon addresses, keys or history."""
-    return {"webtorrent": state if have_publisher else "not_applicable",
+    return {"webtorrent": "switched_off" if not publisher_on else state if have_publisher else "not_applicable",
             "addons": state if have_addons else "not_configured"}
 
 
@@ -1046,6 +1049,7 @@ def catalogue_title_metadata(query: tuple, cancelled, *, provider=None) -> dict 
         _TITLE_DURATION_SLOT.release()
 
 
+_VERIFY_WAIT = 120.0  # nobody is waiting on a page, and a finished download is worth it
 _VERIFY_OUTPUT = 1024 * 1024  # a few short fields for each stream
 
 
@@ -1254,11 +1258,12 @@ class CommandProvider:
                                     json.dumps(policy, sort_keys=True), stremio_addons.signature(addons))
 
         policy, addons, key = current()
-        publisher_matches = _publisher_matches(text)
+        publisher_on = policy["webtorrent"]
+        publisher_matches = _publisher_matches(text) if publisher_on else ()
         have_addons = any(addon["manifest"]["stream"] for addon in addons)
-        coverage = _magnet_coverage(have_addons, bool(publisher_matches))
+        coverage = _magnet_coverage(have_addons, bool(publisher_matches), publisher_on=publisher_on)
         if not have_addons and not publisher_matches:
-            raise LinkError(503, NO_STREAM_ADDON, magnet_coverage=coverage)
+            raise LinkError(503, NO_STREAM_ADDON if publisher_on else NO_SOURCE_ON, magnet_coverage=coverage)
         self._refresh_trackers()
         limit = policy["result_limit"]
         cached = _MAGNET_CACHE.get(key)
@@ -1272,7 +1277,8 @@ class CommandProvider:
         if cached is not None:
             if on_source is None:
                 result = MagnetSearchResults(cached)
-                result.coverage = _magnet_coverage(have_addons, bool(publisher_matches), "cached")
+                result.coverage = _magnet_coverage(have_addons, bool(publisher_matches), "cached",
+                                                   publisher_on=publisher_on)
                 return result
             # An explicit streamed Find is a refresh: show what is held, then ask again.
             on_source("retained", cached[:limit])
@@ -1718,17 +1724,21 @@ class CommandProvider:
     def _verify_media(self, path: Path, directory: Path, cancelled: Callable[[], bool]) -> None:
         """Refuse a finished download that ffprobe cannot read as audio or video."""
         # ffprobe receives a local file, with network protocols disabled.
+        stop = _CancelledBy(cancelled)
         try:
-            result = media_probe_runner._ffprobe_cancellable(
+            result = media_probe_runner.in_background(
+                media_probe_runner._ffprobe_cancellable,
                 [str(self.launcher), str(self.probe), "-v", "error", "-protocol_whitelist", "file,pipe",
                  "-show_entries", "stream=codec_type,nb_frames,start_time", "-of", "json", str(path)],
-                _CancelledBy(cancelled), timeout=30, max_stdout=_VERIFY_OUTPUT, cwd=directory)
+                stop, timeout=30, max_stdout=_VERIFY_OUTPUT, cwd=directory, wait=_VERIFY_WAIT, stop=stop)
             found = json.loads(result.stdout or "{}") if not result.returncode else {}
             media_probe_runner.check_index(found)
             kinds = {stream.get("codec_type") for stream in found.get("streams", ())}
         except media_probe_runner.StreamError as error:
             if cancelled():
                 raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED) from None
+            if isinstance(error, media_probe_runner.ProbeBusy):
+                raise LinkError(503, media_probe_runner.BUSY) from None
             text = str(error)
             raise LinkError(422, text if text == media_probe_runner.UNREADABLE
                             else "The acquired media could not be verified.") from None
