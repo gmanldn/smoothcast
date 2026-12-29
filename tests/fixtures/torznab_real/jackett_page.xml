@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:torznab="http://torznab.com/schemas/2015/feed">
+  <channel>
+    <atom:link href="http://127.0.0.1:9117/" rel="self" type="application/rss+xml" />
+    <title>Internet Archive</title>
+    <description>Internet Archive is a non-profit digital library offering free universal access to books, movies &amp; music, as well as 406 billion archived web pages</description>
+    <link>https://archive.org/</link>
+    <language>en-US</language>
+    <category>search</category>
+    <item>
+      <title>Night of the Living Dead (1968)</title>
+      <guid>https://archive.org/download/night-of-the-living-dead-1968_202612/night-of-the-living-dead-1968_202612_archive.torrent</guid>
+      <jackettindexer id="internetarchive">Internet Archive</jackettindexer>
+      <type>public</type>
+      <comments>https://archive.org/details/night-of-the-living-dead-1968_202612</comments>
+      <pubDate>Mon, 07 Dec 2026 02:25:54 +0000</pubDate>
+      <size>2166276442</size>
+      <grabs>0</grabs>
+      <description />
+      <link>http://127.0.0.1:9117/dl/internetarchive/?jackett_apikey=00000000000000000000000000000000&amp;path=REDACTED&amp;file=Night+of+the+Living+Dead+(1968)</link>
+      <category>2000</category>
+      <category>112696</category>
+      <category>5000</category>
+      <enclosure url="http://127.0.0.1:9117/dl/internetarchive/?jackett_apikey=00000000000000000000000000000000&amp;path=REDACTED&amp;file=Night+of+the+Living+Dead+(1968)" length="2166276442" type="application/x-bittorrent" />
+      <torznab:attr name="category" value="2000" />
+      <torznab:attr name="category" value="112696" />
+      <torznab:attr name="category" value="5000" />
+      <torznab:attr name="seeders" value="1" />
+      <torznab:attr name="peers" value="2" />
+      <torznab:attr name="infohash" value="834075c9a31e9a075edba9ee2356a8e50890563a" />
+      <torznab:attr name="magneturl" value="magnet:?xt=urn:btih:834075c9a31e9a075edba9ee2356a8e50890563a&amp;dn=Night+of+the+Living+Dead+(1968)&amp;tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&amp;tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce&amp;tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&amp;tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&amp;tr=udp%3A%2F%2Fvito-tracker.space%3A6969%2Fannounce&amp;tr=udp%3A%2F%2Fvito-tracker.duckdns.org%3A6969%2Fannounce&amp;tr=udp%3A%2F%2Ftracker.theoks.net%3A6969%2Fannounce&amp;tr=udp%3A%2F%2Ftracker.srv00.com%3A6969%2Fannounce&amp;tr=udp%3A%2F%2Ftracker.qu.ax%3A6969%2Fannounce&amp;tr=udp%3A%2F%2Ftracker.corpscorp.online%3A80%2Fannounce" />
+      <torznab:attr name="downloadvolumefactor" value="0" />
+      <torznab:attr name="uploadvolumefactor" value="1" />
+    </item>
+    <item>
+      <title>Night Of The Living Dead ( 1968) HD Full Length Movie Directed By George A. Romero</title>
+      <guid>https://archive.org/download/night-of-the-living-dead-1968-hd-full-length-movie-directed-by-george-a.-romero/night-of-the-living-dead-1968-hd-full-length-movie-directed-by-george-a.-romero_archive.torrent</guid>
+      <jackettindexer id="internetarchive">Internet Archive</jackettindexer>
+      <type>public</type>
+      <comments>https://archive.org/details/night-of-the-living-dead-1968-hd-full-length-movie-directed-by-george-a.-romero</comments>
+      <pubDate>Wed, 02 Dec 2026 11:11:52 +0000</pubDate>
+      <size>198563861</size>
+      <grabs>0</grabs>
+      <description />
+      <link>http://127.0.0.1:9117/dl/internetarchive/?jackett_apikey=00000000000000000000000000000000&amp;path=REDACTED&amp;file=REDACTED</link>
+      <category>2000</category>
+      <category>112696</category>
+      <category>5000</category>
+      <enclosure url="http://127.0.0.1:9117/dl/internetarchive/?jackett_apikey=00000000000000000000000000000000&amp;path=REDACTED&amp;file=REDACTED" length="198563861" type="application/x-bittorrent" />
+      <torznab:attr name="category" value="2000" />
+      <torznab:attr name="category" value="112696" />
+      <torznab:attr name="category" value="5000" />
+      <torznab:attr name="seeders" value="1" />
+      <torznab:attr name="peers" value="2" />
+      <torznab:attr name="infohash" value="77bc655de1e9327132f52061f34671b6c891fa56" />
+      <torznab:attr name="magneturl" value="magnet:?xt=urn:btih:77bc655de1e9327132f52061f34671b6c891fa56&amp;dn=Night+Of+The+Living+Dead+(+1968)+HD+Full+Length+Movie+Directed+By+George+A.+Romero&amp;tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&amp;tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce&amp;tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&amp;tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&amp;tr=udp%3A%2F%2Fvito-tracker.space%3A6969%2Fannounce&amp;tr=udp%3A%2F%2Fvito-tracker.duckdns.org%3A6969%2Fannounce&amp;tr=udp%3A%2F%2Ftracker.theoks.net%3A6969%2Fannounce&amp;tr=udp%3A%2F%2Ftracker.srv00.com%3A6969%2Fannounce&amp;tr=udp%3A%2F%2Ftracker.qu.ax%3A6969%2Fannounce&amp;tr=udp%3A%2F%2Ftracker.corpscorp.online%3A80%2Fannounce" />
+      <torznab:attr name="downloadvolumefactor" value="0" />
+      <torznab:attr name="uploadvolumefactor" value="1" />
+    </item>
+  </channel>
+</rss>
