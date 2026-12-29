@@ -393,7 +393,13 @@ function startGame(config) {
       h("div", {class: "actions"}, h("button", {class: "btn ghost", type: "button", text: "Quit", onclick: () => { if (confirmLeave()) { window.sqLeave(); home(); } }}), next));
     onLeave(stop);
     requestAnimationFrame(() => { bar.style.width = (100 * (g.index + 1) / total) + "%"; });
-    const heading = view.querySelector(".qtext"); if (heading) heading.focus({preventScroll: true});
+    let heading = view.querySelector(".qtext");
+    if (heading && isVisualRound(q)) {
+      const clue = quizClue({...q, options: answers.hidden ? [] : options}, false);
+      heading.replaceWith(clue);
+      heading = clue;
+    }
+    if (heading) heading.focus({preventScroll: true});
     // Record what was actually displayed, even if the player quits or reloads.
     if (g.mode !== "practice" && g.mode !== "daily") rememberSeen([q]);
     shownAt = performance.now();

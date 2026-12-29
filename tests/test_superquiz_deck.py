@@ -125,6 +125,15 @@ def test_room_after_room_draws_different_questions_until_the_catalogue_runs_out(
     assert len(again) == 12 and fresh == min(12, leftover)               # the unused few first, then the oldest
 
 
+def test_changing_a_dealt_card_never_changes_the_shared_catalogue():
+    decks = (lambda: questions.gather_questions("Animals", 60), lambda: questions.get_questions("Animals", 60),
+             lambda: questions.get_questions("Puzzle Ladder", 12))
+    for deal in decks:
+        for card in deal():
+            card["question"] = card["answer"] = "scribbled over"
+        assert "scribbled over" not in {card["question"] for card in deal()}
+
+
 def test_a_deck_that_was_not_remembered_can_be_dealt_again():
     first = questions._room_origin_signatures(questions.gather_questions("Animals", 60))
     second = questions._room_origin_signatures(questions.gather_questions("Animals", 60))

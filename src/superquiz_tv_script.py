@@ -1,7 +1,10 @@
 """Page script for the SuperQuiz TV board (#9715). See ``superquiz_tv_page``."""
 from __future__ import annotations
 
+import superquiz_clues
+
 PART = r""""use strict";
+""" + superquiz_clues.SCRIPT + r"""
 // SuperQuiz TV board: watches one room and shows it large. It never answers, hosts or holds a secret.
 const API = "/superquiz/api";
 const params = new URLSearchParams(location.search);
@@ -271,7 +274,6 @@ const playing = () => {
   }
   const answered = h("div", {class: "answered"}), callout = h("div", {class: "callout"});
   const explain = snap.revealed && q.explanation ? h("p", {class: "explain", text: q.explanation}) : null;
-  const text = String(q.question || "");
   progress.textContent = "Question " + (snap.question_index + 1) + " of " + snap.question_count;
   note.textContent = snap.revealed ? (snap.auto_advance ? "Next question…" : "Next question comes from the phone that made the room") : "Answer on your phone";
   const board = snap.revealed ? rankBoard() : null;
@@ -302,7 +304,7 @@ const playing = () => {
   };
   show(h("section", {class: "play" + (board ? " has-board" : "")},
     h("div", {class: "qhead"}, h("div", {}, h("div", {class: "eyebrow" + (snap.finale ? " gold" : ""), text: [snap.finale ? "Finale · double points" : null, q.category, q.difficulty].filter(Boolean).join(" · ")}),
-      h("h1", {class: "qtext" + (text.length > 150 ? " long" : text.length > 80 ? " mid-length" : ""), text})), fill ? ring : null),
+      quizClue(q, true)), fill ? ring : null),
     tiles, h("div", {class: "under"}, h("div", {}, answered, explain), callout), board));
 };
 setInterval(() => { if (snap && snap.state === "playing" && (!snap.revealed || snap.auto_advance)) paint(); }, 200);
