@@ -342,3 +342,47 @@ def test_a_copy_button_from_an_earlier_session_is_dead(addons, answered):
     finally:
         addons.release.set()
         room.close()
+
+
+def test_the_page_never_says_addons_were_checked_when_none_was_asked_for_torrents(addons, monkeypatch):
+    """#10463: the real addon search, with counted synthetic replies, read from the visible status line."""
+    from playwright.sync_api import expect
+
+    names = {"url": "https://names.example.org/manifest.json", "on": True, "manifest": {
+        "id": "names", "name": "names", "version": "", "search": [("movie", "top")], "stream": None}}
+    lists = {"url": "https://lists.example.org/manifest.json", "on": True, "manifest": {
+        "id": "lists", "name": "lists", "version": "", "search": [], "stream": {"types": ["movie"], "prefixes": []}}}
+    series_only = {**lists, "manifest": {**lists["manifest"], "stream": {"types": ["series"], "prefixes": []}}}
+    installed, asked = [], []
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        asked.append("stream" if "/stream/" in url else "catalog")
+        if "/stream/" in url:
+            return b'{"streams": []}'
+        return json.dumps({"metas": [{"id": "tt1727587", "name": "Sintel"}] if "Sintel" in url else []}).encode()
+
+    monkeypatch.setattr(la.CommandProvider, "_addon_lane", REAL_LANE)
+    monkeypatch.setattr(la.stremio_addons.Registry, "active", lambda self: list(installed))
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    room = _room()
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Ann", (390, 844))
+            guest.open("findPanel")
+            for active, query, requests, said in (
+                    ([lists], "Sintel", [], "none enabled can look up this title"),
+                    ([names, lists], "Example Novel", ["catalog"], "no matching title"),
+                    ([names, series_only], "Sintel", ["catalog"], "none enabled lists torrents for this kind of title"),
+                    ([names, lists], "Sintel", ["catalog", "stream"], "answered, no torrents listed")):
+                installed[:] = active
+                asked.clear()
+                guest.page.locator("#findInput").fill(query)
+                guest.page.locator("#magnetSearch").click()
+                expect(guest.page.locator("#magnetLiveSummary")).to_have_text(
+                    "No magnets found · Open films: no matching title · Addons: " + said)
+                expect(guest.page.locator("#magnetSearchStatus")).to_contain_text("Addons: " + said)
+                assert asked == requests
+                wait_until(_slot_free, "the search to end", pump=guest.page)
+            guest.assert_clean()
+    finally:
+        room.close()

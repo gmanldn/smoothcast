@@ -36,6 +36,27 @@ async function boot(){
         seat = {"code": "ABCDEF", "playerId": "seat", "hostToken": "host"}
         self.assertEqual(actions, [seat, "GHIJKL", seat])
 
+    def test_leaving_by_the_logo_never_strands_the_room(self):
+        leave = PHONE[PHONE.index("  const leaveLocal = "):PHONE.index("  const act = async")]
+        sent = run_js("""
+let stopped,timer,party,snap;
+const window={},store={drop:()=>{}},seen=[];
+const post=async action=>{seen.push(action);throw new Error("offline")};
+const go=(is_host,state,auto_advance,timer_seconds)=>{
+  snap=state?{is_host,state,auto_advance,timer_seconds}:null;seen.length=0;
+""" + leave + """
+  window.sqBusy=true;window.sqLeave();
+  assert.equal(stopped,true);assert.equal(window.sqBusy,false);assert.equal(window.sqLeave,null);
+  return seen.join();
+};
+console.log(JSON.stringify([
+  go(true,"waiting",true,20),go(true,"playing",false,20),go(true,"playing",true,0),
+  go(true,"playing",true,20),go(true,"finished",false,0),
+  go(false,"waiting",true,20),go(false,"playing",false,0),go(true,"")]));
+""")
+        # A hands-free game with a clock finishes without its host, and results stay open to read.
+        self.assertEqual(sent, ["close", "close", "close", "", "", "leave", "", ""])
+
     def test_slow_requests_never_rewind_a_question(self):
         phone = PHONE[PHONE.index("  let activePoll = null;"):PHONE.index("  timer = setInterval(poll")]
         tv = "let activePoll = null;\n" + TV[TV.index("function lostContact()"):TV.index("const gone =")]

@@ -1,7 +1,8 @@
 """Short-lived cache of magnet search answers, so a repeat Find costs no egress (#8137).
 
 Only non-empty, fully successful answers are kept, per normalised query and per policy.
-Entries expire after ``TTL`` and the cache is bounded; rows are copied on the way in and out.
+Entries expire after ``TTL`` and the cache is bounded; rows are copied on the way in and out,
+with the source coverage they were found with.
 """
 from __future__ import annotations
 
@@ -34,14 +35,16 @@ class Cache:
                 return None
             self._rows.move_to_end(key)
             now = self.wall()
-            return [find_schema.expire_seeds(row, now) for row in copy.deepcopy(hit[2])]
+            rows = copy.deepcopy(hit[2])
+            rows[:] = [find_schema.expire_seeds(row, now) for row in rows]
+            return rows
 
     def put(self, key: tuple, rows: list) -> None:
         if not rows:
             return
         with self._lock:
             self._write_serial += 1
-            self._rows[key] = (self.clock(), self._write_serial, copy.deepcopy(list(rows)))
+            self._rows[key] = (self.clock(), self._write_serial, copy.deepcopy(rows))
             self._rows.move_to_end(key)
             while len(self._rows) > self.size:
                 self._rows.popitem(last=False)
