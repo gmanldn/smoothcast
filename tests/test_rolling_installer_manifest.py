@@ -175,3 +175,18 @@ def test_cli_leaves_the_previous_manifest_when_a_run_is_refused(tmp_path, capsys
     assert f"rolling-installers: PASS sha={SHA}" in capsys.readouterr().out
     assert ri.main(["admit", "--manifest", str(tmp_path / "absent"), "--version", "2.8.10",
                     "--sha", SHA]) == 1
+
+
+def test_intermediate_success_preserves_newer_failed_attempt(tmp_path):
+    live = collected(tmp_path / "live", "2.8.10")
+    failed = ri.note_failure(live, version="2.8.12", sha=OTHER, run_url=RUN, now=NOW)
+    intermediate = collected(tmp_path / "intermediate", "2.8.11")
+    selected = ri.advance(failed, intermediate)
+    assert selected["version"] == "2.8.11"
+    assert selected["targets"] == intermediate["targets"]
+    assert selected["last_attempt"] == failed["last_attempt"]
+    assert intermediate["last_attempt"]["result"] == "qualified"  # candidate not mutated
+    assert ri.advance(selected, intermediate) is selected
+    recovered = collected(tmp_path / "recovered", "2.8.12", OTHER)
+    assert ri.advance(selected, recovered) is recovered
+    assert recovered["last_attempt"]["result"] == "qualified"
