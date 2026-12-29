@@ -40,6 +40,11 @@ BASELINE = {
     "service_lifecycle_fence.py": 2,
     # Owner and mode check runs only after `os.name != "nt"`.
     "service_rollout_journal.py": 1,
+    # limit_memory() returns before `import resource` unless sys.platform is linux (#10331).
+    "media_tools.py": 1,
+    # account_home() reads pwd and os.getuid inside a try that catches the ImportError and
+    # AttributeError Windows raises, and returns None (#10330).
+    "paths.py": 2,
 }
 
 

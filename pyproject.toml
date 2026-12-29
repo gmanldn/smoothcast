@@ -827,6 +827,7 @@ py-modules = [
     "superquiz_specialist_culture",
     "superquiz_specialist_humanities",
     "superquiz_specialist_sport",
+    "superquiz_thousand",
     "superquiz_tv_page",
     "superquiz_tv_script",
     "superquiz_wikidata",
