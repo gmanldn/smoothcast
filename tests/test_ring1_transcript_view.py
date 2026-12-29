@@ -352,3 +352,20 @@ def test_the_view_orders_lines_that_arrive_late():
     assert out["srt"].startswith("1\n00:00:00,000 --> 00:00:04,000")
     assert "2\n00:00:01,000" in out["srt"] and out["srt"].count(" --> ") == 5
     assert out["install"] and out["label"] == "Install better speech models"
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_the_open_button_keeps_its_place_until_the_first_status_arrives():
+    """#9787: the timer must not hide the button the last-known picture reserved, or the Live card moves."""
+    head = f"const SCRIPT={json.dumps(portal_transcript_view._SCRIPT)};\n" + _HARNESS.split("(async()=>{", 1)[0]
+    case = """(async()=>{
+  const open=get("transcriptOpen"),out=[],tick=async()=>{await timer();out.push([open.hidden,open.disabled])};
+  global.shortcutState=null;get("playback").dataset={stale:"1"};open.hidden=false;open.disabled=true;
+  await tick();
+  delete get("playback").dataset.stale;global.shortcutState={active:true};await tick();
+  global.shortcutState={active:false};await tick();
+  console.log(JSON.stringify(out));
+})();"""
+    result = subprocess.run(["node", "-e", head + case], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [[False, True], [False, False], [True, False]]

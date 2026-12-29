@@ -2474,6 +2474,7 @@ function paintLiveSnapshot(s){
   monitorText("state","Last known"+(s.state_label?" · "+s.state_label:"")+" · updating…");
   // Same toggle as renderSmartSubtitles, so the heading does not reflow on reconcile.
   const captions=$("subtitlesOpen");if(captions){captions.hidden=!s.active;captions.disabled=true}
+  const words=$("transcriptOpen");if(words){words.hidden=!s.active||s.external_view;words.disabled=true}
   const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
   renderNowIdentity(s,titleCopy);
     const app=$("nowApp");if(app){app.textContent=s.external_view?"From "+(s.external_app||"another app"):"";app.hidden=!s.external_view}
