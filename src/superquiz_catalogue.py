@@ -12,6 +12,7 @@ import superquiz_party
 import superquiz_meanings
 import superquiz_reference
 import superquiz_specialist
+import superquiz_everyday
 
 QUESTIONS: list[dict[str, object]] = [
     {"question": "What is the capital of France?", "answer": "Paris", "incorrect_answers": ["London", "Berlin", "Madrid"], "category": "Geography", "difficulty": "easy"},
@@ -466,6 +467,7 @@ QUESTIONS.extend([
     {"question":"Which mechanism uses meshing toothed wheels to change rotational speed and torque?","answer":"Gear train","incorrect_answers":["Heat sink","Flywheel only","Spring balance"],"category":"Engineering","difficulty":"easy","explanation":"The ratio depends on gear tooth counts."},
 ])
 
+QUESTIONS.extend(superquiz_everyday.QUESTIONS)
 QUESTIONS.extend(superquiz_specialist.QUESTIONS)
 QUESTIONS.extend(superquiz_older.QUESTIONS)
 QUESTIONS.extend(superquiz_meanings.QUESTIONS)
