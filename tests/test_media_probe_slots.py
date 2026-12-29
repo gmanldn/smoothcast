@@ -221,7 +221,21 @@ def test_a_busy_host_keeps_the_upload_and_the_retry_succeeds(tmp_path, monkeypat
     assert path.read_bytes() == b"song"
 
 
-def test_a_busy_host_leaves_the_queue_check_waiting(monkeypatch):
+def test_a_busy_host_leaves_the_queue_check_waiting_and_the_download_is_not_called_unreadable(tmp_path, monkeypatch):
+    monkeypatch.setattr(mpr, "in_background", _busy)
+    crawl = queue_crawl.QueueCrawler.__new__(queue_crawl.QueueCrawler)
+    crawl.store, crawl._probe, crawl._allowed = SimpleNamespace(get=lambda _key: None), object(), lambda: True
+    job = queue_crawl.Job(path="film")
+    job.key = "key"
+    crawl._work(job)
+    assert job.state == "waiting"
+    runner = SimpleNamespace(launcher="launcher", probe="ffprobe")
+    with pytest.raises(link_acquisition.LinkError) as refused:
+        link_acquisition.CommandProvider._verify_media(runner, tmp_path / "film", tmp_path, lambda: False)
+    assert refused.value.status == 503 and str(refused.value) == mpr.BUSY
+
+
+def test_a_busy_host_leaves_queued_cover_art_waiting(monkeypatch):
     monkeypatch.setattr(mpr, "in_background", _busy)
     crawl = queue_crawl.QueueCrawler.__new__(queue_crawl.QueueCrawler)
     crawl.store, crawl._probe, crawl._allowed = SimpleNamespace(get=lambda _key: None), object(), lambda: True

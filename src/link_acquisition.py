@@ -1732,6 +1732,8 @@ class CommandProvider:
         except media_probe_runner.StreamError as error:
             if cancelled():
                 raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED) from None
+            if isinstance(error, media_probe_runner.ProbeBusy):
+                raise LinkError(503, media_probe_runner.BUSY) from None
             text = str(error)
             raise LinkError(422, text if text == media_probe_runner.UNREADABLE
                             else "The acquired media could not be verified.") from None
