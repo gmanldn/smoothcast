@@ -129,12 +129,12 @@ function trackerDraftNote(){
 function tidyTrackerBox(){
   const box=$("magnetSettingTrackers"),tidy=tidyTrackers(box.value,magnetTrackerLimit);
   box.value=tidy.lines.join("\n");paintMagnetTrackers();
-  $("magnetTrackerFeedback").textContent=tidy.problems.length||tidy.over?trackerDraftNote():tidy.entries.length+" trackers, one per line"+(tidy.duplicates?" ("+tidy.duplicates+" repeats merged)":"")+". Save magnet settings to apply.";
+  $("magnetTrackerFeedback").textContent=tidy.problems.length||tidy.over?trackerDraftNote():tidy.entries.length+" trackers, one per line"+(tidy.duplicates?" ("+tidy.duplicates+" repeats merged)":"")+". Press Save changes to apply.";
 }
 function addMagnetTrackers(values,clearInput=false){
   const draft=trackerDraft(),merged=mergeTrackerDraft(draft,values,magnetTrackerLimit),feedback=$("magnetTrackerFeedback");
   if(merged.error){feedback.textContent=merged.error;return}
   setTrackerDraft(merged.entries);
-  feedback.textContent=(merged.entries.length-draft.length>0?"Trackers added.":"No new trackers (duplicates removed).")+" Save magnet settings to apply.";
+  feedback.textContent=(merged.entries.length-draft.length>0?"Trackers added.":"No new trackers (duplicates removed).")+" Press Save changes to apply.";
 }
 """

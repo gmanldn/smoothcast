@@ -68,7 +68,7 @@ _PANEL = """
 <!--SC_FIND_EXTRAS-->
 </details>
 <p class="field-hint">Add-ons and indexers are saved as you change them. Everything else on this page is saved with this button.</p>
-<div class="queue-actions"><button type="submit" id="magnetSettingsSave" title="Why use it: apply this draft to future searches and downloads.">Save magnet settings</button><button type="button" class="secondary" id="magnetSettingsDefaults" title="Why use it: return these options to their starting values; review before saving.">Restore defaults</button><button type="button" class="secondary" id="magnetSettingsRefresh" title="Why use it: read the latest tracker measurements without losing unsaved changes.">Refresh status</button></div>
+<div class="queue-actions"><button type="submit" id="magnetSettingsSave" title="Why use it: apply this draft to future searches and downloads.">Save changes</button><button type="button" class="secondary" id="magnetSettingsDefaults" title="Why use it: return these options to their starting values; review before saving.">Restore defaults</button><button type="button" class="secondary" id="magnetSettingsRefresh" title="Why use it: read the latest tracker measurements without losing unsaved changes.">Refresh status</button></div>
 <p id="magnetSettingsStatus" role="status" aria-live="polite"></p>
 </form></section>"""
 
@@ -147,14 +147,14 @@ async function loadMagnetSettings(){
     const response=await fetch("/api/settings/magnets",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
     const data=await response.json();
     if(session!==csrf||lastRoom?.can_rename!==true)return;
-    if(!response.ok)throw Error(data.error||"Magnet settings are unavailable");
+    if(!response.ok)throw Error(data.error||"These settings are unavailable");
     renderMagnetSettings(data);magnetSettingsUsable(true);$("magnetSettingsStatus").textContent="";
     $("magnetSettingsPanel").hidden=false;magnetSettingsLoaded=true;
   }catch(error){
     // Shown, never silent (#3148): the form stays disabled so unloaded defaults cannot be saved over the host's choices.
     if(session===csrf&&lastRoom?.can_rename===true){
       magnetSettingsUsable(false);$("magnetSettingsPanel").hidden=false;
-      $("magnetSettingsStatus").textContent=(error.message||"Magnet settings are unavailable")+". Retrying shortly…";
+      $("magnetSettingsStatus").textContent=(error.message||"These settings are unavailable")+". Retrying shortly…";
       magnetSettingsRetryAt=Date.now()+10000;
     }
   }finally{magnetSettingsLoading=false}
@@ -217,7 +217,7 @@ async function saveMagnetSettings(test){
   if(save.disabled)return;
   const tidy=tidyTrackers($("magnetSettingTrackers").value,magnetTrackerLimit);
   if(tidy.problems.length||tidy.over){status.textContent="Not saved. "+trackerDraftNote();$("magnetTrackerFeedback").textContent=trackerDraftNote();$("magnetSettingTrackers").focus();return}
-  magnetSettingsUsable(false);status.textContent="Saving magnet settings…";
+  magnetSettingsUsable(false);status.textContent="Saving…";
   const policy={dht:$("magnetSettingDht").checked,webtorrent:$("magnetSettingOpenFilms").checked,result_limit:Number($("magnetSettingLimit").value),trackers:tidy.entries};
   if(test)policy.test_trackers=true;
   policy.find_features=Object.fromEntries([...document.querySelectorAll("input[data-find-feature]")].map(box=>[box.dataset.findFeature,box.checked]));
@@ -229,7 +229,7 @@ async function saveMagnetSettings(test){
       else if(data.tracker_test_started||data.tracker_testing){$("magnetTrackerFeedback").textContent="Saved. Measuring your trackers now…";magnetTestPolls=72;setTimeout(()=>pollTrackerTest(session),1500)}
       else $("magnetTrackerFeedback").textContent="Saved. Measuring is not available on this computer right now, so the order is unchanged.";
     }
-  }catch(error){if(session===csrf)status.textContent=error.message||"Could not save magnet settings."}
+  }catch(error){if(session===csrf)status.textContent=error.message||"Could not save these settings."}
   finally{if(session===csrf&&lastRoom?.can_rename===true)magnetSettingsUsable(true)}
 }
 """
