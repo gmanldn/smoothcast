@@ -84,6 +84,8 @@ def addons(monkeypatch, tmp_path):
         "stream": {"types": ["movie"], "prefixes": []}}}
     policy = dict(la.magnet_sources.DEFAULT_POLICY, trackers=[])
     monkeypatch.setattr(la, "_MAGNET_CACHE", magnet_cache.Cache())
+    # "Sintel" is also a pinned publisher title (#10379): these journeys are about the addons alone.
+    monkeypatch.setattr(la, "_WEBTORRENT_FILMS", ())
     monkeypatch.setattr(la.stremio_addons.paths, "state_dir", lambda: tmp_path)
     monkeypatch.setattr(la.stremio_addons.Registry, "active", lambda self: [addon])
     monkeypatch.setattr(la.magnet_sources.Policy, "read", lambda self: dict(policy))
