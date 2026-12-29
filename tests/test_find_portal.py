@@ -719,5 +719,8 @@ assert.equal(magnetCoverageNote({webtorrent:"cached",addons:"searched",secret:"p
  "Open films: cached · Addons: checked");
 assert.equal(magnetCoverageNote({webtorrent:"not_searched",addons:"constructor"}),"Open films: not checked");
 assert.equal(magnetCoverageNote({webtorrent:"switched_off",addons:"searched"}),"Open films: switched off · Addons: checked");
+for(const [state,label] of [["no_title_lookup","none enabled can look up this title"],["not_applicable","no matching title"],
+  ["no_torrent_lookup","none enabled lists torrents for this kind of title"],["no_torrents","answered, no torrents listed"]])
+  assert.equal(magnetCoverageNote({addons:state}),"Addons: "+label);
 """
     subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
