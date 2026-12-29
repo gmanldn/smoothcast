@@ -80,7 +80,7 @@ class FakeHost:
             return done()
         if args[0] == "dpkg-deb":
             tree = Path(args[-2])
-            files = {str(p.relative_to(tree)): p.read_text() for p in tree.rglob("*")
+            files = {p.relative_to(tree).as_posix(): p.read_text() for p in tree.rglob("*")
                      if p.is_file() and p.parent.name != "DEBIAN"}
             Path(args[-1]).write_text(json.dumps(
                 {"control": (tree / "DEBIAN/control").read_text(), "files": files}))

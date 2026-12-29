@@ -282,6 +282,8 @@ def test_a_loaded_playlist_drops_entries_outside_the_browsable_folders(tmp_path,
     elsewhere.mkdir()
     monkeypatch.setattr(hf.paths, "home", lambda: home)
     monkeypatch.setattr(hf, "_MOUNT_ROOTS", ())
+    if os.name == "nt":   # every existing drive is browsable there, so nothing would be outside
+        monkeypatch.setattr(hf, "roots", lambda: [hf.Path(os.path.realpath(home))])
     inside, outside = home / "inside.mp4", elsewhere / "outside.mp4"
     inside.write_bytes(b"x")
     outside.write_bytes(b"x")

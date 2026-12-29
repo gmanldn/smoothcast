@@ -56,9 +56,11 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
  #appBar #updateBtn.update-btn{flex:0 1 auto;min-width:88px}
  #appBar .brand,#appBar #projectHeaderControl,#appBar #receiverChip{flex-shrink:999}
 }
+/* The fullest narrow desktop bar has 20px less than a wide font needs: Update gives it up (issue 10477). */
+@media(min-width:961px) and (max-width:1024px){#appBar #updateBtn.update-btn{min-width:64px}}
 /* The label outranks a long TV name: it stays whole and the other controls ellipsize (issue 9788).
-   Below 1200 px a floor would push a full bar sideways. */
-@media(min-width:1200px){#appBar #barNow{min-width:11.5em}}
+   Below 1200 px a floor would push a full bar sideways, as the vw limit stops enlarged text doing. */
+@media(min-width:1200px){#appBar #barNow{min-width:min(11.5em,17vw)}}
 /* Between the phone and wide-desktop layouts the tagline plus Update and Transfers do not fit on one
    row (#7621): move the status controls to a second row, as phones do, until 960 px. */
 @media(min-width:761px) and (max-width:960px){
@@ -100,11 +102,12 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 /* Issue 9017 (owner, 24 Dec): desktop keeps the tall 92px masthead and the 75px mark. Do not slim it. */
 @media(max-width:560px){#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
 /* Narrow phones (#8122): the logo steps down so the tagline clears the wordmark.
-   The vw cap stops an enlarged wordmark running under Donate (issue 10075). */
-@media(max-width:379px){#appBar .brand{--masthead-brand-gap:4px}#appBar .brand h1{font-size:min(1.15rem,8.5vw)}}
+   The vw cap stops an enlarged wordmark running under Donate (issue 10075), measured with the
+   widest common system font, DejaVu Sans, where it is 6.4 times as wide as its size (issue 10477). */
+@media(max-width:379px){#appBar .brand{--masthead-brand-gap:4px}#appBar .brand h1{font-size:min(1.15rem,7.8vw)}}
 @media(max-width:399px){#appBar .brand .site-mark{width:44px;height:44px}#appBar .brand .site-mark svg{width:34px;height:34px}}
-@media(max-width:359px){#appBar .brand h1{font-size:min(1.125rem,8.5vw)}}
-@media(min-width:379.02px) and (max-width:410px){#appBar .brand h1{font-size:min(1.25rem,8.5vw)}}
+@media(max-width:359px){#appBar .brand h1{font-size:min(1.125rem,7.8vw)}}
+@media(min-width:379.02px) and (max-width:410px){#appBar .brand h1{font-size:min(1.25rem,7.8vw)}}
 /* A wrapped second row (now playing, Update, Transfers) leaves no room for the 75px logo (#8122). */
 @media(min-width:561px) and (max-width:760px){#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
 @media(min-width:761px) and (max-width:960px){#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark{width:57px;height:57px}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark svg{width:42px;height:42px}}
@@ -145,12 +148,17 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
  #appBar .brand{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;column-gap:var(--masthead-brand-gap);row-gap:0}
  #appBar .brand .site-mark{grid-column:1;grid-row:1 / span 2}
  #appBar .brand .brand-text{grid-column:2;grid-row:1}
- #appBar .brand .site-tagline{grid-column:2;grid-row:2;min-width:0;overflow-wrap:break-word;font-size:min(.72rem,5vw)}
+ #appBar .brand .site-tagline{grid-column:2;grid-row:2;min-width:0;overflow-wrap:break-word;font-size:min(.72rem,4.4vw)}
  #appBar .brand .site-tagline::before{content:none}
  #appBar .brand .sc-demo{grid-column:2;justify-self:start}
 }
 /* Above 410px that layout only appears with enlarged text: the wordmark keeps clear of Donate. */
-@media(min-width:410.02px){@container masthead (max-width:23.9rem){#appBar .brand h1{font-size:min(1.28rem,8.5vw)}}}
+@media(min-width:410.02px){@container masthead (max-width:23.9rem){#appBar .brand h1{font-size:min(1.28rem,7.8vw)}}}
+@media(min-width:560.02px) and (max-width:760px){@container masthead (max-width:23.9rem){#appBar .brand h1{font-size:min(1.28rem,6.5vw)}}}
+/* Just above the phone layout, enlarged text needs Donate's word's room for a whole "Automatically" (issue 10477). */
+@media(min-width:560.02px) and (max-width:760px){@container masthead (max-width:29rem){
+ #appBar .donate-btn{padding:0}#appBar .donate-label{display:none}#appBar .donate-heart{display:inline}
+}}
 /* From 761px the 45rem limit is never reached at the default size: enlarged text caps the wordmark and
    stacks the tagline, so the header stops pushing the page sideways (issue 10229). */
 @media(min-width:761px){@container masthead (max-width:45rem){
@@ -163,6 +171,7 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
  #appBar #barNow{min-width:44px;flex-grow:1}
  #appBar .donate-btn{padding:0}#appBar .donate-label{display:none}#appBar .donate-heart{display:inline}
 }}
+@media(min-width:761px) and (max-width:1024px){@container masthead (max-width:45rem){#appBar .brand h1{font-size:min(1.8rem,3.6vw)}}}
 @media(forced-colors:active){#appBar .donate-btn{border:2px solid ButtonText}}
 """
 
