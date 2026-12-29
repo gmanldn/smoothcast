@@ -26,7 +26,7 @@ for extra in (ROOT / "src", ROOT / "scripts", ROOT / "scripts" / "ci",
               ROOT / "scripts" / "packaging"):
     sys.path.insert(0, str(extra))
 
-import stage_windows_ffmpeg  # noqa: E402
+import stage_windows_ffmpeg
 import version as source_version  # noqa: E402
 import windows_payload  # noqa: E402
 import wix_payload  # noqa: E402

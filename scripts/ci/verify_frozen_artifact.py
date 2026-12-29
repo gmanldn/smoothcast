@@ -35,7 +35,7 @@ def check(executable: Path, arguments: list[str], expected: str) -> None:
         )
 
 
-def check_media_probe(executable: Path) -> None:
+def check_media_probe(executable: Path) -> bool:
     """Prove the frozen CLI's media probe is wired and self-consistent (#530).
 
     Only ``<tool> -version`` runs; no media, display or receiver. The report
@@ -62,6 +62,18 @@ def check_media_probe(executable: Path) -> None:
         raise RuntimeError(
             f"media probe exit {result.returncode} disagrees with ok={report['ok']}"
         )
+    return bool(report["ok"])
+
+
+def check_media_selftest(executable: Path) -> None:
+    """Convert a short film with the frozen app's real cast commands (#530); no GUI or receiver."""
+    result = subprocess.run(
+        [str(executable), "--_smoothcast-media-selftest"], stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, timeout=300, cwd=executable.parent,
+    )
+    if result.returncode:
+        raise RuntimeError(f"frozen media self-test failed ({result.returncode}): "
+                           f"{result.stderr[-1500:]} {result.stdout[-1500:]}")
 
 
 def check_project_legal(executable: Path, source_root: Path = ROOT) -> None:
@@ -95,7 +107,9 @@ def verify(dist: Path) -> None:
     check(executable, ["--_smoothcast-catt", "--help"], "Usage:")
     expected = hashlib.sha256(ICON.read_bytes()).hexdigest()
     check(executable, ["--_smoothcast-package-check"], expected)
-    check_media_probe(executable)
+    # The MSI job checks Windows after FFmpeg is added; Homebrew's FFmpeg may lack captions.
+    if check_media_probe(executable) and sys.platform == "linux":
+        check_media_selftest(executable)
 
 
 if __name__ == "__main__":

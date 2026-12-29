@@ -10,9 +10,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 for folder in ("scripts/packaging", "scripts/ci"):
     sys.path.insert(0, str(ROOT / folder))
-import check_source_offer  # noqa: E402
-import stage_windows_ffmpeg as stage  # noqa: E402
-import windows_payload  # noqa: E402
+import check_source_offer
+import stage_windows_ffmpeg as stage
+import windows_payload
 
 DOC = (ROOT / "docs" / "windows-ffmpeg-provenance.md").read_text(encoding="utf-8")
 MSI_BUILD = "scripts/build_windows_msi.py"

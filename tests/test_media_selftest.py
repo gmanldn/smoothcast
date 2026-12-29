@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-import media_selftest  # noqa: E402
+import media_selftest
 
 CALL = "import sys; sys.argv = ['smoothcast', '--_smoothcast-media-selftest']; import cli; sys.exit(cli.main())"
 

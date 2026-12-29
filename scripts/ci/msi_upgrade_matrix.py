@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "src"))
 import paths as app_paths  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT / "scripts" / "packaging"))
-import stage_windows_ffmpeg  # noqa: E402
+import stage_windows_ffmpeg
 from msi_install_contract import (  # noqa: E402
     InstallerError, installer_command, run_installer, verify_candidate,
 )

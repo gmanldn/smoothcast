@@ -179,7 +179,7 @@ def test_download_returns_only_the_locked_bytes():
     for bad, why in ((lambda: Answer(blob + b"x"), "size"), (lambda: Answer(blob[:-1] + b"?"), "SHA-256"),
                      (lambda: Answer(blob, status=206), "206"), (lambda: Answer(blob, url="http://cdn.example.invalid/ff.zip"), "unexpected")):
         with pytest.raises(s.StageError, match=why):
-            s.fetch(lock, opener=lambda *a, **k: bad(), sleep=lambda _s: None)
+            s.fetch(lock, opener=lambda *a, make=bad, **k: make(), sleep=lambda _s: None)
 
 
 def test_command_stages_a_supplied_archive_or_fails_without_leaving_files(tmp_path, monkeypatch, capsys):
