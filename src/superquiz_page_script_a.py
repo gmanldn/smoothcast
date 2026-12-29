@@ -188,6 +188,7 @@ const TOPIC_EMOJI = {"General Knowledge": "🧠", "Science": "🔬", "History": 
   "Link Three": "🧷", "Time Shuffle": "⏳", "Turn Tracker": "🧭",
   "Mathematics": "➗", "Technology": "💻", "Art": "🎨", "Sports": "⚽", "Music": "🎵", "Food": "🍜", "Film & TV": "🎬",
   "Games": "🎮", "Animals": "🐾", "Mythology": "⚡", "Society": "🏙️", "Space & Astronomy": "🪐", "Engineering": "⚙️",
+  "Everyday Skills": "🧰", "World Flavours": "🥘",
   "Physics": "⚛️", "Chemistry": "🧪", "Biology": "🧬", "Medicine & Anatomy": "🩺", "Computing": "🖥️", "British History": "👑",
   "World History": "📜", "Classical Music": "🎻", "Nature": "🌿", "Philosophy": "🤔", "Economics": "📈", "Architecture": "📐",
   "Word Meanings": "📖",

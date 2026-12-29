@@ -89,6 +89,11 @@ function home() {
     h("section", {class: "hero"},
       h("h1", {}, "Super", h("em", {text: "Quiz"}), h("span", {class: "mark", text: "?"})),
       h("p", {text: "Quiz night, wherever SmoothCast is playing. Grab the sofa, pick a mode."})),
+    h("div", {class: "stack"},
+      h("button", {class: "btn primary wide", type: "button", text: "📺 Cast to TV",
+        onclick: () => { sfx.tap(); needName(() => hostSheet("cast")); }}),
+      h("a", {class: "btn small ghost", href: "/superquiz/tv", target: "_blank", rel: "noopener noreferrer",
+        text: "Show an existing room on this screen"})),
     h("button", {class: "who", type: "button", "aria-label": "Change your name", onclick: () => askName()},
       avatar(profile.name || "?"), h("span", {text: profile.name || "Tell us your name"}), h("span", {class: "dim", text: "✎"})),
     invites,
@@ -521,7 +526,8 @@ async function copyText(text, done) {
 const PARTY_LENGTHS = [[5, "5"], [10, "10"], [15, "15"], [20, "20"], [30, "30"]];
 const PARTY_CLOCKS = [[0, "No clock"], [10, "10s"], [15, "15s"], [20, "20s"], [30, "30s"]];
 const READ_TIMES = [[3, "Quick"], [5, "Comfortable"], [8, "Relaxed"]];
-const STYLES = [["multiple_choice", "Multiple choice"], ["true_false", "True or false"], ["short_answer", "Type it in"]];
+const STYLES = [["multiple_choice", "Multiple choice"], ["true_false", "True or false"], ["short_answer", "Type it in"],
+  ["duel", "Two-choice duel"], ["anagram", "Unscramble"], ["missing_letters", "Missing letters"]];
 let party = null;   // {code, playerId, hostToken}
 
 function partyStart(prefill) {

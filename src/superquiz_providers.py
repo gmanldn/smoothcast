@@ -47,6 +47,7 @@ GROUPS = (
     ("Screen & Games", ("Film & TV", "Film", "Television", "Games")),
     ("Sport", ("Sports", "Football", "Motor Sport")),
     ("Tech & Engineering", ("Technology", "Computing", "AI", "Engineering", "Architecture", "Transport")),
+    ("Everyday Life", ("Everyday Skills", "World Flavours")),
     ("Life & Society", ("General Knowledge", "Society", "Philosophy", "Economics")),
 )
 

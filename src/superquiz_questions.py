@@ -254,6 +254,7 @@ def _count_available_local_questions(
 
 
 ROOM_FORMATS = ("multiple_choice", "true_false", "short_answer")
+PARTY_EXTRAS = ("duel", "anagram", "missing_letters")
 
 
 def _normalize_room_formats(formats: object = None) -> list[str]:
@@ -264,8 +265,36 @@ def _normalize_room_formats(formats: object = None) -> list[str]:
     """
     if not isinstance(formats, list):
         return list(ROOM_FORMATS)
-    selected = [str(item) for item in formats if str(item) in ROOM_FORMATS]
+    selected = [str(item) for item in formats if str(item) in ROOM_FORMATS + PARTY_EXTRAS]
     return list(dict.fromkeys(selected)) or ["multiple_choice"]
+
+
+def _party_variant(question, style):
+    """Use existing wire types so a TV or phone on an older build can still play."""
+    answer = question["answer"]
+    # Keep numerical, symbolic and non-Latin answers playable on a phone.
+    if style != "duel" and answer.isascii() and answer.isalpha() and 4 <= len(answer) <= 18:
+        word = answer.upper()
+        if len(set(word)) > 1:
+            if style == "anagram":
+                letters = list(word)
+                random.SystemRandom().shuffle(letters)
+                clue = "".join(letters)
+                if clue == word:
+                    clue = word[1:] + word[:1]
+                hint = "Unscramble " + clue
+            else:
+                hint = "Fill the gaps: " + "".join(c if i % 2 == 0 else "_" for i, c in enumerate(word))
+            question["question"] = f"{hint} · Type the whole word. {question['question']}"
+            question["style"] = style
+            return "short_answer"
+    wrong = [s for s in question["incorrect_answers"] if s.strip() and s.casefold() != answer.casefold()]
+    if not wrong:
+        return "short_answer"
+    question["incorrect_answers"] = [secrets.choice(wrong)]
+    question["question"] = "Duel · " + question["question"]
+    question["style"] = "duel"
+    return "multiple_choice"
 
 
 def _room_origin_signatures(questions: list[dict[str, object]]) -> set[tuple[str, str, str]]:
@@ -324,6 +353,8 @@ def _room_question_batch(
                 if original.get("explanation"):
                     question["explanation"] += " " + str(original["explanation"])
                 question["answer"] = "True" if truthful else "False"
+        if kind in PARTY_EXTRAS:
+            kind = _party_variant(question, kind)
         question["type"] = kind
         if kind == "multiple_choice":
             options = [str(question["answer"]), *[str(item) for item in question.get("incorrect_answers", [])]]
