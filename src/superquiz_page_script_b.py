@@ -96,6 +96,18 @@ function home() {
       mode("🎯", "Solo", "You against the clock. Streaks multiply.", "Play now", "var(--accent)", () => setupSheet("solo")),
       mode("🛋️", "Pass & play", "One screen, two to four players, turn by turn.", "Set the table", "var(--warn)", () => setupSheet("table")),
       mode("📡", "Party", "Everyone on this Wi-Fi plays on their own phone.", "Host or join", "var(--blue)", () => needName(() => partyStart()))),
+    h("button", {class: "btn wide", type: "button", text: "⚡ Sprint 5 · 10s each · no lifelines",
+      onclick: async (event) => {
+        const button = event.currentTarget;
+        if (button.disabled) return;
+        button.disabled = true;
+        try {
+          const deck = await fetchDeck([], 5, "mixed");
+          if (button.isConnected && !window.sqBusy && !layer.firstChild)
+            startGame({mode: "sprint", players: [profile.name || "You"], deck, clock: 10, lifelines: false,
+              setup: {topics: [], count: 5, level: "mixed"}});
+        } catch (error) { toast(error.message); } finally { button.disabled = false; }
+      }}),
     daily, rooms,
     h("div", {class: "stats", "aria-label": "Your record on this device"},
       h("div", {class: "stat"}, h("b", {text: fmt(stats.games)}), h("span", {text: "Games"})),
@@ -141,8 +153,10 @@ const topicPicker = (saved) => {
       saved.topics = saved.topics.filter((t) => !names.includes(t)).concat(drop ? [] : names);
     });
     const summary = h("summary", {});
+    const hint = title === "Language practice" ? h("small", {class: "dim",
+      text: "Easy · translate into English. Medium · translate from English. Hard · match two words in order."}) : null;
     const fold = h("details", {class: "fold", open: chips.some((c) => saved.topics.includes(c.dataset.value))},
-      summary, h("div", {class: "chips", role: "group", "aria-label": title}, all, chips));
+      summary, hint, h("div", {class: "chips", role: "group", "aria-label": title}, all, chips));
     return {title, chips, all, every, summary, fold, shown, wasOpen: null};
   });
   const filter = h("input", {class: "input", type: "search", placeholder: "Find a topic", "aria-label": "Find a topic",
@@ -175,7 +189,7 @@ const topicPicker = (saved) => {
       s.all.textContent = (s.every() ? "Unselect " : "Select ") + (filter.value.trim() ? "shown" : "all");
     });
     tally.textContent = picked ? picked + (picked > 1 ? " topics selected, mixed evenly" : " topic selected") +
-      (total ? " · " + fmt(total) + " questions" : "") : "Pick one or several.";
+      (total ? " · " + fmt(total) + " questions" : "") : "Any topic rotates through subject groups. Pick topics to build your own mix.";
   };
   paint();
   return h("div", {class: "field"}, h("span", {text: "Topics"}), h("div", {class: "chips"}, any, clear), tally,
@@ -195,6 +209,17 @@ function topicBreakdown(log) {
   }
   return Array.from(topics.values()).sort((a, b) =>
     a.correct * b.total - b.correct * a.total || a.name.localeCompare(b.name));
+}
+
+function roundBadges(log, mode) {
+  if (mode === "practice") return [];
+  const topics = new Set(log.filter((e) => e.right).map((e) => e.q.category).filter(Boolean));
+  const awards = [];
+  if (topics.size >= 5) awards.push("🌍 All-rounder · " + topics.size + " topics correct");
+  if (mode === "sprint" && log.length === 5 && log.every((e) => e.right)) awards.push("⚡ Perfect sprint");
+  if (log.length >= 6 && log.slice(-3).every((e) => e.right) && log.slice(0, 3).filter((e) => !e.right).length >= 2)
+    awards.push("🔥 Comeback · last three correct");
+  return awards;
 }
 
 function missedDeck(log) {
@@ -297,6 +322,11 @@ function startGame(config) {
     const buttons = options.map((text, i) => h("button", {class: "ans", type: "button", "data-answer": text, onclick: () => choose(text)},
       h("span", {class: "key", text: "ABCD"[i] || "•"}), h("span", {text})));
     answers.append(...buttons);
+    const recall = g.mode === "practice" ? h("button", {class: "btn wide", type: "button",
+      text: "Think of the answer, then show choices", onclick: () => {
+        recall.hidden = true; answers.hidden = false; buttons[0].focus();
+      }}) : null;
+    if (recall) answers.hidden = true;
 
     const finish = (picked, timedOut) => {
       if (locked) return; locked = true; stop();
@@ -359,7 +389,7 @@ function startGame(config) {
         h("div", {class: "qmeta"}, h("span", {class: "tag", text: (TOPIC_EMOJI[q.category] || "") + " " + (q.category || "General")}),
           h("span", {class: "tag " + (q.difficulty || "medium"), text: q.difficulty || "medium"}), h("span", {class: "tag src", text: sourceLabel(q)})),
         h("h2", {class: "qtext", tabindex: "-1", text: q.question})),
-      answers, feedback, lifelines,
+      recall, answers, feedback, lifelines,
       h("div", {class: "actions"}, h("button", {class: "btn ghost", type: "button", text: "Quit", onclick: () => { if (confirmLeave()) { window.sqLeave(); home(); } }}), next));
     onLeave(stop);
     requestAnimationFrame(() => { bar.style.width = (100 * (g.index + 1) / total) + "%"; });
@@ -383,7 +413,7 @@ function startGame(config) {
       if (layer.firstChild || event.metaKey || event.ctrlKey || event.altKey) return;
       const key = event.key.toLowerCase();
       const slot = "1234".indexOf(key) >= 0 ? "1234".indexOf(key) : "abcd".indexOf(key);
-      if (!locked && slot >= 0 && buttons[slot] && !buttons[slot].disabled) { event.preventDefault(); choose(buttons[slot].dataset.answer); }
+      if (!locked && !answers.hidden && slot >= 0 && buttons[slot] && !buttons[slot].disabled) { event.preventDefault(); choose(buttons[slot].dataset.answer); }
       else if (locked && (key === "enter" || key === " " || key === "arrowright") && document.activeElement.tagName !== "A") { event.preventDefault(); advance(); }
     };
     document.addEventListener("keydown", keys); onLeave(() => document.removeEventListener("keydown", keys));
@@ -448,6 +478,7 @@ function startGame(config) {
       solo ? h("section", {class: "card result stack"},
           h("span", {class: "eyebrow", text: g.mode === "daily" ? "Daily 10 complete" : g.mode === "practice" ? "Practice complete" : me.correct === total ? "Flawless" : me.correct / total >= 0.7 ? "Nicely done" : "Good effort"}),
           h("div", {class: "big", text: fmt(me.score)}),
+          roundBadges(g.log, g.mode).map((text) => h("span", {class: "badge", text})),
           h("p", {class: "muted", text: me.correct + " of " + total + " correct · best streak " + me.best}),
           solo && g.mode !== "daily" && g.mode !== "practice" && me.score > bestBefore && bestBefore > 0 ? h("div", {}, h("span", {class: "badge", text: "🏆 New personal best"})) : null)
         : h("section", {class: "card stack"}, h("span", {class: "eyebrow", text: "Final scores"}), podium(ranked.map((p) => ({name: p.name, score: p.score}))),
@@ -459,7 +490,7 @@ function startGame(config) {
         h("button", {class: "btn", type: "button", text: "Home", onclick: home}),
         h("button", {class: "btn", type: "button", text: "Share", onclick: () => copyText(share, "Result copied.")}),
         missed.length ? h("button", {class: "btn", type: "button", text: "Retry missed (" + missed.length + ")", onclick: () => practice(missed)}) : null,
-        h("button", {class: "btn primary", type: "button", text: g.mode === "daily" ? "Done" : g.mode === "practice" ? "Replay practice" : "Play again", onclick: again})));
+        h("button", {class: "btn primary", type: "button", text: g.mode === "daily" ? "Done" : g.mode === "practice" ? "Replay practice" : g.mode === "sprint" ? "Sprint again" : "Play again", onclick: again})));
     announce(solo ? "Finished. " + me.correct + " of " + total + " correct, " + me.score + " points." : "Finished. " + ranked[0].name + " wins.");
   };
 

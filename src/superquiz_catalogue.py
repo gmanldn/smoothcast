@@ -9,6 +9,8 @@ from __future__ import annotations
 import superquiz_thousand
 
 import superquiz_wordplay
+import superquiz_connections
+import superquiz_languages
 import superquiz_older
 import superquiz_party
 import superquiz_meanings
@@ -407,6 +409,8 @@ QUESTIONS: list[dict[str, object]] = [
 DAILY_QUESTIONS = tuple(QUESTIONS)
 
 QUESTIONS.extend(superquiz_wordplay.QUESTIONS)
+QUESTIONS.extend(superquiz_languages.QUESTIONS)
+QUESTIONS.extend(superquiz_connections.QUESTIONS)
 
 # Original offline expansion (Refs #9859).
 QUESTIONS.extend([
