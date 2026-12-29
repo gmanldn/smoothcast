@@ -76,7 +76,7 @@ def _guest(monkeypatch, *, host: bool = False):
         searches.loads += 1
         page_sent(handler)
 
-    monkeypatch.setattr(portal._Handler, "_public_page", counted)
+    monkeypatch.setitem(portal._Handler._PUBLIC_GET, "page", counted)
     room.server.is_host_client = lambda client: host
     room.server.library_search_stream = lambda text, limit: iter(
         [("results", {"groups": [], "pending_origins": []}), ("done", {})])
