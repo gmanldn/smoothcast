@@ -317,7 +317,6 @@ def test_a_copy_button_from_an_earlier_session_is_dead(addons, answered):
             old = ann.page.locator(shown).get_by_role("button", name="Copy magnet").element_handle()
             assert _copies(old) == 1, "the button must work in its own session"
 
-            ann.page.wait_for_timeout(0)  # deliver what the page already heard
             assert ann.http_errors == [], "nothing is refused while the session lives"
             token = next(c["value"] for c in ann.context.cookies() if c["name"] == "sc_portal_session")
             assert room.server.revoke_participant(room.server.session_participant(token)) == 1
