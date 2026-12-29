@@ -117,9 +117,11 @@ assert.deepEqual(sent,[]);
     ('$("openLocalVideo").src="blob:film"', '$("openLocalVideo").src=""'),
     ('$("displayName").settings=true;listeners.input({target:$("displayName")})', 'scDraftSaved($("displayName"))'),
     ('$("linkInput").value="https://example.org"', '$("linkInput").value=""'),
-    ('$("findListText").value="A film"', '$("findListText").value=""'),
+    ('$("findListText").value="A film";listeners.input({target:$("findListText")})',
+     '$("findListText").value="";listeners.input({target:$("findListText")})'),
+    ('$("findListText").value="A film";listeners.input({target:$("findListText")})', 'scDraftSaved($("findListText"))'),
     ('$("projectCreateName").value="Half a na"', '$("projectCreateName").value=""'),
-], ids=["upload", "cast", "this-device", "chosen-file", "local-film", "name", "link", "list", "project"])
+], ids=["upload", "cast", "this-device", "chosen-file", "local-film", "name", "link", "list-emptied", "list-searched", "project"])
 def test_work_in_progress_holds_the_reload_and_the_search_waits_for_it(start, finish):
     _node(f"""
 {start};scFindStarted("magnet",Q);answer=reply(409,STALE);

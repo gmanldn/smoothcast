@@ -336,11 +336,13 @@ JS = r"""(function(){
   window.scDraftSaved=control=>dirty.delete(control);
   document.addEventListener("input",event=>{
     const t=event.target;
+    // A typed list is a draft until it is emptied or searched; it stays in its box after that.
+    if(t?.id==="findListText"){if(t.value.trim())window.scMarkDraft(t);else window.scDraftSaved(t)}
     // Navigation is not a pending write; a link draft is tracked by its actual value.
     if(t?.matches?.('#advancedPanel input,#advancedPanel select,#advancedPanel textarea')&&
         !["settingsFilter","settingsGroupSelect","linkInput","hostAccessPin"].includes(t.id))window.scMarkDraft(t);
   });
-  window.scHasDrafts=()=>dirty.size>0||["linkInput","liveLinkInput","findListText","projectCreateName"].some(id=>!!$(id)?.value?.trim());
+  window.scHasDrafts=()=>dirty.size>0||["linkInput","liveLinkInput","projectCreateName"].some(id=>!!$(id)?.value?.trim());
   // Only a page that really reloads hands its search on; other callers may stay.
   window.scSaveDrafts=(reloading=false)=>{
     leaving=reloading===true;

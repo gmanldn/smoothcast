@@ -54,7 +54,7 @@ class Searches:
 
 
 @contextmanager
-def _guest(monkeypatch):
+def _guest(monkeypatch, *, host: bool = False):
     searches, room = Searches(), Room([])
     compatible = portal._Handler._client_compatible
 
@@ -70,15 +70,21 @@ def _guest(monkeypatch):
 
     monkeypatch.setattr(portal._Handler, "_client_compatible", judged)
     room.server.link_readiness_provider = searches
-    room.server.is_host_client = lambda client: False
+    page_sent = portal._Handler._public_page
+
+    def counted(handler) -> None:  # counted before the page can ask for anything
+        searches.loads += 1
+        page_sent(handler)
+
+    monkeypatch.setattr(portal._Handler, "_public_page", counted)
+    room.server.is_host_client = lambda client: host
     room.server.library_search_stream = lambda text, limit: iter(
         [("results", {"groups": [], "pending_origins": []}), ("done", {})])
     try:
         with chromium() as browser:
             ann = Guest(browser, room, "Ann", (390, 844))
-            assert ann.page.evaluate("lastRoom?.can_rename !== true"), "this journey is a guest's"
-            searches.loads = 1
-            ann.page.on("domcontentloaded", lambda _: setattr(searches, "loads", searches.loads + 1))
+            ann.page.wait_for_function("host => lastRoom?.can_rename === host", arg=host)
+            assert searches.loads == 1
             ann.open("findPanel")
             yield ann, room, searches
             searches.hold_youtube.set()
@@ -105,8 +111,9 @@ def _settled(ann: Guest, searches: Searches, loads: int) -> None:
     assert WORDS not in ann.page.url and ann.page.url.endswith("#findPanel")
 
 
-def test_a_guest_sees_the_results_after_exactly_one_refresh(monkeypatch):
-    with _guest(monkeypatch) as (ann, room, searches):
+@pytest.mark.parametrize("host", [False, True], ids=["guest", "host"])
+def test_the_results_arrive_after_exactly_one_refresh(monkeypatch, host):
+    with _guest(monkeypatch, host=host) as (ann, room, searches):
         searches.hold_youtube.clear()  # still out when the Magnet refusal refreshes the page
         _search(ann)
         wait_until(lambda: searches.loads == 2, "the page to refresh", timeout=15, pump=ann.page)
@@ -150,6 +157,8 @@ def test_a_guest_who_must_sign_in_again_gets_the_search_only_afterwards(monkeypa
 def test_a_typed_list_is_kept_and_the_refresh_waits_for_it(monkeypatch):
     with _guest(monkeypatch) as (ann, room, searches):
         page = ann.page
+        # The other typed fields the page guards by where they are, not by name.
+        assert page.evaluate("!!document.querySelector('#advancedPanel input#displayName')")
         page.locator("#findLists > summary").click()
         page.locator("#findListText").fill("A film I typed")
         _search(ann)
