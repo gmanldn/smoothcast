@@ -5165,7 +5165,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     pending=null;searchNote="";
     if(q!==shownQuery||session!==shownSession)forget();
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";paintMagnetSummary(status.textContent);input.focus();return}
-    pending={q,session,generation:current,kind:kindOverride,repeat:repeat===true};
+    pending={q,session,generation:current,kind:kindOverride};
+    pending.repeat=repeat===true;
     if(!pending.repeat)globalThis.scFindStarted?.("magnet",q);
     magnetSetupNeeded=false;addonHint("");magnetCoverageText="";
     if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}

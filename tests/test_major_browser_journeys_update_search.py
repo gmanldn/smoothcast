@@ -134,14 +134,14 @@ def test_a_guest_who_must_sign_in_again_gets_the_search_only_afterwards(monkeypa
         page = ann.page
         # The restarted host has a House PIN and knows none of the old sessions.
         def restarted() -> None:
-            room.server.pin_required = True
+            room.server.pin, room.server.pin_required = "123456", True  # the page asks for six digits
             room.server._sessions.clear()
         searches.on_refusal = restarted
         _search(ann)
         page.locator("#pin").wait_for(state="visible", timeout=20000)
         assert searches.loads == 2 and searches.asked == []
         page.locator("#name").fill("Ann")
-        page.locator("#pin").fill("1234")
+        page.locator("#pin").fill("123456")
         page.locator("#loginForm button").click()
         _results(ann)
         _settled(ann, searches, 2)

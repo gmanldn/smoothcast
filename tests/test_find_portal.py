@@ -375,7 +375,7 @@ const event=type=>input.dispatchEvent(new Event(type));
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
 def test_magnet_stream_parser_handles_chunked_source_and_final_events():
     html = page()
-    start = html.index("async function postMagnetStream(body,signal,onSource){")
+    start = html.index("async function postMagnetStream(body,signal,onSource,repeat=false){")
     end = html.index("\n}\n", start) + 2
     source = html[start:end]
     harness = r"""
