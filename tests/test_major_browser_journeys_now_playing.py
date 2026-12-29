@@ -180,7 +180,9 @@ def test_live_transport_shares_primary_paint_and_respects_motion(viewport, schem
                 assert control["height"] >= 44 and control["width"] >= 44, control
                 persistent = control["id"] in {"previous", "play_pause", "next", "stop"}
                 if control["disabled"] and not persistent:
-                    assert control["gradient"] == "none" and control["shadow"] == "none", control
+                    assert control["gradient"] == "none", control
+                    # Greyed-out buttons keep a soft blue glow (#9978), smaller than an enabled one.
+                    assert "0px 0px 9px" in control["shadow"], control
                     assert control["fill"] == "rgb(40, 93, 140)", control
                 else:
                     assert "rgb(36, 227, 237)" in control["gradient"], control
@@ -195,7 +197,7 @@ def test_live_transport_shares_primary_paint_and_respects_motion(viewport, schem
                 for (const [id, primary] of [['themePrimaryProbe', true], ['themeSecondaryProbe', false]]) {
                     const b = document.createElement('button');
                     b.type = 'button'; b.id = id; b.textContent = id;
-                    if (primary) b.dataset.entryAction = 'true'; else b.className = 'secondary';
+                    if (primary) b.dataset.entryAction = 'true'; else { b.className = 'secondary'; b.dataset.entrySkip = ''; }  // opt out of the main style (#9978)
                     box.append(b);
                 }
                 document.getElementById('playback').append(box);
@@ -271,7 +273,8 @@ def test_idle_transport_stays_primary_without_enabling_unavailable_commands(view
             assert "rgb(80, 173, 255)" in paint["primary"][0]
             assert paint["primary"][5] != "none"
             assert all(style == paint["primary"] for style in paint["transport"]), paint
-            assert paint["identify"][0] == "none" and paint["identify"][5] == "none", paint
+            assert paint["identify"][0] == "none", paint
+            assert "0px 0px 9px" in paint["identify"][5], paint  # the soft greyed-out glow (#9978)
             before = list(room.app.actions)
             controls.evaluate_all("buttons => buttons.forEach(b => b.click())")
             assert not any(a in {"previous", "play_pause", "next", "stop"}
