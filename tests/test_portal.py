@@ -2431,7 +2431,7 @@ def test_concurrent_upload_completion_never_acknowledges_unaccepted_action(tmp_p
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_play_now_timeout_unblocks_controls_and_prioritises_stop():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    post_source = source[source.index("async function post(path,body)"):
+    post_source = source[source.index("async function post(path,body,repeat=false)"):
                          source.index('const keepScreenOn=')]
     act_source = source[source.index("async function act(action,value,extra={})"):
                         source.index("function confirmClearQueue()")]
