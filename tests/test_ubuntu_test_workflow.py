@@ -7,7 +7,10 @@ _WF = (Path(__file__).resolve().parents[1] / ".github/workflows/ubuntu-test-deb.
 def test_ubuntu_workflow_is_manual_exact_sha_develop_only():
     assert "workflow_dispatch:" in _WF and "push:" not in _WF and "schedule:" not in _WF
     assert 'test "$GITHUB_REF" = refs/heads/develop' in _WF
-    assert 'test "$GITHUB_SHA" = "$EXPECTED_SHA"' in _WF
+    admit = _WF.index("python3 scripts/ci/installer_source.py")
+    assert admit < _WF.index('git checkout --quiet --detach "$EXPECTED_SHA"') < _WF.index("pip install")
+    assert 'test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"' in _WF
+    assert "GITHUB_SHA" not in _WF and "github.sha" not in _WF  # everything names the tested commit
     assert "persist-credentials: false" in _WF
     assert "debian:13" not in _WF
 

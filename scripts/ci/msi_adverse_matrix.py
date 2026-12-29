@@ -27,7 +27,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from msi_install_contract import InstallerError, verify_candidate  # noqa: E402
+from msi_install_contract import InstallerError, source_commit, verify_candidate  # noqa: E402
 import smoke_windows_msi as smoke  # noqa: E402
 import msi_upgrade_matrix as upgrade  # noqa: E402
 
@@ -385,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--candidate-dir", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
-    parser.add_argument("--commit", default=os.environ.get("GITHUB_SHA", ""))
+    parser.add_argument("--commit", default=source_commit(os.environ))
     parser.add_argument("--dry-run", action="store_true",
                         help="write the untested contract without running msiexec")
     options = parser.parse_args(argv)
