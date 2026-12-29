@@ -1,0 +1,59 @@
+"""Run the served phone and TV polling code against controllable Wi-Fi delays."""
+import shutil
+import subprocess
+import unittest
+
+from superquiz_page_script_c import PART as PHONE
+from superquiz_tv_script import PART as TV
+
+
+def run_js(source):
+    subprocess.run(["node", "-e", 'const assert=require("node:assert/strict");\n' + source],
+                   check=True, timeout=10)
+
+
+@unittest.skipUnless(shutil.which("node"), "Node required")
+class RoomRecovery(unittest.TestCase):
+    def test_qr_reload_resumes_before_join_or_download(self):
+        boot = PHONE[PHONE.index("(async () => {", PHONE.index("// ---- boot")):PHONE.index("</script>")]
+        run_js("""
+const saved={code:"ABCDEF",playerId:"seat",hostToken:"host"};
+const location={search:"?room=abcdef"},store={get:()=>saved};
+const actions=[],enterRoom=s=>actions.push(s),home=()=>{},needName=f=>f(),joinRoom=c=>actions.push(c);
+const loadSources=()=>assert.fail("room recovery must not wait for sources");
+async function boot(){
+""" + boot + """
+}
+(async()=>{
+  await boot(); location.search="?room=GHIJKL"; await boot();
+  location.search=""; await boot();
+  assert.deepEqual(actions,[saved,"GHIJKL",saved]);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")
+
+    def test_slow_requests_never_rewind_a_question(self):
+        phone = PHONE[PHONE.index("  let activePoll = null;"):PHONE.index("  timer = setInterval(poll")]
+        tv = "let activePoll = null;\n" + TV[TV.index("function lostContact()"):TV.index("const gone =")]
+        for script in (phone, tv):
+            run_js("""
+let offline=false, stopped=false, snap=null, failures=0, held="", busy=false;
+const path="/rooms/ABCDEF",headers={},code="ABCDEF",prefs={autoNext:true};
+const requests=[], timers=[], renders=[], errors=[];
+const api=()=>new Promise((resolve,reject)=>requests.push({resolve,reject}));
+const setTimeout=fn=>{timers.push(fn);return timers.length},clearTimeout=()=>{};
+const note={},toast=()=>{},react=()=>{},render=()=>renders.push(snap.question_index);
+const ended=()=>errors.push("ended"),gone=ended,act=()=>errors.push("unexpected host action");
+const frame=question_index=>({players:[],state:"playing",is_host:true,all_answered:true,question_index});
+""" + script + """
+(async()=>{
+ const old=poll();await poll();assert.equal(requests.length,1);
+ timers[0]();
+ const current=poll();requests[1].resolve(frame(4));await current;
+ requests[0].resolve(frame(3));await old;
+ const broken=poll();requests[2].resolve({});await broken;
+ const late=poll();timers[3]();
+ const next=poll();requests[4].resolve(frame(5));await next;
+ requests[3].reject({status:404});await late;
+ assert.deepEqual(renders,[4,5]);assert.deepEqual(errors,[]);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")
