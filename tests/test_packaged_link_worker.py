@@ -26,7 +26,7 @@ def sandbox_files(platform: str) -> list[tuple[str, str]]:
     node = next(node for node in ast.parse(SPEC.read_text(encoding="utf-8")).body
                 if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "SANDBOX")
     fake_sys = type("Sys", (), {"platform": platform})
-    return eval(compile(ast.Expression(node.value), str(SPEC), "eval"),  # noqa: S307 - our own spec
+    return eval(compile(ast.Expression(node.value), str(SPEC), "eval"),
                 {"ROOT": ROOT, "sys": fake_sys, "str": str})
 
 
