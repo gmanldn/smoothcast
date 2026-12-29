@@ -10,7 +10,8 @@ CSS = """
 #queuePanel #queue>.queue-item[aria-current="true"],#queuePanel #queue>.queue-item.now{border-color:var(--accent);border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--input))}
 #queuePanel #queue>.queue-item.incoming{border-style:dashed}
 #queuePanel #queue>.queue-item:not(.pinned):hover{border-color:var(--accent)}
-#queuePanel [data-queue-id] .queue-position{cursor:grab;display:grid;place-items:center;align-content:center;min-height:44px;min-width:2.4rem;color:var(--muted)}
+/* A full 44px target: it spreads into the 6px gaps beside its 2.4rem column, so titles keep their width. */
+#queuePanel [data-queue-id] .queue-position{cursor:grab;display:grid;place-items:center;align-content:center;min-height:44px;min-width:44px;color:var(--muted)}
 #queuePanel [data-queue-id] .queue-position::before{content:"⠿";font-size:1.25rem;color:var(--accent);line-height:1}
 #queuePanel [data-queue-id] .queue-position:active{cursor:grabbing}
 #queuePanel #queue>.queue-item:not(.pinned) .queue-actions{max-width:none}
