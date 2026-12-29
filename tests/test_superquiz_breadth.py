@@ -1,5 +1,6 @@
 """Offline balance, translation integrity, rematches and scoring feedback."""
 import collections
+import json
 import os
 import random
 import re
@@ -76,12 +77,13 @@ class Breadth(unittest.TestCase):
     def test_badges(self):
         code = game.PART[game.PART.index("function roundBadges"):game.PART.index("function missedDeck")]
         code += """
-const assert = require("node:assert/strict");
 const log = Array.from("ABCDE", category => ({right:true, q:{category}}));
-assert.equal(roundBadges(log,"sprint").length, 2);
-assert.equal(roundBadges(log,"practice").length, 0);
-assert.equal(roundBadges(log.slice(1),"sprint").length, 0);
 const miss = {right:false,q:{}};
-assert.equal(roundBadges([miss,miss,...log.slice(1)],"solo").length, 1);
+console.log(JSON.stringify([
+  roundBadges(log,"sprint"), roundBadges(log,"practice"), roundBadges(log.slice(1),"sprint"),
+  roundBadges([miss,miss,...log.slice(1)],"solo"), roundBadges([miss,...log.slice(1)],"sprint")]));
 """
-        subprocess.run(["node", "-e", code], check=True, timeout=10)
+        done = subprocess.run(["node", "-e", code], check=True, timeout=10, capture_output=True, encoding="utf-8")
+        self.assertEqual(json.loads(done.stdout), [
+            ["🌍 All-rounder · 5 topics correct", "⚡ Perfect sprint"], [], [],
+            ["🔥 Comeback · last three correct"], []])
