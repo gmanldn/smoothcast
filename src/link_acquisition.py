@@ -1049,7 +1049,6 @@ def catalogue_title_metadata(query: tuple, cancelled, *, provider=None) -> dict 
         _TITLE_DURATION_SLOT.release()
 
 
-_VERIFY_WAIT = 120.0  # nobody is waiting on a page, and a finished download is worth it
 _VERIFY_OUTPUT = 1024 * 1024  # a few short fields for each stream
 
 
@@ -1723,14 +1722,15 @@ class CommandProvider:
 
     def _verify_media(self, path: Path, directory: Path, cancelled: Callable[[], bool]) -> None:
         """Refuse a finished download that ffprobe cannot read as audio or video."""
-        # ffprobe receives a local file, with network protocols disabled.
+        # ffprobe receives a local file, with network protocols disabled. A busy host never costs the
+        # finished download: it waits for a slot until one is free or the job is cancelled.
         stop = _CancelledBy(cancelled)
         try:
             result = media_probe_runner.in_background(
                 media_probe_runner._ffprobe_cancellable,
                 [str(self.launcher), str(self.probe), "-v", "error", "-protocol_whitelist", "file,pipe",
                  "-show_entries", "stream=codec_type,nb_frames,start_time", "-of", "json", str(path)],
-                stop, timeout=30, max_stdout=_VERIFY_OUTPUT, cwd=directory, wait=_VERIFY_WAIT, stop=stop)
+                stop, timeout=30, max_stdout=_VERIFY_OUTPUT, cwd=directory, wait=math.inf, stop=stop)
             found = json.loads(result.stdout or "{}") if not result.returncode else {}
             media_probe_runner.check_index(found)
             kinds = {stream.get("codec_type") for stream in found.get("streams", ())}
