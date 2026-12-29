@@ -1,7 +1,10 @@
+from dataclasses import replace
 import random
 import string
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import lyrics_sync as ly
@@ -72,3 +75,73 @@ def test_sidecar_language_preference_and_offsets_persist(tmp_path):
     assert ly.Offsets(tmp_path / "o.json").get("qh:1") == 2.5 and ly.Offsets(tmp_path / "o.json").get("qh:2") == 5.0
     o.set("qh:1", 0)
     assert ly.Offsets(tmp_path / "o.json").get("qh:1") == 0.0
+
+
+RECORDING = "sha256:" + "a" * 64
+LYRIC = "Café tonight! Café tonight!"
+
+
+def word_pass(model="model-a@v1", delta=0.0):
+    return ly.WordPass(RECORDING, ly.lyric_revision(LYRIC), model, tuple(
+        ly.TimedWord(text, start + delta, end + delta, 0.9)
+        for text, start, end in [(" CAFE\u0301", 0.2, 0.7), ("tonight", 1.0, 1.4),
+                                 ("café", 5.0, 5.6), ("tonight", 6.1, 7.5)]))
+
+
+def test_word_agreement_preserves_authored_words_and_primary_timing():
+    first = word_pass()
+    result = ly.verify_word_agreement(RECORDING, LYRIC, 10, first, word_pass("model-b", 0.1))
+    assert result.agreed
+    assert [w.text for w in result.words] == LYRIC.split()
+    assert [(w.start, w.end) for w in result.words] == [(w.start, w.end) for w in first.words]
+    assert result.max_onset_delta == pytest.approx(0.1)
+    assert result.max_end_delta == pytest.approx(0.1)
+
+
+@pytest.mark.parametrize("damage,reason", [
+    ("recording", "recording_mismatch"), ("revision", "revision_mismatch"),
+    ("same_model", "model_identity"), ("missing", "lexical_mismatch"),
+    ("extra", "lexical_mismatch"), ("reordered", "lexical_mismatch"),
+    ("accent", "lexical_mismatch"), ("overlap", "invalid_timing"),
+    ("nan", "invalid_timing"), ("weak", "weak_evidence"),
+    ("outside", "invalid_timing"), ("offset", "boundary_disagreement"),
+    ("onset", "boundary_disagreement"),
+])
+def test_word_agreement_abstains_on_bad_or_conflicting_evidence(damage, reason):
+    first, second = word_pass(), word_pass("model-b")
+    words = list(second.words)
+    if damage == "recording":
+        second = replace(second, recording="sha256:" + "b" * 64)
+    elif damage == "revision":
+        second = replace(second, revision=ly.lyric_revision(LYRIC + "\n"))
+    elif damage == "same_model":
+        second = replace(second, model=first.model.upper())
+    elif damage == "missing":
+        words.pop()
+    elif damage == "extra":
+        words.append(ly.TimedWord("yeah", 8, 9, 0.99))
+    elif damage == "reordered":
+        words[0] = replace(words[0], text="tonight")
+    elif damage == "accent":
+        words[0] = replace(words[0], text="cafe")
+    elif damage == "overlap":
+        words[1] = replace(words[1], start=0.5)
+    elif damage == "nan":
+        words[0] = replace(words[0], end=float("nan"))
+    elif damage == "weak":
+        words[0] = replace(words[0], probability=0.69)
+    elif damage == "outside":
+        words[-1] = replace(words[-1], end=11)
+    elif damage == "offset":
+        words[-1] = replace(words[-1], end=8)
+    elif damage == "onset":
+        words[-1] = replace(words[-1], start=6.5)
+    result = ly.verify_word_agreement(RECORDING, LYRIC, 10, first, replace(second, words=tuple(words)))
+    assert not result.agreed and result.reason == reason and not result.words
+
+
+def test_lyric_revision_is_exact_and_bounded():
+    assert ly.lyric_revision(LYRIC) != ly.lyric_revision(LYRIC + "\n")
+    assert ly.lyric_revision(" ") is None
+    assert ly.lyric_revision("é" * ly.MAX_BYTES) is None
+    assert ly.lyric_revision("\ud800") is None

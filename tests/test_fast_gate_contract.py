@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -36,6 +37,31 @@ def test_early_warning_set_is_the_ship_gate_and_stays_small_and_static():
         imports = {n.names[0].name.split(".")[0] for n in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
                    if isinstance(n, ast.Import)}
         assert not imports & {"playwright", "selenium", "requests"}, f"{rel} is not an early-warning (static) test"
+
+
+@pytest.mark.parametrize("name", ["test_find_screen_bugs.py", "test_gtk_packaging_plan.py",
+                                  "test_prefetch_loop.py", "test_queue_matrix_links.py"])
+def test_fast_gate_covers_the_2_9_snapshot_drift(name):
+    assert "tests/" + name in fast_gate.EARLY_WARNING_TESTS
+
+
+def test_two_fixes_that_each_add_a_guard_apply_independently(tmp_path):
+    """One shared end of list, plus a count to bump, made each fix need the one before it."""
+    names = [Path(rel).name for rel in fast_gate.EARLY_WARNING_TESTS]
+    assert names == sorted(names), "keep the guards in name order"
+    base = Path(fast_gate.__file__).read_text(encoding="utf-8")
+    head, tail = f'    "{names[0]}",\n', f'    "{names[-1]}",\n'
+    assert base.count(head) == base.count(tail) == 1, "keep one guard to a line"
+    before = base.replace(head, head + '    # why.\n    "test_first_fix.py",\n')
+    fix = before.replace(tail, tail + '    # why.\n    "test_second_fix.py",\n')
+    for name, text in (("snapshot", base), ("before", before), ("fix", fix)):
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    # A cherry-pick of the second fix onto a snapshot that never had the first.
+    merged = subprocess.run(["git", "merge-file", "-p", "snapshot", "before", "fix"], cwd=tmp_path,
+                            capture_output=True, text=True, timeout=30)
+    assert merged.returncode == 0, merged.stdout[-2000:]
+    ast.parse(merged.stdout)
+    assert "test_second_fix.py" in merged.stdout and "test_first_fix.py" not in merged.stdout
 
 
 def test_fast_gate_retains_masthead_and_pane_category_guard():
