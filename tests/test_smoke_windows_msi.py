@@ -160,6 +160,18 @@ class LifecyclePreflightTests(unittest.TestCase):
                     self.assertRaisesRegex(smoke.InstallerError, "another FFmpeg"):
                 outcome(self._media_result(0))
 
+    def test_installed_app_must_deliver_a_film(self):
+        env = {"PATH": "x"}
+        with patch.object(smoke.subprocess, "run", return_value=SimpleNamespace(
+                returncode=0, stdout="", stderr="")) as run:
+            smoke.check_installed_cast(Path("C:/app/SmoothCast.exe"), env, Path("."))
+        self.assertTrue(run.call_args.args[0][1].endswith("packaged_cast.py"))
+        self.assertIs(run.call_args.kwargs["env"], env)
+        with patch.object(smoke.subprocess, "run", return_value=SimpleNamespace(
+                returncode=1, stdout="", stderr="never offered the film")), \
+                self.assertRaisesRegex(smoke.InstallerError, "never offered"):
+            smoke.check_installed_cast(Path("C:/app/SmoothCast.exe"), env, Path("."))
+
     def test_a_missing_tool_must_be_named_even_with_another_on_path(self):
         for result, accepted in ((self._media_result(1, ok=False, ffprobe="missing"), True),
                                  (self._media_result(0), False),

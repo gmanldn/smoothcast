@@ -302,6 +302,10 @@ jobs:
           # PowerShell returns the last native command's exit code even after
           # later cmdlets succeed; the checksum failure above is intentional.
           $global:LASTEXITCODE = 0
+      # Only for the fake receiver on this worker; the installed app brings its own copies.
+      - name: Install the fake receiver's libraries
+        shell: pwsh
+        run: py -3 -m pip install 'PyChromecast>=13.1.0,<15' 'psutil>=5.9,<8'
       - name: Install, repair and uninstall exact MSI (headless)
         timeout-minutes: 16
         shell: pwsh

@@ -206,6 +206,15 @@ def check_installed_media(cli: Path, env: dict[str, str], cwd: Path) -> dict:
     return report
 
 
+def check_installed_cast(program: Path, env: dict[str, str], cwd: Path) -> None:
+    """The installed app must deliver a film to a fake receiver on this worker (#10484)."""
+    result = subprocess.run([sys.executable, str(ROOT / "scripts" / "ci" / "packaged_cast.py"), str(program)],
+                            cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", timeout=420, check=False)
+    if result.returncode:
+        raise InstallerError(f"installed app did not cast ({result.returncode}): {(result.stderr or result.stdout)[-6000:]}")
+
+
 def check_missing_media_is_reported(cli: Path, env: dict[str, str], cwd: Path) -> None:
     """Remove one installed tool; the app must name it, not use a working copy on PATH."""
     decoy = cwd / "other ffmpeg"
@@ -236,7 +245,7 @@ def _keep_logs(source: Path, destination: Path) -> None:
 
 def smoke(directory: Path, report: Path) -> None:
     steps: dict[str, str] = {"preflight": "pending", "payload_parity": "pending",
-                             "media": "pending", "missing_media_reported": "pending"}
+                             "media": "pending", "cast": "pending", "missing_media_reported": "pending"}
     evidence: dict[str, object] = {
         "source_commit": source_commit(os.environ) or None, "version": None,
         "sha256": None, "os": platform.version(),
@@ -286,6 +295,8 @@ def smoke(directory: Path, report: Path) -> None:
                         steps["media"] = "pass"
                         current = hashlib.sha256(cli.read_bytes()).hexdigest()
                         if operation == "install":
+                            check_installed_cast(install / "SmoothCast.exe", env, root)
+                            steps["cast"] = "pass"
                             original = current
                             check_missing_media_is_reported(cli, env, root)
                             steps["missing_media_reported"] = "pass"
