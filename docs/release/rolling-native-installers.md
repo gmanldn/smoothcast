@@ -51,6 +51,9 @@ its `qualify` job is green. That job prints `rolling-installers: PASS sha=<commi
 `installer-evidence.json` for 90 days. The run is read-only, cannot publish, and its evidence is
 refused as a rolling manifest.
 
+The three DEBs of that run are also the ones attached to the draft release, under names that
+state the target; see [the owner's release steps](../RELEASE_FLOW.md#from-promotepy---apply-to-a-published-release).
+
 ## Publication: built, but switched off
 
 The `publish` job is skipped, and `scripts/ci/publish_rolling_installers.py` exits before its

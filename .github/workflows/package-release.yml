@@ -1,34 +1,72 @@
 name: Package SmoothCast release tag
 
+# Adds the native packages to the draft that release.yml made. promote.py tags a commit before
+# main contains it, so the run started by that tag stops in its first job. Once main has the
+# commit and the draft exists, the owner starts this by hand:
+#   gh workflow run package-release.yml --ref develop -f tag=vX.Y.Z
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag whose draft needs its packages, e.g. v2.9.0
+        required: true
+        type: string
 
 permissions:
   contents: read
 
-jobs:
-  package:
-    uses: ./.github/workflows/package.yml
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
-  # A release tag must also carry the native packages. release.yml drafts the release with the
-  # sdist and wheel; this attaches the MSI, the Linux and macOS archives and their checksums
-  # from the packaging run of the same tag. It
-  # signs nothing: the MSI is exactly what package.yml built and qualified, so it is unsigned
-  # until the owner approves a signing route (#536). Nothing is attached unless the MSI name
-  # carries the tag's version and its checksum matches (scripts/ci/attach_release_msi.py).
-  attach-msi:
-    name: Attach the verified native packages to the GitHub release
-    needs: package
+jobs:
+  # Same owner-only main requirement as release.yml, checked before the long builds.
+  source:
+    name: Require a tagged commit that main contains
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.tag.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: tag
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/attach_release_installers.py source --tag "$TAG" | tee -a "$GITHUB_OUTPUT"
+
+  package:
+    needs: source
+    uses: ./.github/workflows/package.yml
+    with:
+      source_sha: ${{ needs.source.outputs.sha }}
+
+  # A release must also carry the native packages. release.yml drafts it with the sdist and
+  # wheel; this adds the MSI and the Linux and macOS archives from this run, and the three DEBs
+  # that native-installer-candidate.yml already built and tested from the same commit. The DEBs
+  # are not rebuilt: those bytes are what promotion was judged on, and their build workflows
+  # accept develop only. If they have expired, run that workflow again for the commit first.
+  # It signs nothing, so every package is unsigned until the owner approves a signing route
+  # (#536). Everything is verified before the first upload, and the release stays a draft.
+  attach-installers:
+    name: Attach the verified native packages to the GitHub release
+    needs: [source, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     permissions:
+      actions: read
       contents: write
     env:
-      TAG: ${{ github.ref_name }}
+      SOURCE_SHA: ${{ needs.source.outputs.sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: smoothcast-windows
@@ -49,13 +87,17 @@ jobs:
             sha256sum -c "$name.sha256"
           done
       - name: Refuse an MSI that does not match the tag
-        run: python3 scripts/ci/attach_release_msi.py msi "$TAG" | tee msi-files.txt
-      - name: Wait for the release to exist, then attach the MSI and checksum
         run: |
+          set -euo pipefail
+          python3 scripts/ci/attach_release_msi.py msi "$TAG" | tee msi-files.txt
+          xargs -a msi-files.txt cp -t native
+      - name: Fetch the DEBs already tested from this commit, or refuse
+        run: python3 scripts/ci/attach_release_installers.py debs --tag "$TAG" --sha "$SOURCE_SHA" --out native
+      - name: Wait for the draft release, then attach every package and checksum
+        run: |
+          set -euo pipefail
           for _ in $(seq 1 60); do
             gh release view "$TAG" >/dev/null 2>&1 && break
             sleep 20
           done
-          gh release view "$TAG" >/dev/null
-          xargs -a msi-files.txt gh release upload "$TAG"
-          gh release upload "$TAG" native/*
+          python3 scripts/ci/attach_release_installers.py upload --tag "$TAG" --sha "$SOURCE_SHA" --files native
