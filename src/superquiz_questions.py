@@ -154,7 +154,14 @@ def _randomize_unique_questions(
     """
     if count <= 0:
         return []
+    unique = _unique_questions(questions, excluded_signatures, ready=ready)
+    random.SystemRandom().shuffle(unique)
+    return unique[:count]
 
+
+def _unique_questions(questions: list[dict[str, object]], excluded_signatures: Optional[set[tuple[str, str, str]]],
+                      *, ready: bool) -> list[dict[str, object]]:
+    """Playable questions with each prompt once, in the order given."""
     unique: list[dict[str, object]] = []
     seen = _prompts(excluded_signatures)
     for question in questions:
@@ -168,20 +175,27 @@ def _randomize_unique_questions(
             continue
         seen.add(prompt)
         unique.append(normalized)
+    return unique
 
-    if not unique:
-        return []
 
-    shuffled = list(unique)
-    random.SystemRandom().shuffle(shuffled)
-    return shuffled[:count]
+_normalized: tuple[list[dict[str, object]], list[dict[str, object]]] = ([], [])
+
+
+def _normalized_catalogue() -> list[dict[str, object]]:
+    """The catalogue made UI-safe once, not once per deck. Rebuilt if its entries change."""
+    global _normalized
+    source = _load_local_question_catalog()
+    kept, ready = _normalized
+    if len(kept) != len(source) or any(old is not new for old, new in zip(kept, source)):
+        ready = [q for q in (_normalize_question(item, "Local") for item in source) if q["question"] and q["answer"]]
+        _normalized = (source, ready)
+    return ready
 
 
 def _local_matches(category: Optional[str]) -> list[dict[str, object]]:
-    """Normalized packaged questions for a topic, in catalogue order."""
-    selected = (_normalize_question(question, "Local") for question in _load_local_question_catalog()
-                if _category_matches(category, str(question.get("category", ""))))
-    return [question for question in selected if question["question"] and question["answer"]]
+    """Normalized packaged questions for a topic, in catalogue order. Shared: copy before changing one."""
+    ready = _normalized_catalogue()
+    return [question for question in ready if _category_matches(category, str(question["category"]))] if category else ready[:]
 
 
 def _local_questions(
@@ -357,6 +371,14 @@ def _room_question_batch(
                 question["question"] += f" Type the number: {labels}"
                 question["answer"] = str(choices.index(question["answer"]) + 1)
             question["options"] = []
+        if kind == "short_answer" and question["category"] == "Time Shuffle":
+            title, *events = question["question"].split(" · ")
+            if len(events) == 4 and question["answer"] in events:
+                number = events.index(question["answer"]) + 1
+                question["question"] = " · ".join([title + " Type 1–4."] +
+                                                    [f"{i}. {event}" for i, event in enumerate(events, 1)])
+                question["explanation"] = f"{number}. {question['answer']} — {question.get('explanation', '')}"
+                question["answer"] = str(number)
         result.append(question)
     return result
 
@@ -466,14 +488,14 @@ def gather_questions(category: Optional[str], count: int,
     ledger = superquiz_deck.shared()
 
     def fresh_first(pool, wanted):   # never asked in this household first, then asked longest ago
-        unseen = _randomize_unique_questions(pool, len(pool), excluded_signatures=excluded, ready=True)
+        unseen = _unique_questions(pool, excluded, ready=True)   # pick shuffles
         return superquiz_deck.pick(unseen, wanted, ledger.asked(), _question_signature, balance_groups=not category)
 
     gathered = fresh_first(_pool(category, excluded), count)
     shortfall = count - len(gathered)
     gathered.extend(_generated(category, shortfall, excluded | {_question_signature(q) for q in gathered}))
     _request_refill(category, shortfall=shortfall)
-    return superquiz_deck.arrange(gathered)
+    return [dict(q) for q in superquiz_deck.arrange(gathered)]
 
 
 def remember_asked(gathered: list[dict[str, object]]) -> None:
@@ -504,12 +526,12 @@ def get_questions(category: Optional[str], count: int, *,
         if shortfall and difficulty != "challenge":
             taken = excluded | {_question_signature(q) for q in drawn}
             drawn.extend(_generated(category, shortfall, taken, difficulty, excluded_openings))
-        return superquiz_party.climb(drawn, max(0, count))
+        return [dict(q) for q in superquiz_party.climb(drawn, max(0, count))]
     deck = superquiz_deck.pick(drawn, count, {}, _question_signature, balance_groups=not category)
     if difficulty != "challenge":
         taken = excluded | {_question_signature(q) for q in drawn}
         deck.extend(_generated(category, shortfall, taken, difficulty, excluded_openings))
-    return deck
+    return [dict(q) for q in deck]
 
 
 def catalogue_size() -> int:
