@@ -110,7 +110,19 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
  assert.equal(posts[0].opts.body, posts[1].opts.body);
  assert.equal(target.textContent,"Sent");
  nodes.forEach(n=>n.isConnected=false);const before=calls;tick();await flush();
- assert(cleared);assert.equal(calls,before);
+ console.log(JSON.stringify({cleared, callsAfterClosing: calls-before, label: target.textContent,
+   unavailable: nodes.filter(n=>n.disabled===true).map(n=>n["aria-label"]),
+   posts: posts.map(p=>({path:p.path, csrf:p.opts.headers["X-CSRF-Token"], body:JSON.parse(p.opts.body)}))}));
 })().catch(e=>{console.error(e); process.exitCode=1});
 """
-        subprocess.run(["node", "-e", script], check=True, timeout=10)
+        done = subprocess.run(["node", "-e", script], check=True, timeout=10, capture_output=True, encoding="utf-8")
+        seen = json.loads(done.stdout)
+        self.assertEqual((seen["cleared"], seen["callsAfterClosing"], seen["label"]), (True, 0, "Sent"))
+        # The screen just sent to stays locked too, so a second tap cannot resend.
+        self.assertEqual(seen["unavailable"], ["TV · Cast the quiz here", "Radio · In use", "Den · Offline"])
+        self.assertNotIn("never-share", done.stdout)
+        first, retry = seen["posts"]
+        self.assertEqual(first, retry)   # the retry repeats one command, so a TV cannot be told twice
+        self.assertEqual((first["path"], first["csrf"]), ("/api/screens/abc12345/command", "test"))
+        self.assertTrue(first["body"].pop("command_id"))
+        self.assertEqual(first["body"], {"action": "board", "value": "AB12CD"})
