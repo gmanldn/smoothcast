@@ -222,10 +222,77 @@ Local `batch_certify.py` and `result_cache.py` reuse proven passing files using 
    intended main commit and invoke the separate Release SmoothCast workflow.
    Signing and native package/receiver qualification remain independent gates.
 4. The workflows only ever create a **draft** release (#9226): the sdist, wheel
-   and `SHA256SUMS` from Release SmoothCast, then the Linux, macOS and Windows
-   packages and their `.sha256` files from Package SmoothCast release tag. Notes
-   come from `docs/release/vMAJOR.MINOR-notes.md` when present. The owner reads
-   the draft, checks the notes against what was verified, and publishes it.
+   and `SHA256SUMS` from Release SmoothCast, then the native packages and their
+   `.sha256` files from Package SmoothCast release tag. Notes come from
+   `docs/release/vMAJOR.MINOR-notes.md` when present. The owner reads the draft,
+   checks the notes against what was verified, and publishes it.
+
+### From `promote.py --apply` to a published release
+
+Only the owner does this. 2.9.0 is the example. `promote.py` pushes the tag before
+`main` contains its commit, so the two workflow runs started by the tag **fail. That is
+expected**; the steps below replace them. The draft's text comes from the tagged commit, so
+notes changed after the tag are not in it.
+
+1. Merge the release PR (`release/v2.9.0` into `develop`) with a **merge commit**.
+2. Put the tagged commit into `main`, also with a **merge commit**. A squash or rebase
+   makes a different commit, and the workflows refuse it. A temporary branch at the tagged
+   commit avoids losing the runner's candidate branch, because GitHub deletes merged branches:
+
+   ```sh
+   git fetch origin --tags
+   SHA="$(git rev-parse 'v2.9.0^{commit}')"
+   git push origin "$SHA:refs/heads/to-main-v2.9.0"
+   gh pr create --base main --head to-main-v2.9.0 --title "SmoothCast 2.9.0" --body "Release 2.9.0"
+   gh pr merge to-main-v2.9.0 --merge     # or press "Merge" on GitHub; main accepts only the owner
+   ```
+
+   `main` must contain the commit before step 3. This prints `ready` when it does:
+
+   ```sh
+   git fetch origin && git merge-base --is-ancestor "$SHA" origin/main && echo ready
+   ```
+3. Create the draft, once, and wait for a green run:
+   `gh workflow run release.yml --ref main -f tag=v2.9.0 -f publish=true`
+4. Attach the packages, and wait for a green run (about an hour):
+   `gh workflow run package-release.yml --ref develop -f tag=v2.9.0`
+   It builds the Windows, Linux and macOS files. The three DEBs are the ones that
+   `native-installer-candidate.yml` already tested from this commit.
+5. Check that every expected file is attached. This changes nothing, lists the 17 files
+   when all are there, and otherwise names what is missing:
+   `python3 scripts/ci/attach_release_installers.py check --tag v2.9.0`
+6. Download them and check every checksum. Each line must end in `OK`:
+
+   ```sh
+   gh release download v2.9.0 --dir ~/smoothcast-2.9.0 && cd ~/smoothcast-2.9.0
+   sha256sum -c SHA256SUMS *.sha256
+   ```
+7. Read the draft's text against what was tested, then publish it on the GitHub release page.
+
+The expected files for 2.9.0. Each one except the first three also has a `.sha256` file:
+
+| File | For |
+| --- | --- |
+| `smoothcast-2.9.0-py3-none-any.whl` | Python 3.10+ |
+| `smoothcast-2.9.0.tar.gz` | Source |
+| `SHA256SUMS` | Checksums of the two files above |
+| `SmoothCast-2.9.0-x64.msi` | Windows x64 |
+| `smoothcast_2.9.0_debian-13_amd64.deb` | Debian 13 |
+| `smoothcast_2.9.0_ubuntu-26.04_amd64.deb` | Ubuntu 26.04 |
+| `smoothcast_2.9.0_ubuntu-24.04_amd64.deb` | Ubuntu 24.04 |
+| `smoothcast-linux.tar.gz` | Linux archive |
+| `smoothcast-darwin.tar.gz` | macOS archive |
+| `smoothcast-macos.dmg` | macOS disk image |
+
+If step 4 fails:
+
+- **The DEBs are missing or expired** (GitHub keeps them for 30 days). Build and test them
+  again from the same commit, then repeat step 4. Step 1 must be done first:
+  `gh workflow run native-installer-candidate.yml --ref develop -f source_sha="$SHA"`
+- **An upload stopped part-way.** Use "Re-run failed jobs" on that run. It keeps the same
+  files, skips those already attached and adds the rest.
+- **The draft already has a file with other bytes.** Nothing is replaced. Use "Re-run failed
+  jobs" on the run that attached it, or delete the draft (not the tag) and go back to step 3.
 
 Historical helpers (`scripts/ci/promote_release.py`) are not scheduled by
 the current Verify workflow. `sync-main.yml` is manual-dispatch only and
