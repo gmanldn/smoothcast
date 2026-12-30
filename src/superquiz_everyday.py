@@ -151,7 +151,7 @@ Which tool cuts a screw thread on the inside of a hole?|Tap|Die|Reamer|Chisel|It
 Which safety device cuts the power when the currents in the line and neutral wires do not match?|Residual-current device|Fuse|Surge protector|Transformer|A mismatch means that some current is leaking to earth.|Residual-current device
 What do photographers call the range of distances that look acceptably sharp in a picture?|Depth of field|Focal length|Shutter speed|Colour balance|It lies between the nearest and farthest objects in focus.|Depth of field
 Which kind of valve lets water flow in one direction only, without anyone turning it?|Check valve|Gate valve|Globe valve|Ball valve|It is also called a non-return valve.|Check valve
-What is the weight on a string that decorators use to mark a true vertical line?|Plumb bob|Spirit level|Caliper|Altimeter|It usually has a pointed tip.|Plumb bob
+What is the weight that hangs on a string to mark a true vertical line called?|Plumb bob|Spirit level|Caliper|Altimeter|It usually has a pointed tip.|Plumb bob
 """
 
 QUESTIONS += parse(_SKILLS)
