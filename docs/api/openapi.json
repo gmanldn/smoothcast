@@ -470,7 +470,7 @@
               "kind": {
                 "enum": [
                   "prowlarr",
-                  "torznab"
+                  "other"
                 ],
                 "type": "string"
               },

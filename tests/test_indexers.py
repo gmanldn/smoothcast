@@ -73,7 +73,7 @@ def registry(tmp_path, monkeypatch):
 
 
 def connect(app, name="My Prowlarr", **extra):
-    return ix.change({"action": "save", "kind": "torznab", "name": name, "address": app.url, "key": KEY, **extra})
+    return ix.change({"action": "save", "kind": "other", "name": name, "address": app.url, "key": KEY, **extra})
 
 
 def status(code, **headers):
@@ -146,9 +146,9 @@ def test_a_saved_key_is_never_sent_to_a_new_place(app, registry):
     ident = connect(app)["id"]
     before = len(app.seen)
     with pytest.raises(ValueError, match="enter the API key again"):
-        ix.change({"action": "save", "kind": "torznab", "id": ident, "name": "x", "address": "http://127.0.0.1:9/1/api", "key": ""})
+        ix.change({"action": "save", "kind": "other", "id": ident, "name": "x", "address": "http://127.0.0.1:9/1/api", "key": ""})
     assert len(app.seen) == before
-    renamed = ix.change({"action": "save", "kind": "torznab", "id": ident, "name": "Renamed", "address": app.url, "key": ""})
+    renamed = ix.change({"action": "save", "kind": "other", "id": ident, "name": "Renamed", "address": app.url, "key": ""})
     [entry] = registry.read()
     assert renamed["ok"] and (entry.id, entry.name, entry.key) == (ident, "Renamed", KEY)
 
@@ -168,10 +168,10 @@ def test_switch_categories_test_and_remove(app, registry):
 
 @pytest.mark.parametrize("body", [
     None, {}, {"action": "drop"}, {"action": "test"}, {"action": "test", "id": "0" * 16}, {"action": "remove", "id": 5},
-    {"action": "save", "kind": "torznab", "name": "", "address": "http://localhost:1", "key": ""},
-    {"action": "save", "kind": "torznab", "name": "x", "address": "http://example.org/", "key": KEY},
-    {"action": "save", "kind": "torznab", "name": "x", "address": "http://localhost:1", "key": "two words"},
-    {"action": "save", "kind": "torznab", "name": "x", "address": "http://localhost:1", "key": KEY, "on": True},
+    {"action": "save", "kind": "other", "name": "", "address": "http://localhost:1", "key": ""},
+    {"action": "save", "kind": "other", "name": "x", "address": "http://example.org/", "key": KEY},
+    {"action": "save", "kind": "other", "name": "x", "address": "http://localhost:1", "key": "two words"},
+    {"action": "save", "kind": "other", "name": "x", "address": "http://localhost:1", "key": KEY, "on": True},
 ])
 def test_an_action_that_makes_no_sense_is_refused(registry, body):
     with pytest.raises(ValueError) as refused:
@@ -402,7 +402,7 @@ def test_only_the_host_reaches_indexer_settings_and_no_reply_holds_the_key(rig, 
     guest_token, guest_csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
     host, guest = f"sc_portal_session={host_token}", f"sc_portal_session={guest_token}"
     origin, path = f"http://{rig.host}", "/api/settings/magnets"
-    save = {"indexer": {"action": "save", "kind": "torznab", "name": "Mine", "address": app.url, "key": KEY}}
+    save = {"indexer": {"action": "save", "kind": "other", "name": "Mine", "address": app.url, "key": KEY}}
     for body in (save, {"indexer": {"action": "test", "id": "0" * 16}}, {"test_dht": True}):
         assert rig.request("POST", path, body, cookie=guest, csrf=guest_csrf, origin=origin)[0] == 403
     assert rig.request("GET", path, cookie=guest)[0] == 403
@@ -414,7 +414,7 @@ def test_only_the_host_reaches_indexer_settings_and_no_reply_holds_the_key(rig, 
     assert code == 200 and body["indexer_test"]["saved"] and body["indexers"]["indexers"][0]["name"] == "Mine"
     assert body["policy"] == magnet_sources.Policy().read()    # nothing else was saved
     replies = [raw, rig.request("GET", path, cookie=host)[1]]
-    bad = {"indexer": {"action": "save", "kind": "torznab", "name": "x", "address": app.url + "?apikey=" + KEY, "key": KEY}}
+    bad = {"indexer": {"action": "save", "kind": "other", "name": "x", "address": app.url + "?apikey=" + KEY, "key": KEY}}
     code, raw, _ = rig.request("POST", path, bad, cookie=host, csrf=host_csrf, origin=origin)
     assert code == 400
     replies.append(raw)

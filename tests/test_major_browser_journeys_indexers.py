@@ -148,7 +148,7 @@ def test_the_host_connects_changes_and_removes_another_app(app, private, width):
 
 
 def test_a_guest_never_receives_the_indexer_settings(app, private):   # noqa: F811
-    indexers.change({"action": "save", "kind": "torznab", "name": "Private Name", "address": app.url, "key": KEY})
+    indexers.change({"action": "save", "kind": "other", "name": "Private Name", "address": app.url, "key": KEY})
     room = Room([])
     try:
         with chromium() as browser:

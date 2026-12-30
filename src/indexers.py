@@ -93,7 +93,7 @@ _THIS_COMPUTER = ("Nothing answered on this computer. Check that Prowlarr is run
 _OTHER = "The app answered with a fault of its own. Open the app and check that it works there."
 
 
-def words(kind: str, app: str = "torznab", address: torznab.Address | None = None) -> str:
+def words(kind: str, app: str = "other", address: torznab.Address | None = None) -> str:
     """Our own sentence for a failure and what to do next; a server's text is never repeated."""
     if app != "prowlarr":
         return _WORDS.get(kind, _OTHER)
@@ -116,7 +116,7 @@ class Site:
 @dataclass(frozen=True)
 class Indexer:
     id: str
-    kind: str          # "prowlarr" or "torznab"
+    kind: str          # "prowlarr", or "other" for one Torznab address
     name: str
     address: torznab.Address
     key: str = field(repr=False)
@@ -141,12 +141,12 @@ class Target:
 
     @property
     def id(self) -> str:   # for resting: each site of a Prowlarr rests on its own
-        return self.entry.id if self.entry.kind == "torznab" else f"{self.entry.id}:{self.site.id}"
+        return self.entry.id if self.entry.kind == "other" else f"{self.entry.id}:{self.site.id}"
 
     @property
     def address(self) -> torznab.Address:
         base = self.entry.address
-        return base if self.entry.kind == "torznab" else replace(base, path=f"{base.path}/{self.site.id}")
+        return base if self.entry.kind == "other" else replace(base, path=f"{base.path}/{self.site.id}")
 
     @property
     def categories(self) -> list[int]:
@@ -183,7 +183,7 @@ def _site(row: dict) -> Site:
 def _entry(row: dict) -> Indexer:
     if (set(row) != {"id", "kind", "name", "address", "key", "on", "sites", "categories"} or type(row["on"]) is not bool
             or not isinstance(row["id"], str) or not re.fullmatch(r"[0-9a-f]{16}", row["id"])
-            or row["kind"] not in ("prowlarr", "torznab") or not 1 <= len(row["sites"]) <= prowlarr.MAX_LISTED):
+            or row["kind"] not in ("prowlarr", "other") or not 1 <= len(row["sites"]) <= prowlarr.MAX_LISTED):
         raise ValueError
     sites, chosen = tuple(_site(one) for one in row["sites"]), tuple(row["categories"])
     if len({one.id for one in sites}) != len(sites) or not set(chosen) <= set(torznab.CATEGORIES):
@@ -650,7 +650,7 @@ def _free_name(entries: list[Indexer]) -> str:
 def _saved(body: dict, registry: Registry) -> dict:
     """"Test and save": nothing is kept unless it answered and has something to search."""
     kind, only = body.get("kind"), None
-    if kind not in ("prowlarr", "torznab"):
+    if kind not in ("prowlarr", "other"):
         raise ValueError("Choose Prowlarr or another app.")
     pasted = body.get("key", "")
     if kind == "prowlarr":
@@ -795,14 +795,14 @@ def _rest_words(seconds: int) -> str:
 
 
 def _site_note(target: Target) -> str:
-    """Why a ticked site is not answering; empty when there is nothing to say."""
+    """Why a site that is searched did not answer; empty when there is nothing to say."""
     last, rest = HEALTH.view(target.id)
     if rest:
         return "Resting after a fault; " + _rest_words(rest) + "."
     return "" if last in ("", "ok") else "It did not answer last time."
 
 
-def _state_words(entry: Indexer, notes: list[str]) -> tuple[str, str]:
+def _state_words(entry: Indexer, notes: list[str], asked: int) -> tuple[str, str]:
     """``(tone, sentence)`` for the current state."""
     if not entry.on:
         return "off", "Off. Kept, but not searched."
@@ -814,8 +814,8 @@ def _state_words(entry: Indexer, notes: list[str]) -> tuple[str, str]:
     if entry.kind == "prowlarr":
         if fault:
             return "bad", "The last test failed. " + fault
-        said = f"Connected. {ticked} of {_count(len(entry.sites), 'site is', 'sites are')} searched."
-        quiet = sum(map(bool, notes))
+        said = f"Connected. {asked} of {_count(len(entry.sites), 'site is', 'sites are')} searched."
+        quiet = sum(map(bool, notes)) - (ticked - asked)   # a site left out by kind did not fail
         return ("bad", said + f" {_count(quiet, 'site', 'sites')} did not answer last time.") if quiet else ("good", said)
     if rest:
         return "bad", f"Resting after a fault; {_rest_words(rest)}. {fault}"
@@ -834,14 +834,16 @@ def snapshot(registry: Registry | None = None) -> dict:
         return {**view, "indexers": [], "in_use": 0, "problem":
                 "The private list of torrent sites on this computer could not be read safely, so none is used. "
                 "Check that only your account can open it."}
-    rows = []
+    rows, asked = [], {one.id for one in targets(entries)}
     for e in entries:
-        notes = [_site_note(Target(e, site)) if e.on and site.on else "" for site in e.sites]
-        tone, text = _state_words(e, notes)
+        sites = [Target(e, site) for site in e.sites]
+        notes = ["" if not e.on or not one.site.on else _site_note(one) if one.id in asked
+                 else "Not searched: it has none of the kinds you ticked." for one in sites]
+        tone, text = _state_words(e, notes, sum(one.id in asked for one in sites))
         rows.append({"id": e.id, "kind": e.kind, "name": e.name, "address": e.address.text, "on": e.on,
                      "has_key": bool(e.key), "unencrypted": e.address.unencrypted and e.address.scope == "local" and bool(e.key),
                      "tailscale": e.address.scope == "tailscale",
                      "offered": e.offered, "categories": e.asked_categories, "tone": tone, "state": text,
                      "sites": [{"id": site.id, "name": site.name, "on": site.on, "note": note}
                                for site, note in zip(e.sites, notes, strict=True)] if e.kind == "prowlarr" else []})
-    return {**view, "indexers": rows, "in_use": _in_use(entries)}
+    return {**view, "indexers": rows, "in_use": len(asked)}

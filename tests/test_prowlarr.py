@@ -257,6 +257,40 @@ def test_an_unwanted_kind_leaves_out_sites_that_only_offer_it(app, registry):   
     ident = connect(app.url)["id"]
     ix.change({"action": "categories", "id": ident, "categories": [2000]})
     assert [(one.site.id, one.categories) for one in ix.targets(registry.read())] == [(1, [2000])]
+    shown = ix.snapshot()                                       # and the page says which one is not asked
+    assert shown["in_use"] == 1 and shown["indexers"][0]["state"] == "Connected. 1 of 2 sites are searched."
+    assert [one["note"] for one in shown["indexers"][0]["sites"]] == ["", "Not searched: it has none of the kinds you ticked."]
+
+
+def test_a_result_with_only_a_file_is_read_from_the_same_prowlarr_when_picked(app, registry, provider):   # noqa: F811
+    import torrent_intake
+    from test_indexers import torrent_file
+    connect(app.url)
+    link = f"{app.url}/1/download?apikey={KEY}&amp;link=x"
+    app.answers["/1/api"] = feed(("Film", f'<enclosure url="{link}" type="application/x-bittorrent"/>'))
+    app.answers["/2/api"], app.answers["/1/download"] = feed(), torrent_file()
+    [row] = provider.search_magnets("film", lambda: False)
+    assert row["source"] == "Indexer" and KEY not in json.dumps(row)
+    assert torrent_intake.listed(row["id"]) == torrent_intake.inspect_file(torrent_file())["url"]
+
+
+@pytest.mark.parametrize("answer", [status(500), status(401), status(302, Location="http://example.org/"), b"<broken", None])
+def test_the_header_key_never_reaches_a_log_a_message_or_output(app, registry, provider, answer, caplog, capsys):   # noqa: F811
+    import logging
+
+    import link_acquisition as la
+    caplog.set_level(logging.DEBUG)
+    ident = connect(app.url)["id"]
+    app.answers["/1/api"] = app.answers["/2/api"] = answer or feed(("Big Buck Bunny", hashed(A)))
+    try:
+        said = [list(provider.search_magnets("big buck bunny", lambda: False))]
+    except la.LinkError as refused:
+        said = [refused.message, refused.magnet_coverage]
+    app.answers["/api/v1/indexer"] = answer
+    said.append(ix.change({"action": "test", "id": ident}))
+    output = capsys.readouterr()
+    everything = json.dumps(said, default=str) + caplog.text + output.out + output.err
+    assert KEY not in everything and str(app.server_port) not in everything and SITE_SECRET not in everything
 
 
 def test_a_new_address_needs_the_key_again(app, registry):   # noqa: F811

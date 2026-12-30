@@ -24,21 +24,21 @@ SECTION_HTML = """
 <li>In Prowlarr, open <strong>Settings</strong>, then <strong>General</strong>, and copy the <strong>API Key</strong>. Paste it in the second box.</li>
 <li>Press <strong>Test and save</strong>. SmoothCast finds your torrent sites and lists them here.</li>
 </ol>
-<ol class="setup-steps" data-indexer-kind="torznab" hidden>
+<ol class="setup-steps" data-indexer-kind="other" hidden>
 <li>Open Jackett, or the other app, in your browser.</li>
 <li>Copy the Torznab address of one torrent site. In Jackett, press <strong>Copy Torznab Feed</strong> beside the site.</li>
 <li>Paste it in the first box, and the app's API key in the second. Jackett shows its key at the top right.</li>
 <li>Press <strong>Test and save</strong>. Do this once for each site.</li>
 </ol>
 <div class="source-field">
-<label for="indexerAddress"><span data-indexer-kind="prowlarr">Prowlarr address</span><span data-indexer-kind="torznab" hidden>Torznab address</span></label>
-<p id="indexerAddressHelp" class="field-hint"><span data-indexer-kind="prowlarr">The address your browser shows when Prowlarr is open. Example: <code>http://localhost:9696</code>, or <code>http://192.168.1.20:9696</code> if Prowlarr is on another computer in your home.</span><span data-indexer-kind="torznab" hidden>The address the app gives for one site. Example: <code>http://localhost:9117/api/v2.0/indexers/example/results/torznab/</code></span></p>
+<label for="indexerAddress"><span data-indexer-kind="prowlarr">Prowlarr address</span><span data-indexer-kind="other" hidden>Torznab address</span></label>
+<p id="indexerAddressHelp" class="field-hint"><span data-indexer-kind="prowlarr">The address your browser shows when Prowlarr is open. Example: <code>http://localhost:9696</code>, or <code>http://192.168.1.20:9696</code> if Prowlarr is on another computer in your home.</span><span data-indexer-kind="other" hidden>The address the app gives for one site. Example: <code>http://localhost:9117/api/v2.0/indexers/example/results/…</code></span></p>
 <input id="indexerAddress" type="text" inputmode="url" maxlength="2048" required spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="indexerAddressHelp indexerAddressNote" title="Why use it: this is where SmoothCast finds the app.">
 <p id="indexerAddressNote" class="field-hint" role="status"></p>
 </div>
 <div class="source-field">
 <label for="indexerKey">API key</label>
-<p id="indexerKeyHelp" class="field-hint"><span data-indexer-kind="prowlarr">A long code of letters and numbers. In Prowlarr, open Settings, then General, and copy the box called API Key. Example: <code>0123456789abcdef0123456789abcdef</code></span><span data-indexer-kind="torznab" hidden>A long code of letters and numbers from the app. Example: <code>0123456789abcdef0123456789abcdef</code></span></p>
+<p id="indexerKeyHelp" class="field-hint"><span data-indexer-kind="prowlarr">A long code of letters and numbers. In Prowlarr, open Settings, then General, and copy the box called API Key. Example: <code>0123456789abcdef0123456789abcdef</code></span><span data-indexer-kind="other" hidden>A long code of letters and numbers from the app. Example: <code>0123456789abcdef0123456789abcdef</code></span></p>
 <input id="indexerKey" type="password" maxlength="256" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="indexerKeyHelp indexerKeyNote" title="Why use it: the app only answers requests that carry its key.">
 <p id="indexerKeyNote" class="field-hint">The key stays on this computer. It is not shown again, and guests never see it or the address.</p>
 </div>
@@ -47,13 +47,13 @@ SECTION_HTML = """
 <p id="indexerNameHelp" class="field-hint">Helps you tell them apart if you connect more than one. Only you see it. Example: Living room computer</p>
 <input id="indexerName" type="text" maxlength="40" autocomplete="off" aria-describedby="indexerNameHelp" title="Why use it: tell your connections apart.">
 </div>
-<div class="queue-actions"><button id="indexerSave" type="submit" title="Why use it: check the address and key, and save them only if they work.">Test and save</button><button id="indexerCancel" type="button" class="secondary" hidden title="Why use it: close this without changing anything.">Cancel</button></div>
+<div class="queue-actions"><button id="indexerSave" type="submit" title="Why use it: check the address and key, and save them only if they work.">Test and save</button><button id="indexerCancel" type="button" class="secondary" data-entry-skip hidden title="Why use it: close this without changing anything.">Cancel</button></div>
 </form>
 <p id="indexerStatus" class="setup-result" role="status" aria-live="polite"></p>
 <div class="source-second">
 <p class="field-hint" data-indexer-kind="prowlarr">Using Jackett, or another app that gives you a Torznab address? You can connect that instead.</p>
-<p class="field-hint" data-indexer-kind="torznab" hidden>You are connecting Jackett or another app.</p>
-<div class="queue-actions"><button id="indexerOther" type="button" class="secondary" title="Why use it: switch between connecting Prowlarr and connecting one site from another app.">Use Jackett or another app</button></div>
+<p class="field-hint" data-indexer-kind="other" hidden>You are connecting Jackett or another app.</p>
+<div class="queue-actions"><button id="indexerOther" type="button" class="secondary" data-entry-skip title="Why use it: switch between connecting Prowlarr and connecting one site from another app.">Use Jackett or another app</button></div>
 </div>
 <p class="field-hint">Torrents only: SmoothCast cannot download from Usenet, so Usenet sites and results are left out. Adult, PC and console results are left out too. SmoothCast does not choose or check these sites, so only use ones you are allowed to use.</p>
 </div>
@@ -85,9 +85,9 @@ function indexerFormShown(){
   $("indexerForm").hidden=!shown;$("indexerMore").hidden=shown||!!indexerShown?.problem;
   $("indexerCancel").hidden=none&&indexerKind==="prowlarr";
   for(const node of $("indexerSection").querySelectorAll("[data-indexer-kind]"))node.hidden=node.dataset.indexerKind!==(shown?indexerKind:"prowlarr");
-  $("indexerOther").textContent=shown&&indexerKind==="torznab"?"Use Prowlarr instead":"Use Jackett or another app";
+  $("indexerOther").textContent=shown&&indexerKind==="other"?"Use Prowlarr instead":"Use Jackett or another app";
   $("indexerOther").parentElement.parentElement.hidden=!!indexerEditing;
-  $("indexerName").required=indexerKind==="torznab";
+  $("indexerName").required=indexerKind==="other";
 }
 function openIndexerForm(kind,one,focus){
   indexerKind=kind;indexerOpen=true;indexerEditing=one?one.id:"";
@@ -107,7 +107,7 @@ function paintIndexers(data){
   $("indexerState").dataset.tone=data.problem||data.indexers.length&&!using?"bad":using?"good":"idle";
   const left=data.indexers.filter(one=>one.on).reduce((sum,one)=>sum+one.sites.filter(site=>!site.on).length,0);
   $("indexerRoom").hidden=!left;
-  $("indexerRoom").textContent=left?left+(left===1?" site is":" sites are")+" not searched, because "+(left===1?"it is":"they are")+" not ticked. SmoothCast asks at most "+data.max_sites+" sites in one search; "+using+" are ticked now.":"";
+  $("indexerRoom").textContent=left?left+(left===1?" site is":" sites are")+" not searched, because "+(left===1?"it is":"they are")+" not ticked. SmoothCast asks at most "+data.max_sites+" sites in one search.":"";
   for(const one of data.indexers){
     const row=indexerNode("li","","tracker-row indexer-row"),use=indexerNode("input");
     use.type="checkbox";use.checked=one.on===true;use.setAttribute("aria-label","Search with "+one.name);
@@ -173,7 +173,7 @@ $("indexerForm").addEventListener("submit",event=>{
 });
 $("indexerAddress").addEventListener("input",indexerAddressNote);
 $("indexerAddAnother").addEventListener("click",()=>{$("indexerStatus").textContent="";openIndexerForm("prowlarr",null,true)});
-$("indexerOther").addEventListener("click",()=>{$("indexerStatus").textContent="";openIndexerForm(indexerOpen&&indexerKind==="torznab"?"prowlarr":"torznab",null,true)});
+$("indexerOther").addEventListener("click",()=>{$("indexerStatus").textContent="";openIndexerForm(indexerOpen&&indexerKind==="other"?"prowlarr":"other",null,true)});
 $("indexerCancel").addEventListener("click",()=>{closeIndexerForm();$("indexerStatus").textContent="Nothing was changed."});
 indexerFormShown();
 """
