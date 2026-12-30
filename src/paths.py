@@ -40,6 +40,17 @@ def account_home() -> Path | None:
     return found if found.is_absolute() and found.name else None  # "/" would match every path
 
 
+def hide_home(text: str, folder: str, mark: str = "~") -> str:
+    """Replace ``folder`` in ``text``. A Windows one is found in every spelling: an error doubles
+    its backslashes, other text may use "/", and case does not matter (#10330)."""
+    parts = re.split(r"[\\/]+", folder.rstrip("\\/"))
+    if len(parts) < 2:  # nothing, "/" or a bare drive would match every path
+        return text
+    if "\\" not in folder:
+        return text.replace(folder, mark)
+    return re.sub(r"[\\/]+".join(map(re.escape, parts)), lambda _found: mark, text, flags=re.IGNORECASE)
+
+
 def config_dir(home: Path | None = None) -> Path:
     home = home or Path.home()
     if sys.platform == "win32":

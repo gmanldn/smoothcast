@@ -16,6 +16,8 @@ import time
 import uuid
 from pathlib import Path
 
+import paths
+
 KEEP = 20
 MAX_FILE = 64 * 1024
 
@@ -39,6 +41,9 @@ def redact(text: str) -> str:
     text = _TOKEN.sub(lambda m: f"{m.group(1)}{m.group(2)}<redacted>", text)
     text = _URL.sub("<url>", text)
     text = _WIN_QUOTED.sub(lambda m: m.group(1) + "<path>" + m.group(1), text)
+    # An unquoted path ends at its first space, which may be inside the account's own name.
+    for home in sorted({str(paths.home()), str(paths.account_home() or "")}, key=len, reverse=True):
+        text = paths.hide_home(text, home, "/~")
     text = _WIN.sub("<path>", text)
     return _PATH.sub("<path>", text)
 
