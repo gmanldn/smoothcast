@@ -160,6 +160,10 @@ anything, names Ubuntu's limit, and keeps a working search launcher. Passing
 that test only allows setup to go on: the isolation test still decides.
 Do not turn the setting off to get round it.
 
+The installer check (`scripts/ci/deb_link_worker.py`) requires full qualification
+on Debian 13. On Ubuntu it requires exactly this refusal, the app's explanation
+and a cast that still works; any other failure, or a success, fails it.
+
 Windows and macOS have no bundled launcher, so magnet search and downloads are
 not available there yet.
 
