@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -22,6 +23,15 @@ def test_provenance_lists_every_required_field():
     for field in ("Distributor", "Immutable FFmpeg version", "SHA-256", "Full configure flags",
                   "Declared DLLs", "Source distribution", "Security-update"):
         assert field in DOC, field
+
+
+def test_undecided_doc_does_not_invent_a_hash_or_build():
+    hashes = set(re.findall(r"\b[0-9a-f]{64}\b", DOC))
+    if not stage.LOCK_FILE.exists():
+        assert "BLOCKED" in DOC
+        assert not hashes
+    else:
+        assert hashes and hashes <= set(re.findall(r"\b[0-9a-f]{64}\b", stage.LOCK_FILE.read_text(encoding="utf-8")))
 
 
 def test_document_states_the_values_in_the_lock():
