@@ -441,7 +441,8 @@ def test_the_host_installs_and_removes_an_addon_and_guests_never_see_addresses(r
     status, body, _ = rig.request("POST", path, {"addon": {"action": "test", "url": STREAMS}},
                                   cookie=host, csrf=host_csrf, origin=origin)
     assert status == 200 and decode(body)["addon_test"] == {
-        "url": STREAMS, "ok": True, "message": "Example Streams answered. It lists torrents."}
+        "url": STREAMS, "ok": True, "message": (
+            "Example Streams answered. Its manifest says it lists torrents. This checks its manifest only, not its searches.")}
     status, _, _ = rig.request("POST", path, {"addon": {"action": "test", "url": STREAMS}},
                                cookie=guest, csrf=guest_csrf, origin=origin)
     assert status == 403
@@ -460,6 +461,7 @@ def test_addons_lead_the_magnet_settings_panel_and_paint_from_the_settings_reply
         assert gone not in panel and gone not in script
     for needed in ('id="addonUrl"', 'id="addonAdd"', 'id="addonRows"', 'id="addonStatus"'):
         assert panel.count(needed) == 1
+    assert "this addon's manifest answers right now. It does not run a search." in script
     assert "paintAddons(data.addons)" in script and '{addon:change}' in script
 
 
@@ -656,6 +658,27 @@ def test_one_empty_answer_and_one_failure_is_partial_not_silence(provider, monke
     assert sum("/stream/" in url for url in provider.asked) == 2
     assert failed.value.magnet_coverage == {"webtorrent": "not_applicable", "addons": "partial"}
     assert failed.value.message == "Some of your addons did not answer. Try again shortly."
+
+
+def test_a_title_lookup_that_answered_is_not_reported_as_silence(provider, monkeypatch):
+    """#10463: one catalogue answered with no match and one failed, so no torrent list was asked for."""
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        provider.asked.append(url)
+        if "/catalog/series/" in url:
+            raise la.LinkError(502, "down")
+        return b'{"metas": []}'
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    with pytest.raises(la.LinkError) as failed:
+        provider.search_magnets("fixture title", lambda: False)
+    assert len(provider.asked) == 2 and not any("/stream/" in url for url in provider.asked)
+    assert failed.value.magnet_coverage == {"webtorrent": "not_applicable", "addons": "partial"}
+    assert failed.value.message == "Some of your addons did not answer. Try again shortly."
+    assert failed.value.addon_attempts == {"addons": 2, "title_lookups": 2, "title_answers": 1,
+                                           "torrent_lookups": 0, "torrent_answers": 0}
 
 
 def test_a_repeat_search_keeps_the_addon_coverage_it_was_found_with(provider, monkeypatch):
