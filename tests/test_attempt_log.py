@@ -86,3 +86,9 @@ def test_windows_paths_are_redacted_in_native_and_json_escaped_forms():
         assert "error opening" in out and "failed" in out
     assert json.loads(al.redact(paths[4])) == ["<path>"]
 
+
+def test_an_unquoted_path_under_a_home_folder_with_a_space_is_hidden_whole(monkeypatch):
+    home = r"C:\Users\John Smith"
+    monkeypatch.setattr("paths.home", lambda: home)
+    for path in (home + r"\a.mkv", home.replace("\\", "\\\\") + r"\\a.mkv", home.replace("\\", "/") + "/a.mkv"):
+        assert al.redact(f"Error opening input file {path}.") == "Error opening input file <path>"
