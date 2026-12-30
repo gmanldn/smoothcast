@@ -385,7 +385,7 @@ def _room_question_batch(
                                                     [f"{i}. {event}" for i, event in enumerate(events, 1)])
                 question["explanation"] = f"{number}. {question['answer']} — {question.get('explanation', '')}"
                 question["answer"] = str(number)
-        if kind == "short_answer" and question["category"] == "Link Three":
+        if kind == "short_answer" and question["category"] == "Link Three" and not question.get("style"):
             superquiz_visual.ask_for_number(question)
         result.append(question)
     return result
