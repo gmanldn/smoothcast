@@ -1,0 +1,92 @@
+# Builds SmoothCast's own FFmpeg from pinned public sources (#10494). It publishes nothing: the
+# result is a short-lived run artifact, and no package uses it until the owner approves a build.
+name: FFmpeg from source
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'packaging/ffmpeg-build/**'
+      - '.github/workflows/ffmpeg-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ffmpeg-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Windows / build ${{ matrix.copy }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        copy: [a, b]  # built twice, on two machines, to prove that the result is the same
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix \
+            mingw-w64-x86-64-dev nasm meson ninja-build cmake pkg-config autoconf automake libtool
+      - name: Download and check the sources
+        run: python3 packaging/ffmpeg-build/fetch.py sources
+      - name: Build
+        run: packaging/ffmpeg-build/build-windows.sh sources out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ffmpeg-windows-${{ matrix.copy }}
+          path: out
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.copy == 'a'
+        with:
+          name: ffmpeg-sources
+          path: sources
+          retention-days: 7
+          if-no-files-found: error
+
+  check:
+    name: Windows / cast conversion with this build
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ffmpeg-windows-*
+          path: built
+      - name: The two builds must be identical
+        shell: bash
+        run: diff -r built/ffmpeg-windows-a built/ffmpeg-windows-b
+      - name: Convert a film with the real cast commands
+        if: always()
+        shell: bash
+        run: |
+          test -z "$(PATH=/c/Windows/System32:/c/Windows command -v ffmpeg)"
+          py -3 -m pip install 'PyChromecast>=13.1.0,<15' 'psutil>=5.9,<8' 'catt>=0.12,<0.14' 'segno>=1.6,<2' 'zeroconf>=0.132,<1'
+          export PATH="$PWD/built/ffmpeg-windows-a:$PATH"
+          test "$(command -v ffmpeg)" = "$PWD/built/ffmpeg-windows-a/ffmpeg"
+          ffplay -hide_banner -version
+          py -3 src/cli.py --_smoothcast-media-selftest
+      - name: Compare with the build in 2.9.0
+        if: always()
+        shell: bash
+        run: |
+          py -3 scripts/packaging/stage_windows_ffmpeg.py --out released
+          for kind in decoders encoders demuxers muxers filters protocols hwaccels bsfs; do
+            for build in released built/ffmpeg-windows-a; do
+              "$build/ffmpeg.exe" -hide_banner -$kind | tr -d '\r' | awk '{print ($1 ~ /^[A-Z.|]+$/ && NF > 1) ? $2 : $1}' \
+                | sort -u > "$(basename "$build").$kind"
+            done
+            echo "== $kind only in the 2.9.0 build: $(comm -23 released.$kind ffmpeg-windows-a.$kind | xargs)"
+          done
+          ls -l released/*.exe built/ffmpeg-windows-a/*.exe
