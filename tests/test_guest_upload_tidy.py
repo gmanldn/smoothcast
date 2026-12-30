@@ -363,7 +363,7 @@ def test_a_link_of_exactly_the_recorded_size_is_still_refused(room):
     target.write_bytes(b"abc")
     path.unlink()
     path.symlink_to("abc")
-    assert path.lstat().st_size == 3
+    assert path.lstat().st_size == (0 if os.name == "nt" else 3)  # Windows reports no size for a link
     room.hours(48)
     assert path.is_symlink() and target.read_bytes() == b"abc"
 

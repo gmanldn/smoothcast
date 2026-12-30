@@ -5,7 +5,8 @@ import importlib
 import sys
 import threading
 
-from tests.conftest import leak_report, leak_snapshot, loaded_module
+# Never ``tests.conftest``: that runs conftest a second time and moves the remote fence's notes.
+from conftest import leak_report, leak_snapshot, loaded_module
 
 
 def test_report_is_empty_when_nothing_changed():
