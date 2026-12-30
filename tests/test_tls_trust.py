@@ -4,9 +4,11 @@ import socket
 import ssl
 import sys
 import threading
+import time
 
 import pytest
 
+import superquiz_fetch
 import tls_trust
 
 certifi = pytest.importorskip("certifi")
@@ -100,8 +102,19 @@ def test_the_package_check_retries_the_network_but_never_a_refused_certificate(m
 def test_public_https_clients_use_the_shared_trust():
     direct = {path.name for path in (ROOT / "src").glob("*.py")
               if "create_default_context(" in path.read_text(encoding="utf-8")}
-    # superquiz_fetch.py still needs the same one-line change from its owner (#10497).
-    assert direct <= {"tls_trust.py", "superquiz_fetch.py"}, "use tls_trust.default_context()"
+    assert direct == {"tls_trust.py"}, "use tls_trust.default_context()"
+
+
+def test_online_quiz_questions_use_the_packaged_list_and_still_check_certificates(packaged):
+    context = superquiz_fetch._Pinned("opentdb.com", time.monotonic() + 5)._context
+    assert trusted(context) > 50
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+
+
+@pytest.mark.parametrize("name", ["SSL_CERT_FILE", "SSL_CERT_DIR"])
+def test_online_quiz_questions_keep_a_trust_setting_the_user_made(packaged, monkeypatch, name):
+    monkeypatch.setenv(name, "/their/own/choice")
+    assert trusted(superquiz_fetch._Pinned("opentdb.com", time.monotonic() + 5)._context) == 0
 
 
 def test_both_archives_are_checked_without_the_build_machines_certificates():
