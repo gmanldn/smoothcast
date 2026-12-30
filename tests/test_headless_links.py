@@ -9,6 +9,7 @@ import headless_links
 import headless_owner
 import headless_portal as hp
 import link_acquisition
+import link_ubuntu_limit
 import portal_uploads
 
 
@@ -182,6 +183,7 @@ def test_qualification_finishing_after_close_or_stop_publishes_nothing(tmp_path)
 
 
 def test_daemon_room_status_reports_link_readiness_and_close_stops_jobs(tmp_path, monkeypatch):
+    monkeypatch.setattr(link_ubuntu_limit, "namespace_block", lambda: "")  # hosted CI is Ubuntu
     """The served daemon room tells the page what the owner allows and what is ready."""
     original = portal_uploads.UploadManager
     monkeypatch.setattr(hp.portal_uploads, "UploadManager", lambda *, active_playback_path: original(
@@ -210,6 +212,11 @@ def test_daemon_room_status_reports_link_readiness_and_close_stops_jobs(tmp_path
         assert state["link_local_prerequisites"]["youtube"] == {
             "engine": True, "probe": True, "isolation": True}
         assert state["link_worker_unsupported"] == ""  # the owner has a launcher
+        assert state["link_worker_blocked"] == ""
+        with monkeypatch.context() as ubuntu:
+            ubuntu.setattr(link_ubuntu_limit, "namespace_block", lambda: "downloads")
+            limited = call("GET", "/api/status", cookie=cookie.split(";", 1)[0])[1]["state"]
+        assert limited["link_worker_blocked"] == "downloads"
         assert state["link_storage_available"] is True
         # Only fixed flags reach the browser, never tool or launcher paths.
         assert "/usr/bin" not in json.dumps(state) and "/opt/launcher" not in json.dumps(state)

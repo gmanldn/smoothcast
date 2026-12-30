@@ -9,6 +9,11 @@ missing; that a plain ``apt install`` brings the Recommends; and that the instal
 ``--link-check`` qualifies both launchers with its attack test. Then aria2c and ffprobe read
 small generated files through the qualified launcher. No torrent peer, tracker or media
 source is contacted. Every step runs and is recorded, so a failure shows how far it got.
+
+Ubuntu's own AppArmor setting refuses the launchers. There the check requires exactly that
+refusal, for exactly that reason, nothing half set up, the app's own explanation, and a cast
+that still works. It never accepts another failure, and it fails as out of date once Ubuntu
+allows what is expected to be refused.
 """
 from __future__ import annotations
 
@@ -29,6 +34,27 @@ from deb_lifecycle import LifecycleError, Run, require_disposable, run_command
 SCHEMA = "smoothcast-deb-link-worker/1"
 STEPS = ("recommends_by_default", "files_are_root_owned", "http_worker_qualified",
          "peer_worker_qualified", "local_files_through_peer_worker", "without_recommends")
+# Everything else is refused, so a new target has to state what it can do.
+TARGET_STEPS = {
+    "debian-13": STEPS,
+    "ubuntu-26.04": ("recommends_by_default", "files_are_root_owned", "ubuntu_limit_is_the_known_one",
+                     "http_worker_qualified", "peer_worker_refused_by_ubuntu", "casting_still_works",
+                     "without_recommends"),
+    "ubuntu-24.04": ("recommends_by_default", "files_are_root_owned", "ubuntu_limit_is_the_known_one",
+                     "http_worker_refused_by_ubuntu", "peer_worker_refused_by_ubuntu", "casting_still_works",
+                     "without_recommends"),
+}
+LIMIT = "kernel/apparmor_restrict_unprivileged_userns"
+LAUNCHER_FILES = ("link-sandbox", "link-qualification.json")
+PACKAGED_CAST = Path(__file__).with_name("packaged_cast.py")
+# What the system says, and what the app must then tell its user, word for word.
+UNSHARE_DENIED = "unshare: write failed /proc/self/uid_map: Operation not permitted"
+BWRAP_DENIED = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted"
+NO_DOWNLOADS = ("Ubuntu's AppArmor setting blocks the isolated space magnet downloads need, "
+                "so they are not available on Ubuntu yet")
+SEARCH_WORKS = "; magnet search is not affected"
+NOTHING = ("Ubuntu's AppArmor setting blocks the isolated space magnet search and downloads need, "
+           "so neither is available on this Ubuntu version yet")
 APP = "/usr/bin/smoothcast"
 SANDBOX = Path("/usr/lib/smoothcast/_internal/sandbox")
 # Hosted images may already have these; a user's computer may not.
@@ -50,8 +76,11 @@ def fixture_torrent(name: str, data: bytes) -> bytes:
 
 
 class LinkWorker:
-    def __init__(self, package: Path, work: Path, *, run: Run = run_command):
+    def __init__(self, package: Path, work: Path, *, target: str = "debian-13", run: Run = run_command):
         self.package, self.run, self.work = package, run, work
+        self.steps = TARGET_STEPS[target]
+        self.search_expected = target != "ubuntu-24.04"
+        self.ubuntu = target != "debian-13"
         # The account's own home, as in real use: the launchers mask that folder.
         self.env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LC_ALL": "C.UTF-8",  # no sbin, as on a desktop
                     "HOME": str(Path.home()), "SMOOTHCAST_TEST_CONTEXT": "1"}
@@ -86,6 +115,12 @@ class LinkWorker:
         for mode in ("--setup-http", "--setup-peer"):
             code, report = self.link_check(mode)
             repair = str(report.get("repair", ""))
+            if mode == "--setup-peer" and self.ubuntu:
+                bwrap = self.installed("bubblewrap")
+                wanted = NOTHING if bwrap and not self.search_expected else NO_DOWNLOADS + SEARCH_WORKS * bwrap
+                if code != 1 or repair != wanted:  # no package to install could help
+                    raise LifecycleError(f"{mode} without the Recommends: exit {code}: {repair!r}")
+                continue
             if mode == "--setup-http" and self.installed("bubblewrap"):
                 continue  # another package brought it (on Ubuntu 26.04 FFmpeg does); nothing is missing
             if code == 0 or "nstall" not in repair or "reinstall" in repair.lower():
@@ -129,6 +164,63 @@ class LinkWorker:
         if mode == "--setup-peer" and (code or "peer_namespace_distinct" not in checks):
             raise LifecycleError(f"peer setup exit {code} without the peer checks")
 
+    def ubuntu_limit_is_the_known_one(self) -> None:
+        """Ask the system itself, without the app: is the reason still the one we know?"""
+        if kernel_facts()[LIMIT] != "1":
+            raise LifecycleError(f"the expectation is out of date: {LIMIT} is no longer 1 on this image; "
+                                 "test this Ubuntu for full qualification")
+        self.denied("unshare", ["unshare", "--user", "--map-root-user", "--net", "--", "/bin/true"], UNSHARE_DENIED)
+        bwrap = ["bwrap", "--ro-bind", "/", "/", "--unshare-net", "--", "/bin/true"]
+        if not self.search_expected:
+            self.denied("bwrap", bwrap, BWRAP_DENIED)
+        elif (done := self.run(bwrap, env=self.env)).returncode:
+            raise LifecycleError(f"bwrap no longer works here, so magnet search cannot: {done.stderr[-400:]}")
+
+    def denied(self, name: str, args: list[str], reason: str) -> None:
+        done = self.run(args, env=self.env)
+        self.refusals[name] = f"exit {done.returncode}: {done.stderr[-400:]}"
+        if done.returncode == 0:
+            raise LifecycleError(f"the expectation is out of date: Ubuntu now allows {name}; "
+                                 "test this Ubuntu for full qualification")
+        if reason not in done.stderr:
+            raise LifecycleError(f"{name} was refused for another reason: {self.refusals[name]}")
+
+    def set_up(self) -> dict[str, bytes]:
+        """The launcher and its qualification receipt, as far as they exist."""
+        found = {}
+        for path in (Path(self.env["HOME"]) / ".config").rglob("link-*"):  # wherever the app's folder is
+            if path.name in LAUNCHER_FILES and path.is_file():
+                found[path.name] = path.read_bytes()
+        return found
+
+    def refused_by_ubuntu(self, mode: str, script: str, engine: str, reason: str) -> None:
+        staging = self.work / "staging"
+        staging.mkdir(exist_ok=True)
+        # The installed launcher itself, as the app's wrapper would start it.
+        self.denied(script, ["sh", "-c", 'cd "$1" && shift && exec "$@"', "sh", str(staging), "/usr/bin/python3",
+                             "-EsB", str(SANDBOX / "scripts" / script), f"/usr/bin/{engine}", "--version"], reason)
+        before = self.set_up()
+        # The files found on 26.04 also prove that 24.04's empty result looked in the right place.
+        if sorted(before) != (sorted(LAUNCHER_FILES) if self.search_expected else []):
+            raise LifecycleError(f"before {mode} the launcher files were {sorted(before)}")
+        code, report = self.link_check(mode)
+        wanted = NO_DOWNLOADS + SEARCH_WORKS if self.search_expected else NOTHING
+        if code != 1 or report != {"setup": "unsupported_or_failed", "repair": wanted}:
+            raise LifecycleError(f"{mode} did not give Ubuntu's limit as the reason: exit {code}: {report}")
+        if self.set_up() != before:
+            raise LifecycleError(f"{mode} was refused but changed the launcher or its qualification")
+
+    def http_worker_refused_by_ubuntu(self) -> None:
+        self.refused_by_ubuntu("--setup-http", "link_sandbox_bwrap.py", "curl", BWRAP_DENIED)
+
+    def peer_worker_refused_by_ubuntu(self) -> None:
+        self.refused_by_ubuntu("--setup-peer", "link_sandbox_peer.py", "aria2c", UNSHARE_DENIED)
+
+    def casting_still_works(self) -> None:
+        done = self.run([sys.executable, str(PACKAGED_CAST), "/usr/lib/smoothcast/SmoothCast"])
+        if done.returncode:
+            raise LifecycleError(f"packaged cast: {(done.stderr or done.stdout)[-1500:]}")
+
     def staged(self, args: list[str]) -> "subprocess.CompletedProcess[str]":
         """One command through the current launcher, which makes only this folder writable."""
         staging = self.work / "staging"
@@ -164,7 +256,7 @@ class LinkWorker:
 
     def execute(self) -> dict:
         steps, details = {}, {}
-        for name in STEPS:
+        for name in self.steps:
             try:
                 getattr(self, name)()
                 steps[name] = "pass"
@@ -188,7 +280,7 @@ def kernel_facts(root: Path = Path("/proc/sys")) -> dict[str, str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--package", type=Path, required=True)
-    parser.add_argument("--target", required=True)
+    parser.add_argument("--target", required=True, choices=sorted(TARGET_STEPS))
     parser.add_argument("--commit", required=True)
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -203,7 +295,7 @@ def main(argv: list[str] | None = None) -> int:
         os.chmod(work, 0o755)
         report = {"schema": SCHEMA, "target": args.target, "commit": args.commit,
                   "sha256": hashlib.sha256(args.package.read_bytes()).hexdigest(), "kernel": kernel_facts(),
-                  **LinkWorker(args.package.resolve(), Path(work)).execute()}
+                  **LinkWorker(args.package.resolve(), Path(work), target=args.target).execute()}
     text = json.dumps(report, indent=2, sort_keys=True) + "\n"
     args.report.write_text(text, encoding="utf-8")
     print(text)

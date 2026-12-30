@@ -17,6 +17,7 @@ import stat
 import sys
 
 import frozen_runtime
+import link_ubuntu_limit
 import store
 
 
@@ -176,6 +177,10 @@ def unsupported_reason(*, peer=False) -> str:
     platform = unsupported_platform()
     if platform:
         return f"magnet search and downloads are not available in SmoothCast for {platform} yet"
+    # Before any missing package: installing it could not help.
+    block = link_ubuntu_limit.namespace_block()
+    if block == "all" or (peer and block):
+        return link_ubuntu_limit.namespace_block_text(block)
     python = interpreter()
     if peer:
         if os.geteuid() == 0:
@@ -191,7 +196,8 @@ def unsupported_reason(*, peer=False) -> str:
             return ("install " + ", ".join(missing) + " on the SmoothCast computer (Debian or Ubuntu: sudo apt install "
                     + " ".join(missing) + "), then run BitTorrent setup again")
     if not shutil.which("bwrap"):
-        return "install bubblewrap (package 'bubblewrap'), then run 'smoothcast --link-check --setup'"
+        return ("install bubblewrap (package 'bubblewrap'), then run 'smoothcast --link-check --setup'"
+                + (". Ubuntu 24.04 blocks magnet search even then" if block else ""))
     if not python:
         return (f"install the system's own Python 3.{_MIN_PYTHON} or newer (package 'python3'), "
                 "then run 'smoothcast --link-check --setup'" if frozen_runtime.is_frozen()
@@ -206,7 +212,9 @@ def unsupported_reason(*, peer=False) -> str:
 def install(*, peer=None) -> tuple[bool, str]:
     """Create or refresh the wrapper, preserving the explicit peer selection."""
     path = wrapper_path()
-    peer = _peer_selected(path) if peer is None else peer
+    if peer is None:
+        # Where Ubuntu refuses the peer launcher, keep the stricter one so search still works.
+        peer = _peer_selected(path) and not link_ubuntu_limit.namespace_block()
     reason = unsupported_reason(peer=peer)
     if reason:
         return False, reason
