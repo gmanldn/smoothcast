@@ -384,6 +384,17 @@ def _room_question_batch(
                                                     [f"{i}. {event}" for i, event in enumerate(events, 1)])
                 question["explanation"] = f"{number}. {question['answer']} — {question.get('explanation', '')}"
                 question["answer"] = str(number)
+        if kind == "short_answer" and question["category"] == "Link Three":
+            # "bird" or "clouds" is as good as our own name for the group, so ask for a number.
+            # The list goes in the title: quizClue draws every later part as a clue tile.
+            choices = [question["answer"], *question["incorrect_answers"]]
+            random.SystemRandom().shuffle(choices)
+            title, *clues = question["question"].split(" · ")
+            labels = " / ".join(f"{i}. {name}" for i, name in enumerate(choices, 1))
+            question["question"] = " · ".join([f"{title} Type the number: {labels}", *clues])
+            number = str(choices.index(question["answer"]) + 1)
+            question["explanation"] = f"{number}. {question.get('explanation', '')}"
+            question["answer"] = number
         result.append(question)
     return result
 
