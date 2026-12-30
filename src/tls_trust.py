@@ -11,6 +11,7 @@ from pathlib import Path
 import socket
 import ssl
 import sys
+import time
 
 
 def _system_list_missing() -> bool:
@@ -35,11 +36,19 @@ def default_context() -> ssl.SSLContext:
 
 
 def _connects(context: ssl.SSLContext, host: str) -> bool:
-    try:
-        with socket.create_connection((host, 443), timeout=20) as raw, context.wrap_socket(raw, server_hostname=host):
-            return True
-    except ssl.SSLCertVerificationError:
-        return False
+    """True when verified, False when the certificate is refused. Retries network faults only."""
+    for attempt in range(3):
+        try:
+            with socket.create_connection((host, 443), timeout=20) as raw, \
+                    context.wrap_socket(raw, server_hostname=host):
+                return True
+        except ssl.SSLCertVerificationError:
+            return False
+        except OSError:
+            if attempt == 2:
+                raise
+            time.sleep(2)
+    return False
 
 
 def main(args: list[str]) -> int:

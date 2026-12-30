@@ -81,6 +81,22 @@ def test_an_unknown_certificate_is_still_refused(packaged):
         thread.join(5)
 
 
+def test_the_package_check_retries_the_network_but_never_a_refused_certificate(monkeypatch):
+    calls = []
+
+    def connect(*_args, **_kwargs):
+        calls.append(1)
+        raise faults.pop(0)
+
+    monkeypatch.setattr(tls_trust.socket, "create_connection", connect)
+    monkeypatch.setattr(tls_trust.time, "sleep", lambda _seconds: None)
+    faults = [OSError("network"), ssl.SSLCertVerificationError("refused")]
+    assert tls_trust._connects(None, "example.org") is False and len(calls) == 2
+    faults = [OSError("network")] * 3
+    with pytest.raises(OSError, match="network"):
+        tls_trust._connects(None, "example.org")
+
+
 def test_every_public_https_client_uses_the_shared_trust():
     direct = [path.name for path in (ROOT / "src").glob("*.py")
               if "create_default_context(" in path.read_text(encoding="utf-8") and path.name != "tls_trust.py"]
