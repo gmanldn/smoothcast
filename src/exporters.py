@@ -18,6 +18,7 @@ from urllib.parse import quote, unquote, urlparse
 from urllib.request import url2pathname
 
 import cache_policy
+import queue_holds
 import store
 import watch_history
 
@@ -168,22 +169,17 @@ def bundle(*, config: Mapping, queue: Iterable[str],
     }
 
 
-def _saved_queue(config_file: Path):
-    import queue_holds  # first use: keep it off the start-up import path
-    return queue_holds.saved_queue(config_file.parent / "room-checkpoint.json")
-
-
 def local_bundle() -> dict[str, str]:
     """Bundle for this computer's saved settings and room queue (host web export)."""
     config_file = cache_policy.config_path()
     config = _load_config(config_file)
-    checkpoint, _doubtful = _saved_queue(config_file)
+    checkpoint, _doubtful = queue_holds.saved_queue(config_file.parent / "room-checkpoint.json")
     return bundle(config=config, queue=checkpoint.items, names=dict(checkpoint.display_names))
 
 
 def queue_notice() -> str:
     """What the reader of an export must know about its queue; "" when it is the current one (#10315)."""
-    checkpoint, doubtful = _saved_queue(cache_policy.config_path())
+    checkpoint, doubtful = queue_holds.saved_queue(cache_policy.config_path().parent / "room-checkpoint.json")
     if checkpoint.error:
         return QUEUE_MISSING
     return QUEUE_DOUBT if doubtful else ""
@@ -227,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     config_file = cache_policy.config_path()
     try:
         config = _load_config(config_file)
-        checkpoint, doubtful = _saved_queue(config_file)
+        checkpoint, doubtful = queue_holds.saved_queue(config_file.parent / "room-checkpoint.json")
         if checkpoint.error:
             print(f"Room queue skipped: {checkpoint.error}", file=sys.stderr)
         if doubtful:
