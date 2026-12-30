@@ -83,20 +83,20 @@ def test_an_unknown_certificate_is_still_refused(packaged):
         thread.join(5)
 
 
-def test_the_package_check_retries_the_network_but_never_a_refused_certificate(monkeypatch):
-    calls = []
+def test_the_package_check_passes_only_when_the_packaged_list_is_what_helps(packaged, monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(ssl, "create_default_context", lambda: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+    assert tls_trust.main() == 0
+    assert "0 from OpenSSL alone" in capsys.readouterr().out
+    with monkeypatch.context() as broken:
+        broken.setattr(certifi, "where", lambda: str(CERT))  # one certificate is not a public list
+        assert tls_trust.main() == 1
+    (tmp_path / "ca.pem").write_text("x")
+    packaged["cafile"] = str(tmp_path / "ca.pem")
+    assert tls_trust.main() == 2, "a system with its own list proves nothing"
 
-    def connect(*_args, **_kwargs):
-        calls.append(1)
-        raise faults.pop(0)
 
-    monkeypatch.setattr(tls_trust.socket, "create_connection", connect)
-    monkeypatch.setattr(tls_trust.time, "sleep", lambda _seconds: None)
-    faults = [OSError("network"), ssl.SSLCertVerificationError("refused")]
-    assert tls_trust._connects(None, "example.org") is False and len(calls) == 2
-    faults = [OSError("network")] * 3
-    with pytest.raises(OSError, match="network"):
-        tls_trust._connects(None, "example.org")
+def test_the_package_check_opens_no_connection():
+    assert "socket" not in (ROOT / "src" / "tls_trust.py").read_text(encoding="utf-8")
 
 
 def test_public_https_clients_use_the_shared_trust():
@@ -119,5 +119,5 @@ def test_online_quiz_questions_keep_a_trust_setting_the_user_made(packaged, monk
 
 def test_both_archives_are_checked_without_the_build_machines_certificates():
     workflow = (ROOT / ".github/workflows/package.yml").read_text(encoding="utf-8")
-    assert workflow.count("--_smoothcast-https-check www.wikidata.org") == 2
+    assert workflow.count("--_smoothcast-trust-check") == 2
     assert "etc.hidden" in workflow and "fedora:" in workflow
