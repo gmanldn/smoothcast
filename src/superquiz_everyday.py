@@ -1,4 +1,9 @@
-"""Original practical and culinary rounds. Distractors belong to the same subject."""
+"""Original practical and culinary rounds. Distractors belong to the same subject.
+
+Each line of ``_FOOD_HERITAGE`` ends with the number of the UNESCO entry its facts were checked
+against on 30 December 2026: https://ich.unesco.org/en/RL/NUMBER. Only facts are used. The wording
+is written for SmoothCast, under the project's licence.
+"""
 from superquiz_older import parse
 
 QUESTIONS = parse("""
@@ -69,3 +74,22 @@ Which fermented fish sauce from ancient Rome was traded in amphorae across the M
 What is the name of the thin fermented rice and coconut milk pancake with a bowl shape in Sri Lanka, in English?|Hopper|Dosa|Idli|Paratha|The batter is swirled around a small curved pan to make a crisp rim and soft centre.
 Which spice gives Swedish lussekatter buns their golden colour for St Lucia's Day?|Saffron|Turmeric|Cardamom|Cinnamon|The strands colour the dough for these curled December buns.
 """)
+
+_FOOD_HERITAGE = """
+# World Flavours:easy
+A pizza maker in Naples turns the pizza round as it bakes. What burns in the traditional oven?|Wood|Coal|Gas|Peat|The baker of a Neapolitan pizza is called a pizzaiuolo.|00722
+Thin sheets of pastry are layered with chopped nuts, baked, then soaked in syrup or honey. Which dessert is this?|Baklava|Strudel|Tiramisu|Cannoli|Walnuts and pistachios are both used, and the shape of the pieces varies from place to place.|02411
+Tomyum kung is a spicy and sour soup from Thailand. Which shellfish goes into it?|Prawns|Mussels|Crab|Oysters|They are boiled with lemongrass, lime leaves, galangal and shallots.|01879
+A cook in Tunisia makes harissa. What is dried in the sun and then ground to a paste?|Chilli peppers|Carrots|Aubergines|Dates|Salt, garlic and coriander season the paste.|01710
+# World Flavours:medium
+Which Egyptian dish, often sold from street carts, combines rice, pasta, black lentils and fried onions?|Koshary|Ful medames|Molokhia|Falafel|Vinegar, garlic and hot sauce are added to taste.|02278
+Mansaf is the festive dish of Jordan. The meat is boiled with spices in a sauce made from what?|Yogurt|Tomatoes|Tahini|Coconut milk|It is served with rice over a layer of thin bread.|01849
+Attiéké is a staple of Côte d'Ivoire, made by steaming. Which root crop is it made from?|Cassava|Yam|Taro|Sweet potato|The crop is ground and mixed with a fermented portion before steaming.|02086
+Mulgi puder, a daily dish in the Mulgimaa region of Estonia, mashes potatoes together with which grain?|Barley|Rye|Oats|Millet|Families often cook enough for several days, because the flavour improves.|02081
+# World Flavours:hard
+Which sweet red wine comes from villages on the southern slopes of the Troodos mountains in Cyprus?|Commandaria|Retsina|Marsala|Madeira|The grapes are picked late and dried in the sun, and the wine ages in oak barrels.|02288
+What is the name of the mould that Japanese sake makers use to turn starch into sugar?|Koji|Natto|Mirin|Dashi|Brewers watch the temperature and humidity closely while it grows.|01977
+Raengmyon is a dish of cold noodles from Pyongyang. What are the noodles mainly made from?|Buckwheat|Rice|Mung beans|Sweet potato|They come in a brass bowl, under cool meat stock or radish kimchi juice.|01695
+Women in Tajikistan sing as they take turns to stir sumanak for the Navruz festival. Which sprouted grain goes into the pot?|Wheat|Barley|Millet|Rye|The sprouts stand for new life in spring. The juice can boil for ten hours.|02336
+"""
+QUESTIONS += parse(_FOOD_HERITAGE)

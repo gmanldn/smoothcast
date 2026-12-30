@@ -1,6 +1,10 @@
 """Original offline party rounds. Heritage fact checks: https://ich.unesco.org/en/lists
 See the entries for reggae, wayang, kimjang, tango, capoeira, batik and the other
 named traditions. No external question text, media or runtime requests.
+
+Each line of ``_HERITAGE`` ends with the number of the UNESCO entry its facts were checked against
+on 30 December 2026: https://ich.unesco.org/en/RL/NUMBER. Only facts are used. The wording is
+written for SmoothCast, under the project's licence.
 """
 import random
 from itertools import zip_longest
@@ -63,6 +67,36 @@ In a West African ensemble, a musician plays a kora. Which part is traditionally
 What do Belgian shrimp fishers traditionally ride into the sea at Oostduinkerke to pull their nets?|Horses|Camels|Oxen|Donkeys|Powerful draught horses tow nets through the shallow coastal water.
 """)
 
+_HERITAGE = """
+# World Traditions:easy
+Families in Mexico set out flower petals, candles and favourite dishes to welcome back departed relatives. Which festivity is this?|Day of the Dead|Cinco de Mayo|Las Posadas|Carnival|It falls at the end of October and the start of November.|00054
+What do people in a Finnish sauna throw onto the hot stones to fill the room with steam?|Water|Salt|Sand|Oil|Water cast on the heated stones is at the heart of the experience.|01596
+Players strike a small ball called a sliotar with a flat-ended wooden stick. Which Irish field game is this?|Hurling|Gaelic football|Rounders|Road bowling|The stick is a hurley. The version played by women is called camogie.|01263
+A Paris baker makes shallow cuts in a long crusty loaf of flour, water, salt and yeast. Which bread is it?|Baguette|Brioche|Focaccia|Croissant|The cuts are known as the baker's signature.|01883
+In which country is water poured and splashed at Songkran, the new year celebrated in April?|Thailand|Japan|India|Nepal|The water stands for cleansing, reverence and good fortune.|01719
+A singer in the Alps switches between chest voice and head voice on syllables that mean nothing. What is the technique called?|Yodelling|Plainsong|Humming|Beatboxing|Some yodels have no words at all. Others add a yodelled chorus to verses.|02287
+What is the art of training birds of prey to fly and hunt with people called?|Falconry|Taxidermy|Archery|Beekeeping|It has been practised for more than 4,000 years, at first as a way to obtain food.|01708
+Gongs, xylophones and drums play interlocking parts in a gamelan. Which country is this orchestra from?|Indonesia|Mongolia|Peru|Morocco|Carvings at the eighth-century temple of Borobudur show the practice.|01607
+# World Traditions:medium
+Teams in Catalonia raise castells in front of the town hall. What are castells made of?|People|Snow|Wine barrels|Straw bales|Castellers stand on one another's shoulders, six to ten levels high.|00364
+How do people send messages in Silbo Gomero, a language of the Canary Islands?|By whistling|By drumming|By hand signs|By clapping|It turns Spanish vowels and consonants into whistles of different pitch.|00172
+Which cloth from Ghana is made of woven strips, with finished designs named after proverbs and sayings?|Kente|Tartan|Batik|Damask|Colour and design can reflect the age and social status of the wearer.|02130
+A carved animal head tops the morin khuur, the two-stringed fiddle of Mongolia. Which animal is it?|Horse|Camel|Wolf|Eagle|The strings and the bow are made of horsehair too.|00068
+Pairs of dancers march in a long procession, following the figures set by the first pair. Which Polish dance is this?|Polonaise|Flamenco|Tarantella|Tango|It is a fixture at the balls held for Polish high school students.|01982
+A decorator of Ukrainian pysanka eggs draws the pattern before each dip in the dye. What is it drawn with?|Wax|Chalk|Flour paste|Pencil|The dye colours everything except the waxed areas.|02134
+Which dance of Gujarat circles a lamp in a clay pot during the festival of Navaratri?|Garba|Bhangra|Kathak|Bharatanatyam|The dancers sing and clap as the slow circle builds to a whirl.|01962
+Korean families make sauces called jang from soybeans. Which process turns the beans into sauce?|Fermentation|Distillation|Smoking|Freezing|Soy sauce, soybean paste and red chilli paste are all kinds of jang.|01975
+# World Traditions:hard
+In which city was the Mevlevi order, known for its whirling dances, founded in 1273?|Konya|Istanbul|Bursa|Ankara|The order spread from Konya through the Ottoman Empire.|00100
+At a Mevlevi sema, which kind of instrument does the musician called the neyzen play?|Flute|Drum|Cymbals|Lute|The singer and flute player are joined by a kettledrummer and a cymbal player.|00100
+Which Hungarian couple dance is improvised within set rules, often to a string band?|Csárdás|Polonaise|Mazurka|Ländler|Each region of Hungary has its own gestures and figures.|01892
+What is the procession of horsemen led by the Emir of Kano in Nigeria to mark the Eid festivals called?|Durbar|Corroboree|Fantasia|Palio|Gun salutes at the palace gates open and close each procession.|01895
+In eastern Angola, people trace figures called sona around marked points. What do they draw them in?|Sand|Snow|Wet plaster|Ash|The figures pass on stories, and schools now use them to teach mathematics.|01994
+Which wind instrument sets the rhythm while a Catalan castell is being built?|Gralla|Bagpipes|Panpipes|Ocarina|Musicians play before, during and after the climb.|00364
+Which Finnish word names the steam that rises from the hot stones of a sauna?|Löyly|Sisu|Pulla|Talkoot|The word can mean spirit as well as steam.|01596
+What do teams in Santiago Sacatepéquez, Guatemala, make from tissue paper to connect with their ancestors around the Day of the Dead?|Giant kites|Paper boats|Lanterns|Masks|The making takes several months. The finished work is shown at the fair or flown.|01991
+"""
+QUESTIONS += parse(_HERITAGE)
 
 
 def extra(count, difficulty=None, rng=None):
