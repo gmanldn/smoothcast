@@ -405,6 +405,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.uploads = uploads
         if uploads is not None:
             uploads.forget_copy = self._forget_mesh_copy
+            uploads.forget_prepared = self._forget_prepared
         self.link_jobs = None
         self.youtube_queue_enabled: Callable[[], bool] | None = None
         self.mesh_acquisition_activity = None
@@ -696,6 +697,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
     def _forget_mesh_copy(self, key: str) -> bool:
         import mesh_cache_forget  # first use: keep it off the start-up import path
         return self.library_browser is not None and mesh_cache_forget.forgotten(self, key)
+
+    def _forget_prepared(self, sources) -> bool:
+        return self.local_renditions.forget(sources)
 
     def service_actions(self) -> None:
         """Expire sessions and stale presence on the server's regular poll."""

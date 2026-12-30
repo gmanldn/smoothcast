@@ -51,6 +51,12 @@ class _Entry:
     leases: int = 0
     sha256: str | None = None      # exact output digest, computed on demand (#5065)
     corrupt: bool = False          # bytes no longer match remembered evidence (#5156)
+    source: str = ""               # the one source file it serves; "" when shared or unknown (#10559)
+
+
+def _source_id(path) -> str:
+    """One source file's identity; the manifest never holds its path."""
+    return hashlib.sha256(os.fsencode(os.path.realpath(path))).hexdigest()
 
 
 def _verified_sha256(path: Path, *, size: int | None = None, generation: str | None = None,
@@ -131,6 +137,7 @@ class RenditionCache:
         self._entries = OrderedDict()
         self._failed = OrderedDict()
         self._pending = None
+        self._pending_source = ""
         self._cancel = threading.Event()
         self._closed = False
         self._restore_manifest()
@@ -184,7 +191,9 @@ class RenditionCache:
                 return None
         except (OSError, portal_media.MediaError):
             return None
-        return _Entry(path, generation, size, sha256=recorded_sha)
+        origin = record.get("source")
+        return _Entry(path, generation, size, sha256=recorded_sha,
+                      source=origin if isinstance(origin, str) and _HEX64.fullmatch(origin) else "")
 
     def _reclaim(self, referenced):
         """Remove job directories a crash left unreferenced by the manifest."""
@@ -232,7 +241,8 @@ class RenditionCache:
             return
         payload = {"version": _MANIFEST_VERSION, "entries": {
             key: {"dir": entry.path.parent.name, "generation": entry.generation,
-                  "size": entry.size, **({"sha256": entry.sha256} if entry.sha256 else {})}
+                  "size": entry.size, **({"sha256": entry.sha256} if entry.sha256 else {}),
+                  **({"source": entry.source} if entry.source else {})}
             for key, entry in self._entries.items()}}
         try:
             cache_privacy.write_private_json_atomic(self._manifest, payload)
@@ -270,6 +280,21 @@ class RenditionCache:
             return True
         return False
 
+    def forget(self, sources) -> bool:
+        """Remove the outputs that serve only these source files (#10559).
+
+        False while one is being read or prepared, or could not be removed: ask again later.
+        """
+        origins = {_source_id(path) for path in sources}
+        with self._lock:
+            if self._closed or (self._pending is not None and self._pending_source in origins):
+                return False
+            gone = [self._evict(key) for key, entry in list(self._entries.items())
+                    if entry.source in origins]
+            if any(gone):
+                self._write_manifest()
+            return all(gone)
+
     def _room(self):
         changed = False
         for key in list(self._entries):
@@ -298,18 +323,26 @@ class RenditionCache:
         key = worker.rendition_key(digest, kind, route=route)
         if not self._current(source, generation):
             return "stale"
+        origin = _source_id(source)
         with self._lock:
             if self._closed:
                 return "closed"
             hit = self._entries.get(key)
             if hit is not None:
                 if not hit.corrupt and self._current(hit.path, hit.generation):
+                    if hit.source not in ("", origin):
+                        hit.source = ""  # a second file with the same content uses it too
+                        self._write_manifest()
                     self._entries.move_to_end(key)
                     return "ready"
                 if not self._delete(key):
                     return "busy"
             if self._pending is not None:
-                return "pending" if self._pending == key else "busy"
+                if self._pending != key:
+                    return "busy"
+                if self._pending_source != origin:
+                    self._pending_source = ""
+                return "pending"
             reason = self._failed.get(key)
             if reason == "storage":
                 if not self._storage_available():
@@ -318,7 +351,7 @@ class RenditionCache:
                 return "failed"
             if not self._room():
                 return "busy"
-            self._pending = key
+            self._pending, self._pending_source = key, origin
             try:
                 runtime = task_runtime.shared()
                 scope = runtime.scope(deadline=worker.MAX_SECONDS)
@@ -365,6 +398,7 @@ class RenditionCache:
             try:
                 with self._lock:
                     if entry is not None and not self._closed and not cancelled():
+                        entry.source = self._pending_source
                         self._entries[key] = entry
                         published = True
                         try:
@@ -474,7 +508,7 @@ class RenditionCache:
             except OSError:
                 pass
         try:
-            entry = _Entry(target, worker._generation(target), size, sha256=sha256)
+            entry = _Entry(target, worker._generation(target), size, sha256=sha256, source=_source_id(source))
         except (OSError, portal_media.MediaError):
             shutil.rmtree(directory, ignore_errors=True)
             return False

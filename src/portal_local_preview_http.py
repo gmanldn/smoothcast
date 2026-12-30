@@ -13,6 +13,11 @@ import portal_media
 import portal_screens
 
 
+def _default_root() -> Path:
+    import paths
+    return paths.cache_dir() / "local-renditions"
+
+
 class Renditions:
     """Lazy per-server service; direct play never creates conversion storage."""
 
@@ -28,9 +33,8 @@ class Renditions:
                 return None
             if self._service is None and create:
                 if self._factory is None:
-                    import paths
                     from portal_local_rendition_admission import RenditionAdmission
-                    self._service = RenditionAdmission(paths.cache_dir() / "local-renditions")
+                    self._service = RenditionAdmission(_default_root())
                 else:
                     self._service = self._factory()
             return self._service
@@ -45,6 +49,16 @@ class Renditions:
             return None if service is None else service.offer(path, _generation(path), key)
         except (OSError, ValueError, portal_media.MediaError):
             return None
+
+    def forget(self, sources):
+        """Remove the outputs that serve only these deleted files; False while any is owed (#10559).
+
+        Outputs outlive a restart, so the service is loaded when an earlier run left some.
+        """
+        service = self.get(create=self._factory is not None or _default_root().is_dir())
+        if service is None:
+            return not self._closed
+        return service.forget(sources)
 
     def close(self):
         with self._lock:
