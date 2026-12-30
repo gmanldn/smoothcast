@@ -1322,6 +1322,18 @@ class _Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return False
 
+    def _send_sse_failure(self, exc: Exception) -> None:
+        """End a search that broke part-way with one plain sentence; the detail goes to the log (#10332)."""
+        failure = failure_boundary.describe(exc)
+        if self.server.failures.allow(failure):
+            error_log.log(f"portal search stream failed: {failure.detail}")
+        lost = isinstance(exc, (ConnectionError, TimeoutError))
+        self._send_sse_event("error", {
+            "status": 503 if lost else 500, "code": failure.code,
+            "error": ("SmoothCast lost a connection this search needed. Search again." if lost else
+                      "Something went wrong on the SmoothCast computer, so this search stopped early. Search again.")})
+        self.close_connection = True
+
     def _settle_unread_request(self, limit: int = 65536) -> None:
         """Close after a reply without resetting the peer when its body went unread.
 
@@ -1702,15 +1714,14 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")
         self.send_header("Connection", "close")
         self.end_headers()
-        events = stream(text, 50)
+        events = None
         try:
+            events = stream(text, 50)
             for event, payload in events:
-                self.wfile.write(f"event: {event}\ndata: {json.dumps(payload)}\n\n".encode("utf-8"))
-                self.wfile.flush()
-                if self.server.stopping.is_set():
+                if not self._send_sse_event(event, payload) or self.server.stopping.is_set():
                     break
-        except (OSError, ValueError):
-            pass
+        except Exception as exc:  # noqa: BLE001 - logged, and told to the page in words
+            self._send_sse_failure(exc)
         finally:
             close = getattr(events, "close", None)
             if close is not None:
@@ -2774,6 +2785,10 @@ class _Handler(BaseHTTPRequestHandler):
                     self.close_connection = True
                     return
                 return self._error(exc.status, exc.message)
+            except Exception as exc:  # noqa: BLE001 - a started stream is told in words; others are answered by _guarded
+                if not progressive:
+                    raise
+                return self._send_sse_failure(exc)
         if handler_name == "link_jobs_inspect":
             return torrent_intake.post(self, body)
         if handler_name == "link_jobs_playback":

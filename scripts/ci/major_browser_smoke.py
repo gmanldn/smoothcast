@@ -82,6 +82,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_resume_timeline_marker.py",
     "tests/test_youtube_more_results_browser.py",
     "tests/test_youtube_captions_browser.py",
+    "tests/test_find_broken_search_browser.py",
     "tests/test_find_movies_first_browser.py",
     "tests/test_portal_home_dialogs.py",
     "tests/test_portal_mute_state.py",

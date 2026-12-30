@@ -94,8 +94,11 @@ def _broken_promise(probe, status: int, raw: bytes) -> list[str]:
     if status != 200:
         return ["did-not-carry-on"]
     found = ["leak"] if LEAKS.search(text) else []
-    if probe.cut_short and re.search(r"^event: (final|done|off)", text, re.MULTILINE):
-        found.append("claims-to-be-complete")
+    if probe.says_why:
+        if re.search(r"^event: (final|done|off)", text, re.MULTILINE):
+            found.append("claims-to-be-complete")
+        last = re.search(r"(?:^|\n\n)event: error\ndata: (.*)\n\n\Z", text)
+        found += _problems(500, last.group(1).encode(), must_refuse=True) if last else ["does-not-say-why"]
     return found + (["lost-its-content"] if probe.still not in text else [])
 
 
@@ -175,7 +178,7 @@ def _sweep(route, action=None, rig=None, faults=None) -> set[str]:
 
             rig.server.request_limiter = type(rig.server.request_limiter)()  # judge the handler, not 429
             key = f"{_where(route, action)} {name}"
-            carries_on = bool(probe and (probe.still or probe.cut_short))
+            carries_on = bool(probe and (probe.still or probe.says_why))
             with fault_probes.install(rig.server, probe, failing) if failure else nullcontext():
                 try:
                     status, raw = _send(rig, route.method, probe and probe.path or _path(route), body,
@@ -252,13 +255,19 @@ def test_route_meets_its_broken_dependency_and_answers_politely(route):
     assert not known - gaps, "fixed gaps, remove from the baseline:\n" + "\n".join(sorted(known - gaps))
 
 
+SAID = b'event: error\ndata: {"error":"The search stopped early.","code":"internal.unexpected"}\n\n'
+
+
 @pytest.mark.parametrize("probe,status,raw,wrong", [
     (fault_probes.Probe(still="ready"), 200, b"ready", []),
     (fault_probes.Probe(still="ready"), 500, b"ready", ["did-not-carry-on"]),
     (fault_probes.Probe(still="ready"), 200, b"{}", ["lost-its-content"]),
     (fault_probes.Probe(still="ready"), 200, b"ready /home/x/queue.json", ["leak"]),
-    (fault_probes.Probe(cut_short=True), 200, b"event: source\ndata: {}\n\n", []),
-    (fault_probes.Probe(cut_short=True), 200, b"event: done\ndata: {}\n\n", ["claims-to-be-complete"]),
+    (fault_probes.Probe(says_why=True), 200, b"event: source\ndata: {}\n\n" + SAID, []),
+    (fault_probes.Probe(says_why=True), 200, b"event: source\ndata: {}\n\n", ["does-not-say-why"]),
+    (fault_probes.Probe(says_why=True), 200, SAID + b"event: source\ndata: {}\n\n", ["does-not-say-why"]),
+    (fault_probes.Probe(says_why=True), 200, b"event: done\ndata: {}\n\n" + SAID, ["claims-to-be-complete"]),
+    (fault_probes.Probe(says_why=True), 200, SAID.replace(b"internal.unexpected", b"x"), ["uncatalogued-code"]),
 ])
 def test_a_route_that_carries_on_is_still_judged(probe, status, raw, wrong):
     assert _broken_promise(probe, status, raw) == wrong
