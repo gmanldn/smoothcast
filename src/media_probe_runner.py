@@ -51,7 +51,9 @@ def check_index(data: dict) -> None:
     """Refuse a file the probe could not fully read within its memory limit, before anything plays it."""
     streams = [s for s in data.get("streams") or () if isinstance(s, dict)]
     counts = {n: int(s["nb_frames"]) for n, s in enumerate(streams) if str(s.get("nb_frames", "")).isdecimal()}
-    if (sum(counts.values()) * _INDEX_ENTRY_BYTES > media_tools.PROBE_BLOCK_BYTES
+    # A small file gets only the base memory, so an index near that size may not have been read either.
+    surely_read = min(media_tools.PROBE_BLOCK_BYTES, media_tools.PROBE_MEMORY_BASE)
+    if (sum(counts.values()) * _INDEX_ENTRY_BYTES > surely_read
             and any("start_time" not in streams[n] for n in counts)):
         raise StreamPreparationError(UNREADABLE, code="media.probe_failed")
 
