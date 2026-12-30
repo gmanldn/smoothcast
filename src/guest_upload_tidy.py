@@ -174,11 +174,15 @@ def _settled(manager, upload_id: str, upload) -> bool:
             and upload.committed == upload.size and upload.early_cast != "requested")
 
 
+def _upload_files(manager, upload_id: str, suffix: str) -> list[Path]:
+    return [manager.root / f"{upload_id}{suffix}", manager._partial_path(upload_id),
+            manager._partial_path(upload_id, storage_only=True)]
+
+
 def _paths(manager, row: dict) -> list[Path]:
     """Every name the upload's bytes can have in the upload folder."""
     _name, suffix, _audio = _safe_name(row["name"])
-    return [manager.root / f"{row['id']}{suffix}", manager._partial_path(row["id"]),
-            manager._partial_path(row["id"], storage_only=True)]
+    return _upload_files(manager, row["id"], suffix)
 
 
 def _files(manager, row: dict) -> list[Path] | None:
@@ -195,13 +199,36 @@ def _files(manager, row: dict) -> list[Path] | None:
     return present
 
 
+def _still_shared(manager, row: dict, key: str) -> bool:
+    """Whether another upload still here has the same film, so also the same mesh cache copy.
+
+    The files decide: the 14-day rule leaves its uploads listed. Any doubt keeps the copy.
+    """
+    try:
+        for record in manager._media_catalogue().list():
+            if record.media_id == row["id"] or record.byte_length != row["size"]:
+                continue
+            _name, suffix, _audio = _safe_name(record.display_name, allow_other=True)
+            for path in _upload_files(manager, record.media_id, suffix):
+                try:
+                    if fingerprint.quick_hash(path) == key:
+                        return True
+                except FileNotFoundError:
+                    continue
+    except (OSError, ValueError, sqlite3.Error, UploadError):
+        return True
+    return False
+
+
 def _copies_forgotten(manager, row: dict) -> bool:
     """Whether neither the mesh cache nor the browser conversions keep a deleted upload's film.
 
-    A copy in use waits, and does not hold up the other kind.
+    A copy in use, or shared with another upload, waits and does not hold up the other kind.
+    The marker stays meanwhile, so the copy still goes after the last such upload.
     """
     key = fingerprint.valid_key(row.get("key"))
-    cached = key is None or manager.forget_copy is None or manager.forget_copy(key)
+    cached = (key is None or manager.forget_copy is None
+              or not _still_shared(manager, row, key) and manager.forget_copy(key))
     converted = manager.forget_prepared is None or manager.forget_prepared(_paths(manager, row))
     return cached and converted
 
