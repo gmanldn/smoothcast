@@ -8,7 +8,7 @@ import pytest
 
 BUILD = Path(__file__).resolve().parents[1] / "packaging" / "ffmpeg-build"
 sys.path.insert(0, str(BUILD))
-import fetch  # noqa: E402
+import fetch
 
 SCRIPT = (BUILD / "build-windows.sh").read_text(encoding="utf-8")
 
