@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 CI = Path(__file__).resolve().parents[1] / "scripts" / "ci"
 sys.path.insert(0, str(CI))
-import stage_watchdog  # noqa: E402
+import stage_watchdog
 
 try:
     import psutil
