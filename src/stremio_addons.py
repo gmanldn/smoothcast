@@ -234,9 +234,7 @@ def test(url: str, fetch_manifest, registry: Registry) -> dict:
     registry._save([{**a, "manifest": manifest} if a["url"] == url else a for a in registry.read()])
     does = " and ".join(filter(None, ("names titles" if manifest["search"] else "",
                                       "lists torrents" if manifest["stream"] is not None else "")))
-    return {"url": url, "ok": True, "message": (
-        f"{manifest['name']} answered. Its manifest says it {does}. "
-        "This checks its manifest only, not its searches.")}
+    return {"url": url, "ok": True, "message": f"{manifest['name']} passed the manifest check. It says it {does}. No search was run."}
 
 
 def _worded(fetch_manifest):

@@ -298,8 +298,7 @@ def test_testing_an_addon_reports_plainly_and_refreshes_what_is_kept(tmp_path):
         {"type": "movie", "id": "all", "extraSupported": ["search"]}]}).encode()
     result = sa.change({"action": "test", "url": STREAMS}, lambda url: grown, reg)
     assert result == {"url": STREAMS, "ok": True, "message": (
-        "Example Streams answered. Its manifest says it names titles and lists torrents."
-        " This checks its manifest only, not its searches.")}
+        "Example Streams passed the manifest check. It says it names titles and lists torrents. No search was run.")}
     kept = next(a for a in reg.read() if a["url"] == STREAMS)
     assert kept["manifest"]["version"] == "2.0.0" and kept["manifest"]["search"] == [["movie", "all"]] and kept["on"] is True
 

@@ -442,7 +442,7 @@ def test_the_host_installs_and_removes_an_addon_and_guests_never_see_addresses(r
                                   cookie=host, csrf=host_csrf, origin=origin)
     assert status == 200 and decode(body)["addon_test"] == {
         "url": STREAMS, "ok": True, "message": (
-            "Example Streams answered. Its manifest says it lists torrents. This checks its manifest only, not its searches.")}
+            "Example Streams passed the manifest check. It says it lists torrents. No search was run.")}
     status, _, _ = rig.request("POST", path, {"addon": {"action": "test", "url": STREAMS}},
                                cookie=guest, csrf=guest_csrf, origin=origin)
     assert status == 403
