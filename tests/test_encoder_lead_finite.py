@@ -68,7 +68,7 @@ def test_a_steady_tv_that_last_reported_at_the_start_starves_only_when_its_lead_
     assert clock.starving(1300.0)  # and the moment the TV says it ran dry
 
 
-def test_a_tv_that_has_not_left_the_start_is_starving_however_long_it_takes(now):
+def test_a_tv_that_has_not_left_the_start_is_starving(now):
     silent = headless_position.StreamClock()
     silent.start(600.0, 7200.0, confirmed=False)
     waiting = [silent, started(seconds=0.0, state="BUFFERING"), started(state="PAUSED")]
@@ -76,6 +76,20 @@ def test_a_tv_that_has_not_left_the_start_is_starving_however_long_it_takes(now)
     now[0] += 1200.0
     stuck.observe({"player_state": "PLAYING", "current_time": 0.0, "status_stamp": 2.0}, True)
     assert all(clock.starving(1300.0) for clock in [*waiting, stuck])
+
+
+def test_a_tv_told_to_play_before_its_first_report_is_starving_until_time_passes_or_it_buffers(now):
+    clock = headless_position.StreamClock()
+    clock.start(600.0, 7200.0, confirmed=False)
+    clock.transport("PAUSED")
+    clock.transport("PLAYING")  # the command was accepted; no picture is proven yet
+    assert clock.starving(20.0)
+    now[0] += 13.0
+    assert not clock.starving(20.0)  # presumed playing: seven seconds in hand
+    now[0] += 2.0
+    assert clock.starving(20.0)  # and never presumed fed for longer than its lead lasts
+    clock.observe({"player_state": "BUFFERING", "current_time": 0.0, "status_stamp": 1.0}, True)
+    assert clock.starving(1300.0)
 
 
 def test_a_pause_at_the_start_and_a_seek_are_judged_from_where_the_tv_now_is(now):

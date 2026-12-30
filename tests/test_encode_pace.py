@@ -290,8 +290,8 @@ def test_a_brief_dip_never_restarts_a_tv_that_last_reported_in_the_first_second(
     clock[0] += 1200.0
     run(port, 0.7, out=1300.0)  # slow for a moment, with 100 seconds in hand
     assert len(log) == 1 and port.pace_view(MEDIA)["rate"] is not None  # said, not restarted
-    clock[0] += 110.0  # still slow, and now the TV has played what it had
-    run(port, 0.7, start=21.0, out=1300.0)
+    clock[0] += 110.0  # still slow, and now the TV has nearly played what it had
+    run(port, 0.1, start=21.0, out=1314.1)
     assert log[-1] == ("start", 1310.5, headless_pace.LIGHTER_QUALITY)
 
 
