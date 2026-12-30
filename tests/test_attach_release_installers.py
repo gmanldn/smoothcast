@@ -331,3 +331,10 @@ def test_attachment_preflight_refuses_bad_local_pairs_before_any_write(github, f
         attach.upload(github, tag=TAG, files=files)
     assert github.calls == []
     assert github.release["assets"] == before
+
+
+def test_binary_checksum_marker_is_supported(github, files):
+    package = next(path for path in files if path.suffix == ".msi")
+    package.with_name(package.name + ".sha256").write_text(f"{ri.digest(package)} *{package.name}\n")
+    attach.upload(github, tag=TAG, files=files)
+    assert not attach.missing_files(github.release, VERSION)
