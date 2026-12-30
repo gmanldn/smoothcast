@@ -58,7 +58,10 @@ class LifecyclePreflightTests(unittest.TestCase):
     def test_developer_environment_not_inherited(self):
         env = smoke.runtime_environment(
             {"PATH": "hostile", "PYTHONPATH": "hostile", "MSYSTEM": "UCRT64",
-             "GI_TYPELIB_PATH": "hostile", "TEMP": "safe"}, Path("/Windows"))
+             "GI_TYPELIB_PATH": "hostile", "TEMP": "safe", "GITHUB_ACTIONS": "true",
+             "RUNNER_ENVIRONMENT": "github-hosted"}, Path("/Windows"))
+        # packaged_cast.py refuses to open the installed app without these two.
+        self.assertEqual((env["GITHUB_ACTIONS"], env["RUNNER_ENVIRONMENT"]), ("true", "github-hosted"))
         self.assertEqual(env["TEMP"], "safe")
         for name in ("PYTHONPATH", "MSYSTEM", "GI_TYPELIB_PATH"):
             self.assertNotIn(name, env)

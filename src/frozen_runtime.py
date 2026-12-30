@@ -37,6 +37,23 @@ def add_homebrew_to_path() -> None:
     os.environ["PATH"] = ":".join([path, *(folder for folder in HOMEBREW_FOLDERS if folder not in known)])
 
 
+def restore_library_path() -> None:
+    """Keep the Linux package's own libraries away from the computer's tools (#10484).
+
+    PyInstaller puts them first on LD_LIBRARY_PATH, which every child inherits: a browser
+    helper, FFmpeg or curl built for a newer OpenSSL then cannot start. This process has
+    already read the variable. Our own programs need it, so the reset flag makes their
+    loader set it again.
+    """
+    if not is_frozen() or not sys.platform.startswith("linux"):
+        return
+    os.environ.pop("LD_LIBRARY_PATH", None)
+    original = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+    if original:
+        os.environ["LD_LIBRARY_PATH"] = original
+    os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+
+
 BUILD_COMMIT_FILE = "build_commit.txt"
 
 

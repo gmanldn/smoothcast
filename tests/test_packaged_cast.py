@@ -1,4 +1,4 @@
-"""The packaged-cast check really casts, and fails when the cast helper is missing (#10484)."""
+"""The packaged-cast check really casts, opens and quits the app, and fails when any of it breaks (#10484)."""
 from pathlib import Path
 import shutil
 import sys
@@ -10,9 +10,113 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import packaged_cast
+from daemon_isolation import guarded
 
 pytestmark = pytest.mark.integration
 needs_tools = pytest.mark.skipif(sys.platform == "win32" or not shutil.which("ffmpeg"), reason="needs POSIX and FFmpeg")
+
+needs_proc = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
+
+# A stand-in app with the same outward behaviour: it starts a service, publishes it and opens the browser.
+APP = """#!{python}
+import http.server, json, os, signal, subprocess, sys, time, webbrowser
+from pathlib import Path
+FAULT = {fault!r}
+port = int(os.environ["SMOOTHCAST_PORTAL_PORT"])
+record = Path(os.environ["XDG_RUNTIME_DIR"], "smoothcast", "core.json")
+
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(500 if FAULT == "broken page" else 200)
+        self.end_headers()
+        self.wfile.write(b"SmoothCast")
+
+def leave(*_):
+    if FAULT == "leaves a helper":
+        subprocess.Popen(["sleep", "60"], start_new_session=True)
+    if FAULT != "leaves its address":
+        record.unlink()
+    os._exit(0)
+
+if sys.argv[1:] == ["--core"]:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN if FAULT == "ignores quit" else leave)
+    record.parent.mkdir(exist_ok=True)
+    server = http.server.HTTPServer(("127.0.0.1", 0 if record.exists() else port), Page)
+    record.write_text(json.dumps(dict(pid=os.getpid())))
+    server.serve_forever()
+if FAULT == "exits with an error":
+    raise SystemExit(1)
+first = not record.exists()
+if first or FAULT == "second service":
+    child = subprocess.Popen([sys.executable, __file__, "--core"], start_new_session=True)
+    while not (record.exists() and str(child.pid) in record.read_text()):
+        time.sleep(0.02)
+if FAULT == "leaks libraries":
+    os.environ["LD_LIBRARY_PATH"] = str(Path(__file__).parent)
+if FAULT != "no browser" and (first or FAULT == "second tab"):
+    webbrowser.open(f"http://127.0.0.1:{{port + (FAULT == 'wrong address')}}/#sc-launch=x")
+"""
+
+
+def app(folder: Path, fault: str = "") -> Path:
+    folder = folder / "sm\u00f8oth cast"
+    folder.mkdir()
+    path = folder / "SmoothCast"
+    path.write_text(APP.format(python=sys.executable, fault=fault), encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+@needs_proc
+def test_opening_twice_and_quitting_passes_for_a_working_app(tmp_path):
+    assert packaged_cast.open_twice_and_quit(app(tmp_path)).endswith("/#sc-launch=x")
+
+
+@needs_proc
+@pytest.mark.parametrize("fault, problem", [
+    ("exits with an error", r"first start did not finish properly \(exit 1\)"),
+    ("no browser", "opened 0 times"),
+    ("wrong address", "wrong address"),
+    ("broken page", "page does not answer"),
+    ("leaks libraries", "app's own libraries"),
+    ("second service", "second start replaced"),
+    ("second tab", "opened another tab"),
+    ("ignores quit", "still running after it was quit"),
+    ("leaves a helper", "still running after it was quit"),
+    ("leaves its address", "left its address behind"),
+])
+def test_each_fault_in_opening_or_quitting_fails_the_check(tmp_path, monkeypatch, fault, problem):
+    monkeypatch.setattr(packaged_cast, "QUIT_WAIT", 1.0)
+    boxes, sandbox = [], packaged_cast.e2e.Sandbox
+    monkeypatch.setattr(packaged_cast.e2e, "Sandbox", lambda: boxes.append(sandbox()) or boxes[-1])
+    with pytest.raises(packaged_cast.CastFailed, match=problem):
+        packaged_cast.open_twice_and_quit(app(tmp_path, fault))
+    assert packaged_cast.e2e.live_processes(boxes[0].root) == []  # a failed check cleans up too
+
+
+@needs_proc
+def test_the_real_service_opens_once_is_reused_and_quits(tmp_path, monkeypatch):
+    sandbox = packaged_cast.e2e.Sandbox
+    monkeypatch.setattr(packaged_cast.e2e, "Sandbox", lambda: guarded(sandbox()))
+    # The start itself carries no test flag, as in a package; the service gets it back, so it scans nothing.
+    hermetic = ("import daemon_launch\nreal = daemon_launch.launch_environment\n"
+                "daemon_launch.launch_environment = lambda *a, **k: {**real(*a, **k), 'SMOOTHCAST_TEST_CONTEXT': '1'}")
+    assert "/#sc-launch=" in packaged_cast.open_twice_and_quit(program(tmp_path, hermetic))
+
+
+def test_the_app_is_opened_only_on_a_hosted_machine(tmp_path, monkeypatch, capsys):
+    done = []
+    monkeypatch.setattr(packaged_cast, "cast", lambda program: done.append("cast"))
+    monkeypatch.setattr(packaged_cast, "open_twice_and_quit", lambda program: done.append("open"))
+    for name in ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT"):
+        monkeypatch.delenv(name, raising=False)
+    target = str(program(tmp_path))
+    assert packaged_cast.main([target]) == 1 and done == []
+    assert "use --cast-only here" in capsys.readouterr().err
+    assert packaged_cast.main([target, "--cast-only"]) == 0 and done == ["cast"]
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "github-hosted")
+    assert packaged_cast.main([target]) == 0 and done == ["cast", "cast", "open"]
 
 
 def program(folder: Path, extra: str = "") -> Path:
