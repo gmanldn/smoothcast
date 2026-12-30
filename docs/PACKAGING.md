@@ -148,6 +148,12 @@ SHA-256 verification, noninteractive `msiexec` argv, and a deadline that treats
 `3010`/`1641` as *not qualified* rather than success. Nothing opens a GUI,
 touches a receiver or changes the firewall.
 
+Each stage has its own time limit (`scripts/ci/stage_watchdog.py`). A stage that fails
+or times out writes the list of running processes and window titles, and only processes
+the check started are stopped. The evidence is uploaded as `*.progress.log` and
+`*.processes.log`. There is no automatic retry. If the hosted machine itself is lost,
+nothing can be uploaded; GitHub then shows the job as cancelled with no log.
+
 `build_windows_msi.py --fixture-version X.Y.Z` builds temporary A/B fixtures
 with an increasing ProductVersion and the same permanent UpgradeCode **without
 editing `src/version.py`**; fixtures are never published.

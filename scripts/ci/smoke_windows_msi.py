@@ -23,12 +23,14 @@ from pathlib import PurePosixPath
 from msi_install_contract import (
     InstallerError, installer_command, run_installer, source_commit, verify_candidate,
 )
+import stage_watchdog
 import windows_payload
 from verify_frozen_artifact import ROOT, check_project_legal
 
 _WINDOWS_DEVICE = re.compile(
     r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])", re.IGNORECASE
 )
+FAILURES = (InstallerError, OSError, subprocess.SubprocessError, stage_watchdog.StageTimeout)
 
 
 def candidate_from(directory: Path) -> tuple[Path, str, str]:
@@ -243,6 +245,10 @@ def _keep_logs(source: Path, destination: Path) -> None:
             pass
 
 
+# Seconds. A normal run takes about 80 in all; the workflow step allows 16 minutes.
+INSTALLER, CHECKS, MEDIA, FILM, TOTAL = 240, 120, 200, 300, 780
+
+
 def smoke(directory: Path, report: Path) -> None:
     steps: dict[str, str] = {"preflight": "pending", "payload_parity": "pending",
                              "media": "pending", "cast": "pending", "missing_media_reported": "pending"}
@@ -254,12 +260,23 @@ def smoke(directory: Path, report: Path) -> None:
         "offline_vm": "untested", "steps": steps,
     }
     report.parent.mkdir(parents=True, exist_ok=True)
+
+    def save() -> None:
+        report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+
+    def stage_failed(stage: str) -> None:
+        """Record the failure at once: the check may be ended before it can clean up."""
+        evidence.update(result="fail", failed_stage=stage)
+        save()
+
+    stages = stage_watchdog.Stages(report, total=TOTAL, failed=stage_failed)
     try:
-        require_disposable(dict(os.environ), platform.system())
-        msi, digest, version = candidate_from(directory)
-        evidence["version"] = version
-        evidence["sha256"] = digest
-        manifest = _verified_payload_manifest(directory, version)
+        with stages.stage("check the candidate", CHECKS):
+            require_disposable(dict(os.environ), platform.system())
+            msi, digest, version = candidate_from(directory)
+            evidence["version"] = version
+            evidence["sha256"] = digest
+            manifest = _verified_payload_manifest(directory, version)
         steps["preflight"] = "pass"
         steps["payload_parity"] = "pending"
         windows = Path(os.environ["SystemRoot"]).resolve(strict=True)
@@ -279,36 +296,41 @@ def smoke(directory: Path, report: Path) -> None:
             try:
                 for operation in ("install", "repair", "uninstall"):
                     # Reverify bytes immediately before every operation.
-                    verify_candidate(msi, digest)
-                    run_installer(installer_command(executable, operation, msi,
-                                                    root / (operation + ".log")), timeout=300)
+                    with stages.stage(operation, INSTALLER):
+                        verify_candidate(msi, digest)
+                        run_installer(installer_command(executable, operation, msi,
+                                                        root / (operation + ".log")), timeout=300)
                     if operation == "uninstall":
                         if install.exists() or shortcut.exists():
                             raise InstallerError("MSI uninstall left app-owned installation or shortcut")
                     else:
                         if not all(p.is_file() for p in (cli, gui, shortcut)):
                             raise InstallerError("installed executable or Start Menu shortcut missing")
-                        check_installed_payload(install, manifest)
-                        steps["payload_parity"] = "pass"
-                        check_installed_package(cli, version, env, root)
-                        evidence["media"] = check_installed_media(cli, env, root)
+                        with stages.stage(f"check the files after {operation}", CHECKS):
+                            check_installed_payload(install, manifest)
+                            steps["payload_parity"] = "pass"
+                            check_installed_package(cli, version, env, root)
+                        with stages.stage(f"convert a film after {operation}", MEDIA):
+                            evidence["media"] = check_installed_media(cli, env, root)
                         steps["media"] = "pass"
                         current = hashlib.sha256(cli.read_bytes()).hexdigest()
                         if operation == "install":
-                            check_installed_cast(install / "SmoothCast.exe", env, root)
+                            with stages.stage("cast a film", FILM):
+                                check_installed_cast(install / "SmoothCast.exe", env, root)
                             steps["cast"] = "pass"
                             original = current
-                            check_missing_media_is_reported(cli, env, root)
+                            with stages.stage("report a missing tool", MEDIA):
+                                check_missing_media_is_reported(cli, env, root)
                             steps["missing_media_reported"] = "pass"
                             cli.unlink()
                             (install / "_internal" / "legal" / "LICENSE").unlink()
                         elif current != original:
                             raise InstallerError("repair did not restore original CLI bytes")
                     steps[operation] = "pass"
-            except (InstallerError, OSError, subprocess.SubprocessError):
+            except FAILURES:
                 _keep_logs(root, report.parent)
                 raise
-    except (InstallerError, OSError, subprocess.SubprocessError):
+    except FAILURES:
         if steps["preflight"] == "pending":
             steps["preflight"] = "fail"
         evidence["result"] = "fail"
@@ -316,7 +338,8 @@ def smoke(directory: Path, report: Path) -> None:
     else:
         evidence["result"] = "pass"
     finally:
-        report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+        save()
+        stages.close()
 
 
 def main() -> int:
@@ -327,7 +350,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         smoke(args.candidate_dir, args.report)
-    except (InstallerError, OSError, subprocess.SubprocessError) as exc:
+    except FAILURES as exc:
         print(f"MSI lifecycle failed: {exc}", file=sys.stderr)
         return 1
     return 0
