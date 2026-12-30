@@ -19,6 +19,7 @@ import superquiz_generators
 import superquiz_languages
 import superquiz_party
 import superquiz_providers
+import superquiz_visual
 
 VERSION = "2.0.0-sc2"
 DEFAULT_QUESTION_COUNT = 12
@@ -385,16 +386,7 @@ def _room_question_batch(
                 question["explanation"] = f"{number}. {question['answer']} — {question.get('explanation', '')}"
                 question["answer"] = str(number)
         if kind == "short_answer" and question["category"] == "Link Three":
-            # "bird" or "clouds" is as good as our own name for the group, so ask for a number.
-            # The list goes in the title: quizClue draws every later part as a clue tile.
-            choices = [question["answer"], *question["incorrect_answers"]]
-            random.SystemRandom().shuffle(choices)
-            title, *clues = question["question"].split(" · ")
-            labels = " / ".join(f"{i}. {name}" for i, name in enumerate(choices, 1))
-            question["question"] = " · ".join([f"{title} Type the number: {labels}", *clues])
-            number = str(choices.index(question["answer"]) + 1)
-            question["explanation"] = f"{number}. {question.get('explanation', '')}"
-            question["answer"] = number
+            superquiz_visual.ask_for_number(question)
         result.append(question)
     return result
 

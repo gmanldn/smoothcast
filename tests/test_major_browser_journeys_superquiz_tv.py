@@ -205,8 +205,7 @@ def test_a_reveal_shows_whole_answers_on_the_tv_and_the_finale_fits_a_phone(quie
         tv.page.locator(".has-board .tile.right .who").get_by_text("Uma").wait_for()
         assert tv.page.locator(".tile.right").inner_text().count(cards[0]["answer"]) == 1
         assert tv.page.evaluate(CUT_ANSWERS) == []
-        explanation = tv.page.locator(".explain").bounding_box()
-        assert explanation["y"] + explanation["height"] <= 720
+        assert tv.page.locator(".explain").evaluate("(el) => el.getBoundingClientRect().bottom <= innerHeight")
 
         for _ in range(2):                                   # on to the last question, without the reading pause
             with store._lock:
