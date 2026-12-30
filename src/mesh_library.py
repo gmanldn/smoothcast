@@ -19,6 +19,7 @@ from urllib.parse import urlencode, urlsplit
 import cache_policy
 import egress
 import federated_search
+import house_evict
 import house_fetch
 import lan_budget
 import library_browse
@@ -355,17 +356,27 @@ class MeshLibrary:
         candidates = [source] + [s for s in self.remote_sources(key) if s["origin"] != source["origin"]]
         failure: house_fetch.FetchError | None = None
         admit = self._budget.admit if self._budget is not None else None
+        unreadable: dict[Path, str] = {}  # saved copies already asked about in this request
         for candidate in candidates:
+            name = candidate.get("name") or "another computer"
+            copy = functools.partial(
+                house_fetch.fetch, candidate["url"], key, self.cache_dir,
+                suffix=destination_suffix if destination_suffix is not None else candidate["suffix"],
+                cancelled=cancelled, admit_read=admit,
+                progress=(lambda have, total, name=name: progress(have, total, name))
+                if progress is not None else None)
             try:
-                name = candidate.get("name") or "another computer"
                 if progress is not None:
                     progress(None, None, name)
-                path = house_fetch.fetch(candidate["url"], key, self.cache_dir,
-                                         suffix=destination_suffix if destination_suffix is not None else candidate["suffix"],
-                                         cancelled=cancelled,
-                                         admit_read=admit,
-                                         progress=(lambda have, total: progress(have, total, name))
-                                         if progress is not None else None)
+                try:
+                    path = copy()
+                except house_fetch.Unreadable as exc:
+                    if exc.path not in unreadable:
+                        unreadable[exc.path] = house_evict.discard_unreadable(
+                            exc.path, keep if callable(keep) else lambda: keep or set())
+                    if unreadable[exc.path]:
+                        raise house_fetch.FetchError(unreadable[exc.path]) from exc
+                    path = copy()
             except house_fetch.FetchError as exc:
                 if cancelled():
                     raise

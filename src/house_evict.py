@@ -37,6 +37,49 @@ def _unlink_unclaimed(path: Path) -> bool:
         return True
 
 
+UNREADABLE_TRIES = 3             # separate requests that could not read a copy before it is replaced
+UNREADABLE_GAP = 5.0             # presses closer together than this meet the same brief fault
+_unreadable: dict[str, tuple[int, float]] = {}  # path -> (failed requests, time of the last one)
+_replaced: set[str] = set()      # removed as unreadable, and not read successfully since
+
+
+def readable(path: Path) -> None:
+    """``path`` was read in full: forget any earlier trouble with it."""
+    if _unreadable or _replaced:
+        name = os.path.realpath(path)
+        _unreadable.pop(name, None)
+        _replaced.discard(name)
+
+
+def discard_unreadable(path: Path, keep: Callable[[], set[str] | None]) -> str:
+    """Remove a copy that keeps failing to be read; "" once it has gone, else why it stays (#10351).
+
+    One call per request to copy the film. A copy in use, or that may be, is never removed.
+    """
+    problem = "The saved copy of that film could not be read"
+    name, now = os.path.realpath(path), time.monotonic()
+    count, last = _unreadable.get(name, (0, -UNREADABLE_GAP))
+    if now - last >= UNREADABLE_GAP:
+        count, last = count + 1, now
+        _unreadable[name] = (count, last)
+    if name in _replaced:
+        return problem + (", although it was copied again. The disk that keeps these copies may be failing; "
+                          "check it on the SmoothCast computer.")
+    if count < UNREADABLE_TRIES:
+        return problem + ". Try again in a moment. If it keeps failing, SmoothCast will copy the film again."
+    held = keep()
+    if held is not None and name in {os.path.realpath(p) for p in held}:
+        return problem + ", and it is still playing or in Up Next. Remove it from Up Next, then add it again."
+    try:
+        if held is None or not _unlink_unclaimed(path):
+            return problem + ", and SmoothCast can't tell yet whether it is in use. Try again in a few minutes."
+    except OSError:
+        return problem + " or removed. The disk that keeps these copies may be failing; check it on the SmoothCast computer."
+    del _unreadable[name]
+    _replaced.add(name)
+    return ""
+
+
 def evict(dest_dir: Path, budget_bytes: int,
           keep: set[str] | Callable[[], set[str] | None] | None = None,
           over: Callable[[bool], None] | None = None) -> list[str]:

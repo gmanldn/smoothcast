@@ -26,11 +26,22 @@ from house_verify import FetchError, Interrupted
 import store
 
 CHUNK = 1024 * 1024
+DISK_FAULTS = (errno.EIO, errno.EROFS)  # from this computer's disk, never from a socket
+DISK_FAILING = ("The disk that keeps copies from other computers may be failing; "
+                "check it on the SmoothCast computer.")
 TIMEOUT = 10.0
 MIN_FREE_BYTES = 1024 * 1024 * 1024
 FREE_CHECK_BYTES = 64 * CHUNK    # how often a copy in progress looks at free disk again
 _RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+)")
 _SAFE_SUFFIX = re.compile(r"\.[A-Za-z0-9]{1,5}")
+
+
+class Unreadable(FetchError):
+    """The copy already saved here could not be read, so no other computer can help."""
+
+    def __init__(self, message: str, path: Path) -> None:
+        super().__init__(message)
+        self.path = path
 
 
 def cache_path(dest_dir: Path, key: str, suffix: str) -> Path:
@@ -43,7 +54,7 @@ def cache_path(dest_dir: Path, key: str, suffix: str) -> Path:
 def cached(dest_dir: Path, key: str, suffix: str) -> Path | None:
     """The verified cached copy, or None. A copy whose contents differ is removed.
 
-    One that cannot be read is kept, because the fault may pass: that raises FetchError (#10334).
+    One that cannot be read is kept, because the fault may pass: that raises Unreadable (#10334).
     """
     path = cache_path(dest_dir, key, suffix)
     if not path.is_file():
@@ -53,8 +64,9 @@ def cached(dest_dir: Path, key: str, suffix: str) -> Path | None:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise FetchError("The saved copy of that film could not be read.") from exc
+        raise Unreadable("The saved copy of that film could not be read.", path) from exc
     if verified:
+        house_evict.readable(path)
         if not house_evict.claim(path):
             return None
         # LRU maintenance is advisory: a failed timestamp update does not
@@ -204,6 +216,8 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
             if getattr(exc, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
                 house_verify.discard(part)  # retrying cannot help, and the partial holds the space
                 raise FetchError("There isn't enough free disk space to copy that file.") from exc
+            if getattr(exc, "errno", None) in DISK_FAULTS:  # waiting for the other computer cannot help
+                raise FetchError("The copy could not be saved. " + DISK_FAILING) from exc
             if attempt == 3:
                 raise Interrupted("The copy was interrupted; try again when the other "
                                  "computer is reachable.") from exc
@@ -219,6 +233,6 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
             house_verify.discard(part)
             raise FetchError("The file changed on the other computer; search again.")
     except OSError as exc:
-        raise FetchError("The copied file could not be read.") from exc
+        raise FetchError("The copied file could not be read. " + DISK_FAILING) from exc
     house_verify.verify(url, key, part, connect)
     return _publish_verified(part, final, cancelled)
