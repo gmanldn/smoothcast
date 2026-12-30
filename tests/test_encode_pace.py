@@ -9,12 +9,15 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import cast_receiver_port  # noqa: E402
 import encode_pace  # noqa: E402
 import headless_owner as ho  # noqa: E402
 import headless_pace  # noqa: E402
+import headless_position  # noqa: E402
 import headless_portal as hp  # noqa: E402
 
 MEDIA = str(Path("/media/film.mkv"))
@@ -217,7 +220,27 @@ def make_owner(monkeypatch, **kwargs):
     return owner, port, log
 
 
-def test_the_owner_restarts_a_slow_item_once_at_its_position(monkeypatch):
+@pytest.fixture
+def clock(monkeypatch):
+    """The stream clock's own time: it moves only when a test says so."""
+    now = [1000.0]
+    monkeypatch.setattr(headless_position, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    return now
+
+
+@pytest.mark.parametrize("last_word", [None, {"player_state": "BUFFERING", "current_time": 0.0}])
+def test_the_lighter_picture_starts_where_the_film_is_not_at_the_last_report(monkeypatch, clock, last_word):
+    """A TV playing steadily reports nothing, so its last report can be many minutes old (#9085)."""
+    owner, port, log = make_owner(monkeypatch)
+    port.observe({"player_state": "PLAYING", "current_time": 10.0}, True)
+    clock[0] += 1200.0
+    if last_word is not None:
+        port.observe(last_word, True)  # a rebuffer placeholder is not a place either
+    run(port, 0.7, out=1200.0)  # the encoder ends four seconds ahead: nearly dry
+    assert log[-1] == ("start", 1210.0, headless_pace.LIGHTER_QUALITY)
+
+
+def test_the_owner_restarts_a_slow_item_once_at_its_position(monkeypatch, clock):
     owner, port, log = make_owner(monkeypatch)
     changed = []
     owner.on_change = lambda: changed.append(True)
@@ -250,7 +273,7 @@ def test_the_owner_never_overrides_a_pause_a_stop_or_a_newer_play(monkeypatch):
     assert log[-1] == ("start", 0.0, "high")
 
 
-def test_a_dip_while_the_receiver_is_well_fed_never_restarts_until_it_runs_dry(monkeypatch):
+def test_a_dip_while_the_receiver_is_well_fed_never_restarts_until_it_runs_dry(monkeypatch, clock):
     owner, port, log = make_owner(monkeypatch)
     port.observe({"player_state": "PLAYING", "current_time": 5.0}, True)
     run(port, 0.5, out=60.0)  # a busy host mid-film: slow, but a minute is already encoded
