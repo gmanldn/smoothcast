@@ -333,7 +333,7 @@ class RoomStore:
         """
         with self._lock:
             room = self._room_locked(code)
-            if host_token and secrets.compare_digest(room["host_token"], str(host_token)):
+            if self._is_host(room, host_token):
                 inviter = room["players"].get(room.get("host_player_id"), {})
             elif player_id and player_id in room["players"]:
                 inviter = room["players"][player_id]
@@ -501,7 +501,7 @@ class RoomStore:
     def snapshot(self, code: str, *, player_id: str = "", host_token: str = "") -> dict[str, Any]:
         with self._lock:
             room = self._room_locked(code)
-            is_host = bool(host_token and secrets.compare_digest(room["host_token"], host_token))
+            is_host = self._is_host(room, host_token)
             if not is_host and player_id not in room["players"]:
                 raise ValueError("Join this room to see the game")
             self._expire_locked(room)
@@ -590,8 +590,7 @@ class RoomStore:
         """
         with self._lock:
             room = self._room_locked(code)
-            is_host = bool(host_token) and secrets.compare_digest(
-                room["host_token"].encode(), str(host_token).encode())
+            is_host = self._is_host(room, host_token)
             player = room["players"].get(player_id) if player_id else None
             if not is_host and player is None:
                 raise PermissionError("Join this room to review the round")
@@ -634,8 +633,13 @@ class RoomStore:
         return room
 
     @staticmethod
-    def _authorize_host(room: dict[str, Any], token: str) -> None:
-        if not token or not secrets.compare_digest(room["host_token"], str(token)):
+    def _is_host(room: dict[str, Any], token: str) -> bool:
+        """Compared as bytes: ``compare_digest`` raises on text outside ASCII."""
+        return bool(token) and secrets.compare_digest(
+            room["host_token"].encode(), str(token).encode("utf-8", "replace"))
+
+    def _authorize_host(self, room: dict[str, Any], token: str) -> None:
+        if not self._is_host(room, token):
             raise PermissionError("Host access required")
 
     def _snapshot(self, room: dict[str, Any], *, is_host: bool, viewer_player_id: str = "") -> dict[str, Any]:
