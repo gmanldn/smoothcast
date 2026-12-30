@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 import link_sandbox_probe as probe
+import link_ubuntu_limit
 
 
 @pytest.fixture
@@ -212,7 +213,7 @@ def test_a_refused_probe_names_ubuntus_namespace_limit_only_when_it_is_on(monkey
     launcher.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     launcher.chmod(0o755)
     setting = tmp_path / "setting"
-    monkeypatch.setattr(probe, "_USERNS_LIMIT", setting)
+    monkeypatch.setattr(link_ubuntu_limit, "_USERNS_LIMIT", setting)
     for value, named in ((None, False), ("0\n", False), ("1\n", True)):
         if value is not None:
             setting.write_text(value, encoding="ascii")

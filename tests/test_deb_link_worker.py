@@ -3,6 +3,9 @@ import json
 from pathlib import Path
 import subprocess
 
+import link_provision
+import link_sandbox_probe
+import paths
 import pytest
 import yaml
 
@@ -91,3 +94,119 @@ def test_missing_recommends_fail_but_later_steps_still_report(tmp_path):
     assert report["steps"]["recommends_by_default"] == "fail" and "aria2" in report["details"]["recommends_by_default"]
     assert any(call[-2:] == ["-y", "aria2"] for call in calls) and "apt" in report["refusals"]
     assert report["steps"]["peer_worker_qualified"] == "pass" and not report["ok"]
+
+
+UBUNTU = ("ubuntu-26.04", "ubuntu-24.04")
+
+
+@pytest.fixture
+def ubuntu(tmp_path, monkeypatch):
+    """A simulated Ubuntu: what the system denies, what the app says and what it leaves behind."""
+    monkeypatch.setattr(worker, "kernel_facts", lambda: {worker.LIMIT: state["setting"]})
+    state = {"setting": "1", "unshare": worker.UNSHARE_DENIED, "launcher": worker.UNSHARE_DENIED,
+             "cast": 0, "leaves": None, "exit": 1, "says": None}
+
+    def make(target):
+        search, installed, home = target == "ubuntu-26.04", {"value": True}, tmp_path / "home"
+        config = home / ".config" / paths.APP_DIR
+        state.setdefault("bwrap", "" if search else worker.BWRAP_DENIED)
+
+        def done(args, error="", out="", code=None):
+            return subprocess.CompletedProcess(args, (1 if error else 0) if code is None else code, out, error)
+
+        def app(args, mode):
+            if mode == "--setup-http" and search and installed["value"]:
+                config.mkdir(parents=True, exist_ok=True)
+                (config / "link-sandbox").write_text("wrapper")
+                (config / "link-qualification.json").write_text("receipt")
+                return done(args, out=json.dumps(GOOD))
+            if mode == "--setup-http" and not installed["value"]:
+                return done(args, out=json.dumps({"repair": "install bubblewrap"}), code=1)
+            text = worker.NOTHING if installed["value"] and not search else (
+                worker.NO_DOWNLOADS + (worker.SEARCH_WORKS if installed["value"] else ""))
+            if state["leaves"]:
+                config.mkdir(parents=True, exist_ok=True)
+                (config / state["leaves"]).write_text("half set up")
+            return done(args, out=json.dumps({"setup": "unsupported_or_failed", "repair": state["says"] or text}),
+                        code=state["exit"])
+
+        def run(args, env=None):
+            if "apt-get" in args and "install" in args:
+                installed["value"] = "--no-install-recommends" not in args
+            if args[0] == "dpkg-deb":
+                return done(args, out="aria2, bubblewrap")
+            if args[0] == "dpkg-query":
+                return done(args, out="install ok installed" if installed["value"] else "")
+            if args[0] == worker.APP:
+                return app(args, args[2])
+            if args[0] in ("unshare", "bwrap"):
+                return done(args, state[args[0]])
+            if any("link_sandbox_peer.py" in part for part in args):
+                return done(args, state["launcher"])
+            if any("link_sandbox_bwrap.py" in part for part in args):
+                return done(args, state["bwrap"])
+            if str(worker.PACKAGED_CAST) in args:
+                return done(args, code=state["cast"])
+            return done(args)
+        (tmp_path / "work").mkdir()
+        check = worker.LinkWorker(tmp_path / "x.deb", tmp_path / "work", target=target, run=run)
+        check.env["HOME"] = str(home)
+        check.files_are_root_owned = lambda: None
+        return check.execute()
+    return make, state
+
+
+@pytest.mark.parametrize("target", UBUNTU)
+def test_ubuntus_known_refusal_passes_and_claims_nothing_more(ubuntu, target):
+    report = ubuntu[0](target)
+    assert report["ok"], report["details"]
+    assert tuple(report["steps"]) == worker.TARGET_STEPS[target]
+    assert not any("peer_worker_qualified" in step or "local_files" in step for step in report["steps"])
+    assert ("http_worker_qualified" in report["steps"]) is (target == "ubuntu-26.04")
+    assert "Operation not permitted" in report["refusals"]["link_sandbox_peer.py"]
+
+
+@pytest.mark.parametrize("target", UBUNTU)
+@pytest.mark.parametrize("change, step, detail", [
+    ({"unshare": "unshare: unshare failed: No space left on device"}, "ubuntu_limit_is_the_known_one", "another reason"),
+    ({"launcher": "Peer isolation refused: FileNotFoundError"}, "peer_worker_refused_by_ubuntu", "another reason"),
+    ({"says": "install slirp4netns"}, "peer_worker_refused_by_ubuntu", "did not give Ubuntu's limit"),
+    ({"exit": 0}, "peer_worker_refused_by_ubuntu", "did not give Ubuntu's limit"),
+    ({"leaves": "link-sandbox"}, "peer_worker_refused_by_ubuntu", "launcher"),
+    ({"cast": 1}, "casting_still_works", "packaged cast"),
+    ({"setting": "0"}, "ubuntu_limit_is_the_known_one", "out of date"),
+    ({"unshare": ""}, "ubuntu_limit_is_the_known_one", "out of date"),
+    ({"launcher": ""}, "peer_worker_refused_by_ubuntu", "out of date"),
+])
+def test_any_other_ubuntu_outcome_fails(ubuntu, target, change, step, detail):
+    make, state = ubuntu
+    state.update(change)
+    report = make(target)
+    assert not report["ok"] and detail in report["details"][step]
+
+
+def test_search_working_on_2404_is_noticed(ubuntu):
+    make, state = ubuntu
+    state["bwrap"] = ""
+    report = make("ubuntu-24.04")
+    assert "out of date" in report["details"]["ubuntu_limit_is_the_known_one"]
+    assert "out of date" in report["details"]["http_worker_refused_by_ubuntu"]
+
+
+def test_search_refused_on_2604_fails(ubuntu):
+    make, state = ubuntu
+    state["bwrap"] = worker.BWRAP_DENIED
+    assert "magnet search cannot" in make("ubuntu-26.04")["details"]["ubuntu_limit_is_the_known_one"]
+
+
+def test_the_check_looks_for_the_files_the_app_really_writes(monkeypatch):
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)  # as in the check's own environment
+    names = {link_provision.wrapper_path().name, link_sandbox_probe.cache_path().name}
+    assert names == set(worker.LAUNCHER_FILES)
+    assert paths.config_dir(Path("/home/x")).is_relative_to("/home/x/.config")
+
+
+def test_each_target_states_its_own_expectation():
+    assert worker.TARGET_STEPS["debian-13"] == worker.STEPS  # in full
+    with pytest.raises(KeyError):
+        worker.LinkWorker(Path("x.deb"), Path("."), target="ubuntu-28.04")

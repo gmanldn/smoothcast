@@ -12,6 +12,7 @@ loopback: no window, no network discovery and no real receiver.
 from __future__ import annotations
 
 import argparse
+import faulthandler
 from pathlib import Path
 import subprocess
 import sys
@@ -129,4 +130,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    faulthandler.dump_traceback_later(240)  # if it is stuck, say where before a caller stops it
     raise SystemExit(main())
