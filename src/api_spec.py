@@ -68,7 +68,7 @@ PATHS: dict[str, dict] = {
                     tag="settings")},
     "/api/settings/magnets": {
         "get": _op("Read host magnet settings: addons, trackers and their measurements", tag="settings"),
-        "post": _op("Save host magnet settings, or install, switch or remove one addon", csrf=True, method_body="MagnetSettings", tag="settings")},
+        "post": _op("Save host magnet settings, change one addon or indexer, or test the DHT", csrf=True, method_body="MagnetSettings", tag="settings")},
     "/api/settings/tmdb": {
         "get": _op("Read whether an optional TMDB key is configured (never the key)", tag="settings"),
         "post": _op("Set or clear the optional TMDB key (write-only, host only)", csrf=True,
@@ -516,7 +516,7 @@ SCHEMAS = {
         "q": {"type": "string", "minLength": 1, "maxLength": 200},
         "offset": {"type": "integer", "minimum": 0, "maximum": 90}}},
     "MagnetSettings": {"type": "object", "additionalProperties": False,
-        "description": "Either every setting (dht, webtorrent, result_limit, trackers) or one addon action alone.",
+        "description": "Every setting (dht, webtorrent, result_limit, trackers), or one addon action, indexer action or DHT test alone. An indexer key is write-only.",
         "properties": {
             "dht": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
             "result_limit": {"type": "integer", "minimum": 1, "maximum": 50},
@@ -526,7 +526,16 @@ SCHEMAS = {
                               "additionalProperties": {"type": "boolean"}},
             "addon": {"type": "object", "additionalProperties": False, "required": ["action", "url"], "properties": {
                 "action": {"type": "string", "enum": ["install", "remove", "switch", "test"]},
-                "url": {"type": "string", "maxLength": 2048}, "on": {"type": "boolean"}}}}},
+                "url": {"type": "string", "maxLength": 2048}, "on": {"type": "boolean"}}},
+            "test_dht": {"type": "boolean"},
+            "indexer": {"type": "object", "additionalProperties": False, "required": ["action"], "properties": {
+                "action": {"type": "string", "enum": ["save", "test", "switch", "sites", "categories", "remove"]},
+                "kind": {"type": "string", "enum": ["prowlarr", "torznab"]},
+                "sites": {"type": "array", "maxItems": 100, "items": {"type": "integer"}},
+                "id": {"type": "string", "maxLength": 16}, "name": {"type": "string", "maxLength": 40},
+                "address": {"type": "string", "maxLength": 512}, "key": {"type": "string", "maxLength": 256},
+                "on": {"type": "boolean"},
+                "categories": {"type": "array", "maxItems": 5, "items": {"type": "integer"}}}}}},
     "TmdbKey": {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {
         "key": {"type": "string", "maxLength": 64}}},
     "FindSuggest": {"type": "object", "required": ["q"], "properties": {

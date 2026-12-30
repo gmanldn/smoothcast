@@ -1,6 +1,7 @@
 """Host magnet settings: peer discovery, the owner's trackers and the result limit.
 
-Where magnet results come from is the host's addon list (``stremio_addons``).
+Where magnet results come from is the host's addon list (``stremio_addons``)
+and their own indexers (``indexers``, #10479).
 This module holds only what applies to every download on this computer.
 """
 from __future__ import annotations
@@ -8,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import find_extras
+import indexers
 import owner_trackers
 import paths
 import stremio_addons
@@ -216,9 +218,9 @@ def tracker_options(policy: dict, extra=()) -> list[str]:
 
 
 def settings_snapshot() -> dict:
-    """The host's view. It holds addon addresses, so it is never sent to a guest."""
+    """The host's view. It holds addon and indexer addresses, so it is never sent to a guest."""
     policy = Policy().read()
-    return {"policy": policy, "addons": stremio_addons.snapshot(),
+    return {"policy": policy, "addons": stremio_addons.snapshot(), "indexers": indexers.snapshot(),
             "find_features": find_extras.Features().read(), "find_daily": find_extras.snapshot(),
             "defaults": {**DEFAULT_POLICY, "trackers": list(RECOMMENDED_TRACKERS)},
             "tracker_limit": MAX_TRACKERS,

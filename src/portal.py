@@ -2622,6 +2622,19 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._error(503, str(exc) or "Could not save the addon list.")
                 return self._send(200, {"ok": True, **magnet_sources.settings_snapshot(),
                                         **({"addon_test": tested} if tested else {})})
+            if isinstance(body, dict) and set(body) == {"indexer"}:   # one indexer action, saved at once (#10479)
+                import indexers
+                try:
+                    tested = indexers.change(body["indexer"])
+                except ValueError as exc:
+                    return self._error(400, str(exc))
+                except OSError as exc:
+                    return self._error(503, str(exc))
+                return self._send(200, {"ok": True, **magnet_sources.settings_snapshot(),
+                                        **({"indexer_test": tested} if tested else {})})
+            if isinstance(body, dict) and body == {"test_dht": True}:
+                import tracker_probe
+                return self._send(200, {"ok": True, "dht_test": tracker_probe.dht_check()})
             test = isinstance(body, dict) and body.get("test_trackers") is True
             try:
                 saved = magnet_sources.save_settings(body)
@@ -2801,7 +2814,12 @@ class _Handler(BaseHTTPRequestHandler):
                         host=self.server.session_key_is_host(owner)):
                     return self._error(403, "This action requires the room:write capability",
                                        code="portal.missing_capability")
-                job_id = jobs.submit(owner, body.get("url"), body.get("request_id"), cast=cast)
+                url = body.get("url")
+                if isinstance(url, str) and url.startswith("file-"):   # an indexer result with only a .torrent (#10479)
+                    if not jobs.capabilities().get("magnet"):
+                        return self._error(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
+                    url = torrent_intake.listed(url)
+                job_id = jobs.submit(owner, url, body.get("request_id"), cast=cast)
                 return self._send(202, {"ok": True, "id": job_id,
                                         "message": "Download accepted; Up Next updates when the media is ready"})
             except link_acquisition.LinkError as exc:

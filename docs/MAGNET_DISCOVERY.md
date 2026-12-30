@@ -1,4 +1,4 @@
-# Magnet discovery: reviewed open-media sources and Stremio addons
+# Magnet discovery: reviewed open-media sources, Stremio addons and the host's own indexers
 
 Owner decision, 28 December 2026 (#10379): restore reviewed authorised sources alongside host-installed Stremio addons, superseding the addon-only restriction of 26 December. Initial restoration: WebTorrent’s four pinned Blender open films. Internet Archive and additional reviewed providers require separate licence-aware qualification.
 
@@ -9,6 +9,24 @@ The host installs an addon by pasting its install link (`https://…/manifest.js
 Only public HTTPS addresses on the default port are accepted: no credentials, query or fragment, no private or local names. Syntax validation is not an egress boundary; isolation is still the qualified launcher's job.
 
 An install link can carry its owner's own key. Addresses are therefore host-only: they appear in the host settings reply and nowhere else, and the row a guest sees names the addon, never its address. SmoothCast does not choose or check what an addon lists; the settings text says so.
+
+## Indexers
+
+Owner decision, 29 December 2026 (#10479): a host can connect their own indexers again, reversing the addon-only part of the 26 December decision (#9462). The rest of it stands: SmoothCast ships knowing no indexer, site list or managed tracker list.
+
+**Prowlarr** (owner request, 30 December 2026) needs only the address the browser shows and the API key. `src/prowlarr.py` reads the sites from `GET /api/v1/indexer`, keeps their number, name and capabilities and drops the rest, because that answer also holds each site's sign-in settings. Each ticked site is then asked at `/{id}/api`. The key goes in the `X-Api-Key` header, never in a URL. Prowlarr's own `/api/v1/search` is not used: it answers a failed site with an empty list.
+
+A host can have 8 connections, and one search asks at most 16 sites across all of them. Saving ticks as many as there is room for, the page says how many are not asked, and ticking more is refused. **Test** reads the list again and keeps the choices already made. Each site rests on its own after a fault.
+
+**Jackett or another app** is the second choice: a Torznab address for one site. Torrents only: Usenet (NZB) results from a mixed indexer are left out, and so are console, PC and adult categories. **Test and save** asks for its capabilities first and saves only if it answers; the modes, parameters and categories it lists are the only ones used. At most eight. The list, with the keys, is `private-indexers/indexers.json` in the state folder: folder 0700, file 0600, refused if anyone else can read it. The key is write-only and goes only to the address it was entered for: a different scheme, host or port needs it typed again.
+
+- **Where it may be.** Plain http only for loopback and private addresses, with a note that the key travels unencrypted. Internet addresses need https. Every address a name resolves to is checked, then the connection's own far end. Tailscale addresses (100.64.0.0/10 and fd7a:115c:a1e0::/48) are accepted, http included, with a note (owner decision, 30 December 2026); a `.ts.net` name only if every address it has is one of them. Link-local and cloud metadata addresses are refused.
+- **One request.** No redirect is followed. Time, bytes, elements, depth and results are bounded while reading. A document type or entity is refused. `<error>` with HTTP 200 is a failure. Every message is ours: nothing from the server or the request is repeated.
+- **Resting.** A failing indexer is left alone for 30 seconds, doubling to 15 minutes, or as long as `Retry-After` asks (at most an hour). The waiting search, not only the request, counts one that outran its time, and a stuck one is not asked again (#9771). A shorter wait never cuts a longer one (#9927), and each outcome is one locked change (#9931).
+- **Who sees what.** Everyone who may search sees titles and sizes, labelled "Indexer". The name, address, key and links stay on the host.
+- **A result with only a .torrent link** gets an opaque name. The file is read from the indexer itself when someone picks the result, then goes through the same check as an uploaded .torrent. Links to any other place are left out.
+
+`tests/fixtures/torznab_real` holds replies recorded from real Jackett and Prowlarr servers.
 
 ## A search
 
@@ -28,7 +46,7 @@ A stream's `fileIdx` is a hint for which file of a pack to take: it is used only
 
 ## Settings
 
-Magnet settings have five parts: Addons, My trackers (with the measured order of use), reviewed open films, DHT, and the maximum number of results. Open films are on by default; switched off, webtorrent.io is never asked and coverage says `switched_off`. List and automatic search switches sit below them. `magnet-discovery.json` holds `dht`, `webtorrent`, `result_limit` and `trackers`; a file saved by an older build keeps those, including an earlier choice to switch WebTorrent off, and its other catalogue switches are ignored. `magnet-trackers.json` holds the measurements of the owner's trackers; the managed list an older build kept there is dropped on the next write.
+**Torrent sources and trackers** is one page in two groups. *Where results come from* holds Prowlarr and other indexers, add-ons, the reviewed open films and the maximum number of results; *How downloads find people* holds trackers (with the measured order of use) and DHT. Each says what it does, its state, and has a Test button. A line at the top says what is set up and what is missing. The DHT test sends one ping to the network's usual entry point: it shows that this computer can reach the DHT, not that a torrent has people on it. Open films are on by default; switched off, webtorrent.io is never asked and coverage says `switched_off`. List and automatic search switches sit below them. `magnet-discovery.json` holds `dht`, `webtorrent`, `result_limit` and `trackers`; a file saved by an older build keeps those, including an earlier choice to switch WebTorrent off, and its other catalogue switches are ignored. `magnet-trackers.json` holds the measurements of the owner's trackers; the managed list an older build kept there is dropped on the next write.
 
 ## Not done
 
@@ -36,6 +54,6 @@ Direct (`url`) streams are not offered. When a search names a show, **Season** a
 
 Hybrid streaming relays reviewed publisher results on the request thread while addons are still answering, with one shared deduplicated fresh-result cap. Publisher failures are identified separately in partial coverage; no partial response is stored as a complete query result.
 
-Final search responses now include `magnet_coverage` with fixed provider-family keys `webtorrent` and `addons`: `searched`, `partial`, `incomplete`, `cached`, `not_searched`, `not_applicable`, `not_configured`, `switched_off`, `no_title_lookup`, `no_torrent_lookup` or `no_torrents`. For addons, `searched` and `no_torrents` mean a torrent list was asked for and answered; `no_title_lookup` (no enabled addon can look the title up), `not_applicable` (no title matched) and `no_torrent_lookup` (no enabled addon lists torrents for that type or id) mean none was asked. These describe this query, not ongoing provider health or peer availability. Cached answers are explicitly marked cached; a source that was not searched keeps the reason it was found with. No addon URL, key or query history is exposed. Metadata-only error fallback and retained answers preserve known coverage. Find shows compact source coverage on empty or partial searches and includes it in the accessible status for successful searches.
+Final search responses now include `magnet_coverage` with fixed provider-family keys `webtorrent`, `addons` and, once the host has an indexer switched on, `indexers`: `searched`, `partial`, `incomplete`, `cached`, `not_searched`, `not_applicable`, `not_configured`, `switched_off`, `no_title_lookup`, `no_torrent_lookup` or `no_torrents`. For addons, `searched` and `no_torrents` mean a torrent list was asked for and answered; `no_title_lookup` (no enabled addon can look the title up), `not_applicable` (no title matched) and `no_torrent_lookup` (no enabled addon lists torrents for that type or id) mean none was asked. These describe this query, not ongoing provider health or peer availability. Cached answers are explicitly marked cached; a source that was not searched keeps the reason it was found with. `indexers` can also be `resting`, and `indexer_report` counts how many were enabled, asked, answered, failed and resting. No addon or indexer URL, key or query history is exposed. Metadata-only error fallback and retained answers preserve known coverage. Find shows compact source coverage on empty or partial searches and includes it in the accessible status for successful searches.
 
 Reviewed built-in publisher failures use per-identity, in-memory retry backoff (15, 30, 60, then 120 seconds maximum). A subsequent eligible search retries automatically when the cooldown expires; successful metainfo authentication resets it. Cooldown skips remain incomplete, never complete empty responses. Cancellation is not a provider failure, unrelated identities and addons remain independent, and no search history or retry state is stored on disk.

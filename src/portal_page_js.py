@@ -5225,14 +5225,17 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(!count&&!total&&setupNeeded)return (filmsOff?"Open films switched off":"No reviewed built-in match")+" · No enabled torrent-listing addon";
     return (count?count+" magnet "+(count===1?"result":"results"):total?"No magnets match this filter":"No magnets found")+(incomplete?" · Search incomplete":"");
   }
-  function magnetCoverageNote(coverage){
+  function magnetCoverageNote(coverage,report){
     if(!coverage||typeof coverage!=="object")return "";
     const labels={searched:"checked",partial:"partial",incomplete:"incomplete",cached:"cached",
       not_configured:"not configured",not_applicable:"no matching title",not_searched:"not checked",switched_off:"switched off",
-      no_title_lookup:"none enabled can look up this title",no_torrent_lookup:"none enabled lists torrents for this kind of title",no_torrents:"answered, no torrents listed"};
-    return [["webtorrent","Open films"],["addons","Addons"]]
+      no_title_lookup:"none enabled can look up this title",no_torrent_lookup:"none enabled lists torrents for this kind of title",no_torrents:"answered, no torrents listed",resting:"resting after a fault, not asked"};
+    const count=n=>Number.isSafeInteger(n)&&n>0?n:0,enabled=count(report?.enabled);
+    const some=["partial","incomplete"].includes(coverage.indexers)&&enabled?count(report.answered)+" of "+enabled+" answered"+
+      (count(report.failed)?", "+count(report.failed)+" failed":"")+(count(report.resting)?", "+count(report.resting)+" resting":""):"";
+    return [["webtorrent","Open films"],["addons","Addons"],["indexers","Indexers"]]
       .filter(([id])=>typeof coverage[id]==="string"&&Object.prototype.hasOwnProperty.call(labels,coverage[id]))
-      .map(([id,label])=>label+": "+labels[coverage[id]]).join(" · ");
+      .map(([id,label])=>label+": "+(id==="indexers"&&some||labels[coverage[id]])).join(" · ");
   }
   function addonHint(message){
     let link=$("magnetAddonHint");
@@ -5332,8 +5335,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function seedText(result){
     const count=seedRank(result);
     if(count>=0)return count+" seeds (tracker-reported)";
-    // An addon's own figure is not a measurement: shown apart and never ranked as one.
-    return Number.isSafeInteger(result.reported_seeders)&&result.reported_seeders>=0?result.reported_seeders.toLocaleString()+" seeds (reported by addon)":"Seeds not measured";
+    // An addon's or indexer's own figure is not a measurement: shown apart and never ranked as one.
+    return Number.isSafeInteger(result.reported_seeders)&&result.reported_seeders>=0?result.reported_seeders.toLocaleString()+" seeds (reported by "+(result.indexer===true?"indexer)":"addon)"):"Seeds not measured";
   }
   function expireSeeds(){
     seedTimer=0;seedTimerAt=Infinity;
@@ -5387,7 +5390,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(copied){copy.textContent="Copied";status.textContent="Magnet copied.";setTimeout(()=>{copy.textContent="Copy magnet"},2000)}
       else status.textContent="Select and copy the magnet link."
     });
-    actions.append(copy);info.append(link);
+    if(!result.id.startsWith("file-")){actions.append(copy);info.append(link)}   // no magnet is known for a file yet
     const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
     const cast=document.createElement("button");cast.type="button";cast.className="tiny secondary";cast.textContent="Cast now";
     cast.setAttribute("aria-label","Cast "+(result.title||"Open media")+" when downloaded");if(!discoveryOnly)actions.append(cast);
@@ -5397,7 +5400,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       add.disabled=true;cast.disabled=true;add.textContent="Submitting…";
       try{
         // A second request for the same download needs its own id, or it only replays the first receipt.
-        const receipt=await post("/api/link-jobs",{url:"magnet:?xt=urn:btih:"+result.id,
+        const receipt=await post("/api/link-jobs",{...(result.id.startsWith("file-")?{url:result.id}:{url:"magnet:?xt=urn:btih:"+result.id}),
           request_id:intent?"c-"+request_id:request_id,...(intent?{cast_when_ready:intent}:{})});
         if(alive()){
           add.textContent="Download requested";cast.disabled=Boolean(intent);
@@ -5636,7 +5639,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     return out_;
   }
   function coverageNote(response){
-    const metadata=response.metadata_coverage;
+    const metadata=response.metadata_coverage,short=["partial","incomplete","resting"],from=response.magnet_coverage||{};
+    const quiet=short.includes(from.indexers)&&!short.includes(from.addons);
     const kinds=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
     const unavailableMetadata=metadata&&typeof metadata==="object"?kinds.filter(([id])=>metadata[id]==="unavailable").map(([,label])=>label):[];
     const missing=metadata&&typeof metadata==="object"?kinds.filter(([id])=>metadata[id]==="not_searched").map(([,label])=>label):[];
@@ -5645,7 +5649,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       missing.length?"Live metadata not checked: "+missing.join(", ")+". Cached matches may still be shown.":"",
       incomplete.length?"Partial live metadata: "+incomplete.join(", ")+". More titles may exist.":"",
       typeof response.discovery_error==="string"&&response.discovery_error?"Incomplete search: "+response.discovery_error:"",
-      response.incomplete===true&&!response.discovery_error?"Incomplete search: one of the addons did not answer. The others may have more results.":""].filter(Boolean).join(" ");
+      response.incomplete===true&&!response.discovery_error?"Incomplete search: one of the "+(quiet?"indexers":"addons")+" did not answer. The others may have more results.":""].filter(Boolean).join(" ");
   }
   // #8070: identified-kind chip + change menu; the override lives in page memory only (session).
   const kindNames={show:"TV show",film:"Film",music:"Music",book:"Book",unknown:"Not sure"};
@@ -5747,8 +5751,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       out.before(progressBox);
     }
     progressBox.hidden=false;
+    // "file-…" names an indexer's .torrent that the computer reads when it is picked (#10479).
     for(const result of payload.results.slice(0,magnetResultLimit)){
-      if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
+      if(!result||typeof result.id!=="string"||!/^(?:file-)?[a-f0-9]{40}$/.test(result.id))continue;
       const id=result.id;
       if(rows.has(id))continue;
       let row=progressRows.get(id);
@@ -5768,8 +5773,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
           copy.textContent=copied?"Copied":"Copy magnet";
           status.textContent=copied?"Magnet copied.":"Select and copy the magnet link.";
         });
-        meta.className="muted";actions.className="queue-actions";actions.append(copy);
-        info.append(title,meta,link);row.append(info,actions);row._title=title;row._meta=meta;
+        meta.className="muted";actions.className="queue-actions";info.append(title,meta);
+        if(!id.startsWith("file-")){actions.append(copy);info.append(link)}
+        row.append(info,actions);row._title=title;row._meta=meta;
         progressRows.set(id,row);progressBox.append(row);
       }
       row.dataset.kind=groupKind(result);
@@ -5834,7 +5840,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       void showWatch(response,job,current);
       const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
       for(const result of results){
-        if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
+        if(!result||typeof result.id!=="string"||!/^(?:file-)?[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
         seen.add(result.id);
         let entry=rows.get(result.id);
         if(entry&&entry.kind!==groupKind(result)){entry.row.remove();entry=null}
@@ -5875,7 +5881,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       syncPicks();
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
       magnetIncomplete=Boolean(response.discovery_error||response.incomplete===true);magnetSetupNeeded=needsStreamAddon(response.discovery_error);addonHint(response.discovery_error);
-      magnetCoverageText=magnetCoverageNote(response.magnet_coverage);
+      magnetCoverageText=magnetCoverageNote(response.magnet_coverage,response.indexer_report);
       staleNote=[coverageNote(response),magnetCoverageText].filter(Boolean).join(" ")+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
