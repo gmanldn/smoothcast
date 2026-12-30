@@ -98,6 +98,32 @@ class FrozenRuntimeTests(unittest.TestCase):
                 self.assertEqual(cli.main(), 0)
             self.assertEqual(seen[-1], (flag, "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"))
 
+    @unittest.skipIf(os.name == "nt", "the Linux package's processes are POSIX")
+    def test_a_packaged_linux_process_keeps_its_libraries_to_itself(self):
+        def tool_and_own_program(args):
+            seen.append(subprocess.run(
+                ["/bin/sh", "-c", 'printf %s "${LD_LIBRARY_PATH-unset}|${PYINSTALLER_RESET_ENVIRONMENT-unset}"'],
+                capture_output=True, text=True, check=True).stdout)
+            return 0
+
+        bundle = "/usr/lib/smoothcast/_internal"
+        for started_with, platform, expected in (
+                ({"LD_LIBRARY_PATH": bundle}, "linux", "unset|1"),
+                ({"LD_LIBRARY_PATH": bundle + ":/mine", "LD_LIBRARY_PATH_ORIG": "/mine"}, "linux", "/mine|1"),
+                ({"LD_LIBRARY_PATH": "/mine"}, "darwin", "/mine|unset")):
+            seen = []
+            with self.subTest(expected), mock.patch.dict(os.environ, started_with), \
+                 mock.patch.object(frozen_runtime, "is_frozen", return_value=True), \
+                 mock.patch.object(frozen_runtime.sys, "platform", platform), \
+                 mock.patch.object(frozen_runtime, "dispatch_frozen_helper", side_effect=tool_and_own_program), \
+                 mock.patch.object(sys, "argv", ["SmoothCast", frozen_runtime.SERVER_FLAG]):
+                os.environ.pop("PYINSTALLER_RESET_ENVIRONMENT", None)
+                self.assertEqual(cli.main(), 0)
+            self.assertEqual(seen, [expected])
+        with mock.patch.dict(os.environ, {"LD_LIBRARY_PATH": "/mine"}):
+            frozen_runtime.restore_library_path()  # run from source: the user's own value stays
+            self.assertEqual(os.environ["LD_LIBRARY_PATH"], "/mine")
+
     def test_frozen_catt_requires_console_companion(self):
         with mock.patch.object(frozen_runtime, "is_frozen", return_value=True), \
              mock.patch.object(frozen_runtime.sys, "executable", "/tmp/SmoothCast"):
