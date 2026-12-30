@@ -1472,7 +1472,9 @@ const row={requestId:"same-request"};
 function seed(){
   shownQuery=input.value.trim();shownSession=csrf;rows.set("hash",row);
   groupItems.set("film",{open:false});panel.hidden=false;
+  magnetSetupNeeded=true;magnetCoverageText="Addons: not configured";  // the old answer needed setup (#10377)
 }
+const setupForgotten=()=>{assert.equal(magnetSetupNeeded,false);assert.equal(magnetCoverageText,"")};
 seed();
 pending={old:true};
 invalidate({type:"sc-find-submit"});
@@ -1485,13 +1487,14 @@ assert.equal(rows.get("hash"),row);assert.equal(groupItems.get("film").open,fals
 assert.equal(out.clears,0);
 linkCapabilities.magnet_search=false;request();
 assert.equal(requests.length,2);assert.equal(requests[1].q,"Sintel");assert.equal(rows.get("hash"),row);
-csrf="replacement";request();
+setupForgotten();
+seed();csrf="replacement";request();setupForgotten();
 assert.equal(rows.size,0);assert.equal(groupItems.size,0);assert.equal(out.clears,1);
 assert.equal(requests.length,3);assert.equal(requests[2].session,"replacement");
 seed();input.value="Other title";invalidate({type:"sc-find-submit"});
 assert.equal(rows.size,0);assert.equal(panel.hidden,true);
-seed();invalidate({type:"input"});assert.equal(rows.size,0);
-seed();csrf="";request();assert.equal(rows.size,0);assert.equal(panel.hidden,true);
+seed();invalidate({type:"input"});assert.equal(rows.size,0);setupForgotten();
+seed();csrf="";request();assert.equal(rows.size,0);assert.equal(panel.hidden,true);setupForgotten();
 console.log("ok");
 """
     result = subprocess.run([node, "-"], input=harness + source + checks,
