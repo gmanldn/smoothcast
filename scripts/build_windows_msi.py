@@ -26,6 +26,7 @@ for extra in (ROOT / "src", ROOT / "scripts", ROOT / "scripts" / "ci",
               ROOT / "scripts" / "packaging"):
     sys.path.insert(0, str(extra))
 
+import stage_windows_ffmpeg
 import version as source_version  # noqa: E402
 import windows_payload  # noqa: E402
 import wix_payload  # noqa: E402
@@ -187,9 +188,21 @@ def stage_media(media_dir: Path | None) -> list[str]:
             raise BuildError(f"{name}: media sidecars must be x64")
     target = PAYLOAD / "ffmpeg"
     target.mkdir(parents=True, exist_ok=True)
-    for name in MEDIA_TOOLS:
+    names = [*MEDIA_TOOLS, *sorted(path.name for path in source.iterdir() if path.name not in MEDIA_TOOLS)]
+    for name in names:
         shutil.copy2(source / name, target / name)
-    return [f"ffmpeg/{name}" for name in MEDIA_TOOLS]
+    return [f"ffmpeg/{name}" for name in names]
+
+
+def require_locked_media() -> None:
+    """No MSI without FFmpeg and its licence files, each byte for byte what the lock names (#529)."""
+    try:
+        problems = stage_windows_ffmpeg.check_staged(PAYLOAD / "ffmpeg", stage_windows_ffmpeg.load_lock())
+    except (OSError, stage_windows_ffmpeg.StageError) as exc:
+        raise BuildError(f"cannot check the bundled FFmpeg: {exc}") from None
+    if problems:
+        raise BuildError("the bundled FFmpeg is not the locked one (run scripts/packaging/"
+                         "stage_windows_ffmpeg.py and pass --media-dir): " + "; ".join(problems))
 
 
 def check_frozen_version() -> None:
@@ -212,6 +225,7 @@ def freeze_payload(*, skip_pyinstaller: bool, media_dir: Path | None) -> tuple[P
     elif not PAYLOAD.is_dir():
         raise BuildError("--skip-pyinstaller needs the pre-built dist/SmoothCast payload")
     stage_media(media_dir)
+    require_locked_media()
     manifest = windows_payload.write_manifest(PAYLOAD, release_version())
     problems = windows_payload.verify(PAYLOAD, release_version())
     if problems:
@@ -415,7 +429,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-pyinstaller", action="store_true",
                         help="reuse a pre-built dist/SmoothCast only after verifying it")
     parser.add_argument("--media-dir", type=Path,
-                        help="approved x64 ffmpeg/ffprobe/ffplay sidecars to stage")
+                        help="folder made by scripts/packaging/stage_windows_ffmpeg.py")
     parser.add_argument("--manufacturer", default=os.environ.get(
         "SMOOTHCAST_WINDOWS_MANUFACTURER", "SmoothCast"),
         help="installer publisher identity (default: SmoothCast)")

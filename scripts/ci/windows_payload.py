@@ -31,7 +31,7 @@ BUILD_ROOT_MARKERS = ("msys64", "msys2", "\\mingw64\\", "\\ucrt64\\", "/ucrt64/"
 # Imports the operating system always provides. Anything else a PE imports
 # must travel inside the payload (compared by file name, case-insensitively).
 SYSTEM_DLLS = frozenset("""
-advapi32 authz bcrypt bcryptprimitives cabinet cfgmgr32 combase comctl32 comdlg32 crypt32
+advapi32 authz avicap32 bcrypt bcryptprimitives cabinet cfgmgr32 combase comctl32 comdlg32 crypt32
 cryptbase cryptsp d2d1 d3d11 d3d9 dbghelp dnsapi dsound dwmapi dwrite dxgi gdi32 gdi32full glu32
 hid imm32 iphlpapi kernel32 kernelbase mf mfplat mfreadwrite mmdevapi mpr msctf msimg32 msvcrt
 mswsock ncrypt netapi32 normaliz ntdll ole32 oleaut32 opengl32 powrprof profapi propsys psapi

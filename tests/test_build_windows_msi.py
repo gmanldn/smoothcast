@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -136,6 +137,7 @@ class PayloadTests(unittest.TestCase):
             manifest = payload / msi.windows_payload.MANIFEST
             manifest.write_text(json.dumps({"files": [{"path": "a"}]}), encoding="utf-8")
             with mock.patch.object(msi, "PAYLOAD", payload), \
+                    mock.patch.object(msi, "require_locked_media"), \
                     mock.patch.object(msi.windows_payload, "write_manifest",
                                       return_value=manifest), \
                     mock.patch.object(msi.windows_payload, "verify",
@@ -150,6 +152,7 @@ class PayloadTests(unittest.TestCase):
             manifest.write_text(json.dumps({"files": [{"path": "a"}, {"path": "b"}]}),
                                 encoding="utf-8")
             with mock.patch.object(msi, "PAYLOAD", payload), \
+                    mock.patch.object(msi, "require_locked_media"), \
                     mock.patch.object(msi.windows_payload, "write_manifest",
                                       return_value=manifest), \
                     mock.patch.object(msi.windows_payload, "verify", return_value=[]), \
@@ -173,6 +176,47 @@ class PayloadTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(msi.BuildError, "rebuild the payload"):
                         msi.check_frozen_version()
+
+    def test_no_msi_without_the_exact_locked_ffmpeg(self):
+        files = {"ffmpeg.exe": b"MZ tool", "LICENSE.txt": b"licence"}
+        lock = {"files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}}
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(msi, "PAYLOAD", Path(folder)), \
+                mock.patch.object(msi.stage_windows_ffmpeg, "load_lock", return_value=lock), \
+                mock.patch.object(msi.windows_payload, "write_manifest") as manifest:
+            def build_refuses(problem):
+                with self.assertRaisesRegex(msi.BuildError, problem):
+                    msi.freeze_payload(skip_pyinstaller=True, media_dir=None)
+                manifest.assert_not_called()
+
+            build_refuses("ffmpeg folder is missing")
+            media = Path(folder) / "ffmpeg"
+            media.mkdir()
+            for name, data in files.items():
+                (media / name).write_bytes(data)
+            msi.require_locked_media()
+            (media / "LICENSE.txt").unlink()
+            build_refuses("missing: LICENSE.txt")
+            (media / "LICENSE.txt").write_bytes(b"licence")
+            (media / "ffmpeg.exe").write_bytes(b"MZ other")
+            build_refuses("differs from the lock: ffmpeg.exe")
+            (media / "ffmpeg.exe").write_bytes(files["ffmpeg.exe"])
+            (media / "extra.dll").write_bytes(b"x")
+            build_refuses("not in the lock: extra.dll")
+
+    def test_media_staging_copies_the_licence_files_with_the_tools(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, payload = Path(folder) / "media", Path(folder) / "payload"
+            source.mkdir()
+            payload.mkdir()
+            for name in (*msi.MEDIA_TOOLS, "LICENSE.txt", "PROVENANCE.txt"):
+                (source / name).write_bytes(b"MZ")
+            with mock.patch.object(msi, "PAYLOAD", payload), \
+                    mock.patch.object(msi.windows_payload, "PE", return_value=SimpleNamespace(
+                        machine=msi.windows_payload.MACHINE_X64)):
+                msi.stage_media(source)
+            self.assertEqual({path.name for path in (payload / "ffmpeg").iterdir()},
+                             {*msi.MEDIA_TOOLS, "LICENSE.txt", "PROVENANCE.txt"})
 
     def test_media_staging_requires_three_x64_tools(self):
         with tempfile.TemporaryDirectory() as folder:
