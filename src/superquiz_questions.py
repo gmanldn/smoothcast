@@ -19,6 +19,7 @@ import superquiz_generators
 import superquiz_languages
 import superquiz_party
 import superquiz_providers
+import superquiz_visual
 
 VERSION = "2.0.0-sc2"
 DEFAULT_QUESTION_COUNT = 12
@@ -384,6 +385,8 @@ def _room_question_batch(
                                                     [f"{i}. {event}" for i, event in enumerate(events, 1)])
                 question["explanation"] = f"{number}. {question['answer']} — {question.get('explanation', '')}"
                 question["answer"] = str(number)
+        if kind == "short_answer" and question["category"] == "Link Three":
+            superquiz_visual.ask_for_number(question)
         result.append(question)
     return result
 
