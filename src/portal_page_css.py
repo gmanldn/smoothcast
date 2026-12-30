@@ -462,16 +462,26 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #magnetSettingsPanel .source-state{margin:0;font-size:.84rem;font-weight:600;color:var(--muted)}
 #magnetSettingsPanel .source-state[data-tone="good"]{color:var(--ok)}
 #magnetSettingsPanel .source-state[data-tone="bad"]{color:var(--danger)}
-#indexerForm{display:grid;gap:var(--sc-space-sm);min-width:0}
-#indexerForm p{margin:0}
-#indexerForm .source-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:var(--sc-space-md)}
-#indexerForm .source-fields label{display:grid;gap:var(--sc-space-xs);min-width:0;margin:0}
-#indexerForm .source-fields input{width:100%;min-width:0;min-height:44px;margin:0}
+#indexerForm{display:grid;gap:var(--sc-space-md);min-width:0;padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md)}
+#indexerForm[hidden],#indexerMore[hidden],#magnetSettingsPanel .source-second[hidden]{display:none}
+#indexerForm p,#magnetSettingsPanel .source-second p{margin:0}
+#magnetSettingsPanel .setup-steps{display:grid;gap:var(--sc-space-xs);margin:0;padding-left:1.4em}
+#magnetSettingsPanel .setup-steps[hidden]{display:none}
+#magnetSettingsPanel .setup-steps li{padding-left:var(--sc-space-xs)}
+#indexerForm .source-field{display:grid;gap:var(--sc-space-xs);min-width:0}
+#indexerForm .source-field label{margin:0;font-weight:600}
+#indexerForm .source-field input{width:100%;min-width:0;min-height:44px;margin:0}
+#indexerForm code{overflow-wrap:anywhere}
+#indexerAddressNote:empty,#indexerStatus:empty{display:none}
+#magnetSettingsPanel .setup-result{margin:0;padding:var(--sc-space-md);border-left:3px solid var(--line);background:var(--input);font-weight:600}
+#magnetSettingsPanel .setup-result[data-ok="true"]{border-left-color:var(--ok)}
+#magnetSettingsPanel .setup-result[data-ok="false"]{border-left-color:var(--danger)}
 #magnetSettingsPanel .indexer-row .indexer-about{display:grid;flex:1 1 200px;gap:var(--sc-space-xs);min-width:0}
 #magnetSettingsPanel .indexer-row .indexer-about>*{overflow-wrap:anywhere}
-#magnetSettingsPanel .indexer-categories{display:flex;flex:1 1 100%;flex-wrap:wrap;gap:0 var(--sc-space-md);min-width:0;margin:0;padding:0;border:0}
-#magnetSettingsPanel .indexer-categories legend{float:left;padding:0;margin-right:var(--sc-space-md);font-weight:600;line-height:44px}
-#magnetSettingsPanel .indexer-categories label{display:flex;align-items:center;gap:var(--sc-space-xs);min-height:44px;margin:0}
+#magnetSettingsPanel .indexer-ticks{display:flex;flex:1 1 100%;flex-wrap:wrap;gap:0 var(--sc-space-md);min-width:0;margin:0;padding:0;border:0}
+#magnetSettingsPanel .indexer-ticks legend{padding:0;font-weight:600}
+#magnetSettingsPanel .indexer-note{color:var(--danger);font-size:.84rem}
+#magnetSettingsPanel .indexer-ticks label{display:flex;align-items:center;gap:var(--sc-space-xs);min-height:44px;margin:0}
 #magnetSettingsPanel :is(#addonRows,#indexerRows) input[type="checkbox"]{flex:0 0 20px;width:20px;height:20px;min-height:20px;margin:0;padding:0;accent-color:var(--accent)}
 #magnetEpisodes{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}
 #magnetEpisodes[hidden]{display:none}

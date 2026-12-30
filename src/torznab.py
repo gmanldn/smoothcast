@@ -41,6 +41,9 @@ CONNECT_SECONDS = 5.0
 _POLL = 0.2
 _NS = "{http://torznab.com/schemas/2015/feed}"
 _LOCAL_NAMES = (".local", ".localhost", ".lan", ".home", ".internal", ".home.arpa")
+# Tailscale's own ranges (tailscale.com/kb/1033). Some internet providers use the first one too,
+# so the page says to use it only for a machine on the host's own Tailscale network.
+_TAILSCALE = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 _KEY = re.compile(r"[\x21-\x7e]{1,256}")
 _HEX40 = re.compile(r"[0-9a-fA-F]{40}")
 
@@ -63,10 +66,12 @@ class Fault(OSError):
 # ---------------------------------------------------------------- addresses
 
 def _ip_scope(text: str) -> str | None:
-    """``local`` for this computer and private addresses, ``internet``, or None for neither."""
+    """``local`` for this computer and private addresses, ``tailscale``, ``internet``, or None for none."""
     ip = _unwrap(text)
     if ip is None or is_wrapper_or_metadata(ip):
         return None
+    if any(ip in net for net in _TAILSCALE):   # the metadata address in this range is refused above
+        return "tailscale"
     if is_public_address(str(ip)):
         return "internet"
     if ip.is_loopback or egress.is_rfc1918(str(ip)) or (
@@ -75,12 +80,14 @@ def _ip_scope(text: str) -> str | None:
     return None
 
 
-def _host_scope(host: str) -> str | None:
+def host_scope(host: str) -> str | None:
     try:
         ipaddress.ip_address(host)
     except ValueError:
         if re.fullmatch(r"[0-9.]+|0x[0-9a-f.x]*", host):   # 127.1 and friends: some resolvers read them as numbers
             return None
+        if host.endswith(".ts.net"):   # http is fine only because every address it has must be Tailscale's
+            return "tailscale"
         return "local" if "." not in host or host.endswith(_LOCAL_NAMES) else "internet"
     return _ip_scope(host)
 
@@ -114,14 +121,14 @@ def parse_address(value: object) -> Address:
     """The base address a host typed or pasted. No message repeats it: a pasted one can hold the key."""
     text = value.strip() if isinstance(value, str) else ""
     if not 1 <= len(text) <= MAX_ADDRESS or any(not 32 < ord(c) < 127 for c in text) or "\\" in text:
-        raise ValueError("Enter the indexer's address, starting with http:// or https://.")
+        raise ValueError("Enter the whole address, starting with http:// or https://.")
     try:
         url = urlsplit(text)
         host, port = (url.hostname or "").rstrip("."), url.port
     except ValueError:
-        raise ValueError("Enter the indexer's address, starting with http:// or https://.") from None
+        raise ValueError("Enter the whole address, starting with http:// or https://.") from None
     if url.scheme not in ("http", "https") or not host or port == 0:
-        raise ValueError("Enter the indexer's address, starting with http:// or https://.")
+        raise ValueError("Enter the whole address, starting with http:// or https://.")
     if "@" in url.netloc:
         raise ValueError("Leave the sign-in name and password out of the address.")
     if url.query or url.fragment or "?" in text or "#" in text:
@@ -133,12 +140,12 @@ def parse_address(value: object) -> Address:
         path = path[:-4]
     if not re.fullmatch(r"[A-Za-z0-9._~!$&'()*+,;=:@%/-]*", path) or re.search(r"(^|/)\.\.?(/|$)|%2e|%2f|%5c", path, re.I):
         raise ValueError("That address has characters that cannot be used.")
-    scope = _host_scope(host)
+    scope = host_scope(host)
     if scope is None:
-        raise ValueError("That address is neither this computer, your home network nor the internet, so it cannot be used.")
+        raise ValueError("That address is not this computer, your home network, a Tailscale network or the internet, so it cannot be used.")
     if scope == "internet" and url.scheme != "https":
-        raise ValueError("An indexer on the internet needs an address that starts with https://. "
-                         "Plain http:// is only for this computer and your home network.")
+        raise ValueError("An address on the internet must start with https://, so that your key is sent encrypted. "
+                         "Plain http:// only works for this computer, your home network and Tailscale.")
     return Address(url.scheme, host, port or (443 if url.scheme == "https" else 80), path, scope)
 
 
@@ -252,11 +259,11 @@ def _retry_after(value: str | None, now=time.time) -> int:
         return 0
 
 
-def _get(address: Address, target: str, limit: int, cancelled, deadline: float, *,
+def _get(address: Address, target: str, limit: int, cancelled, deadline: float, *, key: str = "",
          clock=time.monotonic, resolver=socket.getaddrinfo, dial=socket.create_connection, tls=None):
     """``(status, headers, body)`` of one GET. Redirects are returned, never followed.
 
-    Nothing raised here holds the target: it carries the key.
+    ``key`` goes in a header. Nothing raised here holds it or the target, which can carry one too.
     """
     def check() -> float:
         if cancelled():
@@ -274,6 +281,7 @@ def _get(address: Address, target: str, limit: int, cancelled, deadline: float, 
         default = address.port == (443 if address.scheme == "https" else 80)
         sock.settimeout(min(CONNECT_SECONDS, check()))
         sock.sendall((f"GET {target} HTTP/1.1\r\nHost: {host}{'' if default else ':%d' % address.port}\r\n"
+                      + (f"X-Api-Key: {key}\r\n" if key else "") +
                       "User-Agent: SmoothCast\r\nAccept: */*\r\nAccept-Encoding: identity\r\n"
                       "Connection: close\r\n\r\n").encode("ascii"))
         response = http.client.HTTPResponse(
@@ -302,10 +310,29 @@ def _get(address: Address, target: str, limit: int, cancelled, deadline: float, 
             sock.close()
 
 
-def ask(address: Address, key: str, params: dict, limit: int, cancelled, deadline: float, **wire) -> ElementTree.Element:
-    """The XML answer to one query, or ``Fault``. ``params`` are ours; the key is added here only."""
-    query = urlencode({**params, **({"apikey": key} if key else {})}, quote_via=quote)
-    status, headers, body = _get(address, f"{address.path}/api?{query}", limit, cancelled, deadline, **wire)
+def ask(address: Address, key: str, params: dict, limit: int, cancelled, deadline: float, *,
+        header: bool = False, **wire) -> ElementTree.Element:
+    """The XML answer to one query, or ``Fault``. ``params`` are ours; the key is added here only.
+
+    Prowlarr takes the key in a header. Torznab itself only knows it as a parameter.
+    """
+    query = urlencode({**params, **({"apikey": key} if key and not header else {})}, quote_via=quote)
+    body, wait = _body(address, f"{address.path}/api?{query}", limit, cancelled, deadline,
+                       key=key if header else "", **wire)
+    root = parse_xml(body)
+    if root.tag == "error":   # sent with HTTP 200; its description is the server's text, so it is not kept
+        raise Fault(_error_kind(root.get("code")), wait)
+    return root
+
+
+def ask_json(address: Address, path: str, key: str, limit: int, cancelled, deadline: float, **wire) -> bytes:
+    """The answer to one of our fixed API paths, with the key in a header only."""
+    return _body(address, address.path + path, limit, cancelled, deadline, key=key, **wire)[0]
+
+
+def _body(address: Address, target: str, limit: int, cancelled, deadline: float, **wire) -> tuple[bytes, int]:
+    """The body of a good answer and any ``Retry-After``; every other status is a ``Fault``."""
+    status, headers, body = _get(address, target, limit, cancelled, deadline, **wire)
     wait = _retry_after(headers.get("Retry-After"))
     if 300 <= status < 400:
         raise Fault("moved")
@@ -313,14 +340,11 @@ def ask(address: Address, key: str, params: dict, limit: int, cancelled, deadlin
         raise Fault("key")
     if status in (429, 503):
         raise Fault("busy", wait)
-    if status == 404:
+    if status in (404, 410):
         raise Fault("missing")
     if status != 200:
         raise Fault("status", wait)
-    root = parse_xml(body)
-    if root.tag == "error":   # sent with HTTP 200; its description is the server's text, so it is not kept
-        raise Fault(_error_kind(root.get("code")), wait)
-    return root
+    return body, wait
 
 
 def _error_kind(code: object) -> str:

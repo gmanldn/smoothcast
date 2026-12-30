@@ -115,7 +115,7 @@ def _release_search_slot() -> None:
 
 _MAGNET_CACHE = magnet_cache.Cache()
 NO_STREAM_ADDON = ("No addon that lists torrents is installed. No reviewed built-in title matches this query. "
-                   "The host can add one, or connect an indexer, in Settings under Torrent sources and trackers.")
+                   "The host can add one, or connect Prowlarr, in Settings under Torrent sources and trackers.")
 NO_SOURCE_ON = ("No addon that lists torrents is installed, and reviewed open films are switched off. "
                 "The host can change both in Settings under Torrent sources and trackers.")
 

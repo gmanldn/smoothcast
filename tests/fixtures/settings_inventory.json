@@ -123,6 +123,8 @@
   "indexerKey",
   "indexerSave",
   "indexerCancel",
+  "indexerAddAnother",
+  "indexerOther",
   "dhtTest",
   "magnetSettingsDefaults",
   "magnetSettingsRefresh",

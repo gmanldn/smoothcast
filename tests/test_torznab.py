@@ -105,6 +105,12 @@ def test_an_error_sent_with_http_200_is_a_failure(server, name, kind):
     ("http://nas:9696/3", "http://nas:9696/3", "local"),
     ("http://[::1]:9/2", "http://[::1]:9/2", "local"),
     ("https://indexer.example.org/", "https://indexer.example.org", "internet"),
+    ("http://100.64.0.0:9696", "http://100.64.0.0:9696", "tailscale"),                  # both edges of the range
+    ("http://100.127.255.255:9696", "http://100.127.255.255:9696", "tailscale"),
+    ("http://[fd7a:115c:a1e0::1]:9696", "http://[fd7a:115c:a1e0::1]:9696", "tailscale"),
+    ("http://nas.tail1234.ts.net:9696", "http://nas.tail1234.ts.net:9696", "tailscale"),
+    ("https://100.63.255.255", "https://100.63.255.255", "internet"),                   # one either side is internet
+    ("https://100.128.0.0", "https://100.128.0.0", "internet"),
 ])
 def test_an_address_is_kept_without_its_api_ending(typed, text, scope):
     address = t.parse_address(typed)
@@ -114,9 +120,10 @@ def test_an_address_is_kept_without_its_api_ending(typed, text, scope):
 
 @pytest.mark.parametrize("typed", [
     "", None, "ftp://localhost/", "localhost:9696", "http://", "http://localhost:0/", "http://localhost:99999/",
+    "http://100.63.255.255/", "http://100.128.0.0/", "http://ts.net.example.org/",
     "http://indexer.example.org/", "http://8.8.8.8/",                     # the internet needs https
     "http://169.254.169.254/", "https://169.254.169.254/", "http://0.0.0.0/", "http://224.0.0.1/",
-    "http://100.64.1.1/", "http://127.1/", "http://2130706433/", "http://0x7f000001/", "http://[fe80::1]/",
+    "http://100.100.100.200/", "http://127.1/", "http://2130706433/", "http://0x7f000001/", "http://[fe80::1]/",
     "http://[::ffff:8.8.8.8]/", "http://localhost/a/../b", "http://localhost/%2e%2e/b", "http://local\\host/",
     "http://localhost/a b", "http://localhost/\r\nX: y",
 ])
@@ -153,6 +160,10 @@ def never_dial(*_args):
     ("https://indexer.example.org", ["93.184.216.34", "10.0.0.1"]),      # one bad answer refuses all
     ("https://indexer.example.org", ["169.254.169.254"]), ("http://nas:9696", ["93.184.216.34"]),
     ("http://nas:9696", ["192.168.1.9", "93.184.216.34"]),
+    ("http://nas.tail1.ts.net:9696", ["100.64.0.1", "93.184.216.34"]),   # a mix, and each kind alone
+    ("http://nas.tail1.ts.net:9696", ["100.64.0.1", "192.168.1.9"]), ("http://nas.tail1.ts.net:9696", ["100.63.255.255"]),
+    ("http://nas.tail1.ts.net:9696", ["100.100.100.200"]), ("http://nas.tail1.ts.net:9696", ["127.0.0.1"]),
+    ("http://nas:9696", ["100.64.0.1"]), ("https://indexer.example.org", ["100.64.0.1"]),
 ])
 def test_a_name_that_leads_elsewhere_is_refused_before_connecting(typed, answers):
     refused = fault(ask, t.parse_address(typed), resolver=resolver(*answers), dial=never_dial)
@@ -177,6 +188,18 @@ def test_the_connection_itself_is_checked_and_nothing_is_sent_to_a_wrong_peer():
                     dial=lambda where, timeout: dialled.append(where) or sock)
     assert refused.kind == "address" and sock.closed and sock.sent == []
     assert dialled == [("93.184.216.34", 443)]   # the checked number, never the name again
+
+
+def test_a_tailscale_name_connects_only_to_the_addresses_that_were_checked():
+    dialled = []
+
+    def dial(where, _timeout):
+        dialled.append(where)
+        raise ConnectionRefusedError
+
+    refused = fault(ask, t.parse_address("http://nas.tail1.ts.net:9696"), dial=dial,
+                    resolver=resolver("100.64.0.1", "fd7a:115c:a1e0::5"))
+    assert refused.kind == "connect" and dialled == [("100.64.0.1", 9696), ("fd7a:115c:a1e0::5", 9696)]
 
 
 def test_an_untrusted_certificate_ends_the_request_before_the_key_is_sent(server):

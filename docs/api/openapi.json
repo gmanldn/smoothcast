@@ -442,6 +442,7 @@
                   "save",
                   "test",
                   "switch",
+                  "sites",
                   "categories",
                   "remove"
                 ],
@@ -466,12 +467,26 @@
                 "maxLength": 256,
                 "type": "string"
               },
+              "kind": {
+                "enum": [
+                  "prowlarr",
+                  "torznab"
+                ],
+                "type": "string"
+              },
               "name": {
                 "maxLength": 40,
                 "type": "string"
               },
               "on": {
                 "type": "boolean"
+              },
+              "sites": {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 100,
+                "type": "array"
               }
             },
             "required": [

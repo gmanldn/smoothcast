@@ -73,7 +73,7 @@ def registry(tmp_path, monkeypatch):
 
 
 def connect(app, name="My Prowlarr", **extra):
-    return ix.change({"action": "save", "name": name, "address": app.url, "key": KEY, **extra})
+    return ix.change({"action": "save", "kind": "torznab", "name": name, "address": app.url, "key": KEY, **extra})
 
 
 def status(code, **headers):
@@ -90,7 +90,7 @@ def status(code, **headers):
 
 def test_test_and_save_asks_the_indexer_first_and_keeps_what_it_offers(app, registry):
     done = connect(app)
-    assert done["ok"] and done["saved"] and done["message"].startswith("Prowlarr answered, so it is saved. It can search by title")
+    assert done["ok"] and done["saved"] and done["message"] == "Prowlarr answered, so it is saved."
     [entry] = registry.read()
     assert (entry.name, entry.key, entry.on, entry.asked_categories) == ("My Prowlarr", KEY, True, [2000, 5000])
     assert app.seen == [("caps", {"t": ["caps"], "apikey": [KEY]})]
@@ -130,9 +130,9 @@ def test_a_damaged_list_is_a_fault_and_never_an_empty_list(registry, damage):
 
 
 @pytest.mark.parametrize("answer,words", [
-    (b'<error code="100" description="private words"/>', "refused the API key"),
-    (status(401), "refused the API key"), (status(302, Location="http://example.org/"), "never follows"),
-    (b"<html>sign in</html>", "not a torrent indexer"), (status(500), "fault of its own"),
+    (b'<error code="100" description="private words"/>', "did not accept the API key"),
+    (status(401), "did not accept the API key"), (status(302, Location="http://example.org/"), "never follows"),
+    (b"<html>sign in</html>", "not a torrent site"), (status(500), "fault of its own"),
 ])
 def test_nothing_is_saved_unless_the_indexer_answered(app, registry, answer, words):
     app.answers["caps"] = answer
@@ -146,9 +146,9 @@ def test_a_saved_key_is_never_sent_to_a_new_place(app, registry):
     ident = connect(app)["id"]
     before = len(app.seen)
     with pytest.raises(ValueError, match="enter the API key again"):
-        ix.change({"action": "save", "id": ident, "name": "x", "address": "http://127.0.0.1:9/1/api", "key": ""})
+        ix.change({"action": "save", "kind": "torznab", "id": ident, "name": "x", "address": "http://127.0.0.1:9/1/api", "key": ""})
     assert len(app.seen) == before
-    renamed = ix.change({"action": "save", "id": ident, "name": "Renamed", "address": app.url, "key": ""})
+    renamed = ix.change({"action": "save", "kind": "torznab", "id": ident, "name": "Renamed", "address": app.url, "key": ""})
     [entry] = registry.read()
     assert renamed["ok"] and (entry.id, entry.name, entry.key) == (ident, "Renamed", KEY)
 
@@ -158,7 +158,7 @@ def test_switch_categories_test_and_remove(app, registry):
     ix.change({"action": "categories", "id": ident, "categories": [2000]})
     assert registry.read()[0].asked_categories == [2000]
     ix.change({"action": "switch", "id": ident, "on": False})
-    assert registry.active() == [] and ix.snapshot()["indexers"][0]["state"] == "Off. Kept, but not asked."
+    assert registry.active() == [] and ix.snapshot()["indexers"][0]["state"] == "Off. Kept, but not searched."
     app.answers["caps"] = status(503)
     tested = ix.change({"action": "test", "id": ident})
     assert not tested["ok"] and "asked for a pause" in tested["message"]
@@ -168,10 +168,10 @@ def test_switch_categories_test_and_remove(app, registry):
 
 @pytest.mark.parametrize("body", [
     None, {}, {"action": "drop"}, {"action": "test"}, {"action": "test", "id": "0" * 16}, {"action": "remove", "id": 5},
-    {"action": "save", "name": "", "address": "http://localhost:1", "key": ""},
-    {"action": "save", "name": "x", "address": "http://example.org/", "key": KEY},
-    {"action": "save", "name": "x", "address": "http://localhost:1", "key": "two words"},
-    {"action": "save", "name": "x", "address": "http://localhost:1", "key": KEY, "on": True},
+    {"action": "save", "kind": "torznab", "name": "", "address": "http://localhost:1", "key": ""},
+    {"action": "save", "kind": "torznab", "name": "x", "address": "http://example.org/", "key": KEY},
+    {"action": "save", "kind": "torznab", "name": "x", "address": "http://localhost:1", "key": "two words"},
+    {"action": "save", "kind": "torznab", "name": "x", "address": "http://localhost:1", "key": KEY, "on": True},
 ])
 def test_an_action_that_makes_no_sense_is_refused(registry, body):
     with pytest.raises(ValueError) as refused:
@@ -402,7 +402,7 @@ def test_only_the_host_reaches_indexer_settings_and_no_reply_holds_the_key(rig, 
     guest_token, guest_csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
     host, guest = f"sc_portal_session={host_token}", f"sc_portal_session={guest_token}"
     origin, path = f"http://{rig.host}", "/api/settings/magnets"
-    save = {"indexer": {"action": "save", "name": "Mine", "address": app.url, "key": KEY}}
+    save = {"indexer": {"action": "save", "kind": "torznab", "name": "Mine", "address": app.url, "key": KEY}}
     for body in (save, {"indexer": {"action": "test", "id": "0" * 16}}, {"test_dht": True}):
         assert rig.request("POST", path, body, cookie=guest, csrf=guest_csrf, origin=origin)[0] == 403
     assert rig.request("GET", path, cookie=guest)[0] == 403
@@ -414,7 +414,7 @@ def test_only_the_host_reaches_indexer_settings_and_no_reply_holds_the_key(rig, 
     assert code == 200 and body["indexer_test"]["saved"] and body["indexers"]["indexers"][0]["name"] == "Mine"
     assert body["policy"] == magnet_sources.Policy().read()    # nothing else was saved
     replies = [raw, rig.request("GET", path, cookie=host)[1]]
-    bad = {"indexer": {"action": "save", "name": "x", "address": app.url + "?apikey=" + KEY, "key": KEY}}
+    bad = {"indexer": {"action": "save", "kind": "torznab", "name": "x", "address": app.url + "?apikey=" + KEY, "key": KEY}}
     code, raw, _ = rig.request("POST", path, bad, cookie=host, csrf=host_csrf, origin=origin)
     assert code == 400
     replies.append(raw)
@@ -551,7 +551,7 @@ def test_the_page_sets_indexer_text_as_text_and_names_the_two_groups():
     import magnet_settings_view
     panel, script = magnet_settings_view.panel_html(), indexers_view.SCRIPT
     assert "innerHTML" not in script and "insertAdjacentHTML" not in script and "outerHTML" not in script
-    assert panel.index("Where results come from") < panel.index('id="addonSection"') < panel.index('id="indexerSection"') \
+    assert panel.index("Where results come from") < panel.index('id="indexerSection"') < panel.index('id="addonSection"') \
         < panel.index("How downloads find people") < panel.index('id="magnetSettingTrackers"') < panel.index('id="dhtTest"')
     assert 'id="indexerKey" type="password"' in panel and "Usenet" in panel and "needs none of it" in panel
 

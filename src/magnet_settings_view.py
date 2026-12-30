@@ -1,6 +1,6 @@
 """Pure presentation of the host's torrent settings, in two groups (#10479).
 
-"Where results come from" holds add-ons, indexers and the open films; "How downloads
+"Where results come from" holds Prowlarr, add-ons and the open films; "How downloads
 find people" holds trackers and DHT. A line at the top says what is set up and missing.
 """
 from __future__ import annotations
@@ -25,13 +25,13 @@ _PANEL = """
 <section class="source-group" aria-labelledby="sourceGroupHeading">
 <h5 id="sourceGroupHeading">Where results come from</h5>
 <p>These look up a title and list the torrents for it.</p>
-<!--SC_ADDONS-->
 <!--SC_INDEXERS-->
+<!--SC_ADDONS-->
 <div class="tracker-manager source-card">
 <div class="tracker-heading"><h6>Built in</h6></div>
 <div class="host-setting-grid">
 <label class="host-setting" for="magnetSettingOpenFilms"><strong>Search reviewed open films</strong><input id="magnetSettingOpenFilms" form="magnetSettingsForm" type="checkbox" aria-describedby="magnetOpenFilmsHelp"><span id="magnetOpenFilmsHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: finds four Creative Commons films from the Blender Foundation with nothing else set up: Big Buck Bunny, Cosmos Laundromat, Sintel and Tears of Steel. webtorrent.io is asked only when a search matches one of these titles. Default on.</span></label>
-<label class="host-setting" for="magnetSettingLimit"><strong>Maximum search results</strong><input id="magnetSettingLimit" form="magnetSettingsForm" type="number" min="1" max="50" step="1" required aria-describedby="magnetLimitHelp"><span id="magnetLimitHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: keep Find short on a phone, or raise it to see more of what your add-ons and indexers list (1 to 50).</span></label>
+<label class="host-setting" for="magnetSettingLimit"><strong>Maximum search results</strong><input id="magnetSettingLimit" form="magnetSettingsForm" type="number" min="1" max="50" step="1" required aria-describedby="magnetLimitHelp"><span id="magnetLimitHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: keep Find short on a phone, or raise it to see more of what your torrent sites and add-ons list (1 to 50).</span></label>
 </div></div>
 </section>
 <form id="magnetSettingsForm">
@@ -67,7 +67,7 @@ _PANEL = """
 <details class="help"><summary>Lists and automatic search</summary>
 <!--SC_FIND_EXTRAS-->
 </details>
-<p class="field-hint">Add-ons and indexers are saved as you change them. Everything else on this page is saved with this button.</p>
+<p class="field-hint">Prowlarr and add-ons are saved as you change them. Everything else on this page is saved with this button.</p>
 <div class="queue-actions"><button type="submit" id="magnetSettingsSave" title="Why use it: apply this draft to future searches and downloads.">Save changes</button><button type="button" class="secondary" id="magnetSettingsDefaults" title="Why use it: return these options to their starting values; review before saving.">Restore defaults</button><button type="button" class="secondary" id="magnetSettingsRefresh" title="Why use it: read the latest tracker measurements without losing unsaved changes.">Refresh status</button></div>
 <p id="magnetSettingsStatus" role="status" aria-live="polite"></p>
 </form></section>"""
@@ -83,12 +83,12 @@ function sourceList(parts){return parts.length>1?parts.slice(0,-1).join(", ")+" 
 function sourceSummaryText(have){
   // What is set up, then what is missing and what that means.
   const count=(n,one,many)=>n+" "+(n===1?one:many),ready=[],missing=[];
+  if(have.sites)ready.push(count(have.sites,"torrent site","torrent sites"));
   if(have.addons)ready.push(count(have.addons,"add-on that lists torrents","add-ons that list torrents"));
-  if(have.indexers)ready.push(count(have.indexers,"indexer","indexers"));
   if(have.films)ready.push("the four open films");
   if(have.trackers)ready.push(count(have.trackers,"tracker","trackers"));
   if(have.dht)ready.push("DHT");
-  if(!have.addons&&!have.indexers)missing.push("somewhere to search. Add an add-on that lists torrents, or connect an indexer. "+(have.films?"Until then Find lists only the four open films.":"Until then Find lists no torrents."));
+  if(!have.addons&&!have.sites)missing.push("somewhere to search. Connect Prowlarr, or add an add-on that lists torrents. "+(have.films?"Until then Find lists only the four open films.":"Until then Find lists no torrents."));
   if(!have.trackers&&!have.dht)missing.push("a way to find people. Add trackers or turn DHT on, or downloads may never start.");
   if(have.search===false)missing.push("the search helper on this computer, so nothing here can be searched yet.");
   else if(have.download===false)missing.push("the download helper on this computer, so results can be listed but not played.");
@@ -97,7 +97,7 @@ function sourceSummaryText(have){
 function paintSources(){
   if(!sourcePolicy||!addonShown||!indexerShown)return;
   const p=sourcePolicy,trackers=p.trackers.length,answering=magnetOwnerReport.filter(row=>row.health==="returning"||row.health==="responding").length;
-  const text=sourceSummaryText({addons:addonShown.addons.filter(a=>a.on&&a.streams).length,indexers:indexerShown.indexers.filter(i=>i.on).length,
+  const text=sourceSummaryText({addons:addonShown.addons.filter(a=>a.on&&a.streams).length,sites:Number(indexerShown.in_use)||0,
     films:p.webtorrent,trackers,dht:p.dht,search:linkCapabilities.magnet_search,download:linkCapabilities.magnet});
   if($("sourceSummary").textContent!==text)$("sourceSummary").textContent=text;
   $("sourceSummary").dataset.tone=text.includes("Missing:")?"bad":"good";

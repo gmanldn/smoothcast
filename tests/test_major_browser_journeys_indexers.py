@@ -1,7 +1,7 @@
-"""#10479: a host connects their own indexer in a real browser, and a guest searches through it.
+"""#10479: a host connects Prowlarr, or another app, in a real browser; a guest sees none of it.
 
-The indexer is synthetic and on loopback. ``SMOOTHCAST_SHOTS=<folder>`` also saves the
-Settings page at phone and desktop width, light and dark.
+Both apps are synthetic and on loopback. ``SMOOTHCAST_SHOTS=<folder>`` also saves pictures of
+the empty, error and filled states at phone and desktop width.
 """
 from __future__ import annotations
 
@@ -14,6 +14,9 @@ import indexers
 import magnet_sources
 from browser_journeys import OPT_IN, SKIP_REASON, Room, chromium
 from test_indexers import CAPS, KEY, app, status   # noqa: F401 - app is a fixture
+from test_prowlarr import KEY as PROWLARR_KEY
+from test_prowlarr import app as prowlarr_app   # noqa: F401 - a fixture
+from test_prowlarr import site
 from test_major_browser_journeys_find import FixtureProvider
 from test_major_browser_journeys_settings import _join, _select_group, _settled_host
 
@@ -34,15 +37,73 @@ def _open(page):
     page.wait_for_function("() => document.getElementById('sourceSummary').textContent && !document.getElementById('magnetSettingsSave').disabled")
 
 
+SAID = "text => document.getElementById('indexerStatus').textContent.includes(text)"
+
+
+def _visible_words(page):
+    """Only what a person can read without opening, hovering or typing anything."""
+    return page.locator("#indexerSection").inner_text()
+
+
 @pytest.mark.parametrize("width", [320, 1280])
-def test_the_host_connects_changes_and_removes_an_indexer(app, private, width):   # noqa: F811
+def test_a_first_time_host_connects_prowlarr_from_an_empty_page(prowlarr_app, private, width):   # noqa: F811
+    fake = prowlarr_app
+    fake.sites = [site(1), site(2), site(3, protocol="usenet")]
     room = Room([])
     try:
         with chromium() as browser:
             host = _settled_host(browser, room, (width, 900))
-            page, said = host.page, "text => document.getElementById('indexerStatus').textContent.includes(text)"
+            page = host.page
             _open(page)
-            assert "Missing: somewhere to search" in page.locator("#sourceSummary").text_content()
+            words = _visible_words(page)
+            for needed in ("Search with Prowlarr", "SmoothCast works without it", "Open Prowlarr in your browser",
+                           "Prowlarr address", "http://localhost:9696", "http://192.168.1.20:9696",
+                           "open Settings, then General", "0123456789abcdef0123456789abcdef", "Not connected."):
+                assert needed in words, needed
+            assert "Torznab Feed" not in words and not page.locator("#indexerAddAnother").is_visible()
+            assert "Missing: somewhere to search. Connect Prowlarr" in page.locator("#sourceSummary").text_content()
+
+            def attempt(address, key, said):
+                page.locator("#indexerAddress").fill(address)
+                page.locator("#indexerKey").fill(key)
+                page.locator("#indexerSave").click()
+                page.wait_for_function(SAID, arg=said)
+
+            attempt(PROWLARR_KEY, "", "looks like the API key")                       # the two mistakes people make
+            attempt(fake.url, "f" * 32, "did not accept the API key")
+            assert page.locator("#indexerAddress").input_value() == fake.url           # nothing has to be typed again
+            assert page.locator("#indexerRows > li").count() == 0
+            attempt(fake.url + "/settings/general", PROWLARR_KEY, "2 torrent sites found, and all of them are ticked")
+            assert not page.locator("#indexerForm").is_visible() and PROWLARR_KEY not in page.content()
+            row = page.locator("#indexerRows > li")
+            ticks = row.locator("fieldset").first.locator("input")
+            assert row.count() == 1 and ticks.count() == 2
+            assert "2 torrent sites" in page.locator("#sourceSummary").text_content()
+            ticks.nth(1).uncheck()
+            page.wait_for_function(SAID, arg="1 site is ticked for Prowlarr")
+            assert "1 site is not searched" in page.locator("#indexerRoom").text_content()
+            page.locator("#indexerAddAnother").click()
+            assert page.locator("#indexerFormTitle").text_content() == "Connect another Prowlarr"
+            attempt(fake.url.replace("127.0.0.1", "localhost"), PROWLARR_KEY, "Prowlarr 2 is connected")
+            assert page.locator("#indexerRows > li").count() == 2
+            assert page.evaluate("document.documentElement.scrollWidth") <= width + 1
+            host.assert_clean()
+    finally:
+        room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_the_host_connects_changes_and_removes_another_app(app, private, width):   # noqa: F811
+    room = Room([])
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (width, 900))
+            page = host.page
+            _open(page)
+            page.locator("#indexerOther").click()
+            assert "Copy Torznab Feed" in _visible_words(page) and "Prowlarr address" not in _visible_words(page)
+            page.locator("#indexerAddress").fill("http://100.64.0.1:9117/x")
+            assert "Tailscale encrypts the connection itself" in page.locator("#indexerAddressNote").text_content()
             page.locator("#indexerName").fill("<b>Mine</b>")
             page.locator("#indexerAddress").fill(app.url + "?apikey=" + KEY)   # a whole copied feed address
             assert page.locator("#indexerAddress").input_value() == app.url
@@ -50,21 +111,19 @@ def test_the_host_connects_changes_and_removes_an_indexer(app, private, width): 
             assert "travels unencrypted" in page.locator("#indexerAddressNote").text_content()
             app.answers["caps"] = status(401)
             page.locator("#indexerSave").click()
-            page.wait_for_function(said, arg="Nothing was saved.")
-            assert page.locator("#indexerRows li").count() == 0
+            page.wait_for_function(SAID, arg="Nothing was saved.")
+            assert page.locator("#indexerRows > li").count() == 0
             app.answers["caps"] = CAPS
             page.locator("#indexerSave").click()
-            page.wait_for_function(said, arg="so it is saved")
-            row = page.locator("#indexerRows li")
+            page.wait_for_function(SAID, arg="so it is saved")
+            row = page.locator("#indexerRows > li")
             assert row.locator("strong").text_content() == "<b>Mine</b>"      # shown as text, never as markup
             assert page.locator("#indexerKey").input_value() == "" and KEY not in page.content()
-            assert "1 indexer" in page.locator("#sourceSummary").text_content()
-            assert "Missing" not in page.locator("#sourceSummary").text_content().replace("Missing: the", "")
-            assert row.locator(".indexer-categories input").count() == 2
-            row.locator(".indexer-categories input").nth(1).uncheck()
-            page.wait_for_function(said, arg="Saved for")
+            assert row.locator(".indexer-ticks input").count() == 2
+            row.locator(".indexer-ticks input").nth(1).uncheck()
+            page.wait_for_function(SAID, arg="Saved for")
             row.get_by_text("Test", exact=True).click()
-            page.wait_for_function(said, arg="answered")
+            page.wait_for_function(SAID, arg="answered")
             assert page.evaluate("document.documentElement.scrollWidth") <= width + 1
             row.get_by_text("Change", exact=True).click()
             assert page.locator("#indexerName").input_value() == "<b>Mine</b>"
@@ -72,19 +131,19 @@ def test_the_host_connects_changes_and_removes_an_indexer(app, private, width): 
             page.locator("#indexerName").fill("Something else")
             asked = len(app.seen)
             page.locator("#indexerCancel").click()
-            assert not page.locator("#indexerCancel").is_visible() and page.locator("#indexerName").input_value() == ""
+            assert not page.locator("#indexerForm").is_visible()
             assert len(app.seen) == asked and indexers.Registry().read()[0].name == "<b>Mine</b>"
             row.get_by_text("Remove", exact=True).click()
             row.get_by_text("Press again to remove", exact=True).click()
-            page.wait_for_function(said, arg="removed, and its key deleted")
-            assert page.locator("#indexerRows li").count() == 0
+            page.wait_for_function(SAID, arg="removed, and its key deleted")
+            assert page.locator("#indexerRows > li").count() == 0 and page.locator("#indexerForm").is_visible()
             host.assert_clean()
     finally:
         room.close()
 
 
 def test_a_guest_never_receives_the_indexer_settings(app, private):   # noqa: F811
-    indexers.change({"action": "save", "name": "Private Name", "address": app.url, "key": KEY})
+    indexers.change({"action": "save", "kind": "torznab", "name": "Private Name", "address": app.url, "key": KEY})
     room = Room([])
     try:
         with chromium() as browser:
@@ -101,24 +160,37 @@ def test_a_guest_never_receives_the_indexer_settings(app, private):   # noqa: F8
 
 @pytest.mark.skipif(not SHOTS, reason="set SMOOTHCAST_SHOTS to a folder to save the pictures")
 @pytest.mark.parametrize("name,viewport", [("phone", (390, 844)), ("desktop", (1280, 900))])
-@pytest.mark.parametrize("theme", ["light", "dark"])
-def test_pictures_of_the_settings_page(app, private, name, viewport, theme):   # noqa: F811
-    first = indexers.change({"action": "save", "name": "Prowlarr on this computer", "address": app.url, "key": KEY})
-    indexers.change({"action": "save", "name": "Jackett on the shelf", "address": app.url.replace("/1/", "/2/"), "key": KEY})
-    app.answers["caps"] = status(503)
-    indexers.change({"action": "test", "id": indexers.Registry().read()[1].id})
-    assert first["saved"]
+def test_pictures_of_the_settings_page(prowlarr_app, private, name, viewport):   # noqa: F811
+    fake = prowlarr_app
+    names = ["Open Films Archive", "Public Domain TV", "Lecture Library", "Free Audio Shelf"]
+    fake.sites = [{**site(n), "name": title} for n, title in enumerate(names, 1)]
     room = Room([])
     room.server.link_readiness_provider = FixtureProvider()
     try:
         with chromium() as browser:
             host = _settled_host(browser, room, viewport)
             page = host.page
-            page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+            page.emulate_media(color_scheme="light", reduced_motion="reduce")
             _open(page)
-            # The room's sticky bars would cover the top of a picture this tall.
-            page.evaluate("""() => { for (const el of document.querySelectorAll('body *'))
-                if (['sticky', 'fixed'].includes(getComputedStyle(el).position)) el.style.position = 'static'; }""")
-            page.locator("#magnetSettingsPanel").screenshot(path=str(Path(SHOTS) / f"s23-settings-{name}-{theme}.png"))
+
+            def picture(state, part="#indexerSection"):
+                # The room's sticky bars would cover the top of a picture this tall.
+                page.evaluate("""() => { for (const el of document.querySelectorAll('body *'))
+                    if (['sticky', 'fixed'].includes(getComputedStyle(el).position)) el.style.position = 'static'; }""")
+                page.locator(part).screenshot(path=str(Path(SHOTS) / f"s23-prowlarr-{name}-{state}.png"))
+
+            picture("empty")
+            page.locator("#indexerAddress").fill(fake.url)
+            page.locator("#indexerKey").fill("f" * 32)
+            page.locator("#indexerSave").click()
+            page.wait_for_function(SAID, arg="did not accept")
+            picture("error")
+            page.locator("#indexerKey").fill(PROWLARR_KEY)
+            page.locator("#indexerSave").click()
+            page.wait_for_function(SAID, arg="4 torrent sites found")
+            page.locator("#indexerRows fieldset").first.locator("input").nth(3).uncheck()
+            page.wait_for_function(SAID, arg="3 sites are ticked")
+            picture("filled")
+            picture("whole-page", "#magnetSettingsPanel")
     finally:
         room.close()

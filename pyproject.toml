@@ -793,6 +793,7 @@ py-modules = [
     "indexers",
     "indexers_view",
     "torznab",
+    "prowlarr",
     "subtitle_asr",
     "subtitle_charset",
     "subtitle_cues",

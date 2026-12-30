@@ -529,7 +529,9 @@ SCHEMAS = {
                 "url": {"type": "string", "maxLength": 2048}, "on": {"type": "boolean"}}},
             "test_dht": {"type": "boolean"},
             "indexer": {"type": "object", "additionalProperties": False, "required": ["action"], "properties": {
-                "action": {"type": "string", "enum": ["save", "test", "switch", "categories", "remove"]},
+                "action": {"type": "string", "enum": ["save", "test", "switch", "sites", "categories", "remove"]},
+                "kind": {"type": "string", "enum": ["prowlarr", "torznab"]},
+                "sites": {"type": "array", "maxItems": 100, "items": {"type": "integer"}},
                 "id": {"type": "string", "maxLength": 16}, "name": {"type": "string", "maxLength": 40},
                 "address": {"type": "string", "maxLength": 512}, "key": {"type": "string", "maxLength": 256},
                 "on": {"type": "boolean"},
