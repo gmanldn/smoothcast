@@ -283,7 +283,7 @@ def test_queue_workspace_consolidates_controls_without_losing_routes():
     assert page.ids["queueShareFolder"]["aria-label"] == "Add a library folder as a mesh shared source"
     for ident in ("openUploadEntry", "queueAddNext", "openLinkAcquisition", "openFindEntry", "queueShareFolder"):
         assert page.ids[ident]["title"]
-    assert "main:has(#dashboard:not([hidden])){width:100%;max-width:none;" in html
+    assert ":root[data-sc-room] main{width:100%;max-width:none;" in html
 
 
 def test_queue_feedback_has_no_idle_approval_message():

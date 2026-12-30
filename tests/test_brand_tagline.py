@@ -632,6 +632,7 @@ def test_assembled_masthead_height_has_one_authority(assembled_page):
 
 
 @pytest.mark.parametrize("override,reason", [
+    (":root{--bar-h:92px}", "competing height declaration"),
     (":root:has(#appBar){--bar-h:92px}", "competing height declaration"),
     ("@media(min-width:1100px){:root:has(#appBar){--bar-h:72px}}", "competing height declaration"),
     ("#appBar{height:92px}", "direct masthead height override"),

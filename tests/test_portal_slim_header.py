@@ -9,14 +9,14 @@ from portal_pane_layout_css import CSS as layout, MASTHEAD_HEIGHT_CSS
 
 def test_desktop_header_is_55px():
     """Name kept for test retention; the owner raised the desktop bar to 92 px (#9017)."""
-    assert MASTHEAD_HEIGHT_CSS.strip().splitlines()[0] == ":root:has(#appBar){--bar-h:92px}"
+    assert MASTHEAD_HEIGHT_CSS.strip().splitlines()[0] == ":root{--bar-h:92px}"
 
 
 def test_slim_block_is_last_desktop_override_and_narrow_layout_kept():
     assert css.CSS.count(MASTHEAD_HEIGHT_CSS) == 1
     assert "--bar-h:" not in css.CSS.replace(MASTHEAD_HEIGHT_CSS, "")
-    assert "@media(max-width:760px){:root:has(#appBar){--bar-h:92px}}" in MASTHEAD_HEIGHT_CSS
-    assert "@media(max-width:560px){:root:has(#appBar){--bar-h:76px}}" in MASTHEAD_HEIGHT_CSS
+    assert "@media(max-width:760px){:root{--bar-h:92px}}" in MASTHEAD_HEIGHT_CSS
+    assert "@media(max-width:560px){:root{--bar-h:76px}}" in MASTHEAD_HEIGHT_CSS
     assert MASTHEAD_HEIGHT_CSS.count("--bar-h:112px") == 2
 
 
@@ -30,7 +30,7 @@ def test_left_rail_is_wide_only_and_additive():
     tail = css.CSS[css.CSS.rindex("@media(min-width:1100px)", 0, css.CSS.rindex("#dashboard>nav{position:fixed")):]
     assert "#dashboard>nav{position:fixed" in tail
     assert "width:136px" in tail
-    assert "main:has(#dashboard:not([hidden])){padding-inline-start:calc(136px" in tail
+    assert ":root[data-sc-room] main{padding-inline-start:calc(136px" in tail
     # #9984 (owner: waste less space) supersedes the 89px blade of #6851: a 48px
     # basis that grows lets the whole rail fit a 900px-high window.
     # The 44px touch minimum and narrow horizontal strip remain separate.

@@ -34,7 +34,7 @@ LIVE_CSS += r"""
 #barTransfers{order:2;display:inline-flex;align-items:center;gap:6px;flex:none;min-height:44px;padding:0 9px;border:var(--hair);border-radius:var(--sc-radius-pill);font-size:.78rem;font-weight:700;color:var(--text);background:var(--card);text-decoration:none;font-variant-numeric:tabular-nums}
 #barTransfers:hover{border-color:var(--accent)}
 #barTransferCount{color:var(--accent)}
-body:has(#dashboard[hidden]) #barTransfers{display:none}
+:root:not([data-sc-room]) #barTransfers{display:none}
 @media(max-width:560px){#barTransfers{gap:var(--sc-space-xs);padding:0 7px;font-size:.72rem}#appBar:has(#barTransfers:not([hidden])) .bar-now{display:none}#barTransferProgress{max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 @media(max-width:360px){#barTransferProgress{display:none}}
 """

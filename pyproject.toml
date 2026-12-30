@@ -579,6 +579,7 @@ py-modules = [
     "portal_open_local",
     "portal_page_build_js",
     "portal_page_css",
+    "portal_page_facts_js",
     "portal_page_finish_css",
     "portal_page_js",
     "portal_page_live_css",

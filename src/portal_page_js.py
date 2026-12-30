@@ -1388,6 +1388,7 @@ function renderPlaybackToggle(state){
 function showJoinedRoom(){
   const entering=$("dashboard").hidden;
   if(entering)$("dashboard").hidden=false;
+  if(entering)window.scPageFacts?.();
   if(entering)$("login").hidden=true;
   if($("uploadCard").hidden)$("uploadCard").hidden=false;
   const restored=entering&&window.scRestoreOpenLocal?.();
@@ -5928,6 +5929,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   button.addEventListener("click",()=>request());
   input.addEventListener("sc-find-source-off",event=>{if(event.detail==="magnet")invalidate()});
 })();
+@@PAGE_FACTS_JS@@
 // #591: the Home control is always in the sticky app bar. It returns to the top
 // of the room and moves keyboard/screen-reader focus there; the now-playing pill
 // mirrors the playback card so the current item is visible from any section.
@@ -5946,6 +5948,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(selected!==previous){
       if(selected)dash.setAttribute("data-room-blade",selected);
       else dash.removeAttribute("data-room-blade");
+      window.scPageFacts?.();
     }
     for(const link of dash.querySelectorAll(":scope > nav a")){
       if(link.getAttribute("href")==="#"+(selected||"homePanel"))link.setAttribute("aria-current","page");
@@ -6168,3 +6171,7 @@ JS += portal_music_folder.SCRIPT  # folder import with order review (#3063)
 import portal_first_run
 
 JS += portal_first_run.SCRIPT  # first-run Get started card (#2007, #211)
+
+from portal_page_facts_js import SCRIPT as PAGE_FACTS_JS
+
+JS = JS.replace("@@PAGE_FACTS_JS@@\n", PAGE_FACTS_JS, 1)  # #10333

@@ -15,10 +15,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import portal
+import portal_page_facts_js
 import portal_screen_page
 import version
 
 PAGES = ["/", "/index.html", "/screen", "/nodes"]
+# Pages opened with their own scripts off still need the state their styles read (#10333).
+PAGE_FACTS = portal_page_facts_js.SCRIPT
 
 
 class _Header(HTMLParser):
@@ -219,6 +222,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                 document.getElementById("barTransferProgress").textContent = "12 MB/s";
                 document.getElementById("barNowTitle").textContent = "A deliberately long currently playing title to exercise truncation";
             }""")
+            page.evaluate(PAGE_FACTS)
             for width in (320, 360, 361, 390, 399, 400, 401, 406, 410, 411, 430, 559, 560, 561, 759, 760, 761, 959, 960, 961,
                           1024, 1025, 1099, 1100, 1440, 1920):
                 page.set_viewport_size({"width": width, "height": 900})
@@ -228,6 +232,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                         document.getElementById("updateBtn").hidden = !update;
                         document.getElementById("barTransfers").hidden = !transfer;
                         document.getElementById("barNow").hidden = !playing;
+                        window.scPageFacts();
                     }""", [update, transfer, playing])
                     result = page.locator("#appBar").evaluate("""bar => {
                         const rect = node => {
@@ -352,6 +357,7 @@ def test_full_desktop_masthead_absorbs_wider_text_without_sideways_scrolling(ser
                 wide.textContent = "#appBar *{letter-spacing:.05em!important}";
                 document.head.append(wide);
             }""")
+            page.evaluate(PAGE_FACTS)
             for width in (961, 1024):
                 page.set_viewport_size({"width": width, "height": 900})
                 assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0, width
@@ -471,6 +477,7 @@ def test_masthead_tagline_has_equal_dash_gaps_and_optical_alignment(server, sche
                 document.getElementById("scBoot").hidden = true;
                 document.getElementById("dashboard").hidden = false;
             }""")
+            page.evaluate(PAGE_FACTS)
             for width in (320, 360, 361, 390, 400, 401, 406, 410, 411, 760, 761, 1024, 1440):
                 page.set_viewport_size({"width": width, "height": 900})
                 result = page.locator("#appBar").evaluate("""bar => {
@@ -536,6 +543,7 @@ def test_enlarged_text_keeps_the_stacked_wordmark_clear_of_donate(server, scheme
                 document.getElementById("dashboard").hidden = false;
                 document.documentElement.style.fontSize = "200%";
             }""")
+            page.evaluate(PAGE_FACTS)
             for width in (320, 360, 361, 390, 400, 401, 406, 410, 411, 430, 480, 559, 560, 561):
                 page.set_viewport_size({"width": width, "height": 900})
                 result = page.locator("#appBar").evaluate("""bar => {
@@ -579,6 +587,7 @@ def test_masthead_layout_follows_the_text_size_not_only_the_screen_width(server)
                 document.getElementById("scBoot").hidden = true;
                 document.getElementById("dashboard").hidden = false;
             }""")
+            page.evaluate(PAGE_FACTS)
 
             def measure(width, percent):
                 page.set_viewport_size({"width": width, "height": 900})
@@ -640,12 +649,14 @@ def test_enlarged_text_never_scrolls_a_desktop_room_sideways(server):
                 document.getElementById("updateBtn").textContent = "Update available";
                 document.getElementById("barNowTitle").textContent = "A long currently playing title";
             }""")
+            page.evaluate(PAGE_FACTS)
             for percent in (150, 200):
                 page.evaluate("size => {document.documentElement.style.fontSize = size + '%'}", percent)
                 for update, playing in ((False, False), (True, False), (False, True), (True, True)):
                     page.evaluate("""([update, playing]) => {
                         document.getElementById("updateBtn").hidden = !update;
                         document.getElementById("barNow").hidden = !playing;
+                        window.scPageFacts();
                     }""", [update, playing])
                     for width in (761, 800, 900, 960, 961, 1024, 1200, 1300, 1440):
                         page.set_viewport_size({"width": width, "height": 900})
@@ -710,6 +721,7 @@ def test_the_masthead_holds_the_widest_common_system_font(server, tmp_path):
                 document.getElementById("barNowTitle").textContent = "A long currently playing title";
                 document.head.append(Object.assign(document.createElement("style"), {id: "spacing"}));
             }""")
+            page.evaluate(PAGE_FACTS)
             for percent, width, shown, spacing in cases:
                 page.set_viewport_size({"width": width, "height": 900})
                 result = page.evaluate("""([percent, shown, spacing]) => {
@@ -718,6 +730,7 @@ def test_the_masthead_holds_the_widest_common_system_font(server, tmp_path):
                         spacing && `#appBar *{letter-spacing:${spacing}!important}`;
                     for (const id of ["updateBtn", "barTransfers", "barNow"])
                         document.getElementById(id).hidden = !shown.includes(id);
+                    window.scPageFacts();
                     const bar = document.getElementById("appBar"), root = document.documentElement;
                     const title = document.createRange();
                     title.selectNodeContents(bar.querySelector("h1"));
@@ -824,6 +837,7 @@ def test_update_control_geometry_is_state_invariant(server, scheme, forced):
                 document.getElementById("dashboard").dataset.roomBlade = "findPanel";
                 document.getElementById("updateBtn").hidden = false;
             }""")
+            page.evaluate(PAGE_FACTS)
             states = [
                 ["Up to date", "", "ok", "", False],
                 ["Update and restart page", "Ready to install", "warn", "ready", False],
@@ -889,6 +903,7 @@ def test_now_playing_label_stays_whole_beside_a_long_tv_name(server, projects, b
             page = browser.new_page(viewport={"width": 1280, "height": 800}, service_workers="block",
                                     java_script_enabled=False)
             page.goto(origin + "/", wait_until="domcontentloaded")
+            page.evaluate(PAGE_FACTS)
             result = page.evaluate("""([css, projects, busy]) => {
                 document.documentElement.classList.remove("sc-boot");
                 document.getElementById("scBoot").hidden = true;
@@ -915,6 +930,7 @@ def test_now_playing_label_stays_whole_beside_a_long_tv_name(server, projects, b
                 }
                 document.getElementById("barNow").hidden = false;
                 document.getElementById("barNowTitle").textContent = "A long currently playing title";
+                window.scPageFacts();
                 const label = document.querySelector(".bar-now-label").getBoundingClientRect();
                 const text = document.querySelector(".bar-now-text").getBoundingClientRect();
                 const now = document.getElementById("barNow").getBoundingClientRect();
