@@ -8,6 +8,7 @@ ticket's own, source-only head. Offline: temporary repos, faked `gh`.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 
@@ -397,6 +398,8 @@ def test_conflict_on_a_candidate_is_repaired_by_recover_merge_and_ship(monkeypat
     assert "handed to serial integration" in capsys.readouterr().out
     assert run(remote, "rev-parse", task["branch"]) == head != tip
     assert task["pending_pr"]["sha"] == head
+    if os.name == "nt":
+        return  # the coordinator runs on Linux only; a Windows text pipe changes the version blob it hashes
     # The coordinator's own preparation and identity validation accept that head.
     run(coordinator, "fetch", "-q", "origin", "develop", task["branch"])
     monkeypatch.chdir(coordinator)

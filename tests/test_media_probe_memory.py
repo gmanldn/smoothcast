@@ -16,6 +16,7 @@ import link_acquisition
 import media_probe_runner as mpr
 import media_tools
 import portal_local_probe
+import sparse_file
 
 needs_ffmpeg = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")),
                                   reason="FFmpeg required")
@@ -67,11 +68,17 @@ def test_a_finished_or_unknown_child_is_not_an_error():
     assert media_tools.limit_memory(object(), 1 << 30) is False
 
 
+@pytest.mark.parametrize("name", ["ffprobe", "/usr/bin/ffprobe", r"C:\tools\ffprobe.exe", r"C:\tools\ffprobe.EXE"])
+def test_every_name_for_ffprobe_gets_the_limit(name):
+    """Windows finds the program on PATH as ``ffprobe.EXE``."""
+    assert "-max_alloc" in media_tools.limited_probe(["launcher", name, "film.mkv"])
+
+
 def test_the_memory_limit_follows_the_file_size(tmp_path):
     small, large = tmp_path / "small.mp4", tmp_path / "large.mp4"
     small.write_bytes(b"x")
     with large.open("wb") as handle:
-        handle.truncate(4 * 1024 ** 3)
+        sparse_file.extend(handle, 4 * 1024 ** 3)
     assert media_tools.probe_memory(str(small)) == media_tools.PROBE_MEMORY_BASE + 16
     assert media_tools.probe_memory("file:" + str(large)) == media_tools.PROBE_MEMORY_MOST
     assert media_tools.probe_memory("http://127.0.0.1/film") == media_tools.PROBE_MEMORY_MOST

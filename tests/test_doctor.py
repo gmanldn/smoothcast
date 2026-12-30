@@ -62,6 +62,8 @@ def test_probe_filters_parses_ffmpeg_listing_and_fails_soft():
         assert cmd[0] == "/x" and "-filters" in cmd and kw["timeout"] <= 5
         return SimpleNamespace(returncode=0, stdout=listing)
     assert doctor.probe_filters(run, lambda t: "/x") == {"acompressor", "subtitles", "overlay"}
+    listing = listing.replace(" ... a", " .. a").replace(" T.C s", " T. s").replace(" .S. o", " .S o")  # FFmpeg 8
+    assert doctor.probe_filters(run, lambda t: "/x") == {"acompressor", "subtitles", "overlay"}
     assert doctor.probe_filters(run, lambda t: None) is None
     assert doctor.probe_filters(lambda *a, **k: SimpleNamespace(returncode=1, stdout=""), lambda t: "/x") is None
 
@@ -96,7 +98,8 @@ def test_printed_details_are_masked_like_the_diagnostics_bundle(monkeypatch, cap
         for secret in ("192.168.1.20", "10.0.0.7", str(Path.home()), "/srv/media", "alice", "fe80"):
             assert secret not in out, (argv, secret)
         for detail in details:
-            assert diagnostics.redact(detail, home=str(Path.home())) in out
+            shown = diagnostics.redact(detail, home=str(Path.home()))
+            assert (json.dumps(shown) if argv else shown) in out  # JSON doubles a Windows path's backslashes
 
 
 @pytest.mark.parametrize("nested", [True, False])

@@ -853,7 +853,7 @@ jobs:
     continue-on-error: ${{ matrix.os == 'macos-15' && needs.scope.outputs.macos_advisory == 'true' }}
     if: needs.scope.outputs.candidate == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'windows-2025' && 50 || 35 }}
+    timeout-minutes: ${{ matrix.os == 'windows-2025' && 50 || 40 }}
     # Dedicated hosted runner: no desktop or live receiver to yield CPU/I/O to.
     env:
       SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
@@ -902,10 +902,10 @@ jobs:
         # xdist's "auto" counts physical cores, half of a hosted runner (#5701).
         # Keep time for evidence publication; an interrupted suite never has a
         # normal exit receipt and cannot certify its partial JUnit.
-        # Windows needed 21 min on 29 Dec morning and was 86% through at 28 min that evening,
-        # after 4,300 more tests: about 32 min expected. The session limit ends pytest itself
-        # three minutes before the step does, so a slow run still reports what it ran (#10477).
-        timeout-minutes: ${{ matrix.os == 'windows-2025' && 43 || 28 }}
+        # Measured on 30 Dec with 34,300 tests: Ubuntu 17 to 23 min, Windows 33 min. The session
+        # limit ends pytest itself three minutes before the step does, so a slow run still
+        # reports what it ran (#10477, #10493).
+        timeout-minutes: ${{ matrix.os == 'windows-2025' && 43 || 32 }}
         shell: bash
         run: |
           rm -f regression-exit.txt regression-results.xml regression-identity.txt regression-case-receipt.json regression-case-receipt.sha256
@@ -918,7 +918,7 @@ jobs:
             export SMOOTHCAST_CASE_RECEIPT="$PWD/regression-case-receipt.json" PYTHONPATH="$PWD/scripts/ci/receipt_plugin${PYTHONPATH:+:$PYTHONPATH}"
             coverage_args+=(-p case_receipt_plugin)
           fi
-          python -m pytest -q tests "${coverage_args[@]}" -p no:cacheprovider --tb=short --durations=25 -n logical --timeout=180 --timeout-method=thread --session-timeout=${{ matrix.os == 'windows-2025' && 2400 || 1500 }} --max-worker-restart=8 --junitxml=regression-results.xml || code=$?
+          python -m pytest -q tests "${coverage_args[@]}" -p no:cacheprovider --tb=short --durations=25 -n logical --timeout=180 --timeout-method=thread --session-timeout=${{ matrix.os == 'windows-2025' && 2400 || 1740 }} --max-worker-restart=8 --junitxml=regression-results.xml || code=$?
           printf '%s\n' "$code" > regression-exit.txt
           if [ -f regression-case-receipt.json ]; then python -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" regression-case-receipt.json > regression-case-receipt.sha256; fi
           printf '%s %s %s%s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "${SC_EVIDENCE_MODE:+ $SC_EVIDENCE_MODE}" > regression-identity.txt

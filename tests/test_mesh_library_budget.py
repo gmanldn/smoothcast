@@ -52,7 +52,8 @@ def test_a_change_is_noticed_early_enough_for_the_next_tick(tmp_path, world):
     assert gaps and max(gaps) + tick < LISTED_WITHIN_S, gaps
 
 
-@pytest.mark.parametrize("failure", [OSError("refused"), (429, {"error": "busy"})])
+@pytest.mark.parametrize("failure", [OSError("refused"), (429, {"error": "busy"}),
+                                     (404, {"error": "Library sharing is not enabled"}), (503, {})])  # still starting
 def test_a_peer_that_answers_again_is_synced_without_waiting_out_the_backoff(world, failure):
     now, store = world
 

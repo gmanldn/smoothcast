@@ -80,8 +80,9 @@ class SetupContractTests(unittest.TestCase):
                                   (admin, ("nft",))):
                 folder.mkdir()
                 for name in names:
-                    (folder / name).write_text("#!/bin/sh\n", encoding="utf-8")
-                    (folder / name).chmod(0o755)
+                    tool = folder / (name + (".exe" if os.name == "nt" else ""))  # Windows finds a tool by suffix
+                    tool.write_text("#!/bin/sh\n", encoding="utf-8")
+                    tool.chmod(0o755)
             with mock.patch.object(bootstrap, "ADMIN_DIRS", (str(admin),), create=True), \
                  mock.patch.object(bootstrap, "manager_for_linux", return_value="apt-get"), \
                  mock.patch.object(bootstrap, "checked_run") as run:

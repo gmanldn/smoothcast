@@ -34,7 +34,7 @@ def parse_encoders(text: str) -> frozenset[str]:
 
 
 def parse_filters(text: str) -> frozenset[str]:
-    """Filter names from ``ffmpeg -filters`` output."""
+    """Filter names from ``ffmpeg -filters`` output; FFmpeg 8 dropped the third flag, C."""
     return frozenset(m for m in _FILT.findall(text or "") if m != "=")
 
 

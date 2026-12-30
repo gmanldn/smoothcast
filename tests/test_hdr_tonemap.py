@@ -64,6 +64,18 @@ def test_streamer_keeps_hdr_filter_code_before_touching_receiver_resources():
     host.assert_not_called()
 
 
+def test_ffmpeg_8_and_newer_list_filters_with_two_flags():
+    """Every HDR film was refused with FFmpeg 8 or newer, which no longer prints the third flag."""
+    listing = ("Filters:\n  T.. = Timeline support\n  .S. = Slice threading\n  | = Source or sink filter\n"
+               " .S tonemap           V->V       Conversion to/from different dynamic ranges.\n"
+               " .S zscale            V->V       Apply resizing, colorspace and bit depth conversion.\n")
+    hdr_tonemap.filters_available.cache_clear()
+    with patch.object(hdr_tonemap.subprocess, "run",
+                      return_value=subprocess.CompletedProcess([], 0, listing, "")):
+        assert hdr_tonemap.filters_available()
+    hdr_tonemap.filters_available.cache_clear()
+
+
 def test_ffmpeg_filter_detection_rejects_unrelated_filter_names():
     hdr_tonemap.filters_available.cache_clear()
     good = " .S. zscale V->V\n ... tonemap V->V\n"
