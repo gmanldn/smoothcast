@@ -9,6 +9,7 @@ beats everything, and anything unclear stays ``unknown``.
 from __future__ import annotations
 
 import re
+import time
 
 from external_art_policy import canonical_external_art
 from find_query import listed_once, release_mark, title_relevance_rank, work_order
@@ -165,6 +166,9 @@ def matching_works(name, candidates, *, this_year=None):
         if year is not None:
             work["year"] = year
         work.update(release_mark(row, year, this_year))
+        if (row.get("wikidata_id") and "unreleased" not in work
+                and year == (this_year or time.gmtime().tm_year)):
+            work["wikidata_id"] = row["wikidata_id"]  # only a film dated this year needs its exact date
         if artist:
             work["artist"] = artist
         if author:

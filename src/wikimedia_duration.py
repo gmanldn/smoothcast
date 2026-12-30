@@ -8,6 +8,9 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import threading
+import time
+from concurrent.futures import wait
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
 import find_film_wikidata
@@ -16,6 +19,8 @@ _API = "https://www.wikidata.org/w/api.php?"
 _FILM_TYPES = {"Q11424", "Q24869", "Q24862"}
 _UNIT_SECONDS = {"Q7727": 60, "Q11574": 1, "Q25235": 3600}
 _MAX_CANDIDATES = 5
+_DATES_BUDGET = 2.0  # how long a search waits for exact release dates
+_DATES_TTL, _DATES_FAULT_TTL, _DATES_MAX = 3600.0, 60.0, 256
 
 
 def _norm(value):
@@ -47,6 +52,65 @@ def _year(value):
         return None
     match = re.match(r"^\+(\d{4})-", timestamp)
     return int(match[1]) if match else None
+
+
+def _today():
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def film_due(claims, today):
+    """Whether every release date is still to come (#10295); one too vague to place is no evidence."""
+    dates = list(_values(claims, "P577"))
+    for value in dates:
+        stamp, precision = value.get("time"), value.get("precision")
+        size = {9: 4, 10: 7, 11: 10}.get(precision) if type(precision) is int else None
+        if (size is None or not isinstance(stamp, str) or not re.match(r"\+\d{4}-\d{2}-\d{2}T", stamp)
+                or stamp[1:size + 1] <= today[:size]):
+            return False
+    return bool(dates)
+
+
+class FilmDates:
+    """Marks films of the current year that are not out yet, from one bounded extra request (#10295)."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._known = {}  # Wikidata id -> (expires, due)
+
+    def _read(self, ids, fetch):
+        try:
+            data = fetch(_url(action="wbgetentities", ids="|".join(ids),
+                              props="claims|labels|aliases", languages="en"))
+        except Exception:  # noqa: BLE001 - without a date the film keeps its place
+            data = None
+        entities = data.get("entities") if isinstance(data, dict) else None
+        today, now = _today(), self._clock()
+        with self._lock:
+            for qid in ids:
+                entity = entities.get(qid) if isinstance(entities, dict) else None
+                claims = entity.get("claims") if isinstance(entity, dict) else None
+                known = isinstance(claims, dict)
+                self._known[qid] = (now + (_DATES_TTL if known else _DATES_FAULT_TTL),
+                                    known and film_due(claims, today))
+            while len(self._known) > _DATES_MAX:
+                self._known.pop(next(iter(self._known)))
+
+    def mark(self, works, fetch, runtime):
+        """``works`` with ``unreleased`` on films due later this year; unchanged when that is unknown."""
+        year, now = int(_today()[:4]), self._clock()
+        ids = [work["wikidata_id"] for work in works if work.get("kind") == "film" and work.get("year") == year
+               and work.get("wikidata_id") and not work.get("unreleased")][:_MAX_CANDIDATES]
+        with self._lock:
+            missing = [qid for qid in ids if self._known.get(qid, (now, None))[0] <= now]
+        if missing:
+            future = runtime.submit("network", runtime.scope(_DATES_BUDGET), lambda _: self._read(missing, fetch))
+            if future is not None:
+                wait([future], timeout=_DATES_BUDGET)
+        with self._lock:
+            due = {qid for qid in ids if self._known.get(qid, (0, False))[1]}
+        return [{**work, "unreleased": True} if work.get("wikidata_id") in due else work
+                for work in works] if due else works
 
 
 def _durations(claims):
@@ -224,7 +288,7 @@ def film_metadata(name, year, fetch, cancelled):
     return {"kind": "film", "title": name, "year": resolved_year,
             "runtime": duration, "description": None, "genres": [],
             "provider": "Wikidata", "provider_id": None, "imdb_id": imdb_id,
-            "provenance": provenance}
+            "provenance": provenance, **({"unreleased": True} if film_due(claims, _today()) else {})}
 
 
 def commons_filename(value):

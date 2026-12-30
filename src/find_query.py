@@ -156,6 +156,14 @@ def release_mark(row, year, this_year=None):
     return {"unreleased": True} if later or row.get("unreleased") is True else {}
 
 
+def unreleased_last(works: list) -> list:
+    """``works`` with films not out yet after the other films, keeping every other order (#10295)."""
+    films = [work for work in works if work.get("kind") == "film"]
+    films.sort(key=lambda work: work.get("unreleased") is True)
+    ordered = iter(films)
+    return [next(ordered) if work.get("kind") == "film" else work for work in works]
+
+
 def work_order(rows, query: str = ""):
     """Sort key for recognised works (#9016): unreleased last, then title match,
     then the better-known film (Wikidata sitelinks, where the reply carried them).

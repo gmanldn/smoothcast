@@ -182,6 +182,13 @@ def _merge_film_observations(primary, exact, *, prefer_exact=True):
     other, other_status = exact
     seen = {(external_identify._normal(row.get("title")), row.get("year"))
             for row in rows if isinstance(row, dict)}
+    # A year-only row learns from a dated copy of the same film that it is not out yet (#10295).
+    due = {(external_identify._normal(row.get("title")), row.get("year"))
+           for row in other if isinstance(row, dict) and row.get("unreleased") is True}
+    if due:
+        rows = [{**row, "unreleased": True} if isinstance(row, dict) and row.get("provider") == "Wikidata"
+                and (external_identify._normal(row.get("title")), row.get("year")) in due else row
+                for row in rows]
     additions = [row for row in other if isinstance(row, dict)
                  and (external_identify._normal(row.get("title")), row.get("year")) not in seen]
     # Keep the independent exact observation within the bounded film budget,

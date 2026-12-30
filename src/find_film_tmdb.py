@@ -46,6 +46,8 @@ def _match(data: dict, title: str, year: int) -> dict:
     if len(hits) != 1:
         return {}
     found = {}
+    if hits[0]["release_date"][:10] > time.strftime("%Y-%m-%d", time.gmtime()):
+        found["unreleased"] = True
     path = hits[0].get("poster_path")
     art = canonical_external_art("https://image.tmdb.org/t/p/w500" + path) if isinstance(path, str) else None
     if art:
