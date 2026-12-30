@@ -18,6 +18,7 @@ import argparse
 import ast
 import concurrent.futures
 from datetime import datetime, timedelta, timezone
+import functools
 import hashlib
 import json
 import os
@@ -2612,6 +2613,8 @@ RATCHET_SECONDS = 300  # one process plus, only when red, the same files at the 
 # Owner, #9010: the pytest ratchets alone wait this long for a test permit, on top of their run
 # budget. The ship lease's own beat thread keeps the lease live meanwhile.
 RATCHET_PERMIT_WAIT = 180.0
+# Past its budget the step is asked to stop and gets this long to remove its base worktree (#10547).
+RATCHET_CLEANUP_SECONDS = 30.0
 _BASE_RED = "already red on develop, not holding: "
 
 
@@ -2739,13 +2742,14 @@ def _budgeted_check(cmd: list[str], timeout: int, cwd: Path
             return None, "PYTEST_ADDOPTS overrides the budgeted test command; unset it"
     wait = min(10.0, timeout / 4)
     budget = timeout - wait
+    run = process_budget.run_micro
     if "scripts/ci/pr_ratchets.py" in cmd:
         wait = RATCHET_PERMIT_WAIT
+        run = functools.partial(process_budget.run_bounded, grace=RATCHET_CLEANUP_SECONDS)
         print(f"  debt ratchets: waiting at most {wait:.0f}s for a test permit")
     try:
         # compile/ruff/1-3 file pytest take the memory-capped micro lane (#3444)
-        result = process_budget.run_micro(polite(cmd), cwd=cwd, wait=wait,
-                                          timeout=budget)
+        result = run(polite(cmd), cwd=cwd, wait=wait, timeout=budget)
     except OSError as exc:
         return None, f"{cmd[0]} unavailable: {exc}"
     if result.status == "budget-wait":
@@ -5828,7 +5832,7 @@ def build_parser() -> argparse.ArgumentParser:
     prune.add_argument("--dry-run", action="store_true",
                        help="report what would be reclaimed without removing anything")
     prune.set_defaults(fn=cmd_prune)
-    tmpc = sub.add_parser("tmp-clean", help="list idle sc-e2e-*/sc-base-*/pytest-N scratch in the temp dir; --apply removes")
+    tmpc = sub.add_parser("tmp-clean", help="list idle sc-e2e-*/sc-base-*/sc-ratchet-base-*/pytest-N scratch in the temp dir; --apply removes")
     tmpc.add_argument("--apply", action="store_true", help="remove the listed dirs (default is a dry run)")
     tmpc.add_argument("--hours", type=float, default=tmp_clean.DEFAULT_MIN_AGE_HOURS,
                       help="only dirs idle longer than this (default 2)")
