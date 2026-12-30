@@ -8,6 +8,7 @@ import unittest
 import superquiz_catalogue as catalogue
 import superquiz_clues
 import superquiz_questions as quiz
+import superquiz_rooms as rooms
 import superquiz_visual as visual
 
 
@@ -43,6 +44,25 @@ class VisualRounds(unittest.TestCase):
                 start = compass.index(parts[0].split()[1])
                 turns = parts.count("Right") - parts.count("Left") + 2 * parts.count("About-face")
                 self.assertEqual(q["answer"], compass[(start + turns) % 4])
+
+    def test_typed_link_asks_for_a_number_not_exact_wording(self):
+        """ "bird", "clouds" and "noble gas" were all marked wrong against the stored group name."""
+        cards = [q for q in visual.QUESTIONS if q["category"] == "Link Three"]
+        for card, typed in zip(cards, quiz._room_question_batch(cards, ["short_answer"])):
+            title, *clues = typed["question"].split(" · ")
+            self.assertEqual(clues, card["question"].split(" · ")[1:])   # the tiles hold the clues alone
+            shown = dict(entry.split(". ", 1) for entry in title.split("Type the number: ")[1].split(" / "))
+            self.assertEqual(set(shown.values()), {card["answer"], *card["incorrect_answers"]})
+            self.assertEqual(typed["explanation"], f"{typed['answer']}. {card['explanation']}")
+            store = rooms.RoomStore()
+            scored = []
+            for number, name in shown.items():
+                room = store.create([typed])
+                store.start(room["code"], room["host_token"])
+                store.answer(room["code"], room["host_player_id"], number)
+                if store.reveal(room["code"], room["host_token"])["players"][0]["correct"]:
+                    scored.append(name)
+            self.assertEqual(scored, [card["answer"]])
 
     @unittest.skipUnless(shutil.which("node"), "requires Node")
     def test_shared_layout(self):

@@ -10,6 +10,8 @@ import contextlib
 import pytest
 
 import portal_superquiz_http as superquiz
+import superquiz_questions as quiz
+import superquiz_visual as visual
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
@@ -173,3 +175,40 @@ def test_a_visual_round_survives_a_reload_reaches_the_tv_mid_game_and_ends_with_
             assert set(screen.http_errors) == {f"GET /superquiz/api/rooms/{path} -> 404"}
             screen.http_errors.clear()
         guest.assert_clean()
+
+
+CUT_ANSWERS = """[...document.querySelectorAll(".tile")].filter((tile) => {
+  const box = tile.getBoundingClientRect(), text = tile.querySelector(".label").getBoundingClientRect();
+  return text.top < box.top - 1 || text.bottom > box.bottom + 1;
+}).map((tile) => tile.textContent)"""
+
+
+def test_a_reveal_shows_whole_answers_on_the_tv_and_the_finale_fits_a_phone(quiet_quiz):
+    """Six players' names and a long explanation once squeezed the right answer out of sight (#10405)."""
+    longest = max((q for q in visual.QUESTIONS if q["category"] == "Time Shuffle"), key=lambda q: len(q["question"]))
+    turns = next(q for q in visual.QUESTIONS if q["category"] == "Turn Tracker")
+    cards = quiz._room_question_batch([longest, turns, turns], ["multiple_choice"])
+    with party((320, 700)) as (room, phone, tv):
+        store = superquiz.room_store()
+        made = store.create(cards, "Uma")
+        code = made["code"]
+        for name in ("Bartholomew", "Christina", "Dee", "Evangeline", "Fred"):
+            store.join(code, name)
+        phone.page.evaluate("(seat) => localStorage.setItem('sq2.party', JSON.stringify(seat))",
+                            {"code": code, "playerId": made["host_player_id"], "hostToken": made["host_token"]})
+        phone.page.goto(f"{room.origin}/superquiz/?room={code}", wait_until="domcontentloaded")
+        button(phone, "Start the game").click()
+        phone.page.locator("h2.qtext").wait_for()
+        store.answer(code, made["host_player_id"], cards[0]["answer"])
+        store.reveal(code, made["host_token"])
+        tv.page.goto(f"{room.origin}/superquiz/tv?room={code}", wait_until="domcontentloaded")
+        tv.page.locator(".has-board .tile.right .who").get_by_text("Uma").wait_for()
+        assert tv.page.locator(".tile.right").inner_text().count(cards[0]["answer"]) == 1
+        assert tv.page.evaluate(CUT_ANSWERS) == []
+        assert tv.page.locator(".explain").evaluate("(el) => el.getBoundingClientRect().bottom <= innerHeight")
+
+        for _ in range(2):                                   # on to the last question, without the reading pause
+            with store._lock:
+                store._advance_locked(store._rooms[code])
+        phone.page.get_by_text("Finale \u00d72").wait_for()
+        assert phone.page.evaluate("document.documentElement.scrollWidth <= innerWidth")
