@@ -31,7 +31,9 @@ def test_fragmented_mp4_decodes_odd_and_even_sources(tmp_path, width, height,
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
         f"testsrc=size={width}x{height}:rate=25,format=yuv444p",
         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
-        "-t", "0.8", "-c:v", "ffv1", "-threads:v", "1", "-c:a", "pcm_s16le", str(source),
+        # Lossless and quick: FFV1 spent 16 s of CPU on the 4K source, so a busy host ran out of time (#10545).
+        "-t", "0.8", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-threads:v", "1",
+        "-c:a", "pcm_s16le", str(source),
     ], check=True, capture_output=True, timeout=30)
     original = hashlib.sha256(source.read_bytes()).digest()
     result = subprocess.run(portal_media.ffmpeg_command("ffmpeg", str(source), "video", 0),
