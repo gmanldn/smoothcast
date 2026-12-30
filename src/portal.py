@@ -2746,7 +2746,8 @@ class _Handler(BaseHTTPRequestHandler):
                             partial(portal_find_watch.enrich_works, self.server, owner))
                     try:
                         payload = link_acquisition.magnet_discovery_response(
-                            discover, query, body.get("kind"), lookup, cancelled)
+                            discover, query, body.get("kind"), lookup, cancelled,
+                            host=self.server.session_key_is_host(owner))
                     finally:
                         if finish is not None:
                             finish()

@@ -673,3 +673,30 @@ def test_a_repeat_search_keeps_the_addon_coverage_it_was_found_with(provider, mo
     again = provider.search_magnets("big buck bunny", lambda: False)
     assert again == first and len(provider.asked) == calls and not any("/stream/" in url for url in provider.asked)
     assert again.coverage == {"webtorrent": "cached", "addons": "not_applicable"}
+
+
+@pytest.mark.parametrize("down, titles, lists", [((), (1, 1), (2, 2)), (("down",), (1, 1), (2, 1)),
+                                                 (("names",), (1, 0), (0, 0))], ids=["all", "one-list-down", "names-down"])
+def test_only_the_host_is_told_how_many_addon_requests_were_answered(provider, monkeypatch, down, titles, lists):
+    """#10463: counts of this search's requests, with no address, name or query in them."""
+    _policy(monkeypatch)
+    monkeypatch.setattr(sa.Registry, "active", lambda self: [
+        {"url": url, "on": True, "manifest": sa.parse_manifest(json.dumps(manifest).encode())}
+        for url, manifest in ((NAMES, LOOKUP), (STREAMS, _streams_for()), (DOWN, _streams_for()))])
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        if any(f"//{name}." in url for name in down):
+            raise la.LinkError(502, "down")
+        return b'{"streams": []}' if "/stream/" in url else _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    lookup = lambda query: [{"kind": "film", "title": "Big Buck Bunny", "year": 2008}]  # noqa: E731
+
+    def reply(**options):
+        return la.magnet_discovery_response(lambda: provider.search_magnets("big buck bunny", lambda: False),
+                                            "big buck bunny", None, lookup, lambda: False, **options)
+
+    assert "addon_attempts" not in reply()   # the default reply is a guest's
+    assert reply(host=True)["addon_attempts"] == {
+        "addons": 3, "title_lookups": titles[0], "title_answers": titles[1],
+        "torrent_lookups": lists[0], "torrent_answers": lists[1]}

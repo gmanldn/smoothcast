@@ -348,7 +348,8 @@ def test_a_copy_button_from_an_earlier_session_is_dead(addons, answered):
         room.close()
 
 
-def test_the_page_never_says_addons_were_checked_when_none_was_asked_for_torrents(addons, monkeypatch):
+@pytest.mark.parametrize("host", [False, True], ids=["guest", "host"])
+def test_the_page_never_says_addons_were_checked_when_none_was_asked_for_torrents(addons, monkeypatch, host):
     """#10463: the real addon search, with counted synthetic replies, read from the visible status line."""
     from playwright.sync_api import expect
 
@@ -357,27 +358,34 @@ def test_the_page_never_says_addons_were_checked_when_none_was_asked_for_torrent
     lists = {"url": "https://lists.example.org/manifest.json", "on": True, "manifest": {
         "id": "lists", "name": "lists", "version": "", "search": [], "stream": {"types": ["movie"], "prefixes": []}}}
     series_only = {**lists, "manifest": {**lists["manifest"], "stream": {"types": ["series"], "prefixes": []}}}
-    installed, asked = [], []
+    installed, asked, listed = [], [], []
 
     def fetch(launcher, curl, url, *args, **kwargs):
         asked.append("stream" if "/stream/" in url else "catalog")
         if "/stream/" in url:
-            return b'{"streams": []}'
+            return json.dumps({"streams": listed}).encode()
         return json.dumps({"metas": [{"id": "tt1727587", "name": "Sintel"}] if "Sintel" in url else []}).encode()
 
     monkeypatch.setattr(la.CommandProvider, "_addon_lane", REAL_LANE)
     monkeypatch.setattr(la.stremio_addons.Registry, "active", lambda self: list(installed))
     monkeypatch.setattr(la, "_https_fetch", fetch)
     room = _room()
+    room.server.is_host_client = lambda client: host
     try:
         with chromium() as browser:
             guest = Guest(browser, room, "Ann", (390, 844))
             guest.open("findPanel")
-            for active, query, requests, said in (
-                    ([lists], "Sintel", [], "none enabled can look up this title"),
-                    ([names, lists], "Example Novel", ["catalog"], "no matching title"),
-                    ([names, series_only], "Sintel", ["catalog"], "none enabled lists torrents for this kind of title"),
-                    ([names, lists], "Sintel", ["catalog", "stream"], "answered, no torrents listed")):
+            counts = guest.page.locator("#magnetAddonAttempts")
+            for active, query, requests, said, told in (
+                    ([lists], "Sintel", [], "none enabled can look up this title",
+                     "1 addon on · Title lookups answered: 0 of 0 · Torrent lists answered: 0 of 0. "
+                     "Add or switch on an addon that names titles"),
+                    ([names, lists], "Example Novel", ["catalog"], "no matching title",
+                     "2 addons on · Title lookups answered: 1 of 1 · Torrent lists answered: 0 of 0. Check the spelling."),
+                    ([names, series_only], "Sintel", ["catalog"], "none enabled lists torrents for this kind of title",
+                     "Torrent lists answered: 0 of 0. Add an addon that lists torrents for this kind of title"),
+                    ([names, lists], "Sintel", ["catalog", "stream"], "answered, no torrents listed",
+                     "Torrent lists answered: 1 of 1. Your addons answered")):
                 installed[:] = active
                 asked.clear()
                 guest.page.locator("#findInput").fill(query)
@@ -386,7 +394,20 @@ def test_the_page_never_says_addons_were_checked_when_none_was_asked_for_torrent
                     "No magnets found · Open films: no matching title · Addons: " + said)
                 expect(guest.page.locator("#magnetSearchStatus")).to_contain_text("Addons: " + said)
                 assert asked == requests
+                if host:
+                    expect(counts).to_contain_text(told)
+                    expect(counts).to_be_visible()
+                else:
+                    expect(counts).to_have_count(0)
                 wait_until(_slot_free, "the search to end", pump=guest.page)
+            # The same search again, now listed: asked afresh, checked, and the old advice is gone.
+            listed.append({"infoHash": "a" * 40, "title": "Sintel 2010"})
+            asked.clear()
+            guest.page.locator("#magnetSearch").click()
+            expect(guest.page.locator("#magnetLiveSummary")).to_have_text("1 magnet result")
+            expect(guest.page.locator("#magnetSearchStatus")).to_contain_text("Addons: checked")
+            assert asked == ["catalog", "stream"]
+            expect(counts).to_be_hidden()
             guest.assert_clean()
     finally:
         room.close()
