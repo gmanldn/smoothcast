@@ -37,6 +37,7 @@ import session_meter
 import low_end_policy
 import native_youtube
 import paths
+import media_probe_slots
 import media_worker_reservation
 import playback_state
 import streamer
@@ -432,7 +433,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 info, mesh_source = self._probe_mesh_or_cache(mesh_source, media, cancel, cancel_kw)
             if cancel is not None and cancel.is_set():
                 return False  # preserve any previous stream for ordered shutdown
-        except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
+        except Exception as exc:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
+            self.load_refusal = media_probe_slots.refusal_words(exc)  # the TV was never asked
             _log_load_failure(cancel)
             return False
         try:
