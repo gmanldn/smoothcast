@@ -12,6 +12,7 @@ import pytest
 
 import link_acquisition as acquisition
 import link_worker_stand_in
+import sparse_file
 
 
 YOUTUBE = "https://www.youtube.com/watch?v=abcdefghijk"
@@ -658,7 +659,7 @@ def test_retained_cache_budget_preserves_previous_media(tmp_path):
     media = existing / "queued.mp4"
     media.write_bytes(b"existing")
     with media.open("r+b") as handle:
-        handle.truncate(20 * 1024**3)   # sparse: well past the old 8 GiB cache limit
+        sparse_file.extend(handle, 20 * 1024**3)   # well past the old 8 GiB cache limit
     provider = FakeProvider()
     provider.resume.set()
     jobs = acquisition.LinkJobs(tmp_path, provider, lambda *args: None, lambda owner: True)

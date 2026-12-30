@@ -757,7 +757,8 @@ def _run_node_from_file(real_run, args, *a, **kw):
         script = os.path.join(directory, "script.js")
         with open(script, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(source)
-        kw["stdin"] = _sp.DEVNULL
+        if kw.get("input") is None:  # subprocess refuses both; an -e script may read its input
+            kw["stdin"] = _sp.DEVNULL
         tail = args[2:] if args[1] == "-" else []
         return real_run([args[0], script, *tail], *a, **kw)
 

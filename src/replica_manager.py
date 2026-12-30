@@ -112,7 +112,9 @@ class ReplicaManager:
                 self._syncing.discard(origin_id)
 
     def _failed(self, origin_id: str, status: int) -> None:
-        if status == 429:                        # busy, not broken
+        # Busy, or its room is up before its library is (404): not broken, so the next good
+        # answer ends the wait instead of a minute's backoff (#10493).
+        if status in (404, 429, 503):
             self._unreachable.add(origin_id)
         self.store.record_failure(origin_id, self.clock())
 

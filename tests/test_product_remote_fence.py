@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 
+import conftest
 import product_remote_fence as fence
 import pytest
 
@@ -24,9 +25,12 @@ def clone(tmp_path):
 
 def refused(*argv, **kw):
     """The call never starts, and leaves the note that fails a test which swallowed the error."""
+    assert fence.take_hits(DIR) == [], "refusals from before this test that nothing reported"
     with pytest.raises(fence.RealRemoteCall, match="must supply a fake"):
         subprocess.run(argv, capture_output=True, **kw)
-    return len(fence.take_hits(DIR)) == 1
+    hits = fence.take_hits(DIR)
+    assert len(hits) == 1, hits
+    return True
 
 
 @pytest.mark.parametrize("argv", [("gh", "api", "user"), ("/usr/bin/gh", "pr", "list"), ("gh.exe", "issue", "view", "1")])
@@ -93,6 +97,12 @@ def test_agent_helpers_are_refused_when_nothing_is_faked(monkeypatch):
     except fence.RealRemoteCall:
         pass
     assert fence.take_hits(DIR)
+
+
+def test_the_check_after_every_test_reads_the_notes_the_fence_writes():
+    """A module importing ``tests.conftest`` ran conftest twice, so whole runs checked a folder nothing wrote to."""
+    assert DIR == os.path.dirname(fence._NOTES) == str(conftest._FENCE_DIR)
+    assert "tests.conftest" not in sys.modules
 
 
 def test_a_swallowed_refusal_still_fails_the_test(tmp_path):

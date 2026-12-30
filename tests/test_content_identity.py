@@ -3,8 +3,10 @@ from __future__ import annotations
 
 from pathlib import Path
 import hashlib
+import os
 import sys
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -124,6 +126,25 @@ def test_invalid_stored_keys_are_dropped_on_load_and_old_entries_still_load():
     assert watch_history.clean([legacy])[0]["content_key"] is None
     good = watch_history.clean([{**entry, "content_key": KEY_A}])
     assert good[0]["content_key"] == KEY_A
+
+
+def test_exact_hash_accepts_the_two_change_times_windows_gives_one_file(tmp_path, monkeypatch):
+    """There a path's st_ctime is its creation and an open file's its last change: an edited or renamed file."""
+    path = str(media(tmp_path, "film.mkv", b"x" * 64))
+    real = os.fstat
+
+    def handle_view(fd):
+        info = real(fd)
+        return SimpleNamespace(**{name: getattr(info, name) for name in dir(info) if name.startswith("st_")}
+                               | {"st_ctime_ns": info.st_ctime_ns + 5})
+
+    with monkeypatch.context() as patched:
+        patched.setattr(fingerprint.os, "fstat", handle_view)
+        with pytest.raises(OSError, match="changed before hashing"):
+            fingerprint.exact_hash(path)
+        patched.setattr(fingerprint.os, "name", "nt")
+        digest = fingerprint.exact_hash(path)
+    assert digest == "sha256:" + hashlib.sha256(b"x" * 64).hexdigest()
 
 
 def test_exact_hash_distinguishes_recordings_with_identical_sampled_regions(tmp_path, monkeypatch):

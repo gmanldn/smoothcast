@@ -236,7 +236,7 @@ def test_lyrics_discovery_is_owner_and_generation_fenced(rig):
     screen = rig.register(cookie, csrf)
     media = rig.add("song.mp3", b"audio")
     lyric = rig.files[media].with_suffix(".lrc")
-    lyric.write_text("[00:01.00]One\n[00:02.00]Two", encoding="utf-8")
+    lyric.write_bytes(b"[00:01.00]One\n[00:02.00]Two")
     status, receipt = rig.json("POST", f"/api/screens/{screen['id']}/command",
                                {"action": "play", "item": media}, cookie=cookie, csrf=csrf)
     assert status == 202

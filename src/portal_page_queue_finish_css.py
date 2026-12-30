@@ -223,6 +223,13 @@ CSS += r"""
  #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child>.muted{grid-column:4/6;grid-row:2}
  #queuePanel #queue .queue-thumbnail{grid-row:1/3}
 }
+/* With a wide system font the artwork gives up a few pixels before the title loses its first words (issue 10493). */
+@container queue-pane (min-width:345px) and (max-width:819px){
+ #queuePanel #queue{--queue-art:48px}
+ #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned)>div:first-child:has(.queue-thumbnail:not([hidden])){grid-template-columns:44px 2.4rem minmax(40px,var(--queue-art)) minmax(92px,1fr) auto}
+ #queuePanel #queue .queue-thumbnail{width:100%;height:auto;aspect-ratio:16/9}
+}
+@container queue-pane (min-width:361px) and (max-width:819px){#queuePanel #queue{--queue-art:64px}}
 /* Opened in a narrow pane, its title gets the full width again and the label goes below. */
 @container queue-pane (min-width:300px) and (max-width:819px){
  #queuePanel #queue>.queue-item[data-has-thumbnail="true"]:not(.pinned):is([data-open],[data-expanded="true"],:focus-within:not([data-pointer]))>div:first-child>strong{grid-column:4/6}
