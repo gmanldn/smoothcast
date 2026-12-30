@@ -436,10 +436,7 @@ def _sequential(jobs):
 
 
 class AddonRows(list):
-    """Find rows whose ``coverage`` says how far the addons got; "searched" needs an answered stream request.
-
-    ``attempts`` counts what was asked and answered, for the host only: no address, name or query.
-    """
+    """Find rows whose ``coverage`` says how far the addons got; ``attempts`` counts requests, for the host only."""
 
 
 def _titles(text: str, named, addons, fetch, at_once, stopped) -> tuple[list[Title], list[bool]]:
@@ -485,7 +482,6 @@ def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_on
     if not streamers:
         return [], True
     titles, looked_up = _titles(text, named, addons, fetch, at_once, stopped)
-    complete = all(looked_up)
     asks = []
     for title in titles:
         video = title.id
@@ -512,15 +508,13 @@ def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_on
     if show is not None and guide_for(text) is None:   # beside the streams, and never a failed search
         jobs.append(lambda: _learn_guide(text, show, addons, fetch, stopped))
     for answer in (answers := at_once(jobs)[:len(asks)]):
-        if answer is None:
-            complete = False
-            continue
-        for row, hints in answer:
+        for row, hints in answer or ():
             if row["id"] not in rows and len(rows) < MAX_ROWS:
                 rows[row["id"]] = row
                 reported[row["id"]] = hints.pop("reported")
                 remember_hints(row["id"], hints)
     found = AddonRows(sorted(rows.values(), key=lambda row: -reported[row["id"]]))
+    complete = all(looked_up) and None not in answers
     if complete:
         found.coverage = ("no_title_lookup" if not looked_up and not titles else "not_applicable" if not titles
                           else "no_torrent_lookup" if not asks else "searched" if found else "no_torrents")
