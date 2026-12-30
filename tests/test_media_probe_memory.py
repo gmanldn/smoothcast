@@ -109,6 +109,32 @@ def test_long_honest_files_are_not_refused():
     mpr.check_index({})
 
 
+def test_a_five_hour_film_with_truehd_sound_fits_one_allocation():
+    """TrueHD has 1,200 frames a second; from 2 h 35 min such a good MP4 was refused as damaged (#8238)."""
+    assert 5 * 3600 * 1200 * mpr._INDEX_ENTRY_BYTES <= media_tools.PROBE_BLOCK_BYTES
+
+
+def test_a_part_read_index_is_refused_below_the_allocation_limit():
+    """A small file has less memory in all than one allocation allows, so both limits count."""
+    frames = media_tools.PROBE_MEMORY_BASE // mpr._INDEX_ENTRY_BYTES + 1
+    assert frames * mpr._INDEX_ENTRY_BYTES < media_tools.PROBE_BLOCK_BYTES
+    with pytest.raises(mpr.StreamPreparationError):
+        mpr.check_index({"streams": [{"nb_frames": str(frames)}]})
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("room,read", [(1.01, True), (0.99, False)])
+def test_one_allocation_holds_a_tracks_index(tmp_path, monkeypatch, room, read):
+    """Ties the 24 bytes a frame, which the limit is worked out from, to the FFmpeg in use."""
+    source = _sample(tmp_path / "sample.mp4")  # 2 ** 20 frames
+    monkeypatch.setattr(media_tools, "PROBE_BLOCK_BYTES", int(2 ** 20 * mpr._INDEX_ENTRY_BYTES * room))
+    if read:
+        assert mpr._run_ffprobe_json(str(source), cancel=None)["streams"][0]["nb_frames"] == str(2 ** 20)
+    else:
+        with pytest.raises(mpr.StreamPreparationError, match="can't be read"):
+            mpr._run_ffprobe_json(str(source), cancel=None)
+
+
 def _verify(tmp_path, monkeypatch, code, cancelled=lambda: False):
     """The download check on its own, with a small program in place of the launcher."""
     launcher = tmp_path / "launcher.py"
