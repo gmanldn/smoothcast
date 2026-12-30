@@ -837,6 +837,13 @@ def test_missing_addon_is_a_setup_step_and_never_outlives_its_search(host):
 
             search("first film", la.LinkError(503, la.NO_STREAM_ADDON))
             needs_setup()
+            page.locator("#findInfo").click()
+            page.locator("#findUseMagnet").set_checked(False)  # leaving the source out withdraws its answer too
+            expect(hint).to_be_hidden()
+            expect(summary).to_be_hidden()
+            page.keyboard.press("Escape")
+            search("first film", la.LinkError(503, la.NO_STREAM_ADDON))  # the pill includes it again
+            needs_setup()
             page.locator("#findInput").fill("first film again")  # typing alone drops the old answer
             expect(hint).to_be_hidden()
             expect(summary).to_be_hidden()
@@ -860,7 +867,7 @@ def test_missing_addon_is_a_setup_step_and_never_outlives_its_search(host):
             expect(status).to_contain_text("1 previous result retained.")
             expect(page.locator("#magnetResults .queue-item")).to_have_count(1)
             setup_is_gone()
-            assert provider.queries == ["first film", "second film", "third film", "fourth film",
+            assert provider.queries == ["first film", "first film", "second film", "third film", "fourth film",
                                         "fourth film", "fourth film"]
             guest.assert_clean()
     finally:
