@@ -203,7 +203,7 @@ def upload(github: Any, *, tag: str, files: list[Path]) -> None:
                 checksum = path.read_text(encoding="ascii").split()
             except UnicodeError as exc:
                 raise ri.Refused(f"unreadable checksum: {name}") from exc
-            if checksum != [ri.digest(package), package.name]:
+            if len(checksum) != 2 or checksum[0] != ri.digest(package) or checksum[1] not in (package.name, "*" + package.name):
                 raise ri.Refused(f"checksum does not match {package.name}")
 
     def same(row: dict, path: Path) -> bool:
