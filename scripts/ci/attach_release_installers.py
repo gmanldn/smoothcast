@@ -189,8 +189,22 @@ def upload(github: Any, *, tag: str, files: list[Path]) -> None:
     wanted = {path.name: path for path in files}
     native = {name for name in expected_files(version)
               if not name.startswith(f"smoothcast-{version}") and name != "SHA256SUMS"}
-    if set(wanted) != native:
+    if set(wanted) != native or len(wanted) != len(files):
         raise ri.Refused(f"files to attach differ from the expected set: {sorted(set(wanted) ^ native)}")
+    for path in wanted.values():
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise ri.Refused(f"unusable attachment {path.name}")
+    for name, path in wanted.items():
+        if name.endswith(".sha256"):
+            package = wanted[name.removesuffix(".sha256")]
+            if path.stat().st_size > 4096:
+                raise ri.Refused(f"oversized checksum: {name}")
+            try:
+                checksum = path.read_text(encoding="ascii").split()
+            except UnicodeError as exc:
+                raise ri.Refused(f"unreadable checksum: {name}") from exc
+            if checksum != [ri.digest(package), package.name]:
+                raise ri.Refused(f"checksum does not match {package.name}")
 
     def same(row: dict, path: Path) -> bool:
         return (row.get("state") == "uploaded" and row.get("size") == path.stat().st_size
