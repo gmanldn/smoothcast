@@ -32,6 +32,7 @@ on:
       - 'scripts/ci/check_version_history.py'
       - 'scripts/ci/msi_*.py'
       - 'scripts/ci/smoke_windows_msi.py'
+      - 'scripts/ci/stage_watchdog.py'
       - 'scripts/ci/smoke_wine_msi.py'
       - 'tests/test_smoke_wine_msi.py'
       - 'scripts/ci/verify_frozen_artifact.py'
@@ -42,6 +43,7 @@ on:
       - 'tests/test_frozen_runtime.py'
       - 'tests/test_msi_*.py'
       - 'tests/test_smoke_windows_msi.py'
+      - 'tests/test_stage_watchdog.py'
 
 permissions:
   contents: read
@@ -312,6 +314,10 @@ jobs:
       - name: Install the fake receiver's libraries
         shell: pwsh
         run: py -3 -m pip install 'PyChromecast>=13.1.0,<15' 'psutil>=5.9,<8'
+      - name: Prove a stuck check stops itself and leaves evidence
+        timeout-minutes: 3
+        shell: pwsh
+        run: py -3 -m unittest discover -s tests -p 'test_stage_watchdog.py' -v
       - name: Install, repair and uninstall exact MSI (headless)
         timeout-minutes: 16
         shell: pwsh
