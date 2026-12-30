@@ -95,6 +95,33 @@ In eastern Angola, people trace figures called sona around marked points. What d
 Which wind instrument sets the rhythm while a Catalan castell is being built?|Gralla|Bagpipes|Panpipes|Ocarina|Musicians play before, during and after the climb.|00364
 Which Finnish word names the steam that rises from the hot stones of a sauna?|Löyly|Sisu|Pulla|Talkoot|The word can mean spirit as well as steam.|01596
 What do teams in Santiago Sacatepéquez, Guatemala, make from tissue paper to connect with their ancestors around the Day of the Dead?|Giant kites|Paper boats|Lanterns|Masks|The making takes several months. The finished work is shown at the fair or flown.|01991
+# World Traditions:easy
+Which round home of Central Asian nomads has a folding wooden frame covered with felt?|Yurt|Igloo|Longhouse|Tepee|It is braided with ropes and can be put up or taken down quickly.|02284
+Artists in Dhaka paint flowers, birds and film stars on three-wheeled passenger vehicles. What are the vehicles?|Rickshaws|Trams|Vans|Scooters|They move slowly, so people on the street can enjoy the paintings.|01589
+Families clean the house, dine together and stay up late before the Spring Festival. Which country's traditional new year is this?|China|Mexico|Greece|Kenya|The celebration is known as guonian, which means crossing the year.|02126
+Someone practising the Japanese art of shodo picks up a brush and ink. What do they make?|Calligraphy|Origami|Pottery|Puppets|People also write their hopes for the new year this way.|02263
+Where do people in Iceland like to meet outdoors, even in cold weather, to exercise, relax and debate?|Heated swimming pools|Ice rinks|Rooftop cafés|Rose gardens|The hot tubs beside the water have become informal debating parlours.|02249
+Slovenians have a long tradition of keeping the gentle Carniolan. What kind of creature is it?|Honeybee|Goat|Goose|Pony|It is the only subspecies kept in Slovenia, mostly in wooden apiaries near the keeper's home.|01857
+Son blends African and European influences into music for dancing, with a string instrument called the tres. Which island is its home?|Cuba|Sicily|Iceland|Malta|The singer often makes up verses on the spot.|02299
+Dancers of the Spanish jota may click a small instrument in each hand. What is it called?|Castanets|Maracas|Cowbells|Panpipes|Guitars and dulzainas can join in too.|02238
+# World Traditions:medium
+On which Caribbean island was road tennis invented, with a low net, a rubber ball and solid racquets?|Barbados|Jamaica|Trinidad|Puerto Rico|Black communities shut out of lawn tennis clubs created their own game in the street.|02295
+Bakers in Azerbaijan make bread with a tandir. What is a tandir?|A pottery oven|A rolling pin|A stone mill|A wicker basket|Some stand above the ground and others are sunk into it.|02120
+Which metal covers nearly 80 per cent of the roofs of Paris?|Zinc|Copper|Lead|Tin|It is light, which leaves more room to live under the roof.|02105
+Junkanoo parades fill the streets with towering costumes of cardboard and crepe paper. Whose national festival is it?|The Bahamas|Barbados|Jamaica|Bermuda|Enslaved Africans began it in the early nineteenth century, during a three-day holiday.|01988
+The checked krama can be a scarf, a belt or even a child's hammock. In which country is it part of daily life?|Cambodia|Nepal|Japan|Mongolia|It is woven by hand from cotton or silk.|02115
+Which plant gives the fibres for washi, the handmade paper of Japan?|Paper mulberry|Bamboo|Rice|Papyrus|The fibres soak in river water and are filtered through a bamboo screen.|02291
+Lipizzan horses were first bred for the imperial court of which city?|Vienna|Berlin|Moscow|Paris|The Habsburg court used them. Today they also appear in parades and in riding therapy.|01687
+What kind of instrument is the balafon of Mali and Burkina Faso?|Xylophone|Drum|Harp|Flute|Indonesia has a similar wooden instrument, called the kolintang.|02131
+# World Traditions:hard
+Sevdalinka songs grew from South Slavic poetry and Ottoman music. Which country are they a tradition of?|Bosnia and Herzegovina|Slovenia|Hungary|Poland|Their main purpose is to tell a story, with or without instruments.|01872
+The guarania, a slow and syncopated kind of song, was created in the early twentieth century in which country?|Paraguay|Chile|Uruguay|Venezuela|It is sung in the Guarani language.|02128
+Which city in Argentina is the home of the lively dance music called cuarteto?|Córdoba|Rosario|Mendoza|Salta|Dancers move in circles to a fast rhythm known as the tunga.|02243
+In which country is the mokorotlo, a cone-shaped hat of woven grass, part of traditional dress?|Lesotho|Kenya|Ghana|Senegal|In the nineteenth century it was linked with the men who danced the mokorotlo.|02450
+The semsemiah is played around the Suez Canal. Which instrument is it most like?|Harp|Trumpet|Drum|Accordion|Three wooden poles form a triangle above the body.|02119
+What is the embroidered, front-opening top often worn with a sarong in Southeast Asia called?|Kebaya|Cheongsam|Hanbok|Dirndl|Brooches or buttons hold it closed.|02090
+The builders of traditional arch bridges in Fujian and Zhejiang interlock beams to span the river. What are the beams made of?|Wood|Bamboo|Granite|Brick|The core technique is called beam-weaving, helped by mortise and tenon joints.|02156
+What is furyu-odori, performed in rural Japan to pray for a good harvest or an end to plague?|Ritual dance|Puppet theatre|Archery|Wrestling|Bright costumes and lively music are believed to drive away evil spirits.|01701
 """
 QUESTIONS += parse(_HERITAGE)
 

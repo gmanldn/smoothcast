@@ -21,9 +21,9 @@ class PartyTests(unittest.TestCase):
 
     def test_world_traditions_is_deep_enough_and_names_its_source(self):
         levels = Counter(q["difficulty"] for q in superquiz_catalogue.QUESTIONS if q["category"] == "World Traditions")
-        self.assertGreaterEqual(min(levels[level] for level in party.LEVELS), 12)
+        self.assertGreaterEqual(min(levels[level] for level in party.LEVELS), 20)
         lines = [line for line in party._HERITAGE.splitlines() if line and not line.startswith("#")]
-        self.assertEqual(len(lines), 24)
+        self.assertEqual(len(lines), 48)
         for line in lines:
             self.assertRegex(line, r"^([^|]+\|){6}\d{5}$")   # question, four choices, explanation, UNESCO entry
             question, answer = line.split("|")[:2]
