@@ -21,7 +21,6 @@ import time
 from urllib.parse import urlsplit
 
 from link_egress import resolve_public
-import tls_trust
 
 HOSTS = frozenset({
     "opentdb.com", "the-trivia-api.com", "query.wikidata.org",
@@ -59,7 +58,7 @@ def _left(deadline: float) -> float:
 
 class _Pinned(http.client.HTTPSConnection):
     def __init__(self, host: str, deadline: float) -> None:
-        super().__init__(host, port=443, timeout=_left(deadline), context=tls_trust.default_context())
+        super().__init__(host, port=443, timeout=_left(deadline), context=ssl.create_default_context())
         self._deadline = deadline
 
     def connect(self) -> None:
