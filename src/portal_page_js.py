@@ -1397,7 +1397,7 @@ function showJoinedRoom(){
   if(window.scBootReady)window.scBootReady();
 }
 const linkForm=$("linkForm");
-let linkCapabilities={},linkWorkerUnsupported="",linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
+let linkCapabilities={},linkWorkerUnsupported="",linkWorkerBlocked="",linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
 const linkShortcut=$("openLinkAcquisition");
 function closeQueueAddDialog(){
   const dialog=$("queueAddDialog");
@@ -1557,7 +1557,7 @@ function updateLinkControls(){
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=false;
     magnetAvailability.hidden=!!linkCapabilities.magnet_search&&!!linkCapabilities.magnet;
-    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search reviewed open films and the addons the host has installed. Make sure you may use what you pick.":"Search and copy magnets now; no qualified download worker available. "+linkWorkerExplanation("magnet")):linkPlatformGap("magnet")||"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
+    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search reviewed open films and the addons the host has installed. Make sure you may use what you pick.":"Search and copy magnets now; no qualified download worker available. "+linkWorkerExplanation("magnet")):linkSystemGap("magnet")||"Magnet discovery needs a qualified HTTPS search worker and curl. "+(linkPlatformGap("magnet")||"Download readiness is separate.");
   }
   const input=$("linkInput"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!button||!label)return false;
@@ -1582,7 +1582,7 @@ function updateLinkControls(){
   }else if(kind){
     label.textContent=linkSourceName(kind)+" recognised. Ready to request download; playback will not be interrupted.";
   }else{
-    label.textContent=sources.length?"Available: "+sources.join(" and ")+".":linkPlatformGap("magnet")||"Downloads are not ready. Ask the host to enable guest downloads in Settings → Shared room, or check the acquisition worker in Settings → Maintenance. You can still add files or use shared libraries.";
+    label.textContent=sources.length?"Available: "+sources.join(" and ")+".":linkSystemGap("magnet")||"Downloads are not ready. Ask the host to enable guest downloads in Settings → Shared room, or check the acquisition worker in Settings → Maintenance. "+(linkPlatformGap("magnet")||"You can still add files or use shared libraries.");
   }
   return !button.disabled;
 }
@@ -1625,10 +1625,16 @@ function classifyLink(text){
     return fail("Looking for a title? Use Find. To add a download, paste a YouTube video or magnet link.");
   }catch(_){return fail("The link contains invalid parameters. Copy a fresh Share link and try again.")}
 }
-// A system SmoothCast has no isolated worker for: nothing the host installs can help.
-function linkPlatformGap(kind){
+// Search and downloads are both impossible here: nothing the host installs can help.
+function linkSystemGap(kind){
   const system=typeof linkWorkerUnsupported==="undefined"?"":linkWorkerUnsupported;
-  return system?(kind==="magnet"?"Magnet":"YouTube")+" search and downloads are not available in SmoothCast for "+system+" yet. You can still add files or use shared libraries.":"";
+  const name=(kind==="magnet"?"Magnet":"YouTube")+" search and downloads are not available",rest=" You can still add files or use shared libraries.";
+  if(system)return name+" in SmoothCast for "+system+" yet."+rest;
+  return linkBlocked()==="all"?name+" on this Ubuntu version yet, because Ubuntu limits the isolation they need."+rest:"";
+}
+function linkBlocked(){return typeof linkWorkerBlocked==="undefined"?"":linkWorkerBlocked}
+function linkPlatformGap(kind){
+  return linkSystemGap(kind)||(kind==="magnet"&&linkBlocked()==="downloads"?"Magnet downloads are not available on Ubuntu yet, because Ubuntu limits the isolation they need. You can still add files or use shared libraries.":"");
 }
 function linkWorkerExplanation(kind){
   const gap=linkPlatformGap(kind);if(gap)return gap;
@@ -1654,6 +1660,9 @@ function linkRefusal(kind){
 function hostLinkReadiness(state){
   const describe=kind=>{
     if(state.link_worker_unsupported)return "Not available on "+state.link_worker_unsupported+" yet";
+    const blocked=state.link_worker_blocked;
+    if(blocked==="all")return "Not available on this Ubuntu version yet";
+    if(blocked&&kind==="magnet")return (state.magnet_search_available?"Search only; d":"D")+"ownloads not available on Ubuntu yet";
     if(state.link_owner_enabled?.[kind]===false)return "Off";
     if(state.link_storage_available===false)return "Storage unavailable";
     if(state.link_capabilities?.[kind]===true)return "Ready";
@@ -1679,6 +1688,7 @@ function renderLinkJobs(state){
     youtube_playback:state.youtube_playback_available===true};
   linkOwnerEnabled=state.link_owner_enabled||null;
   linkWorkerUnsupported=state.link_worker_unsupported||"";
+  linkWorkerBlocked=state.link_worker_blocked||"";
   linkLocalPrerequisites=state.link_local_prerequisites||null;
   linkStorageAvailable=state.link_storage_available;
   renderHostLinkReadiness(state);

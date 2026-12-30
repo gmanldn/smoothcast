@@ -12,6 +12,7 @@ import pytest
 
 import frozen_runtime
 import link_provision
+import link_sandbox_probe
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "packaging" / "SmoothCast.spec"
@@ -53,6 +54,7 @@ def package(monkeypatch, tmp_path):
         tools[name] = tmp_path / name
         tools[name].write_bytes(name.encode())
     monkeypatch.setattr(link_provision, "_ADMIN_DIRS", ())
+    monkeypatch.setattr(link_sandbox_probe, "_USERNS_LIMIT", tmp_path / "userns")  # hosted CI is Ubuntu
     monkeypatch.setattr(link_provision.shutil, "which", lambda name: str(tools[name]) if name in tools else None)
     monkeypatch.setattr(link_provision.os, "geteuid", lambda: 1000, raising=False)
     return bundle, wrapper, tools

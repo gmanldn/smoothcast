@@ -237,6 +237,9 @@ the owner-approved maintainer. It verifies the SHA256 sidecar, `Source-Sha`,
 and purge, and uploads `smoothcast-debian-13-amd64-test-<sha>` for 30 days.
 In both lanes a second job, `link-worker`, installs that file as an ordinary
 user would and runs the app's own isolation test (`scripts/ci/deb_link_worker.py`).
+Debian 13 must qualify in full. On Ubuntu the job requires the known AppArmor
+refusal, the app's own explanation and a cast that still works; any other
+failure, or a success, fails it.
 The tools for that worker are `Recommends` (`RECOMMENDS` in the same builder file).
 The artifact is experimental and unsigned: no stable tag, main promotion, signing
 key or feed enrolment. Native evidence from an actual dispatch is still required.

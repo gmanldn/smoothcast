@@ -240,14 +240,18 @@ print(json.dumps({"raw_denied": raw_denied, "caps_zero": int(caps, 16) == 0,
 _USERNS_LIMIT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
 
 
-def _namespace_limit() -> str:
-    """Name Ubuntu's own restriction when it is on; reinstalling anything cannot help then."""
+def namespaces_limited() -> bool:
+    """Whether Ubuntu's own restriction on unprivileged user namespaces is on."""
     try:
-        limited = _USERNS_LIMIT.read_text(encoding="ascii").strip() == "1"
+        return _USERNS_LIMIT.read_text(encoding="ascii").strip() == "1"
     except (OSError, UnicodeError):
-        limited = False
+        return False
+
+
+def _namespace_limit() -> str:
+    """Name that restriction in a refusal; reinstalling anything cannot help then."""
     return (". Ubuntu's AppArmor setting limits the user namespaces this isolation needs, "
-            "so downloads stay off on this computer" if limited else "")
+            "so downloads stay off on this computer" if namespaces_limited() else "")
 
 
 def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0,

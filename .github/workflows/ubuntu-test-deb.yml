@@ -164,11 +164,15 @@ jobs:
         with:
           name: smoothcast-${{ inputs.target }}-amd64-test-${{ inputs.expected_sha }}
           path: package
-      - name: Qualify the installed link worker with the system's own settings
+      # Ubuntu's AppArmor setting is left as users have it; the check requires its known refusal.
+      - name: Check the installed link worker with the system's own settings
         run: |
           set -euo pipefail
           sudo apt-get update
-          python3 scripts/ci/deb_link_worker.py --package package/*.deb --target "$TARGET" --commit "$EXPECTED_SHA" --report deb-link-worker.json
+          sudo apt-get install -y python3-venv
+          /usr/bin/python3 -m venv .cast-venv
+          .cast-venv/bin/python -m pip install -e .
+          .cast-venv/bin/python scripts/ci/deb_link_worker.py --package package/*.deb --target "$TARGET" --commit "$EXPECTED_SHA" --report deb-link-worker.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: link-worker-${{ inputs.target }}-${{ inputs.expected_sha }}

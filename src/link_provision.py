@@ -14,6 +14,7 @@ import re
 import shlex
 import shutil
 import stat
+import subprocess
 import sys
 
 import frozen_runtime
@@ -83,6 +84,55 @@ def unsupported_platform() -> str:
     if sys.platform.startswith(("win", "cygwin")):
         return "Windows"
     return "macOS" if sys.platform == "darwin" else "this system"
+
+
+# Ubuntu's AppArmor setting is on, and these are what it refuses on this computer.
+_UBUNTU_DOWNLOADS = ("Ubuntu's AppArmor setting blocks the isolated space magnet downloads need, "
+                     "so they are not available on Ubuntu yet")
+_UBUNTU_SEARCH_WORKS = "; magnet search is not affected"
+_UBUNTU_ALL = ("Ubuntu's AppArmor setting blocks the isolated space magnet search and downloads need, "
+               "so neither is available on this Ubuntu version yet")
+_refused: dict[tuple[str, ...], bool] = {}
+
+
+def _namespace_refused(command: tuple[str, ...]) -> bool:
+    """Whether the system denies this harmless namespace test; asked once per process."""
+    if command not in _refused:
+        try:
+            done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE, timeout=5, check=False,
+                                  env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+            _refused[command] = done.returncode != 0 and (
+                b"Operation not permitted" in done.stderr or b"Permission denied" in done.stderr)
+        except (OSError, subprocess.SubprocessError):
+            _refused[command] = False  # another fault; the isolation test reports it
+    return _refused[command]
+
+
+def namespace_block() -> str:
+    """What Ubuntu's AppArmor setting rules out here: "", "downloads" or "all" (#9905).
+
+    Tests the system itself, so a computer whose owner allows the bundled
+    launchers is not refused. It decides only what is offered: a launcher still
+    has to pass the isolation test.
+    """
+    if unsupported_platform() or os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
+        return ""
+    import link_sandbox_probe
+    if not link_sandbox_probe.namespaces_limited():
+        return ""
+    bwrap, unshare = shutil.which("bwrap"), _peer_tool("unshare")
+    if bwrap and _namespace_refused((bwrap, "--ro-bind", "/", "/", "--unshare-net", "--", "/bin/true")):
+        return "all"
+    if unshare and _namespace_refused((unshare, "--user", "--map-root-user", "--net", "--", "/bin/true")):
+        return "downloads"
+    return ""
+
+
+def namespace_block_text(block: str) -> str:
+    if block == "downloads":
+        return _UBUNTU_DOWNLOADS + (_UBUNTU_SEARCH_WORKS if shutil.which("bwrap") else "")
+    return _UBUNTU_ALL if block else ""
 
 
 def wrapper_path() -> Path:
@@ -176,6 +226,10 @@ def unsupported_reason(*, peer=False) -> str:
     platform = unsupported_platform()
     if platform:
         return f"magnet search and downloads are not available in SmoothCast for {platform} yet"
+    # Before any missing package: installing it could not help.
+    block = namespace_block()
+    if block == "all" or (peer and block):
+        return namespace_block_text(block)
     python = interpreter()
     if peer:
         if os.geteuid() == 0:
@@ -191,7 +245,8 @@ def unsupported_reason(*, peer=False) -> str:
             return ("install " + ", ".join(missing) + " on the SmoothCast computer (Debian or Ubuntu: sudo apt install "
                     + " ".join(missing) + "), then run BitTorrent setup again")
     if not shutil.which("bwrap"):
-        return "install bubblewrap (package 'bubblewrap'), then run 'smoothcast --link-check --setup'"
+        return ("install bubblewrap (package 'bubblewrap'), then run 'smoothcast --link-check --setup'"
+                + (". Ubuntu 24.04 blocks magnet search even then" if block else ""))
     if not python:
         return (f"install the system's own Python 3.{_MIN_PYTHON} or newer (package 'python3'), "
                 "then run 'smoothcast --link-check --setup'" if frozen_runtime.is_frozen()
@@ -206,7 +261,9 @@ def unsupported_reason(*, peer=False) -> str:
 def install(*, peer=None) -> tuple[bool, str]:
     """Create or refresh the wrapper, preserving the explicit peer selection."""
     path = wrapper_path()
-    peer = _peer_selected(path) if peer is None else peer
+    if peer is None:
+        # Where Ubuntu refuses the peer launcher, keep the stricter one so search still works.
+        peer = _peer_selected(path) and not namespace_block()
     reason = unsupported_reason(peer=peer)
     if reason:
         return False, reason

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import portal_host_maintenance as hm
@@ -594,6 +595,8 @@ def _finish_setup(monkeypatch, on_ready):
 
 
 def test_link_setup_reports_actual_room_readiness(monkeypatch):
+    import link_provision
+    monkeypatch.setattr(link_provision, "namespace_block", lambda: "")  # hosted CI is Ubuntu
     for state, needle in (("ready", "can now download"), ("owner_off", "off in Settings"),
                           ("restart_needed", "Restart SmoothCast"), ("search_only", "search only")):
         status = _finish_setup(monkeypatch, lambda s=state: s)
@@ -605,3 +608,22 @@ def test_link_setup_reports_actual_room_readiness(monkeypatch):
         raise RuntimeError("/secret/path")
     failed = _finish_setup(monkeypatch, boom)
     assert failed["state"] == "failed" and "secret" not in failed["message"]
+
+
+def test_ubuntu_that_refuses_downloads_is_not_offered_the_bittorrent_setup(monkeypatch):
+    """The button, its refusal and the search result name one limit and no retry (#9905)."""
+    import link_setup
+    provision = link_setup.link_provision
+
+    monkeypatch.setattr(provision, "namespace_block", lambda: "downloads")
+    monkeypatch.setattr(provision.sys, "platform", "linux")
+    monkeypatch.setattr(link_setup, "start_setup", lambda *a, **k: (_ for _ in ()).throw(AssertionError("started")))
+    hm._link.update(state="idle", message="")
+    limit = provision.namespace_block_text("downloads")
+    status = hm.link_setup_status()
+    assert status["peer_supported"] is False and status["message"].startswith("Ubuntu's AppArmor setting")
+    assert hm.start_link_setup(peer=True)["error"] == f"BitTorrent setup unavailable: {limit}."
+    for state in ("search_only", "ready"):
+        status = _finish_setup(monkeypatch, lambda state=state: state)
+        assert status["message"].endswith(limit + ".") and "retry" not in status["message"]
+    assert "peerButton.disabled=linkButton.disabled||d.link_setup.peer_supported===false" in Path(hm.__file__).read_text(encoding="utf-8")

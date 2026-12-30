@@ -567,7 +567,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "portal_link_magnet": {
         "group": "Shared room",
         "title": "Let guests acquire BitTorrent magnets",
-        "description": "Authorised public torrents only; Linux only for now. Requires aria2c, FFprobe and an isolated host worker "
+        "description": "Authorised public torrents only; Linux only for now, and not on Ubuntu yet. Requires aria2c, FFprobe and an isolated host worker "
                        "with restricted network access. Takes effect after a room restart.",
         "kind": "boolean", "default": True,
         "apply_timing": "Applies after a room restart.",
