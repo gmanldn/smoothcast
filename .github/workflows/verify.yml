@@ -1016,11 +1016,13 @@ jobs:
           # Signal interrupts stuck individual cases on Linux and records failure;
           # the outer step deadline also catches a stuck teardown/native process.
           PYTEST_ADDOPTS: '--timeout=300 --timeout-method=signal'
-          SMOOTHCAST_BROWSER_WEIGHTS: '{}'
           SMOOTHCAST_VISUAL_OUT: ${{ runner.temp }}/visual-gallery
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
+          # Measured seconds from the same tree pack the shards; round-robin put the two longest
+          # suites on one shard and ran it into the limit (#10477). The merge reads the same file.
+          export SMOOTHCAST_BROWSER_WEIGHTS="$(cat scripts/ci/browser_timings.json 2>/dev/null || echo '{}')"
           python scripts/ci/major_browser_smoke.py --shard "${{ matrix.shard }}" --junit "$RUNNER_TEMP/browser-journeys.xml" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Profile existing browser journey evidence
         if: always()
@@ -1074,11 +1076,11 @@ jobs:
       - name: Require complete exact-SHA browser evidence
         env:
           SHARDS: ${{ needs.browser-shards.result }}
-          SMOOTHCAST_BROWSER_WEIGHTS: '{}'
         run: |
           set -euo pipefail
           rm -f "$RUNNER_TEMP/browser-journeys.xml" "$RUNNER_TEMP/browser-identity.txt"
           status=0
+          export SMOOTHCAST_BROWSER_WEIGHTS="$(cat scripts/ci/browser_timings.json 2>/dev/null || echo '{}')"
           GITHUB_SHA="$SC_EVIDENCE_SHA" python3 scripts/ci/major_browser_smoke.py --merge-shards "$RUNNER_TEMP/browser-pieces" --junit "$RUNNER_TEMP/browser-journeys.xml" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           # merge_shards writes XML only after validating all expected pieces.
           # Bind the aggregate even on a normal red merge for independent closure.
