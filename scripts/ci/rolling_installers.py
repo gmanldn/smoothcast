@@ -226,11 +226,18 @@ def validate(manifest: object) -> dict:
         if not isinstance(recorded, list) or not needed <= {str(name) for name in recorded}:
             raise Refused(f"{target}: lifecycle coverage is incomplete")
     attempt = manifest["last_attempt"]
-    if not isinstance(attempt, dict) or attempt.get("result") not in {"qualified", "failed"}:
+    if not isinstance(attempt, dict) or attempt.get("result") not in ("qualified", "failed"):
         raise Refused("manifest does not record its last attempt")
-    version_key(attempt.get("version"))
+    attempt_version = version_key(attempt.get("version"))
     _sha(attempt.get("source_sha"))
     _when(attempt.get("at"))
+    if not isinstance(attempt.get("run_url"), str) or not _RUN_URL.fullmatch(attempt["run_url"]):
+        raise Refused("last attempt does not link its run")
+    if attempt["result"] == "qualified":
+        _bound(attempt, "qualified attempt", version=version, source_sha=manifest["source_sha"],
+               run_url=manifest["run_url"], at=manifest["qualified_at"])
+    elif manifest["channel"] != CHANNEL or attempt_version <= version_key(version):
+        raise Refused("failed attempt must be newer than the live rolling packages")
     return manifest
 
 
@@ -239,6 +246,8 @@ def advance(current: dict | None, candidate: dict) -> dict:
     for manifest in (candidate, current):
         if manifest is not None:
             _bound(validate(manifest), "rolling manifest", channel=CHANNEL)
+    if candidate["last_attempt"]["result"] != "qualified":
+        raise Refused("publication candidate must record its own qualified attempt")
     if current is None:
         return candidate
     old, new = version_key(current["version"]), version_key(candidate["version"])

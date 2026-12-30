@@ -545,7 +545,7 @@ def test_screens_pane_lists_a_connected_screen_and_returns_to_empty_when_it_leav
             ann = Guest(browser, room, "Ann", (1280, 900))
             ann.open("meshPanel")
             ann.page.evaluate("location.hash = '#screensPanel'")
-            ann.page.wait_for_function("document.getElementById('dashboard').dataset.roomBlade === 'meshPanel'")
+            ann.page.wait_for_function("() => document.getElementById('dashboard').dataset.roomBlade === 'meshPanel'")
             assert ann.page.locator('#dashboard > nav a[href="#meshPanel"]').get_attribute("aria-current") == "page"
             ann.page.locator("#screensList .empty").wait_for(state="visible")
             shown.append({"id": "tv1", "name": "Lounge TV", "video": True, "ready": True,

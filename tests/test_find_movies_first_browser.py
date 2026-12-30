@@ -201,7 +201,7 @@ def test_a_card_opened_while_results_arrive_stays_open_until_a_new_query(find):
         page.evaluate("window.findStream = null")
         page.locator("#findInput").fill(query)
         page.locator("#magnetSearch").click()
-        page.wait_for_function("window.findStream !== null")
+        page.wait_for_function("() => window.findStream !== null")
         page.evaluate(_SEND, ["works", {"works": works}])
         card.wait_for()
 

@@ -206,3 +206,15 @@ def test_late_intermediate_publication_keeps_newer_failure_visible(tmp_path):
     assert publish(github, run(tmp_path, "2.8.12", OTHER)) == "published 2.8.12"
     assert github.live["last_attempt"]["result"] == "qualified"
     assert "A newer build" not in github.info["body"]
+
+
+def test_publication_refuses_a_candidate_with_some_other_attempt(tmp_path):
+    github, first = FakeGitHub(), run(tmp_path, "2.8.10")
+    publish(github, first)
+    manifest, root = run(tmp_path, "2.8.11")
+    bad = ri.note_failure(manifest, version="2.8.12", sha=OTHER, run_url=RUN, now=NOW)
+    before, files = github.info["body"], dict(github.files)
+    github.calls.clear()
+    with pytest.raises(ri.Refused, match="own qualified attempt"):
+        publish(github, (bad, root))
+    assert (github.info["body"], github.files, github.calls) == (before, files, [])

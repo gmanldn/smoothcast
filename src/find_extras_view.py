@@ -154,6 +154,7 @@ async function runFindList(titles,songs,note=""){
 }
 // A pasted or chosen list is capped for guests; the server's own limits apply to everyone.
 function runPastedList(songs){
+  window.scDraftSaved?.($("findListText"));
   const all=parseFindList($("findListText").value),max=lastRoom?.can_rename===true?FIND_LIST_MAX:FIND_GUEST_LIST_MAX;
   void runFindList(all.slice(0,max),songs,all.length>max?" Only the first "+max+" were taken.":"");
 }

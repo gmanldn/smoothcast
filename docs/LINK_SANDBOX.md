@@ -148,6 +148,11 @@ casting still installs with `--no-install-recommends`. Nothing is switched on:
 the host still presses **Set up BitTorrent worker (Linux)** in Settings →
 Maintenance.
 
+Ubuntu sets `kernel.apparmor_restrict_unprivileged_userns=1`. In hosted runs of
+the installed packages, Debian 13 qualified both launchers. Ubuntu 26.04
+qualified only the HTTPS one (magnet search), and Ubuntu 24.04 neither. The app
+then says so and stays off. Do not turn that setting off to get round it.
+
 Windows and macOS have no bundled launcher, so magnet search and downloads are
 not available there yet.
 

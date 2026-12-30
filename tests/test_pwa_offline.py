@@ -113,15 +113,15 @@ def test_stale_update_snapshot_is_reported_as_down_and_host_help_opens(page):
     assert page.text_content("#factDown").startswith("2 min")
     assert page.get_attribute("#offlineMain", "data-kind") == "down"
     assert page.text_content("#offlineTitle") == "SmoothCast is not reachable"
-    page.wait_for_function("document.getElementById('hostHelp').open", timeout=3000)
+    page.wait_for_function("() => document.getElementById('hostHelp').open", timeout=3000)
 
 
 def test_try_again_counts_checks_and_returns_to_the_room_when_back(page):
     _open(page)
     page.click("#offlineRetry")
-    page.wait_for_function("document.getElementById('factTries').textContent!=='0'", timeout=3000)
+    page.wait_for_function("() => document.getElementById('factTries').textContent!=='0'", timeout=3000)
     # #3457's app-window journey (tests/test_pwa_browser.py) waits for this exact wording.
-    page.wait_for_function("document.getElementById('offlineState').textContent.includes('Trying again')",
+    page.wait_for_function("() => document.getElementById('offlineState').textContent.includes('Trying again')",
                            timeout=5000)
     page.state["up"] = True
     with page.expect_navigation(timeout=5000):

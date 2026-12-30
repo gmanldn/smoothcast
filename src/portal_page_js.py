@@ -46,7 +46,7 @@ function retainedLocalFile(){
 function localWatching(){return !!window.scLocalPreview?.active?.()||retainedLocalFile()}
 function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("queueAddDialog")?.open||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
 function reloadWithGrace(){
-  window.scSaveDrafts?.();
+  window.scSaveDrafts?.(true);
   // Keep the current document visible until navigation actually starts.
   // The new document masks only a genuinely slow readiness wait.
   try{sessionStorage.setItem("sc_silent_roll","1")}catch(_){}
@@ -106,6 +106,7 @@ const clientHeaders={"X-SmoothCast-Client-Schema":String(CLIENT_SCHEMA),"X-Smoot
 let rateDelayUntil=0;
 @@RATE_LIMIT_JS@@
 const STALE_PAGE_COPY="This page is out of date. Reload it to keep controlling the room.";
+const REPEAT_STALE_COPY="SmoothCast is still finishing its update. Search again in a moment.";
 const FAILED_REQUEST_COPY="The SmoothCast computer could not finish that. Check your connection and try again.";
 const OFFLINE_COPY="Can't reach SmoothCast. Check your phone is still on the same Wi-Fi as the computer; rejoin it if not.";
 const pendingControls=new Map(),editingControls=new Set();
@@ -132,7 +133,8 @@ $("roomLinkCopy").addEventListener("click",async()=>{
     :"Link selected. Copy it manually and share it on the same Wi-Fi.";
 });
 
-async function post(path,body){
+// "repeat" marks a search the page repeats by itself after a reload: it may never cause another one (#3155).
+async function post(path,body,repeat=false){
   if(stalePage)throw Error(STALE_PAGE_COPY);
   // A missing action response must not indefinitely block every room control.
   const joining=path==="/api/login";
@@ -146,7 +148,7 @@ async function post(path,body){
     const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
     const d=await r.json();
     if(updating&&(updateSession!==csrf||stalePage))throw Error("Update response belongs to an earlier room session. Check current update status.");
-    if(d.code==="client_reload_required"){showUpdateNotice();throw Error(d.error||STALE_PAGE_COPY)}
+    if(d.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice();throw Error(d.error||STALE_PAGE_COPY)}
     if(r.status===429){const retryAfter=retryAfterSeconds(r);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error((path==="/api/action"?"Too many controls at once. ":"Too many requests at once. ")+waitCopy(retryAfter)),{status:429,retryAfter})}
     // Never replay an action here: recover the room and let the person decide to repeat it.
     // A dead session refuses a change with 403 (and some routes with 401).
@@ -175,7 +177,7 @@ async function postWhenAllowed(path,body,stillWanted){
     return post(path,body);
   }
 }
-async function postMagnetStream(body,signal,onSource){
+async function postMagnetStream(body,signal,onSource,repeat=false){
   if(stalePage)throw Error(STALE_PAGE_COPY);
   const response=await fetch("/api/search/magnets/stream",{
     method:"POST",credentials:"same-origin",signal,
@@ -185,6 +187,7 @@ async function postMagnetStream(body,signal,onSource){
   if(!response.ok){
     let data={};
     try{data=await response.json()}catch(_){}
+    if(data.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice();throw Error(STALE_PAGE_COPY)}
     if(response.status===429){const seconds=retryAfterSeconds(response);rateDelayUntil=Date.now()+seconds*1000;throw Error("Too many requests at once. "+waitCopy(seconds))}
     throw Object.assign(Error(data.error||FAILED_REQUEST_COPY),{status:response.status});
   }
@@ -1390,6 +1393,7 @@ function showJoinedRoom(){
   const restored=entering&&window.scRestoreOpenLocal?.();
   if(entering&&!(restored&&$("openLocal")?.contains?.(document.activeElement))&&!location.hash)$("homeHeading").focus({preventScroll:true});
   window.scRestoreDrafts?.();
+  window.scResumeFind?.();
   if(window.scBootReady)window.scBootReady();
 }
 const linkForm=$("linkForm");
@@ -3892,7 +3896,7 @@ async function saveProfileName(event){
     const confirmed=data.participant?.name;
     if(typeof confirmed!=="string"||!confirmed.trim())throw Error("Host did not confirm the name");
     // Preserve edits made while this request was in flight.
-    if(input.value===submitted)input.value=confirmed;
+    if(input.value===submitted){input.value=confirmed;globalThis.scDraftSaved?.(input)}
     showJoinedName(confirmed);
     try{localStorage.setItem("sc_name",confirmed)}catch(_){}
     feedback.textContent="Display name updated.";
@@ -3914,7 +3918,7 @@ async function saveRoomName(event){
     const data=await post("/api/room/rename",{name:submitted});
     if(!current())return;
     if(data.room?.can_rename!==true||typeof data.room.name!=="string")throw Error("The host did not confirm the room name.");
-    if(input.value.trim()===submitted)input.value=data.room.name;
+    if(input.value.trim()===submitted){input.value=data.room.name;globalThis.scDraftSaved?.(input)}
     renderRoomIdentity(data.room);
     feedback.textContent="Room name updated for everyone in this room.";
     refresh();
@@ -4815,7 +4819,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const q=(typed+(kind?" kind:"+kind:"")).trim();
     const url="/api/search"+(typeof EventSource==="function"?"/stream":"")+"?q="+encodeURIComponent(q);
     renderedCount=0;renderedPending=0;
-    out.replaceChildren();status.textContent="Searching shared libraries…";
+    say(()=>{out.replaceChildren();status.textContent="Searching shared libraries…"});  // may start after faster results are being read
     if(typeof EventSource==="function"){
       const stream=new EventSource(url);source=stream;
       const accept=e=>{if(!current()||source!==stream)return;try{render(JSON.parse(e.data))}catch(_){status.textContent="Search update could not be read.";stop()}};
@@ -4833,7 +4837,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(!current()||source!==stream)return;
         say(()=>{status.textContent="House search is off on the SmoothCast computer, so shared libraries were not searched."});stop();
       });
-      stream.onerror=()=>{if(current()&&source===stream){say(()=>{status.textContent="Search connection interrupted. Change the query or filter to retry."});stop()}};
+      stream.onerror=()=>{if(current()&&source===stream){say(()=>{status.textContent=globalThis.scFindHeld?.()||"Search connection interrupted. Change the query or filter to retry."});stop()}};
       return;
     }
     const request=new AbortController();controller=request;
@@ -5026,7 +5030,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   }
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
-  function request(){
+  function request(repeat){
     // An excluded source receives no request (#10133).
     if(typeof findSourceOff==="function"&&findSourceOff("youtube"))return;
     const q=input.value.trim(),session=csrf;
@@ -5039,14 +5043,15 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       status.textContent="YouTube search is off: see the note under the YouTube button.";
       return;
     }
-    pending={q,session,current,offset:0,seen:new Set()};
+    pending={q,session,current,offset:0,seen:new Set(),repeat:repeat===true};
+    if(!pending.repeat)globalThis.scFindStarted?.("youtube",q);
     status.textContent=youtubeSearchBusy?"Waiting for the previous YouTube search…":"Searching YouTube…";
     void drain();
   }
   // Further pages keep the generation, so rows already shown stay usable.
   function more(){
     if(youtubeSearchBusy||!paging||paging.current!==generation||csrf!==paging.session)return;
-    pending=paging;showMore("Loading more…",true);void drain();
+    pending=paging;pending.repeat=false;globalThis.scFindStarted?.("youtube",pending.q);showMore("Loading more…",true);void drain();
   }
   async function drain(){
     if(youtubeSearchBusy||!pending)return;
@@ -5055,7 +5060,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     say(offset?"Loading more YouTube results…":"Searching YouTube…");
     if(!offset){paging=null;showMore("");showEnd("")}
     try{
-      const response=await post("/api/search/youtube",offset?{q,offset}:{q});
+      const response=await post("/api/search/youtube",offset?{q,offset}:{q},page.repeat);
       if(current!==generation||csrf!==session)return;
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
       try{
@@ -5117,16 +5122,18 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       else{paging=page;status.textContent=count+". Choose a video to add to Up Next.";showMore("More YouTube results")}
       }finally{restore()}
     }catch(err){if(current===generation&&csrf===session){
+      const held=globalThis.scFindHeld?.();if(held){say(held);return}
       say((err.message||"YouTube search unavailable.")+(offset?" Results already shown are kept.":""));
       if(offset)showMore("Retry more YouTube results");
     }}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
-      if(pending)void drain();
+      if(pending)void drain();else globalThis.scFindSettled?.("youtube");
     }
   }
   search.addEventListener("click",()=>request());
   input.addEventListener("sc-find-external",request);
+  input.addEventListener("sc-find-resume-youtube",()=>request(true));
   input.addEventListener("sc-find-source-off",event=>{if(event.detail==="youtube")invalidate()});
 })();
 (()=>{
@@ -5156,7 +5163,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(event?.type==="sc-find-submit"&&csrf&&csrf===shownSession&&input.value.trim()===shownQuery)return;
     panel.hidden=true;forget();
   }
-  function request(){
+  function request(repeat){
     // An excluded source receives no request (#10133).
     if(typeof findSourceOff==="function"&&findSourceOff("magnet"))return;
     const q=input.value.trim(),session=csrf;
@@ -5167,6 +5174,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(q!==shownQuery||session!==shownSession)forget();
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";paintMagnetSummary(status.textContent);input.focus();return}
     pending={q,session,generation:current,kind:kindOverride};
+    pending.repeat=repeat===true;
+    if(!pending.repeat)globalThis.scFindStarted?.("magnet",q);
     magnetSetupNeeded=false;addonHint("");magnetCoverageText="";
     if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}
     panel.hidden=false;
@@ -5793,7 +5802,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         }finally{restore()}
       };
       const response=await postMagnetStream(job.kind?{q:job.q,kind:job.kind}:{q:job.q},
-        activeMagnetController.signal,showProgress);
+        activeMagnetController.signal,showProgress,job.repeat);
       rejoinedFor="";
       if(!current())return;
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
@@ -5803,7 +5812,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       const named=(Array.isArray(response.works)?response.works:[]).filter(w=>w&&w.kind==="film"&&w.match_rank===0&&typeof w.title==="string");
       // Editions share a title ("The Godfather", "Godfather"): search it once.
       if(new Set(named.map(w=>w.title.toLowerCase().replace(/^the /,""))).size===1&&(!job.kind||job.kind==="film")&&!boundedMagnetRows(response).length&&input.value.trim()===job.q){
-        corrected={from:job.q,title:named[0].title};input.value=named[0].title;request();return;
+        corrected={from:job.q,title:named[0].title};input.value=named[0].title;request(job.repeat);return;
       }
       const ranks=response.title_matches&&typeof response.title_matches==="object"?response.title_matches:{};
       // A title sharing no word with the search goes below those that do.
@@ -5880,11 +5889,12 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(err&&err.status===401&&job.generation===generation&&rejoinedFor!==job.q){
         rejoinedFor=job.q;
         status.textContent="SmoothCast restarted. Rejoining and searching again…";paintMagnetSummary(status.textContent);
-        if(await rejoinForSearch(job.session)&&job.generation===generation&&input.value.trim()===job.q){request();return}
+        if(await rejoinForSearch(job.session)&&job.generation===generation&&input.value.trim()===job.q){request(job.repeat);return}
       }
       if(!current())return;
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
       try{
+      const held=globalThis.scFindHeld?.();if(held){searchNote=held;status.textContent=held;applyKind();return}
       searchNote="";magnetIncomplete=true;
       const message=err.message||"Magnet search unavailable.";
       magnetCoverageText=message.includes("open films are switched off")?magnetCoverageNote({webtorrent:"switched_off"}):"";
@@ -5898,12 +5908,13 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       paintMagnetSummary(!kept.count&&!kept.total&&magnetSetupNeeded?magnetSummary(0,0,true,true):(kept.count?kept.count+" magnet "+(kept.count===1?"result":"results")+" retained":kept.total?"No magnets match this filter":"No magnets returned")+" · Search incomplete"+(kept.total?"":": "+message));  // #9138: the sr-only status is not enough
       }finally{restore()}
     }
-    finally{activeMagnetController=null;busy=false;if(pending)void drain()}
+    finally{activeMagnetController=null;busy=false;if(pending)void drain();else globalThis.scFindSettled?.("magnet")}
   }
   input.addEventListener("input",invalidate);
   input.addEventListener("input",()=>paintEpisodes(null));
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-find-external",request);
+  input.addEventListener("sc-find-resume-magnet",()=>request(true));
   button.addEventListener("click",()=>request());
   input.addEventListener("sc-find-source-off",event=>{if(event.detail==="magnet")invalidate()});
 })();
