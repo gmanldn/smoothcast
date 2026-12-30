@@ -347,7 +347,7 @@ JS = r"""(function(){
   window.scSaveDrafts=(reloading=false)=>{
     leaving=reloading===true;
     const again=leaving&&asked?.from.size&&recent(asked.at)&&onFind()&&find.value.trim()===asked.q;
-    try{sessionStorage.setItem(key,JSON.stringify({find:(find?.value||"").slice(0,512),
+    try{sessionStorage.setItem(key,JSON.stringify({find:(find?.value||"").slice(0,512),library:($("mediaSearch")?.value||"").slice(0,80),
       hash:location.hash,scroll:Math.max(0,window.scrollY||0),saved:Date.now(),
       ...(again?{again:{at:asked.at,from:[...asked.from]}}:{})}));dropIn(KEEP_MS)}catch(_){}
   };
@@ -357,6 +357,8 @@ JS = r"""(function(){
       const value=JSON.parse(sessionStorage.getItem(key)||"null");sessionStorage.removeItem(key);
       if(!value||value.hash!==location.hash||(Number.isFinite(value.saved)&&!recent(value.saved)))return;
       restored=value;
+      const library=$("mediaSearch");
+      if(library&&typeof value.library==="string"&&value.library){library.value=value.library.slice(0,80);library.dispatchEvent(new Event("input"))}
       if(find&&typeof value.find==="string"&&value.find){find.value=value.find.slice(0,512);find.dispatchEvent(new Event("input"));
         if(Array.isArray(value.again?.from))resume={q:find.value.trim(),at:value.again.at,from:SOURCES.filter(name=>value.again.from.includes(name))}}
     }catch(_){}

@@ -221,3 +221,15 @@ scRestoreDrafts();scBootRoute();scBootRoute();  // the boot script calls this ju
 assert.deepEqual(tops,{moved});
 """, before="const dash={hidden:false};function syncRoomBlade(){}\n" + ROUTE + f"""
 store.set(KEY,JSON.stringify({{find:"",hash:"#findPanel",scroll:640,saved:now}}));location.hash="{pane}";""")
+
+
+def test_a_library_search_is_still_there_and_runs_again_after_an_update_refresh():
+    """#3155: words typed into the Library search are no more lost than those typed into Find."""
+    _check_in_node("""
+const library=$("mediaSearch"),searched=[];library.addEventListener("input",()=>searched.push(library.value));
+location.hash="#mediaPanel";library.value="blade runner";
+reloadWithGrace();assert.equal(reloads,1);
+library.value="";  // the page that replaces this one starts empty
+scRestoreDrafts();
+assert.equal(library.value,"blade runner");assert.deepEqual(searched,["blade runner"]);
+""")
