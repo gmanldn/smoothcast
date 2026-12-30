@@ -31,6 +31,12 @@ STUCK_IN_PYTHON = """
     with stages.stage("read the files", 1):
         time.sleep(120)
 """
+# Windows takes seconds to name every window, and may never finish; the time limit does not wait for it.
+STUCK_WHILE_LISTING = """
+    import time
+    stage_watchdog.platform.system = lambda: "Windows"
+    stage_watchdog.subprocess.run = lambda *_args, **_kwargs: time.sleep(120)
+""" + STUCK_IN_PYTHON.replace("GRACE = 2", "GRACE = 10")
 
 
 def run(root: Path, body: str) -> tuple[subprocess.CompletedProcess, float]:
@@ -82,6 +88,16 @@ class StageWatchdogTests(unittest.TestCase):
         progress, _processes, report = self.evidence()
         self.assertEqual(report, {"failed_stage": "read the files"})
         self.assertRegex(progress, r'File ".*check\.py", line \d+')
+
+    def test_a_process_list_that_never_finishes_still_leaves_what_it_found(self):
+        done, seconds = run(self.root, STUCK_WHILE_LISTING)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertLess(seconds, 60)
+        _progress, processes, report = self.evidence()
+        self.assertEqual(report, {"failed_stage": "read the files"})
+        self.assertTrue(processes.startswith("While running: read the files\n"))
+        if psutil is not None:
+            self.assertIn("check.py", processes, "the list made before the stall must be kept")
 
     def test_an_ordinary_failure_also_lists_the_processes(self):
         done, _seconds = run(self.root, '\nwith stages.stage("install", 30):\n    raise OSError("1618")\n')

@@ -425,6 +425,33 @@ def test_reader_is_kept_when_the_platform_takes_whole_slices(tmp_path, monkeypat
     assert received.endswith(body), f"body of {len(body)} cut off: {report}"
 
 
+def test_a_film_is_not_cut_when_its_reader_takes_nothing_for_a_whole_read_wait(tmp_path):
+    # FFmpeg at playback speed frees no buffer space the kernel will report for
+    # 27 s at 32 kbit/s, longer than the 20 s read wait, and the film ended early
+    # (#9797). Same shape at small scale, through the server films are served by.
+    import os
+
+    import growing_http
+
+    body = os.urandom(3 * 1024 * 1024)
+    g = Growing(str(tmp_path / "quiet.partial"), len(body), "id")
+    g.append(body, 0, "id")
+    growing_http.shutdown()
+    url = growing_http.publish(g)
+    srv = growing_http._shared
+    srv.wait = 0.3
+    sock = _raw_get(url)
+    try:
+        threading.Event().wait(1.2)  # four read waits with both buffers full
+        received, report = _drain(sock, srv, size=64 * 1024)
+    finally:
+        sock.close()
+        growing_http.shutdown()
+    assert received.endswith(body), f"body of {len(body)} cut off: {report}"
+    # 16 kbit/s speech still empties the ~406 KB macOS receive buffer in time.
+    assert srv.send_wait * 2000 > 406_208
+
+
 def test_a_dropped_reader_leaves_the_reason_on_the_server(tmp_path):
     g = Growing(str(tmp_path / "stopped.partial"), 4 * 1024 * 1024, "id")
     g.append(bytes(4 * 1024 * 1024), 0, "id")

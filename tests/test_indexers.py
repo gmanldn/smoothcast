@@ -445,7 +445,7 @@ def test_a_guest_searches_and_picks_a_torrent_only_result_through_the_real_route
         assert body["results"], body
         [row] = body["results"]
         assert (row["title"], row["size"], row["source"]) == ("Night Film 1968", 700, "Indexer")
-        assert body["magnet_coverage"]["indexers"] == "searched" and body["indexer_report"]["answered"] == 1
+        assert body["magnet_coverage"]["indexers"] == "searched" and "indexer_report" not in body
         assert not any(secret in json.dumps(body) for secret in (*SECRETS, str(app.server_port)))
         pick = {"url": row["id"], "request_id": "pick-1"}
         code, raw, _ = rig.request("POST", "/api/link-jobs", pick, **with_guest)
@@ -459,6 +459,28 @@ def test_a_guest_searches_and_picks_a_torrent_only_result_through_the_real_route
     finally:
         downloads.resume.set()
         jobs.close()
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["nothing-held", "earlier-rows-held"])
+def test_only_the_host_is_told_how_many_torrent_sites_were_asked(app, provider, kept):
+    """The count says how many sites the host has, so it follows the addon counts' rule (#10463)."""
+    connect(app)
+
+    def reply(host, on_source=None):
+        return la.magnet_discovery_response(
+            lambda: provider.search_magnets("big buck bunny", lambda: False, on_source), "big buck bunny", None,
+            lambda _query: [{"kind": "film", "title": "Big Buck Bunny", "year": 2008}], lambda: False, host=host)
+
+    if kept:
+        assert reply(True)["indexer_report"] == {"enabled": 1, "asked": 1, "answered": 1, "failed": 0, "resting": 0}
+        assert "indexer_report" not in reply(False)
+    for host in (True, False):   # a refresh that fails says so too, with or without earlier rows
+        ix.HEALTH.forget(ix.Registry().read()[0].id)
+        app.answers["search"] = status(500)
+        body = reply(host, lambda _source, _rows: None)
+        assert bool(body["results"]) is kept and body["magnet_coverage"]["indexers"] == "incomplete"
+        assert body.get("indexer_report") == (
+            {"enabled": 1, "asked": 1, "answered": 0, "failed": 1, "resting": 0} if host else None)
 
 
 STREAMS = "https://streams.example.org/manifest.json"

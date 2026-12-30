@@ -19,6 +19,7 @@ DRAFTS = UPDATE_JS[UPDATE_JS.index("// Session-local restoration of harmless nav
 PAGE = js_slice.functions(
     JS, "showUpdateNotice", "retainedLocalFile", "localWatching", "reloadBlocked", "reloadWithGrace",
     "flipForward", "post", "postMagnetStream")
+ROUTE = JS[JS.index("window.scBootRoute=()=>{"):JS.index('window.addEventListener("hashchange",()=>syncRoomBlade(true));')]
 KEY = "sc_reload_draft_v1"
 
 HARNESS = r"""
@@ -205,3 +206,18 @@ assert.equal(timers[0].ms,600000-120000);timers[0].fn();assert.equal(store.size,
 scFindStarted("magnet",Q);scSaveDrafts();assert.equal(saved().again,undefined);
 timers.at(-1).fn();assert.equal(store.size,0);
 """)
+
+
+def test_a_refreshed_page_returns_to_where_it_was_scrolled_and_only_on_the_same_pane():
+    """#3155: an update refresh keeps the place in the pane, once, and never moves another pane."""
+    _check_in_node("""
+window.scrollY=640;reloadWithGrace();
+assert.equal(reloads,1);assert.equal(saved().scroll,640);assert.equal(saved().hash,"#findPanel");
+""")
+    for pane, moved in (("#findPanel", "[640]"), ("#queuePanel", "[]")):
+        _check_in_node(f"""
+const tops=[];window.scrollTo=place=>tops.push(place.top);
+scRestoreDrafts();scBootRoute();scBootRoute();  // the boot script calls this just before it reveals the room
+assert.deepEqual(tops,{moved});
+""", before="const dash={hidden:false};function syncRoomBlade(){}\n" + ROUTE + f"""
+store.set(KEY,JSON.stringify({{find:"",hash:"#findPanel",scroll:640,saved:now}}));location.hash="{pane}";""")

@@ -5247,7 +5247,24 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       .filter(([id])=>typeof coverage[id]==="string"&&Object.prototype.hasOwnProperty.call(labels,coverage[id]))
       .map(([id,label])=>label+": "+(id==="indexers"&&some||labels[coverage[id]])).join(" · ");
   }
-  function addonHint(message){
+  // #10463: what this search really asked the addons, and what to do next. Only a host reply carries the counts.
+  function addonAttemptsNote(attempts,state){
+    const names=["addons","title_lookups","title_answers","torrent_lookups","torrent_answers"];
+    if(!attempts||typeof attempts!=="object"||!names.every(name=>Number.isSafeInteger(attempts[name])&&attempts[name]>=0))return "";
+    const [on,titles,named,lists,listed]=names.map(name=>attempts[name]);
+    const next={no_title_lookup:"Add or switch on an addon that names titles, in Settings under Addons.",
+      not_applicable:"Check the spelling. Your addons may not cover this kind of title.",
+      no_torrent_lookup:"Add an addon that lists torrents for this kind of title, in Settings under Addons.",
+      no_torrents:"Your addons answered, but list no torrents for this title.",
+      partial:"Try again shortly. Test in Settings checks an addon's manifest only, not its searches.",
+      incomplete:"Try again shortly. Test in Settings checks an addon's manifest only, not its searches."};
+    return on+(on===1?" addon":" addons")+" on · Title lookups answered: "+named+" of "+titles+" · Torrent lists answered: "+listed+" of "+lists+
+      (Object.prototype.hasOwnProperty.call(next,state)?". "+next[state]:"");
+  }
+  function addonHint(message,attempts=""){
+    let line=$("magnetAddonAttempts");
+    if(!line&&attempts){line=document.createElement("p");line.id="magnetAddonAttempts";line.className="field-hint";$("magnetLiveSummary")?.after(line)}
+    if(line){line.textContent=attempts;line.hidden=!attempts}
     let link=$("magnetAddonHint");
     const show=typeof lastRoom!=="undefined"&&lastRoom?.can_rename===true&&needsStreamAddon(message);
     if(!link&&show){link=document.createElement("a");link.id="magnetAddonHint";link.href="#addonSection";link.textContent="Open Addons settings";$("magnetLiveSummary")?.after(link)}
@@ -5890,7 +5907,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
       syncPicks();
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
-      magnetIncomplete=Boolean(response.discovery_error||response.incomplete===true);magnetSetupNeeded=needsStreamAddon(response.discovery_error);addonHint(response.discovery_error);
+      magnetIncomplete=Boolean(response.discovery_error||response.incomplete===true);magnetSetupNeeded=needsStreamAddon(response.discovery_error);
+      addonHint(response.discovery_error,!results.length||magnetIncomplete?addonAttemptsNote(response.addon_attempts,response.magnet_coverage?.addons):"");
       magnetCoverageText=magnetCoverageNote(response.magnet_coverage,response.indexer_report);
       staleNote=[coverageNote(response),magnetCoverageText].filter(Boolean).join(" ")+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;

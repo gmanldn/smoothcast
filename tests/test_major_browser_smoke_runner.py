@@ -315,6 +315,27 @@ def test_weighted_browser_shards_balance_longest_files_first(monkeypatch):
     assert groups == [smoke.shard_files(i, count=4) for i in range(1, 5)]
 
 
+def test_verify_packs_browser_shards_by_the_committed_measured_times(monkeypatch):
+    """Round-robin put the two longest suites on one shard and hit the step limit (#10477)."""
+    raw = (ROOT / "scripts" / "ci" / "browser_timings.json").read_text(encoding="utf-8")
+    weights = smoke.timing_weights(raw)
+    monkeypatch.setenv("SMOOTHCAST_BROWSER_WEIGHTS", raw)
+    groups = [smoke.shard_files(i) for i in range(1, smoke.BROWSER_SHARDS + 1)]
+    assert sorted(file for group in groups for file in group) == sorted(smoke.gate_files())
+    # Alone, the request-budget suite takes its parallel path; the rest stay far below ten minutes.
+    assert ["tests/test_major_browser_journeys_requests.py"] in groups
+    assert max(sum(weights.get(Path(file).stem, 0) for file in group) for group in groups) < 360
+
+    # Shards and merge must compute the same partition, or complete evidence is refused.
+    verify = (ROOT / ".github" / "workflows" / "verify.yml").read_text(encoding="utf-8")
+    source = ("export SMOOTHCAST_BROWSER_WEIGHTS="
+              "\"$(cat scripts/ci/browser_timings.json 2>/dev/null || echo '{}')\"\n")
+    assert verify.count("SMOOTHCAST_BROWSER_WEIGHTS") == verify.count(source) == 2
+    for mode in ("--shard ", "--merge-shards "):
+        before, _, _ = verify.partition("major_browser_smoke.py " + mode)
+        assert source in before.rsplit("- name:", 1)[1]
+
+
 def test_timing_history_is_optional_and_bounded(monkeypatch):
     monkeypatch.setenv("SMOOTHCAST_BROWSER_WEIGHTS", '{"test_missing":100,"test_bad":NaN}')
     assert smoke.shard_files(1) == smoke.gate_files()[::smoke.BROWSER_SHARDS]

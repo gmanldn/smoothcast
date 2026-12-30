@@ -148,6 +148,8 @@ class LinkError(ValueError):
         self.status = status
         self.message = message
         self.magnet_coverage = magnet_coverage
+        self.addon_attempts: dict[str, int] | None = None
+        self.indexer_report: dict[str, int] | None = None
 
 
 class OversizedResponse(LinkError):
@@ -162,7 +164,8 @@ class MagnetSearchResults(list):
     complete: bool = True
     reason: str = ""   # why nothing fresh came at all; empty when only some addons failed
     coverage: dict[str, str] | None = None
-    indexer_report: dict[str, int] | None = None   # how many were asked, answered and failed
+    addon_attempts: dict[str, int] | None = None   # requests made by this search; shown to the host only
+    indexer_report: dict[str, int] | None = None   # the same for the host's torrent sites (#10479)
 
 
 def _magnet_coverage(have_addons: bool, have_publisher: bool, state: str = "not_searched",
@@ -255,8 +258,6 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
         payload["episode_guide"] = guide
     if source_coverage := getattr(results, "coverage", None):
         payload["magnet_coverage"] = dict(source_coverage)
-    if report := getattr(results, "indexer_report", None):
-        payload["indexer_report"] = dict(report)
     if getattr(results, "complete", True) is False:
         payload["incomplete"] = True
         if reason := getattr(results, "reason", ""):
@@ -264,8 +265,17 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
     return payload
 
 
-def magnet_discovery_response(search, query, kind, lookup, cancelled):
-    """An addon outage must not hide independently identified work metadata."""
+def magnet_discovery_response(search, query, kind, lookup, cancelled, *, host=False):
+    """An addon outage must not hide independently identified work metadata.
+
+    Only a *host* reply carries the addon and indexer request counts (#10463, #10479).
+    """
+    def counted(payload, found):
+        for name in ("addon_attempts", "indexer_report") if host else ():
+            if counts := getattr(found, name, None):
+                payload[name] = dict(counts)
+        return payload
+
     if cancelled():
         raise LinkError(403, guest_messages.ACCESS_REMOVED)
     try:
@@ -284,10 +294,10 @@ def magnet_discovery_response(search, query, kind, lookup, cancelled):
         payload["discovery_error"] = exc.message
         if exc.magnet_coverage:
             payload["magnet_coverage"] = dict(exc.magnet_coverage)
-        return payload
+        return counted(payload, exc)
     if cancelled():
         raise LinkError(403, guest_messages.ACCESS_REMOVED)
-    payload = magnet_search_response(results, query, kind, lookup)
+    payload = counted(magnet_search_response(results, query, kind, lookup), results)
     if cancelled():
         raise LinkError(403, guest_messages.ACCESS_REMOVED)
     return payload
@@ -1311,6 +1321,9 @@ class CommandProvider:
             # An explicit streamed Find is a refresh: show what is held, then ask again.
             on_source("retained", cached[:limit])
 
+        attempts: dict[str, int] | None = None
+        indexer_report: dict[str, int] | None = None
+
         def held(reason):
             """What a failed refresh may still show: unexpired, same policy and addons, marked incomplete."""
             rows = _MAGNET_CACHE.get(key) if cached and current()[2] == key else None
@@ -1320,7 +1333,7 @@ class CommandProvider:
                 return None
             kept = MagnetSearchResults(rows[:limit])
             kept.complete, kept.reason = False, reason
-            kept.coverage = dict(coverage)
+            kept.coverage, kept.addon_attempts, kept.indexer_report = dict(coverage), attempts, indexer_report
             return kept
 
         try:
@@ -1332,7 +1345,6 @@ class CommandProvider:
                 raise
             return kept
         sent: set[str] = set()
-        indexer_report: dict[str, int] | None = None
 
         def publish_current(source, rows):
             require_current()
@@ -1380,6 +1392,7 @@ class CommandProvider:
             rows, complete = self._addon_lane(
                 text, addons, cancelled, publish_current if on_source is not None else None, limit, **options)()
             addon_complete = complete
+            attempts = getattr(rows, "attempts", None)
             if have_addons:
                 coverage["addons"] = getattr(rows, "coverage", "") or _source_coverage(rows, addon_complete)
             publisher_complete = True
@@ -1420,12 +1433,13 @@ class CommandProvider:
             kept = held(silent)
             if kept is not None:
                 return kept
-            raise LinkError(502, silent, magnet_coverage=coverage)
+            failure = LinkError(502, silent, magnet_coverage=coverage)
+            failure.addon_attempts, failure.indexer_report = attempts, indexer_report
+            raise failure
         require_current()
         found = MagnetSearchResults(rows)
         found.complete = complete
-        found.coverage = dict(coverage)
-        found.indexer_report = indexer_report
+        found.coverage, found.addon_attempts, found.indexer_report = dict(coverage), attempts, indexer_report
         if not publisher_complete:
             found.reason = ("The reviewed open-film provider did not complete; some results may be missing."
                             if addon_complete else "The reviewed open-film provider and some addons did not complete.")

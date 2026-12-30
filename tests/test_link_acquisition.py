@@ -432,7 +432,10 @@ def test_readiness_does_not_treat_directory_as_launcher_or_execute_tools(monkeyp
 
 def test_headless_worker_diagnostics_report_missing_and_failed_tools_without_paths(monkeypatch, capsys):
     from types import SimpleNamespace
+    import link_ubuntu_limit
 
+    # Hosted CI is Ubuntu, where finding the launcher first tests the system's namespace limit.
+    monkeypatch.setattr(link_ubuntu_limit, "namespace_block", lambda: "")
     monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
     monkeypatch.setattr(acquisition.shutil, "which", lambda name: None if name == "aria2c" else "/private/" + name)
     calls = []

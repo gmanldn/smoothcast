@@ -25,12 +25,12 @@ class StageTimeout(RuntimeError):
     """A stage passed its limit; the target is in an unknown state and must be discarded."""
 
 
-def processes() -> str:
+def processes() -> Iterator[str]:
     """Every running process, and on Windows its window title: a prompt nobody can answer shows here.
 
     Only processes this kind of check starts show their arguments; others may hold runner details.
+    Each line is given as soon as it is known, because the whole list takes seconds on Windows.
     """
-    lines = []
     try:
         import psutil
         for process in psutil.process_iter(["pid", "ppid", "name", "status", "create_time", "cmdline"]):
@@ -38,17 +38,16 @@ def processes() -> str:
             name = info["name"] or "?"
             arguments = " ".join(info["cmdline"] or ()) if name.lower().startswith(_OURS) else ""
             age = time.time() - (info["create_time"] or time.time())
-            lines.append(f"{info['pid']:>7} {info['ppid']!s:>7} {age:>7.0f}s {info['status']:<10} {name} {arguments}")
+            yield f"{info['pid']:>7} {info['ppid']!s:>7} {age:>7.0f}s {info['status']:<10} {name} {arguments}"
     except Exception as exc:  # noqa: BLE001 - evidence is best effort; the failure itself must still be reported
-        lines.append(f"process list incomplete: {type(exc).__name__}: {exc}")
+        yield f"process list incomplete: {type(exc).__name__}: {exc}"
     if platform.system() == "Windows":
         try:
             shown = subprocess.run(["tasklist", "/v", "/fo", "csv"], stdin=subprocess.DEVNULL, capture_output=True,
                                    text=True, errors="replace", timeout=20, check=False)
-            lines += ["", "Windows and their titles:", shown.stdout]
+            yield f"\nWindows and their titles:\n{shown.stdout}"
         except (OSError, subprocess.SubprocessError) as exc:
-            lines.append(f"window list unavailable: {exc}")
-    return "\n".join(lines) + "\n"
+            yield f"window list unavailable: {exc}"
 
 
 def stop_own_children() -> list[str]:
@@ -88,7 +87,11 @@ class Stages:
         if not self._recorded:
             self._recorded = True
             self._failed(stage)
-            self._processes.write_text(f"While running: {stage}\n{processes()}", encoding="utf-8")
+            # Flushed line by line: faulthandler may end this process before the list is complete.
+            with self._processes.open("w", encoding="utf-8") as evidence:
+                print(f"While running: {stage}", file=evidence, flush=True)
+                for line in processes():
+                    print(line, file=evidence, flush=True)
 
     @contextmanager
     def stage(self, name: str, limit: float) -> Iterator[None]:

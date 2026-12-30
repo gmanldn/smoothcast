@@ -22,7 +22,7 @@ import task_runtime
 
 _RANGE = re.compile(r"bytes=(\d{0,15})-(\d{0,15})\Z")
 CHUNK = 1024 * 1024
-# The read wait bounds a reader that stopped, not one that is merely slow
+# The send wait bounds a reader that stopped, not one that is merely slow
 # (low-bitrate media under ``-readrate``), so every accepted byte restarts it
 # (#3042). A socket timeout cannot express that: it waits for the socket to be
 # *writable*, which Linux reports only once about a third of the send buffer is
@@ -34,6 +34,12 @@ SEND_BUFFER = 128 * 1024
 SEND_SLICE = 16 * 1024
 SEND_RETRY_SECONDS = 0.05  # retry a full buffer even while not yet "writable"
 READ_WAIT_SECONDS = 20.0
+# With both buffers full the kernel accepts nothing more until the reader has
+# taken a large block: about 110 KB on Linux, over 245 KB on macOS. FFmpeg at
+# playback speed needs 27 s for that at 32 kbit/s, so the read wait cut quiet
+# films and speech short. A reader that exits resets its socket and is dropped
+# at once; this only bounds one that stays connected without reading (#9797).
+SEND_WAIT_SECONDS = 300.0
 MAX_READERS = 8
 # A sequential upload cannot deliver bytes this far past its frontier within
 # one read wait. Container probes (Matroska Tags/Cues near EOF) land here. When
@@ -155,14 +161,14 @@ class _Handler(BaseHTTPRequestHandler):
             "send_buffer": send_buffer})
 
     def _send_body(self, view: memoryview) -> None:
-        """Send all of *view*; fail only after a full read wait with no byte accepted."""
+        """Send all of *view*; fail only after a full send wait with no byte accepted."""
         # Headers are already flushed: wfile is unbuffered.
         conn = self.connection
         conn.setblocking(False)
         try:
             with selectors.DefaultSelector() as selector:
                 selector.register(conn, selectors.EVENT_WRITE)
-                deadline = time.monotonic() + self.server.wait
+                deadline = time.monotonic() + self.server.send_wait
                 while view:
                     try:
                         sent = conn.send(view[:SEND_SLICE])
@@ -177,7 +183,7 @@ class _Handler(BaseHTTPRequestHandler):
                         self._accepted += sent
                         self._recent.append(sent)
                         self._last_accept = time.monotonic()
-                        deadline = self._last_accept + self.server.wait
+                        deadline = self._last_accept + self.server.send_wait
         finally:
             conn.settimeout(self.server.wait)
 
@@ -185,11 +191,13 @@ class _Handler(BaseHTTPRequestHandler):
 class GrowingServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, *, wait: float = READ_WAIT_SECONDS, stall: float = 30.0) -> None:
+    def __init__(self, *, wait: float = READ_WAIT_SECONDS, stall: float = 30.0,
+                 send_wait: float | None = None) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.sources: dict[str, object] = {}
         self.give_ups: deque[dict] = deque(maxlen=8)  # newest short bodies, for diagnosis
         self.wait, self.stall = wait, stall
+        self.send_wait = wait if send_wait is None else send_wait
         self._scope: task_runtime.Scope | None = None
         self._readers = threading.BoundedSemaphore(MAX_READERS)
 
@@ -398,7 +406,7 @@ def is_arriving(path) -> bool:
 def _publish_locked(source) -> str:
     global _shared
     if _shared is None:
-        _shared = GrowingServer()
+        _shared = GrowingServer(send_wait=SEND_WAIT_SECONDS)
         _shared.start()
     return _shared.add(source)
 
