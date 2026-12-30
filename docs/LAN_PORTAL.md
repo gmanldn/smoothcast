@@ -431,7 +431,7 @@ current room using its current access settings.
   session when the cookie is still valid, otherwise it asks for the current
   PIN if the House PIN is enabled. Up to 32 named participants are shown;
   duplicate names receive a stable numeric suffix. Guests can update only their
-  own display name. The active roster drops clients after 45 seconds without
+  own display name. The roster shows clients as away after 45 seconds, and drops them after 5 minutes, without
   authenticated activity; reconnecting with the still-valid session restores
   the same identity and nickname. Dormant identity retention is bounded and
   ends with session expiry.

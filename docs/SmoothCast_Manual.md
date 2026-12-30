@@ -671,7 +671,7 @@ The headless room scans Cast and DLNA independently of any open browser. The sca
 | --- | --- |
 | Session lifetime | 8 hours |
 | Sessions / named participants | 128 / 32 |
-| Roster inactivity | 45 seconds |
+| Roster inactivity | Away after 45 seconds, off the list after 5 minutes |
 | House PIN | 6 digits; 5 attempts per 60 s, then a 60 s lockout |
 | Read requests, per participant | burst 16, refill 4 per second |
 | Mutations, per participant | burst 12, refill 6 per second |

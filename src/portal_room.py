@@ -16,6 +16,7 @@ import time
 import room_activity
 
 ONLINE_SECONDS = 45.0
+LEAVE_SECONDS = 5 * 60.0  # quiet this long: a guest shown as away leaves the list (#10337)
 MAX_PARTICIPANTS = 32
 MAX_DORMANT_PARTICIPANTS = 128
 PRESENCE_RETENTION_SECONDS = 8 * 60 * 60
@@ -105,7 +106,7 @@ class PortalRoom:
     def join(self, name: object, now: float | None = None) -> Participant:
         now = self.clock() if now is None else now
         with self._lock:
-            if len(self.participants) >= MAX_PARTICIPANTS:
+            if not self._seat_free(now):
                 raise RoomError(403, "This room is full")
             participant = Participant(
                 id=secrets.token_hex(16), name=self._unique_name(name),
@@ -134,7 +135,7 @@ class PortalRoom:
             if participant is None:
                 participant = self._dormant.pop(participant_id, None)
                 if participant is not None:
-                    if len(self.participants) >= MAX_PARTICIPANTS:
+                    if not self._seat_free(now):
                         self._dormant[participant_id] = participant
                         raise RoomError(403, "This room is full")
                     self.participants[participant_id] = participant
@@ -156,19 +157,34 @@ class PortalRoom:
             self._event("renamed", participant.id, {"name": participant.name}, now)
             return participant
 
+    def _seat_free(self, now: float) -> bool:
+        """Whether one more person fits; in a full room the longest-away guest gives up a seat."""
+        if len(self.participants) < MAX_PARTICIPANTS:
+            return True
+        quietest = min(self.participants.values(), key=lambda person: person.last_seen)
+        if now - quietest.last_seen <= ONLINE_SECONDS:
+            return False
+        self._depart(quietest, now)
+        return True
+
+    def _depart(self, participant: Participant, now: float) -> None:
+        """Take a quiet guest off the roster, keeping the identity for a reconnecting browser."""
+        self.participants.pop(participant.id, None)
+        self._dormant[participant.id] = participant
+        self._event("left", participant.id, {"name": participant.name, "expired": True}, now)
+        for voters in self.votes.values():
+            voters.discard(participant.id)
+
     def expire_inactive(self, now: float | None = None) -> None:
-        """Remove sleeping clients from the live roster, retaining brief rejoin identity."""
+        """Remove long-quiet clients from the live roster, retaining brief rejoin identity.
+
+        Between ONLINE_SECONDS and LEAVE_SECONDS they stay listed, as away.
+        """
         now = self.clock() if now is None else now
         with self._lock:
-            for participant_id, participant in list(self.participants.items()):
-                if now - participant.last_seen <= ONLINE_SECONDS:
-                    continue
-                self.participants.pop(participant_id, None)
-                self._dormant[participant_id] = participant
-                self._event("left", participant_id,
-                            {"name": participant.name, "expired": True}, now)
-                for voters in self.votes.values():
-                    voters.discard(participant_id)
+            for participant in list(self.participants.values()):
+                if now - participant.last_seen > LEAVE_SECONDS:
+                    self._depart(participant, now)
             for participant_id, participant in list(self._dormant.items()):
                 if now - participant.last_seen > PRESENCE_RETENTION_SECONDS:
                     self._dormant.pop(participant_id, None)
