@@ -5,8 +5,12 @@ import importlib
 import ipaddress
 import os
 from pathlib import Path
+import secrets
+import shutil
+import signal
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -219,3 +223,44 @@ def test_a_refused_probe_names_ubuntus_namespace_limit_only_when_it_is_on(monkey
             setting.write_text(value, encoding="ascii")
         result = probe.qualify(str(launcher), lan_ip=None)
         assert not result.verified and ("AppArmor" in result.detail) is named
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux") or os.geteuid() == 0, reason="unprivileged Linux launcher")
+def test_a_killed_peer_launcher_leaves_no_folder_and_no_process(peer, tmp_path):
+    """The real launcher and firewall; only the network helper is a stand-in, so no traffic (#10331)."""
+    search = os.pathsep.join((os.environ.get("PATH") or os.defpath, *peer.ADMIN_DIRS))
+    needed = [name for name in peer.REQUIRED if name != "slirp4netns"]
+    if not all(shutil.which(name, path=search) for name in needed):
+        pytest.skip("peer isolation tools are not installed")
+    if subprocess.run(["unshare", "--user", "--map-root-user", "--net", "true"], capture_output=True).returncode:
+        pytest.skip("namespaces are not allowed here")
+    tools, temporary, stage = tmp_path / "bin", tmp_path / "t", tmp_path / "stage"
+    for folder in (tools, temporary, stage):
+        folder.mkdir()
+    helper = tools / "slirp4netns"
+    helper.write_text(f"#!{sys.executable}\nimport os, sys\n"
+                      "fd = {a.split('=')[0]: int(a.split('=')[1]) for a in sys.argv if '-fd=' in a}\n"
+                      "os.write(fd['--ready-fd'], b'1')\nos.read(fd['--exit-fd'], 1)\n", encoding="utf-8")
+    helper.chmod(0o755)
+    tag = "smoothcast-peer-kill-" + secrets.token_hex(6)
+    hold = ("import pathlib, time; text = pathlib.Path('/etc/resolv.conf').read_text(); "
+            "pathlib.Path('part').write_text(text); pathlib.Path('part').rename('started'); time.sleep(60)")
+    launcher = subprocess.Popen(
+        [sys.executable, peer.__file__, str(Path(sys.executable).resolve()), "-c", hold, tag], cwd=stage,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+        env={**os.environ, "TMPDIR": str(temporary), "PATH": f"{tools}{os.pathsep}{search}"})
+    try:
+        limit = time.monotonic() + 30
+        while not (stage / "started").exists() and launcher.poll() is None and time.monotonic() < limit:
+            time.sleep(0.05)
+        assert (stage / "started").exists(), launcher.poll()
+        assert (stage / "started").read_text() == f"nameserver {peer.DNS}\noptions timeout:2 attempts:2\n"
+        assert list(temporary.iterdir()) == [], "nothing to remove exists while the tool runs"
+    finally:
+        os.killpg(launcher.pid, signal.SIGKILL)
+        output = launcher.communicate(timeout=10)[0]
+    assert list(temporary.iterdir()) == [], output
+    limit = time.monotonic() + 5
+    while (probe._tagged(tag) or probe._tagged(str(helper))) and time.monotonic() < limit:
+        time.sleep(0.05)
+    assert not probe._tagged(tag) and not probe._tagged(str(helper))
