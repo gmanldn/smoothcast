@@ -163,6 +163,7 @@ def never_dial(*_args):
     ("http://nas.tail1.ts.net:9696", ["100.64.0.1", "93.184.216.34"]),   # a mix, and each kind alone
     ("http://nas.tail1.ts.net:9696", ["100.64.0.1", "192.168.1.9"]), ("http://nas.tail1.ts.net:9696", ["100.63.255.255"]),
     ("http://nas.tail1.ts.net:9696", ["100.100.100.200"]), ("http://nas.tail1.ts.net:9696", ["127.0.0.1"]),
+    ("http://localhost:9696", ["192.168.1.9"]), ("http://localhost:9696", ["127.0.0.1", "192.168.1.9"]),
     ("http://nas:9696", ["100.64.0.1"]), ("https://indexer.example.org", ["100.64.0.1"]),
 ])
 def test_a_name_that_leads_elsewhere_is_refused_before_connecting(typed, answers):

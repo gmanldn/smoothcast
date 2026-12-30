@@ -327,9 +327,28 @@ def test_every_instruction_is_in_view_and_not_only_in_a_placeholder():
         < html.index("Press <strong>Test and save")
 
 
-def test_a_tailscale_address_is_marked_so_the_page_can_explain_it(registry, monkeypatch):   # noqa: F811
-    monkeypatch.setattr(ix, "_check", lambda *_args: {"sites": [(1, "Site 1", {"app": "", "modes": {"search": ["q"]},
-                                                                             "categories": [2000], "limit": 100})], "usenet": 0})
-    assert connect("100.101.102.103:9696")["ok"]
-    [row] = ix.snapshot()["indexers"]
-    assert row["address"] == "http://100.101.102.103:9696" and row["tailscale"] and not row["unencrypted"]
+def test_the_note_on_the_address_matches_where_it_is():
+    import shutil
+    import subprocess
+
+    import indexers_view
+    import js_slice
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    here, home = "Prowlarr is on this computer, so the key never leaves it.", (
+        "This is fine on your own home network. The key is sent without encryption, so do not use it on a shared or public network.")
+    wanted = {
+        **dict.fromkeys(["http://localhost:9696", "localhost:9696/settings", "http://127.0.0.1:9696", "127.255.0.9", "http://[::1]:9696"], here),
+        **dict.fromkeys(["http://192.168.1.20:9696", "10.0.0.5:9696", "http://172.16.0.1", "http://172.31.0.1", "http://nas:9696",
+                         "http://nas.lan:9696", "http://[fd00::5]:9696"], home),
+        **dict.fromkeys(["http://localhost.example.org", "http://127.0.0.1.example.org", "http://172.32.0.1", "http://192.169.0.1", "loc", ""], ""),
+        "https://prowlarr.example.org": "This address uses https, so the key is encrypted on its way."}
+    tailscale = ["http://100.64.0.0:9696", "100.127.255.255", "http://nas.tail1.ts.net:9696", "http://[fd7a:115c:a1e0::1]:9696"]
+    source = js_slice.functions(indexers_view.SCRIPT, "indexerWhere") + (
+        f"console.log(JSON.stringify({json.dumps([*wanted, *tailscale, 'http://100.63.255.255', 'http://100.128.0.0'])}"
+        ".map(one=>indexerWhere(one,'Prowlarr'))))")
+    ran = subprocess.run(["node", "-"], input=source, text=True, capture_output=True, timeout=10)
+    assert ran.returncode == 0, ran.stderr
+    said = json.loads(ran.stdout)
+    assert dict(zip(wanted, said)) == wanted
+    assert all(one.startswith("This is a Tailscale address") for one in said[len(wanted):-2]) and said[-2:] == ["", ""]

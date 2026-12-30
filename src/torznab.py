@@ -112,10 +112,6 @@ class Address:
         shown = "" if self.port == (443 if self.scheme == "https" else 80) else f":{self.port}"
         return f"{self.scheme}://{host}{shown}{self.path}"
 
-    @property
-    def unencrypted(self) -> bool:
-        return self.scheme == "http"
-
 
 def parse_address(value: object) -> Address:
     """The base address a host typed or pasted. No message repeats it: a pasted one can hold the key."""
@@ -172,7 +168,8 @@ def _addresses(address: Address, resolver) -> list[str]:
     found = list(dict.fromkeys(found))
     if not found:
         raise Fault("name")
-    if any(_ip_scope(one) != address.scope for one in found):
+    if any(_ip_scope(one) != address.scope for one in found) or address.host == "localhost" and not all(
+            getattr(_unwrap(one), "is_loopback", False) for one in found):   # the page says it is this computer
         raise Fault("address")
     return found[:4]
 

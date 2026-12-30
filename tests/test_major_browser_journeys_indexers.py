@@ -58,8 +58,20 @@ def test_a_first_time_host_connects_prowlarr_from_an_empty_page(prowlarr_app, pr
             words = _visible_words(page)
             for needed in ("Search with Prowlarr", "SmoothCast works without it", "Open Prowlarr in your browser",
                            "Prowlarr address", "http://localhost:9696", "http://192.168.1.20:9696",
-                           "open Settings, then General", "0123456789abcdef0123456789abcdef", "Not connected."):
+                           "open Settings, then General", "0123456789abcdef0123456789abcdef",
+                           "Helps you tell them apart if you connect more than one",
+                           "Living room computer", "guests never see it or the address", "Not connected."):
                 assert needed in words, needed
+            for field, help_ids in (("indexerAddress", ("indexerAddressHelp", "indexerAddressNote")),
+                                    ("indexerKey", ("indexerKeyHelp", "indexerKeyNote")),
+                                    ("indexerName", ("indexerNameHelp",))):
+                described_by = (page.locator("#" + field).get_attribute("aria-describedby") or "").split()
+                for help_id in help_ids:
+                    assert help_id in described_by
+                    assert page.locator("#" + help_id).is_visible()
+            assert "The address your browser shows when Prowlarr is open." in page.locator("#indexerAddressHelp").inner_text()
+            assert "copy the box called API Key." in page.locator("#indexerKeyHelp").inner_text()
+            assert "Example: Living room computer" in page.locator("#indexerNameHelp").inner_text()
             steps = page.locator("ol[data-indexer-kind=prowlarr] > li")          # numbered, each read as one sentence
             assert steps.evaluate_all("all => all.map(li => getComputedStyle(li).display)") == ["list-item"] * 4
             assert "open Settings, then General, and copy the API Key." in steps.nth(2).inner_text()
@@ -81,6 +93,7 @@ def test_a_first_time_host_connects_prowlarr_from_an_empty_page(prowlarr_app, pr
             row = page.locator("#indexerRows > li")
             ticks = row.locator("fieldset").first.locator("input")
             assert row.count() == 1 and ticks.count() == 2
+            assert "Prowlarr is on this computer, so the key never leaves it." in row.inner_text()
             assert "2 torrent sites" in page.locator("#sourceSummary").text_content()
             ticks.nth(1).uncheck()
             page.wait_for_function(SAID, arg="1 site is ticked for Prowlarr")
@@ -113,7 +126,7 @@ def test_the_host_connects_changes_and_removes_another_app(app, private, width):
             page.locator("#indexerAddress").fill(app.url + "?apikey=" + KEY)   # a whole copied feed address
             assert page.locator("#indexerAddress").input_value() == app.url
             assert page.locator("#indexerKey").input_value() == KEY
-            assert "travels unencrypted" in page.locator("#indexerAddressNote").text_content()
+            assert "The app is on this computer, so the key never leaves it." == page.locator("#indexerAddressNote").text_content()
             app.answers["caps"] = status(401)
             page.locator("#indexerSave").click()
             page.wait_for_function(SAID, arg="Nothing was saved.")

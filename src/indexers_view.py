@@ -59,8 +59,7 @@ SECTION_HTML = """
 </div>
 """
 
-SCRIPT = r"""const TAILSCALE_NOTE="This is a Tailscale address. Tailscale encrypts the connection itself. Some internet providers use the same range of addresses, so use it only for a computer on your own Tailscale network.";
-let indexerBusy=false,indexerShown=null,indexerEditing="",indexerRemoving="",indexerKind="prowlarr",indexerOpen=false;
+SCRIPT = r"""let indexerBusy=false,indexerShown=null,indexerEditing="",indexerRemoving="",indexerKind="prowlarr",indexerOpen=false;
 function indexerNode(tag,text,cls){const node=document.createElement(tag);if(text)node.textContent=text;if(cls)node.className=cls;return node}
 function indexerButton(text,name,why,press){
   const button=indexerNode("button",text,"tiny secondary");button.type="button";button.title="Why use it: "+why;
@@ -116,8 +115,8 @@ function paintIndexers(data){
     const about=indexerNode("div","","indexer-about"),state=indexerNode("span",one.state,"source-state");
     state.dataset.tone=one.tone;
     about.append(indexerNode("strong",one.name),indexerNode("span",one.address,"tracker-url"),state);
-    if(one.unencrypted)about.append(indexerNode("span","This address uses http, so the key travels unencrypted.","field-hint"));
-    if(one.tailscale)about.append(indexerNode("span",TAILSCALE_NOTE,"field-hint"));
+    const where=one.has_key?indexerWhere(one.address,one.kind==="prowlarr"?"Prowlarr":"The app"):"";
+    if(where)about.append(indexerNode("span",where,"field-hint"));
     const actions=indexerNode("div","","tracker-row-actions");
     actions.append(
       indexerButton("Test",one.name,"check that it answers right now, and look for new sites.",()=>changeIndexer({action:"test",id:one.id},"")),
@@ -139,6 +138,19 @@ function paintIndexers(data){
   }
   indexerFormShown();paintSources();
 }
+function indexerWhere(address,app){
+  // One sentence on how safe the key is on its way there, the same in the form and in the list. Empty while unsure.
+  const text=address.trim().toLowerCase(),scheme=(/^https?:/.exec(text)||[""])[0];
+  const host=text.replace(/^https?:\/\//,"").split(/[/?#]/)[0].replace(/:\d+$/,""),four=/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(host);
+  const one=four?Number(four[1]):-1,two=four?Number(four[2]):-1;
+  if(host==="localhost"||host==="[::1]"||one===127)return app+" is on this computer, so the key never leaves it.";
+  if(one===100&&two>=64&&two<=127||host.endsWith(".ts.net")||host.startsWith("[fd7a:115c:a1e0:"))
+    return "This is a Tailscale address. Tailscale encrypts the connection itself. Some internet providers use the same range of addresses, so use it only for a computer on your own Tailscale network.";
+  if(scheme==="https:")return "This address uses https, so the key is encrypted on its way.";
+  const home=one===10||one===192&&two===168||one===172&&two>=16&&two<=31||/^\[f[cd]/.test(host)||
+    scheme&&(/^[a-z][a-z0-9-]*$/.test(host)||/\.(?:local|lan|home|internal|home\.arpa)$/.test(host));
+  return home?"This is fine on your own home network. The key is sent without encryption, so do not use it on a shared or public network.":"";
+}
 function indexerAddressNote(){
   // A copied feed address can carry the key: move it to its own box so it is never kept in the address.
   const box=$("indexerAddress"),at=box.value.indexOf("?");
@@ -146,10 +158,7 @@ function indexerAddressNote(){
     const key=new URLSearchParams(box.value.slice(at+1)).get("apikey");
     box.value=box.value.slice(0,at);if(key)$("indexerKey").value=key;
   }
-  const host=box.value.trim().replace(/^https?:\/\//i,"").split("/")[0].toLowerCase();
-  const tailscale=/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+(?::\d+)?$/.test(host)||/\.ts\.net\.?(?::\d+)?$/.test(host)||host.startsWith("[fd7a:115c:a1e0:");
-  $("indexerAddressNote").textContent=tailscale?TAILSCALE_NOTE:/^\s*http:\/\//i.test(box.value)?"This address uses http, so the key travels unencrypted. That is only allowed on this computer and your home network.":
-    /^\s*https:\/\//i.test(box.value)?"This address uses https, so the key is encrypted on its way.":"";
+  $("indexerAddressNote").textContent=indexerWhere(box.value,indexerKind==="prowlarr"?"Prowlarr":"The app");
 }
 async function changeIndexer(change,done){
   if(indexerBusy||!csrf||stalePage||lastRoom?.can_rename!==true)return;

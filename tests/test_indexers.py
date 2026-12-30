@@ -95,7 +95,7 @@ def test_test_and_save_asks_the_indexer_first_and_keeps_what_it_offers(app, regi
     assert (entry.name, entry.key, entry.on, entry.asked_categories) == ("My Prowlarr", KEY, True, [2000, 5000])
     assert app.seen == [("caps", {"t": ["caps"], "apikey": [KEY]})]
     [shown] = ix.snapshot()["indexers"]
-    assert shown["has_key"] and shown["unencrypted"] and shown["state"] == "On. It answered last time."
+    assert shown["has_key"] and shown["state"] == "On. It answered last time."
     assert KEY not in json.dumps([done, ix.snapshot()]) + repr(entry)
 
 

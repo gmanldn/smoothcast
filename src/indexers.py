@@ -841,8 +841,7 @@ def snapshot(registry: Registry | None = None) -> dict:
                  else "Not searched: it has none of the kinds you ticked." for one in sites]
         tone, text = _state_words(e, notes, sum(one.id in asked for one in sites))
         rows.append({"id": e.id, "kind": e.kind, "name": e.name, "address": e.address.text, "on": e.on,
-                     "has_key": bool(e.key), "unencrypted": e.address.unencrypted and e.address.scope == "local" and bool(e.key),
-                     "tailscale": e.address.scope == "tailscale",
+                     "has_key": bool(e.key),
                      "offered": e.offered, "categories": e.asked_categories, "tone": tone, "state": text,
                      "sites": [{"id": site.id, "name": site.name, "on": site.on, "note": note}
                                for site, note in zip(e.sites, notes, strict=True)] if e.kind == "prowlarr" else []})
