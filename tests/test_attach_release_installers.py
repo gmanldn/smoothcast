@@ -95,9 +95,11 @@ def files(github, tmp_path):
     """Everything the workflow has ready when it starts uploading."""
     ready = fetch(github, tmp_path)
     for name in ("SmoothCast-2.9.0-x64.msi", *attach.ARCHIVES):
-        for path in (tmp_path / "native" / name, tmp_path / "native" / f"{name}.sha256"):
-            path.write_bytes(path.name.encode())
-            ready.append(path)
+        package = tmp_path / "native" / name
+        package.write_bytes(package.name.encode())
+        checksum = package.with_name(f"{name}.sha256")
+        checksum.write_text(f"{ri.digest(package)}  {name}\n", encoding="ascii")
+        ready.extend((package, checksum))
     return ready
 
 
@@ -304,3 +306,28 @@ def test_owner_steps_and_release_text_cover_every_file():
     for target in ri.TARGETS:
         assert ri.asset_name(target, VERSION).split("2.9.0", 1)[1] in notes
     assert "unsigned" in release_artifacts.notes(TAG, subjects=["one"])
+
+
+@pytest.mark.parametrize("fault", ["digest", "name", "missing", "oversized", "nonascii", "duplicate", "empty"])
+def test_attachment_preflight_refuses_bad_local_pairs_before_any_write(github, files, fault):
+    package = next(path for path in files if path.suffix == ".msi")
+    checksum = package.with_name(package.name + ".sha256")
+    if fault == "digest":
+        checksum.write_text(f"{'0' * 64}  {package.name}\n")
+    elif fault == "name":
+        checksum.write_text(f"{ri.digest(package)}  wrong.msi\n")
+    elif fault == "missing":
+        checksum.unlink()
+    elif fault == "oversized":
+        checksum.write_bytes(b"x" * 4097)
+    elif fault == "nonascii":
+        checksum.write_bytes(b"\xff")
+    elif fault == "duplicate":
+        files = [*files, package]
+    elif fault == "empty":
+        package.write_bytes(b"")
+    before = list(github.release["assets"])
+    with pytest.raises(ri.Refused):
+        attach.upload(github, tag=TAG, files=files)
+    assert github.calls == []
+    assert github.release["assets"] == before
