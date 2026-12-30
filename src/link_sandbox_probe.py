@@ -32,6 +32,7 @@ import tempfile
 import threading
 import time
 
+import link_ubuntu_limit
 import task_runtime
 
 CHECKS = ("probe_ran", "loopback_denied", "ipv6_denied", "private_lan_denied",
@@ -237,17 +238,10 @@ print(json.dumps({"raw_denied": raw_denied, "caps_zero": int(caps, 16) == 0,
     return checks
 
 
-_USERNS_LIMIT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
-
-
 def _namespace_limit() -> str:
     """Name Ubuntu's own restriction when it is on; reinstalling anything cannot help then."""
-    try:
-        limited = _USERNS_LIMIT.read_text(encoding="ascii").strip() == "1"
-    except (OSError, UnicodeError):
-        limited = False
     return (". Ubuntu's AppArmor setting limits the user namespaces this isolation needs, "
-            "so downloads stay off on this computer" if limited else "")
+            "so downloads stay off on this computer" if link_ubuntu_limit.namespaces_limited() else "")
 
 
 def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0,

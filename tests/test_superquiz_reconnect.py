@@ -42,20 +42,31 @@ async function boot(){
 let stopped,timer,party,snap;
 const window={},store={drop:()=>{}},seen=[];
 const post=async action=>{seen.push(action);throw new Error("offline")};
-const go=(is_host,state,auto_advance,timer_seconds)=>{
-  snap=state?{is_host,state,auto_advance,timer_seconds}:null;seen.length=0;
+const path="/rooms/ABCDEF",headers={};let reply=null;
+const api=async()=>{if(!reply)throw new Error("offline");return reply};
+const go=async(is_host,state,auto_advance,timer_seconds,early)=>{
+  const room=state?{is_host,state,auto_advance,timer_seconds}:null;
+  snap=early?null:room;reply=early?room:null;seen.length=0;
 """ + leave + """
-  window.sqBusy=true;window.sqLeave();
+  window.sqBusy=true;const told=window.sqLeave();
   assert.equal(stopped,true);assert.equal(window.sqBusy,false);assert.equal(window.sqLeave,null);
+  await told;
   return seen.join();
 };
-console.log(JSON.stringify([
-  go(true,"waiting",true,20),go(true,"playing",false,20),go(true,"playing",true,0),
-  go(true,"playing",true,20),go(true,"finished",false,0),
-  go(false,"waiting",true,20),go(false,"playing",false,0),go(true,"")]));
+(async()=>{
+  const sent=[];
+  for(const room of [[true,"waiting",true,20],[true,"playing",false,20],[true,"playing",true,0],
+    [true,"playing",true,20],[true,"finished",false,0],
+    [false,"waiting",true,20],[false,"playing",false,0],[true,""],
+    [true,"waiting",true,20,"early"],[true,"playing",true,20,"early"],[false,"waiting",true,20,"early"]])
+    sent.push(await go(...room));
+  console.log(JSON.stringify(sent));
+})().catch(e=>{console.error(e);process.exitCode=1});
 """)
         # A hands-free game with a clock finishes without its host, and results stay open to read.
-        self.assertEqual(sent, ["close", "close", "close", "", "", "leave", "", ""])
+        self.assertEqual(sent, ["close", "close", "close", "", "", "leave", "", "",
+                                # Tapped before the first update: the room is asked once, then the same rules apply.
+                                "close", "", "leave"])
 
     def test_slow_requests_never_rewind_a_question(self):
         phone = PHONE[PHONE.index("  let activePoll = null;"):PHONE.index("  timer = setInterval(poll")]

@@ -2892,11 +2892,12 @@ def diagnostics_main(argv=None) -> int:
     setup_note = None
     if args.setup or args.setup_peer or args.setup_http:
         import link_provision
+        import link_ubuntu_limit
         if (args.setup_peer or args.setup_http) and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
             print(json.dumps({"setup": "custom_launcher_configured",
                               "repair": "Remove the explicit launcher override before selecting a bundled launcher."}))
             return 1
-        if args.setup_peer and not link_provision.unsupported_platform():
+        if args.setup_peer and not (link_provision.unsupported_platform() or link_ubuntu_limit.namespace_block()):
             missing = peer_engine_preflight(CommandProvider())
             if missing:
                 print(json.dumps({"setup": "missing_peer_engines", "repair": missing}, indent=2))

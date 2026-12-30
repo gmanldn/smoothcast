@@ -176,6 +176,30 @@ def test_a_full_wifi_round_from_lobby_to_review(rig):
     assert call(rig, "GET", f"/api/rooms/{code}", X_SuperQuiz_Player=player)[0] in (403, 404)
 
 
+def test_a_guest_who_leaves_the_lobby_frees_the_seat_and_nobody_else_can_do_it_for_them(rig):
+    room = call(rig, "POST", "/api/rooms", {"count": 2, "host_name": "Ada"})[1]
+    path, host = f"/api/rooms/{room['code']}", room["host_player_id"]
+
+    def join():
+        return call(rig, "POST", path + "/join", {"name": "Grace"})[1]["player_id"]
+
+    def leave(player, **header):
+        return call(rig, "POST", path + "/leave", {"player_id": player}, **header)[0]
+
+    grace = join()
+    # Only the session header says who leaves, never the body. The host closes the room instead.
+    assert leave(grace) == 403 and leave(grace, X_SuperQuiz_Player=host) == 409
+    names = [p["name"] for p in call(rig, "GET", path, X_SuperQuiz_Player=host)[1]["players"]]
+    assert sorted(names) == ["Ada", "Grace"]
+    assert leave(grace, X_SuperQuiz_Player=grace) == 200
+    lobby = call(rig, "GET", path, X_SuperQuiz_Player=host)[1]
+    assert [p["name"] for p in lobby["players"]] == ["Ada"]
+    assert call(rig, "GET", path, X_SuperQuiz_Player=grace)[0] == 403
+    again = join()   # the freed name and seat can be taken again
+    assert call(rig, "POST", path + "/start", {"host_token": room["host_token"]})[0] == 200
+    assert leave(again, X_SuperQuiz_Player=again) == 409
+
+
 def test_presence_lists_nearby_players_and_delivers_an_invitation(rig):
     first = call(rig, "POST", "/api/presence", {"name": "Ada"})[1]
     second = call(rig, "POST", "/api/presence", {"name": "Grace"})[1]

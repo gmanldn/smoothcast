@@ -107,8 +107,8 @@ is denied. The virtual DNS resolver is the only private-address exception,
 limited to DNS ports. No host firewall change, inbound port mapping or root
 worker is required. This mode is an explicit owner choice, not a guest action.
 
-On Debian/Ubuntu, install the native prerequisites, then run setup as the
-**unprivileged SmoothCast service owner** (not sudo):
+On Debian (not Ubuntu, see below), install the native prerequisites, then run
+setup as the **unprivileged SmoothCast service owner** (not sudo):
 
 ```sh
 sudo apt install aria2 bubblewrap slirp4netns nftables iproute2 ffmpeg curl
@@ -146,12 +146,23 @@ files or to the system Python, needs a new qualification.
 The tools are `Recommends`: `sudo apt install ./<file>.deb` installs them, and
 casting still installs with `--no-install-recommends`. Nothing is switched on:
 the host still presses **Set up BitTorrent worker (Linux)** in Settings →
-Maintenance.
+Maintenance (Debian only for now).
 
-Ubuntu sets `kernel.apparmor_restrict_unprivileged_userns=1`. In hosted runs of
-the installed packages, Debian 13 qualified both launchers. Ubuntu 26.04
-qualified only the HTTPS one (magnet search), and Ubuntu 24.04 neither. The app
-then says so and stays off. Do not turn that setting off to get round it.
+## Ubuntu: no magnet downloads yet
+
+This applies to a source install and to the packages alike. Ubuntu sets
+`kernel.apparmor_restrict_unprivileged_userns=1`. In hosted runs of the installed packages, Debian 13 qualified both launchers. Ubuntu 26.04
+qualified only the HTTPS one (magnet search), and Ubuntu 24.04 neither.
+
+With that setting on, the app tries one harmless `bwrap` and one harmless
+`unshare` namespace. Where the system denies them, setup stops before it writes
+anything, names Ubuntu's limit, and keeps a working search launcher. Passing
+that test only allows setup to go on: the isolation test still decides.
+Do not turn the setting off to get round it.
+
+The installer check (`scripts/ci/deb_link_worker.py`) requires full qualification
+on Debian 13. On Ubuntu it requires exactly this refusal, the app's explanation
+and a cast that still works; any other failure, or a success, fails it.
 
 Windows and macOS have no bundled launcher, so magnet search and downloads are
 not available there yet.

@@ -21,11 +21,11 @@ _PANEL = r"""
 #meshPanel .mesh-head h2{margin-bottom:6px}
 #meshPanel .mesh-feed{border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:5px 9px;font-size:.75rem;color:var(--muted)}
 #meshPanel .mesh-heartbeat{font-size:.82rem;color:var(--text);margin:.1rem 0 .6rem;overflow-wrap:anywhere}
-#meshPanel .mesh-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px;margin:12px 0}
-#meshPanel .mesh-metric{background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:10px;min-width:0}
-#meshPanel .mesh-metric strong{display:block;font-size:1.55rem;font-variant-numeric:tabular-nums;line-height:1.2}
-#meshPanel .mesh-metric span{font-size:.76rem;color:var(--muted)}
-#meshPanel .mesh-room{background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:12px;margin:10px 0}
+#meshPanel .mesh-metrics{display:flex;flex-wrap:wrap;gap:4px 14px;margin:5px 0 9px}
+#meshPanel .mesh-metric{display:flex;align-items:baseline;gap:5px;min-width:0}
+#meshPanel .mesh-metric strong{font-size:1.05rem;font-variant-numeric:tabular-nums;line-height:1.15}
+#meshPanel .mesh-metric span{font-size:.72rem;color:var(--muted)}
+#meshPanel .mesh-room{background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:9px;margin:8px 0}
 #meshPanel .mesh-room strong,#meshPanel .mesh-room p{overflow-wrap:anywhere;margin:.3rem 0}
 #meshPanel .mesh-stream{display:grid;gap:4px;padding:9px 0;border-top:1px solid var(--line)}
 #meshPanel .mesh-stream strong{font-size:.88rem}#meshPanel .mesh-stream span{font-size:.76rem}#meshPanel .mesh-stream progress{height:6px;width:100%}
@@ -37,6 +37,24 @@ _PANEL = r"""
 #meshPanel .mesh-links a{display:inline-flex;align-items:center;min-height:44px;color:var(--accent);text-underline-offset:3px;font-weight:650}
 #meshPanel .mesh-note{font-size:.8rem;color:var(--muted);margin:8px 0}
 @media(min-width:820px){#meshPanel .mesh-columns{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+#meshPanel #meshLanSurvey{margin:8px 0 4px;padding-top:10px;border-top:1px solid var(--line)}
+#meshPanel .mesh-survey-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#meshPanel .mesh-survey-head h3{margin:0;font-size:.9rem;color:var(--text)}
+#meshPanel .mesh-survey-state{font-size:.72rem;color:var(--muted)}
+#meshPanel .mesh-survey-summary{margin:4px 0 7px;font-size:.76rem;color:var(--muted)}
+#meshPanel .mesh-survey-groups{display:grid;grid-template-columns:minmax(0,1fr);gap:4px 14px}
+#meshPanel .mesh-survey-group{min-width:0;margin:2px 0}
+#meshPanel .mesh-survey-group h4{margin:3px 0;font-size:.67rem;letter-spacing:.04em;color:var(--muted);text-transform:uppercase}
+#meshPanel .mesh-survey-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:4px;margin:0;padding:0;list-style:none}
+#meshPanel .mesh-survey-node{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:2px 6px;align-items:center;padding:4px 6px;border:1px solid var(--line);border-radius:var(--sc-radius-sm);min-width:0;background:var(--input)}
+#meshPanel .mesh-survey-dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
+#meshPanel .mesh-survey-dot.away{background:transparent;border:1px dashed var(--muted)}
+#meshPanel .mesh-survey-name{font-size:.74rem;font-weight:650;overflow-wrap:anywhere}
+#meshPanel .mesh-survey-badge{font-size:.62rem;color:var(--muted);white-space:nowrap}
+#meshPanel .mesh-survey-meta{grid-column:2 / -1;font-size:.68rem;color:var(--muted);overflow-wrap:anywhere}
+#meshPanel .mesh-survey-note{margin:5px 0;font-size:.72rem;color:var(--muted)}
+@media(min-width:820px){#meshPanel .mesh-survey-groups{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 #meshPanel ul{margin:0 0 10px;padding:0;list-style:none}
 #meshPanel li.row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;align-items:center;border-top:1px solid var(--line);padding:9px 0;min-height:44px}
@@ -54,6 +72,11 @@ _PANEL = r"""
 @media(prefers-reduced-motion:no-preference){#meshPanel li.row{animation:meshin .2s ease-out}}
 @keyframes meshin{from{opacity:0}to{opacity:1}}
 </style>
+<section id="meshLanSurvey" aria-labelledby="meshLanSurveyHeading">
+<div class="mesh-survey-head"><h3 id="meshLanSurveyHeading">LAN site survey</h3><span id="meshLanSurveyState" class="mesh-survey-state" role="status">Checking discovery…</span></div>
+<p id="meshLanSurveySummary" class="mesh-survey-summary">Devices found by this computer's existing discovery. Groups show sightings, not device-to-device links; silent or isolated devices can be missed.</p>
+<div id="meshLanSurveyNotices"></div><div id="meshLanSurveyGroups" class="mesh-survey-groups" aria-label="Discovered LAN devices"></div>
+</section>
 <section id="meshDetails" hidden aria-labelledby="meshDetailsHeading"><div class="mesh-head"><h2 id="meshDetailsHeading">Mesh · network diagnostics</h2><span id="meshFeedState" class="mesh-feed" role="status">Connecting…</span></div>
 <p id="meshSum" class="mesh-sum" role="status">Looking for devices…</p><p id="meshHeartbeat" class="mesh-heartbeat" role="status" aria-live="polite">Waiting for the coordinating node…</p><p id="meshConn" class="conn" role="status" aria-live="polite"></p>
 <p id="meshHint" class="muted"></p>

@@ -165,5 +165,7 @@ def test_endpoint_redacts_by_role_and_requires_auth():
 def test_panel_renders_into_slot_with_text_content_only():
     import portal_survey_panel
     html = portal_survey_panel.panel_html()
-    assert 'getElementById("roomSurvey")' in html and "/api/survey" in html
+    assert 'getElementById("roomSurvey")' in html and 'getElementById("meshLanSurvey")' in html
+    assert 'getElementById("netMap")' in html and "/api/survey" in html
+    assert '"On the mesh"' in html and '"Seen on LAN"' in html
     assert "Retry-After" in html and "innerHTML" not in html and "http" not in re.sub(r'"/api/survey"', "", html).replace("http-equiv", "")
