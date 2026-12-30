@@ -79,6 +79,15 @@ class FrozenRuntimeTests(unittest.TestCase):
             with self.subTest(other):
                 self.assertEqual(self._path_after(finder, **other), finder)
 
+    def test_only_macos_ever_asks_for_the_posix_user_id(self):
+        for platform in ("win32", "linux"):
+            with self.subTest(platform), \
+                 mock.patch.object(frozen_runtime, "is_frozen", return_value=True), \
+                 mock.patch.object(frozen_runtime.sys, "platform", platform), \
+                 mock.patch.object(frozen_runtime.os, "geteuid", create=True) as geteuid:
+                frozen_runtime.add_homebrew_to_path()
+                geteuid.assert_not_called()  # Windows has no such call
+
     @unittest.skipIf(os.name == "nt", "a macOS app's processes are POSIX")
     def test_every_packaged_macos_process_and_its_children_get_the_folders(self):
         seen = []

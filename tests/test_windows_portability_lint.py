@@ -20,6 +20,9 @@ BASELINE = {
     # Meter FIFO, built only by _open_pipe(), which returns None without os.mkfifo;
     # ffmpeg then writes a plain file that the reader tails (#9836).
     "audio_monitor.py": 1,
+    # os.geteuid root check for Homebrew's folders: read only after the frozen and
+    # `sys.platform != "darwin"` checks have both passed; its one caller is cli.py (#10484).
+    "frozen_runtime.py": 1,
     # The settings lock moved here from config_control.py: POSIX branch only, msvcrt beside it (#9342).
     "config_read.py": 1,
     "link_acquisition.py": 11,
