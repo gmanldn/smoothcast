@@ -3,11 +3,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 
+import link_acquisition
 import link_sandbox_probe as probe
+import media_probe_runner
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -111,6 +116,55 @@ def test_no_residual_proxy_socket_or_processes_after_a_run(tmp_path):
     before = set(glob.glob("/tmp/smoothcast-egress-*"))
     assert run_launcher(tmp_path, "pass").returncode == 0
     assert set(glob.glob("/tmp/smoothcast-egress-*")) == before
+
+
+HOLD = "import pathlib, time; pathlib.Path('started').write_text('x'); time.sleep(60)"
+
+
+@pytest.fixture
+def watched_temp(tmp_path):
+    """A launcher whose temporary folder nothing else uses; short, as a socket path has a length limit."""
+    folder = Path(tempfile.mkdtemp(prefix="sc"))
+    wrapper = tmp_path / "launch"
+    wrapper.write_text(f'#!/bin/sh\nTMPDIR="{folder}" exec "{sys.executable}" "{LAUNCHER}" "$@"\n')
+    wrapper.chmod(0o755)
+    yield wrapper, folder
+    shutil.rmtree(folder)
+
+
+@pytest.mark.parametrize("step", ["download", "check"])
+def test_cancel_leaves_no_folder_and_no_process(tmp_path, watched_temp, step):
+    """Cancel kills the launcher outright, so it never gets to tidy up (#10331)."""
+    available(tmp_path)
+    launcher, temporary = watched_temp
+    staging = tmp_path / "job"
+    staging.mkdir()
+    provider = link_acquisition.CommandProvider(("youtube",), launcher=str(launcher))
+    tag = "smoothcast-cancel-" + secrets.token_hex(6)
+    started, during = staging / "started", []
+
+    def cancelled():
+        if started.exists():
+            during.append(list(temporary.iterdir()))
+            assert probe._tagged(tag), "the tool runs until the cancel"
+            return True
+        return False
+
+    began = time.monotonic()
+    if step == "download":
+        with pytest.raises(link_acquisition.LinkError) as stopped:
+            provider._run(sys.executable, ["-c", HOLD, tag], staging, cancelled, lambda *_: None, began + 30)
+        assert stopped.value.status == 409
+    else:
+        with pytest.raises(media_probe_runner.StreamError):
+            media_probe_runner._ffprobe_cancellable([str(launcher), sys.executable, "-c", HOLD, tag],
+                                                    link_acquisition._CancelledBy(cancelled), cwd=staging)
+    assert during and during[0] == [], "nothing to remove exists while the tool runs"
+    assert list(temporary.iterdir()) == []
+    limit = time.monotonic() + 5
+    while probe._tagged(tag) and time.monotonic() < limit:
+        time.sleep(0.05)
+    assert not probe._tagged(tag)
 
 
 def test_installed_venv_youtube_console_script_imports_without_exposing_home(tmp_path, monkeypatch):

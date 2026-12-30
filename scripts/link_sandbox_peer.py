@@ -17,7 +17,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 
 from link_sandbox_bwrap import _venv_tool_mounts
 
@@ -117,6 +116,7 @@ def library_links():
 
 
 def worker_command(bwrap, argv, staging, resolver):
+    """``resolver`` is a descriptor holding resolv.conf: Cancel kills this launcher, so no file may need removing."""
     exe = Path(argv[0])
     if not exe.is_absolute():
         raise ValueError("absolute executable required")
@@ -139,7 +139,7 @@ def worker_command(bwrap, argv, staging, resolver):
     for path in (*RUNTIME, *ETC):
         if Path(path).exists():
             command += ["--ro-bind", path, path]
-    command += ["--ro-bind", str(resolver), "/etc/resolv.conf", *library_links()]
+    command += ["--ro-bind-data", str(resolver), "/etc/resolv.conf", *library_links()]
     if not any(exe.is_relative_to(root) for root in RUNTIME):
         # Only the installed yt-dlp entry point and its reviewed venv dependency
         # roots may be mounted; never arbitrary user-selected executable folders.
@@ -196,7 +196,7 @@ def run(argv, tools, staging, resolver, networks):
             [tools["unshare"], "--user", "--map-root-user", "--net", "--",
              str(Path(sys.executable).resolve()), "-c", BOOTSTRAP,
              str(os.getpid()), str(ready_w), str(gate_r), tools["nft"], rules, *command],
-            pass_fds=(ready_w, gate_r), start_new_session=True, stdin=subprocess.DEVNULL)
+            pass_fds=(ready_w, gate_r, resolver), start_new_session=True, stdin=subprocess.DEVNULL)
         close(ready_w)
         close(gate_r)
         _ready(ready_r)
@@ -247,11 +247,10 @@ def main(argv):
         rows = json.loads(subprocess.check_output(
             [tools["ip"], "-j", "address", "show"], timeout=5))
         networks = host_networks(rows)
-        with tempfile.TemporaryDirectory(prefix="smoothcast-peer-") as tmp:
-            resolver = Path(tmp) / "resolv.conf"
-            resolver.write_text("nameserver " + DNS + "\noptions timeout:2 attempts:2\n",
-                                encoding="ascii")
-            return run(argv, tools, Path.cwd().resolve(), resolver, networks)
+        resolver, filled = os.pipe()
+        os.write(filled, ("nameserver " + DNS + "\noptions timeout:2 attempts:2\n").encode("ascii"))
+        os.close(filled)
+        return run(argv, tools, Path.cwd().resolve(), resolver, networks)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
         print("Peer isolation refused: " + type(exc).__name__, file=sys.stderr)
         return 2
