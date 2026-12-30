@@ -23,6 +23,7 @@ import threading
 import time
 
 import error_log
+import fingerprint
 import growing_http
 from portal_upload_names import UploadError, _safe_name
 import room_checkpoint
@@ -179,6 +180,12 @@ def _files(manager, row: dict) -> list[Path] | None:
     return present
 
 
+def _copy_forgotten(manager, row: dict) -> bool:
+    """Whether the mesh cache no longer keeps a deleted upload's film; a copy in use waits."""
+    key = fingerprint.valid_key(row.get("key"))
+    return key is None or manager.forget_copy is None or manager.forget_copy(key)
+
+
 def _tidy_one(manager, path: Path, row: dict, held: set[str], now: float) -> None:
     upload_id = row["id"]
     upload = manager._uploads.get(upload_id)
@@ -193,7 +200,7 @@ def _tidy_one(manager, path: Path, row: dict, held: set[str], now: float) -> Non
         if present is None:
             return
         if not present:
-            if upload is None:
+            if upload is None and _copy_forgotten(manager, row):
                 path.unlink(missing_ok=True)  # already deleted another way
             return
         if row["free_since"] is None or row["free_since"] > now:
@@ -211,8 +218,13 @@ def _tidy_one(manager, path: Path, row: dict, held: set[str], now: float) -> Non
         if _recently_served(manager, upload_id, now):
             return
         _name, suffix, _audio = _safe_name(row["name"])
+        # The mesh cache holds the same film under its content key. Record that key first:
+        # once the upload has gone, a restart could not work out which copy is still owed.
+        row = {**row, "key": fingerprint.quick_hash(present[0])}
+        _write(manager.root, row)
         manager._remove_idle_media(upload_id, row["name"], suffix, upload)
-        path.unlink(missing_ok=True)  # last, so a failed delete is retried
+        if _copy_forgotten(manager, row):
+            path.unlink(missing_ok=True)  # last, so a failed delete is retried
     finally:
         if upload is not None:
             upload.lock.release()

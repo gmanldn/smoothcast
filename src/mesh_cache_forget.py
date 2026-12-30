@@ -119,6 +119,11 @@ def forget(server, key: str | None) -> int:
     return removed
 
 
+def forgotten(server, key: str) -> bool:
+    """Remove the local copies of ``key``; False while one is in use or could not be checked."""
+    return not _remove(server, key)[1]
+
+
 def sweep(server) -> int:
     """Delete remembered copies whose use has ended; call when the queue changes."""
     with _pending_lock:
