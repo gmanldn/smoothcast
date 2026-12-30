@@ -28,6 +28,12 @@ def _in_use(server) -> set[str] | None:
         if queued is None:
             return None
         held.update(os.path.realpath(item) for item in queued)
+    live_queue = getattr(uploads, "live_queue", None)
+    if live_queue is not None:  # saving Up Next can fail, and then only the live one names the file
+        try:
+            held.update(os.path.realpath(item) for item in live_queue())
+        except Exception:  # noqa: BLE001 - an unknown queue must block deletion
+            return None
     provider = getattr(uploads, "_active_playback_path", None)
     if provider is not None:
         try:
@@ -54,7 +60,7 @@ def held_now(host) -> set[str] | None:
         saved = _in_use(server)
         if saved is None:
             return None
-        live = [*host.queue, *uploads.live_queue(), host.now_playing]
+        live = [*host.queue, host.now_playing]
         return saved | {os.path.realpath(item) for item in live if item}
     except Exception:  # noqa: BLE001 - an unknown room state must keep every copy
         return None
