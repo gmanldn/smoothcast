@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -301,3 +303,19 @@ def test_diagnostic_export_includes_only_coarse_owned_flow_aggregates(monkeypatc
     assert summary["event_counts"]["media"]["close"] == 1
     assert peer not in json.dumps(summary)
     assert "flows" not in summary
+
+
+@pytest.mark.parametrize("home", [r"C:\Users\John Smith", r"\\server\homes\John Smith"])
+def test_a_windows_home_folder_is_hidden_in_every_spelling(home, tmp_path):
+    film = home + r"\Videos\a.mkv"
+    log = tmp_path / "errors.log"
+    log.write_text("\n".join([
+        film, str(FileNotFoundError(2, "No such file", film)),  # an error doubles the backslashes
+        film.replace("\\", "/"), film.lower(), json.dumps(film), home.replace("\\", "/")]), encoding="utf-8")
+    shown = json.dumps(diagnostics.collect(error_log=log, home=home)["errors"])
+    assert "smith" not in shown.lower() and "john" not in shown.lower(), shown
+    assert "a.mkv" in shown
+
+
+def test_a_root_home_folder_leaves_ordinary_text_alone():
+    assert diagnostics.redact("read and/or write", home="/") == "read and/or write"
