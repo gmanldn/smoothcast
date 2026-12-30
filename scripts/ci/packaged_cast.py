@@ -1,19 +1,30 @@
 #!/usr/bin/env python3
-"""Make a packaged SmoothCast cast a film to a fake receiver on this machine (#10484).
+"""Make a packaged SmoothCast cast a film, then open and quit it as a user would (#10484).
 
     packaged_cast.py /usr/lib/smoothcast/SmoothCast
-    packaged_cast.py dist/smoothcast-linux.tar.gz
+    packaged_cast.py --cast-only dist/smoothcast-linux.tar.gz
 
-Starts the packaged service exactly as the launcher does, in a private profile, and plays a
-short generated film. The film must be checked, converted to HLS, offered to the receiver by
+Cast: starts the packaged service exactly as the launcher does, in a private profile, and plays
+a short generated film. The film must be checked, converted to HLS, offered to the receiver by
 the packaged cast helper and fetched from the packaged stream server. Everything stays on
 loopback: no window, no network discovery and no real receiver.
+
+Open: starts the program with no arguments in a new private profile. It must start its service
+and give the right address to the browser (a recorder, through Python's ``BROWSER`` variable).
+A second start must reuse the first, and quitting must leave nothing running. A normal start
+cannot carry the test flag, so the service looks for receivers on the network: this half runs
+only on a GitHub-hosted machine.
 """
 from __future__ import annotations
 
 import argparse
 import faulthandler
+import http.client
+import json
+import os
 from pathlib import Path
+import shlex
+import signal
 import subprocess
 import sys
 import tarfile
@@ -23,17 +34,26 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 
+import psutil
+
 import headless_e2e as e2e
+import daemon_service
 import local_api_transport
 from fakecast.receiver import FakeCastReceiver
 
 # What Finder gives an app: no Homebrew folder, unlike the shell that runs this check.
 FINDER_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 START_WAIT, CAST_WAIT = 90.0, 120.0
+OPEN_WAIT, QUIT_WAIT = 60.0, 30.0
+# Notes the address it is given, and the library folders it would load from.
+BROWSER = """import json, os, sys
+with open(sys.argv[1], "a", encoding="utf-8") as out:
+    out.write(json.dumps([sys.argv[2], os.environ.get("LD_LIBRARY_PATH", "")]) + "\\n")
+"""
 
 
 class CastFailed(RuntimeError):
-    """The packaged app did not deliver the film."""
+    """The packaged app did not deliver the film, or did not open or quit properly."""
 
 
 def executable(target: Path, work: Path) -> Path:
@@ -123,17 +143,136 @@ def cast(program: Path) -> str:
         sandbox.close()
 
 
+def open_env(program: Path, sandbox: e2e.Sandbox, opened: Path) -> dict[str, str]:
+    """A user's own start, but with a private profile and port and a recording browser."""
+    recorder = sandbox.root / "browser.py"
+    recorder.write_text(BROWSER, encoding="utf-8")
+    env = {**sandbox.env(),
+           # The app proves that a running service is this user's; Windows has only the variable.
+           **{name: os.environ[name] for name in ("USERNAME", "USER", "LOGNAME") if name in os.environ},
+           "SMOOTHCAST_PORTAL_BIND": "127.0.0.1",
+           "SMOOTHCAST_PORTAL_PORT": str(sandbox.portal_port),
+           "BROWSER": shlex.join([sys.executable, "-I", str(recorder), str(opened), "%s"])}
+    del env["SMOOTHCAST_TEST_CONTEXT"]  # with it a normal start is refused
+    return start_env(program, env)
+
+
+def running(program: Path, sandbox: e2e.Sandbox, service: int | None) -> dict[int, str]:
+    """What the app has running: its service, its own programs and, on Linux, all their children."""
+    watchdog = getattr(sandbox._watchdog, "pid", None)
+    found = {int(pid): argv for pid, _, argv in (line.partition(" ") for line in e2e.live_processes(sandbox.root))
+             if int(pid) != watchdog}
+    for process in psutil.process_iter(["exe", "status"]):
+        exe = process.info["exe"]
+        if process.info["status"] != psutil.STATUS_ZOMBIE and (
+                process.pid == service or (exe and Path(exe).is_relative_to(program.parent))):
+            found.setdefault(process.pid, str(exe))
+    return found
+
+
+def page(port: int) -> bytes:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        connection.request("GET", "/")
+        reply = connection.getresponse()
+        return reply.read() if reply.status == 200 else b""
+    except (OSError, http.client.HTTPException):
+        return b""
+    finally:
+        connection.close()
+
+
+def quit_app(service: int, endpoint: Path) -> None:
+    """SIGTERM; on Windows, where that is a hard kill, the request file the service watches."""
+    if sys.platform == "win32":
+        daemon_service.request_stop(service, path=endpoint.with_name(daemon_service.STOP_REQUEST_NAME))
+    else:
+        os.kill(service, signal.SIGTERM)
+
+
+def open_twice_and_quit(program: Path) -> str:
+    """Open the app, open it again, quit it; return the address the browser was given."""
+    sandbox, service = e2e.Sandbox(), None
+    opened, log = sandbox.root / "opened.jsonl", sandbox.root / "launch.log"
+    endpoint = sandbox.socket_path.with_name("core.json")
+    try:
+        config = next((sandbox.root / "config").glob("*/config.json"))
+        config.write_text(json.dumps({**json.loads(config.read_text(encoding="utf-8")), "survey_scan": False}),
+                          encoding="utf-8")
+        env = open_env(program, sandbox, opened)
+
+        def need(value, problem: str):
+            if not value:
+                logs = [log, *sandbox.root.rglob("core.log"), *sandbox.root.rglob("errors.log")]
+                raise CastFailed("\n".join([problem, f"running: {running(program, sandbox, service)}", *(
+                    f"--- {path.name} (tail) ---\n{path.read_text('utf-8', 'replace')[-2000:]}"
+                    for path in logs if path.is_file())]))
+            return value
+
+        def start(which: str) -> int:
+            with log.open("ab") as sink:  # a file: a service that kept a pipe open would hang us
+                try:
+                    code = subprocess.run([str(program)], cwd=sandbox.root, env=env, stdin=subprocess.DEVNULL,
+                                          stdout=sink, stderr=sink, timeout=OPEN_WAIT, check=False).returncode
+                except subprocess.TimeoutExpired:
+                    code = None
+            need(code == 0, f"the {which} start did not finish properly (exit {code})")
+            need(endpoint.is_file(), f"no service is running after the {which} start")
+            return int(json.loads(endpoint.read_text(encoding="utf-8"))["pid"])
+
+        service = start("first")
+        visits = [json.loads(line) for line in opened.read_text(encoding="utf-8").splitlines()] if opened.is_file() else []
+        need(len(visits) == 1, f"the browser was opened {len(visits)} times, not once")
+        address, libraries = visits[0]
+        need(address.partition("#")[0] == f"http://127.0.0.1:{sandbox.portal_port}/",
+             f"the browser was given the wrong address: {address}")
+        need(b"SmoothCast" in page(sandbox.portal_port), f"the page does not answer at {address}")
+        need(str(program.parent) not in libraries, f"the browser was given the app's own libraries: {libraries}")
+
+        again = start("second")
+        need(again == service, f"the second start replaced the running service ({service}, then {again})")
+        need(len(opened.read_text(encoding="utf-8").splitlines()) == 1, "the second start opened another tab")
+        need(b"SmoothCast" in page(sandbox.portal_port), "the page stopped answering after the second start")
+
+        quit_app(service, endpoint)
+        need(wait(lambda: not running(program, sandbox, service), QUIT_WAIT), "the app is still running after it was quit")
+        need(not endpoint.exists() and not page(sandbox.portal_port), "the app left its address behind")
+        return address
+    finally:
+        for pid in running(program, sandbox, service):
+            try:
+                psutil.Process(pid).kill()
+            except psutil.Error:
+                pass
+        sandbox.close()
+
+
+def require_hosted(environ: dict[str, str]) -> None:
+    if environ.get("GITHUB_ACTIONS") != "true" or environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise CastFailed("opening the app searches this network for receivers, so it is allowed only on a "
+                         "GitHub-hosted machine; use --cast-only here")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("target", type=Path, help="installed SmoothCast program or .tar.gz release archive")
-    target = parser.parse_args(argv).target.resolve()
+    parser.add_argument("--cast-only", action="store_true", help="do not open the app: safe on your own computer")
+    args = parser.parse_args(argv)
+    target = args.target.resolve()
     try:
-        with tempfile.TemporaryDirectory(prefix="sc-packaged-cast-") as work:
-            cast(executable(target, Path(work)))
+        # A user's folder may have a space and a letter outside ASCII.
+        with tempfile.TemporaryDirectory(prefix="SmoothCast \u00f8 ") as work:
+            program = executable(target, Path(work).resolve())
+            if not args.cast_only:
+                require_hosted(dict(os.environ))
+            cast(program)
+            if not args.cast_only:
+                open_twice_and_quit(program)
     except (CastFailed, OSError, subprocess.SubprocessError, tarfile.TarError) as exc:
         print(f"packaged cast failed: {exc}", file=sys.stderr)
         return 1
-    print(f"packaged cast passed: {target.name} delivered a film to the fake receiver")
+    print(f"packaged cast passed: {target.name} delivered a film to the fake receiver"
+          + ("" if args.cast_only else ", opened its page once for two starts and quit cleanly"))
     return 0
 
 
