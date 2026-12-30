@@ -32,7 +32,7 @@ def _whole(text, limit):
 
 
 def _broken(text, limit):
-    yield "results", {"groups": [{"type": "videos", "items": [FILM]}], "pending_origins": []}
+    yield "results", {"groups": [{"type": "films", "items": [FILM]}], "pending_origins": []}
     raise ConnectionResetError("/home/someone/secret.sock was reset")
 
 
