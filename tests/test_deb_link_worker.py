@@ -3,6 +3,9 @@ import json
 from pathlib import Path
 import subprocess
 
+import link_provision
+import link_sandbox_probe
+import paths
 import pytest
 import yaml
 
@@ -105,7 +108,7 @@ def ubuntu(tmp_path, monkeypatch):
 
     def make(target):
         search, installed, home = target == "ubuntu-26.04", {"value": True}, tmp_path / "home"
-        config = home / ".config" / "smoothcast"
+        config = home / ".config" / paths.APP_DIR
         state.setdefault("bwrap", "" if search else worker.BWRAP_DENIED)
 
         def done(args, error="", out="", code=None):
@@ -194,6 +197,13 @@ def test_search_refused_on_2604_fails(ubuntu):
     make, state = ubuntu
     state["bwrap"] = worker.BWRAP_DENIED
     assert "magnet search cannot" in make("ubuntu-26.04")["details"]["ubuntu_limit_is_the_known_one"]
+
+
+def test_the_check_looks_for_the_files_the_app_really_writes(monkeypatch):
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)  # as in the check's own environment
+    names = {link_provision.wrapper_path().name, link_sandbox_probe.cache_path().name}
+    assert names == set(worker.LAUNCHER_FILES)
+    assert paths.config_dir(Path("/home/x")).is_relative_to("/home/x/.config")
 
 
 def test_each_target_states_its_own_expectation():

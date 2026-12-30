@@ -45,6 +45,7 @@ TARGET_STEPS = {
                      "without_recommends"),
 }
 LIMIT = "kernel/apparmor_restrict_unprivileged_userns"
+LAUNCHER_FILES = ("link-sandbox", "link-qualification.json")
 PACKAGED_CAST = Path(__file__).with_name("packaged_cast.py")
 # What the system says, and what the app must then tell its user, word for word.
 UNSHARE_DENIED = "unshare: write failed /proc/self/uid_map: Operation not permitted"
@@ -186,9 +187,11 @@ class LinkWorker:
 
     def set_up(self) -> dict[str, bytes]:
         """The launcher and its qualification receipt, as far as they exist."""
-        folder = Path(self.env["HOME"]) / ".config" / "smoothcast"
-        return {path.name: path.read_bytes() for path in (folder / "link-sandbox", folder / "link-qualification.json")
-                if path.is_file()}
+        found = {}
+        for path in (Path(self.env["HOME"]) / ".config").rglob("link-*"):  # wherever the app's folder is
+            if path.name in LAUNCHER_FILES and path.is_file():
+                found[path.name] = path.read_bytes()
+        return found
 
     def refused_by_ubuntu(self, mode: str, script: str, engine: str, reason: str) -> None:
         staging = self.work / "staging"
@@ -197,7 +200,8 @@ class LinkWorker:
         self.denied(script, ["sh", "-c", 'cd "$1" && shift && exec "$@"', "sh", str(staging), "/usr/bin/python3",
                              "-EsB", str(SANDBOX / "scripts" / script), f"/usr/bin/{engine}", "--version"], reason)
         before = self.set_up()
-        if bool(before) is not self.search_expected:
+        # The files found on 26.04 also prove that 24.04's empty result looked in the right place.
+        if sorted(before) != (sorted(LAUNCHER_FILES) if self.search_expected else []):
             raise LifecycleError(f"before {mode} the launcher files were {sorted(before)}")
         code, report = self.link_check(mode)
         wanted = NO_DOWNLOADS + SEARCH_WORKS if self.search_expected else NOTHING
