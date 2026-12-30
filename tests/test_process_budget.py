@@ -722,3 +722,22 @@ def test_partial_weighted_rollback_does_not_self_wake(tmp_path):
         held.release()
     with pb.acquire(2, 0, tmp_path, weight=2):
         pass
+
+
+@posix
+def test_a_grace_lets_the_run_clean_up_before_the_kill_and_still_ends_a_stubborn_one(tmp_path):
+    left = tmp_path / "left"
+    polite = ("import pathlib,signal,sys,time;p=pathlib.Path(sys.argv[1]);"
+              "signal.signal(signal.SIGTERM,lambda *_:sys.exit(1));p.touch();\n"
+              "try: time.sleep(60)\nfinally: p.unlink()")
+    result = pb.run_bounded([sys.executable, "-c", polite, str(left)],
+                            timeout=5, wait=5, slots=1, root=tmp_path / "permits", grace=20)
+    assert result.status == "timeout" and not left.exists()
+
+    stubborn = ("import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);"
+                "print('ready',flush=True);time.sleep(60)")
+    began = time.monotonic()
+    result = pb.run_bounded([sys.executable, "-c", stubborn],
+                            timeout=2, wait=5, slots=1, root=tmp_path / "permits", grace=0.2)
+    assert result.status == "timeout" and "ready" in result.output
+    assert time.monotonic() - began < 30
