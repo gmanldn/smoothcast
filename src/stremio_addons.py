@@ -230,11 +230,11 @@ def test(url: str, fetch_manifest, registry: Registry) -> dict:
     try:
         manifest = parse_manifest(fetch_manifest(url))
     except (OSError, ValueError) as exc:
-        return {"url": url, "ok": False, "message": f"{name} did not answer: {exc}"}
+        return {"url": url, "ok": False, "message": f"{name} did not pass the manifest check: {exc}"}
     registry._save([{**a, "manifest": manifest} if a["url"] == url else a for a in registry.read()])
     does = " and ".join(filter(None, ("names titles" if manifest["search"] else "",
                                       "lists torrents" if manifest["stream"] is not None else "")))
-    return {"url": url, "ok": True, "message": f"{manifest['name']} answered. It {does}."}
+    return {"url": url, "ok": True, "message": f"{manifest['name']} passed the manifest check. It says it {does}. No search was run."}
 
 
 def _worded(fetch_manifest):
@@ -519,7 +519,7 @@ def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_on
         found.coverage = ("no_title_lookup" if not looked_up and not titles else "not_applicable" if not titles
                           else "no_torrent_lookup" if not asks else "searched" if found else "no_torrents")
     else:
-        found.coverage = "partial" if any(answer is not None for answer in answers) else "incomplete"
+        found.coverage = "partial" if any(a is not None for a in answers) or not asks and any(looked_up) else "incomplete"
     found.attempts = {"addons": len(addons), "title_lookups": len(looked_up), "title_answers": sum(looked_up),
                       "torrent_lookups": len(asks), "torrent_answers": sum(a is not None for a in answers)}
     return found, complete

@@ -724,3 +724,23 @@ for(const [state,label] of [["no_title_lookup","none enabled can look up this ti
   assert.equal(magnetCoverageNote({addons:state}),"Addons: "+label);
 """
     subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_the_host_s_addon_counts_and_next_step_promise_only_what_test_checks():
+    """#10463: Test reads a manifest, so it cannot show which addon left a search unanswered."""
+    source = js_slice.functions(page(), "addonAttemptsNote")
+    checks = r"""
+const assert=require("node:assert/strict");
+const made={addons:2,title_lookups:1,title_answers:1,torrent_lookups:2,torrent_answers:1};
+const counts="2 addons on · Title lookups answered: 1 of 1 · Torrent lists answered: 1 of 2";
+for(const bad of [undefined,null,"x",{},{...made,addons:-1},{...made,torrent_answers:"1"}])assert.equal(addonAttemptsNote(bad,"partial"),"");
+assert.equal(addonAttemptsNote(made,"searched"),counts);
+assert.equal(addonAttemptsNote(made,"constructor"),counts);
+for(const state of ["partial","incomplete"])
+  assert.equal(addonAttemptsNote(made,state),counts+". Try again shortly. Test in Settings checks an addon's manifest only, not its searches.");
+for(const [state,step] of [["no_title_lookup","Add or switch on an addon that names titles"],["not_applicable","Check the spelling."],
+  ["no_torrent_lookup","Add an addon that lists torrents"],["no_torrents","Your addons answered, but list no torrents"]])
+  assert.ok(addonAttemptsNote(made,state).startsWith(counts+". "+step),state);
+"""
+    subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)

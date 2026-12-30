@@ -5253,8 +5253,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       not_applicable:"Check the spelling. Your addons may not cover this kind of title.",
       no_torrent_lookup:"Add an addon that lists torrents for this kind of title, in Settings under Addons.",
       no_torrents:"Your addons answered, but list no torrents for this title.",
-      partial:"Use Test beside each addon in Settings to see which one is silent.",
-      incomplete:"Use Test beside each addon in Settings to see which one is silent."};
+      partial:"Try again shortly. Test in Settings checks an addon's manifest only, not its searches.",
+      incomplete:"Try again shortly. Test in Settings checks an addon's manifest only, not its searches."};
     return on+(on===1?" addon":" addons")+" on · Title lookups answered: "+named+" of "+titles+" · Torrent lists answered: "+listed+" of "+lists+
       (Object.prototype.hasOwnProperty.call(next,state)?". "+next[state]:"");
   }

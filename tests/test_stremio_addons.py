@@ -297,7 +297,8 @@ def test_testing_an_addon_reports_plainly_and_refreshes_what_is_kept(tmp_path):
     grown = json.dumps({**json.loads(STREAM_MANIFEST), "name": "Example Streams", "version": "2.0.0", "catalogs": [
         {"type": "movie", "id": "all", "extraSupported": ["search"]}]}).encode()
     result = sa.change({"action": "test", "url": STREAMS}, lambda url: grown, reg)
-    assert result == {"url": STREAMS, "ok": True, "message": "Example Streams answered. It names titles and lists torrents."}
+    assert result == {"url": STREAMS, "ok": True, "message": (
+        "Example Streams passed the manifest check. It says it names titles and lists torrents. No search was run.")}
     kept = next(a for a in reg.read() if a["url"] == STREAMS)
     assert kept["manifest"]["version"] == "2.0.0" and kept["manifest"]["search"] == [["movie", "all"]] and kept["on"] is True
 
@@ -305,7 +306,8 @@ def test_testing_an_addon_reports_plainly_and_refreshes_what_is_kept(tmp_path):
         raise OSError("could not connect")
 
     failed = sa.change({"action": "test", "url": STREAMS}, down, reg)
-    assert failed["ok"] is False and failed["message"] == "Example Streams did not answer: could not connect"
+    assert failed["ok"] is False and failed["message"] == (
+        "Example Streams did not pass the manifest check: could not connect")
     assert sa.change({"action": "test", "url": STREAMS}, lambda url: b"<html>", reg)["ok"] is False
     assert next(a for a in reg.read() if a["url"] == STREAMS)["manifest"]["version"] == "2.0.0"   # a bad answer changes nothing
     with pytest.raises(ValueError, match="not installed"):
