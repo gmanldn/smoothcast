@@ -98,6 +98,7 @@ jobs:
           .packaging-venv/bin/python scripts/ci/packaged_cast.py dist/smoothcast-linux.tar.gz
           # Fedora keeps its certificates at another path than the Ubuntu build machine.
           docker run --rm -v "$PWD/dist/SmoothCast:/app:ro" fedora:43 /app/SmoothCastCLI --_smoothcast-trust-check
+          .packaging-venv/bin/python scripts/ci/packaged_trust.py dist/SmoothCast/_internal/certifi/cacert.pem www.wikidata.org
           test -s dist/smoothcast-linux.tar.gz
           test -s dist/smoothcast-linux.tar.gz.sha256
           (cd dist && sha256sum -c smoothcast-linux.tar.gz.sha256)
@@ -139,6 +140,7 @@ jobs:
           mv "$(brew --prefix)/etc" "$(brew --prefix)/etc.hidden"
           dist/SmoothCast.app/Contents/MacOS/SmoothCastCLI --_smoothcast-trust-check
           mv "$(brew --prefix)/etc.hidden" "$(brew --prefix)/etc"
+          .packaging-venv/bin/python scripts/ci/packaged_trust.py dist/SmoothCast.app/Contents/Resources/certifi/cacert.pem www.wikidata.org
           .packaging-venv/bin/python scripts/ci/build_macos_dmg.py
           test -s dist/smoothcast-darwin.tar.gz
           test -s dist/smoothcast-darwin.tar.gz.sha256

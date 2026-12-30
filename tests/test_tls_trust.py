@@ -11,6 +11,9 @@ import pytest
 import superquiz_fetch
 import tls_trust
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import packaged_trust
+
 certifi = pytest.importorskip("certifi")
 ROOT = Path(__file__).resolve().parents[1]
 CERT, KEY = ROOT / "fakecast" / "test_cert.pem", ROOT / "fakecast" / "test_key.pem"
@@ -93,6 +96,22 @@ def test_the_package_check_passes_only_when_the_packaged_list_is_what_helps(pack
     (tmp_path / "ca.pem").write_text("x")
     packaged["cafile"] = str(tmp_path / "ca.pem")
     assert tls_trust.main() == 2, "a system with its own list proves nothing"
+
+
+def test_the_package_check_retries_the_network_but_never_a_refused_certificate(monkeypatch):
+    calls = []
+
+    def connect(*_args, **_kwargs):
+        calls.append(1)
+        raise faults.pop(0)
+
+    monkeypatch.setattr(packaged_trust.socket, "create_connection", connect)
+    monkeypatch.setattr(packaged_trust.time, "sleep", lambda _seconds: None)
+    faults = [OSError("network"), ssl.SSLCertVerificationError("refused")]
+    assert packaged_trust.connects(None, "example.org") is False and len(calls) == 2
+    faults = [OSError("network")] * 3
+    with pytest.raises(OSError, match="network"):
+        packaged_trust.connects(None, "example.org")
 
 
 def test_public_https_clients_use_the_shared_trust():
