@@ -91,5 +91,26 @@ Which sweet red wine comes from villages on the southern slopes of the Troodos m
 What is the name of the mould that Japanese sake makers use to turn starch into sugar?|Koji|Natto|Mirin|Dashi|Brewers watch the temperature and humidity closely while it grows.|01977
 Raengmyon is a dish of cold noodles from Pyongyang. What are the noodles mainly made from?|Buckwheat|Rice|Mung beans|Sweet potato|They come in a brass bowl, under cool meat stock or radish kimchi juice.|01695
 Women in Tajikistan sing as they take turns to stir sumanak for the Navruz festival. Which sprouted grain goes into the pot?|Wheat|Barley|Millet|Rye|The sprouts stand for new life in spring. The juice can boil for ten hours.|02336
+# World Flavours:easy
+Which trained animal helps truffle hunters in Italy to find the fungus underground?|Dog|Cat|Falcon|Goat|The hunter then lifts the truffle with a special spade that spares the soil.|01395
+Semolina is rolled by hand into tiny grains, then steamed. Which North African dish is this?|Couscous|Risotto|Paella|Polenta|Vegetables and meats go with it, depending on the region and the season.|01602
+Asturias in Spain is proud of its natural cider. Which fruit is fermented to make it?|Apple|Plum|Cherry|Apricot|The orchards are a familiar part of the landscape there.|01959
+In which city-state do people from many cultures share meals at hawker centres?|Singapore|Monaco|San Marino|Vatican City|The centres grew out of street food and serve as community dining rooms.|01568
+Finely ground beans, cold water and sugar are heated slowly in a small pot until they foam. Which drink is it?|Turkish coffee|Matcha|Hot chocolate|Mint tea|It comes in a small cup with a glass of water.|00645
+Which food is fermented with certain bacteria to make yogurt?|Milk|Flour|Honey|Eggs|A spoonful from an earlier batch can supply the bacteria.|02285
+# World Flavours:medium
+Vine leaves or vegetables are filled with rice, meat and spices to make dolma. What does the Turkic word behind the name mean?|Stuffed|Rolled|Shared|Steamed|The name is short for doldurma.|01188
+Wine in Georgia can ferment underground for months in a qvevri. What is a qvevri?|An earthenware vessel|An oak barrel|A copper still|A leather bag|It is shaped like an egg, sealed and buried.|00870
+Haitians eat soup joumou on 1 January, their Independence Day. Which vegetable is it made with?|Pumpkin|Okra|Spinach|Cabbage|The soup was once kept for slave owners. It became a symbol of freedom.|01853
+Nsima is a thick porridge at the heart of meals in Malawi. Which flour is it made from?|Maize|Rice|Wheat|Chickpea|Families pound the grain into flour, and eating together strengthens their bonds.|01292
+A saying in Uzbekistan holds that guests may leave only after palov has been offered. Which grain is palov made with?|Rice|Barley|Oats|Rye|Meat, spices and vegetables are cooked with it.|01166
+Serbian šljivovica is distilled in copper and often aged in oak. Which fruit is it made from?|Plum|Pear|Cherry|Quince|A second distillation makes a stronger brandy.|01882
+# World Flavours:hard
+Il-ftira is a flattened sourdough loaf, halved and filled with tuna, olives and capers. Which island country is it from?|Malta|Cyprus|Iceland|Bahrain|Skilled bakers still shape it by hand.|01580
+Maksym is a thick fermented drink made from flour roasted in sheep fat. In which country is it popular?|Kyrgyzstan|Portugal|Vietnam|Finland|The flour is usually wheat, barley or corn.|02123
+Which root crop is boiled and pounded with banana to make the smooth paste of achu in Cameroon?|Taro|Cassava|Beetroot|Carrot|It is served with a soup of palm oil, onions and spices.|02428
+Into how many main categories, from green to black, do Chinese producers sort their tea?|Six|Four|Eight|Ten|They are green, yellow, dark, white, oolong and black.|01884
+At an Arabic coffee gathering, what does a guest do with the cup to show they have had enough?|Shakes it|Taps it with a spoon|Fills it with water|Drops a coin in it|Older people and guests are served first, and the coffee is poured with the right hand.|02111
+What is the Japanese word for the country's traditional food culture, seen at its fullest in New Year dishes?|Washoku|Omotenashi|Ikebana|Kintsugi|Families pound rice cakes and prepare dishes that each have a meaning.|00869
 """
 QUESTIONS += parse(_FOOD_HERITAGE)

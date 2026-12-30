@@ -42,7 +42,7 @@ class FrontTV(unittest.TestCase):
 
     def test_world_flavours_is_deeper_and_names_its_source(self):
         levels = Counter(q["difficulty"] for q in everyday.QUESTIONS if q["category"] == "World Flavours")
-        self.assertEqual(levels, {"easy": 14, "medium": 14, "hard": 14})
+        self.assertEqual(levels, {"easy": 20, "medium": 20, "hard": 20})
         lines = [line for line in everyday._FOOD_HERITAGE.splitlines() if line and not line.startswith("#")]
         for line in lines:
             self.assertRegex(line, r"^([^|]+\|){6}\d{5}$")   # question, four choices, explanation, UNESCO entry
