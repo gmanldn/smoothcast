@@ -168,10 +168,13 @@ def test_tag_mode_never_falls_back_to_untagged(repo):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="runs the Linux job's own bash")
-@pytest.mark.parametrize("untagged, sha, outcome", [
-    ("true", "", "refused"), ("true", "abc", "refused"), ("false", "abc", "refused"),
-    ("true", "a" * 40, "admitted"), ("false", "", "diagnostic"), ("", "", "diagnostic")])
-def test_an_untagged_request_never_becomes_an_ordinary_run(tmp_path, untagged, sha, outcome):
+@pytest.mark.parametrize("untagged, sha, outcome, extra", [
+    ("true", "", "refused", {}), ("true", "abc", "refused", {}), ("false", "abc", "refused", {}),
+    ("true", "a" * 40, "admitted", {}), ("false", "", "diagnostic", {}), ("", "", "diagnostic", {}),
+    ("false", "", "develop", {}), ("true", "", "refused", {"DEVELOP_DIAGNOSTIC": "true"}),
+    ("false", "a" * 40, "refused", {"DEVELOP_DIAGNOSTIC": "true"}),
+    ("false", "", "refused", {"DEVELOP_DIAGNOSTIC": "true", "GITHUB_REF": "refs/heads/other"})])
+def test_an_untagged_request_never_becomes_an_ordinary_run(tmp_path, untagged, sha, outcome, extra):
     """The real scope script, with only the validator replaced."""
     fake = tmp_path / "bin"
     fake.mkdir()
@@ -185,20 +188,25 @@ def test_an_untagged_request_never_becomes_an_ordinary_run(tmp_path, untagged, s
            "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/develop", "GITHUB_RUN_ATTEMPT": "1",
            "GITHUB_SHA": "d" * 40, "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
            "CANDIDATE_SHA": sha, "CANDIDATE_TAG": "", "CANDIDATE_TAG_OBJECT": "",
-           "CANDIDATE_RECONCILIATION_HEAD": "", "CANDIDATE_UNTAGGED": untagged, "BASE": "", "FORCE_LANE": ""}
+           "CANDIDATE_RECONCILIATION_HEAD": "", "CANDIDATE_UNTAGGED": untagged, "BASE": "", "FORCE_LANE": "",
+           "DEVELOP_DIAGNOSTIC": "true" if outcome == "develop" else "false", **extra}
     done = subprocess.run(["bash", "-c", SCOPE["run"]], cwd=tmp_path, env=env, text=True, capture_output=True, timeout=60)
     text = out.read_text(encoding="utf-8") if out.exists() else ""
     if outcome == "refused":
         assert done.returncode and "candidate=" not in text and "lane=" not in text
     else:
         assert done.returncode == 0, done.stderr
-        assert ("candidate=true" in text) is (outcome == "admitted")
+        assert ("candidate=true" in text) is (outcome in ("admitted", "develop"))
+        if outcome == "develop":       # the dispatched commit, marked so release checks refuse it (#10493)
+            assert text.splitlines() == ["revision=" + "d" * 40, "candidate=true", "lane=full",
+                                         "evidence_mode=develop-diagnostic", "macos_advisory=true"]
 
 
 def test_inputs_reach_the_shell_through_env_and_authority_stays_read_only():
     triggers = FLOW.get("on", FLOW.get(True))
     assert triggers["workflow_dispatch"]["inputs"]["candidate_untagged"]["default"] is False
-    assert "candidate_untagged" not in triggers["workflow_call"]["inputs"]
+    assert triggers["workflow_dispatch"]["inputs"]["develop_diagnostic"]["default"] is False
+    assert not {"candidate_untagged", "develop_diagnostic"} & set(triggers["workflow_call"]["inputs"])
     assert FLOW["permissions"] == {"contents": "read"}
     for name, job in FLOW["jobs"].items():
         assert "permissions" not in job, name
@@ -241,7 +249,8 @@ def test_untagged_evidence_is_refused_where_release_proof_is_read(tmp_path):
         encoding="utf-8")
     (lane / "regression-exit.txt").write_text("0\n", encoding="ascii")
     read = {}
-    for words in (line, f"{line} {candidate_verify.UNTAGGED}"):
+    for words in (line, f"{line} {candidate_verify.UNTAGGED}", f"{line} develop-diagnostic"):
         (lane / "regression-identity.txt").write_text(words + "\n", encoding="ascii")
         read[words] = promote_test.load_junit({job: "success"}, sha, str(tmp_path), native_identity=(7, 1))
-    assert read == {line: {job: frozenset()}, f"{line} {candidate_verify.UNTAGGED}": {job: None}}
+    assert read == {line: {job: frozenset()}, f"{line} {candidate_verify.UNTAGGED}": {job: None},
+                    f"{line} develop-diagnostic": {job: None}}
