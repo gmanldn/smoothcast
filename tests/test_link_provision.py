@@ -184,7 +184,8 @@ def test_peer_setup_finds_admin_tools_outside_an_ordinary_path(installation, mon
     nft.parent.mkdir()
     nft.write_bytes(b"nft")
     nft.chmod(0o644)
-    assert "nftables" in link_provision.unsupported_reason(peer=True), "a non-executable file is not the tool"
+    if os.name == "posix":  # Windows has no executable permission to leave out
+        assert "nftables" in link_provision.unsupported_reason(peer=True), "a non-executable file is not the tool"
     nft.chmod(0o755)
     assert link_provision.unsupported_reason(peer=True) == ""
     assert link_provision.install(peer=True) == (True, str(wrapper))

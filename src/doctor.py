@@ -56,13 +56,8 @@ def probe_filters(run: Callable = subprocess.run,
         return None
     if out.returncode != 0:
         return None
-    names: set[str] = set()
-    for line in out.stdout.splitlines():
-        parts = line.split()
-        # " T.C subtitles  V->V  Render text subtitles ..." (flags, name, io, text)
-        if len(parts) >= 3 and len(parts[0]) == 3 and "->" in parts[2]:
-            names.add(parts[1])
-    return names or None
+    import encoder_ladder
+    return set(encoder_ladder.parse_filters(out.stdout)) or None
 
 
 def ffmpeg(which: Callable[[str], str | None] = _find_tool,

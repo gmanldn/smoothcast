@@ -221,6 +221,8 @@ def test_peer_setup_preflight_preserves_existing_isolation(monkeypatch, tmp_path
     if "ffprobe" in missing:
         provider.probe = None
     monkeypatch.setattr(links, "CommandProvider", lambda *a, **kw: provider)
+    # The Linux setup, on any test host: elsewhere the installer itself refuses first.
+    monkeypatch.setattr(link_setup.link_provision, "unsupported_platform", lambda: "")
     monkeypatch.setattr(link_setup.link_provision, "install",
                         lambda **kw: pytest.fail("must not replace existing launcher"))
     monkeypatch.setattr(probe, "qualify",

@@ -58,9 +58,10 @@ def _with_digest(local: Path, handler, head: bool, write_headers):
             return write_headers(status, headers)
         headers = {**headers, "X-SmoothCast-Digest": "sha256"}
         if head and status == 200 and handler.headers.get("X-SmoothCast-Want-Digest") == "sha256":
+            import portal_local_rendition
             with _HASHING:
-                headers["X-SmoothCast-SHA256"] = _sha256(str(local),
-                                                         portal_media.file_generation(local.stat()))
+                # From an open file, as the digest checks it: on Windows a path's stat differs.
+                headers["X-SmoothCast-SHA256"] = _sha256(str(local), portal_local_rendition._generation(local))
         write_headers(status, headers)
     return write
 

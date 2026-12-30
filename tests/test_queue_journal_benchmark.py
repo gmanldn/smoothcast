@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -39,5 +40,6 @@ def test_the_committed_baseline_is_complete():
 def test_the_benchmark_counts_edits_and_shared_syncs(tmp_path, monkeypatch):
     monkeypatch.setenv("SMOOTHCAST_BENCHMARK_DIR", str(tmp_path))
     row = qjb.measure(8, 80)
-    assert row["edits"] == 80 and 0 < row["commits"] <= 80 and row["fsync_calls"] == 3 * row["commits"]
+    syncs = 2 if os.name == "nt" else 3  # Windows cannot sync the folder itself
+    assert row["edits"] == 80 and 0 < row["commits"] <= 80 and row["fsync_calls"] == syncs * row["commits"]
     assert list(tmp_path.iterdir()) == []

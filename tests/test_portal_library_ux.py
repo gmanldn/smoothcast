@@ -9,7 +9,7 @@ import portal
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_obsolete_search_cannot_replace_new_results_or_close_new_stream():
     html = portal._HTML
-    code = html[html.index("  function stop(){searchGeneration"):
+    code = html[html.index("  function say(paint){"):
                 html.index('  let kind="",availableOnly=false;')]
     harness = """
 const assert=require("node:assert/strict");
