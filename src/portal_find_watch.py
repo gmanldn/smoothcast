@@ -13,8 +13,6 @@ import find_classify
 import find_film_tmdb
 import find_query
 import find_watch
-import task_runtime
-import wikimedia_duration
 
 QUERY_MAX = 200
 ART_PATH = "/api/external/artwork?token="
@@ -65,6 +63,8 @@ def _mark_due(server, works: list, fetcher) -> list:
     verified = getattr(provider, "_read_only_verified", None)
     if not callable(verified) or not verified("curl", getattr(provider, "search_curl", None)):
         return works
+    import task_runtime  # first use: keep both off the start-up import path
+    import wikimedia_duration
     with _CREATE:
         dates = getattr(server, "film_dates", None)
         if dates is None:
