@@ -289,8 +289,22 @@ class PortalRoom:
         name = person.name if person else data.get("name", "Someone")
         item = data.get("id") or data.get("item_id")
         known_title = self.titles.get(item, "") if isinstance(item, str) else ""
-        kind = kind if kind in {"action", "screen", "joined", "left", "renamed", "voted"} else "action"
+        kind = kind if kind in {"action", "screen", "joined", "left", "renamed", "voted", "sound"} else "action"
         safe = room_activity.event_fields(kind, data, actor_name=name, known_title=known_title)
+        at = self.wall_clock()
+        topic = room_activity.merge_topic(kind, safe)
+        if topic is not None:
+            self._drop_superseded(actor, topic, at)
         self.seq += 1
         self.events.append({"seq": self.seq, "type": kind, "actor": actor,
-                            "at": self.wall_clock(), "data": safe})
+                            "at": at, "data": safe})
+
+    def _drop_superseded(self, actor: str, topic: tuple[str, str], at: float) -> None:
+        """Remove this person's previous entry about the same control; the new one has the final value."""
+        for index in range(len(self.events) - 1, -1, -1):
+            event = self.events[index]
+            if at - event["at"] > room_activity.MERGE_SECONDS:
+                return
+            if event["actor"] == actor and room_activity.merge_topic(event["type"], event["data"]) == topic:
+                del self.events[index]
+                return

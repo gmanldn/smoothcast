@@ -3153,6 +3153,20 @@ def test_guest_may_write_audio_controls_over_http_and_nothing_else(rig, monkeypa
     assert seen == [("settings_update", "eq_bypass")]
 
 
+def test_a_saved_sound_setting_names_its_author_in_the_activity_list(rig):
+    """#10302: sound only, and only once it was saved."""
+    status, data, cookie = login(rig)
+    assert status == 200
+    before = len(rig.server.room.events)
+    for key, value, expected in (("strip_bass", 2, 200), ("strip_bass", 99, 400), ("accent", "default", 200)):
+        status, _body, _ = rig.request("POST", "/api/settings", {"key": key, "value": value},
+                                       cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+        assert status == expected, key
+    events = list(rig.server.room.events)[before:]
+    assert [(e["type"], e["data"]["setting"], e["data"]["value"]) for e in events] == [("sound", "Bass", "+2 dB")]
+    assert events[0]["data"]["name"] == rig.server.room.participants[events[0]["actor"]].name
+
+
 def test_language_overrides_dict_is_refused_over_http_and_text_still_reaches_the_owner(rig, monkeypatch):
     """#9361: a dict can name a series the text form cannot round-trip, so only text is taken."""
     import portal_host_ops

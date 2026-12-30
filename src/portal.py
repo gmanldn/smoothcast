@@ -2666,6 +2666,10 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._exception_error(exc)
             if not isinstance(values, dict):
                 return self._error(503, "Host appearance setting could not be saved")
+            participant_id = self.server.session_participant(token) if key in settings_catalog.AUDIO_KEYS else None
+            if participant_id is not None:  # the room sees who changed the sound (#10302)
+                setting, words = portal_audio_panel.change_words(key, value)
+                self.server.room.record(participant_id, "sound", {"setting": setting, "value": words})
             return self._send(200, {"ok": True, "settings": values})
         if handler_name in {"search_magnets", "search_magnets_stream", "search_youtube"}:
             import link_acquisition

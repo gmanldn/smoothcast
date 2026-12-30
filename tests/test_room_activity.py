@@ -123,3 +123,84 @@ def test_play_key_is_a_recorded_room_activity_action():
     assert "play_key" in actions.WEB_ACTIONS
     fields = room_activity.event_fields("action", {"action": "play_key"}, actor_name="Alice")
     assert fields["action"] == "play_key"
+
+
+def _sound(room, person, setting, value):
+    room.record(person.id, "sound", {"setting": setting, "value": value})
+
+
+def _said(room):
+    return [(e["data"]["name"], e["data"].get("setting"), e["data"].get("value"))
+            for e in room.snapshot()["activity"] if e["type"] == "sound"]
+
+
+def test_working_one_sound_control_is_one_entry_with_the_final_value():
+    """#10302: a drag or repeated nudges must not fill the list."""
+    now = [1000.0]
+    room = portal_room.PortalRoom()
+    room.wall_clock = lambda: now[0]
+    sam, ana = room.join("Sam"), room.join("Ana")
+    for value in ("+1 dB", "+1.5 dB", "+2 dB"):
+        _sound(room, sam, "Bass", value)
+        now[0] += 6  # within the window of the last change, however long the whole drag takes
+    assert _said(room) == [("Sam", "Bass", "+2 dB")]
+    assert room.events[-1]["seq"] == room.seq, "open pages redraw an entry only when its number is new"
+
+    _sound(room, ana, "Bass", "0 dB")    # another person
+    _sound(room, sam, "Mid", "-1 dB")    # another control
+    now[0] += 30
+    _sound(room, sam, "Bass", "+4 dB")   # another time
+    assert _said(room) == [("Sam", "Bass", "+2 dB"), ("Ana", "Bass", "0 dB"),
+                           ("Sam", "Mid", "-1 dB"), ("Sam", "Bass", "+4 dB")]
+
+
+def test_repeated_lip_sync_presses_are_one_entry_and_a_refused_one_stays():
+    room, sam = room_with({})
+    for outcome in ("accepted", "accepted", "rejected", "accepted"):
+        room.record(sam.id, "action", {"action": "audio_delay", "outcome": outcome, "reason": "conflict"})
+    room.record(sam.id, "action", {"action": "audio_track", "outcome": "accepted"})
+    room.record(sam.id, "action", {"action": "audio_track", "outcome": "accepted"})
+    seen = [(e["data"]["action"], e["data"]["outcome"]) for e in room.events if e["type"] == "action"]
+    assert seen == [("audio_delay", "rejected"), ("audio_delay", "accepted"),
+                    ("audio_track", "accepted"), ("audio_track", "accepted")]
+
+
+def test_a_sound_entry_carries_only_short_plain_words():
+    room, sam = room_with({})
+    room.record(sam.id, "sound", {"setting": "Bass", "value": "/home/sam/private.wav", "key": "strip_bass"})
+    assert last(room)["data"] == {"name": "Sam", "setting": "Bass"}
+
+
+def test_every_sound_setting_has_plain_words():
+    import portal_audio_panel as audio
+    import settings_catalog
+
+    said = {(key, str(value)): audio.change_words(key, settings_catalog.validate_host_setting(key, value)[1])
+            for key, value in (("strip_bass", "2"), ("strip_bass", "0"), ("strip_top", "-1.5"),
+                               ("compressor_ratio", "3"), ("compressor_threshold_db", "-20"),
+                               ("audio_sync_ms", "150"), ("eq_bypass", True), ("eq_preset", "warm_vocal"),
+                               ("audio_loudness", "programme"), ("language_overrides", "some show: audio=fr"),
+                               ("preferred_audio_languages", "fr"))}
+    assert list(said.values()) == [
+        ("Bass", "+2 dB"), ("Bass", "0 dB"), ("Top (treble)", "-1.5 dB"), ("Compressor ratio", "3:1"),
+        ("Compressor threshold", "-20 dB"), ("Default lip-sync delay", "+150 ms"), ("Bypass EQ", "on"),
+        ("EQ preset", "Warm vocal"), ("Loudness normalisation", "Programme (-16 LUFS)"),
+        ("Per-series language overrides", ""), ("Preferred audio languages", "")]
+    for key, value in settings_catalog.host_setting_values({}).items():
+        if key in settings_catalog.AUDIO_KEYS:
+            name, words = audio.change_words(key, value)
+            assert name and "_" not in name + words, key
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_sound_sentences_in_node():
+    script = (_line("function describe(event){") + "\n" + _line("function activityMatches(event,filter){") + "\n"
+              "const s=(setting,value)=>({type:'sound',data:{name:'Sam',setting,value}});"
+              "const a=action=>({type:'action',data:{name:'Sam',action}});"
+              "console.log(JSON.stringify([describe(s('Bass','+2 dB')),describe(s('Bypass EQ','on')),"
+              "describe(s('EQ bands')),describe({type:'sound'}),describe(a('audio_track')),describe(a('audio_delay')),"
+              "activityMatches(s('Bass','0 dB'),'playback'),activityMatches(s('Bass','0 dB'),'queue')]));")
+    got = json.loads(subprocess.run(["node", "-e", script], check=True, capture_output=True,
+                                    text=True, timeout=30).stdout)
+    assert got == ["Sam set Bass to +2 dB", "Sam turned Bypass EQ on", "Sam changed EQ bands",
+                   "Someone changed the sound", "Sam changed the soundtrack", "Sam adjusted the lip-sync", True, False]

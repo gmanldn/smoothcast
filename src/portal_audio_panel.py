@@ -301,6 +301,25 @@ def shaping_keys() -> tuple[str, ...]:
                  if item["group"] == "Audio")
 
 
+def change_words(key: str, value: object) -> tuple[str, str]:
+    """A saved sound setting as the room's activity list says it: (everyday name, plain value).
+
+    The value is "" when it has no short form (EQ bands, languages, a restored snapshot): the
+    list then says only that the control changed, and typed text never reaches the feed.
+    """
+    item = settings_catalog.HOST_CONTROLS[key]
+    name, words = PLAIN_TITLES.get(key, item["title"]), ""
+    if item["kind"] == "boolean":
+        words = "on" if value else "off"
+    elif item["kind"] == "number" and isinstance(value, (int, float)):
+        signed = "+" if value > 0 and item.get("min", 0.0) < 0 else ""
+        unit = item.get("unit", "")
+        words = f"{signed}{value:g}" + (unit if unit.startswith(":") else f" {unit}" if unit else "")
+    elif item["kind"] == "choice" and isinstance(value, (str, int)):
+        words = next((label for label, choice in settings_catalog._choices_for(key, item) if choice == value), "")
+    return name, words
+
+
 def when(item: dict) -> tuple[str, bool]:
     """Short badge for the catalogue's apply timing: (label, takes effect now)."""
     timing = cast(str, item["apply_timing"]).lower()

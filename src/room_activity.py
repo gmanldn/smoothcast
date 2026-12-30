@@ -13,6 +13,7 @@ import re
 # Reply to a stale Next/Previous press; nothing moved, so it is not activity (#9832).
 IGNORED_PRESS = "Already moved on; nothing more was skipped."
 MAX_EVENT_AGE = 24 * 3600
+MERGE_SECONDS = 10.0  # one person working one sound control is one entry (#10302)
 MAX_COMMAND_KEYS = 512
 MAX_ACTION = 40
 OUTCOMES = frozenset({"accepted", "confirmed", "rejected", "uncertain"})
@@ -21,6 +22,7 @@ _ACTIONS = frozenset({
     "play_pause", "stop", "seek", "volume", "mute", "next", "previous",
     "music_autogain", "queue_play", "queue_remove", "queue_move",
     "queue_next", "queue_add_key", "play_key", "queue_clear", "queue_vote",
+    "audio_track", "audio_delay",
     "play", "pause", "screen_play", "screen_pause", "screen_stop",
 })
 _TOKEN = re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")
@@ -75,10 +77,24 @@ def event_fields(kind: str, raw: dict | None, *, actor_name: str,
         reason = data.get("reason")
         if result["outcome"] in {"rejected", "uncertain"} and isinstance(reason, str) and reason in REASONS:
             result["reason"] = reason
+    elif kind == "sound":  # the control's name and the value, as portal_audio_panel.change_words says them
+        for field in ("setting", "value"):
+            words = safe_title(data.get(field))
+            if words:
+                result[field] = words
     title = safe_title(known_title)
     if title and kind in {"action", "voted"}:
         result["title"] = title
     return result
+
+
+def merge_topic(kind: str, data: dict) -> tuple[str, str] | None:
+    """What a sound change is about, so a drag or repeated nudges end as one entry; None never merges."""
+    if kind == "sound" and data.get("setting"):
+        return kind, data["setting"]
+    if kind == "action" and data.get("action") == "audio_delay" and data.get("outcome") == "accepted":
+        return kind, "audio_delay"
+    return None
 
 
 def reason_for_status(status: int) -> str:
