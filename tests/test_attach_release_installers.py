@@ -333,6 +333,25 @@ def test_attachment_preflight_refuses_bad_local_pairs_before_any_write(github, f
     assert github.release["assets"] == before
 
 
+@pytest.mark.parametrize("fault", ["empty", "symlink", "directory"])
+def test_an_unusable_package_is_refused_before_github_is_asked(github, files, tmp_path, monkeypatch, fault):
+    """Its checksum is right (a directory has none), so only the check of the file itself can refuse it."""
+    package = next(path for path in files if path.suffix == ".msi")
+    if fault == "empty":
+        package.write_bytes(b"")
+        package.with_name(package.name + ".sha256").write_text(f"{ri.digest(package)}  {package.name}\n")
+    elif fault == "symlink":
+        package.symlink_to(package.rename(tmp_path / "elsewhere.msi"))
+    else:
+        package.unlink()
+        package.mkdir()
+        (package / "inside.msi").write_bytes(b"x")  # some file systems give an empty directory size 0
+    for call in ("runs", "download", "releases", "upload", "delete_asset"):
+        monkeypatch.setattr(github, call, lambda *_, call=call: pytest.fail(f"asked GitHub: {call}"))
+    with pytest.raises(ri.Refused, match=f"unusable attachment {package.name}"):
+        attach.upload(github, tag=TAG, files=files)
+
+
 def test_binary_checksum_marker_is_supported(github, files):
     package = next(path for path in files if path.suffix == ".msi")
     package.with_name(package.name + ".sha256").write_text(f"{ri.digest(package)} *{package.name}\n")
