@@ -11,7 +11,7 @@ import prowlarr
 import torznab
 from test_indexers import A, feed, hashed, provider, registry, rig, status  # noqa: F401 - fixtures
 
-KEY = "0123456789abcdef0123456789abcdef"
+KEY = "5e11a7c0de5e11a7c0de5e11a7c0de42"   # not the example the page prints
 SITE_SECRET = "site-password-sentinel"
 
 

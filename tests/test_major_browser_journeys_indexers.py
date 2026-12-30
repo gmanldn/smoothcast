@@ -60,6 +60,9 @@ def test_a_first_time_host_connects_prowlarr_from_an_empty_page(prowlarr_app, pr
                            "Prowlarr address", "http://localhost:9696", "http://192.168.1.20:9696",
                            "open Settings, then General", "0123456789abcdef0123456789abcdef", "Not connected."):
                 assert needed in words, needed
+            steps = page.locator("ol[data-indexer-kind=prowlarr] > li")          # numbered, each read as one sentence
+            assert steps.evaluate_all("all => all.map(li => getComputedStyle(li).display)") == ["list-item"] * 4
+            assert "open Settings, then General, and copy the API Key." in steps.nth(2).inner_text()
             assert "Torznab Feed" not in words and not page.locator("#indexerAddAnother").is_visible()
             assert "Missing: somewhere to search. Connect Prowlarr" in page.locator("#sourceSummary").text_content()
 
@@ -87,6 +90,8 @@ def test_a_first_time_host_connects_prowlarr_from_an_empty_page(prowlarr_app, pr
             attempt(fake.url.replace("127.0.0.1", "localhost"), PROWLARR_KEY, "Prowlarr 2 is connected")
             assert page.locator("#indexerRows > li").count() == 2
             assert page.evaluate("document.documentElement.scrollWidth") <= width + 1
+            assert host.http_errors == ["POST /api/settings/magnets -> 400"]     # the key in the address box, refused
+            host.http_errors.clear()
             host.assert_clean()
     finally:
         room.close()

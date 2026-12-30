@@ -467,7 +467,7 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #indexerForm p,#magnetSettingsPanel .source-second p{margin:0}
 #magnetSettingsPanel .setup-steps{display:grid;gap:var(--sc-space-xs);margin:0;padding-left:1.4em}
 #magnetSettingsPanel .setup-steps[hidden]{display:none}
-#magnetSettingsPanel .setup-steps li{padding-left:var(--sc-space-xs)}
+#magnetSettingsPanel .setup-steps li{display:list-item;padding-left:var(--sc-space-xs);font-size:.9rem;line-height:1.5}
 #indexerForm .source-field{display:grid;gap:var(--sc-space-xs);min-width:0}
 #indexerForm .source-field label{margin:0;font-weight:600}
 #indexerForm .source-field input{width:100%;min-width:0;min-height:44px;margin:0}
