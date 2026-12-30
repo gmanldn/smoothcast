@@ -171,6 +171,14 @@ def test_invalid_tracker_feed_is_refused(bad):
         find_extras.parse_tracker_feed(bad)
 
 
+def test_a_tracker_feed_of_valid_addresses_is_still_refused_when_too_large():
+    line = b"https://a.example.org/announce\n"
+    fits = line * (find_extras.TRACKER_MAX_BYTES // len(line))
+    assert find_extras.parse_tracker_feed(fits) == ["https://a.example.org/announce"]
+    with pytest.raises(ValueError, match="feed size"):
+        find_extras.parse_tracker_feed(fits + line)
+
+
 def test_tracker_cache_respects_daily_health_switch_and_does_not_change_owner(tmp_path, monkeypatch):
     monkeypatch.setattr(find_extras.paths, "state_dir", lambda: tmp_path)
     policy = magnet_sources.Policy()
