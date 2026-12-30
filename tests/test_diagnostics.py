@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -338,3 +339,19 @@ def test_a_home_folder_with_an_escaped_drive_colon_is_hidden():
 
 def test_a_home_folder_at_the_end_of_a_sentence_is_hidden():
     assert diagnostics.redact(r"cannot open C:\Users\John.", home=r"C:\Users\John") == "cannot open ~."
+
+
+@pytest.mark.parametrize("unit", ["a-", "token-", "-token", "token", "a=", 'token "', "key-"])
+@pytest.mark.parametrize("end", ["", "="])
+def test_a_long_run_of_secret_like_names_is_redacted_quickly(unit, end):
+    began = time.process_time()
+    diagnostics.redact(unit * (2048 // len(unit)) + end)
+    assert time.process_time() - began < 0.25
+
+
+@pytest.mark.parametrize("name", [
+    "token", "--auth-token", "x-api-key", "a-sig", "my-secret-name", "client_secret", "-key", "x.password"])
+def test_a_secret_is_hidden_whatever_its_name_starts_with(name):
+    for pair in (f"{name}=hunter2", f'"{name}": "hunter2 x"', f"{name} = bearer hunter2"):
+        shown = diagnostics.redact(f"open {pair} failed")
+        assert "hunter2" not in shown and name in shown and shown.endswith("[redacted] failed"), shown

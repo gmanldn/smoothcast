@@ -46,8 +46,8 @@ def redact(text: str) -> str:
     text = _URL.sub("<url>", text)
     text = _WIN_QUOTED.sub(lambda m: m.group(1) + "<path>" + m.group(1), text)
     # An unquoted path ends at its first space, which may be inside the account's own name.
-    for home in sorted({str(paths.home()), str(paths.account_home() or "")}, key=len, reverse=True):
-        text = paths.hide_home(text, home, lambda _rest: "<path>", _IN_PATH + "*")
+    homes = {str(paths.home()), str(paths.account_home() or "")}
+    text = paths.hide_home(text, homes, lambda _rest: "<path>", _IN_PATH)
     text = _WIN.sub("<path>", text)
     return _PATH.sub("<path>", text)
 

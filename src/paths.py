@@ -10,7 +10,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 APP_DIR = "cast-control"
@@ -55,22 +55,32 @@ def _spelled(name: str) -> str:
     return "".join(found)
 
 
-def hide_home(text: str, folder: str, shown: Callable[[str], str], rest: str = r"""[^\s"']*""") -> str:
-    """Replace each path that starts with ``folder`` by ``shown(what follows the folder)``.
-
-    The rest of the path (``rest``) goes too, so no later rule has to recognise what is left, and
-    a longer name ("Johnny" for "John") is hidden the same way. A Windows folder is found with
-    any number of "\\" or "/" between its names and in any case (#10330).
-    """
+def _home_pattern(folder: str) -> str | None:
     windows = "\\" in folder
     parts = re.split(r"[\\/]+" if windows else "/+", folder.rstrip("\\/"))
     if len(parts) < 2:  # nothing, "/" or a bare drive would match every path
-        return text
+        return None
     # A network folder starts with separators: begin only at the first, or a long run is slow.
     start = r"(?<![\\/])" if windows and not parts[0] else ""
     pattern = start + (r"[\\/]+" if windows else "/").join(map(_spelled, parts))
-    return re.sub(f"{pattern}({rest})", lambda found: shown(found[1]), text,
-                  flags=re.IGNORECASE if windows else 0)
+    return f"(?i:{pattern})" if windows else pattern
+
+
+def hide_home(text: str, folders: Iterable[str], shown: Callable[[str], str], char: str = r"""[^\s"']""") -> str:
+    """Replace each path that starts with one of ``folders`` by ``shown(what follows the folder)``.
+
+    The rest of the path (characters matching ``char``) goes too, so no later rule has to recognise
+    what is left, and a longer name ("Johnny" for "John") is hidden the same way. Paths joined
+    without a space or quote go as one, and ``shown`` gets what follows the last folder: a name
+    with a space would otherwise end the first path half-way through the second. A Windows folder
+    is found with any number of "\\" or "/" between its names and in any case (#10330).
+    """
+    found = filter(None, map(_home_pattern, sorted(set(folders), key=len, reverse=True)))
+    home = "|".join(found)
+    if not home:
+        return text
+    folder = re.compile(home)
+    return re.sub(f"(?:{home})(?:{home}|{char})*", lambda path: shown(folder.split(path[0])[-1]), text)
 
 
 def config_dir(home: Path | None = None) -> Path:

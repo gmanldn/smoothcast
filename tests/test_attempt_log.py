@@ -7,6 +7,7 @@ import pytest
 
 import attempt_log as al
 import diagnostics
+import paths
 import preflight
 
 
@@ -157,6 +158,45 @@ def test_a_path_ends_at_a_colon_that_is_not_a_drive(monkeypatch, home):
     assert al.redact(home + "/film.mkv: Invalid data") == "<path>: Invalid data"
     assert al.redact(r"D:\Diary\film.mkv:si=0,scale=1280:-2") == "<path>:si=0,scale=1280:-2"
     assert al.redact(r"C:\Users\Zeb\a.mkv;D:\Diary\film.mkv failed") == "<path> failed"
+
+
+JOINS = [";", ",", "|", ":fontsdir=", "", "="]
+
+
+@pytest.mark.parametrize("home", [
+    r"C:\Users\Zeb Quill", r"C:\Users\Zeb O'Quill", r"\\nas\homes\Zeb Quill", "/home/zeb quill", "/home/zeb o'quill"])
+@pytest.mark.parametrize("join", JOINS)
+def test_home_paths_joined_without_a_space_are_all_hidden(monkeypatch, home, join):
+    monkeypatch.setattr("paths.home", lambda: home)
+    monkeypatch.setattr("paths.account_home", lambda: None)
+    separator = "\\" if "\\" in home else "/"
+    for last in ("", separator + "b.mkv"):
+        for first in _spellings(home + separator + "a.mkv"):
+            for second in _spellings(home + last):
+                text = f"open {join.join((first, second, second))} failed"
+                for out in (al.redact(text), diagnostics.redact(text, home=home)):
+                    assert not re.search("zeb|quill|users|homes", out, re.I), (text, out)
+                    assert out.startswith("open ") and out.endswith(" failed"), (text, out)
+
+
+def test_joined_paths_under_a_moved_home_and_the_account_home_are_all_hidden(monkeypatch):
+    moved, account = "/home/zeb quill/box", "/home/zeb quill"
+    monkeypatch.setattr("paths.home", lambda: moved)
+    monkeypatch.setattr("paths.account_home", lambda: account)
+    for pair in ((moved, account), (account, moved)):
+        text = "open {}/a.mkv,{}/b.mkv failed".format(*pair)
+        assert al.redact(text) == "open <path> failed"
+        assert diagnostics.redact(text, home=moved) == "open b.mkv failed"
+
+
+@pytest.mark.parametrize("home", [r"C:\Users\Zeb Quill", r"\\nas\homes\Zeb Quill", "/home/zeb quill"])
+def test_long_runs_of_homes_and_near_matches_are_hidden_quickly(home):
+    separator = "\\" if "\\" in home else "/"
+    for unit in (separator, home, home + separator + "a.mkv,", home[:-1] + separator, "C:" + separator * 50):
+        text = home + unit * (al.MAX_FILE // len(unit))
+        began = time.process_time()
+        paths.hide_home(text, [home], str)
+        assert time.process_time() - began < 1, unit
 
 
 @pytest.mark.parametrize("home", [r"C:\Users\Zeb", r"\\nas\homes\Zeb"])
