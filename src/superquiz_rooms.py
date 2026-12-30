@@ -640,7 +640,9 @@ class RoomStore:
 
     def _snapshot(self, room: dict[str, Any], *, is_host: bool, viewer_player_id: str = "") -> dict[str, Any]:
         index = room["question_index"]
-        question = room["questions"][index] if index < len(room["questions"]) else None
+        # Nothing of the first question leaves the lobby: a head start would spoil a timed round.
+        question = (room["questions"][index]
+                    if room["state"] != "waiting" and index < len(room["questions"]) else None)
         safe_question = None
         if question is not None:
             safe_question = {
