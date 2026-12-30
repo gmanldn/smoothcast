@@ -10,6 +10,8 @@ daemon restart is proved against the real daemon in
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 import api_spec
@@ -626,6 +628,46 @@ def test_torrent_subscreen_is_separate_and_keeps_unsaved_draft(width):
             assert limit.input_value() == draft
             assert page.evaluate("document.documentElement.scrollWidth") <= width + 1
             limit.fill(previous)
+            host.assert_clean()
+    finally:
+        room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_testing_an_addon_says_it_read_the_manifest_and_ran_no_search(tmp_path, monkeypatch, width):
+    """#10463: Test never claims more than it did, whether or not the addon replies."""
+    from playwright.sync_api import expect
+
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
+    replies = [True]
+
+    def manifest(url):
+        if not replies[0]:
+            raise OSError("could not connect")
+        return json.dumps({"id": "x", "name": "Example", "version": "1.0", "types": ["movie"],
+                           "resources": ["stream"], "catalogs": []}).encode()
+
+    room, provider = Room([]), FixtureProvider()
+    provider.addon_manifest = manifest
+    room.server.link_readiness_provider = provider
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (width, 900))
+            page = host.page
+            _select_group(page, "magnetSettingsPanel")
+            status, test = page.locator("#addonStatus"), page.get_by_role("button", name="Test Example")
+            page.locator("#addonUrl").fill("https://x.example.org/manifest.json")
+            page.locator("#addonAdd").click()
+            expect(status).to_have_text("Addon installed. It is used from the next search.")
+            assert "does not run a search" in test.get_attribute("title")
+            test.click()
+            expect(status).to_have_text(
+                "Example passed the manifest check. It says it lists torrents. No search was run.")
+            replies[0] = False
+            test.click()
+            expect(status).to_have_text("Example did not pass the manifest check: could not connect")
+            assert page.evaluate("document.documentElement.scrollWidth") <= width + 1
+            assert provider.queries == [], "Test must not search"
             host.assert_clean()
     finally:
         room.close()
