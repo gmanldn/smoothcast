@@ -73,7 +73,7 @@ class World:
             self.root, stage_root=self.stage_root, facts=self.facts, flip=lambda s, t: False,
             apply=apply or _apply, tip_fn=lambda: auto_update.latest_tip(run=_no_git),
             verdict_fn=lambda sha: True, probe_fn=lambda stage: True,
-            validate_fn=(lambda stage, tip: auto_update.validate_staged(stage, tip, running))
+            validate_fn=(lambda stage, tip: auto_update.validate_staged(stage, tip, running, run=_no_git))
             if validate else None,
             log=self.logs.append)
 
