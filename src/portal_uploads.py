@@ -265,6 +265,8 @@ class UploadManager:
         self.served: dict[str, list] = {}  # upload id -> [open streams, last served] (#10057)
         # Set by the room server: remove the mesh cache's copy of a content key; False while owed.
         self.forget_copy: Callable[[str], bool] | None = None
+        # Likewise the browser copies converted from these deleted files (#10559).
+        self.forget_prepared: Callable[[list[Path]], bool] | None = None
         # receiving(event, path, title, size): 'add' at create, 'drop' on cancel/expiry.
         self._receiving: Callable[[str, Path, str, int], None] | None = None
         self._uploads: dict[str, _Upload] = {}

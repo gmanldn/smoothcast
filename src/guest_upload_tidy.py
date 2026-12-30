@@ -164,12 +164,17 @@ def _settled(manager, upload_id: str, upload) -> bool:
             and upload.committed == upload.size and upload.early_cast != "requested")
 
 
+def _paths(manager, row: dict) -> list[Path]:
+    """Every name the upload's bytes can have in the upload folder."""
+    _name, suffix, _audio = _safe_name(row["name"])
+    return [manager.root / f"{row['id']}{suffix}", manager._partial_path(row["id"]),
+            manager._partial_path(row["id"], storage_only=True)]
+
+
 def _files(manager, row: dict) -> list[Path] | None:
     """The upload's present files, or None when any is not plainly this finished upload."""
-    _name, suffix, _audio = _safe_name(row["name"])
     present = []
-    for path in (manager.root / f"{row['id']}{suffix}", manager._partial_path(row["id"]),
-                 manager._partial_path(row["id"], storage_only=True)):
+    for path in _paths(manager, row):
         try:
             info = path.lstat()
         except FileNotFoundError:
@@ -180,10 +185,15 @@ def _files(manager, row: dict) -> list[Path] | None:
     return present
 
 
-def _copy_forgotten(manager, row: dict) -> bool:
-    """Whether the mesh cache no longer keeps a deleted upload's film; a copy in use waits."""
+def _copies_forgotten(manager, row: dict) -> bool:
+    """Whether neither the mesh cache nor the browser conversions keep a deleted upload's film.
+
+    A copy in use waits, and does not hold up the other kind.
+    """
     key = fingerprint.valid_key(row.get("key"))
-    return key is None or manager.forget_copy is None or manager.forget_copy(key)
+    cached = key is None or manager.forget_copy is None or manager.forget_copy(key)
+    converted = manager.forget_prepared is None or manager.forget_prepared(_paths(manager, row))
+    return cached and converted
 
 
 def _tidy_one(manager, path: Path, row: dict, held: set[str], now: float) -> None:
@@ -200,7 +210,7 @@ def _tidy_one(manager, path: Path, row: dict, held: set[str], now: float) -> Non
         if present is None:
             return
         if not present:
-            if upload is None and _copy_forgotten(manager, row):
+            if upload is None and _copies_forgotten(manager, row):
                 path.unlink(missing_ok=True)  # already deleted another way
             return
         if row["free_since"] is None or row["free_since"] > now:
@@ -223,7 +233,7 @@ def _tidy_one(manager, path: Path, row: dict, held: set[str], now: float) -> Non
         row = {**row, "key": fingerprint.quick_hash(present[0])}
         _write(manager.root, row)
         manager._remove_idle_media(upload_id, row["name"], suffix, upload)
-        if _copy_forgotten(manager, row):
+        if _copies_forgotten(manager, row):
             path.unlink(missing_ok=True)  # last, so a failed delete is retried
     finally:
         if upload is not None:
