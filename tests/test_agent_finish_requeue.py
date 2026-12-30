@@ -11,8 +11,10 @@ Offline: temporary repos, faked `gh`.
 """
 from __future__ import annotations
 
+import pytest
+
 from test_agent_lifecycle import agent, commit, run
-from test_agent_queue_requeue import _offline_private_clone, queued  # noqa: F401
+from test_agent_queue_requeue import _offline_private_clone, follow_up, queued, ship_unchecked  # noqa: F401
 
 PATCH_SUBJECT = "chore(version): advance shipment PATCH [sc-auto-patch]"
 
@@ -122,6 +124,7 @@ def test_refuses_a_merged_head_that_edits_release_metadata(monkeypatch, tmp_path
 
 def test_finish_on_an_open_rebased_pr_still_re_hands_it(monkeypatch, tmp_path, capsys):
     task, _state, _edits, _worker, _old, new = queued(monkeypatch, tmp_path)
+    ticket_comments(monkeypatch)
     assert finish() == 7
     assert "handed to serial integration" in capsys.readouterr().out
     assert task["pending_pr"]["sha"] == new
@@ -179,3 +182,118 @@ def test_unshipped_local_commit_beyond_the_merged_pr_still_refuses(monkeypatch, 
     task, worker, old, _follow, _merge, _posted = _integrate_with_two_develop_merges(monkeypatch, tmp_path)
     commit(worker, "local.txt", "never shipped\n")
     refused(task, old, capsys)
+
+
+# --- #2816: finish run straight after ship, while the queued PR is still waiting to merge ------
+
+def ticket_comments(monkeypatch):
+    """The ticket's comments as an in-memory list; close, label and release calls fail the test."""
+    comments = []
+
+    def gh(*args):
+        assert args[:3] == ("-X", "POST", f"repos/{agent.ISSUE_REPO}/issues/584/comments"), args
+        comments.append({"id": len(comments) + 1, "body": args[-1].removeprefix("body="),
+                         "author_association": "OWNER"})
+        return {"id": len(comments)}
+
+    monkeypatch.setattr(agent, "gh", gh)
+    monkeypatch.setattr(agent, "issue_comments", lambda n: list(comments))
+    monkeypatch.setattr(agent, "close_issue", lambda n: pytest.fail("closed while pending"))
+    monkeypatch.setattr(agent, "release", lambda *a, **k: pytest.fail("released while pending"))
+    return comments
+
+
+def finish_with(*extra, done="parser fixed", next_="check on Windows", verification="12 passed"):
+    return agent.cmd_finish(agent.build_parser().parse_args(
+        ["finish", "--done", done, "--next", next_, "--verification", verification, *extra]))
+
+
+def test_finish_on_a_waiting_pr_records_the_authors_note_once(monkeypatch, tmp_path, capsys):
+    """Red before #2816: exit 7 with nothing posted, so done/next/verification were lost."""
+    task, _state, _edits, _worker, _old, new = queued(monkeypatch, tmp_path)
+    comments = ticket_comments(monkeypatch)
+    assert finish_with() == 7
+    assert "PR #9 has not merged" in capsys.readouterr().out
+    assert finish_with() == 7
+    assert len(comments) == 1
+    record = agent.latest_handover(comments)
+    assert record["progress"] == "[PR #9 not merged yet] parser fixed"
+    assert (record["handover"], record["verification"], record["commit"]) == (
+        "check on Windows", "12 passed", new)
+    assert agent.shipment_receipts(comments[0]["body"]) == set()
+    assert task["pending_pr"]["sha"] == new
+    # Changed text is a new note, and going back to the first text is one too.
+    assert finish_with(next_="check on macOS") == 7
+    assert finish_with() == 7
+    assert [agent.latest_handover([c])["handover"] for c in comments] == [
+        "check on Windows", "check on macOS", "check on Windows"]
+
+
+def test_finish_says_when_the_note_was_not_posted_and_a_rerun_posts_it(monkeypatch, tmp_path, capsys):
+    task, *_rest = queued(monkeypatch, tmp_path)
+    comments = ticket_comments(monkeypatch)
+    working = agent.gh
+
+    def down(*args):
+        raise agent.td.DigestError("HTTP 502")
+
+    monkeypatch.setattr(agent, "gh", down)
+    assert finish_with() == 7
+    out = capsys.readouterr().out
+    assert "NOT recorded on #584" in out and "HTTP 502" in out
+    assert task["pending_pr"]["finish"]["done"] == "parser fixed"
+    monkeypatch.setattr(agent, "gh", working)
+    assert finish_with() == 7
+    assert len(comments) == 1
+
+
+def test_finish_never_calls_a_pr_waiting_unless_github_says_it_is_open(monkeypatch, tmp_path, capsys):
+    task, state, *_rest = queued(monkeypatch, tmp_path)
+    comments = ticket_comments(monkeypatch)
+    state["state"] = "CLOSED"
+    assert finish_with() == 7
+    assert comments == [] and "NOT recorded on #584" in capsys.readouterr().out
+    assert task["pending_pr"]["finish"]["next"] == "check on Windows"
+
+
+def test_closure_on_a_waiting_pr_is_noted_but_never_applied(monkeypatch, tmp_path):
+    queued(monkeypatch, tmp_path)
+    comments = ticket_comments(monkeypatch)
+    assert finish_with("--defer-close", "--checklist", "all done", "--tests",
+                       "tests/test_x.py::test_y", next_="none") == 7
+    assert len(comments) == 1 and "closure NOT applied" in agent.latest_handover(comments)["handover"]
+    assert "tests/test_x.py::test_y" in comments[0]["body"]
+    assert agent.deferred_candidate(584, comments) is None
+
+
+def test_merge_after_a_waiting_note_repeats_the_authors_next_step(monkeypatch, tmp_path):
+    """The merge comment becomes the newest handover, so it must not bury the author's text."""
+    real = agent.publish_ship_handover
+    task, _state, _worker, _old, _new, _tip, merge, _posted = coordinator_merges(monkeypatch, tmp_path)
+    comments = ticket_comments(monkeypatch)
+    monkeypatch.setattr(agent, "publish_ship_handover", real)
+    task["pending_pr"]["finish"] = {"done": "parser fixed", "next": "check on Windows",
+                                    "verification": "12 passed"}
+    assert agent.resume_queued_shipment(task) == 0
+    assert "pending_pr" not in task and len(comments) == 1
+    record = agent.latest_handover(comments)
+    assert record["commit"] == merge and record["handover"] == "check on Windows"
+    assert record["progress"].endswith("parser fixed") and "12 passed" in record["verification"]
+
+
+def test_a_follow_up_ship_keeps_the_note_until_the_merge(monkeypatch, tmp_path):
+    _r, _c, worker, task, source, _row = follow_up(monkeypatch, tmp_path)
+    task["pending_pr"]["finish"] = {"done": "parser fixed", "next": "check on Windows",
+                                    "verification": "12 passed"}
+    commit(worker, "fix.txt", "follow-up\n")
+    assert ship_unchecked() == 7
+    assert task["pending_pr"]["sha"] == run(worker, "rev-parse", "HEAD") != source
+    assert task["pending_pr"]["finish"]["next"] == "check on Windows"
+
+
+def test_a_malformed_receipt_keeps_exit_seven_and_posts_nothing(monkeypatch, tmp_path, capsys):
+    task, *_rest = queued(monkeypatch, tmp_path)
+    comments = ticket_comments(monkeypatch)
+    task["pending_pr"]["sha"] = "broken"
+    assert finish_with() == 7
+    assert comments == [] and "NOT recorded on #584" in capsys.readouterr().out
