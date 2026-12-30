@@ -266,6 +266,10 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
             # Unknown source time is not permission to restart from zero.
             if type(position) not in (int, float) or not 0 <= position < 1e12:
                 return
+            # A TV playing steadily reports nothing: the last report can be many minutes old.
+            display = getattr(port, "playback_display", lambda _media: None)(media)
+            if display is not None and display[0] is not None:
+                position = display[0]
             if not port.pace.step_down(media):
                 return
             self._restart_play(port, media, position)
