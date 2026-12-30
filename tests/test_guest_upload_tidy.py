@@ -476,3 +476,54 @@ def test_the_room_reports_the_item_on_the_tv_whoever_controls_it():
     assert held(host) == ["/next.mkv", "/film.mkv"]
     playback["status"] = "idle"
     assert held(host) == ["/next.mkv"]
+
+
+@pytest.fixture
+def cached(room, tmp_path, monkeypatch):
+    """A guest upload that also joined this computer's mesh cache, as every accepted one does."""
+    import mesh_upload_cache
+    import portal
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=tmp_path / "house"))
+
+    def connect():
+        server.uploads = room.uploads
+        room.uploads.forget_copy = lambda key: portal._PortalHTTPServer._forget_mesh_copy(server, key)
+    connect()
+    path = room.upload()
+    assert mesh_upload_cache.store(path, tmp_path / "house", 10**9) == "cached"
+    copy, = (tmp_path / "house").iterdir()
+    return SimpleNamespace(path=path, copy=copy, server=server, connect=connect)
+
+
+def test_the_mesh_cache_copy_goes_with_the_upload(room, cached):
+    room.hours(30)
+    assert not cached.path.exists() and not cached.copy.exists()
+    assert not marker(cached.path).exists()
+
+
+@pytest.mark.parametrize("held", ["playing", "queued", "no library"])
+def test_a_mesh_cache_copy_that_could_not_go_yet_is_still_owed_after_a_restart(room, cached, held):
+    library = cached.server.library_browser
+    if held == "playing":
+        room.playing = str(cached.copy)
+    elif held == "queued":
+        room.set_queue(cached.copy)
+    else:
+        cached.server.library_browser = None
+    room.hours(30)
+    assert not cached.path.exists() and cached.copy.exists()
+    room.playing, cached.server.library_browser = None, library
+    room.set_queue()
+    room.restart()
+    cached.connect()
+    room.hours(1)
+    assert not cached.copy.exists() and not marker(cached.path).exists()
+
+
+def test_the_room_server_gives_its_uploads_the_way_to_forget_a_copy(room):
+    import portal
+    server = portal._PortalHTTPServer(("127.0.0.1", 0), "1234", lambda *_args: None, uploads=room.uploads)
+    try:
+        assert room.uploads.forget_copy == server._forget_mesh_copy
+    finally:
+        server.server_close()

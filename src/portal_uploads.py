@@ -263,6 +263,8 @@ class UploadManager:
         # The room's Up Next as it is now. Without it no guest upload is tidied (#10057).
         self.live_queue: Callable[[], list[str]] | None = None
         self.served: dict[str, list] = {}  # upload id -> [open streams, last served] (#10057)
+        # Set by the room server: remove the mesh cache's copy of a content key; False while owed.
+        self.forget_copy: Callable[[str], bool] | None = None
         # receiving(event, path, title, size): 'add' at create, 'drop' on cancel/expiry.
         self._receiving: Callable[[str, Path, str, int], None] | None = None
         self._uploads: dict[str, _Upload] = {}
