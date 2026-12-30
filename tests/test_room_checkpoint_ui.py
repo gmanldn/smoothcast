@@ -258,3 +258,30 @@ def test_recovery_survives_a_window_without_a_queue_controller(tmp_path):
     fallback._queue_ctl = None                        # no controller installed
     fallback._recover_room_checkpoint()
     assert tuple(fallback.queue) == (str(item),)
+
+
+@requires_gui_modules("cast_queue.py")
+def test_recovery_follows_the_room_journal_and_discard_never_drops_its_mark(tmp_path):
+    """#10315: the saved copy can be older than the journal beside it."""
+    import room_journal
+    import room_store
+
+    checkpoint = tmp_path / "room.json"
+    films = [tmp_path / "saved.mkv", tmp_path / "later.mkv"]
+    journal = room_journal.RoomJournal(tmp_path / room_journal.JOURNAL_NAME)
+    for seq, film in enumerate(films, 1):
+        film.write_bytes(b"film")
+        assert journal.append(room_store.Event(seq, room_store.ADD, str(film), film.stem, -1), f"k{seq}")
+    room_checkpoint.write_checkpoint(checkpoint, [str(films[0])], journaled=True)
+
+    host = window(checkpoint)
+    host._offer_room_recovery()
+    assert host.queue == [str(film) for film in films]
+    host._discard_room_checkpoint()
+    assert room_checkpoint.load_checkpoint(checkpoint).journaled and host.toasts[-1][1]
+
+    journal.path.write_bytes(b"not a journal")
+    doubtful = window(checkpoint)
+    doubtful._offer_room_recovery()
+    doubtful._recover_room_checkpoint()
+    assert doubtful.queue == [] and doubtful.toasts[-1][1]

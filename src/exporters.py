@@ -18,12 +18,15 @@ from urllib.parse import quote, unquote, urlparse
 from urllib.request import url2pathname
 
 import cache_policy
-import room_checkpoint
+import queue_holds
 import store
 import watch_history
 
 FILES = ("queue.m3u8", "queue.xspf", "history.json", "rooms.json", "preferences.json")
 XSPF_NS = "http://xspf.org/ns/0/"
+QUEUE_DOUBT = ("The queue in this export may be out of date: SmoothCast could not read the room's latest changes. "
+               "Check it against Up Next.")
+QUEUE_MISSING = "The queue is not in this export: SmoothCast could not read the saved copy."
 MAX_XSPF_BYTES = 8 * 1024 * 1024
 # Never export anything that could unlock a room, node or account.
 _SECRET = re.compile(r"(token|password|passwd|secret|credential|api_?key|pin_code|private)", re.I)
@@ -170,8 +173,16 @@ def local_bundle() -> dict[str, str]:
     """Bundle for this computer's saved settings and room queue (host web export)."""
     config_file = cache_policy.config_path()
     config = _load_config(config_file)
-    checkpoint = room_checkpoint.load_checkpoint(config_file.parent / "room-checkpoint.json")
+    checkpoint, _doubtful = queue_holds.saved_queue(config_file.parent / "room-checkpoint.json")
     return bundle(config=config, queue=checkpoint.items, names=dict(checkpoint.display_names))
+
+
+def queue_notice() -> str:
+    """What the reader of an export must know about its queue; "" when it is the current one (#10315)."""
+    checkpoint, doubtful = queue_holds.saved_queue(cache_policy.config_path().parent / "room-checkpoint.json")
+    if checkpoint.error:
+        return QUEUE_MISSING
+    return QUEUE_DOUBT if doubtful else ""
 
 
 def export(destination: Path, *, config: Mapping, queue: Iterable[str],
@@ -212,9 +223,11 @@ def main(argv: list[str] | None = None) -> int:
     config_file = cache_policy.config_path()
     try:
         config = _load_config(config_file)
-        checkpoint = room_checkpoint.load_checkpoint(config_file.parent / "room-checkpoint.json")
+        checkpoint, doubtful = queue_holds.saved_queue(config_file.parent / "room-checkpoint.json")
         if checkpoint.error:
             print(f"Room queue skipped: {checkpoint.error}", file=sys.stderr)
+        if doubtful:
+            print(QUEUE_DOUBT, file=sys.stderr)
         written = export(args.to, config=config, queue=checkpoint.items,
                          names=dict(checkpoint.display_names))
     except ExportError as exc:

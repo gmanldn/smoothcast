@@ -2042,9 +2042,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             files = exporters.local_bundle()
+            notice = exporters.queue_notice()
         except (exporters.ExportError, OSError):
             return self._error(503, "Your data could not be read for export. Try again.", code="internal.unexpected")
-        return self._send(200, {"ok": True, "files": files})
+        return self._send(200, {"ok": True, "files": files, **({"notice": notice} if notice else {})})
 
     _ROUTED_GET = {
         "share_download": lambda self, path: portal_share_http.route(self, "GET", path),

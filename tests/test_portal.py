@@ -3199,3 +3199,15 @@ def test_guest_volume_reaches_the_owner_exactly_as_requested(rig, monkeypatch, r
     rig.request("POST", "/api/action", {"action": "volume", "value": requested},
                 cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
     assert seen == [{"value": requested, "guest": True}]
+
+
+def test_an_export_reply_carries_the_out_of_date_queue_notice(rig, monkeypatch):
+    monkeypatch.setattr(portal.exporters, "local_bundle", lambda: {"queue.m3u8": "#EXTM3U\n"})
+    token, _csrf, _ = rig.server.login("127.0.0.1", PIN, "Host")
+    replies = []
+    for notice in ("", "The queue in this export may be out of date."):
+        monkeypatch.setattr(portal.exporters, "queue_notice", lambda notice=notice: notice)
+        status, body, _ = rig.request("GET", "/api/export", cookie=f"sc_portal_session={token}")
+        assert status == 200
+        replies.append(decode(body).get("notice"))
+    assert replies == [None, "The queue in this export may be out of date."]

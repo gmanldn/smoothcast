@@ -46,6 +46,7 @@ run.addEventListener("click",async()=>{
       const a=document.createElement("a");a.textContent="Download "+name;a.download=name;
       a.href=URL.createObjectURL(new Blob([d.files[name]],{type:"text/plain;charset=utf-8"}));
       const li=document.createElement("li");li.append(a);return li}));
+    if(d.notice)files.prepend(item(d.notice));
   }catch(error){files.replaceChildren(item(error.message||"Export is unavailable","empty"))}
   finally{run.disabled=false}
 });

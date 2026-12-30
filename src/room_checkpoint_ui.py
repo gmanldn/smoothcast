@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import paths
+import queue_holds
 import room_checkpoint
 
 
@@ -29,7 +30,10 @@ class RoomCheckpointController:
         checkpoint = _checkpoint_path(w)
         if not checkpoint.exists():
             return
-        saved = room_checkpoint.load_checkpoint(checkpoint)
+        saved, doubtful = queue_holds.saved_queue(checkpoint)
+        if doubtful:
+            w._console("Saved room queue kept: its journal could not be trusted")
+            return
         if saved.error:
             w._console(f"Saved room queue kept for inspection: {saved.error}")
             return
@@ -40,8 +44,8 @@ class RoomCheckpointController:
     def recover(self) -> None:
         w = self.w
         checkpoint = _checkpoint_path(w)
-        saved = room_checkpoint.load_checkpoint(checkpoint)
-        if saved.error:
+        saved, doubtful = queue_holds.saved_queue(checkpoint)
+        if saved.error or doubtful:
             w.toast("Shared room recovery could not be read", error=True)
             return
         if not saved.items and not saved.unavailable:
@@ -76,6 +80,10 @@ class RoomCheckpointController:
     def discard(self) -> None:
         w = self.w
         checkpoint = _checkpoint_path(w)
+        if room_checkpoint.load_checkpoint(checkpoint).journaled:
+            # The journal is the real queue: an empty copy without its mark would lose it (#10315).
+            w.toast("The room is still using this queue. Clear Up Next instead.", error=True)
+            return
         try:
             room_checkpoint.write_checkpoint(checkpoint, ())
         except (OSError, ValueError) as exc:
