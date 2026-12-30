@@ -196,8 +196,10 @@ class StreamClock:
             return self._project(time.monotonic()), self._speed, self._display_state
 
     def starving(self, encoded: object) -> bool:
-        """Is the receiver short of media (#5549)? It never played past the start, it is
-        buffering, or under ``STARVE_LEAD`` of the ``encoded`` stream seconds remain ahead."""
+        """Is the receiver short of media (#5549)? It has not played past the start, it is
+        buffering, or under ``STARVE_LEAD`` of the ``encoded`` stream seconds remain ahead.
+        A Cast TV reports only changes, so its last report can be from the film's first
+        second: judge the projected place, which stands still until it says PLAYING."""
         with self._lock:
             if (self._position is None or isinstance(encoded, bool)
                     or not isinstance(encoded, (int, float))):
@@ -208,8 +210,9 @@ class StreamClock:
                 return True
             if not math.isfinite(encoded) or encoded < 0:
                 return True
-            played = (self._project(time.monotonic()) - self._offset) / self._speed
-            return (self._position <= self._offset + 1 or self._display_state == "BUFFERING"
+            position = self._project(time.monotonic())
+            played = (position - self._offset) / self._speed
+            return (position <= self._offset + 1 or self._display_state == "BUFFERING"
                     or encoded - played < STARVE_LEAD)
 
     def buffer_ahead(self, encoded: object) -> float | None:
