@@ -13,7 +13,6 @@ import find_classify
 import find_film_tmdb
 import find_query
 import find_watch
-import portal_external_art
 import task_runtime
 import wikimedia_duration
 
@@ -58,9 +57,9 @@ def catalogue_art(server, owner: str, works: list) -> list:
     return out
 
 
-def _mark_due(server, works: list) -> list:
+def _mark_due(server, works: list, fetcher) -> list:
     """Films dated this year that are not out yet, by exact date (#10295)."""
-    if not any(work.get("wikidata_id") for work in works):
+    if fetcher is None or not any(work.get("wikidata_id") for work in works):
         return works
     provider = getattr(server, "link_readiness_provider", None)
     verified = getattr(provider, "_read_only_verified", None)
@@ -71,15 +70,18 @@ def _mark_due(server, works: list) -> list:
         if dates is None:
             dates = server.film_dates = wikimedia_duration.FilmDates()
     deadline = time.monotonic() + wikimedia_duration._DATES_BUDGET
-    fetch = portal_external_art._fetcher(provider, lambda: time.monotonic() >= deadline, deadline)
+    fetch = fetcher(provider, lambda: time.monotonic() >= deadline, deadline)
     return dates.mark(works, fetch, task_runtime.shared())
 
 
-def enrich_works(server, owner: str, works: list) -> list:
-    """Films marked when not out yet, then listed last; TMDB adds a synopsis and an opaque poster address."""
+def enrich_works(server, owner: str, works: list, fetcher=None) -> list:
+    """Films marked when not out yet, then listed last; TMDB adds a synopsis and an opaque poster address.
+
+    ``fetcher(provider, cancelled, deadline)`` makes the catalogue transport for exact dates.
+    """
     if not _title_lookup_allowed(server):
         return works
-    return find_query.unreleased_last(_tmdb_details(server, owner, _mark_due(server, works)))
+    return find_query.unreleased_last(_tmdb_details(server, owner, _mark_due(server, works, fetcher)))
 
 
 def _tmdb_details(server, owner: str, works: list) -> list:
@@ -111,14 +113,14 @@ def _thumbnails(server, owner: str, rows: list) -> list:
             for row in rows]
 
 
-def decorate(server, owner: str, handler_name: str, payload: dict) -> None:
+def decorate(server, owner: str, handler_name: str, payload: dict, fetcher=None) -> None:
     """Add catalogue artwork and what the TMDB key provides to one finished Find reply."""
     if handler_name == "search_youtube":
         payload["results"] = _thumbnails(server, owner, payload["results"])
     if handler_name not in {"search_magnets", "search_magnets_stream"}:
         return
     if payload.get("works"):
-        payload["works"] = enrich_works(server, owner, catalogue_art(server, owner, payload["works"]))
+        payload["works"] = enrich_works(server, owner, catalogue_art(server, owner, payload["works"]), fetcher)
     if available(server):
         payload["watch_available"] = True
 

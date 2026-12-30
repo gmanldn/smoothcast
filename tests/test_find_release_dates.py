@@ -10,7 +10,6 @@ import find_classify
 import find_film_tmdb
 import find_film_wikidata
 import find_lookup
-import portal_external_art
 import portal_find_watch
 import task_runtime
 import wikimedia_duration
@@ -58,10 +57,9 @@ def _server(monkeypatch, answer):
             asked.append(url)
             return answer()
         return fetch
-    monkeypatch.setattr(portal_external_art, "_fetcher", fetcher)
     monkeypatch.setattr(portal_find_watch, "available", lambda server: False)
     provider = SimpleNamespace(_read_only_verified=lambda *_a: True, search_curl="curl")
-    return SimpleNamespace(link_readiness_provider=provider, title_lookup_enabled=lambda: True), asked
+    return SimpleNamespace(link_readiness_provider=provider, title_lookup_enabled=lambda: True), asked, fetcher
 
 
 def _page(index, qid, title, year):
@@ -76,13 +74,13 @@ def _works():
 
 
 def test_a_film_due_later_this_year_is_marked_and_listed_last(monkeypatch, runtime):
-    server, asked = _server(monkeypatch, lambda: {"entities": {
+    server, asked, fetcher = _server(monkeypatch, lambda: {"entities": {
         "Q1": {"claims": _claims(("2026-12-31", 11))}, "Q2": {"claims": _claims(("2026-05-01", 11))}}})
     works = _works()
     assert not any(work.get("unreleased") for work in works)
     show = {"kind": "show", "title": "Metropolis", "year": 2026}
     for _ in range(2):  # the early and the final answer agree, and share one request
-        found = portal_find_watch.enrich_works(server, "me", [*works, show])
+        found = portal_find_watch.enrich_works(server, "me", [*works, show], fetcher)
         assert [(w["title"], w.get("unreleased", False)) for w in found] == [
             ("Metropolis", False), ("Metropolis Now", False), ("Metropolis Later", True), ("Metropolis", False)]
     assert len(asked) == 1 and "Q3" not in asked[0]
@@ -94,18 +92,18 @@ def test_without_a_date_the_results_stay_as_they_are(monkeypatch, runtime, reply
         if isinstance(reply, Exception):
             raise reply
         return reply
-    server, asked = _server(monkeypatch, answer)
+    server, asked, fetcher = _server(monkeypatch, answer)
     works = _works()
-    assert portal_find_watch.enrich_works(server, "me", works) == works
-    assert portal_find_watch.enrich_works(server, "me", works) == works
+    assert portal_find_watch.enrich_works(server, "me", works, fetcher) == works
+    assert portal_find_watch.enrich_works(server, "me", works, fetcher) == works
     assert len(asked) == 1  # a fault is not asked again at once
 
 
 def test_with_title_lookups_off_nothing_is_asked(monkeypatch, runtime):
-    server, asked = _server(monkeypatch, dict)
+    server, asked, fetcher = _server(monkeypatch, dict)
     server.title_lookup_enabled = lambda: False
     works = _works()
-    assert portal_find_watch.enrich_works(server, "me", works) == works and asked == []
+    assert portal_find_watch.enrich_works(server, "me", works, fetcher) == works and asked == []
 
 
 def test_a_year_only_row_learns_from_a_dated_copy_of_the_same_film():
