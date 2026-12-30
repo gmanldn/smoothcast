@@ -1,6 +1,12 @@
 import json
+import re
+import time
+from pathlib import PurePosixPath, PureWindowsPath
+
+import pytest
 
 import attempt_log as al
+import preflight
 
 
 def test_each_attempt_has_its_own_folder_and_retries_do_not_overwrite(tmp_path):
@@ -92,3 +98,64 @@ def test_an_unquoted_path_under_a_home_folder_with_a_space_is_hidden_whole(monke
     monkeypatch.setattr("paths.home", lambda: home)
     for path in (home + r"\a.mkv", home.replace("\\", "\\\\") + r"\\a.mkv", home.replace("\\", "/") + "/a.mkv"):
         assert al.redact(f"Error opening input file {path}.") == "Error opening input file <path>"
+
+
+# Text around a path, and what must still be readable after redaction (#10330).
+SURROUNDINGS = [
+    "open failed ({})", "file:{}: Invalid data", "sources=[{}] rejected", "path={} rejected", "a,{},b rejected",
+    'open "{}" rejected', "open '{}' rejected", "{} rejected", "cannot open {}", "bad\n{}\nrejected",
+    '["-vf", "subtitles=filename={}:si=0", "-an"]',
+]
+
+
+def _spellings(path):
+    """The ways one path reaches a log; the filter spelling comes from the code that writes it."""
+    escaped = preflight._filter_path(PureWindowsPath(path) if "\\" in path else PurePosixPath(path))
+    found = {path, json.dumps(path)[1:-1], escaped, json.dumps(escaped)[1:-1]}
+    if "\\" in path:
+        found |= {path.replace("\\", "/"), path.lower(), path.replace("\\", "\\\\\\\\")}
+    return sorted(found)
+
+
+@pytest.mark.parametrize("home, folder", [
+    (r"C:\Users\Zeb", r"C:\Users\Zeb"),
+    (r"C:\Users\Zeb Quill", r"C:\Users\Zeb Quill"),
+    (r"\\nas\homes\Zeb", r"\\nas\homes\Zeb"),
+    (r"C:\Users\Zeb", r"C:\Users\Zebulon"),          # another account whose name is longer
+    (r"C:\Users\Zeb", r"C:\Users\Zeb.Quill"),
+    (r"C:\Users\Zeb", r"C:\Users\Zeb-Quill"),
+    (r"C:\Users\Zeb", r"D:\Media\Quill"),            # not under the home folder
+    ("/home/zeb", "/home/zeb"),
+    ("/home/zeb quill", "/home/zeb quill"),
+    ("/home/zeb", "/home/zebulon"),
+])
+def test_no_part_of_a_path_shows_in_any_spelling_or_surrounding(monkeypatch, home, folder):
+    monkeypatch.setattr("paths.home", lambda: home)
+    monkeypatch.setattr("paths.account_home", lambda: None)
+    separator = "\\" if "\\" in home else "/"
+    for path in _spellings(separator.join((folder, "Diary", "film.mkv"))):
+        for around in SURROUNDINGS:
+            out = al.redact(around.format(path))
+            assert not re.search("zeb|quill|ulon|diary|film|users|homes|media", out.replace("filename", ""), re.I), out
+            for word in ("open", "failed", "Invalid data", "rejected", "subtitles=", "-an"):
+                assert (word in out) == (word in around), out
+
+
+def test_an_accented_home_name_is_hidden_in_an_exported_filter_argument(monkeypatch):
+    monkeypatch.setattr("paths.home", lambda: "C:\\Users\\Zo\u00eb Quill")
+    argument = "subtitles=filename=" + preflight._filter_path(PureWindowsPath("C:\\Users\\Zo\u00eb Quill\\film.mkv"))
+    assert json.loads(al.redact(json.dumps(["-vf", argument]))) == ["-vf", "subtitles=filename=<path>"]
+
+
+def test_a_posix_path_still_ends_at_a_colon(monkeypatch):
+    monkeypatch.setattr("paths.home", lambda: "/home/zeb")
+    assert al.redact("/home/zeb/film.mkv: Invalid data") == "<path>: Invalid data"
+
+
+@pytest.mark.parametrize("home", [r"C:\Users\Zeb", r"\\nas\homes\Zeb"])
+@pytest.mark.parametrize("start", ["", '"', "C", "C:", '"C:'])
+def test_a_long_run_of_backslashes_is_redacted_quickly(monkeypatch, home, start):
+    monkeypatch.setattr("paths.home", lambda: home)
+    began = time.process_time()
+    al.redact(start + "\\" * al.MAX_FILE)
+    assert time.process_time() - began < 2      # a pattern that retries at each one needs a minute or more

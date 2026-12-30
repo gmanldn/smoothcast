@@ -99,7 +99,7 @@ def redact(text: object, *, home: str | None = None) -> str:
         # HOME may point at a sandbox; the account's real folder must not show either.
         forms = {str(home), str(Path(str(home)).expanduser()), str(paths.account_home() or "")}
         for form in sorted(forms, key=len, reverse=True):
-            value = paths.hide_home(value, form)
+            value = paths.hide_home(value, form, lambda rest: _basename("~" + rest))
     value = _IPV6.sub(_mask_ipv6, value)
     value = _IPV4.sub("[ip]", value)
     value = _WIN_PATH.sub(lambda match: _basename(match.group(0)), value)

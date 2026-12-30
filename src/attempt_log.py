@@ -30,9 +30,10 @@ _TOKEN = re.compile(
 # URLs carry hosts, media names and query secrets; keep only that one was present (#5145).
 _URL = re.compile(r"""(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+""")
 _PATH = re.compile(r"(?:(?<=\s)|^|(?<=[=\"']))/(?:[^\s\"':]+/)*[^\s\"':]+")
-# Quoted Windows paths may contain spaces and JSON-escaped separators.
-_WIN_QUOTED = re.compile(r"""(["'])(?:[A-Za-z]:[\\/]+|\\{2,})[^"'\r\n]+\1""")
-_WIN = re.compile(r"""\b[A-Za-z]:[\\/]+[^\s"']+""")
+# Quoted Windows paths may contain spaces and JSON-escaped separators. FFmpeg's filter
+# escaping puts backslashes before the drive's colon.
+_WIN_QUOTED = re.compile(r"""(["'])(?:[A-Za-z]\\*:[\\/]|\\{2})[^"'\r\n]+\1""")
+_WIN = re.compile(r"""\b[A-Za-z]\\*:[\\/]+[^\s"']+""")
 
 
 def redact(text: str) -> str:
@@ -43,7 +44,9 @@ def redact(text: str) -> str:
     text = _WIN_QUOTED.sub(lambda m: m.group(1) + "<path>" + m.group(1), text)
     # An unquoted path ends at its first space, which may be inside the account's own name.
     for home in sorted({str(paths.home()), str(paths.account_home() or "")}, key=len, reverse=True):
-        text = paths.hide_home(text, home, "/~")
+        # Like _WIN and _PATH: only a POSIX path ends at a colon.
+        text = paths.hide_home(text, home, lambda _rest: "<path>",
+                               r"""[^\s"']*""" if "\\" in home else r"""[^\s"':]*""")
     text = _WIN.sub("<path>", text)
     return _PATH.sub("<path>", text)
 
