@@ -66,9 +66,17 @@ def _exact_parts(key: str) -> list[str]:
     return [word for word in key.split() if len(word) == 1 or set(word) <= set("ivx") or any(c.isdigit() for c in word)]
 
 
+def _clock_padded(given: object, wanted: object) -> object:
+    """1:15 is the time 01:15; the zero is only supplied when the answer itself is written with one."""
+    typed = str(given or "").strip()
+    is_clock = re.fullmatch(r"0[0-9]:[0-5][0-9]", str(wanted or "").strip())
+    return "0" + typed if is_clock and re.fullmatch(r"[0-9][:.][0-5][0-9]", typed) else given
+
+
 def answer_matches(given: object, wanted: object, wrong: object = ()) -> bool:
     """Typed answers: ignore case, accents, punctuation and a leading article; forgive one slip in a
     longer word, but never in a number or a numeral, nor when it spells one of the ``wrong`` answers."""
+    given = _clock_padded(given, wanted)
     a, b = _typed_key(given), _typed_key(wanted)
     literal = [str(value or "").strip().casefold().replace("\u2212", "-") for value in (given, wanted)]
     if literal[0] == literal[1]:
