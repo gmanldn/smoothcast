@@ -38,6 +38,13 @@ def test_a_missing_cast_helper_fails_the_check(tmp_path, monkeypatch):
         packaged_cast.cast(program(tmp_path, broken))
 
 
+def test_only_a_macos_app_is_started_with_finders_path():
+    env = {"PATH": "/opt/homebrew/bin:/usr/bin", "HOME": "/x"}
+    app = Path("/w/SmoothCast.app/Contents/MacOS/SmoothCast")
+    assert packaged_cast.start_env(app, env) == {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": "/x"}
+    assert packaged_cast.start_env(Path("/usr/lib/smoothcast/SmoothCast"), env) == env
+
+
 def test_archives_are_unpacked_and_an_empty_one_is_refused(tmp_path, capsys):
     (tmp_path / "SmoothCast").mkdir()
     (tmp_path / "SmoothCast" / "SmoothCast").write_bytes(b"x")
