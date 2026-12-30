@@ -64,6 +64,14 @@ class VisualRounds(unittest.TestCase):
                     scored.append(name)
             self.assertEqual(scored, [card["answer"]])
 
+    def test_word_puzzles_about_a_link_still_want_the_word(self):
+        cards = [q for q in visual.QUESTIONS if q["category"] == "Link Three" and q["answer"].isalpha()]
+        self.assertGreater(len(cards), 0)
+        for style in ("anagram", "missing_letters"):
+            for card, puzzle in zip(cards, quiz._room_question_batch(cards, [style])):
+                self.assertEqual((puzzle["style"], puzzle["answer"]), (style, card["answer"]))
+                self.assertNotIn("Type the number", puzzle["question"])
+
     @unittest.skipUnless(shutil.which("node"), "requires Node")
     def test_shared_layout(self):
         cards = [next(q for q in visual.QUESTIONS if q["category"] == topic)
