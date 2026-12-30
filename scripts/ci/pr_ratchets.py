@@ -19,6 +19,7 @@ import contextlib
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -119,10 +120,10 @@ def _verdict(root: Path, base: str, files: list[str], runner) -> int:
         return 1
     with tempfile.TemporaryDirectory(prefix="sc-ratchet-base-") as tmp:
         tree = Path(tmp) / "tree"
-        if _git(root, "worktree", "add", "--detach", "-q", str(tree), base).returncode:
-            print(f"cannot check out {base}; holding")
-            return 1
         try:
+            if _git(root, "worktree", "add", "--detach", "-q", str(tree), base).returncode:
+                print(f"cannot check out {base}; holding")
+                return 1
             old = [f for f in files if (tree / f).is_file()]
             base_red = runner(tree, old)[2] if old else {}
         finally:
@@ -137,10 +138,17 @@ def _verdict(root: Path, base: str, files: list[str], runner) -> int:
     return int(bool(fresh))
 
 
+def _stop(signum, _frame) -> None:
+    """Unwind through every ``finally``, so a stopped run removes its base worktree (#10547)."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the clean-up and its git must run to the end
+    raise SystemExit(128 + signum)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", default="HEAD^1")
     args = parser.parse_args(argv)
+    signal.signal(signal.SIGTERM, _stop)
     return check(Path.cwd(), args.base)
 
 
