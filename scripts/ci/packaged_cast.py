@@ -27,6 +27,8 @@ import headless_e2e as e2e
 import local_api_transport
 from fakecast.receiver import FakeCastReceiver
 
+# What Finder gives an app: no Homebrew folder, unlike the shell that runs this check.
+FINDER_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 START_WAIT, CAST_WAIT = 90.0, 120.0
 
 
@@ -53,6 +55,11 @@ def ffmpeg_for(program: Path) -> str:
     """The FFmpeg shipped beside the program (Windows), else the one on PATH."""
     bundled = program.parent / "ffmpeg" / "ffmpeg.exe"
     return str(bundled) if bundled.is_file() else "ffmpeg"
+
+
+def start_env(program: Path, env: dict[str, str]) -> dict[str, str]:
+    """*env* as the user's own start would give it: a macOS .app gets Finder's PATH."""
+    return {**env, "PATH": FINDER_PATH} if program.parent.parts[-2:] == ("Contents", "MacOS") else env
 
 
 def make_film(path: Path, ffmpeg: str = "ffmpeg") -> Path:
@@ -85,7 +92,8 @@ def cast(program: Path) -> str:
         errors = sandbox.root / "daemon.err"
         with errors.open("wb") as log:
             process = subprocess.Popen([str(program), "--core"], cwd=sandbox.root,
-                                       env=sandbox.service_env(receiver.port), stdin=subprocess.DEVNULL,
+                                       env=start_env(program, sandbox.service_env(receiver.port)),
+                                       stdin=subprocess.DEVNULL,
                                        stdout=subprocess.DEVNULL, stderr=log, start_new_session=True)
         process.err_path = errors  # type: ignore[attr-defined]
 

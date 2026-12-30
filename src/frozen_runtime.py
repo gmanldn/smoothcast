@@ -6,6 +6,7 @@ Helper flags are only intercepted when the current process is frozen.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
 import sys
@@ -17,6 +18,23 @@ CAST_HELPER_FLAG = "--_smoothcast-cast-helper"
 
 def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
+
+
+HOMEBREW_FOLDERS = ("/opt/homebrew/bin", "/usr/local/bin")  # Apple silicon, Intel
+
+
+def add_homebrew_to_path() -> None:
+    """Let the packaged macOS app find Homebrew's FFmpeg (#10484).
+
+    Finder starts apps with only the system folders on PATH. The two fixed folders go last,
+    so nothing already found changes, and child processes inherit them. The user can write
+    to them, so never when running as root.
+    """
+    if not is_frozen() or sys.platform != "darwin" or os.geteuid() == 0:
+        return
+    path = os.environ.get("PATH") or os.defpath
+    known = path.split(":")
+    os.environ["PATH"] = ":".join([path, *(folder for folder in HOMEBREW_FOLDERS if folder not in known)])
 
 
 BUILD_COMMIT_FILE = "build_commit.txt"
