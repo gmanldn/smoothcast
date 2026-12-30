@@ -6,9 +6,11 @@ this module never moves a user's data.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 APP_DIR = "cast-control"
@@ -40,15 +42,35 @@ def account_home() -> Path | None:
     return found if found.is_absolute() and found.name else None  # "/" would match every path
 
 
-def hide_home(text: str, folder: str, mark: str = "~") -> str:
-    """Replace ``folder`` in ``text``. A Windows one is found in every spelling: an error doubles
-    its backslashes, other text may use "/", and case does not matter (#10330)."""
-    parts = re.split(r"[\\/]+", folder.rstrip("\\/"))
+def _spelled(name: str) -> str:
+    """Pattern for one folder name, also as FFmpeg's filter escaping or JSON writes it."""
+    found = []
+    for index, char in enumerate(name):
+        pattern = re.escape(char)
+        if not char.isascii():
+            pattern = f"(?:{pattern}|{re.escape(json.dumps(char)[1:-1])})"
+        elif index and char in ":',;[]":
+            pattern = r"\\*" + pattern
+        found.append(pattern)
+    return "".join(found)
+
+
+def hide_home(text: str, folder: str, shown: Callable[[str], str], rest: str = r"""[^\s"']*""") -> str:
+    """Replace each path that starts with ``folder`` by ``shown(what follows the folder)``.
+
+    The rest of the path (``rest``) goes too, so no later rule has to recognise what is left, and
+    a longer name ("Johnny" for "John") is hidden the same way. A Windows folder is found with
+    any number of "\\" or "/" between its names and in any case (#10330).
+    """
+    windows = "\\" in folder
+    parts = re.split(r"[\\/]+" if windows else "/+", folder.rstrip("\\/"))
     if len(parts) < 2:  # nothing, "/" or a bare drive would match every path
         return text
-    if "\\" not in folder:
-        return text.replace(folder, mark)
-    return re.sub(r"[\\/]+".join(map(re.escape, parts)), lambda _found: mark, text, flags=re.IGNORECASE)
+    # A network folder starts with separators: begin only at the first, or a long run is slow.
+    start = r"(?<![\\/])" if windows and not parts[0] else ""
+    pattern = start + (r"[\\/]+" if windows else "/").join(map(_spelled, parts))
+    return re.sub(f"{pattern}({rest})", lambda found: shown(found[1]), text,
+                  flags=re.IGNORECASE if windows else 0)
 
 
 def config_dir(home: Path | None = None) -> Path:

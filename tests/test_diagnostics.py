@@ -319,3 +319,22 @@ def test_a_windows_home_folder_is_hidden_in_every_spelling(home, tmp_path):
 
 def test_a_root_home_folder_leaves_ordinary_text_alone():
     assert diagnostics.redact("read and/or write", home="/") == "read and/or write"
+
+
+@pytest.mark.parametrize("home, sibling", [
+    (r"C:\Users\John", r"C:\Users\Johnny"), (r"C:\Users\John", r"C:\Users\John.Smith"),
+    (r"C:\Users\John", r"C:\Users\John-Smith"), ("/home/john", "/home/johnny"),
+])
+def test_a_longer_account_name_does_not_leave_its_folders_showing(home, sibling):
+    film = ("\\" if "\\" in home else "/").join((sibling, "Diary", "a.mkv"))
+    for path in {film, film.replace("\\", "\\\\")}:
+        assert diagnostics.redact(f"open ({path} failed", home=home) == "open (a.mkv failed"
+
+
+def test_a_home_folder_with_an_escaped_drive_colon_is_hidden():
+    shown = diagnostics.redact(r"subtitles=filename=C\\:/Users/John Smith/Videos/a.mkv", home=r"C:\Users\John Smith")
+    assert shown == "subtitles=filename=a.mkv"
+
+
+def test_a_home_folder_at_the_end_of_a_sentence_is_hidden():
+    assert diagnostics.redact(r"cannot open C:\Users\John.", home=r"C:\Users\John") == "cannot open ~."
