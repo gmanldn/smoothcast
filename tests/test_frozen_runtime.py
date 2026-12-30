@@ -1,7 +1,9 @@
 """Headless frozen-runtime regression tests; never start GUI or a real receiver."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import subprocess
 import sys
 import types
 import unittest
@@ -55,6 +57,46 @@ class FrozenRuntimeTests(unittest.TestCase):
             with mock.patch.object(sys, "argv", command):
                 self.assertEqual(cli.main(), 7)
         helper.main.assert_called_once_with(["h:1", "url"])
+
+    def _path_after(self, path, *, frozen=True, platform="darwin", uid=501):
+        """PATH a child of the packaged app would see, started with *path* (None = unset)."""
+        with mock.patch.object(frozen_runtime, "is_frozen", return_value=frozen), \
+             mock.patch.object(frozen_runtime.sys, "platform", platform), \
+             mock.patch.object(frozen_runtime.os, "geteuid", return_value=uid, create=True), \
+             mock.patch.dict(os.environ, {} if path is None else {"PATH": path}):
+            if path is None:
+                del os.environ["PATH"]
+            frozen_runtime.add_homebrew_to_path()
+            frozen_runtime.add_homebrew_to_path()  # a child repeats it
+            return os.environ.get("PATH")
+
+    def test_the_macos_app_looks_in_homebrews_folders_last(self):
+        finder, brew = "/usr/bin:/bin:/usr/sbin:/sbin", ":/opt/homebrew/bin:/usr/local/bin"
+        self.assertEqual(self._path_after(finder), finder + brew)
+        self.assertEqual(self._path_after("/usr/local/bin:/usr/bin"), "/usr/local/bin:/usr/bin:/opt/homebrew/bin")
+        self.assertEqual(self._path_after(None), os.defpath + brew)
+        for other in ({"frozen": False}, {"platform": "linux"}, {"platform": "win32"}, {"uid": 0}):
+            with self.subTest(other):
+                self.assertEqual(self._path_after(finder, **other), finder)
+
+    @unittest.skipIf(os.name == "nt", "a macOS app's processes are POSIX")
+    def test_every_packaged_macos_process_and_its_children_get_the_folders(self):
+        seen = []
+
+        def child_path(args):
+            done = subprocess.run(["/bin/sh", "-c", 'printf %s "$PATH"'], capture_output=True, text=True, check=True)
+            seen.append((args[0], done.stdout))
+            return 0
+
+        for flag in (frozen_runtime.SERVER_FLAG, frozen_runtime.CATT_FLAG, frozen_runtime.CAST_HELPER_FLAG):
+            with mock.patch.object(frozen_runtime, "is_frozen", return_value=True), \
+                 mock.patch.object(frozen_runtime.sys, "platform", "darwin"), \
+                 mock.patch.object(frozen_runtime.os, "geteuid", return_value=501), \
+                 mock.patch.object(frozen_runtime, "dispatch_frozen_helper", side_effect=child_path), \
+                 mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}), \
+                 mock.patch.object(sys, "argv", ["SmoothCast", flag]):
+                self.assertEqual(cli.main(), 0)
+            self.assertEqual(seen[-1], (flag, "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"))
 
     def test_frozen_catt_requires_console_companion(self):
         with mock.patch.object(frozen_runtime, "is_frozen", return_value=True), \
