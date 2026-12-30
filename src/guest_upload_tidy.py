@@ -71,6 +71,16 @@ def mark(root: Path, upload) -> None:
                                 code="upload.retention_sweep_failed")
 
 
+def note_key(root: Path, path: Path) -> None:
+    """Before the 14-day rule deletes ``path``, record which mesh cache copy is then owed (#10563).
+
+    Raises OSError when the key cannot be saved: the caller keeps the file and tries again later.
+    """
+    row = _read(marker_path(root, path.stem))
+    if row is not None and fingerprint.valid_key(row.get("key")) is None:
+        _write(root, {**row, "key": fingerprint.quick_hash(path)})
+
+
 @contextmanager
 def serving(manager, path):
     """Note that a browser in this room is being sent ``path``, from start to finish."""

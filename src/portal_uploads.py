@@ -1016,6 +1016,8 @@ class UploadManager:
                     continue
                 info = path.lstat()
                 if stat.S_ISREG(info.st_mode) and max(info.st_mtime, info.st_atime) < cutoff:
+                    import guest_upload_tidy  # first use: keep it off the start-up import path
+                    guest_upload_tidy.note_key(self.root, path)
                     path.unlink()
                     self._remove_metadata(path.stem)
             except OSError:
