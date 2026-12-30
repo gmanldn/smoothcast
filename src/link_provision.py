@@ -14,10 +14,10 @@ import re
 import shlex
 import shutil
 import stat
-import subprocess
 import sys
 
 import frozen_runtime
+import link_ubuntu_limit
 import store
 
 
@@ -84,55 +84,6 @@ def unsupported_platform() -> str:
     if sys.platform.startswith(("win", "cygwin")):
         return "Windows"
     return "macOS" if sys.platform == "darwin" else "this system"
-
-
-# Ubuntu's AppArmor setting is on, and these are what it refuses on this computer.
-_UBUNTU_DOWNLOADS = ("Ubuntu's AppArmor setting blocks the isolated space magnet downloads need, "
-                     "so they are not available on Ubuntu yet")
-_UBUNTU_SEARCH_WORKS = "; magnet search is not affected"
-_UBUNTU_ALL = ("Ubuntu's AppArmor setting blocks the isolated space magnet search and downloads need, "
-               "so neither is available on this Ubuntu version yet")
-_refused: dict[tuple[str, ...], bool] = {}
-
-
-def _namespace_refused(command: tuple[str, ...]) -> bool:
-    """Whether the system denies this harmless namespace test; asked once per process."""
-    if command not in _refused:
-        try:
-            done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.PIPE, timeout=5, check=False,
-                                  env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
-            _refused[command] = done.returncode != 0 and (
-                b"Operation not permitted" in done.stderr or b"Permission denied" in done.stderr)
-        except (OSError, subprocess.SubprocessError):
-            _refused[command] = False  # another fault; the isolation test reports it
-    return _refused[command]
-
-
-def namespace_block() -> str:
-    """What Ubuntu's AppArmor setting rules out here: "", "downloads" or "all" (#9905).
-
-    Tests the system itself, so a computer whose owner allows the bundled
-    launchers is not refused. It decides only what is offered: a launcher still
-    has to pass the isolation test.
-    """
-    if unsupported_platform() or os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
-        return ""
-    import link_sandbox_probe
-    if not link_sandbox_probe.namespaces_limited():
-        return ""
-    bwrap, unshare = shutil.which("bwrap"), _peer_tool("unshare")
-    if bwrap and _namespace_refused((bwrap, "--ro-bind", "/", "/", "--unshare-net", "--", "/bin/true")):
-        return "all"
-    if unshare and _namespace_refused((unshare, "--user", "--map-root-user", "--net", "--", "/bin/true")):
-        return "downloads"
-    return ""
-
-
-def namespace_block_text(block: str) -> str:
-    if block == "downloads":
-        return _UBUNTU_DOWNLOADS + (_UBUNTU_SEARCH_WORKS if shutil.which("bwrap") else "")
-    return _UBUNTU_ALL if block else ""
 
 
 def wrapper_path() -> Path:
@@ -227,9 +178,9 @@ def unsupported_reason(*, peer=False) -> str:
     if platform:
         return f"magnet search and downloads are not available in SmoothCast for {platform} yet"
     # Before any missing package: installing it could not help.
-    block = namespace_block()
+    block = link_ubuntu_limit.namespace_block()
     if block == "all" or (peer and block):
-        return namespace_block_text(block)
+        return link_ubuntu_limit.namespace_block_text(block)
     python = interpreter()
     if peer:
         if os.geteuid() == 0:
@@ -263,7 +214,7 @@ def install(*, peer=None) -> tuple[bool, str]:
     path = wrapper_path()
     if peer is None:
         # Where Ubuntu refuses the peer launcher, keep the stricter one so search still works.
-        peer = _peer_selected(path) and not namespace_block()
+        peer = _peer_selected(path) and not link_ubuntu_limit.namespace_block()
     reason = unsupported_reason(peer=peer)
     if reason:
         return False, reason

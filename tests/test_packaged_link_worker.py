@@ -13,6 +13,7 @@ import pytest
 import frozen_runtime
 import link_provision
 import link_sandbox_probe
+import link_ubuntu_limit
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "packaging" / "SmoothCast.spec"
@@ -54,7 +55,7 @@ def package(monkeypatch, tmp_path):
         tools[name] = tmp_path / name
         tools[name].write_bytes(name.encode())
     monkeypatch.setattr(link_provision, "_ADMIN_DIRS", ())
-    monkeypatch.setattr(link_sandbox_probe, "_USERNS_LIMIT", tmp_path / "userns")  # hosted CI is Ubuntu
+    monkeypatch.setattr(link_ubuntu_limit, "_USERNS_LIMIT", tmp_path / "userns")  # hosted CI is Ubuntu
     monkeypatch.setattr(link_provision.shutil, "which", lambda name: str(tools[name]) if name in tools else None)
     monkeypatch.setattr(link_provision.os, "geteuid", lambda: 1000, raising=False)
     return bundle, wrapper, tools
@@ -110,7 +111,6 @@ def test_changing_the_package_or_its_files_needs_a_new_qualification(package):
 
 @system_python
 def test_the_probe_uses_the_system_python_too(package, tmp_path):
-    import link_sandbox_probe
     launcher = tmp_path / "record"
     launcher.write_text(f'#!/bin/sh\necho "$1" > {tmp_path}/python\nexit 3\n', encoding="utf-8")
     launcher.chmod(0o755)

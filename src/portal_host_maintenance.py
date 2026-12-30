@@ -63,8 +63,8 @@ def link_setup_status() -> dict:
 
 def _ubuntu_limit() -> str:
     """A sentence for a computer where Ubuntu rules out the peer worker, else empty."""
-    import link_provision
-    text = link_provision.namespace_block_text(link_provision.namespace_block())
+    import link_ubuntu_limit
+    text = link_ubuntu_limit.namespace_block_text(link_ubuntu_limit.namespace_block())
     return text + "." if text else ""
 
 

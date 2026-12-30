@@ -32,6 +32,7 @@ import api_spec
 import lan_guard
 import lan_interfaces
 import link_provision
+import link_ubuntu_limit
 import latency_stats
 import cast_first_paint
 import portal_upload_reuse
@@ -1481,7 +1482,7 @@ class _Handler(BaseHTTPRequestHandler):
             # Only an owner's own launcher can work where none is bundled.
             state["link_worker_unsupported"] = "" if provider.launcher else link_provision.unsupported_platform()
             # What Ubuntu's AppArmor setting rules out: "", "downloads" or "all".
-            state["link_worker_blocked"] = link_provision.namespace_block()
+            state["link_worker_blocked"] = link_ubuntu_limit.namespace_block()
         if host:
             deferred = getattr(self.server, "link_deferred_kinds", ())
             state["link_deferred_kinds"] = [kind for kind in ("youtube", "magnet") if kind in deferred]

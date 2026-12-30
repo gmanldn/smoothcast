@@ -595,8 +595,8 @@ def _finish_setup(monkeypatch, on_ready):
 
 
 def test_link_setup_reports_actual_room_readiness(monkeypatch):
-    import link_provision
-    monkeypatch.setattr(link_provision, "namespace_block", lambda: "")  # hosted CI is Ubuntu
+    import link_ubuntu_limit
+    monkeypatch.setattr(link_ubuntu_limit, "namespace_block", lambda: "")  # hosted CI is Ubuntu
     for state, needle in (("ready", "can now download"), ("owner_off", "off in Settings"),
                           ("restart_needed", "Restart SmoothCast"), ("search_only", "search only")):
         status = _finish_setup(monkeypatch, lambda s=state: s)
@@ -613,13 +613,14 @@ def test_link_setup_reports_actual_room_readiness(monkeypatch):
 def test_ubuntu_that_refuses_downloads_is_not_offered_the_bittorrent_setup(monkeypatch):
     """The button, its refusal and the search result name one limit and no retry (#9905)."""
     import link_setup
+    import link_ubuntu_limit
     provision = link_setup.link_provision
 
-    monkeypatch.setattr(provision, "namespace_block", lambda: "downloads")
+    monkeypatch.setattr(link_ubuntu_limit, "namespace_block", lambda: "downloads")
     monkeypatch.setattr(provision.sys, "platform", "linux")
     monkeypatch.setattr(link_setup, "start_setup", lambda *a, **k: (_ for _ in ()).throw(AssertionError("started")))
     hm._link.update(state="idle", message="")
-    limit = provision.namespace_block_text("downloads")
+    limit = link_ubuntu_limit.namespace_block_text("downloads")
     status = hm.link_setup_status()
     assert status["peer_supported"] is False and status["message"].startswith("Ubuntu's AppArmor setting")
     assert hm.start_link_setup(peer=True)["error"] == f"BitTorrent setup unavailable: {limit}."

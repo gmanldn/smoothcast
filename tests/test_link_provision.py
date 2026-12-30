@@ -5,8 +5,8 @@ import subprocess
 
 import link_acquisition
 import link_provision
-import link_sandbox_probe
 import link_setup
+import link_ubuntu_limit
 import pytest
 
 from scripts.ci import deb_link_worker
@@ -27,7 +27,7 @@ def installation(monkeypatch, tmp_path):
     monkeypatch.setattr(link_provision, "wrapper_path", lambda: wrapper)
     monkeypatch.setattr(link_provision.sys, "platform", "linux")
     # Hosted CI runs on Ubuntu with its own limit on; only the Ubuntu tests below turn it on.
-    monkeypatch.setattr(link_sandbox_probe, "_USERNS_LIMIT", tmp_path / "userns")
+    monkeypatch.setattr(link_ubuntu_limit, "_USERNS_LIMIT", tmp_path / "userns")
     # The host's own /usr/sbin must never answer for a tool the test left out.
     monkeypatch.setattr(link_provision, "_ADMIN_DIRS", (str(tmp_path / "sbin"),), raising=False)
     monkeypatch.setattr(link_provision.shutil, "which", lambda name: str(bwrap) if bwrap.is_file() else None)
@@ -231,8 +231,8 @@ def ubuntu(installation, monkeypatch, tmp_path):
         ran.append(command)
         error = denied.get(os.path.basename(command[0]), "")
         return subprocess.CompletedProcess(command, 1 if error else 0, None, error.encode())
-    monkeypatch.setattr(link_provision, "_refused", {})
-    monkeypatch.setattr(link_provision.subprocess, "run", run)
+    monkeypatch.setattr(link_ubuntu_limit, "_refused", {})
+    monkeypatch.setattr(link_ubuntu_limit.subprocess, "run", run)
     return wrapper, tools, denied, ran
 
 
@@ -268,7 +268,7 @@ def test_an_earlier_peer_choice_falls_back_to_search_where_ubuntu_refuses_it(ubu
     wrapper, _, denied, _ = ubuntu
     assert link_provision.install(peer=True)[0] and link_provision.is_peer_launcher(str(wrapper))
     denied["unshare"] = UNSHARE
-    link_provision._refused.clear()
+    link_ubuntu_limit._refused.clear()
     assert not link_provision.is_peer_launcher(str(wrapper)) and link_provision.default_launcher() == ""
     assert link_provision.install() == (True, str(wrapper))
     assert link_provision.default_launcher() == str(wrapper) and not link_provision.is_peer_launcher(str(wrapper))
@@ -285,7 +285,7 @@ def test_ubuntus_limit_is_named_only_when_it_is_the_reason(ubuntu, monkeypatch, 
         (tmp_path / "userns").write_text("0\n", encoding="ascii")
     if change == "own launcher":
         monkeypatch.setenv("SMOOTHCAST_LINK_SANDBOX", "/opt/own-launcher")
-    assert link_provision.namespace_block() == "" == link_provision.unsupported_reason(peer=True)
+    assert link_ubuntu_limit.namespace_block() == "" == link_provision.unsupported_reason(peer=True)
     assert bool(ran) is (change in ("allowed", "other fault"))
 
 
