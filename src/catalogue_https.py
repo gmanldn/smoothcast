@@ -17,6 +17,7 @@ import threading
 
 from catalogue_routes import endpoint, shareable_response
 from link_egress import resolve_public
+import tls_trust
 
 MAX_BYTES = 512 * 1024
 USER_AGENT = "SmoothCast/2 (https://github.com/gmanldn/smoothcast)"
@@ -34,7 +35,7 @@ def _remaining(deadline, cancelled):
 class _PinnedHTTPS(http.client.HTTPSConnection):
     def __init__(self, host, deadline, cancelled):
         super().__init__(host, port=443, timeout=_remaining(deadline, cancelled),
-                         context=ssl.create_default_context())
+                         context=tls_trust.default_context())
         self.deadline, self.cancelled = deadline, cancelled
 
     def connect(self):

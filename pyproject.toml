@@ -844,6 +844,7 @@ py-modules = [
     "sync_session",
     "task_runtime",
     "thumb_strip",
+    "tls_trust",
     "tone_knobs",
     "torrent_arrival",
     "torrent_bandwidth",
