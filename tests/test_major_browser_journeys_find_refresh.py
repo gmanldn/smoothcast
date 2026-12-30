@@ -411,3 +411,91 @@ def test_the_page_never_says_addons_were_checked_when_none_was_asked_for_torrent
             guest.assert_clean()
     finally:
         room.close()
+
+
+def _real_addons(monkeypatch, fetch, *listing):
+    """The real addon lane over one addon that names titles and ``listing`` that list torrents."""
+    def addon(name, search, stream):
+        return {"url": f"https://{name}.example.org/manifest.json", "on": True, "manifest": {
+            "id": name, "name": name, "version": "", "search": search, "stream": stream}}
+
+    def reply(launcher, curl, url, *args, **kwargs):
+        if "/stream/" not in url:
+            return json.dumps({"metas": [{"id": "tt1727587", "name": "Sintel"}]}).encode()
+        return json.dumps({"streams": fetch(url)}).encode()
+
+    active = [addon("names", [("movie", "top")], None),
+              *(addon(name, [], {"types": ["movie"], "prefixes": []}) for name in listing)]
+    monkeypatch.setattr(la.CommandProvider, "_addon_lane", REAL_LANE)
+    monkeypatch.setattr(la.stremio_addons.Registry, "active", lambda self: list(active))
+    monkeypatch.setattr(la, "_https_fetch", reply)
+
+
+@pytest.mark.parametrize("host", [False, True], ids=["guest", "host"])
+def test_one_silent_addon_reads_as_partial_and_only_the_host_sees_the_counts(addons, monkeypatch, host):
+    """#10463: the addon that answered keeps its row; the one that did not is never called checked."""
+    from playwright.sync_api import expect
+
+    def fetch(url):
+        if "//silent." in url:
+            raise OSError("no reply")
+        return [{"infoHash": "a" * 40, "title": "Sintel 2010"}]
+
+    _real_addons(monkeypatch, fetch, "good", "silent")
+    room = _room()
+    room.server.is_host_client = lambda client: host
+    try:
+        with chromium() as browser:
+            guest = _ask(browser, room, "Ann")
+            expect(guest.page.locator("#magnetLiveSummary")).to_have_text(
+                "1 magnet result · Search incomplete · Open films: no matching title · Addons: partial")
+            expect(guest.page.locator("#magnetSearchStatus")).to_contain_text(PARTIAL)
+            expect(guest.page.locator("#magnetResults .queue-item")).to_have_count(1)
+            counts = guest.page.locator("#magnetAddonAttempts")
+            if host:
+                expect(counts).to_be_visible()
+                expect(counts).to_have_text(
+                    "3 addons on · Title lookups answered: 1 of 1 · Torrent lists answered: 1 of 2. Try again shortly. "
+                    "Test in Settings checks an addon's manifest only, not its searches.")
+            else:
+                expect(counts).to_have_count(0)
+            guest.assert_clean()
+    finally:
+        room.close()
+
+
+@pytest.mark.parametrize("answers", [True, False], ids=["addon-answers", "addon-fails"])
+def test_a_reviewed_film_can_be_copied_while_an_addon_is_still_asked_and_is_listed_once(addons, monkeypatch, answers):
+    """#10382: the built-in film does not wait for a slow addon, repeat its hash or fall with it."""
+    from playwright.sync_api import expect
+
+    film = {**OLD, "id": "b" * 40, "title": "Sintel", "source": "Fixture publisher"}
+
+    def fetch(url):
+        assert addons.release.wait(15), "test never released the addon"
+        if not answers:
+            raise OSError("no reply")
+        return [{"infoHash": film["id"], "title": "Sintel addon copy"}, {"infoHash": "a" * 40, "title": "Sintel 2010"}]
+
+    _real_addons(monkeypatch, fetch, "slow")
+    monkeypatch.setattr(la, "_WEBTORRENT_FILMS", (("Sintel", "sintel", film["id"]),))
+    monkeypatch.setattr(la.CommandProvider, "_publisher_results", lambda self, *args: ([dict(film)], True))
+    addons.release.clear()
+    room = _room()
+    try:
+        with chromium() as browser:
+            guest = _ask(browser, room, "Ann")
+            early = guest.page.locator(".find-progress-results").get_by_role("button", name="Copy magnet")
+            expect(early).to_have_count(1)
+            assert _copies(early.element_handle()) == 1
+            addons.release.set()
+            rows = guest.page.locator("#magnetResults .queue-item")
+            expect(guest.page.locator("#magnetLiveSummary")).to_have_text(
+                "2 magnet results" if answers else
+                "1 magnet result · Search incomplete · Open films: checked · Addons: incomplete")
+            expect(rows).to_have_count(2 if answers else 1)
+            expect(rows.filter(has_text="Fixture publisher")).to_have_count(1)
+            guest.assert_clean()
+    finally:
+        addons.release.set()
+        room.close()
