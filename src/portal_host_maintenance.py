@@ -55,9 +55,17 @@ def link_setup_status() -> dict:
     """Progress of the isolation setup for the Settings pane; never includes host paths."""
     import link_provision
     reason = link_provision.unsupported_reason()
+    limit = _ubuntu_limit()
     with _link_lock:
-        return {**_link, "supported": not reason,
-                "message": _link["message"] or ("Not available here: " + reason + "." if reason else "")}
+        return {**_link, "supported": not reason, "peer_supported": not reason and not limit,
+                "message": _link["message"] or ("Not available here: " + reason + "." if reason else limit)}
+
+
+def _ubuntu_limit() -> str:
+    """A sentence for a computer where Ubuntu rules out the peer worker, else empty."""
+    import link_ubuntu_limit
+    text = link_ubuntu_limit.namespace_block_text(link_ubuntu_limit.namespace_block())
+    return text + "." if text else ""
 
 
 _READINESS_TEXT = {
@@ -121,6 +129,9 @@ def start_link_setup(on_ready=None, *, peer=False, room=None) -> dict:
                 elif callable(on_ready):
                     state = on_ready()
                     text = _READINESS_TEXT.get(state, text)
+                    limit = _ubuntu_limit()
+                    if limit:  # no retry or missing tool can add downloads here
+                        text = ("Isolation qualified. " if state == "search_only" else text + " ") + limit
                 else:
                     text = ("Isolation qualified, but this room cannot report download readiness. "
                             "Restart SmoothCast on the host, then check downloads.")
@@ -474,7 +485,7 @@ async function loadUpdate(shared=false){
       d=await r.json();if(!r.ok)throw Error(d.error||"Update status is unavailable");
     }
     showUpdate(d);
-    if(d.link_setup){linkStatus.textContent=d.link_setup.message||linkStatus.textContent;linkButton.disabled=!d.link_setup.supported||d.link_setup.state==="running";if(peerButton)peerButton.disabled=linkButton.disabled}
+    if(d.link_setup){linkStatus.textContent=d.link_setup.message||linkStatus.textContent;linkButton.disabled=!d.link_setup.supported||d.link_setup.state==="running";if(peerButton)peerButton.disabled=linkButton.disabled||d.link_setup.peer_supported===false}
     if(!loaded){loaded=true;list.replaceChildren(...(d.notes&&d.notes.length?d.notes:["No release notes in this build."]).map(text=>{const li=document.createElement("li");li.textContent=text;return li}))}
     return d;
   }catch(error){upStatus.textContent=error.message||"Update status is unavailable"}
