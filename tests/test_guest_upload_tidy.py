@@ -520,6 +520,28 @@ def test_a_mesh_cache_copy_that_could_not_go_yet_is_still_owed_after_a_restart(r
     assert not cached.copy.exists() and not marker(cached.path).exists()
 
 
+def test_the_mesh_cache_copy_goes_even_when_the_fourteen_day_rule_deleted_the_upload(room, cached):
+    """A computer never left on for an hour runs no overnight check, only the start-up one."""
+    for _ in range(16):
+        room.now += DAY
+        room.restart()
+        cached.connect()
+    assert not cached.path.exists() and cached.copy.exists()
+    room.hours(1)
+    assert not cached.copy.exists() and not marker(cached.path).exists()
+
+
+def test_a_key_that_cannot_be_recorded_keeps_the_upload_for_a_later_check(room, cached, monkeypatch):
+    def full(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(tidy, "_write", full)
+    for _ in range(16):
+        room.now += DAY
+        room.restart()
+    assert cached.path.exists()
+
+
 def test_the_room_server_gives_its_uploads_the_way_to_forget_a_copy(room):
     import portal
     server = portal._PortalHTTPServer(("127.0.0.1", 0), "1234", lambda *_args: None, uploads=room.uploads)
