@@ -397,6 +397,10 @@ class UploadManager:
             found.append((upload.upload_id, upload.complete_path))
         return found
 
+    def _sweep_due(self, now: float) -> bool:
+        """An hour has passed, or the clock was set back: waiting for it to catch up could take years."""
+        return not 0 <= now - self._last_sweep < SWEEP_INTERVAL_SECONDS
+
     def sweep_stale(self, *, force: bool = False) -> None:
         """Reclaim finished uploads unused for two weeks and abandoned partials.
 
@@ -404,7 +408,7 @@ class UploadManager:
         serves instead of only at start-up. ``force`` bypasses the hourly limit.
         """
         now = self._clock()
-        if not force and now - self._last_sweep < SWEEP_INTERVAL_SECONDS:
+        if not force and not self._sweep_due(now):
             return
         if not self._lock.acquire(blocking=False):
             return  # an upload holds the lock; retry on a later request
@@ -439,7 +443,7 @@ class UploadManager:
         library it takes hundreds of milliseconds. The request path only checks
         the clock and hands the work to a background thread.
         """
-        if self._clock() - self._last_sweep < SWEEP_INTERVAL_SECONDS:
+        if not self._sweep_due(self._clock()):
             return
         with self._verify_lock:
             if self._closed or (self._sweep_thread is not None and self._sweep_thread.is_alive()):

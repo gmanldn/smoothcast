@@ -217,3 +217,21 @@ def test_an_untrusted_journal_keeps_every_old_upload(tmp_path, damage):
         log.write_bytes(log.read_bytes() + b"rubbish\n")
     manager.sweep_stale(force=True)
     assert path.exists()
+
+
+@pytest.mark.parametrize("entry", ["sweep_stale", "sweep_stale_soon"])
+def test_a_clock_set_back_does_not_stop_the_hourly_sweep(tmp_path, entry):
+    """A computer that started with a wrong, later date must not wait until that date to tidy."""
+    day = 24 * 3600
+    now = [time.time() + 400 * day]
+    manager = _manager(tmp_path, now)
+    now[0] -= 400 * day  # the network corrects the clock
+    stale = tmp_path / ("G" * 32 + ".mkv")
+    _touch(stale, 20 * day)
+    getattr(manager, entry)()
+    assert manager.wait_for_sweep()
+    assert not stale.exists()
+    late = tmp_path / ("H" * 32 + ".mkv")
+    _touch(late, 20 * day)
+    manager.sweep_stale()  # and the hourly limit counts from the corrected time
+    assert late.exists()
