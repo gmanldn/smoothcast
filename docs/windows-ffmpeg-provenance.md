@@ -2,7 +2,13 @@
 
 The Windows MSI and zip include one fixed FFmpeg build. The owner chose the GPL
 route on 29 December 2026: a build with libx264, so every PC has a software
-H.264 encoder. The build named here merges only after the owner approves it.
+H.264 encoder.
+
+**Approved for 2.9.0 by the owner on 30 December 2026:** the exact file and SHA-256
+below, the source offer in `PROVENANCE.txt` (people can ask on the project's issues
+page if a source link stops working), and the known gap described under "GPL duties".
+Any other build needs a new approval. A build with fully documented sources is to be
+looked for in 2.10.
 
 `packaging/windows-ffmpeg.lock.json` is the source of truth. A test fails if this
 page and the lock disagree.
@@ -56,8 +62,10 @@ each library's own source and offers help on request. This is not legal advice.
 
 The hosted Windows job then installs the MSI and runs
 `SmoothCastCLI --_smoothcast-media-selftest` with no other FFmpeg on PATH. It makes
-a short film, checks it and converts it with the real cast commands. The job also
-removes one tool and expects the app to name it.
+a short film, checks it and converts it with the real cast commands. The installed
+app must then deliver a film to a fake receiver (`scripts/ci/packaged_cast.py`);
+release evidence is refused without that. The job also removes one tool and expects
+the app to name it.
 
 ## Security updates
 
