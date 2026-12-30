@@ -52,7 +52,7 @@ _WIN_PATH = re.compile(r"[A-Za-z]:\\[^\s\"']*")
 _HOME_PATH = re.compile(r"~[\\/][^\s\"']*")
 _ABS_PATH = re.compile(r"(?<![\w~./])/(?:[^\s/\"']+/)+[^\s/\"']*")
 # Credentials embedded in URLs, query strings, key=value pairs and auth headers.
-_URL_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@\"']+@")
+_URL_USERINFO = re.compile(r"(?i)(?<![a-z0-9+.-])([a-z0-9+.-]+://)[^\s/@\"']+@")
 _SECRET_PAIR = re.compile(
     r"(?i)\b((?:[\w-]*(?:token|password|passwd|secret|apikey|api_key|signature|auth|credential)[\w-]*"
     r"|key|sig))([\"']?\s*[=:]\s*)(?:bearer\s+|basic\s+)?"
