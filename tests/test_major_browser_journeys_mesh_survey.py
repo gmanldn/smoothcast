@@ -45,7 +45,7 @@ def test_mesh_map_shows_all_host_survey_entries_and_only_redacted_guest_entries(
             assert survey.evaluate("n => n.parentElement.classList.contains('net-card')")
             text = page.locator("#meshLanSurveyGroups").inner_text()
             assert all(name in text for name in ("Study computer", "Lounge TV", "Bedroom Speaker", "<img src=x onerror=alert(1)>"))
-            assert "Other things this room can see" in text
+            assert "other things this room can see" in text.lower()   # the heading is shown in capitals
             assert "On the mesh" in text and "Seen on LAN" in text and "192.168.1.77" in text
             assert page.locator("#meshLanSurveyGroups img").count() == 0
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -57,7 +57,7 @@ def test_mesh_map_shows_all_host_survey_entries_and_only_redacted_guest_entries(
             page.wait_for_function("() => document.querySelector('#meshLanSurveyGroups').textContent.includes('Bedroom Speaker')")
             text = page.locator("#meshLanSurveyGroups").inner_text()
             assert all(name in text for name in ("Study computer", "Lounge TV", "Bedroom Speaker"))
-            assert "<img src=x onerror=alert(1)>" not in text and "Other things this room can see" not in text
+            assert "<img src=x onerror=alert(1)>" not in text and "other things this room can see" not in text.lower()
             assert "192.168.1." not in text and "On the mesh" in text and "Seen on LAN" in text
             assert page.locator("#meshLanSurveyGroups img").count() == 0
             guest.assert_clean()
