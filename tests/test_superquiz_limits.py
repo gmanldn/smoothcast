@@ -86,3 +86,15 @@ def test_a_stalled_question_body_is_dropped_after_a_total_budget(rig, monkeypatc
                         f"Origin: http://{rig.host}\r\nContent-Type: application/json\r\n"
                         "Content-Length: 100\r\n\r\n{").encode("ascii"))
         assert client.recv(64).startswith(b"HTTP/1.1 408")
+
+
+@pytest.mark.parametrize("token", ["\u00e9", "\ud800", "wrong"])
+def test_any_wrong_host_token_is_refused_and_never_a_server_error(rig, token):
+    room = call(rig, "POST", "/api/rooms", {"count": 1})[1]
+    path = f"/api/rooms/{room['code']}"
+    for action in ("invite", "start", "remove", "reveal", "next", "replay", "close"):
+        assert call(rig, "POST", f"{path}/{action}", {"host_token": token, "round": 1})[0] == 403, action
+    if token != "\ud800":   # a header cannot carry it
+        for read in ("", "/review"):
+            assert call(rig, "GET", path + read, X_SuperQuiz_Host=token)[0] == 403, read
+    assert call(rig, "POST", path + "/start", {"host_token": room["host_token"], "round": 1})[0] == 200
