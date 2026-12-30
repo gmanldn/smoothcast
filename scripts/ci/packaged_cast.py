@@ -48,9 +48,15 @@ def executable(target: Path, work: Path) -> Path:
     return found
 
 
-def make_film(path: Path) -> Path:
+def ffmpeg_for(program: Path) -> str:
+    """The FFmpeg shipped beside the program (Windows), else the one on PATH."""
+    bundled = program.parent / "ffmpeg" / "ffmpeg.exe"
+    return str(bundled) if bundled.is_file() else "ffmpeg"
+
+
+def make_film(path: Path, ffmpeg: str = "ffmpeg") -> Path:
     done = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
+        [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
          "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=8",
          "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=8",
          "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)],
@@ -74,7 +80,7 @@ def cast(program: Path) -> str:
     process = None
     try:
         receiver.start()
-        film = make_film(sandbox.media / "Packaged film é.mkv")
+        film = make_film(sandbox.media / "Packaged film é.mkv", ffmpeg_for(program))
         errors = sandbox.root / "daemon.err"
         with errors.open("wb") as log:
             process = subprocess.Popen([str(program), "--core"], cwd=sandbox.root,

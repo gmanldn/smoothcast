@@ -32,7 +32,7 @@ TARGETS = (WINDOWS, *DEB_TARGETS)
 DEB_STEPS = ("install", "headless", "upgrade", "settings_retained",
              "failed_upgrade_keeps_previous", "repair", "remove")
 # Required of new evidence only: the live rolling manifest may predate it (#10484).
-DEB_CAST = "cast"
+CAST = "cast"
 MSI_STEPS = ("preflight", "payload_parity", "install", "repair", "uninstall")
 MSI_UPGRADE_STEPS = ("install_fixture_a", "registered_version_a", "upgrade_to_fixture_b",
                      "registered_version_b", "downgrade_to_a_rejected", "uninstall_fixture_b")
@@ -146,7 +146,7 @@ def _package(folder: Path, target: str, version: str) -> tuple[Path, str]:
 def _windows_evidence(artifacts: Path, version: str, sha: str, sha256: str) -> list[str]:
     smoke = load(artifacts / "windows-msi-lifecycle" / "windows-msi-test-results.json")
     _bound(smoke, "windows lifecycle", source_commit=sha, version=version, sha256=sha256, result="pass")
-    _passed(smoke.get("steps"), MSI_STEPS, "windows lifecycle")
+    _passed(smoke.get("steps"), (*MSI_STEPS, CAST), "windows lifecycle")
     adverse = load(artifacts / "windows-msi-adverse-evidence" / "windows-msi-adverse-results.json")
     _bound(adverse, "windows adverse", commit=sha, version=version, sha256=sha256, ok=True)
     # The upgrade pair are fixtures of the same payload, so only the commit and version bind.
@@ -156,14 +156,14 @@ def _windows_evidence(artifacts: Path, version: str, sha: str, sha256: str) -> l
     steps = {row.get("name"): row.get("status") for row in rows if isinstance(row, dict)} \
         if isinstance(rows, list) else {}
     _passed(steps, MSI_UPGRADE_STEPS, "windows upgrade")
-    return [*MSI_STEPS, *MSI_UPGRADE_STEPS]
+    return [*MSI_STEPS, CAST, *MSI_UPGRADE_STEPS]
 
 
 def _deb_evidence(folder: Path, target: str, version: str, sha: str, sha256: str) -> list[str]:
     report = load(folder / "deb-lifecycle.json")
     _bound(report, target, schema=DEB_SCHEMA, target=target, commit=sha, version=version,
            sha256=sha256, ok=True)
-    steps = (*DEB_STEPS, DEB_CAST)
+    steps = (*DEB_STEPS, CAST)
     _passed(report.get("steps"), steps, target)
     return list(steps)
 
@@ -220,8 +220,8 @@ def validate(manifest: object) -> dict:
         if type(entry.get("size")) is not int or entry["size"] <= 0:
             raise Refused(f"{target}: size is not positive")
         needed = {*MSI_STEPS, *MSI_UPGRADE_STEPS} if target == WINDOWS else set(DEB_STEPS)
-        if target != WINDOWS and manifest["channel"] == EVIDENCE:
-            needed.add(DEB_CAST)
+        if manifest["channel"] == EVIDENCE:
+            needed.add(CAST)
         recorded = entry.get("lifecycle")
         if not isinstance(recorded, list) or not needed <= {str(name) for name in recorded}:
             raise Refused(f"{target}: lifecycle coverage is incomplete")

@@ -123,3 +123,72 @@ def test_capability_check_names_the_exact_missing_feature():
     assert s.check_capabilities(ver, enc.replace("libx264", "libx265"), fil.replace("subtitles", "ass")) == ["encoder: libx264", "filter: subtitles"]
     assert s.check_capabilities("ffmpeg version 4.4.2", enc, fil) == ["version: 4 < 5"] and s.check_capabilities("garbage", enc, fil) == ["version: unreadable"]
     assert s.parse_major("ffprobe version n7.0.1") == 7
+
+
+def pinned(files, **kw):
+    """A lock like the checked-in one: renamed licence, repository notices and a digest for every file."""
+    blob = make_zip(files)
+    notices = {"THIRD_PARTY_NOTICES.txt": b"n", "PROVENANCE.txt": b"p"}
+    staged = {Path(name).name: data for name, data in files.items() if name.endswith(".exe")}
+    staged.update({"LICENSE.txt": files["x/LICENSE"], **notices})
+    return blob, lock_for(blob, dlls=[], rename={"LICENSE": "LICENSE.txt"},
+                          files={n: hashlib.sha256(d).hexdigest() for n, d in staged.items()}, **kw), notices
+
+
+UPSTREAM = {"x/bin/ffmpeg.exe": pe(), "x/bin/ffprobe.exe": pe(), "x/bin/ffplay.exe": pe(), "x/LICENSE": b"gpl", "x/doc/a.html": b"d"}
+
+
+def test_every_staged_file_is_checked_against_its_own_digest(tmp_path):
+    blob, lock, notices = pinned(UPSTREAM)
+    dest = tmp_path / "ffmpeg"
+    assert s.stage(blob, lock, dest, notices) == sorted(lock["files"])
+    assert s.check_staged(dest, lock) == []
+    with pytest.raises(s.StageError, match="differs from the lock: PROVENANCE.txt"):
+        s.stage(blob, lock, tmp_path / "other", {**notices, "PROVENANCE.txt": b"changed"})
+    assert not (tmp_path / "other").exists()
+    with pytest.raises(s.StageError, match="missing notice"):
+        s.stage(blob, lock, tmp_path / "other", {"PROVENANCE.txt": b"p"})
+    (dest / "ffplay.exe").unlink()
+    (dest / "ffprobe.exe").write_bytes(b"changed")
+    (dest / "stray.dll").write_bytes(b"x")
+    assert s.check_staged(dest, lock) == ["missing: ffplay.exe", "not in the lock: stray.dll", "differs from the lock: ffprobe.exe"]
+    assert s.check_staged(tmp_path / "gone", lock) == ["the ffmpeg folder is missing"]
+
+
+class Answer(io.BytesIO):
+    def __init__(self, data, status=200, url="https://cdn.example.invalid/ff.zip"):
+        super().__init__(data)
+        self.status, self.url = status, url
+
+    def geturl(self):
+        return self.url
+
+
+def test_download_returns_only_the_locked_bytes():
+    blob, lock, _notices = pinned(UPSTREAM)
+    waits = []
+    answers = iter([OSError("reset"), Answer(b"short"), Answer(blob)])
+
+    def opener(request, timeout):
+        assert request.full_url == lock["url"] and timeout
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    assert s.fetch(lock, opener=opener, sleep=waits.append) == blob and waits == [5, 10]
+    for bad, why in ((lambda: Answer(blob + b"x"), "size"), (lambda: Answer(blob[:-1] + b"?"), "SHA-256"),
+                     (lambda: Answer(blob, status=206), "206"), (lambda: Answer(blob, url="http://cdn.example.invalid/ff.zip"), "unexpected")):
+        with pytest.raises(s.StageError, match=why):
+            s.fetch(lock, opener=lambda *a, make=bad, **k: make(), sleep=lambda _s: None)
+
+
+def test_command_stages_a_supplied_archive_or_fails_without_leaving_files(tmp_path, monkeypatch, capsys):
+    blob, lock, notices = pinned(UPSTREAM)
+    monkeypatch.setattr(s, "load_lock", lambda: lock)
+    monkeypatch.setattr(s, "repo_notices", lambda _lock: notices)
+    archive, out = tmp_path / "ff.zip", tmp_path / "build" / "ffmpeg"
+    archive.write_bytes(blob)
+    assert s.main(["--archive", str(archive), "--out", str(out)]) == 0 and s.check_staged(out, lock) == []
+    archive.write_bytes(blob[:-1])
+    assert s.main(["--archive", str(archive), "--out", str(tmp_path / "bad")]) == 1
+    assert "size does not match" in capsys.readouterr().err and not (tmp_path / "bad").exists()
