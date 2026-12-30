@@ -68,7 +68,19 @@ def test_a_first_time_host_connects_prowlarr_from_an_empty_page(prowlarr_app, pr
                 described_by = (page.locator("#" + field).get_attribute("aria-describedby") or "").split()
                 for help_id in help_ids:
                     assert help_id in described_by
-                    assert page.locator("#" + help_id).is_visible()
+                    if help_id != "indexerAddressNote":
+                        assert page.locator("#" + help_id).is_visible()
+            # How safe the key is on its way depends on the address: nothing is claimed until one is typed.
+            note = page.locator("#indexerAddressNote")
+            assert note.text_content() == "" and not note.is_visible()
+            for address, said in (
+                    ("http://192.168.1.20:9696", "This is fine on your own home network. The key is sent without encryption, "
+                                                 "so do not use it on a shared or public network."),
+                    ("http://localhost:9696", "Prowlarr is on this computer, so the key never leaves it.")):
+                page.locator("#indexerAddress").fill(address)               # typing sends nothing; only the button does
+                assert note.is_visible() and note.inner_text() == said
+            page.locator("#indexerAddress").fill("")
+            assert note.text_content() == "" and not note.is_visible()
             assert "The address your browser shows when Prowlarr is open." in page.locator("#indexerAddressHelp").inner_text()
             assert "copy the box called API Key." in page.locator("#indexerKeyHelp").inner_text()
             assert "Example: Living room computer" in page.locator("#indexerNameHelp").inner_text()
