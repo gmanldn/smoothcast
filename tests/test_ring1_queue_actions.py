@@ -1396,7 +1396,7 @@ def test_smartfind_starts_both_provider_requests_without_waiting_for_local_or_ot
     mag = JS.index('const input=$("findInput"),button=$("magnetSearch")')
     # Includes the page's own More-button reset and result invalidation, not stand-ins.
     youtube_request = excerpt("  function showMore(label,busy){", "  async function drain(){", yt)
-    magnet_request = excerpt("  function request(){", "  const groupOpen=", mag)
+    magnet_request = excerpt("  function request(repeat){", "  const groupOpen=", mag)
     yt_listeners = excerpt('  search.addEventListener("click",()=>request());', "\n})();", yt)
     mag_listeners = excerpt('  input.addEventListener("input",invalidate);', "\n})();", mag)
     setup_hint = js_slice.functions(JS, "needsStreamAddon", "addonHint")

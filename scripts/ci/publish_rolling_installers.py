@@ -163,8 +163,10 @@ def publish(github: Any, manifest: dict, artifacts: Path, repo: str) -> str:
     """Make this run live if it is newer; otherwise leave everything alone."""
     release = checked_release(github)
     current = parse_body(release.get("body"))
-    if ri.advance(current, manifest) is not manifest:
+    selected = ri.advance(current, manifest)
+    if selected is current:
         return f"kept {current['version']}; {manifest['version']} is not newer"  # type: ignore[index]
+    manifest = selected
     _upload_packages(github, release["id"], manifest, artifacts)
     _replace_manifest(github, release, manifest, repo)
     prune(github, release["id"], manifest["version"])

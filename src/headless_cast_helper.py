@@ -18,6 +18,7 @@ import time
 
 from cast_connect_retry import (CONNECT_DEADLINE_S, CONNECT_WAIT_S, connect_with_one_retry,
                                 load_and_await, reply_data, retry_while_connecting)
+import frozen_runtime
 from media_worker_reservation import canonical_cast_uuid
 import paths
 
@@ -52,8 +53,8 @@ def recovery_command(address, device, guard):
         if used or args[:3] != ["-d", device, "cast"]:
             raise RuntimeError("recovery LOAD route refused")
         used = True
-        return [sys.executable, str(Path(__file__).resolve()), address,
-                "--sc-recovery-guard", encoded, *args]
+        return frozen_runtime.cast_helper_command(
+            Path(__file__).resolve(), [address, "--sc-recovery-guard", encoded, *args])
 
     return build
 

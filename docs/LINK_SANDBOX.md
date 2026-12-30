@@ -133,6 +133,29 @@ run the authorised seeded fixture below for that evidence. Native results
 must be recorded on the actual service host; the offline policy tests are
 not substitutes.
 
+## Installed Debian and Ubuntu packages
+
+A `.deb` carries both launchers and the two modules they import in
+`/usr/lib/smoothcast/_internal/sandbox`, owned by root. The packaged program is
+not a Python interpreter, so they run on `/usr/bin/python3` (3.10 or newer,
+root-owned), never on a Python found through `PATH`, and ignore `PYTHON*`
+settings and the user's site folder. The launcher policy and the isolation test
+are the same as for a source install. A new package, or a change to any of these
+files or to the system Python, needs a new qualification.
+
+The tools are `Recommends`: `sudo apt install ./<file>.deb` installs them, and
+casting still installs with `--no-install-recommends`. Nothing is switched on:
+the host still presses **Set up BitTorrent worker (Linux)** in Settings →
+Maintenance.
+
+Ubuntu sets `kernel.apparmor_restrict_unprivileged_userns=1`. In hosted runs of
+the installed packages, Debian 13 qualified both launchers. Ubuntu 26.04
+qualified only the HTTPS one (magnet search), and Ubuntu 24.04 neither. The app
+then says so and stays off. Do not turn that setting off to get round it.
+
+Windows and macOS have no bundled launcher, so magnet search and downloads are
+not available there yet.
+
 ## Not covered (still the launcher's and your responsibility)
 the probe tests IPv4/IPv6 loopback, one private-LAN listener, the cloud metadata
 address and a home canary, but not arbitrary private/link-local IPv6 ranges,

@@ -31,6 +31,8 @@ DEB_TARGETS = ("debian-13", "ubuntu-26.04", "ubuntu-24.04")
 TARGETS = (WINDOWS, *DEB_TARGETS)
 DEB_STEPS = ("install", "headless", "upgrade", "settings_retained",
              "failed_upgrade_keeps_previous", "repair", "remove")
+# Required of new evidence only: the live rolling manifest may predate it (#10484).
+CAST = "cast"
 MSI_STEPS = ("preflight", "payload_parity", "install", "repair", "uninstall")
 MSI_UPGRADE_STEPS = ("install_fixture_a", "registered_version_a", "upgrade_to_fixture_b",
                      "registered_version_b", "downgrade_to_a_rejected", "uninstall_fixture_b")
@@ -144,7 +146,7 @@ def _package(folder: Path, target: str, version: str) -> tuple[Path, str]:
 def _windows_evidence(artifacts: Path, version: str, sha: str, sha256: str) -> list[str]:
     smoke = load(artifacts / "windows-msi-lifecycle" / "windows-msi-test-results.json")
     _bound(smoke, "windows lifecycle", source_commit=sha, version=version, sha256=sha256, result="pass")
-    _passed(smoke.get("steps"), MSI_STEPS, "windows lifecycle")
+    _passed(smoke.get("steps"), (*MSI_STEPS, CAST), "windows lifecycle")
     adverse = load(artifacts / "windows-msi-adverse-evidence" / "windows-msi-adverse-results.json")
     _bound(adverse, "windows adverse", commit=sha, version=version, sha256=sha256, ok=True)
     # The upgrade pair are fixtures of the same payload, so only the commit and version bind.
@@ -154,15 +156,16 @@ def _windows_evidence(artifacts: Path, version: str, sha: str, sha256: str) -> l
     steps = {row.get("name"): row.get("status") for row in rows if isinstance(row, dict)} \
         if isinstance(rows, list) else {}
     _passed(steps, MSI_UPGRADE_STEPS, "windows upgrade")
-    return [*MSI_STEPS, *MSI_UPGRADE_STEPS]
+    return [*MSI_STEPS, CAST, *MSI_UPGRADE_STEPS]
 
 
 def _deb_evidence(folder: Path, target: str, version: str, sha: str, sha256: str) -> list[str]:
     report = load(folder / "deb-lifecycle.json")
     _bound(report, target, schema=DEB_SCHEMA, target=target, commit=sha, version=version,
            sha256=sha256, ok=True)
-    _passed(report.get("steps"), DEB_STEPS, target)
-    return list(DEB_STEPS)
+    steps = (*DEB_STEPS, CAST)
+    _passed(report.get("steps"), steps, target)
+    return list(steps)
 
 
 def package_path(artifacts: Path, target: str, version: str, sha: str) -> Path:
@@ -217,15 +220,24 @@ def validate(manifest: object) -> dict:
         if type(entry.get("size")) is not int or entry["size"] <= 0:
             raise Refused(f"{target}: size is not positive")
         needed = {*MSI_STEPS, *MSI_UPGRADE_STEPS} if target == WINDOWS else set(DEB_STEPS)
+        if manifest["channel"] == EVIDENCE:
+            needed.add(CAST)
         recorded = entry.get("lifecycle")
         if not isinstance(recorded, list) or not needed <= {str(name) for name in recorded}:
             raise Refused(f"{target}: lifecycle coverage is incomplete")
     attempt = manifest["last_attempt"]
-    if not isinstance(attempt, dict) or attempt.get("result") not in {"qualified", "failed"}:
+    if not isinstance(attempt, dict) or attempt.get("result") not in ("qualified", "failed"):
         raise Refused("manifest does not record its last attempt")
-    version_key(attempt.get("version"))
+    attempt_version = version_key(attempt.get("version"))
     _sha(attempt.get("source_sha"))
     _when(attempt.get("at"))
+    if not isinstance(attempt.get("run_url"), str) or not _RUN_URL.fullmatch(attempt["run_url"]):
+        raise Refused("last attempt does not link its run")
+    if attempt["result"] == "qualified":
+        _bound(attempt, "qualified attempt", version=version, source_sha=manifest["source_sha"],
+               run_url=manifest["run_url"], at=manifest["qualified_at"])
+    elif manifest["channel"] != CHANNEL or attempt_version <= version_key(version):
+        raise Refused("failed attempt must be newer than the live rolling packages")
     return manifest
 
 
@@ -234,6 +246,8 @@ def advance(current: dict | None, candidate: dict) -> dict:
     for manifest in (candidate, current):
         if manifest is not None:
             _bound(validate(manifest), "rolling manifest", channel=CHANNEL)
+    if candidate["last_attempt"]["result"] != "qualified":
+        raise Refused("publication candidate must record its own qualified attempt")
     if current is None:
         return candidate
     old, new = version_key(current["version"]), version_key(candidate["version"])
@@ -245,6 +259,10 @@ def advance(current: dict | None, candidate: dict) -> dict:
         if identity(current) != identity(candidate):
             raise Refused(f"{candidate['version']} is already published from other bytes or commit")
         return current
+    # Advance the qualified packages without hiding a later failed build.
+    latest = current["last_attempt"]
+    if latest["result"] == "failed" and version_key(latest["version"]) > version_key(candidate["last_attempt"]["version"]):
+        return validate({**candidate, "last_attempt": dict(latest)})
     return candidate
 
 

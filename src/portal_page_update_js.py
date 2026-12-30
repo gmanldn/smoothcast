@@ -293,27 +293,72 @@ JS = r"""(function(){
 (()=>{
   const key="sc_reload_draft_v1",find=$("findInput");
   let restored=null,read=false;
+  // One interrupted Find search is repeated once by the page that replaces this one. Only
+  // reads are noted here. "asked" is what this page still waits for; "resume" is what the
+  // last page left. A repeat is never noted, so it can neither be saved nor repeated again.
+  const KEEP_MS=600000,SOURCES=["magnet","youtube"];
+  let asked=null,resume=null,expiry,leaving=false;
+  const onFind=()=>location.hash==="#findPanel";
+  const recent=at=>Number.isFinite(at)&&Date.now()>=at&&Date.now()-at<KEEP_MS;
+  const drop=()=>{try{sessionStorage.removeItem(key)}catch(_){}};
+  const dropIn=ms=>{clearTimeout(expiry);expiry=setTimeout(drop,ms)};
+  // Nobody may sign in again on this page: the words still go away on time.
+  try{
+    const left=JSON.parse(sessionStorage.getItem(key)||"null");
+    if(left){if(Number.isFinite(left.saved)&&!recent(left.saved))drop();else dropIn(KEEP_MS-(Date.now()-left.saved)||KEEP_MS)}
+  }catch(_){}
+  const forgetFind=()=>{asked=resume=null};
+  find?.addEventListener?.("input",forgetFind);
+  find?.addEventListener?.("sc-find-submit",forgetFind);
+  window.scFindStarted=(source,q)=>{
+    if(asked?.q!==q)asked={q,from:new Set()};
+    asked.from.add(source);asked.at=Date.now();
+  };
+  window.scFindSettled=source=>{if(!stalePage)asked?.from.delete(source)};
+  // What a search says while its page is out of date; empty means show the real error.
+  window.scFindHeld=()=>!stalePage&&!leaving?"":!leaving&&reloadBlocked()?
+    "SmoothCast was updated. This page refreshes by itself when your playback, transfer or unsaved changes are finished.":
+    "Waiting for this page to refresh…";
+  window.scResumeFind=()=>{
+    if(!resume||!csrf||stalePage)return;
+    const {q,at,from,begun}=resume;resume=null;
+    if(!recent(at)||!onFind()||find.value.trim()!==q)return;
+    // Just after a restart the host may not offer YouTube yet; a later status asks again.
+    const wanted=from.filter(source=>!window.findSourceOff?.(source)),
+      ready=wanted.filter(source=>source!=="youtube"||(linkCapabilities.youtube_search??linkCapabilities.youtube)),
+      later=wanted.filter(source=>!ready.includes(source));
+    if(ready.length&&!begun)find.dispatchEvent(new Event("sc-find-submit"));
+    if(later.length)resume={q,at,from:later,begun:begun||ready.length>0};
+    for(const source of ready)find.dispatchEvent(new Event("sc-find-resume-"+source));
+  };
   const dirty=new Set();
   window.scMarkDraft=control=>{if(control)dirty.add(control)};
   window.scDraftSaved=control=>dirty.delete(control);
   document.addEventListener("input",event=>{
     const t=event.target;
+    // A typed list is a draft until it is emptied or searched; it stays in its box after that.
+    if(t?.id==="findListText"){if(t.value.trim())window.scMarkDraft(t);else window.scDraftSaved(t)}
     // Navigation is not a pending write; a link draft is tracked by its actual value.
     if(t?.matches?.('#advancedPanel input,#advancedPanel select,#advancedPanel textarea')&&
         !["settingsFilter","settingsGroupSelect","linkInput","hostAccessPin"].includes(t.id))window.scMarkDraft(t);
   });
-  window.scHasDrafts=()=>dirty.size>0||!!$("linkInput")?.value?.trim()||!!$("liveLinkInput")?.value?.trim();
-  window.scSaveDrafts=()=>{
+  window.scHasDrafts=()=>dirty.size>0||["linkInput","liveLinkInput","projectCreateName"].some(id=>!!$(id)?.value?.trim());
+  // Only a page that really reloads hands its search on; other callers may stay.
+  window.scSaveDrafts=(reloading=false)=>{
+    leaving=reloading===true;
+    const again=leaving&&asked?.from.size&&recent(asked.at)&&onFind()&&find.value.trim()===asked.q;
     try{sessionStorage.setItem(key,JSON.stringify({find:(find?.value||"").slice(0,512),
-      hash:location.hash,scroll:Math.max(0,window.scrollY||0)}))}catch(_){}
+      hash:location.hash,scroll:Math.max(0,window.scrollY||0),saved:Date.now(),
+      ...(again?{again:{at:asked.at,from:[...asked.from]}}:{})}));dropIn(KEEP_MS)}catch(_){}
   };
   window.scRestoreDrafts=()=>{
     if(read)return;read=true;
     try{
       const value=JSON.parse(sessionStorage.getItem(key)||"null");sessionStorage.removeItem(key);
-      if(!value||value.hash!==location.hash)return;
+      if(!value||value.hash!==location.hash||(Number.isFinite(value.saved)&&!recent(value.saved)))return;
       restored=value;
-      if(find&&typeof value.find==="string"&&value.find){find.value=value.find.slice(0,512);find.dispatchEvent(new Event("input"))}
+      if(find&&typeof value.find==="string"&&value.find){find.value=value.find.slice(0,512);find.dispatchEvent(new Event("input"));
+        if(Array.isArray(value.again?.from))resume={q:find.value.trim(),at:value.again.at,from:SOURCES.filter(name=>value.again.from.includes(name))}}
     }catch(_){}
   };
   window.scRestoreScroll=()=>{

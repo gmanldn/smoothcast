@@ -296,7 +296,7 @@ def test_results_never_scroll_another_pane(viewport):
         _smartfind(page)
         _count(page, PROVISIONAL, 24)
         ann.open("queuePanel")
-        page.wait_for_function("document.querySelectorAll('#queuePanel [data-queue-id]').length >= 20")
+        page.wait_for_function("() => document.querySelectorAll('#queuePanel [data-queue-id]').length >= 20")
         page.evaluate("window.scrollTo(0, 500)")
         _watch_scroll(page)
         place = page.evaluate("window.scrollY")
@@ -352,3 +352,26 @@ def test_repeating_a_search_never_lists_a_result_twice(viewport):
         _count(page, LIBRARY, 7)
         _shown_once(page, 25)
         assert _counts(page)[:3] == [7, 10, 3]
+
+
+@pytest.mark.parametrize("viewport", VIEWPORTS)
+def test_a_library_search_that_starts_late_never_moves_the_row_being_read(viewport):
+    """#10477: magnet results can be on screen before the typing delay starts the library search."""
+    sources = Sources([QUERY])
+    with _find(sources, viewport) as ann:
+        page = ann.page
+        page.evaluate("""() => {
+            const real = window.setTimeout;
+            window.heldStarts = [];
+            window.setTimeout = (run, ms, ...rest) =>
+                ms === 120 ? (window.heldStarts.push(run), 0) : real(run, ms, ...rest);
+        }""")
+        page.locator("#findInput").fill(QUERY)
+        page.locator("#magnetSearch").click()
+        page.mouse.move(1, 1)
+        _count(page, PROVISIONAL, 24)
+        assert page.locator("#findStatus").inner_text() == "", "the library search has not started"
+        place = _read(page, PROVISIONAL, 9)
+        assert page.evaluate("window.heldStarts.splice(0).map(run => run()).length") >= 1
+        page.locator("#findStatus").filter(has_text="Searching shared libraries").wait_for(timeout=8000)
+        _held(page, place, "the late library search")

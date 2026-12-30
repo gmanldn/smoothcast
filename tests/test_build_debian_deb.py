@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from scripts.ci.build_debian_deb import build
+from scripts.ci.build_debian_deb import RECOMMENDS, build
 
 _OS_RELEASE = Path("/etc/os-release")
 _OS_TEXT = _OS_RELEASE.read_text(encoding="utf-8") if _OS_RELEASE.is_file() else ""
@@ -57,7 +57,7 @@ def test_native_package_metadata_and_layout(inputs, tmp_path):
     assert checksum.read_text(encoding="ascii") == f"{expected}  {result.name}\n"
     for field, expected in (("Package", "smoothcast"), ("Version", "2.8.0"),
                             ("Architecture", "amd64"), ("Depends", "ffmpeg, libc6"),
-                            ("Build-Target", _TARGET)):
+                            ("Recommends", RECOMMENDS), ("Build-Target", _TARGET)):
         actual = subprocess.check_output(["dpkg-deb", "-f", str(result), field], text=True)
         assert actual.strip() == expected
     extracted = tmp_path / "extracted"

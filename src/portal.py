@@ -31,6 +31,7 @@ import actions
 import api_spec
 import lan_guard
 import lan_interfaces
+import link_provision
 import latency_stats
 import cast_first_paint
 import portal_upload_reuse
@@ -1477,6 +1478,8 @@ class _Handler(BaseHTTPRequestHandler):
                        "isolation": bool(provider.launcher)}
                 for kind in ("youtube", "magnet")
             }
+            # Only an owner's own launcher can work where none is bundled.
+            state["link_worker_unsupported"] = "" if provider.launcher else link_provision.unsupported_platform()
         if host:
             deferred = getattr(self.server, "link_deferred_kinds", ())
             state["link_deferred_kinds"] = [kind for kind in ("youtube", "magnet") if kind in deferred]

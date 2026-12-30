@@ -98,6 +98,10 @@ def test_matrix_really_uninstalls_and_checks_registration(tmp_path, monkeypatch)
     monkeypatch.setenv("SystemRoot", str(windows))
     appdata = tmp_path / "appdata"
     monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    media = tmp_path / "local" / "Programs" / "smoothcast" / "ffmpeg"
+    lock = {"files": {"ffmpeg.exe": hashlib.sha256(b"locked").hexdigest()}}
+    monkeypatch.setattr(matrix.stage_windows_ffmpeg, "load_lock", lambda: lock)
     a, b = tmp_path / "a.msi", tmp_path / "b.msi"
     a.write_bytes(b"fixture A")
     b.write_bytes(b"fixture B")
@@ -110,6 +114,12 @@ def test_matrix_really_uninstalls_and_checks_registration(tmp_path, monkeypatch)
     def installer(argv, *, timeout):
         calls.append(argv[1])
         commands.append(argv)
+        if argv[1] == "/x":
+            (media / "ffmpeg.exe").unlink()
+            media.rmdir()
+        elif len(calls) < 3:
+            media.mkdir(parents=True, exist_ok=True)
+            (media / "ffmpeg.exe").write_bytes(b"locked")
         if len(calls) == 3:
             Path(argv[-1]).write_text("A newer SmoothCast is already installed.", encoding="utf-16")
             raise matrix.InstallerError("Windows Installer failed (1603)")
@@ -126,6 +136,22 @@ def test_matrix_really_uninstalls_and_checks_registration(tmp_path, monkeypatch)
     assert all(Path(command[-1]).is_absolute() for command in commands)
     assert next(registrations, None) is None
     assert not appdata.exists()  # the disposable settings sentinel and dirs are restored
+
+
+def test_upgrade_checks_the_installed_ffmpeg_folder(tmp_path, monkeypatch):
+    lock = {"files": {"ffmpeg.exe": hashlib.sha256(b"locked").hexdigest()}}
+    monkeypatch.setattr(matrix.stage_windows_ffmpeg, "load_lock", lambda: lock)
+    media = tmp_path / "ffmpeg"
+    with pytest.raises(matrix.UpgradeError, match="folder is missing"):
+        matrix._assert_media(media, installed=True)
+    media.mkdir()
+    (media / "ffmpeg.exe").write_bytes(b"old version")
+    with pytest.raises(matrix.UpgradeError, match="differs from the lock: ffmpeg.exe"):
+        matrix._assert_media(media, installed=True)
+    with pytest.raises(matrix.UpgradeError, match="left the ffmpeg folder"):
+        matrix._assert_media(media, installed=False)
+    (media / "ffmpeg.exe").write_bytes(b"locked")
+    matrix._assert_media(media, installed=True)
 
 
 def write_checksum(path):

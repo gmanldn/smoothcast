@@ -19,6 +19,14 @@ BUILD_COMMIT = ROOT / "build" / "pyinstaller" / "build_commit.txt"
 if not BUILD_COMMIT.is_file():
     raise FileNotFoundError(f"Build commit missing: {BUILD_COMMIT}; use scripts/build_release.py")
 
+# The isolated link worker runs on the system Python: plain files, apart from the
+# bundle's modules, laid out as the launchers expect (src/link_provision.py). Linux only.
+SANDBOX = [
+    (str(ROOT / folder / name), "sandbox/" + folder)
+    for folder, name in (("scripts", "link_sandbox_bwrap.py"), ("scripts", "link_sandbox_peer.py"),
+                         ("src", "link_egress.py"), ("src", "task_runtime.py"))
+] if sys.platform.startswith("linux") else []
+
 catt_datas, catt_binaries, catt_modules = collect_all("catt")
 ytdlp_datas, ytdlp_binaries, ytdlp_modules = collect_all("yt_dlp")
 
@@ -32,6 +40,7 @@ a = Analysis(
         (str(ROOT / "src" / "smoothcast_assets" / "local.cast-control.png"), "smoothcast_assets"),
         (str(ROOT / "data" / "cast-control.png"), "data"),
         (str(BUILD_COMMIT), "."),
+        *SANDBOX,
         *catt_datas,
         *ytdlp_datas,
     ],
@@ -42,6 +51,9 @@ a = Analysis(
         # MPRIS uses lazy D-Bus imports and is supported on Linux only.
         *(collect_submodules("dbus_fast") if sys.platform == "linux" else []),
         "portal",
+        # Loaded by name at run time, so PyInstaller cannot see them. Without
+        # subtitle_upload no packaged build can start a cast.
+        "portal_cover_route", "subtitle_cues", "subtitle_upload",
         # The install-state store uses stdlib sqlite3. Keep its native module
         # in every frozen OS payload instead of relying on host Python.
         "sqlite3",

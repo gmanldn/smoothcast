@@ -671,6 +671,70 @@ def test_enlarged_text_never_scrolls_a_desktop_room_sideways(server):
             browser.close()
 
 
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+def test_the_masthead_holds_the_widest_common_system_font(server, tmp_path):
+    """#10477: many Linux desktops show DejaVu Sans, an eighth wider than Noto Sans.
+
+    Chromium gets only DejaVu where it is installed; elsewhere the machine's own fonts are measured.
+    """
+    from playwright.sync_api import sync_playwright
+
+    env = dict(os.environ)
+    fonts = Path("/usr/share/fonts/truetype/dejavu")
+    if fonts.is_dir():
+        config = tmp_path / "fonts.conf"
+        config.write_text(f'<?xml version="1.0"?><fontconfig><dir>{fonts}</dir>'
+                          f"<cachedir>{tmp_path / 'cache'}</cachedir>"
+                          '<include ignore_missing="yes">/etc/fonts/conf.d</include></fontconfig>', encoding="utf-8")
+        env["FONTCONFIG_FILE"] = str(config)
+    cases = [(200, width, [], "") for width in (320, 360, 379, 390, 411, 430, 560, 561, 680, 760)]
+    cases += [(percent, width, ["updateBtn", "barNow"], "")
+              for percent in (125, 150, 200) for width in (961, 1200, 1300, 1440)]
+    cases += [(100, width, ["updateBtn", "barTransfers", "barNow"], ".05em") for width in (961, 1024)]
+    wrong = []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"], env=env)
+        try:
+            page = browser.new_page(java_script_enabled=False, service_workers="block", reduced_motion="reduce")
+            page.goto(f"http://127.0.0.1:{server.server_address[1]}/", wait_until="domcontentloaded")
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                const dashboard = document.getElementById("dashboard");
+                dashboard.hidden = false;
+                dashboard.setAttribute("data-room-blade", "queuePanel");
+                document.getElementById("updateBtn").textContent = "Update available";
+                document.getElementById("barTransferCount").textContent = "2 transfers";
+                document.getElementById("barTransferProgress").textContent = "12 MB/s";
+                document.getElementById("barNowTitle").textContent = "A long currently playing title";
+                document.head.append(Object.assign(document.createElement("style"), {id: "spacing"}));
+            }""")
+            for percent, width, shown, spacing in cases:
+                page.set_viewport_size({"width": width, "height": 900})
+                result = page.evaluate("""([percent, shown, spacing]) => {
+                    document.documentElement.style.fontSize = percent + "%";
+                    document.getElementById("spacing").textContent =
+                        spacing && `#appBar *{letter-spacing:${spacing}!important}`;
+                    for (const id of ["updateBtn", "barTransfers", "barNow"])
+                        document.getElementById(id).hidden = !shown.includes(id);
+                    const bar = document.getElementById("appBar"), root = document.documentElement;
+                    const title = document.createRange();
+                    title.selectNodeContents(bar.querySelector("h1"));
+                    return {sideways: root.scrollWidth - root.clientWidth,
+                        underDonate: title.getBoundingClientRect().right
+                            - document.getElementById("donateButton").getBoundingClientRect().left,
+                        tooTall: bar.querySelector(".brand").getBoundingClientRect().height
+                            - bar.getBoundingClientRect().height};
+                }""", [percent, shown, spacing])
+                if (result["sideways"] > 0 or (not shown and result["underDonate"] > 1)
+                        or (width <= 760 and result["tooTall"] > 0)):
+                    wrong.append((percent, width, shown, result))
+        finally:
+            browser.close()
+    assert not wrong, wrong
+
+
 def test_room_home_uses_shared_electric_glass_without_repainting_status():
     from portal_page_finish_css import CSS
 

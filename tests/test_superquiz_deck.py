@@ -111,14 +111,14 @@ def test_the_deck_climbs_in_difficulty_and_rotates_topics():
 def test_room_after_room_draws_different_questions_until_the_catalogue_runs_out():
     size = questions.catalogue_size()
     seen: set = set()
-    games = size // 12
-    for _ in range(games):
-        gathered = questions.gather_questions(None, 12)
+    # Ordinary rooms first, then big ones (dealing costs the same whatever the size), then ordinary to the end.
+    while size - len(seen) >= 12:
+        wanted = 120 if len(seen) >= 480 and size - len(seen) >= 240 else 12
+        gathered = questions.gather_questions(None, wanted)
         marks = questions._room_origin_signatures(gathered)
-        assert len(gathered) == 12 and not (marks & seen)                # nothing from an earlier game
+        assert len(gathered) == len(marks) == wanted and not (marks & seen)  # nothing from an earlier game
         seen |= marks
         questions.remember_asked(gathered)
-    assert len(seen) == games * 12
     leftover = size - len(seen)
     again = questions.gather_questions(None, 12)
     fresh = len(questions._room_origin_signatures(again) - seen)

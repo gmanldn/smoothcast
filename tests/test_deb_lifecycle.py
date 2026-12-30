@@ -80,7 +80,7 @@ class FakeHost:
             return done()
         if args[0] == "dpkg-deb":
             tree = Path(args[-2])
-            files = {str(p.relative_to(tree)): p.read_text() for p in tree.rglob("*")
+            files = {p.relative_to(tree).as_posix(): p.read_text() for p in tree.rglob("*")
                      if p.is_file() and p.parent.name != "DEBIAN"}
             Path(args[-1]).write_text(json.dumps(
                 {"control": (tree / "DEBIAN/control").read_text(), "files": files}))
@@ -106,6 +106,9 @@ class FakeHost:
         if args[0] == "rm":
             Path(args[-1]).unlink()
             return done()
+        if args[1:2] == [str(dl.PACKAGED_CAST)]:
+            assert args[2] == str(self.root / "usr/lib/smoothcast/SmoothCast")
+            return done(1 if self.fault == "cannot-cast" else 0)
         if args[-1] == "--version":
             commit = "0" * 12 if self.fault == "wrong-commit" else COMMIT[:12]
             return done(0, f"SmoothCast v{self.live[0]}+g{commit}\n")
@@ -133,6 +136,7 @@ def test_sound_package_passes_every_step(tmp_path):
     ("settings-lost", "install"),
     ("headless-fails", "headless"),
     ("wrong-commit", "headless"),
+    ("cannot-cast", "cast"),
     ("stale-file", "upgrade"),
     ("silent-downgrade", "downgrade_refused"),
     ("broken-installs", "failed_upgrade_keeps_previous"),

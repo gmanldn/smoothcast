@@ -317,6 +317,7 @@ def test_a_copy_button_from_an_earlier_session_is_dead(addons, answered):
             old = ann.page.locator(shown).get_by_role("button", name="Copy magnet").element_handle()
             assert _copies(old) == 1, "the button must work in its own session"
 
+            assert ann.http_errors == [], "nothing is refused while the session lives"
             token = next(c["value"] for c in ann.context.cookies() if c["name"] == "sc_portal_session")
             assert room.server.revoke_participant(room.server.session_participant(token)) == 1
             ann.page.locator("#error").filter(has_text="Room access expired").wait_for(timeout=15000)
@@ -325,6 +326,11 @@ def test_a_copy_button_from_an_earlier_session_is_dead(addons, answered):
             ann.page.locator("#name").fill("Ann")
             ann.page.locator("#loginForm button").click()
             ann.page.locator("#dashboard").wait_for(state="visible", timeout=8000)
+            # Whichever poll was due met the ended session: reads are told 401, the transcript's POST 403.
+            assert ann.http_errors and all(
+                error == "POST /api/transcript -> 403" or (error.startswith("GET ") and error.endswith(" -> 401"))
+                for error in ann.http_errors), ann.http_errors
+            ann.http_errors.clear()  # from here on every refusal is a fault of the new session
             assert _copies(old) == 0, "copied under the next session"
 
             # The new session's own search gives buttons that work.
@@ -336,8 +342,6 @@ def test_a_copy_button_from_an_earlier_session_is_dead(addons, answered):
             _status(ann, "1 magnet result.")
             fresh = ann.page.locator("#magnetResults").get_by_role("button", name="Copy magnet").element_handle()
             assert _copies(fresh) == 1
-            assert ann.http_errors and all(error.endswith("-> 401") for error in ann.http_errors), ann.http_errors
-            ann.http_errors.clear()
             ann.assert_clean()
     finally:
         addons.release.set()
