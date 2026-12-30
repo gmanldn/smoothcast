@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 import config_defaults
 import dlna
 import error_log
+import media_probe_slots
 import streamer
 import task_runtime
 
@@ -81,7 +82,7 @@ class DlnaReceiverPort:
         self.renderer = renderer
         self.host = renderer.host
         self.name = renderer.key
-        self.last_error = ""
+        self.last_error = self.load_refusal = ""
         self._cfg = dict(config_defaults.DEFAULTS if cfg is None else cfg)
         self._session_factory = session_factory
         self._probe = probe or (lambda path: streamer.ffprobe(path))
@@ -107,7 +108,7 @@ class DlnaReceiverPort:
             self._loaded.set()
 
     def _load(self, media: str, start: float) -> bool:
-        self.last_error = ""
+        self.last_error = self.load_refusal = ""
         on_end = self.on_media_end
         with self._lock:
             self._playback = None  # replaced: nothing it reads now is an end
@@ -127,7 +128,8 @@ class DlnaReceiverPort:
                 media_type=media_type)
         except Exception as exc:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
             code = getattr(exc, "code", None) or "dlna.load_failed"
-            self._refuse(REFUSED, code)
+            self.load_refusal = media_probe_slots.refusal_words(exc)  # the renderer was never asked
+            self._refuse(self.load_refusal or REFUSED, code)
             error_log.log("Headless DLNA load failed", exc_info=True, code=code)
             return False
         with self._lock:
