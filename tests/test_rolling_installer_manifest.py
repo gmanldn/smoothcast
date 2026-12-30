@@ -28,11 +28,11 @@ def run_artifacts(root, version="2.8.10", sha=SHA):
         if target != ri.WINDOWS:
             write(package.parent / "deb-lifecycle.json", {
                 "schema": ri.DEB_SCHEMA, "target": target, "commit": sha, "version": version,
-                "sha256": digest, "ok": True, "steps": dict.fromkeys((*ri.DEB_STEPS, ri.DEB_CAST), "pass")})
+                "sha256": digest, "ok": True, "steps": dict.fromkeys((*ri.DEB_STEPS, ri.CAST), "pass")})
             continue
         write(root / "windows-msi-lifecycle/windows-msi-test-results.json", {
             "source_commit": sha, "version": version, "sha256": digest, "result": "pass",
-            "steps": dict.fromkeys(ri.MSI_STEPS, "pass")})
+            "steps": dict.fromkeys((*ri.MSI_STEPS, ri.CAST), "pass")})
         write(root / "windows-msi-adverse-evidence/windows-msi-adverse-results.json", {
             "commit": sha, "version": version, "sha256": digest, "ok": True})
         write(root / "windows-msi-upgrade-evidence/windows-msi-upgrade-results.json", {
@@ -80,7 +80,7 @@ def test_deb_evidence_must_bind_the_same_package(tmp_path, field, value):
         ri.collect(tmp_path, version="2.8.10", sha=SHA, run_url=RUN, now=NOW)
 
 
-@pytest.mark.parametrize("step", (*ri.DEB_STEPS, ri.DEB_CAST))
+@pytest.mark.parametrize("step", (*ri.DEB_STEPS, ri.CAST))
 def test_each_deb_lifecycle_step_is_mandatory(tmp_path, step):
     run_artifacts(tmp_path)
     path = ri.package_path(tmp_path, "ubuntu-26.04", "2.8.10", SHA).parent / "deb-lifecycle.json"
@@ -104,8 +104,8 @@ def test_each_msi_upgrade_step_is_mandatory(tmp_path, step):
 
 def test_release_evidence_needs_a_real_cast_but_the_live_manifest_may_predate_it(tmp_path):
     live = collected(tmp_path / "live")
-    for target in ri.DEB_TARGETS:
-        live["targets"][target]["lifecycle"].remove(ri.DEB_CAST)
+    for target in ri.TARGETS:
+        live["targets"][target]["lifecycle"].remove(ri.CAST)
     newer = collected(tmp_path / "new", "2.8.11")
     assert ri.advance(live, newer) is newer
     with pytest.raises(ri.Refused, match="coverage is incomplete"):

@@ -75,6 +75,11 @@ def _main() -> int:
     if sys.argv[1:2] == ["--_smoothcast-https-check"]:
         import tls_trust
         return tls_trust.main(sys.argv[2:])
+    if sys.argv[1:] == ["--_smoothcast-media-selftest"]:
+        # Headless: makes a short film in a private folder and converts it with the
+        # real cast commands (#530). No window, stream server or receiver.
+        import media_selftest
+        return media_selftest.main()
     if sys.argv[1:] == ["--build-id"]:
         # Read the checkout revision once at command invocation. A packaged
         # build reports the commit baked into it, never a neighbouring .git.
