@@ -4,7 +4,7 @@ named traditions. No external question text, media or runtime requests.
 
 Each line of ``_HERITAGE`` ends with the number of the UNESCO entry its facts were checked against
 on 30 December 2026: https://ich.unesco.org/en/RL/NUMBER. Only facts are used. The wording is
-written for SmoothCast, under the project's licence.
+written for SmoothCast, under the project's licence. UNESCO's terms of use were not opened.
 """
 import random
 from itertools import zip_longest
@@ -73,7 +73,7 @@ Families in Mexico set out flower petals, candles and favourite dishes to welcom
 What do people in a Finnish sauna throw onto the hot stones to fill the room with steam?|Water|Salt|Sand|Oil|Water cast on the heated stones is at the heart of the experience.|01596
 Players strike a small ball called a sliotar with a flat-ended wooden stick. Which Irish field game is this?|Hurling|Gaelic football|Rounders|Road bowling|The stick is a hurley. The version played by women is called camogie.|01263
 A Paris baker makes shallow cuts in a long crusty loaf of flour, water, salt and yeast. Which bread is it?|Baguette|Brioche|Focaccia|Croissant|Each baker cuts the dough in a personal way.|01883
-In which country is water poured and splashed at Songkran, the new year celebrated in April?|Thailand|Japan|India|Nepal|The water is meant to wash away the bad luck of the old year.|01719
+In which country is water poured and splashed at Songkran, the new year celebrated in April?|Thailand|Japan|South Korea|Philippines|The water is meant to wash away the bad luck of the old year.|01719
 A singer in the Alps switches between chest voice and head voice on syllables that mean nothing. What is the technique called?|Yodelling|Plainsong|Humming|Beatboxing|Some yodels have no words at all. Others add a yodelled chorus to verses.|02287
 What is the art of training birds of prey to fly and hunt with people called?|Falconry|Taxidermy|Archery|Beekeeping|People have done this for over 4,000 years. At first it put food on the table.|01708
 Gongs, xylophones and drums play interlocking parts in a gamelan. Which country is this orchestra from?|Indonesia|Mongolia|Peru|Morocco|Carvings at the eighth-century temple of Borobudur show the practice.|01607
@@ -89,7 +89,7 @@ Korean families make sauces called jang from soybeans. Which process turns the b
 # World Traditions:hard
 In which city was the Mevlevi order, known for its whirling dances, founded in 1273?|Konya|Istanbul|Bursa|Ankara|The order spread from Konya through the Ottoman Empire.|00100
 At a Mevlevi sema, which kind of instrument does the musician called the neyzen play?|Flute|Drum|Cymbals|Lute|The singer and flute player are joined by a kettledrummer and a cymbal player.|00100
-Which Hungarian couple dance is improvised within set rules, often to a string band?|Csárdás|Polonaise|Mazurka|Ländler|Each region of Hungary has its own gestures and figures.|01892
+Which Hungarian couple dance is improvised within set rules, often to a string band?|Csárdás|Polonaise|Mazurka|Tarantella|Each region of Hungary has its own gestures and figures.|01892
 What is the procession of horsemen led by the Emir of Kano in Nigeria to mark the Eid festivals called?|Durbar|Corroboree|Fantasia|Palio|Gun salutes at the palace gates open and close each procession.|01895
 In eastern Angola, people trace figures called sona around marked points. What do they draw them in?|Sand|Snow|Wet plaster|Ash|The figures pass on stories, and schools now use them to teach mathematics.|01994
 Which wind instrument sets the rhythm while a Catalan castell is being built?|Gralla|Bagpipes|Panpipes|Ocarina|Musicians play before, during and after the climb.|00364
@@ -97,20 +97,20 @@ Which Finnish word names the steam that rises from the hot stones of a sauna?|L�
 What do teams in Santiago Sacatepéquez, Guatemala, make from tissue paper to connect with their ancestors around the Day of the Dead?|Giant kites|Paper boats|Lanterns|Masks|The making takes several months. The finished work is shown at the fair or flown.|01991
 # World Traditions:easy
 Which round home of Central Asian nomads has a folding wooden frame covered with felt?|Yurt|Igloo|Longhouse|Tepee|It is braided with ropes and can be put up or taken down quickly.|02284
-Artists in Dhaka paint flowers, birds and film stars on three-wheeled passenger vehicles. What are the vehicles?|Rickshaws|Trams|Vans|Scooters|They move slowly, so people on the street can enjoy the paintings.|01589
+Artists in Dhaka paint flowers, birds and film stars on three-wheeled passenger vehicles. What are the vehicles?|Rickshaws|Trams|Buses|Motorbikes|They move slowly, so people on the street can enjoy the paintings.|01589
 Families clean the house, dine together and stay up late before the Spring Festival. Which country's traditional new year is this?|China|Mexico|Greece|Kenya|The celebration is known as guonian, which means crossing the year.|02126
 Someone practising the Japanese art of shodo picks up a brush and ink. What do they make?|Calligraphy|Origami|Pottery|Puppets|People also write their hopes for the new year this way.|02263
 Where do people in Iceland like to meet outdoors, even in cold weather, to exercise, relax and debate?|Heated swimming pools|Ice rinks|Rooftop cafés|Rose gardens|A chat in the hot tub can easily turn into a debate.|02249
 Slovenians have a long tradition of keeping the gentle Carniolan. What kind of creature is it?|Honeybee|Goat|Goose|Pony|It is the only subspecies kept in Slovenia, mostly in wooden apiaries near the keeper's home.|01857
 Son blends African and European influences into music for dancing, with a string instrument called the tres. Which island is its home?|Cuba|Sicily|Iceland|Malta|The singer often makes up verses on the spot.|02299
-Some forms of the jota, a music and dance of Spain, use clicking instruments held in the hand. What are they called?|Castanets|Maracas|Cowbells|Panpipes|Guitars and dulzainas can join in too.|02238
+Some forms of the jota, a music and dance of Spain, use clicking instruments held in the hand. What are they called?|Castanets|Maracas|Panpipes|Bagpipes|Guitars and dulzainas can join in too.|02238
 # World Traditions:medium
 On which Caribbean island was road tennis invented, with a low net, a rubber ball and solid racquets?|Barbados|Jamaica|Trinidad|Puerto Rico|Black communities shut out of lawn tennis clubs created their own game in the street.|02295
 Bakers in Azerbaijan make bread with a tandir. What is a tandir?|A pottery oven|A rolling pin|A stone mill|A wicker basket|Some stand above the ground and others are sunk into it.|02120
 Which metal covers nearly 80 per cent of the roofs of Paris?|Zinc|Copper|Lead|Tin|It is light, which leaves more room to live under the roof.|02105
 Junkanoo parades fill the streets with towering costumes of cardboard and crepe paper. Whose national festival is it?|The Bahamas|Barbados|Cuba|Saint Lucia|Enslaved Africans used a three-day holiday to recreate festivals from home.|01988
 The checked krama can be a scarf, a belt or even a child's hammock. In which country is it part of daily life?|Cambodia|Nepal|Japan|Mongolia|It is woven by hand from cotton or silk.|02115
-Which plant gives the fibres for washi, the handmade paper of Japan?|Paper mulberry|Bamboo|Rice|Papyrus|The fibres soak in river water and are filtered through a bamboo screen.|02291
+What is the traditional handmade paper of Japan, often made from the bark fibres of the paper mulberry, called?|Washi|Papyrus|Parchment|Vellum|The fibres soak in river water and are filtered through a bamboo screen.|02291
 Lipizzan horses were first bred for the imperial court of which city?|Vienna|Berlin|Moscow|Paris|The Habsburg court used them. Today they also appear in parades and in riding therapy.|01687
 What kind of instrument is the balafon of Mali and Burkina Faso?|Xylophone|Drum|Harp|Flute|Indonesia has a similar wooden instrument, called the kolintang.|02131
 # World Traditions:hard

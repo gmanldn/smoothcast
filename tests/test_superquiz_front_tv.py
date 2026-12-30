@@ -47,6 +47,13 @@ class FrontTV(unittest.TestCase):
         for line in lines:
             self.assertRegex(line, r"^([^|]+\|){6}\d{5}$")   # question, four choices, explanation, UNESCO entry
 
+    def test_everyday_skills_is_deeper_and_names_its_sources(self):
+        levels = Counter(q["difficulty"] for q in everyday.QUESTIONS if q["category"] == "Everyday Skills")
+        self.assertEqual(levels, {"easy": 20, "medium": 20, "hard": 20})
+        for line in everyday._SKILLS.splitlines():
+            if line and not line.startswith("#"):
+                self.assertRegex(line, r"^([^|]+\|){6}[^|]+$")   # question, four choices, explanation, source
+
     @patch.dict(os.environ, SMOOTHCAST_SUPERQUIZ_ONLINE="off")
     def test_three_rounds_without_repeats(self):
         for topic in ("Everyday Skills", "World Flavours"):

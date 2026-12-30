@@ -2,7 +2,10 @@
 
 Each line of ``_FOOD_HERITAGE`` ends with the number of the UNESCO entry its facts were checked
 against on 30 December 2026: https://ich.unesco.org/en/RL/NUMBER. Only facts are used. The wording
-is written for SmoothCast, under the project's licence.
+is written for SmoothCast, under the project's licence. UNESCO's terms of use were not opened.
+
+Each line of ``_SKILLS`` ends with the English Wikipedia article (or the page) its answer was checked
+against on the same day. The article on each wrong answer was read too, to see that it is clearly wrong.
 """
 from superquiz_older import parse
 
@@ -78,7 +81,7 @@ Which spice gives Swedish lussekatter buns their golden colour for St Lucia's Da
 _FOOD_HERITAGE = """
 # World Flavours:easy
 A pizza maker in Naples turns the pizza round as it bakes. What burns in the traditional oven?|Wood|Coal|Gas|Peat|The baker of a Neapolitan pizza is called a pizzaiuolo.|00722
-Thin sheets of pastry are layered with chopped nuts, baked, then soaked in syrup or honey. Which dessert is this?|Baklava|Strudel|Tiramisu|Cannoli|Walnuts and pistachios are both used, and the shape of the pieces varies from place to place.|02411
+Thin sheets of pastry are layered with chopped nuts, baked, then soaked in syrup or honey. Which dessert is this?|Baklava|Croissant|Tiramisu|Cannoli|Walnuts and pistachios are both used, and the shape of the pieces varies from place to place.|02411
 Tomyum kung is a spicy and sour soup from Thailand. Which shellfish goes into it?|Prawns|Mussels|Crab|Oysters|They are boiled with lemongrass, lime leaves, galangal and shallots.|01879
 A cook in Tunisia makes harissa. What is dried in the sun and then ground to a paste?|Chilli peppers|Carrots|Aubergines|Dates|Salt, garlic and coriander season the paste.|01710
 # World Flavours:medium
@@ -101,7 +104,7 @@ Which food is fermented with certain bacteria to make yogurt?|Milk|Flour|Honey|E
 # World Flavours:medium
 Leaves or vegetables are filled with rice, meat and spices to make dolma. What does the Turkic word behind the name mean?|Stuffed|Rolled|Shared|Steamed|The name is short for doldurma.|01188
 Wine in Georgia can ferment underground for months in a qvevri. What is a qvevri?|An earthenware vessel|An oak barrel|A copper still|A leather bag|It is shaped like an egg, sealed and buried.|00870
-Haitians eat soup joumou on 1 January, their Independence Day. Which vegetable is it made with?|Pumpkin|Okra|Spinach|Cabbage|The soup was once kept for slave owners. It became a symbol of freedom.|01853
+Haitians eat soup joumou on 1 January, their Independence Day. Which vegetable gives the soup its name?|Pumpkin|Okra|Spinach|Leek|The soup was once kept for slave owners. It became a symbol of freedom.|01853
 Nsima is a thick porridge at the heart of meals in Malawi. Which flour is it made from?|Maize|Rice|Wheat|Chickpea|The meal is shared, and there are customs about how to eat it.|01292
 A saying holds that guests may leave only after the host has offered palov, a dish of rice, meat and vegetables. Which country is this?|Uzbekistan|Portugal|Ethiopia|Norway|Palov is eaten on ordinary days as well as at weddings and new year.|01166
 Serbian šljivovica is distilled in copper and often aged in oak. Which fruit is it made from?|Plum|Pear|Cherry|Quince|A second distillation makes a stronger brandy.|01882
@@ -114,3 +117,41 @@ At an Arabic coffee gathering, what does a guest do with the cup to show they ha
 What is the Japanese word for the country's traditional food culture, seen at its fullest in New Year dishes?|Washoku|Omotenashi|Ikebana|Kintsugi|Families pound rice cakes and prepare dishes that each have a meaning.|00869
 """
 QUESTIONS += parse(_FOOD_HERITAGE)
+
+_SKILLS = """
+# Everyday Skills:easy
+Which tool has a pointed metal spiral that you twist into the stopper of a wine bottle?|Corkscrew|Can opener|Nutcracker|Whisk|The spiral is often called the worm.|Corkscrew
+Which cylinder-shaped kitchen tool do you use to flatten dough?|Rolling pin|Whisk|Sieve|Nutcracker|Some have a handle at each end. Others are plain rods.|Rolling pin
+Which kitchen tool has wire loops for beating air into egg whites?|Whisk|Spatula|Sieve|Rolling pin|The loops come in different shapes for different jobs.|Whisk
+Which small L-shaped tool turns a bolt that has a six-sided hole in its head?|Hex key|Pliers|Chisel|Calipers|It is also called an Allen key.|Hex key
+What do you push by two handles at the back while its load rests over a single wheel?|Wheelbarrow|Stretcher|Shopping trolley|Hand truck|The wheel and the person share the weight of the load.|Wheelbarrow
+Which device switches the heating on and off to keep a room near the temperature you choose?|Thermostat|Smoke alarm|Hygrometer|Surge protector|Ovens and water heaters can have one too.|Thermostat
+Which craft makes fabric by pulling loops of yarn through each other with one hand-held hook?|Crochet|Knitting|Weaving|Macramé|The name comes from a French word for a hook.|Crochet
+What is the folded and stitched edge at the bottom of a skirt called?|Hem|Dart|Seam|Selvedge|Folding the edge under stops the cloth unravelling.|Hem
+Which tool has a fine mesh that catches lumps when you shake flour through it?|Sieve|Spatula|Rolling pin|Whisk|The word sift comes from its name.|Sieve
+You have just burned your hand on a hot pan. Which of these should go on it, according to the NHS?|Cool running water|Butter|Cooking oil|Face cream|The advice is to cool it for 20 minutes, and to keep creams, oils and butter off it.|https://www.nhs.uk/conditions/burns-and-scalds/treatment/
+# Everyday Skills:medium
+A cook browns meat, then simmers it slowly in a covered pot with a little liquid. What is this method called?|Braising|Sautéing|Poaching|Blanching|Stewing is similar but uses more liquid.|Braising
+A cook spoons the pan juices over a joint as it roasts. What is this called?|Basting|Deglazing|Marinating|Reducing|A sauce or a marinade can be used in the same way.|Basting (cooking)
+Browned bits are stuck to a frying pan. What is adding liquid to dissolve them into a sauce called?|Deglazing|Poaching|Marinating|Blanching|The browned bits add flavour to sauces, soups and gravies.|Deglazing (cooking)
+A cook cuts carrots into long thin strips like matchsticks. What is this cut called?|Julienne|Brunoise|Chiffonade|Mince|Squaring off the carrot first makes even strips easier.|Julienning
+Which material fills the gaps between bathroom tiles?|Grout|Primer|Varnish|Solder|It flows like a liquid at first, then sets hard.|Grout
+Which coating goes on bare wood first to help the paint stick?|Primer|Varnish|Grout|Solder|It also protects the wood and helps the paint last.|Primer (paint)
+Two strips of a picture frame are each cut at 45 degrees and meet at a corner. Which joint is this?|Mitre|Butt|Dovetail|Mortise and tenon|The two angled cuts add up to a right angle.|Miter joint
+Which stitched fold tapers to a point and shapes cloth to the body?|Dart|Hem|Seam|Selvedge|It works like taking a wedge out of the cloth and closing the gap.|Dart (sewing)
+Which U-shaped bend under a sink holds water that keeps sewer gases out?|Trap|Flange|Check valve|Thermostat|Waste water can still pass through it.|Trap (plumbing)
+Which process joins two pieces of metal with a melted filler, as on a circuit board?|Soldering|Riveting|Forging|Reaming|The filler cools and sets to make the joint.|Soldering
+# Everyday Skills:hard
+What is the self-finished edge of a woven cloth called?|Selvedge|Hem|Dart|Overlock|It runs along the length of the cloth and needs no stitching to stop it fraying.|Selvage
+Which knot is suited to joining two ropes of different thickness?|Sheet bend|Bowline|Clove hitch|Figure-eight|The thicker rope makes the bend and the thinner one wraps around it.|Sheet bend
+A proofreader wants a marked change to be ignored. Which Latin word do they write?|Stet|Sic|Ibid.|Erratum|It means let it stand.|Stet
+What do typographers call adjusting the space between one particular pair of letters?|Kerning|Leading|Tracking|Hyphenation|Tracking changes the spacing across a whole run of letters.|Kerning
+Which cone-shaped hole lets the head of a screw sit flush with the surface?|Countersink|Counterbore|Flange|Rivet|A counterbore has a flat bottom instead.|Countersink
+Which tool cuts a screw thread on the inside of a hole?|Tap|Die|Reamer|Chisel|Its partner cuts the thread on the outside of a bolt.|Tap and die
+Which safety device cuts the power when the currents in the line and neutral wires do not match?|Residual-current device|Fuse|Surge protector|Transformer|A mismatch means that some current is leaking to earth.|Residual-current device
+What do photographers call the range of distances that look acceptably sharp in a picture?|Depth of field|Focal length|Shutter speed|Colour balance|It lies between the nearest and farthest objects in focus.|Depth of field
+Which kind of valve lets water flow in one direction only, without anyone turning it?|Check valve|Gate valve|Globe valve|Ball valve|It is also called a non-return valve.|Check valve
+What is the weight on a string that decorators use to mark a true vertical line?|Plumb bob|Spirit level|Caliper|Altimeter|It usually has a pointed tip.|Plumb bob
+"""
+
+QUESTIONS += parse(_SKILLS)
