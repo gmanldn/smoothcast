@@ -200,3 +200,37 @@ def test_intermediate_success_preserves_newer_failed_attempt(tmp_path):
     recovered = collected(tmp_path / "recovered", "2.8.12", OTHER)
     assert ri.advance(selected, recovered) is recovered
     assert recovered["last_attempt"]["result"] == "qualified"
+
+
+@pytest.mark.parametrize("field, value", [
+    ("version", "2.8.11"), ("source_sha", OTHER),
+    ("run_url", "https://github.com/gmanldn/smoothcast/actions/runs/2"),
+    ("at", "2026-12-29T07:01:00Z"), ("run_url", None),
+    ("run_url", "https://example.invalid/run"), ("result", []),
+])
+def test_qualified_attempt_must_describe_the_same_run(tmp_path, field, value):
+    manifest = collected(tmp_path)
+    bad = {**manifest, "last_attempt": {**manifest["last_attempt"], field: value}}
+    with pytest.raises(ri.Refused):
+        ri.admit(bad, version=manifest["version"], sha=SHA, now=NOW)
+
+
+@pytest.mark.parametrize("version", ["2.8.9", "2.8.10"])
+def test_failure_cannot_describe_a_live_or_older_version(tmp_path, version):
+    manifest = collected(tmp_path)
+    bad = {**manifest, "last_attempt": {**manifest["last_attempt"],
+                                       "version": version, "result": "failed"}}
+    with pytest.raises(ri.Refused, match="newer"):
+        ri.validate(bad)
+
+
+def test_newer_failure_is_valid_live_state_but_not_fresh_evidence(tmp_path):
+    live = collected(tmp_path)
+    failed = ri.note_failure(live, version="2.8.11", sha=OTHER, run_url=RUN, now=NOW)
+    assert ri.validate(failed) is failed
+    assert ri.admit(failed, version=live["version"], sha=SHA, now=NOW) is failed
+    with pytest.raises(ri.Refused, match="newer than the live rolling"):
+        ri.validate({**failed, "channel": ri.EVIDENCE})
+    for current in (None, live):
+        with pytest.raises(ri.Refused, match="own qualified attempt"):
+            ri.advance(current, failed)
