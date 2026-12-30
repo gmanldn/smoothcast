@@ -125,7 +125,6 @@ What is the chemical symbol for tungsten?|W|Tu|Tg|Tn
 What is the chemical symbol for lead?|Pb|Ld|Le|Pd
 What is the chemical symbol for tin?|Sn|Ti|Tn|Si
 What is the chemical symbol for copper?|Cu|Co|Cp|Cr
-What is the chemical formula for methane?|CH4|C2H6|C2H4|C3H8
 Which acid is found in vinegar?|Acetic acid|Citric acid|Lactic acid|Formic acid
 What type of bond is formed by the attraction between oppositely charged ions?|Ionic|Covalent|Metallic|Hydrogen
 What is an atom that has gained or lost electrons called?|Ion|Isotope|Isomer|Monomer
