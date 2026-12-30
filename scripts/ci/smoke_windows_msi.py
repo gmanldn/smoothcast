@@ -151,6 +151,7 @@ def runtime_environment(environ: dict[str, str], windows: Path) -> dict[str, str
         "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "TEMP", "TMP",
         "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "USERNAME",
         "HOMEDRIVE", "HOMEPATH", "SMOOTHCAST_TEST_CONTEXT",
+        "GITHUB_ACTIONS", "RUNNER_ENVIRONMENT",  # packaged_cast.py opens the app only on a hosted machine
     }}
     safe["PATH"] = os.pathsep.join((str(windows / "System32"), str(windows)))
     return safe
@@ -209,7 +210,7 @@ def check_installed_media(cli: Path, env: dict[str, str], cwd: Path) -> dict:
 
 
 def check_installed_cast(program: Path, env: dict[str, str], cwd: Path) -> None:
-    """The installed app must deliver a film to a fake receiver on this worker (#10484)."""
+    """The installed app must deliver a film to a fake receiver, then open, reopen and quit (#10484)."""
     result = subprocess.run([sys.executable, str(ROOT / "scripts" / "ci" / "packaged_cast.py"), str(program)],
                             cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                             encoding="utf-8", errors="replace", timeout=420, check=False)
