@@ -9,11 +9,14 @@ sources=$(realpath "$1")
 mkdir -p "$2"
 out=$(realpath "$2")
 host=x86_64-w64-mingw32
-work=$(mktemp -d)
+# A fixed folder: FFmpeg writes its build options, with their paths, into the programs.
+work=/tmp/smoothcast-ffmpeg-build
+mkdir "$work"
+trap 'rm -rf "$work"' EXIT
 prefix=$work/prefix
 jobs=$(nproc)
 
-# The same sources must give the same bytes: no clock, no random folder name.
+# The same sources must give the same bytes: no clock.
 export SOURCE_DATE_EPOCH=1763596800
 export TZ=UTC LC_ALL=C
 export PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig PKG_CONFIG_PATH=
@@ -134,6 +137,9 @@ echo "::endgroup::"
 # The programs may need Windows itself and nothing else.
 $host-objdump -p "$out"/*.exe | sed -n 's/.*DLL Name: //p' | sort -fu > "$out/windows-dlls.txt"
 cp "$here/sources.json" "$out/"
+# Parts of the compiler and of mingw-w64 are linked into the programs too.
+cp /usr/share/doc/gcc-mingw-w64-x86-64-posix/copyright "$out/licences/gcc-runtime.txt"
+cp /usr/share/doc/mingw-w64-x86-64-dev/copyright "$out/licences/mingw-w64.txt"
 {
   echo "Built from the files in sources.json by packaging/ffmpeg-build/build-windows.sh."
   echo; echo "Tools and the parts of them that are inside the programs:"
@@ -142,4 +148,3 @@ cp "$here/sources.json" "$out/"
     autoconf automake libtool | sort
 } > "$out/BUILD-INFO.txt"
 (cd "$out" && sha256sum ffmpeg.exe ffprobe.exe ffplay.exe > SHA256SUMS && cat SHA256SUMS windows-dlls.txt && du -h ./*.exe)
-rm -rf "$work"

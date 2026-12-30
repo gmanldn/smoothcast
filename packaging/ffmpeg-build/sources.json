@@ -119,7 +119,7 @@
       "sha256": "0f521ad98041f8001147cded4a660127f18b1c27a801a5cd691bda1fa48381be",
       "size": 88584,
       "license": "MIT",
-      "license_file": "",
+      "license_file": "AMF/core/Factory.h",
       "used_for": "AMD hardware encoder; headers only"
     },
     {

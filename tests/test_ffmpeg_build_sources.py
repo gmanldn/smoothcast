@@ -19,10 +19,12 @@ def test_every_source_is_pinned_and_says_why_it_is_there():
     for item in listed:
         assert item["url"].startswith("https://") and re.fullmatch(r"[0-9a-f]{64}", item["sha256"])
         assert item["size"] > 0 and item["license"] and item["used_for"] and item["version"]
+        assert item["license_file"], f"{item['name']}: its licence must ship with the programs"
 
 
 def test_the_script_builds_exactly_the_listed_sources():
     assert set(re.findall(r"unpack ([a-z0-9-]+)$", SCRIPT, re.M)) == {item["name"] for item in fetch.sources()}
+    assert "mktemp" not in SCRIPT, "a random folder name ends up in the programs"
     for word in ("curl", "wget", "git clone", "--enable-nonfree"):
         assert word not in SCRIPT
 
