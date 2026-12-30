@@ -72,6 +72,9 @@ def _main() -> int:
         result = media_tools.report()
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0 if result["ok"] else 1
+    if sys.argv[1:2] == ["--_smoothcast-https-check"]:
+        import tls_trust
+        return tls_trust.main(sys.argv[2:])
     if sys.argv[1:] == ["--build-id"]:
         # Read the checkout revision once at command invocation. A packaged
         # build reports the commit baked into it, never a neighbouring .git.
