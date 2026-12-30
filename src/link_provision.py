@@ -156,16 +156,20 @@ def is_peer_launcher(launcher: str) -> bool:
     path = wrapper_path()
     try:
         return (str(path) == launcher and _peer_selected(path)
-                and not unsupported_reason(peer=True) and _matches(path, _wrapper_body(peer=True)))
+                and not _missing_part(peer=True) and _matches(path, _wrapper_body(peer=True)))
     except (OSError, UnicodeError):
         return False
 
 
 def default_launcher() -> str:
-    """Return only a current bundled launcher, never a stale generation."""
+    """Return only a current bundled launcher, never a stale generation.
+
+    Reads files only. Callers that promise to run nothing else, such as
+    ``--link-check --tools-only``, reach this; setup is what tests the system.
+    """
     path = wrapper_path()
     peer = _peer_selected(path)
-    if unsupported_reason(peer=peer):
+    if _missing_part(peer=peer):
         return ""
     try:
         return str(path) if _matches(path, _wrapper_body(peer=peer)) else ""
@@ -174,13 +178,19 @@ def default_launcher() -> str:
 
 
 def unsupported_reason(*, peer=False) -> str:
+    """Why setup cannot work here, else empty. On a limited Ubuntu this tests the system once."""
+    # Before any missing package: installing it could not help.
+    block = "" if unsupported_platform() else link_ubuntu_limit.namespace_block()
+    if block == "all" or (peer and block):
+        return link_ubuntu_limit.namespace_block_text(block)
+    return _missing_part(peer=peer, block=block)
+
+
+def _missing_part(*, peer=False, block="") -> str:
+    """The first thing this computer lacks, from file facts alone."""
     platform = unsupported_platform()
     if platform:
         return f"magnet search and downloads are not available in SmoothCast for {platform} yet"
-    # Before any missing package: installing it could not help.
-    block = link_ubuntu_limit.namespace_block()
-    if block == "all" or (peer and block):
-        return link_ubuntu_limit.namespace_block_text(block)
     python = interpreter()
     if peer:
         if os.geteuid() == 0:
