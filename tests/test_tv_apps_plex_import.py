@@ -349,9 +349,9 @@ def test_what_changes_between_the_preview_and_the_import_is_respected(plex, stor
     alien = house[1]["content_key"]
     early = move.plan(source, house, store)
     store.update_play(OWNER, alien, position=5000.0, last=AT + 500)
-    with store._db:
-        store._db.execute("DELETE FROM plex_seen")
-        store._db.execute("UPDATE lists SET name='Saturday'")
+    with store.transaction() as db:
+        db.execute("DELETE FROM plex_seen")
+        db.execute("UPDATE lists SET name='Saturday'")
     move.apply(early)
     assert store.play(OWNER, alien) == Play(alien, 5000.0, last=AT + 500)
     assert [x.name for x in move.lists(store, OWNER)] == ["Saturday"]
@@ -362,8 +362,8 @@ def test_a_playlist_changed_here_stays_as_it_is(plex, store):
     plex.playlist("Friday", film)
     source, house = plex.save(), [row("Alpha.mkv", 1, 5000)]
     receipt = move.apply(move.plan(source, house, store))
-    with store._db:
-        store._db.execute("UPDATE lists SET name='Saturday'")
+    with store.transaction() as db:
+        db.execute("UPDATE lists SET name='Saturday'")
     made = move.plan(source, house, store)
     assert only(made.report["kept"], "Friday")["code"] == "newer" and balanced(made.report)
     assert move.apply(made).id == "" and move.lists(store, OWNER)[0].name == "Saturday"
