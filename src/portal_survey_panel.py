@@ -46,6 +46,7 @@ _PANEL = r"""
   const meshSummary=document.getElementById("meshLanSurveySummary");
   const meshNotices=document.getElementById("meshLanSurveyNotices");
   const meshGroups=document.getElementById("meshLanSurveyGroups");
+  const filter=document.getElementById("meshSurveyFilter"),clear=document.getElementById("meshSurveyClear");
   const map=document.getElementById("netMap"),mapCard=map?.closest(".net-card");
   if(meshSlot&&mapCard&&meshSlot.parentElement!==mapCard)mapCard.append(meshSlot);
   slot.setAttribute("aria-labelledby","roomSurveyHeading");
@@ -55,7 +56,7 @@ _PANEL = r"""
   const notes=el("div"),body=el("div"),scanBox=el("div","sv-note");scanBox.hidden=true;body.setAttribute("aria-live","polite");
   const scanText=el("span"),scanBtn=el("button","secondary","");scanBtn.type="button";scanBox.append(scanText," ",scanBtn);
   slot.replaceChildren(head,intro,scanBox,notes,body);
-  let timer=null,request=null,failures=0,retryAt=0,last=null,host=false;
+  let timer=null,request=null,failures=0,retryAt=0,last=null,host=false,surveySession=null;
   const visible=()=>!document.hidden&&!dash.hidden&&[slot,meshSlot].some(target=>target&&target.offsetParent!==null);
   const ago=s=>s<10?"just now":s<90?s+" s ago":Math.round(s/60)+" min ago";
   const plural=(n,word)=>n+" "+word+(n===1?"":"s");
@@ -81,12 +82,36 @@ _PANEL = r"""
     li.append(el("span","mesh-survey-meta",meta.filter(Boolean).join(" · ")));
     return li;
   }
+  function updateSurvey(){
+    if(clear)clear.disabled=!filter?.value;
+    if(last&&surveySession===(typeof csrf==="undefined"?"":csrf))renderMesh(last);
+  }
+  filter?.addEventListener("input",updateSurvey);
+  clear?.addEventListener("click",()=>{
+    filter.value="";
+    updateSurvey();
+    filter.focus();
+  });
   function renderMesh(doc){
     if(!meshSlot||!meshGroups)return;
     const groups=Array.isArray(doc.groups)?doc.groups:[],entries=groups.flatMap(g=>Array.isArray(g.entries)?g.entries:[]);
     const total=Number.isSafeInteger(doc.count)?doc.count:entries.length;
+    const query=(filter?.value||"").trim().toLowerCase();
+    const terms=query.split(/\s+/);
+    const matches=query?groups.map(group=>({...group,entries:(group.entries||[]).filter(entry=>{
+      const fields=[group.label,entry.name,entry.presence==="mesh"?"mesh":"lan"];
+      if(doc.role==="host")fields.push(entry.what,entry.ip);
+      const text=fields.join(" ").toLowerCase();
+      return terms.every(term=>text.includes(term));
+    })})):groups;
+    const count=matches.reduce((sum,group)=>sum+(group.entries?.length||0),0);
+    window.scMapSurvey?.(query?{...doc,groups:matches,count}:doc);
     const scan=doc.role==="host"&&doc.scan&&typeof doc.scan==="object"?doc.scan:null;
     meshState&&(meshState.textContent=doc.state==="unavailable"?"Discovery unavailable":doc.state==="partial"?"Partial discovery":plural(total,"device")+" reported");
+    if(query&&meshState&&total){
+      const status=doc.state==="partial"||doc.state==="unavailable"?" · "+meshState.textContent:"";
+      meshState.textContent=count+" of "+total+" devices"+status;
+    }
     if(doc.state==="unavailable"&&!total){
       meshSummary&&(meshSummary.textContent="Discovery sources are unavailable on this computer. This view cannot tell you what is on the LAN. Groups show sightings, not links.");
       meshNotices?.replaceChildren(...(doc.notices||[]).map(t=>el("p","mesh-survey-note",t)));
@@ -103,7 +128,7 @@ _PANEL = r"""
       :[plural(total,"device")+" currently reported",scan&&scan.enabled?"including the host's optional LAN scan":"from existing discovery", "groups show sightings, not device-to-device links", "silent or isolated devices may be missed"].join(" · ");
     if(meshSummary)meshSummary.textContent=summary;
     const shown=[];
-    for(const group of groups){
+    for(const group of matches){
       const list=Array.isArray(group.entries)?group.entries:[];
       if(!list.length)continue;
       const section=el("section","mesh-survey-group"),heading=el("h4","",group.label+" · "+list.length),items=el("ul","mesh-survey-list");
@@ -111,13 +136,17 @@ _PANEL = r"""
       for(const entry of list.slice(0,96))items.append(meshCard(entry,doc.state==="unavailable"));
       section.append(heading,items);shown.push(section);
     }
+    if(query&&total&&!count)shown.push(el("p","mesh-survey-note","No matching devices. Clear the filter to see all sightings."));
     if(!shown.length)shown.push(el("p","mesh-survey-note",doc.empty_note||"No devices were reported by the available discovery sources. This does not prove the LAN is empty."));
     meshGroups.replaceChildren(...shown);
   }
   function render(doc){
+    const session=typeof csrf==="undefined"?"":csrf;
+    if(filter&&last&&(last.role!==doc.role||surveySession!==session))filter.value="";
+    surveySession=session;
     last=doc;host=doc.role==="host";
-    renderMesh(doc);
-    window.scMapSurvey?.(doc);
+    if(filter)filter.placeholder=host?"Find device, group or IP":"Find a device or group";
+    updateSurvey();
     scanBox.hidden=!(host&&doc.scan&&doc.scan.supported);
     if(!scanBox.hidden){
       scanText.textContent=doc.scan.enabled?doc.scan.note:"Local network scanning is off. Only devices SmoothCast already discovers are listed.";
@@ -165,6 +194,8 @@ _PANEL = r"""
   }
   window.addEventListener("sc-rejoined",()=>{
     request?.abort();request=null;failures=0;retryAt=0;last=null;host=false;
+    if(filter)filter.value="";
+    if(clear)clear.disabled=true;
     window.scMapSurvey?.(null);
     body.replaceChildren();notes.replaceChildren();scanBox.hidden=true;age.textContent="";
     meshGroups?.replaceChildren();meshNotices?.replaceChildren();
