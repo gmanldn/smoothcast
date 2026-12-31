@@ -31,7 +31,7 @@ def plex(tmp_path):
 
 def records(store):
     """Everything the house keeps, apart from the import's own notes."""
-    return [line for line in store._db.iterdump() if "plex_" not in line]
+    return [line for line in store._db.iterdump() if line.startswith("INSERT") and "plex_" not in line]
 
 
 def only(rows, name):
@@ -43,7 +43,7 @@ def only(rows, name):
 def balanced(report):
     """Whatever Plex had either arrives or is named; nothing disappears quietly."""
     lost = dict.fromkeys(report["in"], 0)
-    for entry in (*report["unmatched"], *report["kept"], *report["later"]):
+    for entry in (*report["unmatched"], *report["kept"]):
         assert entry["why"]
         for name, amount in entry["lost"].items():
             lost[name] += amount
@@ -144,9 +144,12 @@ def test_undo_leaves_what_was_watched_since(plex, store):
     (Play("k", last=AT + 10), Play("k", last=AT + 10)),                                    # marked unwatched here later
     (Play("k", 0.0, True, 5, True, AT + 10), Play("k", 0.0, True, 5, True, AT + 10)),
     (Play("k", favourite=True), Play("k", 60.0, True, 2, True, AT)),
+    (Play("k", audio=2), Play("k", 60.0, True, 2, last=AT, audio=2)),
+    (Play("k"), Play("k")),                     # what an app's "mark unwatched" leaves: blank, without a date
+    (None, Play("k", 60.0, True, 2, last=AT)),
 ])
 def test_newer_history_here_wins(local, expected):
-    assert move.merge(local, move.Incoming(60.0, True, 2, AT), None) == expected
+    assert move.merge(local, move.Incoming(60.0, True, 2, AT), None, "k") == expected
 
 
 def test_a_second_import_never_revives_what_was_changed_here(plex, store):
@@ -253,12 +256,96 @@ def test_public_ids_in_folder_names_match_newer_and_older_agents(plex, store):
     assert made.report["how"] == {"id": 2} and made.report["out"]["watched"] == 2
 
 
-def test_ratings_of_a_whole_series_are_kept_for_later_and_said_so(plex, store):
-    show = plex.show("The Wire")
-    plex.seen(show, count=9, rating=10)
-    made = move.plan(plex.save(), [row("a.mkv", 1, 1)], store)
-    assert made.report["later"][0]["name"] == "The Wire" and made.report["in"] == {"ratings": 1, "favourites": 1}
+def test_a_favourite_series_is_the_same_series_the_tv_apps_show(plex, store):
+    import tv_apps_library
+    wire, gone = plex.show("The Wire"), plex.show("Gone Show")
+    plex.episode(wire, 1, 1, ("/tv/The Wire/Season 1/The Wire S01E01.mkv", 5, 3600))
+    plex.episode(gone, 1, 1, ("/tv/Gone/1.mkv", 6, 3600))
+    plex.seen(wire, count=9, rating=10)
+    plex.seen(gone, rating=10)
+    house = [row("The Wire/Season 1/The Wire S01E01.mkv", 5, 3600), row("Wired/Wired S01E01.mkv", 7, 3600)]
+    made = move.plan(plex.save(), house, store)
+    move.apply(made)
+    series = next(i for i in tv_apps_library.Snapshot(house).items.values() if i.name == "The Wire" and i.kind == "Series")
+    assert store.plays(OWNER) == {series.saved_as: Play(series.saved_as, favourite=True)}
+    assert made.report["unmatched"][0]["why"] == "none of its episodes are here" and balanced(made.report)
+
+
+# -- playlists and collections -------------------------------------------
+@pytest.mark.parametrize("old", [False, True])
+def test_playlists_and_collections_keep_their_order_and_name_what_is_missing(plex, store, old):
+    import tv_apps_library
+    plex.account(2, "Kid")
+    films = [plex.item(1, name, (f"/m/{name}.mkv", size, 5000), year=2000, library_section_id=1)
+             for size, name in enumerate(("Alpha", "Bravo", "Charlie", "Missing"), 1)]
+    show = plex.show("The Wire", library_section_id=2)
+    plex.episode(show, 1, 1, ("/tv/The Wire S01E01.mkv", 50, 3600))
+    alpha, bravo, charlie, missing = films
+    plex.playlist("Friday", charlie, missing, alpha, charlie)
+    plex.playlist("Kid's", bravo, account=2)
+    plex.playlist("Unwatched", uri="library://x/directory/all?unwatched=1")
+    plex.collection("Letters", alpha, bravo, old=old)
+    plex.collection("Clever", smart=True, old=old)
+    plex.collection("Series", show, section=2, old=old)
+    house = [row(f"{n}.mkv", size, 5000) for size, n in enumerate(("Alpha", "Bravo", "Charlie"), 1)]
+    house.append(row("The Wire/The Wire S01E01.mkv", 50, 3600))
+    a, b, c, _episode = (r["content_key"] for r in house)
+    series = next(i.id for i in tv_apps_library.Snapshot(house).items.values() if i.kind == "Series")
+    source, before = plex.save(), records(store)
+    made = move.plan(source, house, store)
+    assert made.report["in"] == {"playlists": 3, "playlist_items": 5, "collections": 3, "collection_items": 3}
+    assert made.report["out"] == {"playlists": 2, "playlist_items": 4, "collections": 2, "collection_items": 3}
     assert balanced(made.report)
+    assert {(r["list"], r["name"], r["code"]) for r in made.report["unmatched"]} == {
+        ("Friday", "Missing (2000)", "absent"), ("Unwatched", "Unwatched", "smart"), ("Clever", "Clever", "smart")}
+
+    receipt = move.apply(made)
+    assert receipt.changed == 4 and [u.name for u in store.users()] == ["Kid", "Owner"]
+    shared = [("BoxSet", "Letters", (a, b)), ("BoxSet", "Series", (series,))]
+    assert [(x.kind, x.name, x.entries) for x in move.lists(store, OWNER)] == [*shared, ("Playlist", "Friday", (c, a, c))]
+    assert [(x.kind, x.name, x.entries) for x in move.lists(store, user_id("Kid"))] == [*shared, ("Playlist", "Kid's", (b,))]
+    assert move.apply(move.plan(source, house, store)).id == ""
+    assert move.undo(receipt) == {"restored": 4, "kept": []}
+    assert records(store) == before
+
+
+def test_older_collections_that_share_a_name_stay_apart(plex, store):
+    film = plex.item(1, "Alpha", ("/m/Alpha.mkv", 1, 5000), year=2000, library_section_id=1)
+    other = plex.item(1, "Bravo", ("/m/Bravo.mkv", 2, 5000), year=2000, library_section_id=2)
+    plex.collection("Best", film, section=1, old=True)
+    plex.collection("Best", other, section=2, old=True)
+    house = [row("Alpha.mkv", 1, 5000), row("Bravo.mkv", 2, 5000)]
+    move.apply(move.plan(plex.save(), house, store))
+    assert {x.entries for x in move.lists(store, OWNER)} == {(r["content_key"],) for r in house}
+
+
+def test_what_changes_between_the_preview_and_the_import_is_respected(plex, store):
+    house = home(plex)
+    plex.playlist("Friday", 1)
+    source = plex.save()
+    move.apply(move.plan(source, house, store))
+    alien = house[1]["content_key"]
+    early = move.plan(source, house, store)
+    store.update_play(OWNER, alien, position=5000.0, last=AT + 500)
+    with store._db:
+        store._db.execute("DELETE FROM plex_seen")
+        store._db.execute("UPDATE lists SET name='Saturday'")
+    move.apply(early)
+    assert store.play(OWNER, alien) == Play(alien, 5000.0, last=AT + 500)
+    assert [x.name for x in move.lists(store, OWNER)] == ["Saturday"]
+
+
+def test_a_playlist_changed_here_stays_as_it_is(plex, store):
+    film = plex.item(1, "Alpha", ("/m/Alpha.mkv", 1, 5000), year=2000)
+    plex.playlist("Friday", film)
+    source, house = plex.save(), [row("Alpha.mkv", 1, 5000)]
+    receipt = move.apply(move.plan(source, house, store))
+    with store._db:
+        store._db.execute("UPDATE lists SET name='Saturday'")
+    made = move.plan(source, house, store)
+    assert only(made.report["kept"], "Friday")["code"] == "newer" and balanced(made.report)
+    assert move.apply(made).id == "" and move.lists(store, OWNER)[0].name == "Saturday"
+    assert move.undo(receipt)["kept"] == [{"person": "Owner", "name": "Friday"}]
 
 
 # -- people --------------------------------------------------------------
@@ -370,6 +457,17 @@ def computer(tmp_path, monkeypatch, plex):
     monkeypatch.setattr(library_index_v2, "DEFAULT_DB", index)
     monkeypatch.setattr(move.paths, "state_dir", lambda: tmp_path / "state")
     return plex.save()
+
+
+def test_the_index_file_gives_series_the_ids_the_running_house_uses(computer, tmp_path, monkeypatch):
+    """The command line has no live indexer: folder names and sharing come from the settings instead."""
+    import library_folders
+    monkeypatch.setattr(move.config_read, "read_config", lambda _path: {
+        "library_folders": [library_folders.LibraryFolder("f", str(tmp_path), "Kino").to_config()]})
+    tree = move._shelves(move.library_index_v2.DEFAULT_DB)
+    assert {i.name for i in tree.items.values() if i.kind == "Series"} == {"The Wire"}
+    monkeypatch.setattr(move.config_read, "read_config", lambda _path: {})
+    assert move._shelves(move.library_index_v2.DEFAULT_DB).listed == ()       # nothing is shared
 
 
 def test_command_line_previews_applies_and_undoes(computer, tmp_path, capsys):
