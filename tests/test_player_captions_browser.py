@@ -102,6 +102,40 @@ def test_a_file_from_this_device_in_an_old_writing_shows_the_right_letters(room,
     room.wait_for_function("()=>openLocalVideo.textTracks[0].cues[0]?.text==='שלום עולם!'")
 
 
+def test_each_press_moves_the_words_and_the_letters_can_be_put_right(room, film, tmp_path):  # noqa: F811
+    (tmp_path / "One.he.srt").write_bytes(HEBREW.encode("cp1255"))
+    item = room.rig.add("One.webm", film)
+    room.rig.queue[-1]["media_kind"] = "video"
+    play(room, item)
+    ready(room)
+    assert room.at("localPreviewVideo", 3) == ["שלום עולם!"]                      # from 2 s to 4 s
+    room.locator("#localPreviewSmartSubs").click()
+    for _ in range(4):
+        room.locator("#localPreviewSubEarlier").click()
+    assert room.locator("#localPreviewSubDelay").inner_text() == "1.00 s earlier"
+    assert room.at("localPreviewVideo", 1.5) == ["שלום עולם!"] and room.at("localPreviewVideo", 3.5) == []
+    room.locator("#localPreviewSubEncoding").select_option(label="Cyrillic (Windows)")
+    room.wait_for_function("()=>[...localPreviewVideo.textTracks].some(one=>one.mode==='showing'&&one.cues?.[0]&&!one.cues[0].text.includes('שלום'))")
+    assert room.at("localPreviewVideo", 1.5) == [HEBREW.encode("cp1255").decode("cp1251").splitlines()[2]]
+    room.locator("#localPreviewSubEncoding").select_option(label="Hebrew")
+    room.wait_for_function("()=>[...localPreviewVideo.textTracks].some(one=>one.mode==='showing'&&one.cues?.[0]?.text.includes('שלום'))")
+    room.keyboard.press("Escape")
+    room.locator("#localPreviewStop").click()
+
+    room.locator("#openLocalFile").set_input_files([
+        {"name": "Mine.webm", "mimeType": "video/webm", "buffer": film}, {"name": "Mine.srt", "mimeType": "", "buffer": HEBREW.encode()}])
+    ready(room, "openLocalVideo")
+    room.locator("#openLocalSmartSubs").click()
+    for _ in range(4):
+        room.locator("#openLocalSubLater").click()
+    assert room.locator("#openLocalSubDelay").inner_text() == "1.00 s later"
+    assert room.at("openLocalVideo", 2.5) == [] and room.at("openLocalVideo", 4.5) == ["שלום עולם!"]
+    for _ in range(8):
+        room.locator("#openLocalSubEarlier").click()
+    assert room.locator("#openLocalSubDelay").inner_text() == "1.00 s earlier"
+    assert room.at("openLocalVideo", 1.5) == ["שלום עולם!"] and room.at("openLocalVideo", 4.5) == []
+
+
 def test_drawn_subtitles_lie_over_the_queued_film_also_in_full_screen(room, film, tmp_path):  # noqa: F811
     (tmp_path / "One.en.ass").write_bytes(STYLED)
     item = room.rig.add("One.webm", film)
