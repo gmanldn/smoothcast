@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import subprocess
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -107,8 +108,9 @@ def test_nothing_of_the_last_film_can_be_picked_while_the_next_list_is_on_its_wa
     screen.route("**/api/media/*subtitles=list*", lambda route: held.append(route))
     screen.play("Two.webm", choices=1, en=ENGLISH.encode())
     screen.wait_for_function("()=>captionTrack.disabled&&captionTrack.options.length===1")
-    while not held:
-        screen.wait_for_timeout(20)
+    deadline = time.monotonic() + 15
+    while not held and time.monotonic() < deadline:
+        screen.evaluate("() => new Promise(requestAnimationFrame)")
     held.pop().continue_()
     screen.unroute("**/api/media/*subtitles=list*")
     screen.wait_for_function("()=>!captionTrack.disabled&&captionTrack.options.length===2")

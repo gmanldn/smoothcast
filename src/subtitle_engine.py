@@ -1,4 +1,4 @@
-"""The optional local speech engine: install on request, run one film at a time (#8530).
+"""The optional local speech engine: one film at a time (#8530). ``speech_install`` puts it here.
 
 ``faster-whisper`` is never a dependency of SmoothCast. It is installed, and its
 model downloaded, only when the host presses the install control; audio stays on
@@ -6,7 +6,6 @@ this computer.
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import pathlib
@@ -20,31 +19,19 @@ import time
 
 import error_log
 import native_youtube
-import paths
+import speech_install
 import subtitle_asr
-import task_runtime
+from speech_install import (CHILD, LOG_TAIL, PACKAGE, PACKAGES,  # noqa: F401 - other features install the same package
+                            _can_install, _package_present, _tail, model_dir)
 
-PACKAGE = "faster-whisper>=1.0,<2"
-CHILD = str(pathlib.Path(__file__).with_name("subtitle_transcribe.py"))
 MIN_FREE_BYTES = 700 * 1024 * 1024
 LOW_FREE_BYTES = 300 * 1024 * 1024  # while running: playback needs what is left
 LOW_MEMORY = "The transcript stopped because this computer is running low on memory."
 HELD_AT = -1000.0  # further behind any part of a film than the child may read ahead
 SHOW_AFTER_END = 1.5
-LOG_TAIL = 2000
 CUE_PAGE = 1000  # cues per transcript read; the page asks again for the rest
 FAILURES = {"no_audio": "This film has no audio track to transcribe.",
             "extract": "The film's audio could not be read, so the transcript stopped."}
-
-
-def _tail(data: bytes | str | None) -> str:
-    if isinstance(data, bytes):
-        data = data.decode("utf-8", "replace")
-    return (data or "")[-LOG_TAIL:].strip()
-
-
-def model_dir() -> pathlib.Path:
-    return paths.data_dir() / "speech-model-tiny"
 
 
 def sweep_captions() -> None:
@@ -53,15 +40,6 @@ def sweep_captions() -> None:
         import transcript_tv  # first use: not at daemon import (import budget)
         transcript_tv.sweep()
     SpeechEngine._spawn("speech-sweep", "sc-speech-sweep", work)
-
-
-def _package_present() -> bool:
-    return importlib.util.find_spec("faster_whisper") is not None
-
-
-def _can_install() -> bool:
-    # Only ever into SmoothCast's own environment, never the system Python.
-    return sys.prefix != sys.base_prefix and importlib.util.find_spec("pip") is not None
 
 
 def _free_bytes() -> int:
@@ -88,23 +66,17 @@ def cue_page(cues: list, serial: int, token: int, since: int) -> dict:
     return {"token": serial, "from": first, "cues": rows, "total": len(cues)}
 
 
-class SpeechEngine:
-    """Thread-safe owner of the install and of the single transcription child."""
+class SpeechEngine(speech_install.Installer):
+    """Thread-safe owner of the single transcription child, and of the install."""
 
     def __init__(self, *, run=None, popen=subprocess.Popen, present=_package_present,
                  can_install=_can_install, folder=model_dir, free_bytes=_free_bytes, keep: bool = False) -> None:
         """``keep``: a finished text outlives this engine's next film (the queue's reader)."""
+        super().__init__(run=run, present=present, can_install=can_install, folder=folder)
         self._keep, self._text = keep, None  # the text now being made, as players are offered it
-        self._run, self._popen = run or self._run_tracked, popen
-        self._installer = None  # the running install step, so that closing can kill it
-        self._closed = False
+        self._popen, self._free = popen, free_bytes
         self._temp = ""  # the child's scratch directory: it holds the film's audio
-        self._present, self._can_install = present, can_install
-        self._folder, self._free = folder, free_bytes
-        self._lock = threading.RLock()
         self._position_lock = threading.Lock()
-        self._installing = False
-        self._error = ""
         self._child = None
         self._item = ""
         self._cues: subtitle_asr.CueSession | None = None
@@ -128,52 +100,8 @@ class SpeechEngine:
         import transcript_tv  # with the engine, not at daemon start (import budget)
         self.tv = transcript_tv.TvCaptions()
 
-    def ready(self) -> bool:
-        return (self._folder() / "ready").is_file() and self._present()
-
-    def available(self) -> str:
-        """Whether films can be read here, whatever is being read now."""
-        return ("installing" if self._installing else "ready" if self.ready() else
-                "missing" if self._present() or self._can_install() else "unavailable")
-
     def short_of_memory(self) -> bool:
         return self._free() < MIN_FREE_BYTES
-
-    def upgradable(self) -> bool:
-        """An older install without the better speech model or the voice model (#9950)."""
-        folder = self._folder()
-        return self.ready() and not ((folder / "base" / "ready").is_file()
-                                     and (folder / "voxceleb_resnet34_LM.onnx").is_file())
-
-    def install(self) -> bool:
-        with self._lock:
-            if self._closed or self._installing or (self.ready() and not self.upgradable()) or not (self._present() or self._can_install()):
-                return False
-            self._installing, self._error = True, ""
-        self._spawn("speech-install", "sc-speech-install", self._install)
-        return True
-
-    @staticmethod
-    def _spawn(name: str, thread_name: str, work) -> None:
-        runtime = task_runtime.shared()
-        runtime.spawn_daemon(name, runtime.scope(), lambda _scope: work(), thread_name=thread_name)
-
-    def _run_tracked(self, command, *, check, capture_output, timeout):
-        """``subprocess.run`` for the install steps, but ``close`` can reach the process."""
-        with self._lock:
-            if self._closed:
-                raise OSError("SmoothCast is closing")
-            process = self._installer = subprocess.Popen(
-                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        try:
-            out, err = process.communicate(timeout=timeout)
-        finally:
-            self._installer = None
-            if process.returncode is None:  # timed out or interrupted
-                process.kill()
-                process.wait()
-        if process.returncode:
-            raise subprocess.CalledProcessError(process.returncode, command, out, err)
 
     def close(self) -> None:
         """Daemon shutdown: end the transcript and any running install."""
@@ -182,29 +110,6 @@ class SpeechEngine:
         if process is not None:
             process.kill()
         self.stop(discard=True)
-
-    def _install(self) -> None:
-        folder = self._folder()
-        try:
-            if not self._present():
-                self._run([sys.executable, "-m", "pip", "install", "--only-binary=:all:", PACKAGE],
-                          check=True, capture_output=True, timeout=900)
-                importlib.invalidate_caches()
-            folder.mkdir(parents=True, exist_ok=True)
-            self._run([sys.executable, CHILD, "--download", str(folder)],
-                      check=True, capture_output=True, timeout=900)
-            self._run([sys.executable, CHILD, "--check", str(folder)],
-                      check=True, capture_output=True, timeout=300)
-            if not self._closed:
-                (folder / "ready").write_text("tiny\n", encoding="utf-8")
-        except Exception as exc:  # noqa: BLE001 - offline, no wheel, full disk: all one honest state
-            if self._closed:
-                return  # killed by us, not a failure
-            error_log.log(f"Speech engine install failed: {_tail(getattr(exc, 'stderr', None))}",
-                          exc_info=True, code="cast.backend_failure")
-            self._error = "Installation failed. Check the internet connection and free disk space, then try again."
-        finally:
-            self._installing = False
 
     def start(self, item: str, position: float, duration: float, ffmpeg: str, *,
               sound: int = 0, others: int = 0, label: str = "") -> str:
@@ -510,7 +415,7 @@ class SpeechEngine:
             self._position = position
             self._send(child, position)
         result = {"state": state, "line": line, "cues": count, "error": error, "follow": follow,
-                  "upgrade": upgrade, "installing": self._installing, "analysis": analysis, "ending": ending}
+                  "upgrade": upgrade, "installing": self._installing, "install": self.install_view(), "analysis": analysis, "ending": ending}
         if native_youtube.video_id(item):
             with self._lock:
                 fetching = self._fetching is not None

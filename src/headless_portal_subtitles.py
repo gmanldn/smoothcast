@@ -6,10 +6,10 @@ from typing import TYPE_CHECKING
 import media_tools
 from portal_errors import PortalRequestError
 import subtitle_delay
-import subtitle_engine
 import track_choices
 
 if TYPE_CHECKING:
+    import subtitle_engine
     import transcript_queue
 
 SUBTITLE_OPERATIONS = frozenset({"subtitle_track", "subtitle_delay"})
@@ -27,6 +27,7 @@ class HeadlessSubtitlesMixin:
     def speech(self) -> subtitle_engine.SpeechEngine:
         """The optional local speech engine; constructing it loads and installs nothing."""
         if self._speech is None:
+            import subtitle_engine  # first use: not at daemon import (import budget)
             self._speech = subtitle_engine.SpeechEngine()
         return self._speech
 
@@ -37,7 +38,8 @@ class HeadlessSubtitlesMixin:
         """Transcripts of films in the queue; made on first use, it installs and starts nothing."""
         if self._transcripts is None:
             import transcript_queue  # first use: not at daemon import (import budget)
-            self._transcripts = transcript_queue.Reader(self._before_transcripts, self.speech_ffmpeg)
+            self._transcripts = transcript_queue.Reader(self._before_transcripts, self.speech_ffmpeg,
+                                                          installer=self.speech)
         return self._transcripts
 
     def _before_transcripts(self) -> str:

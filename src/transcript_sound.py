@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 import portal_tracks
+import transcript_track
 
 UNKNOWN = "This film has no such soundtrack. Choose one from the list."
 
@@ -32,3 +33,22 @@ def ending(silent: bool, others: int) -> str:
     """How a finished reading ended, when it found nothing."""
     more = " Choose another soundtrack to read that one instead." if others else ""
     return ("This soundtrack is silent." if silent else "No speech was found in this soundtrack.") + more
+
+
+def start(w: Any, engine: Any, payload: dict[str, Any], item: str, position: float) -> str:
+    """Read the soundtrack asked for, or the one the TV plays. What is already read stays."""
+    media = casting(w.owner, item)
+    known, sound = rows(media), payload.get("sound")
+    if sound is None:
+        sound = engine.sound if engine.holds(item, engine.sound) else heard(media)
+    elif sound not in [row["index"] for row in known]:
+        return UNKNOWN
+    if engine.holds(item, sound):
+        return ""
+    read = transcript_track.find(item, sound)
+    if read is not None and read.finished:  # while the film was waiting in the queue
+        engine.load(read)
+        return ""
+    return engine.start(item, position, w.owner.playback_duration(item), w.speech_ffmpeg(), sound=sound,
+                        others=max(0, len(known) - 1),
+                        label=next((row["label"] for row in known if row["index"] == sound), ""))
