@@ -177,7 +177,7 @@ SCRIPT = r"""<script>
     element:()=>own||video,
     setKey(value){key=reason()?0:Math.max(-6,Math.min(6,Math.round(value)));tend();globalThis.scSongShow?.()},
     // Whether the room has this song's music without the voice; known with the lyrics.
-    setMusic(has){music=has;globalThis.scSongShow?.()},
+    setMusic(has){if(music!==has){music=has;globalThis.scSongShow?.()}},
     singer:()=>music&&!misfit&&!reason(),
     setVoice(value){voice=globalThis.scSound.singer()?Math.max(0,Math.min(100,Math.round(value))):100;tend();globalThis.scSongShow?.()},
     key:()=>key,voice:()=>voice,busy:()=>Boolean(making||next&&(key!==0||voice<100)),
