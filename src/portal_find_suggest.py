@@ -107,9 +107,15 @@ def playlist(handler, body: dict) -> None:
 
 _POSTS = {"find_playlist": playlist, "find_suggest": post, "find_watch": portal_find_watch.lookup,
           "tmdb_settings_update": portal_find_watch.save_key}
-HANDLERS = frozenset(_POSTS)
+# The home's own media servers (#493), loaded on first use to keep start-up light.
+_SERVER_POSTS = frozenset({"media_server_films", "media_server_players", "media_server_play",
+                           "media_server_settings"})
+HANDLERS = frozenset(_POSTS) | _SERVER_POSTS
 
 
 def dispatch(handler, name: str, body: dict) -> None:
     """One ``do_POST`` entry for the Find pane's JSON routes."""
+    if name in _SERVER_POSTS:
+        import portal_media_servers
+        return portal_media_servers.POSTS[name](handler, body)
     return _POSTS[name](handler, body)

@@ -1003,3 +1003,7 @@ CSS += LIVE_CSS
 from portal_page_finish_css import CSS as FINISH_CSS  # noqa: E402
 
 CSS += FINISH_CSS
+
+from portal_media_servers_js import CSS as MEDIA_SERVERS_CSS  # noqa: E402
+
+CSS += MEDIA_SERVERS_CSS
