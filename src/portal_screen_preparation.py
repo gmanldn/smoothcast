@@ -1,6 +1,7 @@
 """``/api/screens/preparation``: make a song ready for singing, started by the host only (#10196)."""
 from __future__ import annotations
 
+import threading
 from urllib.parse import parse_qs, urlsplit
 
 import portal_media
@@ -11,12 +12,16 @@ MAX_SONGS = 100
 SOUND = (".mp3", ".flac", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".wma", ".aif", ".aiff", ".ape", ".wv")
 
 
+_making = threading.Lock()
+
+
 def preparer(server, songs):
-    """The room's one owner of this work, made on first use."""
-    if server.preparer is None:
-        import karaoke_prepare
-        server.preparer = karaoke_prepare.Preparer(songs, closing=server.stopping)
-    return server.preparer
+    """The room's one owner of this work, made on first use; it goes on with unfinished songs."""
+    with _making:
+        if server.preparer is None:
+            import karaoke_prepare
+            server.preparer = karaoke_prepare.Preparer(songs, closing=server.stopping)
+        return server.preparer
 
 
 def respond(handler, method: str, *, songs, key, rows, resolve) -> None:

@@ -269,6 +269,30 @@ def test_only_the_host_can_prepare_songs_and_never_by_path(rig, monkeypatch):
     assert owner.cancelled == [str(rig.files[film])]
 
 
+def test_a_room_that_starts_goes_on_with_unfinished_songs_by_itself(tmp_path, monkeypatch):
+    import karaoke_prepare
+    made = threading.Event()
+
+    class Owner:
+        def __init__(self, songs, *, closing):
+            self.closing = closing
+            made.set()
+
+    monkeypatch.setattr(karaoke_prepare, "Preparer", Owner)
+    monkeypatch.setattr(portal_screens_http.paths, "data_dir", lambda: tmp_path)
+    quiet = Rig(tmp_path)
+    assert quiet.server.preparer is None
+    quiet.close()
+    (tmp_path / "karaoke").mkdir()
+    (tmp_path / "karaoke" / "jobs.json").write_text("{}")
+    again = Rig(tmp_path)
+    try:
+        assert made.wait(5)
+        assert not again.server.stopping.is_set()
+    finally:
+        again.close()
+
+
 def test_lyrics_discovery_is_owner_and_generation_fenced(rig):
     cookie, csrf = rig.login("Singer")
     guest, guest_csrf = rig.login("Other")

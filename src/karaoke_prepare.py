@@ -153,7 +153,13 @@ class Preparer:
     # -- the work ---------------------------------------------------------------
 
     def _save(self) -> bool:
-        return self._store().write({"songs": self._jobs})
+        if self._jobs:
+            return self._store().write({"songs": self._jobs})
+        try:  # no file means nothing to go on with, which a starting room can see at a glance
+            self._store().path.unlink(missing_ok=True)
+        except OSError:
+            return self._store().write({"songs": []})
+        return True
 
     def _wake(self) -> None:
         with self._lock:

@@ -149,6 +149,7 @@ def test_a_prepared_song_is_used_at_once_and_after_a_restart(room, tmp_path):
         assert shown["music"] and room.songs.music(song).read_bytes() == b"music"
         room.songs = portal_screen_lyrics.Songs(karaoke_profiles.Profiles(lambda: room.folder))
     assert not list((room.folder / "work").iterdir())
+    assert not (room.folder / "jobs.json").exists()  # nothing to go on with at the next start
 
 
 def test_an_interrupted_song_goes_on_after_a_restart_and_a_cancelled_one_does_not(room, tmp_path):

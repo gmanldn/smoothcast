@@ -15,12 +15,14 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
+import paths
 import portal_join
 import portal_media
 import portal_local_preview_http
 import portal_screen_page
 import portal_screens
 import portal_routing
+import task_runtime
 
 _SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command|lyrics|music))?$")
 _PREPARATION_ROUTE = "/api/screens/preparation"
@@ -69,6 +71,15 @@ def attach(server) -> None:
     server.media_paths = _PathCache(clock=server.clock)
     server.local_renditions = portal_local_preview_http.Renditions()
     server.local_progressive = portal_local_preview_http.Progressive()
+    if (paths.data_dir() / "karaoke" / "jobs.json").is_file():  # songs a restart interrupted
+        runtime = task_runtime.shared()
+        runtime.spawn_daemon("karaoke-resume", runtime.scope(), lambda _scope: _resume(server),
+                             thread_name="sc-karaoke-resume")
+
+
+def _resume(server) -> None:
+    import portal_screen_preparation
+    portal_screen_preparation.preparer(server, _songs(server))
 
 
 def _room_url(server) -> str:
