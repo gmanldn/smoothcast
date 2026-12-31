@@ -4307,9 +4307,21 @@ function magnetIntakeAllowed(event){
 document.addEventListener("paste",event=>{
   const url=magnetFromText(event.clipboardData?.getData("text/plain"));
   if(!url)return;
-  // The box itself only needs help when the trackers would overflow its length limit.
-  const oversized=event.target===$("linkInput")&&event.clipboardData.getData("text/plain").trim().length>1500;
-  if(!oversized&&!magnetIntakeAllowed(event))return;
+  // Pasting into the dedicated queue link field is an explicit add action.
+  // Canonicalise before the browser truncates a long magnet's tracker list.
+  if(event.target===$("linkInput")){
+    const input=$("linkInput"),button=$("linkSubmit");
+    if(!csrf||stalePage||event.defaultPrevented||input.disabled)return;
+    event.preventDefault();
+    input.value=url;input.dispatchEvent(new Event("input"));
+    if(!button.disabled){
+      $("linkForm").requestSubmit(button); // existing readiness, idempotency and server checks
+    }else{
+      showError("linkFeedback","Magnet kept here. "+($("linkAvailability")?.textContent||"Downloads are not ready."));
+    }
+    return;
+  }
+  if(!magnetIntakeAllowed(event))return;
   event.preventDefault();
   stageMagnet(url,"Magnet recognised. Choose Add torrent media to Up Next.");
 });
