@@ -7,6 +7,8 @@ never the only signal, every section is also labelled.
 """
 from __future__ import annotations
 
+import speech_models
+
 # (light, dark) backgrounds for speakers 1, 2, 3 ...: green, blue, yellow, orange, purple, pink, teal, grey-blue.
 SPEAKER_COLOURS = (("#d5f2da", "#123d24"), ("#d8e8fd", "#132f55"), ("#fdf0b8", "#43370a"),
                    ("#ffe0c2", "#4e2a0c"), ("#eadcfb", "#37245a"), ("#fbdbea", "#511e3a"),
@@ -30,10 +32,10 @@ _STYLE = """#dashboard #playback #transcriptOpen{grid-column:1/-1;flex:0 0 auto;
 #transcriptDialog[open]{display:flex;flex-direction:column;gap:8px}
 #transcriptDialog::backdrop{background:var(--scrim)}
 #transcriptDialog :is(h2,h3,p){margin:0;overflow-wrap:anywhere}
-#transcriptDialog :is(button,input){min-height:44px}
+#transcriptDialog :is(button,input,select){min-height:44px}
 #transcriptDialog [hidden]{display:none}
 #transcriptDialog .actions{margin:0}
-#transcriptDialog input{box-sizing:border-box;width:100%}
+#transcriptDialog :is(input,select){box-sizing:border-box;width:100%}
 #transcriptDialog summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
 #transcriptNameRows{max-height:25vh;overflow:auto}
 #transcriptNameRows label{display:block}
@@ -154,11 +156,11 @@ function statusText(){
   if(token&&info.token!==token&&cues.length)return "Transcription has stopped. This is the copy kept on this page.";
   if(info.state==="running"&&info.earlier)return "Transcribing the earlier part of the film.";
   if(info.state==="running")return info.whole?"Transcribing the full recording.":"Transcribing ahead of playback.";
-  if(info.state==="finished")return "Transcript complete.";
+  if(info.state==="finished")return info.ending||"Transcript complete.";
   if(info.state==="fetching")return "Fetching YouTube captions.";
   if(info.state==="installing")return "Installing the speech engine.";
   if(info.state==="missing")return "The speech engine is not installed."+(info.can_control
-    ?" Installing downloads it and a small model on the SmoothCast computer (a few hundred MB)."
+    ?" __SC_SPEECH_SIZE__"
     :" Only the SmoothCast computer can install it.");
   if(info.state==="unavailable")return "Speech recognition is not available here.";
   if(token&&cues.length)return "Transcription has stopped.";
@@ -166,7 +168,7 @@ function statusText(){
 }
 function upgradeText(){
   if(info.installing)return info.state==="installing"?"":" Installing the speech engine.";
-  return info.can_control&&info.upgrade?" A better speech model and speaker voices can be installed (a few hundred MB, downloaded to the SmoothCast computer).":"";
+  return info.can_control&&info.upgrade?" __SC_SPEECH_UPGRADE__":"";
 }
 function estimateText(){
   if(info.state==="fetching"||info.youtube)return "Online captions are retrieved rather than transcribed; timing varies.";
@@ -182,14 +184,29 @@ function estimateText(){
   if(!Number.isFinite(duration)||duration<=0)return "Full-file estimate unavailable until the recording duration is known.";
   return "Recording: "+span(duration)+". Planning estimate: "+span(duration/2)+" – "+span(duration*2)+" at 2×–0.5× real-time speed (not benchmarked on this computer). It may take longer.";
 }
+// Choosing another soundtrack than the one read makes Start mean "read that one instead".
+let picked=null,offered="",told=false;
+const otherSound=()=>picked!==null&&picked!==info.sound;
+const startable=()=>info.state==="ready"||(info.state==="finished"&&(info.youtube||otherSound()))||(info.state==="running"&&(!info.whole||otherSound()));
+function drawSounds(host){
+  const rows=Array.isArray(info.sounds)?info.sounds:[],select=get("transcriptSound"),now=JSON.stringify([title,rows]);
+  get("transcriptSoundRow").hidden=!host||rows.length<2;
+  if(offered!==now){
+    offered=now;picked=null;
+    select.replaceChildren(...rows.map(row=>{const o=el("option",row.label);o.value=String(row.index);return o}));
+  }
+  if(picked===null&&rows.length)select.value=String(info.sound);
+}
 function draw(){
   const host=Boolean(info.can_control),running=info.state==="running"||info.state==="fetching";
-  const canStart=["ready","finished"].includes(info.state)||(info.state==="running"&&!info.whole);
+  const canStart=startable();
+  drawSounds(host);get("transcriptViewAbout").hidden=!host||info.state==="unavailable"||Boolean(info.youtube);
   get("transcriptViewStart").hidden=!host||!canStart;
   get("transcriptViewStart").disabled=starting||!casting()||!Number.isInteger(info.cast_session);
   get("transcriptViewEstimate").textContent=estimateText();
   get("transcriptViewStop").hidden=!host||!running;
   get("transcriptViewInstall").hidden=!host||!(info.state==="missing"||info.upgrade);
+  if(!told&&!get("transcriptViewInstall").hidden)told=get("transcriptViewAbout").open=true;  // read before the press, not after it
   get("transcriptViewInstall").textContent=info.upgrade?"Install better speech models":"Install speech engine";
   get("transcriptViewStatus").textContent=statusText()+upgradeText();
   get("transcriptTitle").textContent=title||get("title").textContent;
@@ -256,9 +273,10 @@ get("transcriptOpen").addEventListener("click",()=>{
   dialog.showModal();draw();return poll();
 });
 get("transcriptViewStart").addEventListener("click",async()=>{
-  if(starting||!info.can_control||!casting()||!Number.isInteger(info.cast_session)||!(["ready","finished"].includes(info.state)||(info.state==="running"&&!info.whole)))return;
-  starting=true;draw();try{await control("start_full",{cast_session:info.cast_session})}finally{starting=false;draw()}
+  if(starting||!info.can_control||!casting()||!Number.isInteger(info.cast_session)||!startable())return;
+  starting=true;draw();try{await control("start_full",{cast_session:info.cast_session,...(otherSound()?{sound:picked}:{})})}finally{starting=false;draw()}
 });
+get("transcriptSound").addEventListener("change",()=>{picked=Number(get("transcriptSound").value);draw()});
 get("transcriptViewStop").addEventListener("click",()=>control("stop"));
 get("transcriptViewInstall").addEventListener("click",()=>control("install"));
 get("transcriptText").addEventListener("click",()=>save(asText(),"txt"));
@@ -290,7 +308,8 @@ setInterval(()=>{
   if(!get("playback")?.dataset?.stale){const open=get("transcriptOpen");open.hidden=!casting()&&!cues.length;open.disabled=false}
   return poll();
 },1000);
-})();""".replace("__COLOURS__", str(len(SPEAKER_COLOURS)))
+})();""".replace("__COLOURS__", str(len(SPEAKER_COLOURS))).replace("__SC_SPEECH_SIZE__", speech_models.SUMMARY).replace(
+    "__SC_SPEECH_UPGRADE__", speech_models.UPGRADE)
 
 DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeading">
 <h2 id="transcriptViewHeading">Transcript</h2>
@@ -298,6 +317,8 @@ DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeadin
 <p id="transcriptViewStatus" role="status"></p>
 <p id="transcriptViewEstimate" class="field-hint"></p>
 <p id="transcriptBegins" class="field-hint"></p>
+""" + speech_models.about_html("transcriptViewAbout") + """
+<label id="transcriptSoundRow" hidden>Soundtrack to read <select id="transcriptSound"></select></label>
 <div class="actions"><button type="button" data-entry-action="true" id="transcriptViewInstall" hidden>Install speech engine</button>
 <button type="button" data-entry-action="true" id="transcriptViewStart" hidden>Start full transcription</button>
 <button type="button" data-entry-action="true" id="transcriptViewStop" hidden>Stop transcription</button>

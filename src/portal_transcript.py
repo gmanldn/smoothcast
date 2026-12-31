@@ -76,6 +76,21 @@ def watch(w) -> None:
         error_log.log("Checking the live transcript failed", exc_info=True, code="cast.backend_failure")
 
 
+def _start(w, engine, payload: dict, item: str, position: float) -> str:
+    """Read the soundtrack asked for, or the one the TV plays. What is already read stays."""
+    import transcript_sound  # first use: not at daemon import (import budget)
+    media = transcript_sound.casting(w.owner, item)
+    rows, sound = transcript_sound.rows(media), payload.get("sound")
+    if sound is None:
+        sound = engine.sound if engine.holds(item, engine.sound) else transcript_sound.heard(media)
+    elif sound not in [row["index"] for row in rows]:
+        return "This film has no such soundtrack. Choose one from the list."
+    if engine.holds(item, sound):
+        return ""
+    return engine.start(item, position, w.owner.playback_duration(item), w.speech_ffmpeg(),
+                        sound=sound, others=max(0, len(rows) - 1))
+
+
 def apply(w, payload: dict) -> dict:
     """One operation on the headless room owner."""
     engine = getattr(w, "speech", None)
@@ -111,10 +126,8 @@ def apply(w, payload: dict) -> dict:
         if youtube:
             import youtube_transcript  # first use: not at daemon import (import budget)
             reason = youtube_transcript.start(w, engine, item)
-        elif op == "start_full" and engine.item == item and engine.keep_whole():
-            reason = ""  # retain the already analysed audio and the existing child
         else:
-            reason = engine.start(item, position, w.owner.playback_duration(item), w.speech_ffmpeg())
+            reason = _start(w, engine, payload, item, position)
         if reason:
             raise PortalRequestError(409, reason)
         if op == "start_full" and not youtube:
@@ -132,7 +145,11 @@ def apply(w, payload: dict) -> dict:
         stopped = engine.held is not None and engine.held == (item, w.owner.cast_session)
         duration = w.owner.playback_duration(item) if item and not youtube and settled else None
         duration = duration if type(duration) in (int, float) and 0 < duration <= 7 * 86400 else None
+        import transcript_sound  # first use: not at daemon import (import budget)
+        media = transcript_sound.casting(w.owner, item) if item and not youtube and settled else None
+        sound = engine.sound if engine.item and engine.item == item else transcript_sound.heard(media)
         return {**view, **_page(w, engine, payload, position if showing else None), "stopped": stopped,
+                "sounds": transcript_sound.rows(media), "sound": sound,
                 "can_control": host, "source_duration": duration,
                 "cast_session": cast_session if cast_session == w.owner.cast_session else None}
     tv = engine.tv.tick(w, engine, item, position, host)
@@ -182,6 +199,8 @@ def respond(handler, body: dict) -> None:
                  if op == "cues" and type(body.get(name)) is int and body[name] >= 0}
         if op == "start_full":
             where = {"cast_session": body.get("cast_session")}
+            if type(body.get("sound")) is int:
+                where["sound"] = body["sound"]
         if op == "rename":
             where = {"speaker": body.get("speaker"), "name": body.get("name")}
         result = server.dispatch("transcript", {
@@ -195,7 +214,9 @@ def respond(handler, body: dict) -> None:
 
 def panel_html() -> str:
     """Controls inside the Smart Subtitles dialog."""
-    return _PANEL
+    import speech_models  # with the page, not at daemon import (import budget)
+    return (_PANEL.replace("__SC_SPEECH_ABOUT__", speech_models.about_html("transcriptAbout"))
+            .replace("__SC_SPEECH_SIZE__", speech_models.SUMMARY).replace("__SC_SPEECH_UPGRADE__", speech_models.UPGRADE))
 
 
 def line_html() -> str:
@@ -213,16 +234,17 @@ _PANEL = r"""<section id="transcriptPanel" aria-labelledby="transcriptHeading">
 <button type="button" data-entry-action="true" id="transcriptTvOn" hidden>Show on TV</button>
 <button type="button" data-entry-action="true" id="transcriptTvOff" hidden>Stop updating TV captions</button></div>
 <p id="transcriptStatus" role="status"></p>
+__SC_SPEECH_ABOUT__
 <p id="transcriptTvStatus" role="status"></p>
 <script type="text/javascript">
 (()=>{
 const get=id=>document.getElementById(id);
-let running=false,asking=false,follow=false,probed=false,refusal="",state="",idle=0;
-const words={missing:"The speech engine is not installed. Installing downloads it and a small model on the SmoothCast computer (a few hundred MB).",
+let running=false,asking=false,follow=false,probed=false,refusal="",state="",idle=0,told=false;
+const words={missing:"The speech engine is not installed. __SC_SPEECH_SIZE__",
   unavailable:"Speech recognition cannot be installed into this copy of SmoothCast.",
   installing:"Installing the speech engine. This can take several minutes.",ready:"Ready.",
   running:"Transcribing from the current position.",finished:"Transcript complete.",
-  upgrade:"A better speech model and speaker voices can be installed (a few hundred MB, downloaded to the SmoothCast computer)."};
+  upgrade:"__SC_SPEECH_UPGRADE__"};
 function analysisText(a){
   if(!a||!Number.isFinite(a.processed_seconds)||a.processed_seconds<0)return "";
   const elapsed=Math.floor(a.processed_seconds);
@@ -246,10 +268,12 @@ function show(d){
   const host=!!d.can_control,offer=host&&!!d.upgrade;
   get("transcriptInstall").hidden=!(offer||host&&d.state==="missing");
   get("transcriptInstall").textContent=offer?"Install better speech models":"Install speech engine";
-  get("transcriptStart").hidden=!host||running;
+  get("transcriptAbout").hidden=!host||d.state==="unavailable"||yt;
+  if(!told&&!get("transcriptInstall").hidden)told=get("transcriptAbout").open=true;  // read before the press, not after it
+  get("transcriptStart").hidden=!host||running||(d.state==="finished"&&!yt);  // all of it has been read
   get("transcriptStart").disabled=!(d.state==="ready"||d.state==="finished");
   get("transcriptStop").hidden=!host||!(running||(yt&&d.state!=="ready"));
-  get("transcriptStatus").textContent=refusal||d.error||(d.state==="fetching"?"Fetching YouTube captions.":d.label)||(words[d.state]||"")+(offer?" "+words.upgrade:"")+(d.installing&&d.state!=="installing"?" "+words.installing:"");
+  get("transcriptStatus").textContent=refusal||d.error||(d.state==="fetching"?"Fetching YouTube captions.":d.label||d.ending)||(words[d.state]||"")+(offer?" "+words.upgrade:"")+(d.installing&&d.state!=="installing"?" "+words.installing:"");
   get("transcriptTvOn").hidden=!host||yt||!!d.tv_wanted||!(running||d.state==="finished");
   get("transcriptTvOff").hidden=!host||!d.tv_wanted;
   get("transcriptTvStatus").textContent=d.tv_note||"";
