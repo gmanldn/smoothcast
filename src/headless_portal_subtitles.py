@@ -118,7 +118,9 @@ class HeadlessSubtitlesMixin:
                   "subtitle_explicit_off": True, "can_select_subtitle_track": True,
                   "can_delay_subtitles": showing and view["selected"] != GENERATED, "can_toggle_subtitles": len(rows) > 1}
         if not view.get("changes_live", True):
-            status.update(can_delay_subtitles=False, can_toggle_subtitles=False, subtitle_note=view["note"])
+            status.update(can_delay_subtitles=False, can_toggle_subtitles=False)
+        if view.get("note"):
+            status["subtitle_note"] = view["note"]
         self._subtitle_shown = (item, status)
         return {**status, **locked} if loading else status
 
@@ -144,12 +146,13 @@ class HeadlessSubtitlesMixin:
             args = {"index": index}
         elif operation == "subtitle_delay":
             direction = payload.get("value")
-            if type(direction) is not int or direction not in (-1, 0, 1):
+            if type(direction) is not int or abs(direction) > subtitle_delay.MOST_STEPS:
                 raise PortalRequestError(400, "Subtitle timing requires earlier, later or reset")
             delay = 0 if direction == 0 else subtitle_delay.step(view["delay_ms"], direction)
             if delay == view["delay_ms"]:
                 return f"Subtitle delay is already {subtitle_delay.label(delay)}."
             args = {"delay_ms": delay}
+        from cast_receiver_subtitles import HIDDEN, SIDECAR
         shown = self._subtitle_shown
         reply = self.owner.handle("subtitles", args, load_wait=2.5)
         if reply.get("accepted") and "index" in args and shown is not None:
@@ -158,6 +161,12 @@ class HeadlessSubtitlesMixin:
             shown[1]["selected_subtitle_track"] = shown[1]["subtitle_tracks"][chosen]["id"]
             self._subtitle_shown = shown
         self._publish_portal_status()
+        if reply.get("accepted") and "index" in args:
+            # Only a track inside the film can be told apart for good; anything else goes back to the room's setting.
+            import recency_map  # first use: keep it off the start-up import path
+            inside = args["index"] < min(SIDECAR, HIDDEN)
+            recency_map.remember(self.cfg, "subtitle_track_by_file", item, args["index"] if inside else -1)
+            self._save(self.cfg)
         if reply.get("kept"):
             return "The film goes on as it is." if args["index"] == view["rows"][0]["index"] else PREPARING
         if not reply.get("accepted"):

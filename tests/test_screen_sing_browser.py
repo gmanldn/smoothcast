@@ -144,6 +144,8 @@ def test_a_refusal_is_explained_and_can_be_tried_again(screen):
     screen.evaluate("fake.refuse=''")
     screen.mic_on()
     says(screen, "The microphone is on. Nothing is recorded or sent.")
+    screen.locator("#singLane").wait_for()
+    assert screen.evaluate("fake.tracks.map(track=>track.readyState)") == ["live"]     # one, from the last try
 
 
 def test_an_answer_that_comes_after_cancel_does_not_open_the_microphone(screen):

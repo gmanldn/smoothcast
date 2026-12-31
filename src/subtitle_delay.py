@@ -18,6 +18,7 @@ from collections.abc import MutableMapping
 
 STEP_MS = 100
 LIMIT_MS = 30_000
+MOST_STEPS = LIMIT_MS // STEP_MS * 2  # one request may cross the whole range
 CONFIG_KEY = "subtitle_delay_by_file"
 MAX_ENTRIES = 512
 
@@ -32,11 +33,11 @@ def normalize(value: object) -> int:
 
 
 def step(current: object, direction: int) -> int:
-    """Move one 100 ms step later (direction > 0) or earlier (< 0)."""
+    """Move that many 100 ms steps: later when positive, earlier when negative."""
     value = normalize(current)
     if direction == 0:
         return value
-    return normalize(value + (STEP_MS if direction > 0 else -STEP_MS))
+    return normalize(value + STEP_MS * direction)
 
 
 def label(delay_ms: object) -> str:

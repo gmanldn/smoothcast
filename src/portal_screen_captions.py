@@ -68,10 +68,11 @@ function captionLine(words){
   tools.prepend(button);player.append(view,panel);
   const track=$("captionTrack"),more=$("captionMore"),status=$("captionStatus"),encoding=$("captionEncoding"),letters=$("captionLetters");
   const looks={size:$("captionSize"),place:$("captionPlace"),background:$("captionBackground")};
-  const drawnBox=$("captionDrawn"),drawer=$("captionDrawer"),pictures=CaptionPictures.create(player,video,text=>say(text||aside));
+  const drawnBox=$("captionDrawn"),drawer=$("captionDrawer"),pictures=CaptionPictures.create(player,video,text=>say(text||aside),()=>{
+    if(tracks.find(row=>row.id===chosen)?.kind!=="picture"){plain=true;aside=[CaptionPictures.BUSY,aside].filter(Boolean).join(" ");void choose(chosen)}});
   view.before(player.querySelector(".caption-picture"));
   const STEP=.25,MOST=60;
-  let film=null,tracks=[],chosen="",drawn=false,rows=[],longest=0,delay=0,ticket=0,shown="",letterSet="";
+  let film=null,tracks=[],chosen="",drawn=false,plain=false,rows=[],longest=0,delay=0,ticket=0,shown="",letterSet="";
   // What this device's people like: kept for the next film. "off" is as much a choice as a language.
   let likes={};try{likes=JSON.parse(store.get("sc_captions"))||{}}catch(_){}
   const keep=change=>{likes={...likes,...change};store.set("sc_captions",JSON.stringify(likes))};
@@ -95,9 +96,9 @@ function captionLine(words){
     throw Error("The subtitles took too long to get. Choose them again to try once more.");
   }
   // Pictures always, styled text unless asked otherwise, plain text only when asked.
-  const byRoom=row=>!!row&&pictures.able&&(row.kind==="picture"||(likes["draw_"+row.kind]||(row.kind==="styled"?"room":"here"))==="room");
+  const byRoom=row=>!!row&&pictures.able&&(row.kind==="picture"||!plain&&(likes["draw_"+row.kind]||(row.kind==="styled"?"room":"here"))==="room");
   let aside="";        // what the film also has and the room cannot read
-  function forget(){ticket++;aside="";pictures.stop();drawn=false;tracks=[];chosen="";rows=[];longest=0;delay=0;letterSet="";encoding.value="";panel.hidden=true;
+  function forget(){ticket++;aside="";plain=false;pictures.stop();drawn=false;tracks=[];chosen="";rows=[];longest=0;delay=0;letterSet="";encoding.value="";panel.hidden=true;
     // Nothing of the last film may be picked while this one's list is on its way.
     track.replaceChildren(new Option("Off",""));track.disabled=true;sync()}
   async function begin(item){
@@ -113,7 +114,7 @@ function captionLine(words){
       let first=answer.first;
       if(likes.off)first="";
       else if(likes.language!==undefined){
-        const same=tracks.filter(row=>row.language===likes.language);
+        const same=tracks.filter(row=>row.language===likes.language&&row.id!=="made");
         first=(same.find(row=>row.forced===!!likes.forced)||same[0])?.id??first;
       }
       if(first)await choose(first);else sync();
@@ -125,9 +126,27 @@ function captionLine(words){
     if(!id){say(aside);return}
     if(drawn){say(aside);pictures.start(at=>ask(film,id+"&as=pictures&at="+at+code,mine));return}
     try{
+      if(id==="made"){await follow(mine);return}
       const answer=await ask(film,id+code,mine);if(!answer)return;
       rows=answer.cues;longest=rows.reduce((most,row)=>Math.max(most,row[1]-row[0]),0);say(aside);draw();
     }catch(err){if(mine===ticket){say(err.message);chosen="";sync()}}
+  }
+  // Words heard by speech recognition: more keep coming while the film is still being listened to.
+  async function follow(mine){
+    for(let known="";;await new Promise(done=>setTimeout(done,3000))){
+      if(mine!==ticket)return;
+      const answer=await ask(film,"made&known="+known,mine);if(!answer)return;
+      if(answer.cues){rows=answer.cues;longest=rows.reduce((most,row)=>Math.max(most,row[1]-row[0]),0);known=answer.revision}
+      say(answer.growing?"SmoothCast is still listening to this film. More words come as it goes on.":aside);draw();
+      if(!answer.growing)return;
+    }
+  }
+  // A transcript can be started while the film plays; then it joins the list.
+  async function lookAgain(){
+    if(!film||track.disabled||document.hidden||tracks.some(row=>row.id==="made"))return;
+    const item=film,answer=await requestJSON(`/api/media/${item}?subtitles=list`,{credentials:"same-origin",cache:"no-store",headers:{"X-CSRF-Token":csrf}},20000).catch(()=>null);
+    const row=answer?.tracks?.find(one=>one.id==="made");
+    if(row&&item===film&&!track.disabled&&!tracks.some(one=>one.id==="made")){tracks.push(row);track.append(new Option(row.label,row.id))}
   }
   function sync(){
     button.hidden=!film;
@@ -179,15 +198,16 @@ function captionLine(words){
   panel.addEventListener("keydown",event=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();close()}});
   track.addEventListener("change",()=>{
     const row=tracks.find(one=>one.id===track.value);
-    keep(row?{off:false,language:row.language,forced:row.forced}:{off:true});
+    keep(row?.id==="made"?{off:false}:row?{off:false,language:row.language,forced:row.forced}:{off:true});
     letterSet="";encoding.value="";delay=0;void choose(track.value);
   });
-  drawer.addEventListener("change",()=>{const row=tracks.find(one=>one.id===chosen);keep({["draw_"+row.kind]:drawer.value});void choose(chosen)});
+  drawer.addEventListener("change",()=>{const row=tracks.find(one=>one.id===chosen);plain=false;aside=aside.replace(CaptionPictures.BUSY,"").trim();keep({["draw_"+row.kind]:drawer.value});void choose(chosen)});
   encoding.addEventListener("change",()=>{letterSet=encoding.value;void choose(chosen)});
   const shift=by=>{delay=Math.max(-MOST,Math.min(MOST,Math.round((delay+by)*100)/100));sync();draw()};
   $("captionEarlier").addEventListener("click",()=>shift(-STEP));
   $("captionLater").addEventListener("click",()=>shift(STEP));
   setInterval(draw,100);
+  setInterval(()=>void lookAgain(),15000);
   setInterval(()=>{if(drawn&&!video.paused)draw()},40);
 })();
 </script>

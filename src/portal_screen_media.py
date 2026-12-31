@@ -1,0 +1,63 @@
+"""Sends a queue item's film or music to a screen: as it is, or converted by the host while it plays."""
+from __future__ import annotations
+
+import portal_local_preview_http
+import portal_media
+import portal_screens
+
+STREAM_TIMEOUT = 60.0
+
+
+def media_headers(handler):
+    def write_headers(status: int, headers: dict) -> None:
+        handler.send_response(status)
+        for name, value in headers.items():
+            handler.send_header(name, value)
+        handler.send_header("Cache-Control", "private, no-store")
+        handler.send_header("X-Content-Type-Options", "nosniff")
+        handler.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        handler.send_header("Content-Disposition", "inline")
+        handler.send_header("Connection", "close")
+        handler.end_headers()
+    return write_headers
+
+
+def prepare_stream(handler) -> None:
+    # A paused or buffering browser stops reading; allow it to idle without the
+    # short request timeout used for ordinary API calls.
+    handler.connection.settimeout(STREAM_TIMEOUT)
+    handler.close_connection = True
+
+
+def send(handler, info: dict, query: dict, local: bool, head: bool) -> None:
+    path = info["path"]
+    suffix = portal_media.safe_suffix(path)
+    mode = (query.get("mode") or [""])[0]
+    start = 0.0
+    try:
+        start = float((query.get("start") or ["0"])[0])
+    except ValueError:
+        raise portal_media.MediaError(400, "Start position is invalid") from None
+    if not 0 <= start <= portal_media.MAX_START_SECONDS:
+        raise portal_media.MediaError(400, "Start position is out of range")
+    kind = portal_screens.media_kind(suffix)
+    if kind is None:
+        raise portal_media.MediaError(415, "That file type cannot be played on a screen")
+
+    write_headers = media_headers(handler)
+    prepare_stream(handler)
+    if local:
+        portal_local_preview_http.serve(handler, info, query, head=head, write_headers=write_headers)
+        return
+    with portal_media.stream_slot():
+        if mode == "transcode":
+            mime = "video/mp4" if kind == "video" else "audio/mp4"
+            portal_media.serve_transcode(handler, path, kind, start, mime,
+                                         write_headers=write_headers, head=head)
+            return
+        mime = portal_screens.direct_mime(suffix)
+        if not mime:
+            raise portal_media.MediaError(
+                415, "This format needs the host to convert it for your screen")
+        portal_media.serve_direct(handler, path, mime, head=head,
+                                  write_headers=write_headers)

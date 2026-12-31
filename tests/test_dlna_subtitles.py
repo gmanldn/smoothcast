@@ -1,6 +1,7 @@
 """Subtitles on a DLNA TV: asked for in the room, drawn into the film in the background, called off at will."""
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -13,17 +14,17 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-import config_defaults  # noqa: E402
-import dlna  # noqa: E402
-import dlna_receiver_port  # noqa: E402
-import dlna_subtitles  # noqa: E402
-import headless_e2e as e2e  # noqa: E402
-import headless_portal  # noqa: E402
-import media_tools  # noqa: E402
-import portal_page_js  # noqa: E402
-import streamer  # noqa: E402
-from fake_receivers import FakeDlnaRenderer, allow_loopback  # noqa: E402
-from headless_owner import HeadlessOwner, run_in_thread  # noqa: E402
+import config_defaults
+import dlna
+import dlna_receiver_port
+import dlna_subtitles
+import headless_e2e as e2e
+import headless_portal
+import media_tools
+import portal_page_js
+import streamer
+from fake_receivers import FakeDlnaRenderer, allow_loopback
+from headless_owner import HeadlessOwner, run_in_thread
 
 OFF = dlna_subtitles.OFF
 
@@ -198,7 +199,6 @@ def test_the_words_chosen_in_the_room_are_in_the_film_the_tv_is_sent(room, tv, b
 def test_the_page_says_what_a_choice_costs_beside_the_choice_and_only_then():
     source = portal_page_js.JS
     script = """
-const assert=require("node:assert/strict");
 class Node{constructor(){this.dataset={};this.children=[];this.textContent="";this.options=this.children;this.attributes={}}
   append(...more){this.children.push(...more);for(const one of more)if(one.id)known[one.id]=one}setAttribute(name,value){this.attributes[name]=value}}
 const known={subtitleTrackRow:new Node(),subtitleTrackJump:new Node()},$=id=>known[id];
@@ -206,10 +206,14 @@ const document={activeElement:null,createElement:()=>new Node()};
 """ + source[source.index("function renderSubtitleTracks("):source.index("function renderPicture(")] + """
 const state={session_id:"a".repeat(32),revision:1,can_select_subtitle_track:true,subtitle_explicit_off:true,
   selected_subtitle_track:"t000000000000",subtitle_tracks:[{id:"t000000000000",label:"Subtitles off",available:true}]};
-renderSubtitleTracks(state);assert.equal($("subtitleTrackNote"),undefined);
-renderSubtitleTracks({...state,subtitle_note:"about 9 minutes"});
-assert.equal($("subtitleTrackNote").textContent,"about 9 minutes");assert.equal($("subtitleTrackNote").hidden,false);
-assert.equal($("subtitleTrackJump").attributes["aria-describedby"],"subtitleTrackNote");
-renderSubtitleTracks(state);assert.equal($("subtitleTrackNote").hidden,true);
+const seen=[],look=()=>{const note=$("subtitleTrackNote");seen.push(note?[note.textContent,note.hidden,$("subtitleTrackJump").attributes["aria-describedby"]]:null)};
+renderSubtitleTracks(state);look();
+renderSubtitleTracks({...state,subtitle_note:"about 9 minutes"});look();
+renderSubtitleTracks(state);look();
+console.log(JSON.stringify(seen));
 """
-    subprocess.run(["node", "-e", script], check=True, timeout=20, stdin=subprocess.DEVNULL)
+    page = subprocess.run(["node", "-e", script], check=True, timeout=20, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    before, asked, after = json.loads(page.stdout)
+    assert before is None                                                   # nothing to say, no empty line
+    assert asked == ["about 9 minutes", False, "subtitleTrackNote"]         # shown, and read out with the choice
+    assert after[1] is True                                                 # hidden again
