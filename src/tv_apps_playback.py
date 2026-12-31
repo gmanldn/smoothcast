@@ -160,27 +160,27 @@ def choose_tracks(service: Any, user_id: str, item: Item, found: tv_apps_media.M
                   body: dict[str, Any]) -> tuple[int | None, int | None]:
     """What the app asked for, else what this person last used here, else the languages set in the app, else
     the house's, else the file's own. -1 is a person's choice of no subtitles, None is nothing to choose."""
-    config = service.store.pref(user_id, "configuration")
+    wishes = service.store.pref(user_id, "configuration")
     kept = service.store.play(user_id, item.saved_as)
     prefs = language_prefs.load(str(found.path) if found.path else None)
     sound = [t for t in found.tracks if t.kind == "Audio"]
     texts = [t for t in found.tracks if t.kind == "Subtitle"]
-    asked = (_index(body.get("AudioStreamIndex")), kept.audio if config.get("RememberAudioSelections", True) else None)
+    asked = (_index(body.get("AudioStreamIndex")), kept.audio if wishes.get("RememberAudioSelections", True) else None)
     audio = next((found.track(n, "Audio") for n in asked if n is not None and found.track(n, "Audio")), None)
-    if audio is None and not config.get("AudioLanguagePreference") and config.get("PlayDefaultAudioTrack", True):
+    if audio is None and not wishes.get("AudioLanguagePreference") and wishes.get("PlayDefaultAudioTrack", True):
         liked = language_prefs.choose_audio([_speech(t) for t in sound], prefs)
         audio = found.track(liked.index, "Audio") if liked else None
-    audio = audio or tv_apps_decide.usual_audio(sound, config)
+    audio = audio or tv_apps_decide.usual_audio(sound, wishes)
     heard = audio.index if audio else None
     for number in (_index(body.get("SubtitleStreamIndex")),
-                   kept.subtitle if config.get("RememberSubtitleSelections", True) else None):
+                   kept.subtitle if wishes.get("RememberSubtitleSelections", True) else None):
         if number is not None and (number == -1 or found.track(number, "Subtitle")):
             return heard, number
-    if config.get("SubtitleMode", "Default") == "Default" and not config.get("SubtitleLanguagePreference"):
+    if wishes.get("SubtitleMode", "Default") == "Default" and not wishes.get("SubtitleLanguagePreference"):
         choice = language_prefs.choose_subtitle([_speech(t) for t in texts], prefs, _speech(audio) if audio else None)
         if choice.decided:
             return heard, choice.track.index if choice.track else -1
-    usual = tv_apps_decide.usual_subtitle(texts, audio, config)
+    usual = tv_apps_decide.usual_subtitle(texts, audio, wishes)
     return heard, usual.index if usual else None
 
 
