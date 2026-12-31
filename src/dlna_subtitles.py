@@ -15,7 +15,8 @@ import time
 from typing import Any
 
 import cache_policy
-from cast_receiver_subtitles import CastReceiverSubtitlesMixin, FIRST_FILE, KEPT, OFF, SIDECAR
+from cast_receiver_subtitles import CastReceiverSubtitlesMixin, KEPT, OFF, SIDECAR
+from cast_subtitle_beside import FIRST_FILE
 import dlna
 import error_log
 import media_tools

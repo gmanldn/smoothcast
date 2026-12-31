@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import cast_closed_captions
 import cast_receiver_subtitles as subs
 import closed_captions
 import subtitle_pictures
@@ -23,15 +24,20 @@ def until(condition, timeout=40.0):
 
 class Port(subs.CastReceiverSubtitlesMixin):
     def __init__(self):
-        self.ready = []
+        self.ready, self.played = [], 0.0
         self.on_subtitles_ready = lambda media, index: self.ready.append((media, index))
+
+    def position(self):
+        self.played += 5.0
+        return self.played
 
     def preview_media(self, media):
         return object()
 
 
 @pytest.fixture
-def cast(broadcast):  # noqa: F811
+def cast(broadcast, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(cast_closed_captions, "_EVERY", 0.01)
     port, film = Port(), broadcast / "Air.ts"
     info = SimpleNamespace(path=film, subtitle_tracks=[], is_audio_only=False, browser_source=None, vcodec="mpeg2video", duration=10.0)
     port.film, port.load = str(film), lambda: port._subtitle_args(str(film), info, {"subs": "auto"})
@@ -72,3 +78,20 @@ def test_another_choice_meanwhile_is_not_undone_and_a_failure_is_told(cast, monk
     go.append(True)
     assert until(lambda: cast.subtitle_view(cast.film).get("note") == subs.NOT_TAKEN_OUT)
     assert cast.ready == [] and cast.subtitle_view(cast.film)["selected"] == subs.OFF
+
+
+def test_a_film_is_not_read_before_it_has_played_for_a_while(broadcast, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(cast_closed_captions, "_EVERY", 0.01)
+    looked, place = [], [None]
+    monkeypatch.setattr(closed_captions, "found", lambda *_args, **_kw: looked.append(place[0]) or [])
+    asked = []
+    hidden = cast_closed_captions.HiddenCaptions(broadcast / "Air.ts", "mpeg2video", 10.0, lambda: asked.append(1) or place[0])
+    try:
+        for now in (None, 600.0, 610.0):                     # nothing plays yet; taken up at ten minutes; ten seconds on
+            place[0] = now
+            asked.clear()
+            assert until(lambda: len(asked) > 5) and looked == []
+        place[0] = 616.0
+        assert until(lambda: looked == [616.0])
+    finally:
+        hidden.close()

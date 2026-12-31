@@ -10,17 +10,15 @@ from __future__ import annotations
 
 import pathlib
 from collections.abc import Callable
-import tempfile
-import zlib
 
 from cast_closed_captions import HiddenCaptions
+from cast_subtitle_beside import file_label, find_sidecar, other_files, stageable
 import closed_captions
 import error_log
 from settings import SubtitleSettings, TrackSettings
 import streamer
 import subtitle_delay
 import subtitle_encoding
-import subtitle_search
 import subtitle_style
 
 SIDECAR = 4096  # picker index of the sidecar file; embedded tracks keep their own index
@@ -28,8 +26,6 @@ OFF = 8191      # picker index of "Subtitles off"
 GENERATED = 8190  # picker index of speech-recognised captions, offered only on request (#8530)
 HIDDEN = 7000         # and up: closed captions inside the picture, by service
 KEPT = "kept"         # the film goes on as it is, for now or for good
-FIRST_FILE = 10_000   # and up: the other files beside the film, by name so that a new one moves none
-MAX_FILES = 16
 PICTURE_FILE = "a file of subtitle pictures can be shown in the browser, not on this TV"
 UNREADABLE = "SmoothCast cannot read this kind of captions"
 TAKING_OUT = ("Getting the captions out of the film. The first time this can take a few minutes. It goes on without them until then.")
@@ -49,47 +45,6 @@ def captions_suspected(exc: BaseException) -> bool:
     code = str(getattr(exc, "code", "") or "")
     return (code.startswith("subtitle.") or code == "ffmpeg.encoder_stalled"
             or isinstance(exc.__cause__, subtitle_encoding.SubtitleEncodingError))
-
-
-def _stageable(path: pathlib.Path) -> bool:
-    """Whether the encoder can read this file, proven before any stream is torn down."""
-    with tempfile.TemporaryDirectory(prefix="sc-subs-") as folder:
-        try:
-            staged = pathlib.Path(folder) / f"check{path.suffix.lower()}"
-            stage = subtitle_encoding.stage_srt if path.suffix.lower() == ".srt" else subtitle_encoding.stage_raw
-            stage(path, staged)
-        except (OSError, subtitle_encoding.SubtitleEncodingError):
-            return False
-    return True
-
-
-def _find_sidecar(path: pathlib.Path, cfg: dict) -> pathlib.Path | None:
-    subtitles = SubtitleSettings.from_config(cfg)
-    preferred = subtitles.preferred_languages
-    if subtitles.mode == "pick":
-        picked = pathlib.Path(subtitles.path).expanduser()
-        found = picked if picked.is_file() else None
-    else:
-        found = (streamer.find_subtitles(path, preferred) or subtitle_search.find_subtitle(
-            path, subtitles.search_folders, preferred=preferred))
-    if found is None or found.suffix.lower() not in streamer.SUBTITLE_EXTS:
-        return None
-    return found if _stageable(found) else None
-
-
-def _other_files(film: pathlib.Path, first: pathlib.Path | None) -> dict[int, pathlib.Path]:
-    """Every other subtitle file beside the film, for somebody who wants a different one."""
-    import tv_apps_media  # first use: not at daemon import (import budget)
-    found = [path for path in tv_apps_media.sidecars(film) if first is None or path.resolve() != first.resolve()]
-    return {FIRST_FILE + zlib.crc32(path.name.encode("utf-8", "surrogatepass")): path for path in found[:MAX_FILES]}
-
-
-def _file_label(film: str, path: pathlib.Path) -> str:
-    """The part of the name that tells it from the others; the picker keeps 24 characters."""
-    stem, name = pathlib.Path(film).stem, path.name
-    rest = name[len(stem) + 1:] if name.startswith(stem + ".") else name
-    name = rest if "." in rest else name
-    return "File: " + (name if len(name) <= 18 else "…" + name[-17:])
 
 
 class CastReceiverSubtitlesMixin:
@@ -113,7 +68,7 @@ class CastReceiverSubtitlesMixin:
             return False
         if path is None:
             return True
-        if not _stageable(path):
+        if not stageable(path):
             return False
         self._generated, self.captions_failed = (media, path), False
         loaded["generated"] = path
@@ -147,9 +102,9 @@ class CastReceiverSubtitlesMixin:
             if delay is None:
                 delay = subtitle_delay.get(cfg, media)
             mode = SubtitleSettings.from_config(cfg).mode
-            sidecar = _find_sidecar(info.path, cfg)
+            sidecar = find_sidecar(info.path, cfg)
             hidden = self._hidden_in(info)
-            files = _other_files(info.path, sidecar)
+            files = other_files(info.path, sidecar)
             tracks = [t for t in getattr(info, "subtitle_tracks", ()) if t.is_supported]
             if index is None and not self.ONLY_WHEN_ASKED:  # no request from the room: the saved subtitle setting
                 before = TrackSettings.from_config(cfg).subtitle_by_file.get(media)  # picked in the room the last time
@@ -161,7 +116,7 @@ class CastReceiverSubtitlesMixin:
                     track = streamer.preferred_embedded_subtitle(info)
                     index = None if track is None else track.index
             generated = self._generated_for(media)
-            if generated is not None and not _stageable(generated):
+            if generated is not None and not stageable(generated):
                 generated = None
             if (index == SIDECAR and sidecar is None) or (index == GENERATED and generated is None):
                 index = None
@@ -199,7 +154,8 @@ class CastReceiverSubtitlesMixin:
             return None  # they would be a file, see dlna_subtitles.NO_FILES
         if self._hidden is None or self._hidden.film != info.path:
             self.close_subtitles()
-            self._hidden = HiddenCaptions(info.path, str(getattr(info, "vcodec", "") or ""), float(getattr(info, "duration", 0) or 0))
+            self._hidden = HiddenCaptions(info.path, str(getattr(info, "vcodec", "") or ""), float(getattr(info, "duration", 0) or 0),
+                                          getattr(self, "position", lambda: None))
         return self._hidden
 
     def close_subtitles(self) -> None:
@@ -244,8 +200,8 @@ class CastReceiverSubtitlesMixin:
         blamed = self._captions_blamed == media and loaded["selected"] == OFF
         rows = [{"index": OFF, "label": FAILED_LABEL if blamed else "Subtitles off"}]
         if loaded["sidecar"] is not None:
-            rows.append({"index": SIDECAR, "label": _file_label(media, loaded["sidecar"])})
-        rows += [{"index": index, "label": _file_label(media, path),
+            rows.append({"index": SIDECAR, "label": file_label(media, loaded["sidecar"])})
+        rows += [{"index": index, "label": file_label(media, path),
                   **({} if path.suffix.lower() in streamer.SUBTITLE_EXTS else {"reason": PICTURE_FILE})}
                  for index, path in loaded.get("files", {}).items()]
         rows += [{"index": t.index, "label": t.label, "codec": t.codec, "forced": t.forced}
@@ -268,8 +224,8 @@ class CastReceiverSubtitlesMixin:
     def choose_subtitle(self, media: str, *, index: int | None = None,
                         delay_ms: int | None = None, toggle: bool = False) -> bool | str:
         """Remember the room's choice for the restart that applies it. False changes nothing."""
-        view = self.subtitle_view(media)
-        if view is None:
+        view, loaded = self.subtitle_view(media), self._subtitle_loaded
+        if view is None or loaded is None:
             return False
         current = view["selected"]
         available = [row["index"] for row in view["rows"] if row["index"] != OFF and not row.get("reason")]
@@ -280,7 +236,6 @@ class CastReceiverSubtitlesMixin:
         index = current if index is None else index
         if index != OFF and index not in available:
             return False
-        loaded = self._subtitle_loaded
         hidden = loaded.get("hidden")
         if hidden is not None:
             asked, hidden.wanted = hidden.wanted, 0
@@ -291,7 +246,7 @@ class CastReceiverSubtitlesMixin:
             if asked and index == loaded["selected"]:
                 return KEPT
         file = loaded["sidecar"] if index == SIDECAR else loaded.get("files", {}).get(index)
-        if file is not None and not _stageable(file):
+        if file is not None and not stageable(file):
             return False
         if index == GENERATED and self._generated_for(media) is None:
             return False

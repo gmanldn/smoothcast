@@ -129,6 +129,7 @@ py-modules = [
     "cast_session",
     "cast_session_controls",
     "cast_stop_verdict",
+    "cast_subtitle_beside",
     "cast_subtitle_files",
     "cast_subtitles",
     "cast_takeover",

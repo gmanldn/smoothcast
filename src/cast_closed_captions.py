@@ -1,6 +1,7 @@
 """Closed captions hidden in the picture of a film that is cast, as files the encoder can draw into it.
 
-Whether there are any is looked up while the film already plays. Taking them out reads the whole film, so
+Whether there are any is looked up once the film has played for a while, slowly: the start of a film, from
+a disk or share that is only just fast enough, needs all of it. Taking them out reads the whole film, so
 that waits until somebody asks for them.
 """
 from __future__ import annotations
@@ -15,9 +16,12 @@ import subtitle_pictures
 import task_runtime
 
 
+_SETTLED, _EVERY = 15.0, 1.0           # seconds of film played before the look; how often that is checked
+
+
 class HiddenCaptions:
-    def __init__(self, film: Path, codec: str, length: float) -> None:
-        self.film, self._codec, self._length = film, codec, length
+    def __init__(self, film: Path, codec: str, length: float, position: Callable[[], float | None]) -> None:
+        self.film, self._codec, self._length, self._position = film, codec, length, position
         self.services: list[int] = []       # what it has; only closed_captions.UNREAD when nothing here can read them
         self.wanted = 0                     # the one being taken out for somebody
         self.failed = self._taken = False
@@ -44,9 +48,14 @@ class HiddenCaptions:
         self._folder.cleanup()
 
     def _look(self) -> None:
+        began: float | None = None
+        while began is None or (self._position() or 0.0) < began + _SETTLED:
+            began = self._position() if began is None else min(began, self._position() or began)
+            if self._scope.wait(_EVERY):
+                return
         try:
             with tempfile.TemporaryDirectory(prefix="sc-captions-") as folder:
-                self.services = closed_captions.found(self._programs.run, self.film, self._codec, self._length, Path(folder))
+                self.services = closed_captions.found(self._programs.run, self.film, self._codec, self._length, Path(folder), gently=True)
         except (subtitle_pictures.CannotDraw, OSError, ValueError):
             pass                            # a film that cannot be read this way has none to offer
 
