@@ -57,7 +57,7 @@ CARD = ('<section id="singCard" hidden aria-labelledby="singCardName"><h2 id="si
 
 SCRIPT = r"""<script>
 // #9598 #9597: singing. Times are seconds of the song; pitches are Hz; differences are cents.
-const SING_TOLERANCE=80,SING_WINDOW=.06,SING_REACH=.1,SING_SMALLEST=.0008;
+const SING_WINDOW=.06,SING_REACH=.1,SING_SMALLEST=.0008;
 // How far from the note, whatever octave the singer has: a man may sing a woman's song.
 function singCents(hz,want){const cents=1200*Math.log2(hz/want);return cents-1200*Math.round(cents/1200)}
 // The melody's pitch that best explains what is sung about this moment, or 0 where nobody sings.
@@ -71,14 +71,32 @@ function singWanted(melody,index,hz,shift){
   }
   return best;
 }
-// Mark the steps from..to with what was heard there: 1 in tune, 0 missed. Music without singing gets no
+// Points for a note: all of them while the page calls it "in tune", none from a semitone away.
+function singPoints(cents){return Math.round(100*Math.max(0,Math.min(1,(100-Math.abs(cents))/75)))}
+// How far the singer is off on held notes, of late: positive is sharp. Somebody a semitone flat all
+// the way meets the right pitch in every slide between two notes, and must not live off that.
+function singOwn(){
+  let last=[],off=[];
+  return {
+    add(hz,want){
+      if(!hz||!want){last=[];return}
+      last.push([hz,want]);if(last.length>5)last.shift();
+      if(last.length<5||last.some(one=>Math.abs(singCents(hz,one[0]))>50||Math.abs(singCents(want,one[1]))>50))return;
+      off.push(singCents(hz,want));if(off.length>100)off.shift();
+    },
+    cents(){return off.length<5?0:[...off].sort((a,b)=>a-b)[off.length>>1]},
+  };
+}
+// Mark the steps from..to with 0 to 100 points for what was heard there. Music without singing gets no
 // mark. A note counts from a moment before it was heard to a moment after: consonants and breath have no
 // pitch, and nobody starts every note on the dot. Coming in late is told apart from singing out of tune.
-function singMark(marks,melody,from,to,hz,shift){
+function singMark(marks,melody,from,to,hz,shift,own=0){
   const near=Math.round(SING_REACH/melody.hop),turn=2**(shift/12);
-  for(let k=from;k<=to;k++)if(melody.hz[k]>0&&!(marks.ahead>=k&&marks[k]===1))marks[k]=0;
+  for(let k=from;k<=to;k++)if(melody.hz[k]>0&&!(marks.ahead>=k&&marks[k]>0))marks[k]=0;
   if(!hz)return;
-  for(let k=Math.max(0,from-near);k<=to+near&&k<marks.length;k++)if(melody.hz[k]>0&&Math.abs(singCents(hz,melody.hz[k]*turn))<=SING_TOLERANCE)marks[k]=1;
+  for(let k=Math.max(0,from-near);k<=to+near&&k<marks.length;k++)if(melody.hz[k]>0){
+    marks[k]=Math.max(marks[k],singPoints(Math.max(Math.abs(own),Math.abs(singCents(hz,melody.hz[k]*turn)))));
+  }
   marks.ahead=to+near;
 }
 // The melody steps of each lyric line. A step is counted once, in the line it is sung in.
@@ -93,7 +111,7 @@ function singLines(lines,delay,melody){
   });
   return found;
 }
-// marks: -1 not sung past yet, 0 missed, 1 in tune. Music without singing has no marks to win or lose.
+// marks: -1 not sung past yet, else points of 100. Music without singing has no marks to win or lose.
 function singScore(rows,marks,melody){
   let hits=0,heard=0;
   const lines=rows.map(row=>{
@@ -102,9 +120,9 @@ function singScore(rows,marks,melody){
     // Too little melody (a shout, a spoken word) or a line joined half-way is not judged.
     const judged=row.notes*melody.hop>=.4&&seen>=.6*row.notes;
     if(judged){hits+=hit;heard+=seen}
-    return {text:row.text,percent:judged?Math.round(100*hit/seen):null};
+    return {text:row.text,percent:judged?Math.round(hit/seen):null};
   });
-  return {lines,percent:heard?Math.round(100*hits/heard):null};
+  return {lines,percent:heard?Math.round(hits/heard):null};
 }
 // What reaches the microphone in the music between the lines is the loudspeaker, always about the same
 // share of what is played. It tells a silent singer from the recording's own voice. People hum and
@@ -146,7 +164,7 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
   const mic=$("singMic"),status=$("singStatus"),lane=$("singLane"),nowText=$("singNow");
   if(!mic||!lane||!lane.getContext)return;
   const CLICKS=[.3,1,1.8,2.45,3.25],KEEP="sc_sing";
-  let run=null,asking=0,song=null,melody=null,rows=[],marks=null,rowsKey="",trace=[],key=0,before=null,entries=[],quietSince=0;
+  let run=null,own=singOwn(),asking=0,song=null,melody=null,rows=[],marks=null,rowsKey="",trace=[],key=0,before=null,entries=[],quietSince=0;
   let kept={};try{kept=JSON.parse(store.get(KEEP))||{}}catch(_){}
   const keep=change=>{kept={...kept,...change};store.set(KEEP,JSON.stringify(kept))};
   const say=text=>{status.textContent=text;status.hidden=!text};
@@ -304,7 +322,7 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
   // ---- listening, fifty times a second
   function sync(){
     const now=globalThis.scSinging?.()||{lines:[],delay:0,melody:null};
-    if(song!==current){if(song&&marks&&run)card();song=current;melody=null;marks=null;trace=[];rowsKey="";before=null;entries=[]}
+    if(song!==current){if(song&&marks&&run)card();song=current;melody=null;marks=null;trace=[];rowsKey="";before=null;entries=[];own=singOwn()}
     if(now.melody!==melody){melody=now.melody;marks=melody?new Int8Array(melody.hz.length).fill(-1):null;rowsKey=""}
     if(melody&&(rowsKey!==String(now.delay)||rows.of!==now.lines)){rowsKey=String(now.delay);rows=singLines(now.lines,now.delay,melody);rows.of=now.lines}
     $("singScore").hidden=!marks||!marks.some(mark=>mark>=0);
@@ -340,7 +358,8 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
     // Steps between two looks belong to this look, unless the song jumped.
     const jumped=!before||step<before.step||step-before.step>Math.max(6,(wall-before.wall)*rate/melody.hop*1.5+3);
     if(jumped)marks.ahead=-1;
-    singMark(marks,melody,jumped?step:before.step+1,step,hz,shift());
+    own.add(hz,singWanted(melody,step,0,shift()));
+    singMark(marks,melody,jumped?step:before.step+1,step,hz,shift(),own.cents());
     enter(step,hz);before={step,wall};
   }
   // When singing starts after a rest, how far from the melody's own start: rhythm, kept apart from pitch.
@@ -394,7 +413,7 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
       }
       g.stroke();
     };
-    notes(ink.text,.34,()=>true);notes(ink.good,1,k=>marks[k]===1);
+    notes(ink.text,.34,()=>true);notes(ink.good,1,k=>marks[k]>=50);
     // The singer's own line, drawn in the octave of the melody.
     g.globalAlpha=1;g.strokeStyle=ink.text;g.lineWidth=2.5*scale;g.beginPath();let pen=null;
     for(const one of trace){
@@ -420,8 +439,11 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
     const best=judged.reduce((a,b)=>b.percent>a.percent?b:a);
     $("singCardName").textContent=song?.title||"This song";
     $("singCardScore").textContent=now.percent+" %";
-    $("singCardText").textContent=now.percent?"of the sung melody was in tune, in any octave."+rhythm():"The microphone heard no singing in tune.";
-    $("singCardLines").textContent="Lines judged: "+judged.length+" of "+now.lines.length+"."+(best.percent?" Best line, "+best.percent+" %: “"+best.text+"”":"");
+    const off=Math.round(own.cents());
+    $("singCardText").textContent=(now.percent?"of the points for singing in tune, in any octave."+rhythm():"The microphone heard no singing in tune.")+
+      (Math.abs(off)>25?" On held notes you were about "+Math.abs(off)+" cents too "+(off>0?"high.":"low.")+(Math.abs(off)>80?" If you sing in another key, set it under Karaoke….":""):"");
+    $("singCardLines").textContent=(2*judged.length<now.lines.length?"Only "+judged.length+" of "+now.lines.length+" lines were judged, so this is not a score for the whole song.":
+      "Lines judged: "+judged.length+" of "+now.lines.length+".")+(best.percent?" Best line, "+best.percent+" %: “"+best.text+"”":"");
     $("singCard").hidden=false;
   }
 
@@ -476,7 +498,7 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
   $("singMeasure").addEventListener("click",()=>void begin());
   $("singSooner").addEventListener("click",()=>setDelay(delay().seconds-.02));
   $("singLater").addEventListener("click",()=>setDelay(delay().seconds+.02));
-  const setKey=by=>{key=Math.max(-6,Math.min(6,key+by));$("singKey").textContent=key?Math.abs(key)+(Math.abs(key)===1?" semitone ":" semitones ")+(key>0?"higher":"lower"):"Same key"};
+  const setKey=by=>{own=singOwn();key=Math.max(-6,Math.min(6,key+by));$("singKey").textContent=key?Math.abs(key)+(Math.abs(key)===1?" semitone ":" semitones ")+(key>0?"higher":"lower"):"Same key"};
   $("singLower").addEventListener("click",()=>setKey(-1));$("singHigher").addEventListener("click",()=>setKey(1));
   $("singHear").addEventListener("click",()=>{if(run){say("");hearing(!run.booth)}});
   const ease=(param,value)=>{if(param)param.setTargetAtTime(value,run.context.currentTime,.04)};
@@ -499,7 +521,7 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
   video.addEventListener("loadedmetadata",sync);
   video.addEventListener("playing",hearSong);
   // Back at the beginning is a new try.
-  video.addEventListener("seeked",()=>{if(marks&&position()<1){marks.fill(-1);marks.ahead=-1;entries=[];before=null}});
+  video.addEventListener("seeked",()=>{if(marks&&position()<1){marks.fill(-1);marks.ahead=-1;entries=[];before=null;own=singOwn()}});
   video.addEventListener("ended",()=>{sync();if(run&&marks)card()});
   setInterval(sync,250);
   globalThis.scSingReport=report;

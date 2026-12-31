@@ -182,8 +182,8 @@ def test_singing_the_melody_is_scored_and_the_card_says_so(screen):
     assert [line["percent"] for line in report["lines"][1:]] == [None, None]
     screen.locator("#singScore").click()
     screen.locator("#singCard").wait_for()
-    assert "of the sung melody was in tune" in screen.locator("#singCardText").inner_text()
-    assert screen.locator("#singCardLines").inner_text().startswith("Lines judged: 1 of 3.")
+    assert "of the points for singing in tune" in screen.locator("#singCardText").inner_text()
+    assert screen.locator("#singCardLines").inner_text().startswith("Only 1 of 3 lines were judged, so this is not")
     screen.locator("#singCardDone").click()
     assert not screen.locator("#singCard").is_visible()
     screen.locator("#songAgain").click()        # a new try starts with a clean sheet
