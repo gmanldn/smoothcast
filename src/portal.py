@@ -2730,21 +2730,21 @@ class _Handler(BaseHTTPRequestHandler):
 
                 if handler_name in {"search_magnets", "search_magnets_stream"}:
                     lookup = getattr(self.server, "find_lookup", None)
-                    verified = getattr(provider, "_read_only_verified", None)
                     live_identity = None
-                    catalogue_ready = callable(verified) and verified("curl", getattr(provider, "search_curl", None))
-                    tmdb_search = None
-                    if (portal_find_watch._title_lookup_allowed(self.server)
-                            and portal_find_watch.available(self.server)):
-                        tmdb_search = portal_find_watch.service(self.server).search_films
-                    if catalogue_ready or tmdb_search:
+                    # Public metadata uses the reviewed fixed-origin HTTPS transport
+                    # when no isolated curl worker is qualified. Unlike acquisition,
+                    # this needs only the owner's online title lookup consent.
+                    if portal_find_watch._title_lookup_allowed(self.server):
+                        tmdb_search = (portal_find_watch.service(self.server).search_films
+                                       if portal_find_watch.available(self.server) else None)
+
                         def live_identity(name, stopped, deadline):
-                            fetch = (portal_external_identify._fetcher(provider, stopped, deadline)
-                                     if catalogue_ready else None)
-                            if tmdb_search:
-                                return find_lookup.live_candidates(name, fetch, stopped, deadline,
-                                                                   extra_films=tmdb_search)
-                            return find_lookup.live_candidates(name, fetch, stopped, deadline)
+                            def lookup_stopped():
+                                return stopped() or not portal_find_watch._title_lookup_allowed(self.server)
+
+                            fetch = portal_external_identify._fetcher(provider, lookup_stopped, deadline)
+                            return find_lookup.live_candidates(name, fetch, lookup_stopped, deadline,
+                                                               extra_films=tmdb_search)
                     lookup = find_lookup.with_live_fallback(lookup, live_identity, cancelled, broad=True)
                     query, finish = body.get("q"), None
                     if progressive and isinstance(query, str) and 3 <= len(query.strip()) <= 200:
