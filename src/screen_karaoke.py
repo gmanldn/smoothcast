@@ -16,6 +16,18 @@ LIMITS = {
     "words": (-5.0, 5.0),   # seconds that the lyrics show later than written
 }
 WHOLE = frozenset({"key", "voice"})
+# Why a song keeps its key. The screen sends the short name only: its page is a guest's, and a guest's
+# own words do not belong on everybody's phone. The screen's page shows the same sentences.
+KEY_NOTES = {
+    "browser": "The browser on this screen cannot change the key.",
+    "converted": "The room converts this song while it plays, so the key cannot be changed.",
+    "long": "The key can be changed for songs of up to 15 minutes.",
+    "large": "This file is too large to change its key.",
+    "unread": "The song could not be read again, so the key stays.",
+    "sound": "The browser on this screen cannot take the sound out of this file, so the key stays.",
+    "memory": "There is not enough memory to change the key of this song.",
+    "refused": "The browser on this screen would not play the song in another key.",
+}
 
 
 def check(values: object) -> dict | None:
@@ -35,12 +47,13 @@ def check(values: object) -> dict | None:
 class Settings:
     values: dict = field(default_factory=dict)
     can: tuple[str, ...] = ()   # what the screen can change on this song
+    why: str = ""               # and why not its key, one of KEY_NOTES
     rev: int = 0
     news: bool = False          # the screen has not been told yet
 
     def reset(self) -> None:
         """Another song, or none. The order that brings it wakes the screen."""
-        self.values, self.can, self.rev, self.news = {}, (), self.rev + 1, False
+        self.values, self.can, self.why, self.rev, self.news = {}, (), "", self.rev + 1, False
 
     def order(self, values: object) -> tuple[int, str] | None:
         """Take a remote's change; otherwise the HTTP status and the reason."""
@@ -65,6 +78,11 @@ class Settings:
         can, values = said.get("can"), check(said.get("values"))
         if isinstance(can, list) and values is not None:
             self.can, self.values = tuple(name for name in LIMITS if name in can), values
+            why = said.get("why")
+            self.why = why if isinstance(why, str) and why in KEY_NOTES and "key" not in self.can else ""
 
     def public(self) -> dict:
-        return {"karaoke": {"can": list(self.can), **self.values}} if self.can else {}
+        if not self.can:
+            return {}
+        note = {"key_note": KEY_NOTES[self.why]} if self.why else {}
+        return {"karaoke": {"can": list(self.can), **self.values, **note}}

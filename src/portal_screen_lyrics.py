@@ -97,23 +97,39 @@ class Songs:
             time.sleep(0.05)
         return key
 
+    def given(self, media: str, recording: str) -> tuple[dict | None, str]:
+        """What a person supplied for this song, never what was made here."""
+        return in_the_house(media, recording)
+
     def lyrics(self, media: str) -> dict:
         beside = local_lyrics(media)
         recording = self.recording(media)
         if recording is None:
             return {"state": "reading"}
-        document = self.profiles.load(recording).get("document")
+        kept = self.profiles.load(recording)
+        document = kept.get("document")
         words = ""
         if document is None:
             document, words = in_the_house(media, recording)
         if document is not None:
             delay = self.profiles.delay(recording, document)
+            if isinstance(kept.get("melody"), dict):
+                document = {**document, "reference": kept["melody"]}  # the sung notes, for the pitch lane
             return {"state": "candidate", "source": document["source"], "document": document,
                     "revision": karaoke_profiles.revision(document), "delay": delay,
+                    "music": self.profiles.music(recording) is not None,
                     **({"text": beside["text"]} if document["source"] == "local-sidecar" else {})}
         if words:
             return {"state": "untimed", "text": words}
         return {"state": beside["state"] if beside["state"] == "unusable" else "missing"}
+
+    def music(self, media: str) -> Path:
+        """The file with this song's music and no voice, made when it was prepared."""
+        recording = self.recording(media)
+        path = self.profiles.music(recording) if recording else None
+        if path is None:
+            raise portal_media.MediaError(404, "This song has no version without the voice yet")
+        return path
 
     def move(self, media: str, lines: object, seconds: object) -> bool:
         """Keep the timing a person corrected for exactly these lines of this recording."""

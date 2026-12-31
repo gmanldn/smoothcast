@@ -72,7 +72,7 @@ def test_a_changed_file_is_read_again_and_a_missing_track_is_refused(films, film
         assert json.loads(ready(lambda: films.cues(film, german)))[1][2] == "Two lines\nof text"
         before = beside.stat().st_mtime_ns
         beside.write_text(SRT.replace("Two", "Drei"), encoding="utf-8")
-        os.utime(beside, ns=(before + 10**9,) * 2)       # file times are what tells one version from the next
+        os.utime(beside, ns=(before + 10**9, before + 10**9))    # file times are what tells one version from the next
         assert json.loads(ready(lambda: films.cues(film, german)))[1][2] == "Drei lines\nof text"
     finally:
         beside.unlink()

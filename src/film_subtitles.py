@@ -57,11 +57,11 @@ _HIDDEN = 100_000        # stands for "in the picture's own data" where a track 
 
 
 class SubtitlesUnavailable(Exception):
-    """The film has no such subtitle, or it cannot be read. *words* are a sentence for the viewer, never a program's."""
+    """The film has no such subtitle, or it cannot be read. ``message`` is written for people."""
 
-    def __init__(self, words: str) -> None:
-        super().__init__(words)
-        self.words = words
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
 
 
 @dataclass(frozen=True)
@@ -322,7 +322,7 @@ class FilmSubtitles:
         try:
             found = work()
         except SubtitlesUnavailable as exc:
-            found = {"problem": exc.words}
+            found = {"problem": exc.message}
         except Exception:  # noqa: BLE001 - one unreadable film must not leave the page waiting for ever
             error_log.log("Subtitles could not be read", exc_info=True, code="subtitle.unreadable")
             found = {"problem": "This subtitle cannot be read"}

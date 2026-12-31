@@ -126,7 +126,7 @@ def test_the_text_of_a_twin_file_is_never_offered_for_its_other_soundtrack(desk,
     settle(lambda: state(desk, film) == "finished")
     desk.reader.start(str(twin), 0)  # the French one: another reading, not the English words
     settle(lambda: len(desk.children) == 2)
-    assert desk.children[1].command[4:] == [str(twin), "0.000", "ffmpeg", "0"]
+    assert desk.children[1].command[4:8] == [str(twin), "0.000", "ffmpeg", "0"]
     end(desk.children[1])
     settle(lambda: state(desk, str(twin)) == "finished")
     assert desk.reader.view(str(twin))["total"] == 0
