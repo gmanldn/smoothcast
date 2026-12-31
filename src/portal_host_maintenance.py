@@ -58,7 +58,8 @@ def link_setup_status() -> dict:
     limit = _ubuntu_limit()
     with _link_lock:
         return {**_link, "supported": not reason, "peer_supported": not reason and not limit,
-                "message": _link["message"] or ("Not available here: " + reason + "." if reason else limit)}
+                "message": _link["message"] or (
+                    "Not available here: " + reason + "." if reason else limit or link_provision.download_tools_notice())}
 
 
 def _ubuntu_limit() -> str:

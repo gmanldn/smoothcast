@@ -203,3 +203,36 @@ def test_missing_peer_tools_name_every_package_and_the_next_step(installation, m
     reason = link_provision.unsupported_reason(peer=True)
     assert "sudo apt install slirp4netns nftables aria2" in reason
     assert "again" in reason
+
+
+def _tools(monkeypatch, present):
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    monkeypatch.setattr(link_provision.link_ubuntu_limit, "namespace_block", lambda: "")
+    monkeypatch.setattr(link_provision.shutil, "which", lambda name: "/usr/bin/" + name if name in present else None)
+    for call in ("run", "Popen"):  # an update must never gain a silent package install
+        monkeypatch.setattr("subprocess." + call, lambda *a, **k: pytest.fail("started a program"))
+
+
+def test_updated_install_without_aria2_gets_the_exact_command_until_it_is_there(installation, monkeypatch):
+    wrapper = installation[0]
+    tools = {"bwrap", "unshare", "slirp4netns", "nft", "ip"}
+    _tools(monkeypatch, tools)
+    notice = link_provision.download_tools_notice()
+    assert "sudo apt install aria2)" in notice and "Casting is not affected" in notice
+    assert link_provision.download_tools_notice() == notice
+    tools -= {"slirp4netns"}
+    assert "sudo apt install aria2 slirp4netns)" in link_provision.download_tools_notice()
+    tools |= {"aria2c", "slirp4netns"}
+    assert link_provision.download_tools_notice() == ""
+    assert not wrapper.exists()  # reporting never selects a worker
+
+
+def test_download_notice_is_silent_where_no_package_can_help(installation, monkeypatch):
+    _tools(monkeypatch, set())
+    monkeypatch.setattr(link_provision.link_ubuntu_limit, "namespace_block", lambda: "downloads")
+    assert link_provision.download_tools_notice() == ""
+    monkeypatch.setattr(link_provision.link_ubuntu_limit, "namespace_block", lambda: "")
+    monkeypatch.setenv("SMOOTHCAST_LINK_SANDBOX", "/opt/own-launcher")
+    assert "sudo apt install aria2)" in link_provision.download_tools_notice()
+    monkeypatch.setattr(link_provision.sys, "platform", "darwin")
+    assert link_provision.download_tools_notice() == ""

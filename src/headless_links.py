@@ -118,6 +118,12 @@ class DaemonLinks:
 
         def work() -> None:
             try:
+                if "magnet" in provider.kinds:
+                    # Every automatic update restarts the room, so this repeats until repaired (#9905).
+                    import link_provision
+                    notice = link_provision.download_tools_notice()
+                    if notice:
+                        self._report("SmoothCast: " + notice)
                 _ok, message = prepare(provider)
                 self._report("SmoothCast external search: " + message)
                 self._publish()
