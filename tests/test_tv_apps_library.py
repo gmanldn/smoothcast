@@ -123,3 +123,15 @@ def test_pictures_come_from_beside_the_film_else_from_inside_it(house):
 def _jpeg_size(data):
     import tv_apps_images
     return tv_apps_images._dimensions(data)
+
+
+def test_a_stranger_cannot_find_out_what_a_house_with_a_pin_owns(house):
+    films = tv_apps_library.item_id("CollectionFolder", "movies")
+    show = house.get("/Items?recursive=true&includeItemTypes=Series")["Items"][0]["Id"]
+    tag = house.get(f"/Items/{show}")["ImageTags"]["Primary"]
+    asked = [f"/Items/{ident}/Images/Primary" for ident in (show, films)]
+    assert [house.call("GET", path, token="")[0] for path in asked] == [200, 200]   # an app at this address is signed in
+    house.service.auth.revoke_all()
+    assert [house.call("GET", path, token="")[0] for path in asked] == [404, 404]
+    assert house.call("GET", f"{asked[0]}?tag={'0' * 32}", token="")[0] == 404
+    assert house.call("GET", f"{asked[0]}?tag={tag}", token="")[0] == 200
