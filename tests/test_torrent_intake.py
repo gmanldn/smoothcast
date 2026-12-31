@@ -130,7 +130,7 @@ const $=id=>elements[id];
 let csrf="s",stalePage=false;const on={};
 const showError=(id,text)=>{feedback[id]=text},openLinkAcquisition=()=>{};
 const location={hash:"#linkAcquisition"},addEventListener=()=>{};
-const post=()=>assert.fail("no torrent file here"),fileUnits=()=>"",endQuickCastFlow=()=>{};
+const post=()=>assert.fail("no torrent file here"),sendLink=()=>assert.fail("no torrent file here"),fileUnits=()=>"",endQuickCastFlow=()=>{};
 const document={addEventListener:(n,f)=>{on[n]=f}},window={addEventListener:(n,f)=>{on[n]=f}};
 """
     checks = """
