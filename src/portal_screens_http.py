@@ -124,7 +124,7 @@ def route(handler, method: str, path: str) -> bool:
             handler._error(409, "Room address changed; refresh the invitation")
             return True
         try:
-            png = portal_join.qr_png(url, secure_url=_secure_url(handler.server))
+            png = (portal_join.draw_qr if url == _secure_url(handler.server) else portal_join.qr_png)(url)
         except (ValueError, ImportError):
             handler._error(503, "Room join QR unavailable on this network")
         else:
