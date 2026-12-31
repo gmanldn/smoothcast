@@ -41,7 +41,7 @@ def test_off_until_the_host_turns_it_on(cfg, env, wanted):
 
 def test_it_answers_when_on_and_stops_with_the_room(hosted):
     service = tv_apps.attach(hosted, {"SMOOTHCAST_TV_APPS_PORT": "0"})
-    assert answers(service.port) == 404
+    assert answers(service.port) == 404 and hosted.server.tv_apps is service
     service.close()
     assert answers(service.port) is None
 

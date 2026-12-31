@@ -522,10 +522,19 @@ _PANEL_HTML = r"""
 #screensList .state-error{color:var(--danger)}
 #screensList li[aria-busy="true"] button{cursor:wait}
 #screensList button[aria-disabled="true"]{opacity:.65}
+#tvCodeForm{margin-top:var(--sc-space-lg)}
+#tvCodeForm .queue-actions{align-items:center;justify-content:flex-start}
+#tvCode{width:9em;min-height:44px;letter-spacing:.15em}
+#tvCodeForm button{min-height:44px}
 </style>
 <section id="screensPanel" aria-labelledby="screensPanelHeading"><div class="row"><h2 id="screensPanelHeading" class="pane-title" tabindex="-1">Screens</h2><span id="screensCount" class="muted"></span></div>
 <p>Any browser can be a screen or speaker for this room — no app, no account. Open <a href="/screen" target="_blank" rel="noopener">this room's screen page</a> on a TV, tablet or laptop and enter the House PIN only if one has been set. Tap Start screen once to allow sound.</p>
 <ul id="screensList"><li class="empty">No screens yet. Open the screen page on a TV, tablet or laptop to add one.</li></ul>
+<form id="tvCodeForm" hidden><h3>Sign in a Jellyfin app</h3>
+<p id="tvCodeHelp">On the TV, open the Jellyfin app, choose this room and then Quick Connect. Type the six digits it shows. The app signs in as you.</p>
+<p id="tvCodeWaiting" class="muted"></p>
+<label for="tvCode">Quick Connect code</label><div class="queue-actions"><input id="tvCode" inputmode="numeric" autocomplete="off" maxlength="11" required aria-describedby="tvCodeHelp"><button type="submit" class="secondary tiny">Sign in this TV</button></div>
+<p id="tvCodeMsg" role="status" aria-live="polite"></p></form>
 <details class="help"><summary>How to use and control browser screens</summary><div class="help-body"><p><strong>Set up a screen:</strong> open the screen page on the device that will play sound or video, join with a name and the House PIN if required, then choose Start screen on that device.</p><p><strong>Choose from queue</strong> selects an item already in Up Next. <strong>Play</strong> starts it on that individual screen, not the main room TV. Pause, Resume and Stop affect only the named screen.</p><p>If a screen is not responding, controls remain unavailable until it reconnects. Add new media using the room's Find or Add files sections first.</p></div></details>
 <p id="screensMsg" class="muted" role="status" aria-live="polite"></p></section>
 <script>
@@ -666,6 +675,42 @@ _PANEL_HTML = r"""
       }else document.getElementById("screensPanelHeading").focus({preventScroll:true});
     }
   };
+
+  // Jellyfin apps: asked for once each time this pane is opened, and again only while they are switched on.
+  const tvForm=document.getElementById("tvCodeForm");
+  if(tvForm){
+    const tvCode=document.getElementById("tvCode"),tvMsg=document.getElementById("tvCodeMsg"),tvWaiting=document.getElementById("tvCodeWaiting");
+    const TV_EVERY=5000;let tvShown=false,tvTimer=0,tvAsking=false,tvSending=false;
+    const askTvCodes=async()=>{
+      clearTimeout(tvTimer);
+      if(!tvShown||tvAsking)return;
+      tvAsking=true;
+      try{
+        if(!document.hidden){
+          const r=await fetch("/api/screens/quick-connect",{credentials:"same-origin",signal:AbortSignal.timeout(COMMAND_TIMEOUT)});
+          const d=r.ok?await r.json():{};
+          tvForm.hidden=!d.on;
+          const waiting=d.on?d.waiting.map(w=>w.device+" ("+w.app+")").join(", "):"";
+          tvWaiting.textContent=waiting?"Showing a code now: "+waiting:"No TV is showing a code yet.";
+        }
+      }catch(_){}
+      finally{tvAsking=false}
+      if(tvShown&&!tvForm.hidden)tvTimer=setTimeout(askTvCodes,TV_EVERY);
+    };
+    new IntersectionObserver(seen=>{tvShown=seen[seen.length-1].isIntersecting;void askTvCodes()}).observe(document.getElementById("screensPanel"));
+    tvForm.addEventListener("submit",async event=>{
+      event.preventDefault();
+      if(tvSending)return;
+      tvSending=true;tvMsg.textContent="Signing in the TV…";
+      try{
+        const r=await fetch("/api/screens/quick-connect",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},
+          body:JSON.stringify({code:tvCode.value}),signal:AbortSignal.timeout(COMMAND_TIMEOUT)});
+        const d=await r.json();if(!r.ok)throw Error(d.error||"The TV could not be signed in.");
+        tvCode.value="";tvMsg.textContent=d.device+" is signing in as "+d.name+".";void askTvCodes();
+      }catch(err){tvMsg.textContent=err.name==="TimeoutError"?"No answer from the room. Try again.":err.message}
+      finally{tvSending=false}
+    });
+  }
 
 })();
 </script>
