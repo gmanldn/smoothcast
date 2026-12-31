@@ -176,7 +176,7 @@ def test_the_asked_track_wins_then_the_one_this_person_last_used(room):
     assert room.ask(DeviceProfile=files)["MediaSources"][0]["DefaultSubtitleStreamIndex"] == 1      # the forced one
     unasked = room.ask(DeviceProfile=DIRECT)["MediaSources"][0]     # this app cannot show it: the film still plays
     assert unasked["SupportsDirectPlay"] and unasked["DefaultSubtitleStreamIndex"] == -1
-    room.service.store.update_play(room.user.id, room.film.id, subtitle=5)
+    room.service.store.update_play(room.user.id, room.film.saved_as, subtitle=5)
     assert room.ask(DeviceProfile=DIRECT)["MediaSources"][0]["DefaultSubtitleStreamIndex"] == 5
     asked = room.ask(DeviceProfile=DIRECT, SubtitleStreamIndex=-1)["MediaSources"][0]
     assert asked["DefaultSubtitleStreamIndex"] == -1 and asked["DefaultAudioStreamIndex"] == 4
