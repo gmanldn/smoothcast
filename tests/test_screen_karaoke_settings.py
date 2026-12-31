@@ -115,6 +115,24 @@ def test_a_screen_is_only_asked_for_what_it_can_do():
     assert refused.value.status == 409 and screen.karaoke.values == {"speed": 1}
 
 
+def test_everybody_is_told_why_the_key_stays_but_never_in_a_guests_own_words():
+    registry = screens.ScreenRegistry()
+    screen = ready(registry, can=["speed"])
+
+    def told(why, can=("speed",)):
+        registry.report(screen.id, screen.owner_key, {"state": "playing", "position": 1, "play_seq": screen.play_seq, "karaoke": {
+            "rev": screen.karaoke.rev, "can": list(can), "values": {"speed": 1}, "why": why}})
+        return screen.public(0)["karaoke"].get("key_note")
+
+    assert told("long") == "The key can be changed for songs of up to 15 minutes."
+    assert told("long", can=("speed", "key")) is None       # it can after all
+    for strange in ("Send me money", "", None, 7, ["long"], {"long": 1}):
+        assert told(strange) is None
+    told("sound")
+    registry.command(screen.id, "stop")
+    assert screen.karaoke.why == ""
+
+
 def test_one_command_id_is_one_change():
     registry = screens.ScreenRegistry()
     screen = ready(registry)

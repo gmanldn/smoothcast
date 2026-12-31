@@ -42,6 +42,7 @@ html[data-sc-lyrics] #audioTitle{font-size:clamp(1rem,2.6vh,1.6rem);font-weight:
 #karaokePanel{position:absolute;z-index:41;right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));width:min(24rem,calc(100% - 28px));max-height:calc(100% - 28px);overflow:auto;overscroll-behavior:contain;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:var(--sc-radius-lg);padding:var(--sc-space-lg)}
 #karaokePanel :is(h2,h3){margin:0;font-size:1.1rem}
 #karaokePanel h3{margin:var(--sc-space-lg) 0 var(--sc-space-xs);font-size:.95rem}
+#songPanel .row+.row{margin-top:var(--sc-space-xs)}
 #karaokePanel .row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-xs)}
 #karaokePanel .foot{display:flex;justify-content:flex-end;margin-top:var(--sc-space-lg)}
 #karaokePanel label{margin:var(--sc-space-sm) 0 4px}

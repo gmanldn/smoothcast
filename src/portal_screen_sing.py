@@ -268,7 +268,7 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
     if(!run)return;
     run.song?.disconnect();release(run.song?.mediaStream);run.song=run.songLevel=null;
     try{
-      const stream=video.captureStream?.();
+      const stream=sounding().captureStream?.();
       if(stream?.getAudioTracks().length){run.song=run.context.createMediaStreamSource(stream);run.songLevel=band(run.song)}
     }catch(_){}
     if(run.booth)booth();
@@ -340,7 +340,7 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
     run.level=Math.max(level,run.level*.93);$("singLevel").value=Math.max(0,Math.min(1,1+Math.log10(run.level+1e-6)/3));
     run.noise=level<run.noise?level:Math.max(1e-5,run.noise*1.0008); // the quietest of the last while
     const moving=!video.paused&&!video.seeking&&video.readyState>2;
-    if(run.songLevel)run.played.push([wall,moving&&!video.muted?run.songLevel()*video.volume:0]);
+    if(run.songLevel)run.played.push([wall,moving&&!sounding().muted?run.songLevel()*video.volume:0]);
     while(run.played.length>75)run.played.shift();
     const played=run.played.reduce((most,one)=>Math.abs(one[0]-(wall-late))<.09?Math.max(most,one[1]):most,0);
     // The middle of what was just heard belongs to this moment of the song.
@@ -353,7 +353,8 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
     trace.push({t:sung,hz,want});while(trace.length>400||trace[0].t<sung-12||trace[0].t>sung+1)trace.shift();
     if(wall-run.shown>.16){run.shown=wall;describe(hz,want,only,moving,unsure)}
   }
-  const shift=()=>key+(globalThis.scSongKey||0);
+  // The song's own key moves the melody; the singer's choice moves only what is wanted from the singer.
+  const songKey=()=>globalThis.scSongKey||0,shift=()=>key+songKey();
   function judge(step,hz,wall,rate){
     // Steps between two looks belong to this look, unless the song jumped.
     const jumped=!before||step<before.step||step-before.step>Math.max(6,(wall-before.wall)*rate/melody.hop*1.5+3);
@@ -396,8 +397,8 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
     // With reduced motion the melody stands still and the line moves over it.
     const start=calm?Math.floor(t/seconds)*seconds:t-.3*seconds,x=at=>(at-start)/seconds*wide;
     const first=Math.max(0,Math.floor(start/melody.hop)),last=Math.min(melody.hz.length-1,Math.ceil((start+seconds)/melody.hop));
-    const tone=hz=>12*Math.log2(hz/440)+69,turn=shift();
-    let low=Infinity,top=-Infinity;for(let k=first;k<=last;k++)if(melody.hz[k]>0){const n=tone(melody.hz[k]);low=Math.min(low,n);top=Math.max(top,n)}
+    const tone=hz=>12*Math.log2(hz/440)+69,moved=hz=>tone(hz)+songKey();
+    let low=Infinity,top=-Infinity;for(let k=first;k<=last;k++)if(melody.hz[k]>0){const n=moved(melody.hz[k]);low=Math.min(low,n);top=Math.max(top,n)}
     if(low<=top){
       const spare=Math.max(3,(14-(top-low))/2),aim=[low-spare,top+spare];
       // The scale glides to a new range instead of jumping.
@@ -408,8 +409,8 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
     const notes=(colour,alpha,wanted)=>{
       g.strokeStyle=colour;g.lineWidth=thick;g.globalAlpha=alpha;g.beginPath();let open=false;
       for(let k=first;k<=last;k++){
-        open=open&&melody.hz[k]>0&&wanted(k)?(g.lineTo(x(k*melody.hop),y(tone(melody.hz[k]))),true):
-          melody.hz[k]>0&&wanted(k)?(g.moveTo(x(k*melody.hop),y(tone(melody.hz[k]))),g.lineTo(x(k*melody.hop)+.1,y(tone(melody.hz[k]))),true):false;
+        open=open&&melody.hz[k]>0&&wanted(k)?(g.lineTo(x(k*melody.hop),y(moved(melody.hz[k]))),true):
+          melody.hz[k]>0&&wanted(k)?(g.moveTo(x(k*melody.hop),y(moved(melody.hz[k]))),g.lineTo(x(k*melody.hop)+.1,y(moved(melody.hz[k]))),true):false;
       }
       g.stroke();
     };
@@ -418,7 +419,7 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
     g.globalAlpha=1;g.strokeStyle=ink.text;g.lineWidth=2.5*scale;g.beginPath();let pen=null;
     for(const one of trace){
       if(!one.hz){pen=null;continue}
-      const middle=one.want?tone(one.want)-turn:(from+to)/2;let n=tone(one.hz)-turn;n-=12*Math.round((n-middle)/12);
+      const middle=one.want?tone(one.want)-key:(from+to)/2;let n=tone(one.hz)-key;n-=12*Math.round((n-middle)/12);
       if(!pen||one.t-pen.t>.1||Math.abs(n-pen.n)>4)g.moveTo(x(one.t),y(n));
       g.lineTo(x(one.t)+.1,y(n));pen={t:one.t,n};
     }
@@ -519,7 +520,9 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
   }
   window.addEventListener("pagehide",()=>off());
   video.addEventListener("loadedmetadata",sync);
+  const sounding=()=>globalThis.scSound?.element()||video;     // the film, or its sound in another key
   video.addEventListener("playing",hearSong);
+  document.addEventListener("sc-sound",()=>{hearSong();own=singOwn()});
   // Back at the beginning is a new try.
   video.addEventListener("seeked",()=>{if(marks&&position()<1){marks.fill(-1);marks.ahead=-1;entries=[];before=null;own=singOwn()}});
   video.addEventListener("ended",()=>{sync();if(run&&marks)card()});

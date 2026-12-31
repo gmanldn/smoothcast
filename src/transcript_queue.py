@@ -1,14 +1,17 @@
 """Transcripts for films waiting in the room: one after another, whether or not anything is cast (#8530).
 
 The host asks for them; everyone in the room can read them. A cast that is starting, a cast's own live
-transcript and a conversion go first: the reader stands still until they are done and then goes on where
-it was. Beside a film converted for a browser it reads on, once that is well ahead of its viewer. It shares the turn for long model jobs with the preparation of songs.
+transcript and a conversion for the TV go first: the reader stands still until they are done and then goes on where
+it was. Beside a film converted for a browser it reads on at the lowest priority, which took nothing from
+that film when it was measured: no pause, no later first picture. A rule to wait until the conversion is
+twenty seconds ahead was measured too and brought nothing, so there is none. It shares the turn for long model jobs with the preparation of songs.
 """
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from pathlib import Path
 import threading
+import time
 from typing import Any, NamedTuple
 
 import error_log
@@ -30,6 +33,8 @@ CONVERTING = 0.2  # of one processor core: less than this is not a conversion un
 
 CASTING, LIVE = "A cast is starting first.", "The transcript of what is playing goes first."
 CONVERSION = "Converting a film goes first."
+BUSY = "This computer is busy converting a film. The lines come afterwards."
+STARVED = 60.0  # seconds without getting any further, before a page is told why
 TURN = "A song is being prepared for singing first."
 MEMORY = "It goes on when this computer has more free memory."
 NO_FILE = "This film is not a file on the SmoothCast computer, so it cannot be transcribed."
@@ -50,22 +55,19 @@ class Job(NamedTuple):
 
 
 class Conversions:
-    """Whether an encoder of SmoothCast's own needs the processor, for a cast, a browser or a stored copy."""
+    """Whether an encoder of SmoothCast's own is at work for a cast or a stored copy. One for a browser does not count."""
 
     def __init__(self) -> None:
         self._spent: dict[int, float] = {}
 
     def __call__(self) -> bool:
-        import conversion_lead  # first use: not at daemon import (import budget)
+        import portal_media  # first use: not at daemon import (import budget)
         import psutil
-        viewed = conversion_lead.running()
-        if any(conversion.needs_processor() for conversion in viewed):
-            return True
-        judged, spent = {conversion.pid for conversion in viewed}, {}
+        spent = {}
         try:
             for child in psutil.Process().children():
                 try:
-                    if child.pid not in judged and child.name().lower().startswith("ffmpeg"):
+                    if child.pid not in portal_media.converting and child.name().lower().startswith("ffmpeg"):
                         spent[child.pid] = sum(child.cpu_times()[:2])
                 except psutil.Error:
                     continue  # it has just ended
@@ -120,7 +122,7 @@ class Reader:
             if job in self._jobs or (text is not None and text.finished):
                 return ""
             if asked is not None:
-                self._jobs = [old for old in self._jobs if old[:2] != job[:2]]
+                self._jobs = [old for old in self._jobs if old.film != film]
             if len(self._jobs) >= MAX_JOBS:
                 return FULL
             self._failed.pop(film, None)
@@ -165,7 +167,7 @@ class Reader:
                 "upgrade": not self._installer.install_view() and self._installer.upgradable(),
                 "installing": bool(self._installer.install_view()), "install": self._installer.install_view(),
                 **subtitle_engine.cue_page(text.session if text else None, text.serial if text else 0, token, since, fixes),
-                "asked": text.asked if text else job.asked if job else "", "language": text.language if text else "",
+                "asked": text.asked if text else job.asked if job else "", "language": text.language if text else "", "doubt": text is not None and text.doubt,
                 "begins": 0.0, "covered": cues[-1].end if cues else 0.0, "earlier": False,
                 "position": None, "names": {}, "stopped": False, "sounds": transcript_sound.rows(media),
                 "sound": text.sound if text else job.sound if job else transcript_sound.heard(media),
@@ -227,12 +229,17 @@ class Reader:
             return why
         return "" if heavy_model.take(WHO) else TURN
 
+    def _starved(self, since: float) -> bool:
+        import portal_media  # first use: not at daemon import (import budget)
+        return bool(portal_media.converting) and time.monotonic() - since > STARVED
+
     def _one(self, job: Job, scope: task_runtime.Scope) -> str:
         """Read one film to its end; returns "" or what went wrong, in plain words."""
         if transcript_track.same_recording(job.film, job.sound, scope, job.asked) is not None:
             return ""
         quiet = QUIET_LOOKS  # nothing was heard to be at work before the first look
         started = standing = False
+        reached, since = None, time.monotonic()
         while self._wanted(job, scope):
             why = self._busy()
             quiet = 0 if why else quiet + 1
@@ -257,8 +264,11 @@ class Reader:
                 elif standing:
                     self._engine.resume()
                     standing = False
+            if reached != (now := self._engine.transcript()[1]) or standing:
+                reached, since = now, time.monotonic()
+            waits = why or (self._why if standing or not started else "")
             with self._lock:
-                self._why = why or (self._why if standing or not started else "")
+                self._why = waits or (BUSY if self._starved(since) else "")
             scope.wait(LOOK)
         return ""
 

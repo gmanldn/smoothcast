@@ -4,7 +4,20 @@ import json
 import threading
 
 import film_subtitles
+import subtitle_asr
+import transcript_track
 from test_portal_screens_http import Rig, rig  # noqa: F401 - the fixture
+
+def said(start, end, text):
+    return subtitle_asr.Cue(start, end, text, language="en")
+
+
+def heard(film, *lines, sound=0, label=""):
+    """A transcript of the film that is still growing; more lines go into ``session.cues``."""
+    session = subtitle_asr.CueSession(str(film))
+    session.cues += [said(start, start + 2, text) for start, text in lines]
+    return transcript_track.add(transcript_track.Text(str(film), sound, session, 7, label=label))
+
 
 SRT = "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n"
 
@@ -85,3 +98,31 @@ def test_a_guest_may_have_a_loaded_file_read_and_nothing_is_kept(rig: Rig):  # n
     assert sorted(rig.tmp.rglob("*")) == before
     asked = {"kind": "srt", "data": ""}
     assert rig.request("POST", url, asked)[0] == 401 and rig.request("POST", url, asked, cookie=cookie)[0] in (401, 403)
+
+
+def test_a_transcript_is_one_more_track_that_never_comes_on_by_itself(rig: Rig, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(film_subtitles.tv_apps_media, "_probe", lambda _path: {"streams": []})
+    item, url = rig.add("Film.mp4", b"film"), "/api/media/{}?subtitles={}"
+    cookie, csrf = rig.login("Guest")
+
+    def ask(query):
+        return rig.json("GET", url.format(item, query), cookie=cookie, csrf=csrf)
+
+    assert ask("list")[1]["tracks"] == [] and ask("made")[0] == 404
+    text = heard(rig.tmp / "Film.mp4", (1, "Hello there"), label="ENG · AAC")
+    try:
+        listed = ask("list")[1]
+        assert [(row["id"], row["label"], row["kind"]) for row in listed["tracks"]] == [("made", "Made by speech recognition", "words")]
+        assert listed["first"] == ""
+        assert ask("list&sound=1")[1]["tracks"][0]["label"] == "Made by speech recognition, from ENG · AAC"
+        first = ask("made")[1]
+        assert first["cues"] == [[1, 3, "Hello there", 0]] and first["growing"] is True
+        assert "cues" not in ask("made&known=" + first["revision"])[1]
+        text.session.cues.append(said(5, 6, "More"))
+        text.finished = True
+        later = ask("made&known=" + first["revision"])[1]
+        assert len(later["cues"]) == 2 and later["growing"] is False
+        for bad in ("made&sound=x", "made&known=-1", "made&sound=1&sound=2"):
+            assert ask(bad)[0] == 400, bad
+    finally:
+        transcript_track.drop(text)

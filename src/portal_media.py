@@ -26,14 +26,17 @@ from typing import Any, BinaryIO, Callable, Iterator
 
 import media_activity
 import media_tools
+import portal_server_films
 import process_priority
 import server_films
 from portal_errors import MediaError as MediaError
-from server_films import of_server as of_server
+from portal_server_films import of_server as of_server
 
 CHUNK = 64 * 1024
 MAX_STREAMS = 8
 MAX_TRANSCODES = 2
+# A browser whose connection broke asks again at once: the slot it held must come free before that is refused.
+_HANDOVER = 4.0
 MAX_START_SECONDS = 24 * 60 * 60
 # Shared browser H.264 geometry: even dimensions, capped width, preserved display ratio.
 BROWSER_VIDEO_SCALE = "scale='max(2,trunc(min(1280,iw)/2)*2)':'max(2,round(ih*ow/iw/2)*2)'"
@@ -99,14 +102,15 @@ def open_regular(path: str | os.PathLike[str]) -> tuple[BinaryIO, int]:
 
 
 class _Slot:
-    """Context manager for a non-blocking semaphore acquisition."""
+    """Context manager for a semaphore acquisition that waits *patience* seconds at most."""
 
-    def __init__(self, semaphore: threading.BoundedSemaphore, busy: str) -> None:
+    def __init__(self, semaphore: threading.BoundedSemaphore, busy: str, patience: float = 0.0) -> None:
         self._semaphore = semaphore
         self._busy = busy
+        self._patience = patience
 
     def __enter__(self) -> "_Slot":
-        if not self._semaphore.acquire(blocking=False):
+        if not self._semaphore.acquire(timeout=self._patience):
             raise MediaError(503, self._busy)
         return self
 
@@ -118,9 +122,9 @@ def stream_slot() -> _Slot:
     return _Slot(_streams, "The host is serving as many streams as it can")
 
 
-def transcode_slot() -> _Slot:
+def transcode_slot(patience: float = 0.0) -> _Slot:
     return _Slot(_transcodes, "The host is already converting the maximum number "
-                              "of streams")
+                              "of streams", patience)
 
 
 def file_generation(info: os.stat_result) -> str:
@@ -139,7 +143,7 @@ def file_generation(info: os.stat_result) -> str:
 def opened(handler, path) -> Iterator[tuple[Any, int, Callable[[], str]]]:
     """``(file, size, its generation)`` of a queued item, wherever its bytes are."""
     if server_films.parts(path) is not None:
-        with server_films.elsewhere().opened(handler, path) as found:
+        with portal_server_films.opened(handler, path) as found:
             yield found
         return
     file, size = open_regular(path)
@@ -260,6 +264,9 @@ def ffmpeg_command(ffmpeg: str, path: str, kind: str, start: float, early: float
     return command
 
 
+converting: set[int] = set()  # the encoders at work for a browser, by process
+
+
 def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
                     start: float, mime: str, *,
                     write_headers: Callable[[int, dict], None],
@@ -279,9 +286,8 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
         return
     # Unknown total length, so no Content-Length: the connection closes at end.
     headers = {"Content-Type": mime, "X-Accel-Buffering": "no"}
-    away = server_films.elsewhere().ffmpeg_source(handler, path) if server_films.parts(path) else nullcontext((None, bool))
-    with transcode_slot(), away as (source, lost), \
-            media_activity.shared.serving(_peer(handler)) as sent:
+    away = portal_server_films.ffmpeg_source(handler, path) if server_films.parts(path) else nullcontext((None, bool))
+    with transcode_slot(_HANDOVER), away as (source, lost), media_activity.shared.serving(_peer(handler)) as sent:
         if source is not None:                  # chunks have an end mark, so a film cut short is not taken for its end
             headers["Transfer-Encoding"] = "chunked"
         early = run_in(ffmpeg, str(path), start, source) if kind == "video" else 0.0
@@ -293,29 +299,29 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
             stderr=subprocess.DEVNULL, close_fds=True,
             **process_priority.launch_kwargs())
         process_priority.lower(proc)
-        import conversion_lead  # first use: not at daemon import (import budget)
+        watch = media_activity.when_gone(getattr(handler, "connection", None), proc.kill)
+        converting.add(getattr(proc, "pid", 0))
         try:
             assert proc.stdout is not None
-            with conversion_lead.follow(proc) as progress:
-                first = proc.stdout.read(CHUNK)
-                if not first:
-                    raise MediaError(502, "The home's media server is not answering. Check that it is on." if lost()
-                                     else "The host could not convert that media")
-                write_headers(200, headers)
-                chunk = first
-                while chunk:
-                    progress.took(chunk)
-                    try:
-                        with progress.handing_over():
-                            handler.wfile.write(chunk if source is None else b"%x\r\n%s\r\n" % (len(chunk), chunk))
-                    except OSError:
-                        return
-                    sent.add(len(chunk))
-                    chunk = proc.stdout.read(CHUNK)
+            first = proc.stdout.read(CHUNK)
+            if not first:
+                raise MediaError(502, "The home's media server is not answering. Check that it is on." if lost()
+                                 else "The host could not convert that media")
+            write_headers(200, headers)
+            chunk = first
+            while chunk:
+                try:
+                    handler.wfile.write(chunk if source is None else b"%x\r\n%s\r\n" % (len(chunk), chunk))
+                except OSError:
+                    return
+                sent.add(len(chunk))
+                chunk = proc.stdout.read(CHUNK)
             if source is not None and not lost():
                 with suppress(OSError):
                     handler.wfile.write(b"0\r\n\r\n")
         finally:
+            watch.cancel()
+            converting.discard(getattr(proc, "pid", 0))
             _reap(proc)
 
 

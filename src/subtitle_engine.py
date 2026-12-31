@@ -186,6 +186,8 @@ class SpeechEngine(speech_install.Installer):
                         break
                     if "cue" in row:
                         session.accept(session.source_id, session.generation, subtitle_asr.Cue(**row["cue"]))
+                    if self._text is not None:
+                        self._text.heard += float(row.get("heard", 0))
                     if row.get("finished"):
                         self._finished, self._began = True, 0.0  # nothing is left unread
                         self._silent = bool(row.get("silent"))
@@ -330,6 +332,7 @@ class SpeechEngine(speech_install.Installer):
         with self._lock:
             serial = self._serial if self._cues is not None else 0
             return {**cue_page(self._cues, serial, token, since, fixes), "asked": self._asked,
+                    "doubt": self._text is not None and self._text.doubt,
                     "language": transcript_track.spoken(self._cues) if self._cues is not None and not self._label else "", "begins": self._began, "covered": self._covered, "whole": self._full,
                     "earlier": self._ended and not self._finished and self._began > 0}
 

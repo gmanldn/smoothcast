@@ -139,6 +139,7 @@ function follow(){
 function statusText(){
   if(refusal||info.error)return refusal||info.error;
   if(token&&info.token!==token&&cues.length)return "Transcription has stopped. This is the copy kept on this page.";
+  if(info.doubt)return "People speak here, but hardly anything is clear in "+languageName(info.asked)+". Perhaps it is another language.";
   if(info.state==="waiting")return "Waiting: "+(info.place===1?"one film is":info.place+" films are")+" read before this one.";
   if(film&&info.state==="running"&&info.live)return "Being transcribed as it plays.";
   if(film&&info.state==="running"&&info.why)return (cues.length?"Paused. ":"Waiting. ")+info.why;
@@ -176,7 +177,8 @@ function estimateText(){
 }
 // Choosing another soundtrack than the one read makes Start mean "read that one instead".
 let picked=null,spoken=null,offered="",told=false;
-const otherSound=()=>picked!==null&&picked!==info.sound||spoken!==null&&spoken!==(info.asked||"");
+const otherLanguage=()=>spoken!==null&&spoken!==(info.asked||"");
+const otherSound=()=>picked!==null&&picked!==info.sound||otherLanguage();
 const languageName=code=>{try{return new Intl.DisplayNames(["en"],{type:"language"}).of(code==="jw"?"jv":code)}catch{return code}};
 const languages="__LANGUAGES__".split(" ").map(code=>[code,languageName(code)]).sort((a,b)=>a[1].localeCompare(b[1]));
 function drawLanguage(host){
@@ -186,7 +188,7 @@ function drawLanguage(host){
   if(spoken===null)select.value=info.asked||"";
   get("transcriptSpoken").textContent=info.language&&cues.length?"Language: "+languageName(info.language)+(info.asked?", chosen by the host.":", recognised."):"";
 }
-const startable=()=>info.state==="ready"||(info.state==="finished"&&(info.youtube||otherSound()))||(info.state==="running"&&!film&&(!info.whole||otherSound()));
+const startable=()=>info.state==="ready"||(info.state==="finished"&&(info.youtube||otherSound()))||(info.state==="running"&&!film&&(!info.whole||otherSound()))||(Boolean(film)&&!info.live&&["running","waiting"].includes(info.state)&&otherLanguage());
 function drawSounds(host){
   const rows=Array.isArray(info.sounds)?info.sounds:[],select=get("transcriptSound"),now=JSON.stringify([title,rows]);
   get("transcriptSoundRow").hidden=!host||rows.length<2;
@@ -203,7 +205,7 @@ function draw(){
   get("transcriptViewStart").hidden=!host||!canStart;
   get("transcriptViewStart").disabled=starting||!film&&(!casting()||!Number.isInteger(info.cast_session));
   get("transcriptViewEstimate").textContent=estimateText();
-  get("transcriptViewStop").hidden=!host||!running;
+  get("transcriptViewStop").hidden=!host||!running;get("transcriptRecognise").hidden=!host||!info.doubt;
   get("transcriptViewStop").textContent=info.state==="waiting"?"Cancel":"Stop transcription";
   get("transcriptKept").textContent=film&&(info.state==="running"||info.state==="finished")?"Kept in memory until this film leaves Up Next or SmoothCast closes. Then it is gone.":"";
   get("transcriptViewInstall").hidden=!host||!(info.state==="missing"||info.upgrade||info.installing);
@@ -277,16 +279,19 @@ function open(id,name){
   if(id!==film){film=id;filmTitle=name;reset();token=0;info={};title="";names={};begins=0;picked=spoken=null;fixing=false;search.value=""}
   refusal="";following=true;editing="";get("transcriptCopyStatus").textContent="";get("transcriptFull").hidden=true;
   dialog.closest?.("#dashboard")?.after(dialog);  // the dashboard shows one panel at a time, and Up Next is another
+  if(!dialog.open)get("transcriptMore").open=globalThis.innerWidth>=700;  // on a phone the first line comes first
   dialog.showModal();draw();return poll();
 }
 get("transcriptOpen").addEventListener("click",()=>open("",""));
 globalThis.scTranscript=open;
-get("transcriptViewStart").addEventListener("click",async()=>{
+const begin=async()=>{
   if(starting||!info.can_control||!film&&(!casting()||!Number.isInteger(info.cast_session))||!startable())return;
-  starting=true;draw();try{await control("start_full",{...(film?{}:{cast_session:info.cast_session}),...(picked!==null&&picked!==info.sound?{sound:picked}:{}),...(spoken!==null&&spoken!==(info.asked||"")?{language:spoken}:{})})}finally{starting=false;draw()}
-});
+  starting=true;draw();try{await control("start_full",{...(film?{}:{cast_session:info.cast_session}),...(picked!==null&&picked!==info.sound?{sound:picked}:{}),...(otherLanguage()?{language:spoken}:{})})}finally{starting=false;draw()}
+};
+get("transcriptViewStart").addEventListener("click",begin);
 get("transcriptSound").addEventListener("change",()=>{picked=Number(get("transcriptSound").value);draw()});
 get("transcriptLanguage").addEventListener("change",()=>{spoken=get("transcriptLanguage").value;draw()});
+get("transcriptRecognise").addEventListener("click",()=>{spoken="";return begin()});
 get("transcriptFix").addEventListener("click",()=>{fixing=!fixing;redraw([]);draw()});
 get("transcriptUndo").addEventListener("click",()=>{const back=undo;undo=null;return correct(back.cue,back.text)});
 get("transcriptViewStop").addEventListener("click",()=>control("stop"));
@@ -333,11 +338,13 @@ DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeadin
 <p id="transcriptKept" class="field-hint"></p>
 """ + speech_models.about_html("transcriptViewAbout") + """
 <label id="transcriptSoundRow" hidden>Soundtrack to read <select id="transcriptSound"></select></label>
-<label id="transcriptLanguageRow" hidden>Spoken language <select id="transcriptLanguage"></select></label>
 <div class="actions"><button type="button" data-entry-action="true" id="transcriptViewInstall" hidden>Install speech engine</button>
 <button type="button" data-entry-action="true" id="transcriptViewStart" hidden>Start full transcription</button>
 <button type="button" data-entry-action="true" id="transcriptViewStop" hidden>Stop transcription</button>
-<button type="button" data-entry-action="true" id="transcriptCopy" class="secondary" disabled>Copy</button>
+<button type="button" data-entry-action="true" id="transcriptRecognise" hidden>Recognise the language instead</button></div>
+<details id="transcriptMore"><summary>Language, downloads and corrections</summary>
+<label id="transcriptLanguageRow" hidden>Spoken language <select id="transcriptLanguage"></select></label>
+<div class="actions"><button type="button" data-entry-action="true" id="transcriptCopy" class="secondary" disabled>Copy</button>
 <button type="button" data-entry-action="true" id="transcriptText" class="secondary" disabled>Download text</button>
 <button type="button" data-entry-action="true" id="transcriptSrt" class="secondary" disabled>Download SRT</button>
 <button type="button" data-entry-action="true" id="transcriptVtt" class="secondary" disabled>Download VTT</button>
@@ -346,6 +353,7 @@ DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeadin
 <p id="transcriptFixHint" class="field-hint" hidden>Everyone in the room sees a corrected line, and so do downloads. Leave a line empty to remove it. Corrections go when the transcript goes, so download it to keep them.</p>
 <p id="transcriptSpoken" class="field-hint"></p>
 <p id="transcriptCopyStatus" role="status"></p>
+</details>
 <textarea id="transcriptFull" readonly aria-label="Transcript text" hidden></textarea>
 <details id="transcriptNames" hidden><summary>Rename speakers</summary><p class="field-hint">For this cast only, shown to everyone in the room.</p><div id="transcriptNameRows"></div></details>
 <input id="transcriptSearch" type="search" autocomplete="off" aria-label="Search the transcript" placeholder="Search the transcript">
