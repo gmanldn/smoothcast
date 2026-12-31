@@ -44,7 +44,6 @@ _PRIVATE = (".local", ".localhost", ".internal", ".lan", ".home", ".onion", ".i2
 _TYPE = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z")
 _EPISODE = re.compile(r"\b(?:s(\d{1,2})\s?e(\d{1,3})|(\d{1,2})x(\d{2,3}))\b", re.I)
-_DATED = re.compile(r"(\S.*?)\s*\(((?:19|20)\d\d)\)")   # "Title (2008)", as Find itself writes a film
 _IMDB = re.compile(r"\btt\d{5,10}\b")
 _SEEDS = re.compile(r"\N{BUST IN SILHOUETTE}\s*(\d{1,7})\b")
 _SIZE = re.compile(r"\N{FLOPPY DISK}\s*(\d{1,5}(?:\.\d{1,2})?)\s*([KMGT])i?B\b", re.I)
@@ -442,14 +441,11 @@ class AddonRows(list):
 
 def _titles(text: str, named, addons, fetch, at_once, stopped) -> tuple[list[Title], list[bool]]:
     """The works a search names, best title match first; and for each title lookup, whether it answered."""
-    wanted = named[0] if named else text
+    wanted, year = find_query.split_year(named[0] if named else text)   # catalogues keep the year apart (#10463)
     direct = _IMDB.search(text)
     if direct:
         return [Title(direct.group(), kind, direct.group())
                 for kind in (("series",) if named else ("movie", "series"))], []
-    # Catalogues match names and keep the year apart, so the year only chooses between editions (#10463).
-    dated = _DATED.fullmatch(wanted.strip())
-    wanted, year = dated.groups() if dated else (wanted, "")
     asks = [(addon, kind, catalog) for addon in addons for kind, catalog in addon["manifest"]["search"]
             if not named or kind == "series"]
 
@@ -468,11 +464,8 @@ def _titles(text: str, named, addons, fetch, at_once, stopped) -> tuple[list[Tit
             seen.add((title.type, title.id))
             ranked.append((-find_query.title_identity_rank(wanted, title.name), order, title))
     ranked.sort(key=lambda item: item[:2])
-    exact = [title for rank, _, title in ranked if rank < 0]
-    found = exact or [title for _, _, title in ranked]
-    if year:
-        found = [title for title in found if title.year == year] or found
-    return found[:MAX_TITLES if exact else 1], [answer is not None for answer in answers]
+    exact = find_query.of_year([title for rank, _, title in ranked if rank < 0], year)
+    return (exact or find_query.of_year([title for _, _, title in ranked], year)[:1])[:MAX_TITLES], [answer is not None for answer in answers]
 
 
 def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_once=_sequential,
