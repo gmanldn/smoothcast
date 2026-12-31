@@ -1,9 +1,11 @@
 """Screen-local karaoke: exact shipped parser and lifecycle, no network (Refs #9594)."""
+import json
 import shutil
 import subprocess
 
 import pytest
 
+import lyrics_sync
 import portal_screen_page
 
 
@@ -17,6 +19,15 @@ def test_screen_karaoke_controls_use_local_file_and_authoritative_clock():
     assert "karaokeAt(lines,position(),delay)" in html
     assert "globalThis.scKaraokeSync?.()" in html
     assert "span.textContent=w.text" in html
+
+
+SAVED = "[00:01.350]<00:01.350>Ho <00:01.850>ho\n[00:03.250]Next\n[00:10.350]<00:10.350>Ho <00:10.850>ho\n"
+
+
+def test_a_file_saved_from_the_screen_has_the_same_times_beside_its_song():
+    lines = lyrics_sync.parse(SAVED)["lines"]
+    assert [line["t"] for line in lines] == [1.35, 3.25, 10.35]
+    assert [word["t"] for word in lines[0]["words"]] == [1.35, 1.85]
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js unavailable")
@@ -67,6 +78,11 @@ assert.equal(karaokeExport(ambiguous,0),null);
 const leading=parseKaraokeLrc("[00:01.00]<00:00.00> leading");
 assert.equal(leading[0].text," leading");
 assert.equal(karaokeExport(leading,.25),null);
+// A file "Save timing" wrote before + meant sooner: its times are final and it has no offset tag.
+const saved=SAVED,again=parseKaraokeLrc(saved);
+assert.deepEqual(again.map(l=>l.t),[1.35,3.25,10.35]);
+assert.deepEqual(again[0].words.map(w=>w.t),[1.35,1.85]);
+assert.equal(karaokeExport(again,0),saved);
 const repeated=parseKaraokeLrc("[00:01.000]été 🎵\n[00:01.000]次\n[00:02.000]<00:02.000>Go <00:02.000>now");
 const copied=parseKaraokeLrc(karaokeExport(repeated,.125));
 assert.deepEqual(copied.map(r=>r.text),repeated.map(r=>r.text));
@@ -108,7 +124,7 @@ assert.deepEqual(karaokeBreak(ended,30),{quiet:false,wait:0});
 
 
 """
-    result = subprocess.run(["node", "-e", helper + checks], capture_output=True,
+    result = subprocess.run(["node", "-e", helper + checks.replace("SAVED", json.dumps(SAVED))], capture_output=True,
                             text=True, timeout=15)
     assert result.returncode == 0, result.stderr
 
