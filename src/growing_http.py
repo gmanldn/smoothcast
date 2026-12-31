@@ -403,6 +403,21 @@ def is_arriving(path) -> bool:
         return str(path) in _ARRIVING
 
 
+def is_incomplete(path) -> bool | None:
+    """Whether a registered source still lacks bytes; None when *path* is not registered.
+
+    ``is_arriving`` says the path is held. A held upload can have finished (#10597)."""
+    with _lock:
+        source = _ARRIVING.get(str(path))
+    if source is None:
+        return None
+    finished = getattr(source, "complete", None)
+    try:
+        return not (callable(finished) and finished())
+    except Exception:  # noqa: BLE001 - unknown completion is still arriving
+        return True
+
+
 def _publish_locked(source) -> str:
     global _shared
     if _shared is None:

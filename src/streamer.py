@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import ipaddress
+import glob
 import json
 import logging
 import math
@@ -971,7 +972,21 @@ def _may_still_be_arriving(path: pathlib.Path) -> bool:
         return False
     # Only the staging file (early cast) or a still-registered arriving source
     # can grow; a finished upload bursts like any library file (#2389).
-    return pathlib.Path(path).suffix.lower() == ".partial" or growing_http.is_arriving(path)
+    incomplete = growing_http.is_incomplete(path)
+    if incomplete is not None:
+        return incomplete
+    return pathlib.Path(path).suffix.lower() == ".partial" and not _finished_upload(pathlib.Path(path))
+
+
+def _finished_upload(staging: pathlib.Path) -> bool:
+    """An early cast keeps its staging name for good; once every byte arrived, the
+    final name beside it is a hard link to the same file (#10597)."""
+    try:
+        return any(other.suffix.lower() != ".partial" and not other.is_symlink()
+                   and other.samefile(staging)
+                   for other in staging.parent.glob(f"{glob.escape(staging.stem)}.*"))
+    except OSError:
+        return False
 
 
 def require_compatible_ffmpeg() -> tuple[int, int]:
