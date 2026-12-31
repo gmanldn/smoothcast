@@ -401,9 +401,10 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
         for book in found_by_kind.get("book", []):
             if book.get("query_match") is not True:
                 continue
-            aliases.extend(_metadata_subject_terms(
-                book.get("about"), title=book.get("title", ""), creator=book.get("author", ""), maximum=1))
-        aliases = list(dict.fromkeys(aliases))[:2]
+            aliases = _metadata_subject_terms(
+                book.get("about"), title=book.get("title", ""), creator=book.get("author", ""), maximum=1)
+            if aliases:
+                break
         shows = found_by_kind.get("show", [])
         for alias in aliases:
             if cancelled() or time.monotonic() >= deadline:
