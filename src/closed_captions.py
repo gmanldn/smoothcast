@@ -49,9 +49,11 @@ def found(run: Run, film: Path, codec: str, duration: float, folder: Path, *, ge
     return [service for service in SERVICES if service in seen] or ([UNREAD] if newer else [])
 
 
-def write(run: Run, film: Path, codec: str, folder: Path) -> None:
-    """Put the captions of each service into *folder* as ``1.ass`` to ``4.ass``."""
-    pairs = list(spoken(_pairs(run, film, codec, folder, 0.0, 0.0)))
+def write(run: Run, film: Path, codec: str, folder: Path, *, pace: float = 0.0, limit: float = 0.0) -> None:
+    """Put the captions of each service into *folder* as ``1.ass`` to ``4.ass``.
+
+    It reads the whole film: at *pace* times its own speed, or as fast as it can; for *limit* seconds at most."""
+    pairs = list(spoken(_pairs(run, film, codec, folder, 0.0, 0.0, pace, limit)))
     for service in SERVICES:
         rows = [(at, pair) for at, where, pair in pairs if where == service]
         if not rows:
@@ -74,17 +76,19 @@ def scc(rows: list[tuple[float, bytes]]) -> str:
     return "Scenarist_SCC V1.0\n" + "".join(f"\n{clock}\t{' '.join(pairs)}\n" for clock, pairs in lines)
 
 
-def _pairs(run: Run, film: Path, codec: str, folder: Path, start: float, seconds: float, pace: int = 0) -> list[tuple[float, int, bytes]]:
+def _pairs(run: Run, film: Path, codec: str, folder: Path, start: float, seconds: float,
+           pace: float = 0, limit: float = 0.0) -> list[tuple[float, int, bytes]]:
     """(second, field, two letters) in the order they are shown."""
     only = ["-c", "copy", "-bsf:v", f"filter_units=pass_types={_UNITS[codec]}"]
     part = ["-t", str(seconds)] if seconds else []
     # The same packets twice: their bytes, and the list of their times and sizes.
     run([media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-protocol_whitelist", "file",
-         "-copyts", "-start_at_zero", *(["-ss", f"{start:.3f}"] if start else []), *(["-readrate", str(pace)] if pace else []), *part, "-i", f"file:{film}",
+         "-copyts", "-start_at_zero", *(["-ss", f"{start:.3f}"] if start else []), *(["-readrate", f"{pace:g}"] if pace else []), *part, "-i", f"file:{film}",
          "-map", "0:v:0", *only, "-fs", str(_MOST_DATA), "-f", "data", "units.bin",
          "-map", "0:v:0", *only, "-f", "framecrc", "units.txt",
          # A broadcast's zero is that of picture and sound together.
-         "-map", "0:a?", "-c", "copy", "-f", "null", "-"], folder, _GENTLE_SECONDS if pace else _LOOK_SECONDS if seconds else _READ_SECONDS)
+         "-map", "0:a?", "-c", "copy", "-f", "null", "-"], folder,
+        limit or (_READ_SECONDS if not seconds else _GENTLE_SECONDS if pace else _LOOK_SECONDS))
     listing = (folder / "units.txt").read_text(encoding="ascii", errors="replace")
     base = _TIME_BASE.search(listing)
     tick = int(base[1]) / int(base[2]) if base else 0.0

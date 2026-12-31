@@ -63,15 +63,19 @@ def test_they_are_offered_and_drawn_once_taken_out(cast):
 
 def test_another_choice_meanwhile_is_not_undone_and_a_failure_is_told(cast, monkeypatch):
     assert until(lambda: cast.subtitle_view(cast.film) is not None)
-    go = []
+    go, asked, size = [], [], cast._hidden.film.stat().st_size
+    monkeypatch.setattr(cast_closed_captions, "_speed", lambda _film: size / 60)     # a slow share: a minute for the whole film
 
-    def slow(*_args):
+    def slow(*_args, **pace):
+        asked.append(pace)
         assert until(lambda: go)
         raise subtitle_pictures.CannotDraw("no")
 
     monkeypatch.setattr(closed_captions, "write", slow)
     cast.choose_subtitle(cast.film, index=WANTED)
-    assert cast.subtitle_view(cast.film)["selected"] == WANTED and cast.subtitle_view(cast.film)["note"] == subs.TAKING_OUT
+    assert until(lambda: asked) and cast.subtitle_view(cast.film)["selected"] == WANTED
+    assert "about 2 minutes" in cast.subtitle_view(cast.film)["note"]              # half of the share is left to the film
+    assert asked[0]["pace"] == pytest.approx(10 / 120) and asked[0]["limit"] >= 240
     assert cast.choose_subtitle(cast.film, index=subs.OFF) == subs.KEPT
     assert cast.subtitle_view(cast.film)["selected"] == subs.OFF
     cast.choose_subtitle(cast.film, index=WANTED)

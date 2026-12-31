@@ -2,13 +2,14 @@
 
 Whether there are any is looked up once the film has played for a while, slowly: the start of a film, from
 a disk or share that is only just fast enough, needs all of it. Taking them out reads the whole film, so
-that waits until somebody asks for them.
+that waits until somebody asks for them, and takes no more than half of what the disk or share can give.
 """
 from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
 import tempfile
+import time
 
 import closed_captions
 import error_log
@@ -18,6 +19,23 @@ import task_runtime
 
 _SETTLED, _EVERY = 15.0, 1.0           # seconds of film played before the look; how often that is checked
 
+_SAMPLE, _SAMPLE_SECONDS = 32 * 1024 * 1024, 3.0
+_LONGEST = 900.0                        # seconds before a read that nobody could time is given up
+_FASTEST = 100e6                        # bytes a second: more is not to be had while the film is being taken apart
+
+
+def _speed(film: Path) -> float:
+    """Bytes a second this film can be read at now, tried in its middle, which nothing has read yet."""
+    with open(film, "rb", buffering=0) as file:
+        file.seek(film.stat().st_size // 2)
+        began, got = time.monotonic(), 0
+        while got < _SAMPLE and time.monotonic() - began < _SAMPLE_SECONDS:
+            part = file.read(1024 * 1024)
+            if not part:
+                break
+            got += len(part)
+        return min(_FASTEST, got / max(1e-6, time.monotonic() - began))
+
 
 class HiddenCaptions:
     def __init__(self, film: Path, codec: str, length: float, position: Callable[[], float | None]) -> None:
@@ -25,6 +43,7 @@ class HiddenCaptions:
         self.services: list[int] = []       # what it has; only closed_captions.UNREAD when nothing here can read them
         self.wanted = 0                     # the one being taken out for somebody
         self.failed = self._taken = False
+        self.wait = 0.0                     # seconds that taking them out needs in all; 0 when nobody can say
         self._folder = tempfile.TemporaryDirectory(prefix="sc-captions-", ignore_cleanup_errors=True)
         self._programs = subtitle_pictures.Programs()
         self._scope = task_runtime.shared().scope()
@@ -61,7 +80,12 @@ class HiddenCaptions:
 
     def _take_out(self) -> None:
         try:
-            closed_captions.write(self._programs.run, self.film, self._codec, Path(self._folder.name))
+            speed, pace = _speed(self.film) / 2, 0.0
+            if self._length > 0 and speed > 0:
+                self.wait = self.film.stat().st_size / speed
+                pace = self._length / self.wait
+            closed_captions.write(self._programs.run, self.film, self._codec, Path(self._folder.name), pace=pace,
+                                  limit=max(_LONGEST, 2 * self.wait))
             self._taken = True
         except (subtitle_pictures.CannotDraw, OSError, ValueError):
             if not self._scope.cancelled:
