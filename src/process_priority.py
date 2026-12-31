@@ -43,7 +43,7 @@ def launch_kwargs(is_enabled: bool | None = None, *, platform: str | None = None
 
 
 def lower(proc: subprocess.Popen, is_enabled: bool | None = None, *,
-          platform: str | None = None) -> bool:
+          platform: str | None = None, nice: int = NICE_VALUE) -> bool:
     """Apply the POSIX nice value to a spawned child; never raises."""
     if is_enabled is None:
         is_enabled = enabled()
@@ -54,7 +54,7 @@ def lower(proc: subprocess.Popen, is_enabled: bool | None = None, *,
     if setpriority is None or not isinstance(pid, int):
         return False
     try:
-        setpriority(os.PRIO_PROCESS, pid, NICE_VALUE)
+        setpriority(os.PRIO_PROCESS, pid, nice)
     except (OSError, ValueError):
         return False
     return True

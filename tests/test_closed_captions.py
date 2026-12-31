@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 import closed_captions
+import film_subtitles
 import media_tools
 from test_film_subtitles import films, ready  # noqa: F401 - the fixture
 
@@ -84,3 +85,63 @@ def test_frames_without_a_time_get_it_from_the_next_they_lead_to():
     #        an anchor without a time, two frames between, the next anchor, one more
     rows = [[0, none, 1, 9], [1, 1, 1, 9], [2, 2, 1, 9], [3, none, 1, 9], [4, 4, 1, 9]]
     assert closed_captions.shown_at(rows) == [3, 1, 2, 4, 4]
+
+
+def order(first, second):
+    return bytes([parity(first), parity(second)])
+
+
+def test_two_languages_in_one_field_are_kept_apart_and_pages_of_text_are_not_captions():
+    said = [order(0x14, 0x20), b"Hi", order(0x1c, 0x20), b"No", order(0x14, 0x2f), order(0x1c, 0x2a), b"xx", order(0x1c, 0x70), b"yy",
+            order(0x14, 0x20), b"ok", order(0x1c, 0x25), b"si"]
+    kept = [(service, pair) for _at, service, pair in closed_captions.spoken((0.0, 1, pair) for pair in said)]
+    assert [pair for service, pair in kept if service == 1] == [order(0x14, 0x20), b"Hi", order(0x14, 0x2f), order(0x14, 0x20), b"ok"]
+    # The second language is written with the orders of the first, which FFmpeg reads.
+    assert [pair for service, pair in kept if service == 3] == [order(0x14, 0x20), b"No", order(0x14, 0x25), b"si"]
+
+
+def test_a_dvd_writes_a_group_of_frames_at_once():
+    def block(*pairs):
+        return b"".join(b"\xff" + pair for pair in pairs)
+    body = b"\0\0\1\xb2CC\x01\xf8\x9e" + block(b"Hi", b"\xa0\xa0", b"\x80\x80", b"No", b"yo") + b"\0"
+    assert closed_captions.disc_letters(body) == [
+        (0.0, 1, b"Hi"), (0.0, 2, b"\xa0\xa0"), (pytest.approx(1001 / 30000), 2, b"No"), (pytest.approx(2002 / 30000), 1, b"yo")]
+    assert closed_captions.disc_letters(b"\0\0\1\xb2GA94") == [] == closed_captions.disc_letters(b"CC\x01\xf8")
+
+
+def test_captions_of_a_dvd_are_read_from_the_film(films, tmp_path):  # noqa: F811
+    """The same words as a broadcast's, a second's worth for each group of 25 frames."""
+    ffmpeg = media_tools.resolve_media_tool("ffmpeg")
+    subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc=s=160x90:r=30000/1001:d=9", "-c:v", "mpeg2video", "-g", "15", "-bf", "0",
+                    "-sc_threshold", "1000000000", "-f", "mpeg2video", str(tmp_path / "plain.m2v")], check=True, timeout=60)
+    said = [(0, 0)] * 300
+    for start, end, text in LINES:
+        load, rate = pairs(text), 30000 / 1001
+        said[round(start * rate) - len(load):round(start * rate) + 1] = [*load, (0x14, 0x2f)]
+        said[round(end * rate)] = (0x14, 0x2c)
+    groups = iter(range(0, 300, 15))
+
+    def group(found):
+        n = next(groups)
+        return b"\0\0\1\xb2CC\x01\xf8\x9e" + b"".join(
+            b"\xff" + bytes(map(parity, pair)) + b"\xfe\x80\x80" for pair in said[n:n + 15]) + b"\0\0\1\0"
+    disc = tmp_path / "Disc.m2v"
+    disc.write_bytes(re.sub(rb"\x00\x00\x01\x00(?=[\x00-\xff][\x08-\x0f])", group, (tmp_path / "plain.m2v").read_bytes()))
+    subprocess.run([ffmpeg, "-v", "error", "-fflags", "+genpts", "-r", "30000/1001", "-i", str(disc), "-c", "copy", str(tmp_path / "Disc.mkv")],
+                   check=True, timeout=60)
+    assert [row["label"] for row in ready(lambda: films.tracks(tmp_path / "Disc.mkv"))] == ["Closed captions"]
+    rows = json.loads(ready(lambda: films.cues(tmp_path / "Disc.mkv", "cc1")))
+    assert [(start, end, words) for start, end, words, _top in rows] == [
+        (pytest.approx(start, abs=0.12), pytest.approx(end, abs=0.12), words) for start, end, words in LINES]
+
+
+def test_captions_only_of_the_newer_kind_are_named_as_unreadable(films, broadcast, tmp_path):  # noqa: F811
+    """A packet of the newer kind in every frame, and nothing in the two old fields."""
+    newer = b"\0\0\1\xb2GA94\x03\x43\xff\xfc\x80\x80\xff\x02\x21\xfe\x41\x00\xff"
+    (tmp_path / "new.m2v").write_bytes((broadcast / "plain.m2v").read_bytes().replace(b"\0\0\1\x01", newer + b"\0\0\1\x01"))
+    subprocess.run([media_tools.resolve_media_tool("ffmpeg"), "-v", "error", "-fflags", "+genpts", "-r", "25", "-i", str(tmp_path / "new.m2v"),
+                    "-c", "copy", str(tmp_path / "New.mkv")], check=True, timeout=60)
+    row, = ready(lambda: films.tracks(tmp_path / "New.mkv"))
+    assert row["kind"] == "" and film_subtitles.first_choice([row], "on", ["en"]) == ""
+    assert film_subtitles.unread([row]) == "The film also has subtitles that SmoothCast cannot read: Digital closed captions."
+    assert film_subtitles.unread(ready(lambda: films.tracks(broadcast / "Disc.mkv"))) == ""

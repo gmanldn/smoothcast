@@ -68,7 +68,7 @@ function captionLine(words){
   tools.prepend(button);player.append(view,panel);
   const track=$("captionTrack"),more=$("captionMore"),status=$("captionStatus"),encoding=$("captionEncoding"),letters=$("captionLetters");
   const looks={size:$("captionSize"),place:$("captionPlace"),background:$("captionBackground")};
-  const drawnBox=$("captionDrawn"),drawer=$("captionDrawer"),pictures=CaptionPictures.create(player,video,text=>say(text));
+  const drawnBox=$("captionDrawn"),drawer=$("captionDrawer"),pictures=CaptionPictures.create(player,video,text=>say(text||aside));
   view.before(player.querySelector(".caption-picture"));
   const STEP=.25,MOST=60;
   let film=null,tracks=[],chosen="",drawn=false,rows=[],longest=0,delay=0,ticket=0,shown="",letterSet="";
@@ -96,15 +96,20 @@ function captionLine(words){
   }
   // Pictures always, styled text unless asked otherwise, plain text only when asked.
   const byRoom=row=>!!row&&pictures.able&&(row.kind==="picture"||(likes["draw_"+row.kind]||(row.kind==="styled"?"room":"here"))==="room");
-  function forget(){ticket++;pictures.stop();drawn=false;tracks=[];chosen="";rows=[];longest=0;delay=0;letterSet="";encoding.value="";panel.hidden=true;sync()}
+  let aside="";        // what the film also has and the room cannot read
+  function forget(){ticket++;aside="";pictures.stop();drawn=false;tracks=[];chosen="";rows=[];longest=0;delay=0;letterSet="";encoding.value="";panel.hidden=true;
+    // Nothing of the last film may be picked while this one's list is on its way.
+    track.replaceChildren(new Option("Off",""));track.disabled=true;sync()}
   async function begin(item){
     const mine=++ticket;say("Looking for subtitles…");
     try{
       const answer=await ask(item,"list",mine);if(!answer)return;
       tracks=answer.tracks.filter(row=>row.kind==="picture"?pictures.able:row.kind);
+      track.disabled=false;
       track.replaceChildren(new Option("Off",""),...tracks.map(row=>new Option(row.label,row.id)));
       if(encoding.options.length===1)encoding.append(...Object.entries(answer.encodings).map(([code,name])=>new Option(name,code)));
-      say(tracks.length?"":answer.tracks.length?"This screen cannot show the kind of subtitles this film has.":"This film has no subtitles.");
+      aside=answer.unread||"";
+      say(aside||(tracks.length?"":answer.tracks.length?"This screen cannot show the kind of subtitles this film has.":"This film has no subtitles."));
       let first=answer.first;
       if(likes.off)first="";
       else if(likes.language!==undefined){
@@ -117,11 +122,11 @@ function captionLine(words){
   async function choose(id){
     const mine=++ticket,code=letterSet?"&encoding="+letterSet:"";
     chosen=id;rows=[];pictures.stop();drawn=byRoom(tracks.find(row=>row.id===id));sync();draw();
-    if(!id){say("");return}
-    if(drawn){pictures.start(at=>ask(film,id+"&as=pictures&at="+at+code,mine));return}
+    if(!id){say(aside);return}
+    if(drawn){say(aside);pictures.start(at=>ask(film,id+"&as=pictures&at="+at+code,mine));return}
     try{
       const answer=await ask(film,id+code,mine);if(!answer)return;
-      rows=answer.cues;longest=rows.reduce((most,row)=>Math.max(most,row[1]-row[0]),0);say("");draw();
+      rows=answer.cues;longest=rows.reduce((most,row)=>Math.max(most,row[1]-row[0]),0);say(aside);draw();
     }catch(err){if(mine===ticket){say(err.message);chosen="";sync()}}
   }
   function sync(){

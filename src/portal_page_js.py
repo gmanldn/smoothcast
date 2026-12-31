@@ -3432,6 +3432,10 @@ function renderSubtitleTracks(state){
   const hidden=!tracks.length,disabled=hidden||!valid||!state.can_select_subtitle_track||state.busy;
   if(row.hidden!==hidden)row.hidden=hidden;
   if(pick.disabled!==disabled)pick.disabled=disabled;
+  // What a choice will cost, where the TV must be sent the whole film again.
+  let note=$("subtitleTrackNote");const said=!hidden&&typeof state.subtitle_note==="string"?state.subtitle_note:"";
+  if(said&&!note){note=document.createElement("p");note.id="subtitleTrackNote";note.className="field-hint";row.append(note);pick.setAttribute("aria-describedby",note.id)}
+  if(note&&note.textContent!==said){note.textContent=said;note.hidden=!said}
   const sig=JSON.stringify([state?.session_id||"",tracks.map(t=>[t.id,t.label,t.available,t.reason])]);
   const changed=pick.dataset.sig!==sig;
   if(changed){

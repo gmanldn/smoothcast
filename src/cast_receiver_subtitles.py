@@ -69,6 +69,7 @@ class CastReceiverSubtitlesMixin:
     """``self._subtitle_choice`` is what the room asked for; ``self._subtitle_loaded``
     is what the latest encoder was actually given."""
 
+    ONLY_WHEN_ASKED = False  # a receiver where captions cost the viewer a long wait starts without them
     _subtitle_choice: tuple[str, int | None, int | None] = ("", None, None)  # media, index, delay
     _subtitle_loaded: dict | None = None
     _generated: tuple[str, pathlib.Path] | None = None  # media, file written from the transcript
@@ -119,7 +120,7 @@ class CastReceiverSubtitlesMixin:
             mode = SubtitleSettings.from_config(cfg).mode
             sidecar = _find_sidecar(info.path, cfg)
             tracks = [t for t in getattr(info, "subtitle_tracks", ()) if t.is_supported]
-            if index is None:  # no request from the room: the saved subtitle setting
+            if index is None and not self.ONLY_WHEN_ASKED:  # no request from the room: the saved subtitle setting
                 if mode in ("auto", "pick") and sidecar is not None:
                     index = SIDECAR
                 elif mode == "embedded":
@@ -177,10 +178,14 @@ class CastReceiverSubtitlesMixin:
             self._subtitle_choice = choice
         return accepted
 
+    def takes_subtitles(self, media: str) -> bool:
+        """Whether *media* is the film on the receiver, ready for a change."""
+        return self.preview_media(media) is not None
+
     def subtitle_view(self, media: str) -> dict | None:
         """Cached picker facts for the loaded film; None when it cannot take subtitles. No I/O."""
         loaded = self._subtitle_loaded
-        if loaded is None or loaded["media"] != media or self.preview_media(media) is None:
+        if loaded is None or loaded["media"] != media or not self.takes_subtitles(media):
             return None
         blamed = self._captions_blamed == media and loaded["selected"] == OFF
         rows = [{"index": OFF, "label": FAILED_LABEL if blamed else "Subtitles off"}]
@@ -195,7 +200,7 @@ class CastReceiverSubtitlesMixin:
         return {"rows": rows, "selected": loaded["selected"], "delay_ms": loaded["delay"]}
 
     def choose_subtitle(self, media: str, *, index: int | None = None,
-                        delay_ms: int | None = None, toggle: bool = False) -> bool:
+                        delay_ms: int | None = None, toggle: bool = False) -> bool | str:
         """Remember the room's choice for the restart that applies it. False changes nothing."""
         view = self.subtitle_view(media)
         if view is None:
