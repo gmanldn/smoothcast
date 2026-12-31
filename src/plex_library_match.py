@@ -137,15 +137,16 @@ class House:
 
     def _by_title(self, item: Item) -> Match:
         length = sum(p.duration or 0.0 for p in item.versions[0]) if item.versions else None
+        holds = _holds(item)
         doubt = Match(code="absent", why=_absent(item))
         for how, key, year in _plex_keys(item):
             sure, unsure = self._agreeing(how, key, year)
             files = sure or unsure
             near = [f for f in files if _near(f.duration, length, VERSION_SHARE)]
             if near and _one_title(near, item.kind, bool(sure)):
-                return Match(tuple(Place(f.key, 0.0, length, f.duration) for f in near), how)
+                return Match(tuple(Place(f.key, 0.0, length, f.duration, holds) for f in near), how)
             if len(sure) == 1 and _near(sure[0].duration, length, CUT_SHARE) is not False:
-                return Match((Place(sure[0].key, 0.0, length, sure[0].duration),), how)
+                return Match((Place(sure[0].key, 0.0, length, sure[0].duration, holds),), how)
             if files and doubt.code == "absent":
                 doubt = _doubt(files, length, bool(sure))
         return doubt
@@ -177,6 +178,11 @@ def _version(version: list[Part], find: Callable[[Part], _File | None]) -> Itera
         if file is not None:
             yield Place(file.key, starts, part.duration, file.duration, part.holds)
         starts += part.duration or 0.0
+
+
+def _holds(item: Item) -> frozenset[tuple[int | None, int | None]]:
+    """The episodes that share this one's file in Plex, itself included; empty when it has a file to itself."""
+    return item.versions[0][0].holds if item.versions else frozenset()
 
 
 def _one_title(files: list[_File], kind: int, sure: bool) -> bool:
@@ -236,11 +242,13 @@ def _local_keys(row: dict) -> Iterator[tuple[tuple, int | None, bool]]:
 
 def _plex_keys(item: Item) -> Iterator[tuple[str, tuple, int | None]]:
     if item.kind == EPISODE and item.season is not None and item.episode is not None:
+        # This house knows a file with several episodes by its first one.
+        number = min((e for s, e in _holds(item) if s == item.season and e is not None), default=item.episode)
         for public in sorted(item.ids):
-            yield "id", ("id", public, item.season, item.episode), None
+            yield "id", ("id", public, item.season, number), None
         title, year = _title(item.show)
         if title:
-            yield "title", ("episode", title, item.season, item.episode), item.show_year or year
+            yield "title", ("episode", title, item.season, number), item.show_year or year
     elif item.kind == TRACK and item.show and item.title:
         yield "title", ("track", words(item.show), words(item.album), words(item.title)), None
     elif item.kind == MOVIE:

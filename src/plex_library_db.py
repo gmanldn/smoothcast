@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import json
 import os
 import re
 import shutil
 import sqlite3
 import stat
 import tempfile
+import urllib.parse
 import zipfile
 from collections import defaultdict
 from collections.abc import Iterator
@@ -55,6 +57,7 @@ class Item:
     guid: str
     kind: int
     title: str = ""
+    section: int | None = None                  # the Plex library it is in
     original: str = ""
     year: int | None = None
     show: str = ""                              # the series, or the artist of a track
@@ -90,12 +93,24 @@ class Seen:
 
 
 @dataclass
+class ItemList:
+    """A playlist, which belongs to one account, or a collection, which belongs to the house."""
+    guid: str
+    name: str
+    kind: int
+    account: int | None = None
+    smart: bool = False                         # a rule Plex evaluates, not a list
+    members: list[int] = field(default_factory=list)    # item ids in order
+
+
+@dataclass
 class PlexLibrary:
     file: str
     accounts: dict[int, str] = field(default_factory=dict)
     items: dict[int, Item] = field(default_factory=dict)
     by_guid: dict[str, list[Item]] = field(default_factory=dict)
     seen: list[Seen] = field(default_factory=list)
+    lists: list[ItemList] = field(default_factory=list)
 
 
 def read(source: Path) -> PlexLibrary:
@@ -312,14 +327,17 @@ def _read_all(db: sqlite3.Connection, library: PlexLibrary) -> None:
     _read_parts(db, library)
     _read_seen(db, library)
     _read_gone(db, library)
+    _read_playlists(db, library)
+    _read_collections(db, library)
 
 
 def _read_items(db: sqlite3.Connection, library: PlexLibrary) -> dict[int, int]:
     parents: dict[int, int] = {}
     wanted = ("id", "guid", "metadata_type", "title", "original_title", "year", "originally_available_at",
-              "index", "parent_id")
-    for number, guid, kind, title, original, year, released, index, parent in _rows(db, "metadata_items", wanted):
-        item = Item(number, str(guid or ""), _whole(kind) or 0, str(title or ""), str(original or ""),
+              "index", "parent_id", "library_section_id")
+    for number, guid, kind, title, original, year, released, index, parent, section in _rows(
+            db, "metadata_items", wanted):
+        item = Item(number, str(guid or ""), _whole(kind) or 0, str(title or ""), section, str(original or ""),
                     _whole(year) or _released(released))
         if item.kind == SEASON:
             item.season = _whole(index)
@@ -425,3 +443,59 @@ def _read_gone(db: sqlite3.Connection, library: PlexLibrary) -> None:
                 item.show, item.season, item.episode = str(show or ""), _whole(season), _whole(episode)
                 item.album, item.year = str(album or "") if item.kind == TRACK else "", None
             library.by_guid[guid] = [item]
+
+
+def _extra(text: object) -> dict[str, str]:
+    """Plex's ``extra_data``: JSON in newer versions, a query string in older ones."""
+    if not isinstance(text, str) or not text:
+        return {}
+    if text.startswith("{"):
+        try:
+            found = json.loads(text)
+        except (ValueError, RecursionError):
+            return {}
+        return {str(key): str(value) for key, value in found.items()} if isinstance(found, dict) else {}
+    return dict(urllib.parse.parse_qsl(text))
+
+
+def _extras(db: sqlite3.Connection, kind: int) -> dict[int, dict[str, str]]:
+    return {number: _extra(text) for number, text in
+            _rows(db, "metadata_items", ("id", "extra_data"), f"WHERE metadata_type = {kind:d}")}
+
+
+def _read_playlists(db: sqlite3.Connection, library: PlexLibrary) -> None:
+    owners: dict[int, list[int]] = defaultdict(list)
+    for account, number in _rows(db, "metadata_item_accounts", ("account_id", "metadata_item_id"), "ORDER BY id"):
+        owners[number].append(account)
+    members: dict[int, list[int]] = defaultdict(list)
+    rules: set[int] = set()
+    for number, member, uri in _rows(db, "play_queue_generators", ("playlist_id", "metadata_item_id", "uri"),
+                                     'ORDER BY playlist_id, "order", id'):
+        members[number].append(member or 0)
+        if uri and not member:
+            rules.add(number)
+    for number, extra in _extras(db, PLAYLIST).items():
+        item, listed = library.items[number], members[number]
+        owner = extra.get("pv:owner", "")
+        accounts: list[int | None] = [*owners[number]] or [int(owner) if owner.isdigit() else None]
+        library.lists += [ItemList(item.guid, item.title, PLAYLIST, account, number in rules and not any(listed), listed)
+                          for account in dict.fromkeys(accounts)]
+
+
+def _read_collections(db: sqlite3.Connection, library: PlexLibrary) -> None:
+    """Members carry a tag that names the collection's guid; older versions only share its title."""
+    tags: dict[str, list[int]] = defaultdict(list)
+    for number, tag, extra in _rows(db, "tags", ("id", "tag", "extra_data"), "WHERE tag_type = 2"):
+        tags[_extra(extra).get("at:guid") or "title:" + str(tag or "").casefold()].append(number)
+    tagged: dict[int, list[int]] = defaultdict(list)
+    if tags:
+        for owner, tag in _rows(db, "taggings", ("metadata_item_id", "tag_id"),
+                                'WHERE tag_id IN (SELECT id FROM tags WHERE tag_type = 2) ORDER BY "index", id'):
+            tagged[tag].append(owner)
+    for number, extra in _extras(db, COLLECTION).items():
+        item = library.items[number]
+        found = tags.get(item.guid) or tags.get("title:" + item.title.casefold(), [])
+        members = [m for tag in found for m in tagged[tag]
+                   if m in library.items and library.items[m].section == item.section]
+        library.lists.append(ItemList(item.guid, item.title, COLLECTION, None, extra.get("at:smart") == "1",
+                                      list(dict.fromkeys(members))))
