@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
 import media_tools
+import transcript_track
 from browser_journeys import OPT_IN, SKIP_REASON, chromium
+from test_film_subtitles_http import heard
 from test_portal_screens_http import PIN, Rig
 from test_subtitle_pictures import HEAD, line
 
@@ -159,3 +162,60 @@ def test_styled_subtitles_keep_their_places_and_colours_or_become_plain_words(sc
     screen.locator("#captionDrawer").select_option("here")
     screen.wait_for_function("()=>document.querySelector('#captionView p')?.innerText==='low'")
     assert screen.evaluate(DRAWN) is None and screen.locator("#captionSize").is_visible()
+
+
+def test_words_heard_by_speech_recognition_are_offered_and_grow_while_they_show(screen, tmp_path):
+    screen.play("Heard.webm", choices=1)
+    screen.wait_for_function("()=>!captionTrack.disabled")
+    screen.clock.install()
+    text = heard(tmp_path / "Heard.webm", (2, "Hello <b> there"))
+    try:
+        screen.clock.run_for(16000)                                # it was started after the film
+        screen.wait_for_function("()=>captionTrack.options.length===2")
+        assert screen.evaluate("captionTrack.value") == ""         # and never comes on by itself
+        screen.locator("#captionOpen").click()
+        screen.locator("#captionTrack").select_option(label="Made by speech recognition")
+        screen.wait_for_function("()=>captionStatus.textContent.includes('still listening')")
+        text.session.cues.append(SimpleNamespace(start=6, end=8, text="Later words", language="en"))
+        text.finished = True
+        screen.clock.run_for(3500)
+        screen.wait_for_function("()=>captionStatus.textContent===''")
+        screen.clock.resume()
+        assert screen.at(7) == ["Later words"]
+    finally:
+        transcript_track.drop(text)
+
+
+def test_a_busy_computer_is_asked_for_pictures_that_will_still_be_ahead(screen):
+    asked = screen.evaluate("""async()=>{
+      const asked=[],answers=[];let now=0;performance.now=()=>now;
+      const film={paused:false,videoWidth:16,videoHeight:9,getBoundingClientRect:()=>player.getBoundingClientRect()};
+      const drawer=CaptionPictures.create(player,film,()=>{},()=>{});
+      const answer=async seconds=>{now+=seconds*1000;answers.shift()({pictures:[],shape:1.78});await new Promise(done=>setTimeout(done))};
+      drawer.start(at=>{asked.push(at);return new Promise(done=>answers.push(done))});
+      drawer.draw(1);await answer(90);       // the first may have to wait for the words themselves: it does not count
+      drawer.draw(2);await answer(6);
+      drawer.draw(11);drawer.draw(15);       // 20 is asked for and does not come
+      drawer.draw(25);return asked}""")
+    assert asked == [0, 10, 20, 30]
+
+
+def test_a_room_too_busy_to_draw_leaves_the_words_to_the_device_and_says_so(screen):
+    def first_piece_only(route):
+        if route.request.url.endswith("at=0"):
+            route.continue_()
+        else:
+            route.fulfill(status=202, json={"ok": True, "state": "working"})
+
+    screen.route("**/api/media/**as=pictures**", first_piece_only)
+    screen.play("Styled.webm", en=STYLED)
+    screen.locator("#captionOpen").click()
+    screen.locator("#captionTrack").select_option(index=1)
+    screen.wait_for_function("()=>captionStatus.textContent===''&&captionDrawer.value==='room'")
+    assert screen.at(3) == []                                   # drawn, not written
+    screen.evaluate("""()=>{let now=performance.now();performance.now=()=>now+=900;       // time flies, the film stands at 11 s
+      Object.defineProperty(video,'paused',{get:()=>false});video.currentTime=11}""")
+    screen.wait_for_function("()=>captionStatus.textContent.includes('too busy')")
+    assert screen.locator("#captionDrawer").input_value() == "here"
+    screen.evaluate("video.currentTime=7")
+    screen.wait_for_function("()=>captionView.innerText.trim()==='low'")

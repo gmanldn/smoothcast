@@ -21,21 +21,22 @@ PICTURES_JS = r"""
 // at a time and laid over the video. Only the picture on show and the next few are kept unpacked.
 const CaptionPictures=(function(){
 "use strict";
-const SPAN=10;
-function create(stage,video,say){
+const SPAN=10,PATIENCE=15000;
+const BUSY="The room's computer is too busy to draw these subtitles, so this device writes them in plain letters.";
+function create(stage,video,say,late){
   const canvas=document.createElement("canvas"),pen=canvas.getContext?.("2d"),tiny=document.createElement("canvas");
   const probe=tiny.getContext?.("2d",{willReadFrequently:true});
   canvas.className="caption-picture";canvas.hidden=true;stage.append(canvas);
   tiny.width=32;tiny.height=90;
-  let ask=null,windows=new Map(),ready=new Map(),up=null,shape=0,roof=0,floor=1,rest=0;
+  let ask=null,windows=new Map(),ready=new Map(),up=null,shape=0,roof=0,floor=1,rest=0,took=-1,missed=0,last=0;
   const drop=row=>{ready.get(row)?.close?.();ready.delete(row)};
   function stop(){ask=null;windows=new Map();for(const row of [...ready.keys()])drop(row);up=null;rest=0;canvas.hidden=true}
   // fetcher(seconds) answers with the pictures around that moment, or nothing when they are no longer wanted.
-  function start(fetcher){stop();ask=fetcher}
+  function start(fetcher){stop();took=-1;missed=last=0;ask=fetcher}
   async function load(n){
     if(windows.has(n)||performance.now()<rest)return;
-    const mine=windows;mine.set(n,null);
-    try{const found=await ask(n*SPAN);if(mine===windows&&found){mine.set(n,found);say("")}}
+    const mine=windows,began=performance.now();mine.set(n,null);
+    try{const found=await ask(n*SPAN);if(mine===windows&&found){mine.set(n,found);took=took<0?0:Math.min(SPAN,(performance.now()-began)/1000);say("")}}
     catch(err){if(mine===windows){mine.delete(n);rest=performance.now()+4000;say(err.message)}}
   }
   function unpack(row){
@@ -54,8 +55,14 @@ function create(stage,video,say){
   function draw(t,limit){
     if(!ask)return;
     const n=Math.max(0,Math.floor(t/SPAN));
-    void load(n);if(windows.get(n))void load(n+1);
-    for(const key of [...windows.keys()])if(key<n-1||key>n+1)windows.delete(key);
+    // A busy computer may draw no faster than the film plays: ask for what will still be ahead when it comes.
+    // The first piece does not count, because the words may have had to be taken out of the film for it.
+    const next=video.paused?n:Math.floor((t+Math.max(0,took))/SPAN);
+    if(next===n)void load(n);if(next>n||windows.get(n))void load(Math.max(n+1,next));
+    for(const key of [...windows.keys()])if(key<n-1||key>n+2)windows.delete(key);
+    // Too slow for this film: after a while without any, whoever asked is told, and may show the words plainly.
+    const now=performance.now(),gone=last?Math.min(1000,now-last):0;last=now;
+    if(windows.get(n))missed=0;else if(took>=0&&!video.paused&&(missed+=gone)>PATIENCE){missed=0;late();if(!ask)return}
     const soon=[n,n+1].flatMap(key=>(windows.get(key)?.pictures||[]).filter(row=>row[1]>t&&row[0]<t+1)).slice(0,10);
     soon.forEach(unpack);
     for(const row of [...ready.keys()])if(!soon.includes(row)&&row!==up)drop(row);
@@ -84,7 +91,7 @@ function create(stage,video,say){
   }
   return {start,stop,draw,able:!!pen&&typeof createImageBitmap==="function"};
 }
-return {create};
+return {create,BUSY};
 })();
 """
 
@@ -140,8 +147,8 @@ async function read(file,token,encoding=""){
 function create(video,prefix,say,stage=null){
   const $=name=>document.getElementById(prefix+name),entries=[],times=new WeakMap();
   const timing=$("SubTiming"),letters=$("SubLetters"),encoding=$("SubEncoding"),shown=$("SubDelay");
-  const drawnBox=$("SubDrawn"),drawer=$("SubDrawer"),note=$("SubNote"),pictures=stage&&CaptionPictures.create(stage,video,text=>say(text||aside)),full=document.createElement("button");
-  let delay=0,visit=0,drawing=null,ticking=0;
+  const drawnBox=$("SubDrawn"),drawer=$("SubDrawer"),note=$("SubNote"),pictures=stage&&CaptionPictures.create(stage,video,text=>say(text||aside),()=>{if(entryOf(showing())?.row.kind!=="picture"){plain=true;sync();say(CaptionPictures.BUSY)}}),full=document.createElement("button");
+  let delay=0,visit=0,drawing=null,ticking=0,plain=false;      // plain: the room was too slow to draw for this film
   if(pictures){
     full.type="button";full.className="caption-full";full.textContent="Full screen";full.hidden=true;
     full.addEventListener("click",()=>{if(document.fullscreenElement===stage)void document.exitFullscreen();else void stage.requestFullscreen?.().catch(()=>{})});
@@ -159,7 +166,7 @@ function create(video,prefix,say,stage=null){
   // Pictures always, styled text unless asked otherwise, plain text only when asked.
   function byRoom(entry){
     const kind=entry?.row?.kind;
-    return !!pictures?.able&&!!kind&&(kind==="picture"||(likes()["draw_"+kind]||(kind==="styled"?"room":"here"))==="room");
+    return !!pictures?.able&&!!kind&&(kind==="picture"||!plain&&(likes()["draw_"+kind]||(kind==="styled"?"room":"here"))==="room");
   }
   function draw(){
     const entry=entryOf(showing()),want=entry&&byRoom(entry)&&video.readyState?entry:null,key=want?want.row.id+" "+want.encoding:"";
@@ -175,7 +182,7 @@ function create(video,prefix,say,stage=null){
   function sync(){
     const track=showing(),entry=entryOf(track),drawn=byRoom(entry);
     if(pictures&&(drawn||drawing)&&!ticking)ticking=setInterval(draw,40);
-    if(entry&&!drawn&&!entry.url&&!entry.busy)void fill(entry);
+    if(entry&&!drawn&&!entry.url&&!entry.busy)void (entry.live?follow:fill)(entry);
     if(pictures){
       drawnBox.hidden=!pictures.able||!["text","styled"].includes(entry?.row?.kind);drawer.value=drawn?"room":"here";
       for(const look of ["SubPosition","SubSize","SubBackground"]){const row=$(look)?.closest?.("label");if(row)row.hidden=drawn}
@@ -198,7 +205,7 @@ function create(video,prefix,say,stage=null){
     try{
       const text=await entry.load(asked);
       if(!entries.includes(entry))return;
-      if(asked===entry.encoding&&!byRoom(entry)){put(entry,text);say(aside)}
+      if(asked===entry.encoding&&!byRoom(entry)){put(entry,text);say(plain&&entry.row?.kind==="styled"?CaptionPictures.BUSY:aside)}
     }catch(err){
       if(!entries.includes(entry))return;
       if(!entry.url)entry.element.track.mode="disabled";
@@ -206,9 +213,30 @@ function create(video,prefix,say,stage=null){
     }finally{entry.busy=false}
     if(asked!==entry.encoding)void fill(entry);
   }
+  // Words heard by speech recognition: more keep coming while the film is still being listened to.
+  async function follow(entry){
+    const wanted=()=>entries.includes(entry)&&entryOf(showing())===entry,track=entry.element.track;
+    entry.busy=true;
+    try{
+      while(wanted()){
+        const found=await entry.live(entry.known||"");
+        if(!wanted())break;
+        if(found.cues){
+          entry.known=found.revision;
+          for(const cue of Array.from(track.cues||[]))track.removeCue(cue);
+          for(const [start,end,words] of found.cues)track.addCue(new VTTCue(start,end,words.replace(/&/g,"&amp;").replace(/</g,"&lt;")));
+          retime();
+        }
+        say(found.growing?"SmoothCast is still listening to this film. More words come as it goes on.":aside);
+        if(!found.growing){entry.url="made";break}
+        await wait(3000);
+      }
+    }catch(err){if(wanted()){track.mode="disabled";say(err.message)}}
+    finally{entry.busy=false}
+  }
   // text is given when it is already known; otherwise it is fetched when the track is first shown.
-  function add({label,language="",load,lettered=false,text="",own=false,row=null,pictures:drawn=null}){
-    const element=document.createElement("track"),entry={element,load,lettered,own,url:"",encoding:"",busy:false,language,row,pictures:drawn};
+  function add({label,language="",load,lettered=false,text="",own=false,row=null,pictures:drawn=null,live=null}){
+    const element=document.createElement("track"),entry={element,load,lettered,own,url:"",encoding:"",busy:false,language,row,pictures:drawn,live};
     element.kind="subtitles";element.label=label;if(/^[a-z]{2,3}$/.test(language))element.srclang=language;
     element.addEventListener("load",sync);
     if(text)put(entry,text);
@@ -219,7 +247,7 @@ function create(video,prefix,say,stage=null){
   }
   // The film's own subtitles. A list that takes long comes when it comes: playing never waits for it.
   let aside="";        // what the film also has and the room cannot read
-  async function film(item,token){
+  async function film(item,token,sound=()=>0){
     const mine=++visit,url=`/api/media/${item}?subtitles=`;
     async function ask(query){
       for(let turn=0;turn<400&&mine===visit;turn++){
@@ -231,16 +259,25 @@ function create(video,prefix,say,stage=null){
       if(mine!==visit)return {};
       throw Error("The subtitles took too long to get. Choose them again to try once more.");
     }
-    let found;try{found=await ask("list")}catch(_){return}
+    let found;try{found=await ask("list&sound="+sound())}catch(_){return}
     if(mine!==visit)return;
     aside=found.unread||"";say(aside);
     const rows=found.tracks.filter(row=>row.kind==="picture"?pictures?.able:row.kind),mode=likes();
     let first=mode.off?"":found.first;
     if(!mode.off&&mode.language!==undefined){
-      const same=rows.filter(row=>row.language===mode.language);
+      const same=rows.filter(row=>row.language===mode.language&&row.id!=="made");
       first=(same.find(row=>row.forced===!!mode.forced)||same[0])?.id??first;
     }
-    for(const row of rows){
+    // A transcript can be started while the film plays; then it joins the list.
+    const made=row=>add({label:row.label,language:row.language,own:true,row,live:known=>answer(url+"made&sound="+sound()+"&known="+known,token)});
+    void (async()=>{
+      for(let row=rows.find(one=>one.id==="made");mine===visit;){
+        if(row){made(row);sync();return}
+        await wait(15000);
+        if(mine===visit&&!document.hidden)row=(await answer(url+"list&sound="+sound(),token).catch(()=>({}))).tracks?.find(one=>one.id==="made");
+      }
+    })();
+    for(const row of rows.filter(one=>one.id!=="made")){
       const track=add({label:row.label,language:row.language,lettered:row.beside,own:true,
         load:code=>ask(row.id+"&as=vtt"+(code?"&encoding="+code:"")).then(one=>one.text),row,
         pictures:(at,code)=>ask(row.id+"&as=pictures&at="+at+(code?"&encoding="+code:""))});
@@ -251,10 +288,11 @@ function create(video,prefix,say,stage=null){
   // What the person picked in the dialog is also what the next film starts with.
   function picked(track){
     const row=entryOf(track)?.row;
-    if(row)keep({off:false,language:row.language,forced:row.forced});else if(!track)keep({off:true});
+    if(row?.id==="made")keep({off:false});
+    else if(row)keep({off:false,language:row.language,forced:row.forced});else if(!track)keep({off:true});
   }
   function clear(){
-    visit++;delay=0;aside="";
+    visit++;delay=0;aside="";plain=false;
     for(const entry of entries.splice(0)){entry.element.remove();if(entry.url)URL.revokeObjectURL(entry.url)}
     sync();
   }
@@ -265,7 +303,7 @@ function create(video,prefix,say,stage=null){
     const entry=entryOf(showing());if(!entry)return;
     entry.encoding=encoding.value;if(byRoom(entry))entry.url="";else if(!entry.busy)void fill(entry);
   });
-  drawer?.addEventListener("change",()=>{const kind=entryOf(showing())?.row?.kind;if(kind){keep({["draw_"+kind]:drawer.value});sync()}});
+  drawer?.addEventListener("change",()=>{const kind=entryOf(showing())?.row?.kind;if(kind){plain=false;keep({["draw_"+kind]:drawer.value});sync()}});
   for(const event of ["addtrack","removetrack","change"])video.textTracks?.addEventListener(event,sync);
   return {add,film,picked,clear,sync,fullscreen:()=>drawing?stage:video,loaded:()=>entries.filter(entry=>!entry.own).length};
 }

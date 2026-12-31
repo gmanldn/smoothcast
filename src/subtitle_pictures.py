@@ -32,7 +32,7 @@ _RATE = 100                         # an .ass file counts in hundredths of a sec
 _MOVING_STEP = 0.08                 # pictures of moving words: about twelve a second
 _MOST = 100                         # pictures in one window; with more changes than that, some are left out
 _FEW = 20                           # up to here they are drawn at full size, beyond it at two thirds
-_NICE = 15           # below the conversion of a film, which must keep pace with somebody watching
+_NICE = 12           # just below the conversion of a film, which must keep pace with somebody watching
 _BEFORE = 120.0                     # a broadcast or Blu-ray picture can build on one sent earlier
 _NO_END = 8.0                       # for a last picture that nothing ends
 _COPY_SECONDS, _DRAW_SECONDS = 900.0, 60.0
@@ -48,11 +48,10 @@ class CannotDraw(Exception):
     """FFmpeg could not make these pictures."""
 
 
-class Pictures:
-    """Draws the windows of a track. What it takes out of a film is kept with the film's texts."""
+class Programs:
+    """Runs FFmpeg for subtitles, a step behind whatever converts a film for somebody watching."""
 
-    def __init__(self, texts: tv_apps_subtitles.Texts) -> None:
-        self._texts = texts
+    def __init__(self) -> None:
         self._change = threading.Lock()
         self._running: set[subprocess.Popen] = set()
         self._closed = False
@@ -62,6 +61,38 @@ class Pictures:
             self._closed = True
             for proc in self._running:
                 proc.kill()
+
+    def run(self, args: list[str], folder: Path, seconds: float) -> tuple[bytes, bytes]:
+        """What a program wrote, and said. Stopped when it takes too long or the room closes."""
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=folder,
+                                env=process_identity.tagged_environment("encoder"), **process_priority.launch_kwargs())
+        process_priority.lower(proc, nice=_NICE)
+        with self._change:
+            self._running.add(proc)
+            if self._closed:
+                proc.kill()
+        try:
+            out, said = proc.communicate(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            raise CannotDraw("took too long") from None
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.communicate(timeout=5)
+            with self._change:
+                self._running.discard(proc)
+        if proc.returncode:
+            raise CannotDraw(said.decode("utf-8", "replace")[-300:])
+        return out, said
+
+
+class Pictures(Programs):
+    """Draws the windows of a track. What it takes out of a film is kept with the film's texts."""
+
+    def __init__(self, texts: tv_apps_subtitles.Texts) -> None:
+        super().__init__()
+        self._texts = texts
 
     def window(self, media: Media, track: Track, name: str, text: str | None, number: int) -> dict:
         """Window *number*: its times, the canvas's shape and ``[start, end, PNG in base64]`` rows.
@@ -142,30 +173,6 @@ class Pictures:
         if len(frames_made) < len(spans_here):
             raise CannotDraw("pictures are missing")
         return _joined([(a, b, frame) for (a, b), frame in zip(spans_here, frames_made)], start, start + WINDOW)
-
-    def run(self, args: list[str], folder: Path, seconds: float) -> tuple[bytes, bytes]:
-        """What a program wrote, and said. Stopped when it takes too long or the room closes."""
-        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=folder,
-                                env=process_identity.tagged_environment("encoder"), **process_priority.launch_kwargs())
-        process_priority.lower(proc, nice=_NICE)
-        with self._change:
-            self._running.add(proc)
-            if self._closed:
-                proc.kill()
-        try:
-            out, said = proc.communicate(timeout=seconds)
-        except subprocess.TimeoutExpired:
-            raise CannotDraw("took too long") from None
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    proc.communicate(timeout=5)
-            with self._change:
-                self._running.discard(proc)
-        if proc.returncode:
-            raise CannotDraw(said.decode("utf-8", "replace")[-300:])
-        return out, said
 
 
 _PNG = ["-fps_mode", "passthrough", "-c:v", "png", "-compression_level", "3", "-fs", str(_MOST_BYTES), "-f", "image2pipe", "-"]

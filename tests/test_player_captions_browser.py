@@ -1,9 +1,13 @@
 """Subtitles in the room page's own two players: the film's tracks, loaded files, timing and old writings."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
+import transcript_track
 from browser_journeys import OPT_IN, SKIP_REASON, chromium
+from test_film_subtitles_http import heard
 from test_portal_screens_http import PIN, Rig
 from test_screen_captions_browser import DRAWN, ENGLISH, HEBREW, STYLED, film  # noqa: F401 - the fixture
 
@@ -154,3 +158,22 @@ def test_drawn_subtitles_lie_over_the_queued_film_also_in_full_screen(room, film
     room.locator("#localPreviewSubDrawer").select_option("here")
     ready(room)
     assert room.at("localPreviewVideo", 7) == ["low"] and room.locator(".caption-full").is_hidden()
+
+
+def test_words_heard_by_speech_recognition_join_the_choices_and_grow(room, film, tmp_path):  # noqa: F811
+    item = room.rig.add("Heard.webm", film)
+    room.rig.queue[-1]["media_kind"] = "video"
+    text = heard(tmp_path / "Heard.webm", (2, "2 < 3 & so on"))
+    try:
+        play(room, item)
+        assert room.at("localPreviewVideo", 3) is None                  # never by itself
+        room.locator("#localPreviewSmartSubs").click()
+        room.locator("#localPreviewSubTrack").select_option(label="Made by speech recognition")
+        ready(room)
+        assert room.at("localPreviewVideo", 3) == ["2 < 3 & so on"]
+        text.session.cues.append(SimpleNamespace(start=6, end=8, text="Later words", language="en"))
+        text.finished = True
+        room.wait_for_function("()=>[...localPreviewVideo.textTracks].some(one=>one.cues?.length===2)")
+        assert room.at("localPreviewVideo", 7) == ["Later words"]
+    finally:
+        transcript_track.drop(text)
