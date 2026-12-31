@@ -219,3 +219,45 @@ def test_a_card_opened_while_results_arrive_stays_open_until_a_new_query(find):
     assert not card.evaluate("el => el.open")
     final("Second download")
     assert not card.evaluate("el => el.open")
+
+
+def test_smartfind_keeps_book_and_tv_works_without_magnet_results(find):
+    """#10604: one query can name two works, even with no download worker."""
+    page = find.page
+    query = "strike running grave"
+    works = [
+        {"kind": "show", "title": "Strike", "match_rank": 1},
+        {"kind": "book", "title": "The Running Grave", "author": "Robert Galbraith",
+         "year": 2023, "match_rank": 1},
+    ]
+    submitted = []
+
+    def answer(route):
+        submitted.append(route.request.post_data_json["q"])
+        _answer(route, works, downloads=False)
+
+    page.route("**/api/search/magnets/stream", answer)
+    page.locator("#findInput").fill(query)
+    page.locator("#findSubmit").click()
+
+    catalogue = page.locator(".find-work-catalogue")
+    expect(catalogue).to_be_visible()
+    expect(page.locator("#magnetLiveSummary")).to_have_text("No magnets found")
+    expect(page.locator("#magnetResults .queue-item")).to_have_count(0)
+
+    for kind, title in (("show", "Strike"), ("book", "The Running Grave")):
+        group = catalogue.locator(f"details[data-kind={kind}]")
+        expect(group.locator("li.queue-item")).to_have_count(1)
+        if not _open(page, kind):
+            group.locator(":scope > summary").click()
+        row = group.locator("li.queue-item")
+        expect(row).to_be_visible()
+        expect(row).to_contain_text(title)
+
+    expect(catalogue.locator("details[data-kind=book] li.queue-item")).to_contain_text(
+        "Robert Galbraith")
+    expect(page.locator("#youtubeResults li").first).to_be_visible()
+    expect(page.locator("#findInput")).to_have_value(query)
+    assert submitted == [query], "multiple work identities must not trigger a replacement query"
+    assert catalogue.evaluate(
+        "el => !document.getElementById('magnetResultsPanel').contains(el)")
