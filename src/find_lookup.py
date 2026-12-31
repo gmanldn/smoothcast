@@ -411,19 +411,19 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
                 break
             request_state = {"succeeded": False, "failed": False}
 
-            def observed_fetch(url):
+            def observed_fetch(url, state=request_state):
                 if cancelled() or time.monotonic() >= deadline:
-                    request_state["failed"] = True
+                    state["failed"] = True
                     return None
                 try:
                     result = fetch(url)
                 except Exception:  # noqa: BLE001 - a related metadata lane is optional
-                    request_state["failed"] = True
+                    state["failed"] = True
                     return None
                 if external_identify.valid_catalogue(url, result):
-                    request_state["succeeded"] = True
+                    state["succeeded"] = True
                     return result
-                request_state["failed"] = True
+                state["failed"] = True
                 return None
 
             related = external_identify.find_title_candidates(
