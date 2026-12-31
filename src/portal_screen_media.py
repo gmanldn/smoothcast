@@ -29,7 +29,7 @@ def prepare_stream(handler) -> None:
     handler.close_connection = True
 
 
-def send(handler, info: dict, query: dict, local: bool, head: bool) -> None:
+def send(handler, item: str, info: dict, query: dict, local: bool, head: bool) -> None:
     path = info["path"]
     suffix = portal_media.safe_suffix(path)
     mode = (query.get("mode") or [""])[0]
@@ -52,8 +52,10 @@ def send(handler, info: dict, query: dict, local: bool, head: bool) -> None:
     with portal_media.stream_slot():
         if mode == "transcode":
             mime = "video/mp4" if kind == "video" else "audio/mp4"
-            portal_media.serve_transcode(handler, path, kind, start, mime,
-                                         write_headers=write_headers, head=head)
+            screens, viewer = handler.server.screens, handler.server._session_key(handler._cookie_token() or "")
+            conversion = None if head else screens.converting(viewer, item)
+            if portal_media.serve_transcode(handler, path, kind, start, mime, write_headers=write_headers, head=head):
+                screens.broke(conversion)
             return
         mime = portal_screens.direct_mime(suffix)
         if not mime:

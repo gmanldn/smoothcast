@@ -38,6 +38,7 @@ import volume_ceiling
 MAX_SCREENS = 8
 MAX_APPS = 8                # beside the browser screens, never instead of one
 SCREEN_TTL = 30.0          # seconds without any poll/report before removal
+NEAR_END = 5.0             # seconds: a conversion that breaks this close to the end has ended
 STALE_AFTER = 12.0         # seconds without contact before "not ready"
 MAX_NAME = 32
 APP_MARK = " (Jellyfin app)"  # the app chose its own name; this says what it is wherever the name is shown
@@ -239,6 +240,8 @@ class Screen:
     volume_known: bool = False   # reported or ordered, not just the default
     volume_seq: int = 0          # last volume order; older reports predate it
     follow: bool = False            # advance through the shared queue
+    conversion: object = None       # the newest one made for it, and the one that broke off in the middle
+    broke_off: object = None
     seq: int = 0                    # last order issued
     play_seq: int = 0               # seq of the last "play" order
     ack: int = 0                    # last order the screen says it applied
@@ -502,7 +505,7 @@ class ScreenRegistry:
                  and about == screen.play_seq)
                 or ("play_seq" not in report and screen.play_seq == 0)
             )
-            advance = ""
+            advance, again = "", False
             if current:
                 screen.position = _number(report.get("position")) or 0.0
                 duration = _number(report.get("duration"))
@@ -513,6 +516,11 @@ class ScreenRegistry:
                         and 0 <= volume <= 100
                         and screen.ack >= screen.volume_seq):
                     screen.volume, screen.volume_known = volume, True
+                # A program that died looks like the end of the film from there. Near its end, take it for the end.
+                again = (state == "ended" and screen.broke_off is not None and screen.broke_off is screen.conversion
+                         and not 0 < screen.duration - NEAR_END <= screen.position)
+                if again:
+                    state = "buffering"
                 error = report.get("error")
                 screen.error = clean_text(error, 120) if state == "error" else ""
                 screen.state = state
@@ -520,7 +528,22 @@ class ScreenRegistry:
                 if state == "ended" and previous != "ended" and screen.follow \
                         and screen.item:
                     advance = screen.item
-            return {"advance": advance, "play_seq": screen.play_seq}
+            return {"advance": advance, "play_seq": screen.play_seq, "again": again}
+
+    def converting(self, owner_key: str, item: str) -> object:
+        """A conversion of *item* begins for this session's screen; hand the answer to ``broke``."""
+        ticket = object()
+        with self._lock:
+            for screen in self._screens.values():
+                if screen.owner_key == owner_key and screen.item == item:
+                    screen.conversion, screen.broke_off = ticket, None
+        return ticket
+
+    def broke(self, conversion: object) -> None:
+        with self._lock:
+            for screen in self._screens.values():
+                if screen.conversion is conversion:
+                    screen.broke_off = conversion
 
     # -- app side ------------------------------------------------------------
     def take(self, screen_id: str) -> list[dict]:

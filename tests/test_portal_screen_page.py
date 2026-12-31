@@ -195,7 +195,7 @@ const document={addEventListener(){}};
 function $(id){return {textContent:"",hidden:true}}
 function banner(text){if(text)banners.push(text)}
 function show(){}function setSlate(){}function wake(){}function safe(fn){fn()}
-async function api(method,path,body){reports.push(body)}
+let api=async(method,path,body)=>{reports.push(body)};
 """
 _PLAYER_ORDERS = r"""
 function play(seq,start=0){
@@ -274,6 +274,38 @@ console.log(JSON.stringify([again,loads.at(-1)]));
     result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == ["/play?item=1&start=172.9", "/play?item=2&start=10"]
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_a_film_whose_conversion_broke_off_goes_on_and_says_so_when_it_cannot():
+    import json
+
+    harness = _player() + r"""
+let whole=false;
+api=async(method,path,body)=>{reports.push(body);return body.state==="ended"&&!whole?{ok:true,again:true}:{ok:true}};
+const end=async()=>{video.ended=true;emit("ended");await drain()};
+video.load=function(){this.currentTime=0;this.error=null;this.ended=false;loads.push(this.src)};
+const refused=()=>{video.error={code:4};emit("error");emit("pause")};     // in this order, as Chromium does
+(async()=>{
+play(1);video.currentTime=26.9;emit("timeupdate");await end();
+video.currentTime=9;video.readyState=4;video.paused=false;emit("timeupdate");             // the rest is converted and played
+const goesOn=[loads.at(-1),state(),reports.at(-1).state];
+await end();                                                            // breaks again further on
+for(let i=0;i<4&&!recoveryFailed;i++){refused();advance(4000);await drain()}
+const before=loads.length;advance(60000);await drain();
+const gaveUp={loads:loads.slice(2),more:loads.length-before,banner:banners.at(-1),last:reports.at(-1)};
+whole=true;play(2);video.currentTime=5;emit("timeupdate");await end();  // a film that really ends is left alone
+console.log(JSON.stringify({goesOn,gaveUp,ended:[loads.at(-1),reports.at(-1).state]}));
+})().catch(err=>{console.error(err);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["goesOn"][:2] == ["/play?item=1&start=26.9", "playing"]
+    assert data["gaveUp"]["loads"] == ["/play?item=1&start=35.9"] * 2 and data["gaveUp"]["more"] == 0
+    assert data["gaveUp"]["banner"] == data["gaveUp"]["last"]["error"]
+    assert "could not convert the rest of this film" in data["gaveUp"]["banner"]
+    assert data["ended"] == ["/play?item=2&start=0", "ended"]
+
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_screen_reports_coalesce_preserve_end_and_drop_the_old_registration():

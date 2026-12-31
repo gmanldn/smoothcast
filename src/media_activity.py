@@ -132,12 +132,15 @@ def _gone(connection: socket.socket) -> bool:
 
 
 def when_gone(connection: socket.socket | None, stop: Callable[[], None]) -> task_runtime.Scope:
-    """Call *stop* once the viewer has hung up, also while there is nothing to send them; cancel the scope when done."""
+    """Call *stop* once the viewer has hung up, also while there is nothing to send them; cancel the scope when done.
+
+    It is cancelled already when the viewer went first."""
     scope = task_runtime.shared().scope()
 
     def watch(_scope: task_runtime.Scope) -> None:
         while connection is not None and not scope.wait(GONE_EVERY):
             if _gone(connection):
+                scope.cancel()
                 return stop()
     if connection is not None:
         task_runtime.shared().spawn_daemon("media-viewer", scope, watch)

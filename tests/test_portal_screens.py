@@ -453,6 +453,39 @@ def test_following_screen_asks_for_the_next_item_exactly_once(registry):
     assert duplicate["advance"] == ""        # a retried report cannot double-skip
 
 
+def broken_off(registry, screen, *, at, length):
+    """The film stopped at *at* seconds; what the room answers when the page calls that the end."""
+    return registry.report(screen.id, "k1", {"state": "ended", "play_seq": 1, "position": at, "duration": length})
+
+
+def test_a_conversion_that_broke_off_is_not_the_end_of_the_film(registry):
+    screen = make(registry)
+    play(registry, screen, item="one", follow=True)
+    registry.broke(registry.converting("k1", "one"))
+    reply = broken_off(registry, screen, at=26.9, length=600)
+    assert reply["again"] and reply["advance"] == "" and registry.snapshot()[0]["state"] == "buffering"
+    assert broken_off(registry, screen, at=26.9, length=0)["again"]         # also when the length is not known
+    registry.converting("k1", "one")                                        # the film goes on, and then really ends
+    reply = broken_off(registry, screen, at=300, length=600)                # sooner than the file said
+    assert not reply["again"] and reply["advance"] == "one"
+
+
+def test_a_conversion_that_breaks_in_the_last_seconds_has_ended(registry):
+    screen = make(registry)
+    play(registry, screen, item="one", follow=True)
+    registry.broke(registry.converting("k1", "one"))
+    assert broken_off(registry, screen, at=598, length=600)["advance"] == "one"
+
+
+def test_an_older_conversion_that_breaks_off_says_nothing_about_the_film(registry):
+    screen = make(registry)
+    play(registry, screen, item="one", follow=True)
+    left_behind = registry.converting("k1", "one")                          # the browser asked again since
+    registry.converting("k1", "one")
+    registry.broke(left_behind)
+    assert broken_off(registry, screen, at=300, length=600)["advance"] == "one"
+
+
 def test_non_following_screen_never_advances(registry):
     screen = make(registry)
     play(registry, screen, item="one", follow=False)

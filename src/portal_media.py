@@ -255,8 +255,10 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
                     start: float, mime: str, *,
                     write_headers: Callable[[int, dict], None],
                     head: bool = False,
-                    popen: Callable[..., subprocess.Popen] = subprocess.Popen) -> None:
-    """Stream FFmpeg output; the child never outlives the client connection."""
+                    popen: Callable[..., subprocess.Popen] = subprocess.Popen) -> bool:
+    """Stream FFmpeg output; the child never outlives the client connection.
+
+    True when the program broke off in the middle: to the viewer that looks just like the end of the film."""
     ffmpeg = ffmpeg_path()
     if ffmpeg is None:
         raise MediaError(503, "The host cannot convert media (FFmpeg is missing)")
@@ -268,7 +270,7 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
     headers = {"Content-Type": mime, "X-Accel-Buffering": "no"}
     if head:
         write_headers(200, {"Content-Type": mime})
-        return
+        return False
     with transcode_slot(_HANDOVER), media_activity.shared.serving(_peer(handler)) as sent:
         early = run_in(ffmpeg, str(path), start) if kind == "video" else 0.0
         proc = popen(
@@ -295,9 +297,12 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
                         with progress.handing_over():
                             handler.wfile.write(chunk)
                     except OSError:
-                        return
+                        return False
                     sent.add(len(chunk))
                     chunk = proc.stdout.read(CHUNK)
+            return not watch.cancelled and proc.wait(timeout=5) != 0
+        except subprocess.TimeoutExpired:
+            return False
         finally:
             watch.cancel()
             _reap(proc)
