@@ -85,8 +85,8 @@ def _laid(base: Snapshot, lists: Iterable[HouseList]) -> Snapshot:
             continue
         # Everybody's playlists stand in a view of their own; collections have one view for all.
         view = COLLECTIONS if one.kind == "BoxSet" else item_id("UserView", f"playlists\0{one.user_id}")
-        if one.kind == "BoxSet":                # by release, undated first: how the real server lists them
-            found.sort(key=lambda i: (i.year or 0, i.sort, i.name, i.id))
+        if one.kind == "BoxSet":                # as the real server: by release, undated first, else as it was put
+            found.sort(key=lambda i: i.year or 0)
         made = _item(base, one, view, found)
         tree.items[made.id], tree.children[made.id] = made, tuple(found)
         views.setdefault(view, []).append(made)

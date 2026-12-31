@@ -54,7 +54,7 @@ def keep(house, kind, name, *names, owner=""):
 def lists(house):
     return {"night": keep(house, "Playlist", "Film Night", "Heat", "Alpha S01E02", "Alien", "Heat", owner=house.user),
             "songs": keep(house, "Playlist", "Songs", "Sky", owner=house.user),
-            "best": keep(house, "BoxSet", "The Best", "Heat", "Alpha", "Untold", "Alien")}
+            "best": keep(house, "BoxSet", "The Best", "Heat", "Untold", "Alpha", "Alien")}
 
 
 def test_a_house_without_lists_has_no_empty_pages(house):
@@ -89,7 +89,7 @@ def test_a_playlist_keeps_its_order_and_repeats(house, lists):
 
 
 def test_a_collection_comes_by_release_and_opens_into_its_series(house, lists):
-    assert house.names(f"/Items?parentId={lists['best']}") == ["Alpha", "Untold", "Alien", "Heat"]
+    assert house.names(f"/Items?parentId={lists['best']}") == ["Untold", "Alpha", "Alien", "Heat"]
     deep = f"/Items?parentId={lists['best']}&recursive=true&filters=IsNotFolder&sortBy=SortName"
     assert house.names(deep) == ["Alpha S01E01", "Alpha S01E02", "Alien", "Heat", "Untold"]
     assert house.names(f"/Items/{house.find('Heat').id}/Collections") == ["The Best"]
@@ -173,7 +173,7 @@ def test_an_entry_whose_film_has_left_comes_back_with_it(house, lists, media):
     try:
         house.index.scan_all()
         assert house.names(f"/Playlists/{lists['night']}/Items") == ["Alpha S01E02", "Alien"]
-        assert house.names(f"/Items?parentId={lists['best']}") == ["Alpha", "Untold", "Alien"]
+        assert house.names(f"/Items?parentId={lists['best']}") == ["Untold", "Alpha", "Alien"]
     finally:
         away.rename(film)
     house.index.scan_all()

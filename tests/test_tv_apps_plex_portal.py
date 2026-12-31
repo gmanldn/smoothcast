@@ -165,7 +165,8 @@ def test_apps_that_are_open_hear_of_the_move_and_of_the_undo(room, host, plex, r
         assert {names[row["ItemId"]]: row["Played"] for row in back}["Heat"] is False
         assert links["Kid"].hear("LibraryChanged")["Data"]["ItemsRemoved"] == [added]
         house.service.sessions.library_changed(added=["a" * 32])
-        assert json.loads(links["Visitor"].read()[1])["MessageType"] == "LibraryChanged"     # and nothing before it
+        for name in ("Visitor", "Owner"):                       # the first they hear of any list is this
+            assert links[name].hear("LibraryChanged")["Data"]["ItemsAdded"] == ["a" * 32]
     finally:
         for link in links.values():
             link.close()
