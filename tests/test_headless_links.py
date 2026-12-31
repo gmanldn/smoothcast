@@ -118,10 +118,10 @@ def test_search_qualification_runs_off_thread_then_publishes_jobs(tmp_path):
 
 
 def test_missing_download_tools_are_reported_at_each_start_and_search_still_starts(tmp_path, monkeypatch):
-    import link_provision
+    import link_diagnostics
 
     notice = "Magnet downloads need aria2."
-    monkeypatch.setattr(link_provision, "download_tools_notice", lambda: notice)
+    monkeypatch.setattr(link_diagnostics, "download_tools_notice", lambda: notice)
 
     def start(kinds):
         logged = []

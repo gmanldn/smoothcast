@@ -612,16 +612,17 @@ def test_link_setup_reports_actual_room_readiness(monkeypatch):
 
 def test_settings_name_missing_download_tools_before_any_setup_is_tried(monkeypatch):
     """An updated install said nothing here until the setup button was pressed (#9905)."""
+    import link_diagnostics
     import link_provision
     import link_ubuntu_limit
     monkeypatch.setattr(link_ubuntu_limit, "namespace_block", lambda: "")
     monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "")
-    monkeypatch.setattr(link_provision, "download_tools_notice", lambda: "Magnet downloads need aria2.")
+    monkeypatch.setattr(link_diagnostics, "download_tools_notice", lambda: "Magnet downloads need aria2.")
     monkeypatch.setattr(hm, "_link", {"state": "idle", "message": ""})
     status = hm.link_setup_status()
     assert status["message"] == "Magnet downloads need aria2."
     assert status["state"] == "idle" and status["supported"] and status["peer_supported"]
-    monkeypatch.setattr(link_provision, "download_tools_notice", lambda: "")
+    monkeypatch.setattr(link_diagnostics, "download_tools_notice", lambda: "")
     assert hm.link_setup_status()["message"] == ""
 
 
