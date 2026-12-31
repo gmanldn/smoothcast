@@ -81,6 +81,34 @@ def test_unchanged_files_are_not_rehashed(tmp_path, monkeypatch):
     assert calls == [] and result["skipped"] == 1
 
 
+@pytest.mark.parametrize("old_id", ["f_0", "f_9"])    # sorts before, then after, the folder in use
+def test_titles_left_by_a_folder_no_longer_configured_never_hide_the_current_one(tmp_path, old_id):
+    idx, folder, lib = make(tmp_path)
+    (lib / "a.mkv").write_bytes(b"x" * 50)
+    idx.set_folders([lf.LibraryFolder(old_id, str(lib), "Films")])
+    idx.scan_all()
+    idx._conn.close()
+    after = li.LibraryIndexer(tmp_path / "db.sqlite3", probe=lambda p: {})    # restarted with another id
+    after.set_folders([folder])
+    after.scan_all()
+    assert after.entry(fingerprint.quick_hash(lib / "a.mkv"))["folder_id"] == folder.id
+    after._conn.close()
+
+
+def test_identical_files_in_two_configured_folders_still_keep_the_lowest_path(tmp_path):
+    idx, folder, lib = make(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    for place in (lib, other):
+        (place / "a.mkv").write_bytes(b"x" * 50)
+    idx.set_folders([folder, lf.LibraryFolder("f_2", str(other), "Other")])
+    idx.scan_all()
+    idx.scan_all()
+    assert idx.count() == 1
+    assert idx.entry(fingerprint.quick_hash(lib / "a.mkv"))["folder_id"] == "f_1"
+    idx._conn.close()
+
+
 def test_stale_epoch_and_compacted_history_raise(tmp_path):
     idx, _f, lib = make(tmp_path)
     (lib / "a.mkv").write_bytes(b"x" * 50)

@@ -243,6 +243,33 @@ class UploadedSubtitleTests(unittest.TestCase):
                 self.assertEqual(subtitle_encoding.normalize_uploaded_sidecar(raw, suffix), expected)
         self.assertEqual(subtitle_encoding.normalize_uploaded_sidecar(expected, ".srt"), expected)
 
+    def test_accepts_common_real_world_files(self):
+        cue = "1\n00:00:01,000 --> 00:00:02,500\n{}\n\n"
+        for raw, suffix, text in (
+            ("WEBVTT\nKind: captions\nLanguage: en\n\n00:01.000 --> 00:02.500\nHi", ".vtt", "Hi"),
+            ("1\n0:00:01.000 --> 0:00:02.500\nHi", ".srt", "Hi"),
+            ("1\n00:00:01,000 --> 00:00:02,500\n>> NARRATOR: x > 3", ".srt", ">> NARRATOR: x > 3"),
+            ("WEBVTT\n\n00:01.000 --> 00:02.500\n&gt;&gt; Hi", ".vtt", ">> Hi"),
+        ):
+            with self.subTest(raw=raw[:40]):
+                done = subtitle_encoding.normalize_uploaded_sidecar(raw.encode(), suffix)
+                self.assertEqual(done, cue.format(text).encode())
+                self.assertEqual(subtitle_encoding.normalize_uploaded_sidecar(done, ".srt"), done)
+
+    def test_the_wider_rules_still_reject_broken_files(self):
+        for raw, suffix in (
+            ("WEBVTT\nKind: captions\n00:01.000 --> 00:02.000\nHi", ".vtt"),  # no blank line
+            ("WEBVTT\nKind: a --> b\n\n00:01.000 --> 00:02.000\nHi", ".vtt"),
+            ("WEBVTT\nKind: captions", ".vtt"),
+            ("1\n:00:01,000 --> 0:00:02,000\nHi", ".srt"),
+            ("1\n0:00:01;000 --> 0:00:02,000\nHi", ".srt"),
+            ("1\n0:00:01.00 --> 0:00:02.000\nHi", ".srt"),
+            ("1\n0:00:01,000 --> 0:00:02,000\n<i Hi", ".srt"),
+            ("1\n0:00:01,000 --> 0:00:02,000\n--<b>></b>> Hi", ".srt"),
+        ):
+            with self.subTest(raw=raw), self.assertRaises(subtitle_encoding.SubtitleEncodingError):
+                subtitle_encoding.normalize_uploaded_sidecar(raw.encode(), suffix)
+
     def test_rejects_malformed_cues_without_accepting_a_valid_prefix(self):
         good = b"1\n00:00:01,000 --> 00:00:02,000\nValid\n\n"
         for bad in (

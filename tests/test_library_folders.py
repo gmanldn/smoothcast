@@ -79,3 +79,31 @@ def test_on_encodings_and_a_missing_flag_stay_shared(tmp_path, flag):
     assert lf.load({"library_folders": [row]})[0].shared is True
     del row["shared"]
     assert lf.load({"library_folders": [row]})[0].shared is True
+
+
+def test_a_folder_written_without_an_id_keeps_one_identity_across_saves_and_restarts(tmp_path):
+    # The container writes its first row without an id. A new id per load moved the indexed
+    # titles to a folder that no longer existed, so the library came back empty (#9942).
+    import json
+
+    import config_control
+    profile = tmp_path / "config.json"
+    row = {"path": str(tmp_path), "label": "Media", "kind": "auto", "shared": True}
+    profile.write_text(json.dumps({"library_folders": [row]}), encoding="utf-8")
+    defaults = {"library_folders": [], "room_name": ""}
+    first = config_control.load_file(profile, defaults)
+    used = first["library_folders"][0]["id"]
+    first["room_name"] = "Den"
+    assert config_control.save_file(profile, first)
+    assert json.loads(profile.read_text(encoding="utf-8"))["library_folders"][0]["id"] == used
+    assert config_control.load_file(profile, defaults)["library_folders"][0]["id"] == used
+
+
+def test_rows_without_a_usable_id_stay_distinct_and_stable(tmp_path):
+    rows = [{"path": str(tmp_path / "a"), "label": "A"}, {"path": str(tmp_path / "a"), "label": "Again"},
+            {"id": "f_kept", "path": str(tmp_path / "b"), "label": "B"},
+            {"id": "f_kept", "path": str(tmp_path / "c"), "label": "C"},
+            {"path": "/bad\ud800name", "label": "Odd"}]
+    ids = [folder.id for folder in lf.load({"library_folders": rows})]
+    assert len(set(ids)) == 5 and ids[2] == "f_kept"
+    assert [folder.id for folder in lf.load({"library_folders": rows})] == ids
