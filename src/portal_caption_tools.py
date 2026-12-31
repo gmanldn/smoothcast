@@ -89,18 +89,21 @@ return {create};
 """
 
 
-def html(prefix: str) -> str:
-    """Timing and writing controls for a subtitle dialog whose element ids start with *prefix*."""
+def html(prefix: str, *, drawn: bool = False) -> str:
+    """Timing and writing controls for a subtitle dialog whose element ids start with *prefix*.
+
+    *drawn* where the room can also draw the subtitles, which it cannot for a file that stays on the device.
+    """
+    drawer = (f'<label id="{prefix}SubDrawn" for="{prefix}SubDrawer" hidden>Letters drawn by '
+              f'<select id="{prefix}SubDrawer" title="The room\'s computer keeps the places, colours and fonts a film asks for, and has letters this device may lack">'
+              '<option value="here">This device</option><option value="room">The room\'s computer</option></select></label>'
+              f'<p id="{prefix}SubNote" class="field-hint" hidden></p>') if drawn else ""
     return (f'<div id="{prefix}SubTiming" class="caption-timing" role="group" aria-label="Subtitle timing" hidden>'
             f'<button id="{prefix}SubEarlier" type="button" class="secondary" title="Show the words a quarter of a second sooner">Earlier</button>'
             f'<output id="{prefix}SubDelay" aria-live="polite">On time</output>'
             f'<button id="{prefix}SubLater" type="button" class="secondary" title="Show the words a quarter of a second later">Later</button></div>'
             f'<label id="{prefix}SubLetters" for="{prefix}SubEncoding" hidden>Wrong letters? '
-            f'<select id="{prefix}SubEncoding"><option value="">Automatic</option></select></label>'
-            f'<label id="{prefix}SubDrawn" for="{prefix}SubDrawer" hidden>Letters drawn by '
-            f'<select id="{prefix}SubDrawer" title="The room\'s computer keeps the places, colours and fonts a film asks for, and has letters this device may lack">'
-            '<option value="here">This device</option><option value="room">The room\'s computer</option></select></label>'
-            f'<p id="{prefix}SubNote" class="field-hint" hidden></p>')
+            f'<select id="{prefix}SubEncoding"><option value="">Automatic</option></select></label>' + drawer)
 
 
 JS = PICTURES_JS + r"""
@@ -173,11 +176,13 @@ function create(video,prefix,say,stage=null){
     const track=showing(),entry=entryOf(track),drawn=byRoom(entry);
     if(pictures&&(drawn||drawing)&&!ticking)ticking=setInterval(draw,40);
     if(entry&&!drawn&&!entry.url&&!entry.busy)void fill(entry);
-    drawnBox.hidden=!pictures?.able||!["text","styled"].includes(entry?.row?.kind);drawer.value=drawn?"room":"here";
-    for(const look of ["SubPosition","SubSize","SubBackground"]){const row=$(look)?.closest?.("label");if(row)row.hidden=drawn}
-    note.hidden=!drawn;
-    if(drawn)note.textContent=stage.requestFullscreen?"For full screen, use the button on the picture. The browser's own full screen leaves these subtitles out.":
-      "This device's own full screen leaves these subtitles out. Turn the device sideways for a larger picture.";
+    if(pictures){
+      drawnBox.hidden=!pictures.able||!["text","styled"].includes(entry?.row?.kind);drawer.value=drawn?"room":"here";
+      for(const look of ["SubPosition","SubSize","SubBackground"]){const row=$(look)?.closest?.("label");if(row)row.hidden=drawn}
+      note.hidden=!drawn;
+      if(drawn)note.textContent=stage.requestFullscreen?"For full screen, use the button on the picture. The browser's own full screen leaves these subtitles out.":
+        "This device's own full screen leaves these subtitles out. Turn the device sideways for a larger picture.";
+    }
     timing.hidden=!track;letters.hidden=!entry?.lettered||!writings;
     if(writings&&encoding.options.length===1)encoding.append(...Object.entries(writings).map(([code,name])=>new Option(name,code)));
     encoding.value=entry?.encoding||"";
@@ -258,7 +263,7 @@ function create(video,prefix,say,stage=null){
     const entry=entryOf(showing());if(!entry)return;
     entry.encoding=encoding.value;if(byRoom(entry))entry.url="";else if(!entry.busy)void fill(entry);
   });
-  drawer.addEventListener("change",()=>{const kind=entryOf(showing())?.row?.kind;if(kind){keep({["draw_"+kind]:drawer.value});sync()}});
+  drawer?.addEventListener("change",()=>{const kind=entryOf(showing())?.row?.kind;if(kind){keep({["draw_"+kind]:drawer.value});sync()}});
   for(const event of ["addtrack","removetrack","change"])video.textTracks?.addEventListener(event,sync);
   return {add,film,picked,clear,sync,fullscreen:()=>drawing?stage:video,loaded:()=>entries.filter(entry=>!entry.own).length};
 }

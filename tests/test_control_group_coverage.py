@@ -38,7 +38,7 @@ UNTESTED = {
                       "hostBenchmarkRun", "hostReceiverPin", "hostHistoryClear", "hostPeerSetup",
                       "hostDiagnosticsSave", "hostImportSource", "hostImportPreview"},
     "homePanel": {"takeoverPlayNow", "identifySource", "localPreviewSubFile",
-                  "localPreviewSubPosition", "localPreviewSubSize",
+                  "localPreviewSubPosition",
                   "localPreviewSubBackground"},
     "magnetSettingsPanel": {"magnetSettingDht", "findFeature-film_lists",
                             "findFeature-youtube_top", "findFeature-song_lists"},

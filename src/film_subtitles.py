@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import tempfile
 import threading
+import time
 from typing import Any
 
 import closed_captions
@@ -32,6 +33,7 @@ from tv_apps_library import Item
 from tv_apps_media import Track
 
 MAX_HIDDEN = 200
+PICTURES_REST = 120.0       # a player asks every ten seconds; after this it has stopped, and its pictures go
 MAX_BYTES = 48 * 1024 * 1024     # drawn pictures are far larger than words
 PROMPT_SECONDS = 1.5        # most answers are ready this soon; after that the page asks again
 MAX_KEPT = 16               # answers in memory; the words of a long film are about 200 KB
@@ -195,6 +197,7 @@ class FilmSubtitles:
         self._change = threading.Condition()
         self._answers: collections.OrderedDict[tuple, dict] = collections.OrderedDict()
         self._working: set[tuple] = set()
+        self._pictured, self._clearing = 0.0, False         # when pictures were last asked for
         self._hidden: collections.OrderedDict[tuple, list[int]] = collections.OrderedDict()     # which fields hold captions
 
     def tracks(self, film: Path) -> list[dict[str, Any]] | None:
@@ -210,6 +213,7 @@ class FilmSubtitles:
     def pictures(self, film: Path, track: str, encoding: str, at: float) -> bytes | None:
         """The track drawn as pictures, for the stretch of film around *at*; None while they are being made."""
         number = int(at // subtitle_pictures.WINDOW)
+        self._pictured = time.monotonic()
         found = self._answer(("pictures", *_seen(film), track, encoding, number),
                              lambda: {"json": self._draw(film, track, encoding, number)})
         return None if found is None else found["json"]
@@ -308,7 +312,21 @@ class FilmSubtitles:
             while len(self._answers) > 1 and (len(self._answers) > MAX_KEPT
                                               or sum(len(kept.get("json", b"")) for kept in self._answers.values()) > MAX_BYTES):
                 self._answers.popitem(last=False)
+            if key[0] == "pictures" and not self._clearing:
+                self._clearing = task_runtime.shared().spawn_daemon("film-subtitles-clear", self._scope, self._clear) is not None
             self._change.notify_all()
+
+    def _clear(self, scope: task_runtime.Scope) -> None:
+        """Let the pictures go once nobody has asked for any in a while."""
+        while True:
+            with self._change:
+                rest = self._pictured + PICTURES_REST - time.monotonic()
+                if rest <= 0 or scope.cancelled:
+                    for key in [key for key in self._answers if key[0] == "pictures"]:
+                        del self._answers[key]
+                    self._clearing = False
+                    return
+            scope.wait(rest)
 
     def close(self) -> None:
         self._scope.cancel()

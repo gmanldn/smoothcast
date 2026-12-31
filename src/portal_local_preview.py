@@ -850,5 +850,5 @@ def panel_html() -> str:
     # Like the other inline components, retain an explicit script type.
     # The bare script tag is reserved for the room controller's test boundary.
     markup = (HTML.replace("__SC_LOCAL_LISTENING__", portal_local_audio.html())
-              .replace("__SC_CAPTION_TOOLS__", portal_caption_tools.html("localPreview")))
+              .replace("__SC_CAPTION_TOOLS__", portal_caption_tools.html("localPreview", drawn=True)))
     return f'<style>{CSS}{portal_caption_tools.CSS}</style>{markup}<script type="text/javascript">{SCRIPT}</script>{portal_local_audio.assets()}'

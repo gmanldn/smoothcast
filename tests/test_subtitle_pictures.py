@@ -5,9 +5,11 @@ import subprocess
 
 import pytest
 
+import film_subtitles
 import media_tools
 import subtitle_pictures
 from test_film_subtitles import films, ready  # noqa: F401 - the fixture
+from test_headless_e2e_dlna import until
 from test_tv_apps_subtitles import pgs, vobsub
 
 HEAD = """[Script Info]
@@ -120,3 +122,13 @@ def test_a_broadcast_that_does_not_start_at_zero_keeps_its_words_in_time(films, 
            "-c:s", "copy", "-f", "mpegts", "-mpegts_m2ts_mode", "1", tmp_path / "Air.m2ts")
     (start, end, _image), = window(films, tmp_path / "Air.m2ts", "picture", 0)["pictures"]
     assert (start, end) == (pytest.approx(5, abs=0.1), pytest.approx(7, abs=0.1))
+
+
+def test_pictures_go_when_the_film_has_ended_and_words_stay(films, drawn, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(film_subtitles, "PICTURES_REST", 0.3)
+    window(films, drawn, "styled", 0)
+    row = next(one for one in ready(lambda: films.tracks(drawn)) if one["kind"] == "styled")
+    ready(lambda: films.cues(drawn, row["id"]))
+    assert until(lambda: not any(key[0] == "pictures" for key in list(films._answers)))
+    assert any(key[0] == "cues" for key in films._answers)
+    assert window(films, drawn, "styled", 0)["pictures"]                          # and come back when asked for
