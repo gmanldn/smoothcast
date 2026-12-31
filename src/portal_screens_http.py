@@ -16,6 +16,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 import portal_join
+import portal_film_subtitles
 import portal_media
 import portal_local_preview_http
 import portal_screen_lyrics
@@ -438,6 +439,8 @@ def _media(handler, item: str, head: bool) -> None:
     if not local and set(query) & {"prepare", "rendition", "generation", "retry"}:
         raise portal_media.MediaError(400, "Local preview flag required")
     info = _resolve(handler, item, allow_cached=not local, cache_result=not local)
+    if "subtitles" in query:
+        return portal_film_subtitles.serve(handler, info["path"], query, head=head)
     import guest_upload_tidy  # first use: keep it off the start-up import path
     with guest_upload_tidy.serving(getattr(handler.server, "uploads", None), info["path"]):
         _send_media(handler, info, query, local, head)

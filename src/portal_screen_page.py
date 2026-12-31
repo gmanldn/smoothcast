@@ -9,6 +9,7 @@ import re
 
 import design_tokens
 import portal_reduce_motion
+import portal_screen_captions
 import portal_screen_karaoke_js
 import smoothcast_assets
 import ui_tokens
@@ -73,7 +74,8 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
             .replace("__SC_SCREEN_JOIN_BRAND__", smoothcast_assets.brand_svg("scScreenJoin"))
             .replace("__SC_SCREEN_START_BRAND__", smoothcast_assets.brand_svg("scScreenStart"))
             .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
-            .replace("/*STANDALONE_BUTTONS*/", STANDALONE_BUTTON_CSS)).encode("utf-8")
+            .replace("/*STANDALONE_BUTTONS*/", STANDALONE_BUTTON_CSS)
+            .replace("</body></html>", portal_screen_captions.PART + "</body></html>")).encode("utf-8")
 
 
 def panel_html() -> str:
