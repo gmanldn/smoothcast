@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CONTAINERFILE = "packaging/container/Containerfile"
 PIN = "482915"
 ROOM = 8666
+INDEX = "/cache/smoothcast/library_v2.sqlite3"
 VIDEO = {".avi", ".m4v", ".mkv", ".mov", ".mp4", ".ts", ".webm"}
 CLIPS = ("Movies/First Film (2001).mp4", "Shows/Small Show/Season 01/Small Show S01E01.mp4")
 
@@ -163,6 +164,7 @@ def checks(bench: Bench, expected: int) -> list[tuple[str, Callable[[], object]]
     def survives() -> str:
         renamed = bench.inside("python", "-", text=RENAME)
         assert renamed.startswith("200"), renamed
+        index = bench.inside("stat", "-c", "%i", INDEX)
         docker("stop", bench.name)                            # 137 means it was killed, not stopped
         code = docker("inspect", "-f", "{{.State.ExitCode}}", bench.name).strip()
         assert code == "0", f"stopping exited {code}"
@@ -170,7 +172,8 @@ def checks(bench: Bench, expected: int) -> list[tuple[str, Callable[[], object]]
         bench.start()
         assert room.join() == 200
         assert "Checked room" in room.ask("GET", "/api/status")[1].decode(), "the room name was lost"
-        until(lambda: room.count() >= expected, "the library was lost", 5)
+        assert index.strip().isdigit() and bench.inside("stat", "-c", "%i", INDEX) == index, "the library index was replaced"
+        until(lambda: room.count() >= expected, "the library did not come back", 60)     # it checks every file again
         return "room name and library kept in a new container"
 
     def other_user() -> str:

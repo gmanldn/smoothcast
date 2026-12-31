@@ -197,13 +197,21 @@ class AppPlay:
 
 
 class Apps(Protocol):
-    """Where app rows come from. Called with the registry's lock held: must not call back or wait."""
+    """Where app rows come from."""
 
+    # These two are called with the registry's lock held: they must not wait or call it back.
     def rows(self) -> list[tuple[str, str, bool]]:
         """(stable key, name the app gave, connected now), most recent first."""
 
     def refresh(self, screen: Screen, now: float) -> None:
         """Bring the row up to date with what the app last reported."""
+
+    # These two are called without the lock.
+    def find(self, path: str, screen: Screen) -> str:
+        """The app's own ID for a queued file; ``ScreenError`` says what to do when it has none."""
+
+    def deliver(self, screen_id: str) -> None:
+        """Hand over the orders this row has waiting. Does nothing for a browser screen."""
 
 
 @dataclass

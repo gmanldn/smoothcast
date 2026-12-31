@@ -5,6 +5,7 @@ import json
 import os
 import socket
 import struct
+import urllib.parse
 from pathlib import Path
 
 import tv_apps
@@ -115,7 +116,7 @@ class App:
         return self.house.service.store.play(self.session.user.id, item.saved_as)
 
     def connect(self):
-        return Socket(self.house.port, f"/socket?api_key={self.token}&deviceId={self.session.device_id}")
+        return Socket(self.house.port, f"/socket?api_key={self.token}&deviceId={urllib.parse.quote(self.session.device_id)}")
 
 
 class Socket:

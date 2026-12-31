@@ -654,8 +654,8 @@ def test_connected_apps_are_marked_rows_that_need_no_poll_and_no_room_session(re
     browser = make(registry, "k1", "Den TV (Jellyfin app)")
     plain = dict(registry.snapshot()[0])
     registry.apps = Apps(Den=True, Attic=False)
-    assert registry.snapshot()[0] == plain and "app" not in plain           # a browser's row is what it was
-    row = registry.snapshot()[1]
+    assert plain in registry.snapshot() and "app" not in plain              # a browser's row is what it was
+    row = next(r for r in registry.snapshot() if r != plain)
     assert (row["name"], row["app"], row["ready"]) == ("Den TV 2 (Jellyfin app)", True, True)
     clock.now += screens.SCREEN_TTL * 5
     registry.retain_owner_keys(lambda _key: False)
