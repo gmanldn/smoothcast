@@ -28,7 +28,7 @@ SCRIPT = r"""<script>
   }
   const sound=globalThis.scSound,keyed=()=>Boolean(current)&&!sound.reason();
   function show(){
-    const key=sound.key(),why=current?sound.reason():"";
+    const key=sound.key(),why=current?sound.note():"";
     $("songKey").textContent=key?Math.abs(key)+(Math.abs(key)===1?" semitone ":" semitones ")+(key>0?"higher":"lower"):"Own key";
     $("songLower").disabled=!keyed()||key<=-6;$("songHigher").disabled=!keyed()||key>=6;
     const note=sound.late()?"After a jump the words may be off in this MP3. Start again puts them right.":sound.busy()?"Changing the key…":why;
@@ -51,7 +51,7 @@ SCRIPT = r"""<script>
   globalThis.scSongReport=()=>{
     if(!current)return null;
     const {lines,delay}=lyrics(),words=lines.length>0;
-    return {rev,can:["speed",...(keyed()?["key"]:[]),...(words?["words"]:[])],values:{speed,...(keyed()?{key:sound.key()}:{}),...(words?{words:Math.round(100*delay)/100}:{})}};
+    return {rev,why:sound.reason(),can:["speed",...(keyed()?["key"]:[]),...(words?["words"]:[])],values:{speed,...(keyed()?{key:sound.key()}:{}),...(words?{words:Math.round(100*delay)/100}:{})}};
   };
   $("songAgain").addEventListener("click",()=>change(()=>{seekTo(0);if(video.paused)tryPlay()}));
   $("songSlower").addEventListener("click",()=>change(setSpeed,speed-.05));

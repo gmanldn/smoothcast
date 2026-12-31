@@ -528,6 +528,7 @@ _PANEL_HTML = r"""
 #screensList .screen-song{grid-column:1/-1;width:100%}
 #screensList .screen-song .queue-actions{align-items:center;margin-bottom:var(--sc-space-xs)}
 #screensList .screen-song output{flex:2 1 auto;text-align:center}
+#screensList .screen-song p{flex:1 0 100%;margin:0}#screensList .screen-song p:empty{display:none}
 #tvCodeForm{margin-top:var(--sc-space-lg)}
 #tvCodeForm .queue-actions{align-items:center;justify-content:flex-start}
 #tvCode{width:9em;min-height:44px;letter-spacing:.15em}
@@ -606,7 +607,7 @@ _PANEL_HTML = r"""
         });
         return button;
       };
-      group.append(press(rule.labels[0],-rule.step),shown,press(rule.labels[1],rule.step));box.append(group);
+      group.append(press(rule.labels[0],-rule.step),shown,press(rule.labels[1],rule.step));if(name==="key")group.append(el("p","muted"));box.append(group);
     }
     return box;
   }
@@ -620,9 +621,11 @@ _PANEL_HTML = r"""
     row.children[0].setAttribute("aria-label","Start again on "+sc.name);
     row.children[1].disabled=!songAfter(key);row.children[1].setAttribute("aria-label","Play the next song on "+sc.name);
     for(const group of groups){
-      const name=group.dataset.setting,rule=KARAOKE[name];group.hidden=!can.includes(name);
+      const name=group.dataset.setting,rule=KARAOKE[name];able=can.includes(name),note=name==="key"&&!able&&sc.karaoke.key_note||"";group.hidden=!able&&!note;
+      group.children[0].disabled=group.children[2].disabled=!able;
       group.setAttribute("aria-label",rule.labels.join(" or ")+" on "+sc.name);
       const text=rule.say(songValue(key,name));if(group.children[1].textContent!==text)group.children[1].textContent=text;
+      if(name==="key"&&group.children[3].textContent!==note)group.children[3].textContent=note;
     }
   }
   function updateScreenPlayButton(play,pick,ready){play.disabled=!ready||!pick.value}

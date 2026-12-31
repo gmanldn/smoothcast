@@ -123,6 +123,19 @@ def test_the_sound_stops_and_goes_on_with_the_film(screen):
     assert screen.evaluate("[scSound.element()===video,video.muted,held.size]") == [True, False, 0]
 
 
+def test_a_film_muted_in_the_browser_stays_muted(screen):
+    screen.play()
+    screen.evaluate("video.muted=true")
+    screen.play("Two.mp3")
+    assert screen.evaluate("video.muted")
+    screen.locator("#songHigher").click()
+    screen.in_key(1)
+    assert screen.evaluate("[scSound.element()!==video,scSound.element().muted]") == [True, True]
+    screen.locator("#songLower").click()
+    screen.in_key(0)
+    assert screen.evaluate("video.muted")
+
+
 def test_words_and_sound_agree_after_a_jump_in_an_mp3(screen):
     screen.play(words=True)
     assert screen.evaluate("scSound.element()===video")       # from the start its own sound is exact
@@ -134,16 +147,30 @@ def test_words_and_sound_agree_after_a_jump_in_an_mp3(screen):
     in_place(screen)
 
 
-@pytest.mark.parametrize("bad", ["sound", "answer"])
-def test_a_song_that_cannot_be_changed_plays_on_and_says_why(screen, bad):
+@pytest.mark.parametrize("bad, says", [("sound", "cannot take the sound out of this file"), ("answer", "could not be read again"), ("memory", "not enough memory")])
+def test_a_song_that_cannot_be_changed_plays_on_and_says_why(screen, bad, says):
+    if bad == "memory":
+        screen.evaluate("""()=>{const own=OfflineAudioContext.prototype.decodeAudioData;
+          OfflineAudioContext.prototype.decodeAudioData=async function(){OfflineAudioContext.prototype.decodeAudioData=own;throw new RangeError("Array buffer allocation failed")}}""")
     screen.route("**/api/media/**", lambda route: (route.fulfill(status=200, body=b"nothing", content_type="audio/mpeg") if bad == "sound"
-                                                   else route.abort()) if route.request.resource_type == "fetch" else route.continue_())
+                                                   else route.abort()) if route.request.resource_type == "fetch" and bad != "memory" else route.continue_())
     screen.play()
     screen.locator("#songHigher").click()
-    screen.locator("#songNote", has_text="so the key stays").wait_for()
+    screen.locator("#songNote", has_text=says).wait_for()
     assert screen.locator("#songKey").text_content() == "Own key"
     assert screen.locator("#songHigher").is_disabled() and screen.locator("#songLower").is_disabled()
     assert screen.evaluate("[scSongReport().can.includes('key'),video.paused,video.muted,held.size]") == [False, False, False, 0]
+    phone = screen.context.browser.new_page(viewport={"width": 390, "height": 844})
+    phone.goto(screen.url.replace("/screen", "/"))
+    phone.locator("#name").fill("Guest")
+    phone.locator("#pin").fill(PIN)
+    phone.locator("#pin").press("Enter")
+    phone.evaluate("location.hash='#screensPanel'")
+    phone.locator("#screensList .screen-song summary").click()
+    row = phone.locator("#screensList [data-setting=key]")
+    row.locator("p", has_text=screen.locator("#songNote").text_content()).wait_for()
+    assert row.locator("button:disabled").count() == 2
+    phone.close()
     screen.unroute("**/api/media/**")
     screen.play("Two.mp3")                     # the next song has its own chance
     screen.wait_for_function("()=>!songHigher.disabled&&songNote.hidden")
