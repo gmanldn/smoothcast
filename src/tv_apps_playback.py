@@ -1,16 +1,244 @@
-"""TV app routes: playback."""
+"""Playing a film on a TV app: what it may have (PlaybackInfo) and the file itself.
+
+A stream address must work in players that send no header, so the apps put their sign-in in the
+address. The reference server lets plain files out with no sign-in at all; here such a request
+must at least carry the play session id a signed-in app was given for that same film.
+"""
 from __future__ import annotations
 
-import tv_apps_http
+import collections
+import re
+import secrets
+import threading
+import time
+import urllib.parse
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import language_prefs
+import tv_apps_decide
+import tv_apps_http as web
+import tv_apps_media
+from tv_apps_library import Item, clean_id
+
+MAX_PLAYS = 256
+PLAY_SECONDS = 24 * 3600.0                      # after its last use a play session id opens nothing
+TYPES = {"mp4": "video/mp4", "m4v": "video/mp4", "mov": "video/quicktime", "mkv": "video/x-matroska",
+         "webm": "video/webm", "ts": "video/mp2t", "avi": "video/x-msvideo", "wmv": "video/x-ms-wmv",
+         "flv": "video/x-flv", "mpeg": "video/mpeg", "mpg": "video/mpeg", "ogv": "video/ogg", "3gp": "video/3gpp",
+         "mp3": "audio/mpeg", "m4a": "audio/mp4", "m4b": "audio/mp4", "aac": "audio/aac", "flac": "audio/flac",
+         "ogg": "audio/ogg", "oga": "audio/ogg", "opus": "audio/ogg", "wav": "audio/wav", "mka": "audio/x-matroska",
+         "aiff": "audio/aiff", "wma": "audio/x-ms-wma"}
 
 
-def register(router: tv_apps_http.Router) -> None:
-    """Filled in by its own module."""
+@dataclass(frozen=True)
+class _Speech:
+    """A track as ``language_prefs`` wants to see it."""
+    index: int
+    language: str
+    default: bool
+    title: str = ""
+    forced: bool = False
+
+
+@dataclass
+class Play:
+    item: str
+    token: str                                  # checked again on each use: signing out ends the play
+    used: float
 
 
 class Playback:
-    def __init__(self, service) -> None:
-        self.service = service
+    """Play session ids handed out, and (from its own module) the conversions behind them."""
+
+    def __init__(self, service: Any, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self.service, self._clock = service, clock
+        self._lock = threading.Lock()
+        self._plays: collections.OrderedDict[str, Play] = collections.OrderedDict()
+
+    def begin(self, item: str, token: str) -> str:
+        play_id = secrets.token_hex(16)
+        with self._lock:
+            self._plays[play_id] = Play(item, token, self._clock())
+            while len(self._plays) > MAX_PLAYS:
+                self._plays.popitem(last=False)
+        return play_id
+
+    def allowed(self, request: web.Request, item: str) -> bool:
+        """Signed in, or holding the id of a play a still signed-in app began for this item."""
+        if request.session is not None:
+            return True
+        play_id = request.q("playsessionid")
+        with self._lock:
+            play = self._plays.get(play_id)
+            if play is None or play.item != item or self._clock() - play.used > PLAY_SECONDS:
+                return False
+        if self.service.store.token(play.token) is None:
+            self.stopped(play_id)
+            return False
+        with self._lock:
+            play.used = self._clock()
+            if play_id in self._plays:
+                self._plays.move_to_end(play_id)
+        return True
+
+    def stopped(self, play_id: str) -> None:
+        """The app is done with this play."""
+        with self._lock:
+            self._plays.pop(play_id, None)
 
     def close(self) -> None:
-        """Stop every conversion this service started."""
+        with self._lock:
+            self._plays.clear()
+
+
+def register(router: web.Router) -> None:
+    router.add("POST", "/Items/{id}/PlaybackInfo", playback_info)
+    router.add("GET", "/Items/{id}/PlaybackInfo", playback_info)
+    for kind in ("Videos", "Audio"):            # checked in the handler: see Playback.allowed
+        router.add("GET", f"/{kind}/{{id}}/stream", stream, auth=False)
+        router.add("GET", f"/{kind}/{{id}}/stream.{{container}}", stream, auth=False)
+    router.add("GET", "/Audio/{id}/universal", universal)
+    router.add("GET", "/Items/{id}/Download", download)
+    router.add("GET", "/Items/{id}/File", original)
+    router.add("DELETE", "/Videos/ActiveEncodings", stop_encoding)
+    router.add("POST", "/Videos/ActiveEncodings/Delete", stop_encoding)
+
+
+def find(service: Any, request: web.Request) -> tuple[Item, Path]:
+    item = service.library.item(request.args.get("id"))
+    path = service.library.path(item) if item else None
+    if item is None or path is None:
+        raise web.HttpError(404, "This is no longer in the library")
+    return item, path
+
+
+def _index(value: object) -> int | None:
+    try:
+        return int(str(value))
+    except ValueError:
+        return None
+
+
+def _wanted(request: web.Request) -> dict[str, Any]:
+    """The body, with the older query form filling what it leaves out."""
+    body = request.json()
+    for name in ("MaxStreamingBitrate", "AudioStreamIndex", "SubtitleStreamIndex", "StartTimeTicks", "MaxAudioChannels"):
+        if body.get(name) is None and request.q(name):
+            body[name] = request.q(name)
+    for name in ("EnableDirectPlay", "EnableTranscoding", "AllowVideoStreamCopy", "AllowAudioStreamCopy",
+                 "AlwaysBurnInSubtitleWhenTranscoding"):
+        if body.get(name) is None and request.q_bool(name) is not None:
+            body[name] = request.q_bool(name)
+    return body
+
+
+def choose_tracks(service: Any, user_id: str, item: Item, found: tv_apps_media.Media,
+                  body: dict[str, Any]) -> tuple[int | None, int | None]:
+    """What the app asked for, else what this person last used here, else the house's languages, else the file's."""
+    kept = service.store.play(user_id, item.saved_as)
+    prefs = language_prefs.load(str(found.path) if found.path else None)
+    sound = [_Speech(t.index, t.info.get("Language", ""), t.info["IsDefault"], t.info.get("Title", ""))
+             for t in found.tracks if t.kind == "Audio"]
+    audio = next((n for n in (_index(body.get("AudioStreamIndex")), kept.audio)
+                  if n is not None and found.track(n, "Audio")), None)
+    if audio is None and sound:
+        liked = language_prefs.choose_audio(sound, prefs)
+        audio = liked.index if liked else found.source.get("DefaultAudioStreamIndex")
+    for asked in (_index(body.get("SubtitleStreamIndex")), kept.subtitle):
+        if asked is not None and (asked == -1 or found.track(asked, "Subtitle")):
+            return audio, asked
+    texts = [_Speech(t.index, t.info.get("Language", ""), t.info["IsDefault"], forced=t.info["IsForced"])
+             for t in found.tracks if t.kind == "Subtitle"]
+    choice = language_prefs.choose_subtitle(texts, prefs, next((s for s in sound if s.index == audio), None))
+    if choice.decided:
+        return audio, choice.track.index if choice.track else -1
+    return audio, next((t.index for t in texts if t.default or t.forced), -1 if texts else None)
+
+
+def playback_info(service: Any, request: web.Request) -> web.Response:
+    item, _path = find(service, request)
+    body = _wanted(request)
+    source_id = str(body.get("MediaSourceId") or request.q("mediasourceid")).replace("-", "").lower()
+    play_id = service.playback.begin(item.id, request.app()["token"])
+    if source_id and source_id != item.id:
+        return web.reply({"MediaSources": [], "PlaySessionId": play_id, "ErrorCode": "NoCompatibleStream"})
+    found = tv_apps_media.media(service, item)
+    audio, subtitle = choose_tracks(service, request.session.user.id, item, found, body)
+    choice = tv_apps_decide.decide(found, body, audio, subtitle)
+    if choice.reasons == ["SubtitleCodecNotSupported"] and _index(body.get("SubtitleStreamIndex")) != subtitle:
+        # Nobody asked this app for that track: better the untouched film without it than none, or a worse copy.
+        subtitle = -1
+        choice = tv_apps_decide.decide(found, body, audio, subtitle)
+    source = dict(found.source)
+    source["SupportsDirectPlay"] = source["SupportsDirectStream"] = choice.direct
+    source["SupportsTranscoding"] = False       # until this server converts
+    for name, value in (("DefaultAudioStreamIndex", audio), ("DefaultSubtitleStreamIndex", subtitle)):
+        if value is not None:
+            source[name] = value
+    # Only what can be fetched now: subtitles kept inside a file the app plays as it is.
+    source["MediaStreams"] = [{**t.info, "DeliveryMethod": "Embed"}
+                              if choice.direct and choice.delivery.get(t.index, ("",))[0] == "Embed" else t.info
+                              for t in found.tracks]
+    answer: dict[str, Any] = {"MediaSources": [source], "PlaySessionId": play_id}
+    if not (source["SupportsDirectPlay"] or source["SupportsTranscoding"]):
+        answer["ErrorCode"] = "NoCompatibleStream"
+    return web.reply(answer)
+
+
+def send_file(found: tv_apps_media.Media, headers: dict[str, str] | None = None) -> web.Response:
+    kind = TYPES.get(str(found.source["Container"]), "application/octet-stream")
+    if found.first("Audio") and found.first("Video") is None and kind.startswith("video/"):    # not when unknown yet
+        kind = "audio/" + kind.partition("/")[2]
+    return web.Response(content_type=kind, file=found.path, headers=headers or {})
+
+
+def stream(service: Any, request: web.Request) -> web.Response:
+    if not service.playback.allowed(request, clean_id(request.args["id"])):
+        raise web.HttpError(401)
+    item, _path = find(service, request)
+    found = tv_apps_media.media(service, item, deep=False)
+    if not request.q_bool("static"):
+        raise web.HttpError(400, "This server cannot convert this film")
+    return send_file(found)
+
+
+def _plays_as_is(found: tv_apps_media.Media, wanted: str) -> bool:
+    """``wanted`` is the app's list: containers, each with an optional ``|codec``."""
+    sound = found.first("Audio")
+    for offer in filter(None, (part.strip() for part in wanted.split(","))):
+        container, _, codecs = offer.partition("|")
+        if tv_apps_decide.holds(container, str(found.source["Container"])) \
+                and (not codecs or (sound and tv_apps_decide.listed(codecs, sound.codec))):
+            return True
+    return not wanted
+
+
+def universal(service: Any, request: web.Request) -> web.Response:
+    """Music: the file when the app can play it."""
+    item, _path = find(service, request)
+    found = tv_apps_media.media(service, item)
+    limit = request.q_int("maxstreamingbitrate") or tv_apps_decide.PLENTY
+    if _plays_as_is(found, ",".join(request.query.get("container", ()))) and found.source["Bitrate"] <= limit:
+        return send_file(found)
+    raise web.HttpError(415, "This server cannot convert this track")
+
+
+def original(service: Any, request: web.Request) -> web.Response:
+    item, _path = find(service, request)
+    return send_file(tv_apps_media.media(service, item, deep=False))
+
+
+def download(service: Any, request: web.Request) -> web.Response:
+    item, path = find(service, request)
+    plain = re.sub(r'[^A-Za-z0-9 ._()\[\]-]', "_", path.name)
+    quoted = urllib.parse.quote(path.name.encode("utf-8", "surrogatepass"), safe="")
+    return send_file(tv_apps_media.media(service, item, deep=False), {
+        "Content-Disposition": f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quoted}"})
+
+
+def stop_encoding(service: Any, request: web.Request) -> web.Response:
+    service.playback.stopped(request.q("playsessionid"))
+    return web.empty()

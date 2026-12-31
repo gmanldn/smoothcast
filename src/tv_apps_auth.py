@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import secrets
 import threading
+import time
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -15,6 +17,8 @@ from tv_apps_http import HttpError, Request, origin_place
 from tv_apps_store import Store, User, digest
 
 MAX_NAME = 40
+MAX_HOMES = 256
+HOME_SECONDS = 24 * 3600.0
 
 
 @dataclass(frozen=True)
@@ -41,6 +45,7 @@ class Auth:
         self._store, self._check_pin, self._pin_required = store, check_pin, pin_required
         self._lock = threading.RLock()            # a PIN check and its new token are one step against revoke
         self.on_revoke: list[Callable[[], object]] = []
+        self._homes: OrderedDict[str, float] = OrderedDict()    # address -> when somebody was last signed in there
 
     def pin_required(self) -> bool:
         return self._pin_required()
@@ -51,8 +56,21 @@ class Auth:
         user = self._store.user(row["user_id"]) if row else None
         if row is None or user is None:
             return None
+        with self._lock:
+            self._homes[request.client] = time.monotonic()
+            self._homes.move_to_end(request.client)
+            while len(self._homes) > MAX_HOMES:
+                self._homes.popitem(last=False)
         return Session(row["digest"][:32], user, row["device_id"] or app["deviceid"], row["device"] or app["device"],
                        row["client"] or app["client"], app["version"] or row["version"], request.client)
+
+    def trusted_place(self, request: Request) -> bool:
+        """For pictures, which many apps ask for with no sign-in: is anybody signed in at that address?"""
+        if request.session is not None or not self._pin_required():
+            return True
+        with self._lock:
+            seen = self._homes.get(request.client)
+        return seen is not None and time.monotonic() - seen < HOME_SECONDS
 
     def sign_in(self, request: Request, name: object, pin: object) -> tuple[str, Session]:
         with self._lock:
@@ -86,5 +104,6 @@ class Auth:
         """The host signed everyone out: every app must sign in again with the new PIN."""
         with self._lock:
             self._store.drop_all_tokens()
+            self._homes.clear()
         for done in self.on_revoke:
             done()
