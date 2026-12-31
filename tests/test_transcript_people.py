@@ -141,6 +141,42 @@ def test_a_film_of_the_queue_shows_its_place_only_while_it_plays(desk):  # noqa:
         assert answer["_answer"]()["position"] == place
 
 
+def test_a_chosen_language_without_a_line_is_doubted_after_a_minute(desk, monkeypatch):  # noqa: F811
+    film = desk.films[0]
+    now = [100.0]
+    monkeypatch.setattr(transcript_track, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    doubt = lambda: desk.reader.view(film)["doubt"]  # noqa: E731
+    desk.reader.start(film, None, "cy")
+    settle(lambda: desk.children)
+    now[0] += 61
+    assert doubt() is False  # nobody has said anything yet
+    desk.children[0].say(done=30.0, heard=12.0)
+    settle(doubt)
+    now[0] -= 30
+    assert doubt() is False  # give it its minute
+    now[0] += 30
+    say(desk.children[0], 40.0, "Bore da")
+    settle(lambda: desk.reader.view(film)["total"] == 1)
+    assert doubt() is False
+    assert desk.reader.start(film, None, "") == ""  # recognise it instead, while it is still being read
+    settle(lambda: len(desk.children) == 2)
+    assert desk.children[1].command[8:] == ["19", ""]
+    now[0] += 61
+    desk.children[1].say(done=30.0, heard=12.0)
+    settle(lambda: transcript_track.find(film).heard)
+    assert doubt() is False  # nobody chose this language
+
+
+def test_a_finished_film_without_a_line_is_doubted_at_once(desk):  # noqa: F811
+    film = desk.films[0]
+    desk.reader.start(film, None, "cy")
+    settle(lambda: desk.children)
+    desk.children[0].say(done=9.0, heard=5.0)
+    end(desk.children[0])
+    settle(lambda: desk.reader.view(film)["state"] == "finished")
+    assert desk.reader.view(film)["doubt"] is True
+
+
 def test_only_a_known_language_is_accepted(room):
     for bad in ("klingon", "EN", "../x"):
         with pytest.raises(PortalRequestError) as refused:
@@ -190,6 +226,8 @@ global.post=async(_,b)=>{
   return {state:"finished",token:4,from:same?b.since:0,total:have,cues:lines.slice(same?b.since:0,have).map(c=>({...c})),fixes:log.length,
     fixed:same?log.slice(b.fixes):[],can_control:true,cast_session:7,sound:0,sounds:[],begins:0,covered:9,position,asked:"",language:"de"};
 };
+const about={};  // what the next answers say besides
+const answer=global.post;global.post=async(...a)=>({...await answer(...a),...about});
 const shown=()=>{const out=[];const walk=n=>{if(n.className==="cue"&&!n.hidden)out.push(n);(n.kids||[]).forEach(k=>typeof k==="object"&&walk(k))};walk(get("transcriptList"));return out};
 const text=row=>row.kids[1].kids.join("");
 const settled=()=>new Promise(r=>setImmediate(()=>setImmediate(r)));
@@ -214,6 +252,10 @@ const settled=()=>new Promise(r=>setImmediate(()=>setImmediate(r)));
   const told=get("seek").sent.length;shown()[0].kids[0].click();out.quiet=get("seek").sent.length===told;
   get("transcriptLanguage").value="cy";get("transcriptLanguage").handlers.change();out.again=!get("transcriptViewStart").hidden;
   await get("transcriptViewStart").handlers.click();out.start=posts.filter(p=>p.op==="start_full")[0];
+  Object.assign(about,{asked:"cy",doubt:true,state:"running",whole:true,queued:true});posts.length=0;
+  await scTranscript("film-1","A film");out.doubted=[get("transcriptViewStatus").textContent,!get("transcriptRecognise").hidden,!get("transcriptViewStart").hidden];
+  await get("transcriptRecognise").handlers.click();out.instead=posts.filter(p=>p.op==="start_full")[0];
+  about.can_control=false;await scTranscript("film-2","Another");out.guest=!get("transcriptRecognise").hidden;
   console.log(JSON.stringify(out));
 })();
 """
@@ -237,4 +279,6 @@ def test_the_page_jumps_corrects_undoes_and_saves():
     assert out["removed"] == three[1:] and out["back"] == three
     assert out["third"] == [2, "one", "a < b & c", "3"]
     assert out["jumpable"] is False and out["quiet"] is True  # nothing of this film is playing
+    assert out["doubted"] == ["Something is said here, but no line is clear enough in Welsh. Perhaps another language is spoken.", True, False]
+    assert out["instead"] == {"op": "start_full", "language": "", "film": "film-1"} and out["guest"] is False
     assert out["again"] is True and out["start"]["language"] == "cy"

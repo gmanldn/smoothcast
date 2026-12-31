@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +13,7 @@ import pytest
 
 import heavy_model
 import native_youtube
+import portal_media
 import portal_transcript
 import portal_transcript_view
 import queue_metadata
@@ -321,3 +324,64 @@ def test_the_view_opened_for_a_queued_film_asks_and_starts_for_that_film():
         "status": "Waiting: 2 films are read before this one.", "title": "Film B", "start": False, "stop": "Cancel",
         "again": True, "guest": "No transcript yet. The host can start this.", "films": ["abc"],
         "sent": [{"op": "start_full", "film": "abc"}]}
+
+
+@pytest.fixture
+def encoder():
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("requires FFmpeg")
+    made = subprocess.Popen([ffmpeg, "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc=s=640x360:d=9999", "-f", "null", "-"])
+    yield made
+    made.kill()
+    made.wait()
+
+
+def _seen_at_work(encoder):
+    looks = transcript_queue.Conversions()
+    looks()
+    until = time.monotonic() + 3
+    while time.monotonic() < until:
+        threading.Event().wait(0.3)
+        if looks():
+            return True
+    return False
+
+
+def test_the_encoder_of_a_cast_makes_the_reader_stand_still(monkeypatch, encoder):
+    monkeypatch.setattr(transcript_queue, "LOOK", 0.1)
+    assert _seen_at_work(encoder) is True
+
+
+def test_the_encoder_of_a_browser_does_not(monkeypatch, encoder):
+    monkeypatch.setattr(transcript_queue, "LOOK", 0.1)
+    monkeypatch.setattr(portal_media, "converting", {encoder.pid})
+    assert _seen_at_work(encoder) is False
+
+
+def test_a_browser_conversion_is_known_while_it_lasts(tmp_path, monkeypatch):
+    film = tmp_path / "film.mkv"
+    film.write_bytes(b"x")
+    monkeypatch.setattr(portal_media, "ffmpeg_path", lambda: "ffmpeg")
+    seen, chunks = [], [b"abc", b""]
+    pipe = SimpleNamespace(read=lambda _n: chunks.pop(0), close=lambda: None)
+    process = SimpleNamespace(pid=2**30, stdout=pipe, poll=lambda: 0, wait=lambda **_kw: 0)
+    handler = SimpleNamespace(wfile=SimpleNamespace(write=lambda _data: seen.append(set(portal_media.converting))))
+    portal_media.serve_transcode(handler, film, "video", 0, "video/mp4", write_headers=lambda *_a: None, popen=lambda *_a, **_kw: process)
+    assert seen == [{2**30}] and portal_media.converting == set()
+
+
+def test_a_page_is_told_when_a_conversion_leaves_nothing_to_read_with(desk, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(transcript_queue, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    why = lambda: desk.reader.view(desk.films[0])["why"]  # noqa: E731
+    desk.reader.start(desk.films[0])
+    settle(lambda: desk.children)
+    now[0] += 61
+    threading.Event().wait(0.05)
+    assert why() == ""  # a slow computer, but nothing is being converted
+    monkeypatch.setattr(portal_media, "converting", {1})
+    settle(lambda: why() == transcript_queue.BUSY)
+    say(desk.children[0], 1.0, "on it goes")
+    settle(lambda: why() == "")
+    assert "pos -1000" not in desk.children[0].stdin.getvalue()  # it was never told to stand still

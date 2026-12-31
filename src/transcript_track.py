@@ -12,10 +12,12 @@ import os
 from pathlib import Path
 import textwrap
 import threading
+import time
 from typing import Any
 
 import error_log
 
+NO_LINES = 60.0  # seconds without a line before a chosen language is doubted
 LINE = 42       # characters of a subtitle line; the usual measure for Latin writing
 WIDE_LINE = 18  # of one written without spaces between words, whose characters are twice as wide
 
@@ -31,12 +33,19 @@ class Text:
         self.others = others  # soundtracks of the film besides this one
         self.label = label    # the soundtrack's name
         self.asked = asked    # the language it was read as, when somebody chose one
+        self.heard, self.began = 0.0, time.monotonic()  # seconds of speech so far; when the reading began
         self.content = ""     # SHA-256 of the file, worked out only when it could match another
 
     @property
     def revision(self) -> int:
         """Never the same for two states of any text: one reading's lines and corrections only add up."""
         return (self.serial << 20) + len(self.session.cues) + len(self.session.fixes)
+
+    @property
+    def doubt(self) -> bool:
+        """Read as a language somebody chose, something is said, and still there is not one line."""
+        return bool(self.asked and self.heard and not self.session.cues
+                    and (self.finished or time.monotonic() - self.began > NO_LINES))
 
     @property
     def language(self) -> str:
@@ -130,7 +139,7 @@ def same_recording(film: str, sound: int, scope: Any = None, asked: str = "") ->
             if text.content == content:
                 twin = Text(film, sound, text.session, text.serial, others=text.others, label=text.label,
                             asked=text.asked)
-                twin.finished, twin.silent, twin.content = True, text.silent, content
+                twin.finished, twin.silent, twin.content, twin.heard = True, text.silent, content, text.heard
                 return add(twin)
     except OSError:
         error_log.log("A film could not be compared with one already transcribed", exc_info=True,
