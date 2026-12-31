@@ -874,6 +874,7 @@ py-modules = [
     "tv_apps_library",
     "tv_apps_playback",
     "tv_apps_progress",
+    "tv_apps_quickconnect",
     "tv_apps_remote",
     "tv_apps_sessions",
     "tv_apps_socket",
