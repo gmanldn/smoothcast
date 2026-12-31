@@ -4,6 +4,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -76,6 +77,23 @@ def test_ending_an_install_is_no_failure_and_it_can_be_started_again(engine):
     settle(engine.ready)
 
 
+def test_ending_an_install_does_not_wait_for_what_the_step_itself_started(engine):
+    leaves_a_child = ("import subprocess,sys,time\n"
+                      "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(8)'])\n"
+                      "print('up', flush=True)\ntime.sleep(60)\n")
+    tracked = subtitle_engine.SpeechEngine._run_tracked
+    engine._run = lambda _command, **kwargs: tracked(engine, [sys.executable, "-c", leaves_a_child], **kwargs)
+    engine.install()
+    settle(lambda: engine._installer is not None)
+    threading.Event().wait(0.5)  # the step has its own child by now
+    engine.cancel_install()
+    for _ in range(400):
+        if engine.available() == "missing":
+            break
+        threading.Event().wait(0.01)
+    assert engine.available() == "missing"
+
+
 def test_two_features_never_install_the_package_at_the_same_time(engine):
     with subtitle_engine.PACKAGES:  # songs are being set up
         engine.install()
@@ -97,6 +115,61 @@ def test_an_install_that_waits_for_the_other_one_can_be_ended(engine):
             threading.Event().wait(0.01)
         assert engine.available() == "missing"
     assert engine.steps == []
+
+
+def test_a_program_that_cannot_be_loaded_is_installed_again_on_the_next_press(engine):
+    engine.gate.touch()
+    engine.has_package = True
+    engine.model.mkdir()
+    (engine.model / "ready").write_text("tiny")  # an older install that worked
+    whole, commands, broken = engine._run, [], [True]
+
+    def run(command, **kwargs):
+        commands.append(command)
+        if "pip" in command:
+            broken[0] = False
+        elif broken[0]:
+            raise subprocess.CalledProcessError(1, command, b"", b"ImportError: libctranslate2 is missing")
+        whole(command, **kwargs)
+
+    engine._run = run
+    assert engine.install() is True
+    settle(lambda: engine.view(None, None)["error"])
+    assert not engine.ready() and engine.available() == "missing"
+    assert not any("pip" in command for command in commands)
+    assert engine.install() is True
+    settle(engine.ready)
+    assert [("--force-reinstall" in command) for command in commands if "pip" in command] == [True]
+
+
+def test_models_that_do_not_arrive_do_not_condemn_the_program(engine):
+    engine.gate.touch()
+    engine.has_package = True
+    whole = engine._run
+
+    def run(command, **kwargs):
+        if "--download" in command:
+            raise subprocess.CalledProcessError(1, command, b"", b"offline")
+        whole(command, **kwargs)
+
+    engine._run = run
+    engine.install()
+    settle(lambda: engine.view(None, None)["error"])
+    assert not (engine.model / "repair").exists() and engine._program()
+
+
+@pytest.mark.parametrize(("files", "present"), [
+    ((), False), (("faster_whisper/__init__.py",), False),
+    (("faster_whisper/__init__.py", "faster_whisper-1.2.0.dist-info/METADATA"), False),
+    (("faster_whisper/__init__.py", "faster_whisper-1.2.0.dist-info/METADATA", "faster_whisper-1.2.0.dist-info/RECORD"), True)])
+def test_a_half_written_package_does_not_count_as_installed(tmp_path, files, present):
+    for name in files:
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text("Metadata-Version: 2.1\nName: faster-whisper\nVersion: 1.2.0\n" if "METADATA" in name else "")
+    source = f"import sys; sys.path[:0] = [{str(tmp_path)!r}, {str(Path(speech_install.__file__).parent)!r}]\n"
+    done = subprocess.run([sys.executable, "-c", source + "import speech_install; print(speech_install._package_present())"],
+                          capture_output=True, text=True, timeout=60, check=True)
+    assert done.stdout.strip() == str(present)
 
 
 def test_a_full_disk_is_said_before_anything_is_fetched(engine, monkeypatch):
