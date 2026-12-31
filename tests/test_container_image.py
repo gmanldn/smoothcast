@@ -1,7 +1,8 @@
 """Container image definition and entry point for the windowless room (#9942).
 
 No image is built here: the definition is checked statically, and the entry point's
-decisions are exercised directly, including a real loopback health check.
+decisions are exercised directly, including a real loopback health check. The build and
+the running container are proved by ``scripts/ci/container_check.py`` in the hosted job.
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import shlex
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -20,6 +22,9 @@ REPO = Path(__file__).resolve().parents[1]
 DIR = REPO / "packaging" / "container"
 sys.path.insert(0, str(REPO / "src"))
 import library_folders
+
+sys.path.insert(0, str(REPO / "scripts" / "ci"))
+import container_check
 
 _SPEC = importlib.util.spec_from_file_location("smoothcast_container_entry", DIR / "entrypoint.py")
 entry = importlib.util.module_from_spec(_SPEC)
@@ -56,7 +61,7 @@ def test_entry_point_health_check_and_volumes_agree_with_the_script():
     script = "/usr/local/bin/smoothcast-container"
     assert json.loads(one("ENTRYPOINT")) == ["python", script]
     assert json.loads(one("HEALTHCHECK").split("CMD", 1)[1]) == ["python", script, "--healthcheck"]
-    assert json.loads(one("VOLUME")) == ["/config", "/media"]
+    assert json.loads(one("VOLUME")) == ["/config", "/cache"]     # media is mounted, never an empty volume
     assert any(k == "COPY" and shlex.split(v) == ["packaging/container/entrypoint.py", script] for k, v in instructions())
     env = one("ENV")
     assert "XDG_CONFIG_HOME=/config" in env and "XDG_CACHE_HOME=/cache" in env
@@ -69,7 +74,8 @@ def test_compose_uses_host_networking_a_named_config_volume_and_read_only_media(
     service = yaml.safe_load((DIR / "compose.yaml").read_text(encoding="utf-8"))["services"]["smoothcast"]
     assert service["network_mode"] == "host" and "ports" not in service
     assert service["build"] == {"context": "../..", "dockerfile": "packaging/container/Containerfile"}
-    assert "smoothcast-config:/config" in service["volumes"]
+    assert {"smoothcast-config:/config", "smoothcast-cache:/cache"} <= set(service["volumes"])
+    assert service["stop_grace_period"] == "30s"                     # a stop can wait for a search for TVs
     assert any(str(v).endswith(":/media:ro") for v in service["volumes"])
     assert "privileged" not in service and "cap_add" not in service
 
@@ -166,6 +172,76 @@ def test_running_as_root_stops_before_anything_is_written(tmp_path, monkeypatch)
     assert "not root" in str(stop.value) and not (tmp_path / "config").exists()
 
 
+def test_any_user_a_nas_picks_can_write_settings_and_converted_video():
+    assert any(k == "RUN" and "chmod 1777 /config /cache" in v for k, v in instructions())
+    assert "HOME=/cache " in one("ENV") + " "                       # converted video goes under the home folder
+
+
+def test_a_room_only_this_computer_can_open_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(entry.os, "geteuid", lambda: 1000, raising=False)  # Windows has none
+    env = {"XDG_CONFIG_HOME": str(tmp_path / "config"), "SMOOTHCAST_PIN": "738291"}
+    alone = entry.plan(env, lambda: "127.0.0.1", tmp_path / "none")["lines"]
+    house = entry.plan(env, lambda: "192.168.1.20", tmp_path / "none")["lines"]
+    assert "host networking" in alone[1] and not any("host networking" in line for line in house)
+
+
+@pytest.mark.parametrize("make,words", [
+    (lambda media: None, "No media folder is mounted"),
+    (lambda media: media.mkdir(), "is empty"),
+    (lambda media: (media / "Films").mkdir(parents=True), None),
+])
+def test_the_log_says_when_there_is_nothing_to_play(tmp_path, make, words):
+    make(tmp_path / "media")
+    said = entry.media_problem(tmp_path / "media")
+    assert said is None if words is None else words in said
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the container is Linux; Windows has no user ids")
+def test_folders_this_user_cannot_use_are_named_with_the_fix(tmp_path, monkeypatch):
+    closed = {str(tmp_path / "media" / "Films"), str(tmp_path / "config")}
+    for folder in closed:
+        Path(folder).mkdir(parents=True)
+    real = entry.os.access                                              # tests may run as root, who can open anything
+    monkeypatch.setattr(entry.os, "access", lambda path, mode: str(path) not in closed and real(path, mode))
+    assert "Films" in (said := entry.media_problem(tmp_path / "media")) and "user: \"uid:gid\"" in said
+    monkeypatch.setattr(entry.os, "geteuid", lambda: 1000)
+    with pytest.raises(SystemExit) as stop:
+        entry.plan({"XDG_CONFIG_HOME": str(tmp_path / "config")}, lambda: "10.1.1.1", tmp_path / "media")
+    assert "is not writable by user" in str(stop.value) and "chown" in str(stop.value)
+    assert not list((tmp_path / "config").iterdir())
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="other systems name their own installer")
+def test_the_room_in_a_container_does_not_offer_an_update_it_cannot_do(tmp_path):
+    import portal_update_runner
+    import update_action
+    hosted = SimpleNamespace(host=SimpleNamespace(cfg={}), server=SimpleNamespace())
+    portal_update_runner.attach_daemon(hosted, None, None, {}, root=tmp_path)
+    assert isinstance(hosted.server.update_runner, update_action.UnavailableRunner)
+    assert "build the image again" in hosted.server.update_runner.snapshot()["message"]
+
+
+def test_the_container_check_reports_each_step_and_fails_if_any_did(capsys):
+    def broken():
+        raise AssertionError("no answer")
+    assert container_check.run([("one", lambda: "fine"), ("two", broken), ("three", lambda: None)]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split()[0] for line in lines] == ["PASS", "FAIL", "PASS"] and lines[1].endswith("no answer")
+
+
+def test_the_container_check_is_cut_off_from_the_network_and_cleans_up(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(container_check, "docker", lambda *args, **_: calls.append(args) or "")
+    monkeypatch.setattr(container_check, "checks", lambda bench, _expected: [("starts", bench.start)])
+    monkeypatch.setattr(container_check, "until", lambda *_args: True)
+    assert container_check.main(["--image", "made:before", "--media", str(tmp_path)]) == 0
+    network, run = calls[0], next(call for call in calls if call[0] == "run")
+    assert network[:3] == ("network", "create", "--internal") and network[-1] in run
+    assert f"{tmp_path.resolve()}:/media:ro" in run and "--privileged" not in run and "host" not in run
+    assert [call[:2] for call in calls[-3:]] == [("rm", "-f"), ("volume", "rm"), ("network", "rm")]
+    assert not {"push", "login", "build"} & {call[0] for call in calls}
+
+
 def test_health_check_passes_only_while_something_answers_with_the_room_page():
     class Page(http.server.BaseHTTPRequestHandler):
         status = 200
@@ -199,5 +275,6 @@ def test_ci_job_builds_and_fetches_the_room_page_without_publishing():
     job = yaml.safe_load(flow.read_text(encoding="utf-8"))["jobs"]["container-image"]
     script = "\n".join(step.get("run", "") for step in job["steps"])
     assert "docker build -f packaging/container/Containerfile" in script
+    assert "scripts/ci/container_check.py --image smoothcast:ci" in script
     assert "--network host" in script and "-lt 10" in script and "curl" in script
     assert not re.search(r"\b(push|login)\b", script)                # publishing is an owner action
