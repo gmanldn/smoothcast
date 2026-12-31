@@ -19,7 +19,7 @@ import error_log
 
 NO_LINES = 60.0  # seconds with hardly a line before a chosen language is doubted
 # Characters for each second of speech. Seven recordings in the right language had 3.8 (Chinese) to 16.5,
-# eight in a wrong one 0 to 11; this finds five of those and none of the right ones.
+# seven in a wrong one 0 to 11; this finds five of those and none of the right ones.
 HARDLY = 3.0
 ENOUGH = 30.0  # seconds of speech, before a few lines say anything
 LINE = 42       # characters of a subtitle line; the usual measure for Latin writing
