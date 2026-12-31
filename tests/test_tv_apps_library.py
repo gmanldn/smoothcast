@@ -137,6 +137,18 @@ def test_a_stranger_cannot_find_out_what_a_house_with_a_pin_owns(house):
     assert house.call("GET", f"{asked[0]}?tag={tag}", token="")[0] == 200
 
 
+def test_owning_the_same_film_does_not_give_its_tag_away(media, tmp_path):
+    tags = []
+    for name in ("one", "two"):
+        house = Shelf(tmp_path / name, folder("films", media / "films"))
+        try:
+            house.sign_in()
+            tags.append(house.get(f"/Items/{house.find('The Matrix').id}")["ImageTags"]["Primary"])
+        finally:
+            house.close()
+    assert tags[0] != tags[1]
+
+
 def test_artwork_the_room_looked_up_is_used_and_its_tag_cannot_be_worked_out(media, tmp_path, monkeypatch):
     import hashlib
     import os
