@@ -19,12 +19,23 @@ class Films:
 
     def __init__(self, films, folder=None):
         self.folder = folder
-        self.view = tv_apps_library.Item("f" * 32, "CollectionFolder", "Movies")
+        self.view = tv_apps_library.Item(tv_apps_library.item_id("CollectionFolder", "movies"), "CollectionFolder", "Movies",
+                                         parent=tv_apps_library.ROOT_ID)
         self.films = {}
         for name, length in films.items():
             made = tv_apps_library.Item(tv_apps_library.item_id("Movie", name), "Movie", name, key=name,
-                                        parent=self.view.id, row={"duration": length})
+                                        parent=self.view.id, row=self.row(name, length))
             self.films[made.id] = made
+
+    @staticmethod
+    def row(name, length):
+        return {"duration": length, "rel_path": name + ".mkv"}
+
+    def snapshot(self):
+        tree = tv_apps_library.Snapshot()
+        tree.items.update({self.view.id: self.view, **self.films})
+        tree.children.update({item.id: tuple(self.children(item)) for item in tree.items.values()})
+        return tree
 
     def named(self, name):
         return next(item for item in self.films.values() if item.name == name)
@@ -44,9 +55,10 @@ class Films:
             return made
         series = make("Series", name, self.view.id)
         for number, episodes in enumerate(seasons, 1):
-            season = make("Season", f"{name} {number}", series.id)
+            season = make("Season", f"{name} {number}", series.id, series=series.id)
             for episode in episodes:
-                make("Episode", episode, season.id, key=episode, row={"duration": 600})
+                make("Episode", episode, season.id, key=episode, row=self.row(episode, 600), series=series.id,
+                     season=season.id)
 
     def children(self, item):
         return [found for found in self.films.values() if found.parent == item.id]
