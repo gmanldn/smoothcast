@@ -16,7 +16,7 @@ import portal_screens
 
 LOADED_BYTES = 5 * 1024 * 1024
 KINDS = {"srt": "subrip", "vtt": "webvtt", "ass": "ass", "ssa": "ssa"}
-_TRACK = re.compile(r"in\d{1,5}|cc[12]|by[0-9a-f]{16}(?:-\d{1,3})?")
+_TRACK = re.compile(r"in\d{1,5}|cc[1-4]|by[0-9a-f]{16}(?:-\d{1,3})?")
 
 
 def _wishes(handler) -> tuple[str, tuple[str, ...]]:
@@ -68,7 +68,7 @@ def serve(handler, path: str, query: dict[str, list[str]], *, head: bool) -> Non
             rows = films.tracks(film)
             if rows is not None:
                 handler._send(200, {"ok": True, "tracks": rows, "first": film_subtitles.first_choice(rows, *_wishes(handler)),
-                                    "encodings": film_subtitles.ENCODING_NAMES})
+                                    "encodings": film_subtitles.ENCODING_NAMES, "unread": film_subtitles.unread(rows)})
                 return
     except film_subtitles.SubtitlesUnavailable as exc:
         raise portal_media.MediaError(404, str(exc)) from None

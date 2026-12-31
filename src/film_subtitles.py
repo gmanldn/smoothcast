@@ -90,11 +90,17 @@ def track_id(track: Track) -> str:
     return name if track.inside < 1 else f"{name}-{track.inside}"      # a DVD index file holds several languages
 
 
+def _plain(file: Path) -> str:
+    return subtitle_encoding._read_regular(file, subtitle_encoding.MAX_SUBTITLE_BYTES).decode("utf-8", "replace")
+
+
 def _kind(track: Track) -> str:
     """"picture", "styled" (text with places, colours and fonts of its own), "text", or "" when the room cannot read it."""
     if track.codec in subtitle_pictures.CODECS:
         return "picture"
-    return "" if not track.text else "styled" if track.codec.lower() in subtitle_pictures.STYLED else "text"
+    if track.codec == closed_captions.TRACK:
+        return "styled"
+    return "" if not track.text or track.inside == _HIDDEN + closed_captions.UNREAD else "styled" if track.codec.lower() in subtitle_pictures.STYLED else "text"
 
 
 def _label(info: dict[str, Any], beside: bool) -> str:
@@ -125,6 +131,12 @@ def describe(tracks: Sequence[Track]) -> list[dict[str, Any]]:
         if seen[label] > 1:
             row["label"] = f"{label} ({seen[label]})"
     return rows
+
+
+def unread(rows: Sequence[dict[str, Any]]) -> str:
+    """Says plainly which of the film's subtitles cannot be shown, or nothing."""
+    labels = [str(row["label"]) for row in rows if not row["kind"]]
+    return f"The film also has subtitles that SmoothCast cannot read: {', '.join(labels[:5])}." if labels else ""
 
 
 def first_choice(rows: Sequence[dict[str, Any]], mode: str, preferred: Sequence[str]) -> str:
@@ -198,7 +210,7 @@ class FilmSubtitles:
         self._answers: collections.OrderedDict[tuple, dict] = collections.OrderedDict()
         self._working: set[tuple] = set()
         self._pictured, self._clearing = 0.0, False         # when pictures were last asked for
-        self._hidden: collections.OrderedDict[tuple, list[int]] = collections.OrderedDict()     # which fields hold captions
+        self._hidden: collections.OrderedDict[tuple, list[int]] = collections.OrderedDict()     # which captions each film holds
 
     def tracks(self, film: Path) -> list[dict[str, Any]] | None:
         """The rows of ``describe``; None while the film is still being looked at."""
@@ -221,7 +233,7 @@ class FilmSubtitles:
     def _draw(self, film: Path, wanted: str, encoding: str, number: int) -> bytes:
         media, track = self._track(film, wanted)
         text = None
-        if track.text:
+        if _kind(track) != "picture":
             text, kind = self._text(media, track, encoding)
             text = tv_apps_subtitles.convert(text, kind, "ass")
         try:
@@ -238,20 +250,20 @@ class FilmSubtitles:
             return media
         seen = _seen(film)[:3]
         with self._change:
-            fields = self._hidden.get(seen)
-        if fields is None:
+            services = self._hidden.get(seen)
+        if services is None:
             try:
                 with tempfile.TemporaryDirectory(prefix="sc-captions-") as folder:
-                    fields = closed_captions.found(self._pictures.run, film, video.codec, media.duration, Path(folder))
+                    services = closed_captions.found(self._pictures.run, film, video.codec, media.duration, Path(folder))
             except (subtitle_pictures.CannotDraw, OSError, ValueError):
-                fields = []
+                services = []
             with self._change:
-                self._hidden[seen] = fields
+                self._hidden[seen] = services
                 while len(self._hidden) > MAX_HIDDEN:
                     self._hidden.popitem(last=False)
-        names = {1: "Closed captions", 2: "Closed captions 2"}
         return replace(media, tracks=(*media.tracks, *(
-            Track(-1, "Subtitle", "ass", {"Title": names[field]}, inside=_HIDDEN + field) for field in fields)))
+            Track(-1, "Subtitle", "ass", {"Title": closed_captions.SERVICES.get(service, "Digital closed captions")}, inside=_HIDDEN + service)
+            for service in services)))
 
     def _track(self, film: Path, wanted: str) -> tuple[tv_apps_media.Media, Track]:
         media = self._media(film)
@@ -264,18 +276,20 @@ class FilmSubtitles:
         if encoding and track.beside is not None:
             raw = subtitle_encoding._read_regular(track.beside, subtitle_encoding.MAX_SUBTITLE_BYTES)
             return raw.decode(encoding, "replace").lstrip("\ufeff"), track.codec
-        if track.inside >= _HIDDEN:
-            video = media.first("Video")
-            assert video is not None and media.path is not None
-            path, codec = media.path, video.codec
-            folder = self._texts._taken_out(media, "-hidden", lambda _key, into: closed_captions.write(self._pictures.run, path, codec, into))
-            raw = subtitle_encoding._read_regular(folder / f"{track.inside - _HIDDEN}.ass", subtitle_encoding.MAX_SUBTITLE_BYTES)
-            return raw.decode("utf-8", "replace"), "ass"
+        run, path, video = self._pictures.run, media.path, media.first("Video")
+        if track.codec == closed_captions.TRACK and path is not None:
+            folder = self._texts._taken_out(media, f"-608-{track.inside}",
+                                            lambda _key, into: closed_captions.write_track(run, path, track.inside, into))
+            return _plain(folder / "1.ass"), "ass"
+        if track.inside >= _HIDDEN and path is not None and video is not None:
+            codec = video.codec
+            folder = self._texts._taken_out(media, "-hidden", lambda _key, into: closed_captions.write(run, path, codec, into))
+            return _plain(folder / f"{track.inside - _HIDDEN}.ass"), "ass"
         return self._texts.text(media, track)
 
     def _read(self, film: Path, wanted: str, encoding: str) -> bytes:
         media, track = self._track(film, wanted)
-        if not track.text:
+        if _kind(track) == "picture":
             raise SubtitlesUnavailable("These subtitles are pictures")
         rows = cue_rows(*self._text(media, track, encoding))
         if not rows:
