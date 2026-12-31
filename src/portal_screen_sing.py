@@ -471,7 +471,7 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
   $("singLater").addEventListener("click",()=>setDelay(delay().seconds+.02));
   const setKey=by=>{key=Math.max(-6,Math.min(6,key+by));$("singKey").textContent=key?Math.abs(key)+(Math.abs(key)===1?" semitone ":" semitones ")+(key>0?"higher":"lower"):"Same key"};
   $("singLower").addEventListener("click",()=>setKey(-1));$("singHigher").addEventListener("click",()=>setKey(1));
-  $("singHear").addEventListener("click",()=>{if(run)hearing(!run.booth)});
+  $("singHear").addEventListener("click",()=>{if(run){say("");hearing(!run.booth)}});
   const ease=(param,value)=>{if(param)param.setTargetAtTime(value,run.context.currentTime,.04)};
   $("singGain").addEventListener("input",()=>ease(run?.booth?.voice.gain,$("singGain").value/50));
   $("singPan").addEventListener("input",()=>ease(run?.booth?.pan.pan,$("singPan").value/100));
