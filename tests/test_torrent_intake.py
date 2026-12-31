@@ -107,10 +107,13 @@ def test_only_dropped_links_and_pasted_magnets_outside_fields_are_staged():
     script = html[html.index("function magnetFromText("):html.index("async function checkUnjoinedBuild(")]
     harness = """
 const assert=require("node:assert/strict");
-const elements={linkInput:{value:"",dispatchEvent(){},scrollIntoView(){}},linkSubmit:{disabled:true}};
+let submitted=0;const feedback={};
+const elements={linkInput:{value:"",dispatchEvent(){},scrollIntoView(){}},linkSubmit:{disabled:true},
+  linkForm:{requestSubmit(button){assert.equal(button,elements.linkSubmit);submitted++}},
+  linkAvailability:{textContent:"Worker setup required."}};
 const $=id=>elements[id];
 let csrf="s",stalePage=false;const on={};
-const showError=()=>{},openLinkAcquisition=()=>{};
+const showError=(id,text)=>{feedback[id]=text},openLinkAcquisition=()=>{};
 const location={hash:"#linkAcquisition"},addEventListener=()=>{};
 const post=()=>assert.fail("no torrent file here"),fileUnits=()=>"",endQuickCastFlow=()=>{};
 const document={addEventListener:(n,f)=>{on[n]=f}},window={addEventListener:(n,f)=>{on[n]=f}};
@@ -134,6 +137,24 @@ assert.deepEqual(run("paste",{"text/plain":magnet},body),[magnet,true]);
 assert.deepEqual(run("paste",{"text/plain":magnet},field),["",false]);
 const box=$("linkInput");box.closest=()=>box;
 assert.deepEqual(run("paste",{"text/plain":magnet+"&tr="+"x".repeat(1600)},box),[magnet,true]);
+assert.equal(submitted,0);
+assert(feedback.linkFeedback.includes("Worker setup required."));
+$("linkSubmit").disabled=false;
+assert.deepEqual(run("paste",{"text/plain":magnet},box),[magnet,true]);
+assert.equal(submitted,1);
+assert.deepEqual(run("paste",{"text/plain":magnet+"&tr="+"x".repeat(1600)},box),[magnet,true]);
+assert.equal(submitted,2);
+assert.deepEqual(run("paste",{"text/plain":magnet},body),[magnet,true]);
+assert.equal(submitted,2); // unrelated panes stage, never auto-submit
+csrf="";
+assert.deepEqual(run("paste",{"text/plain":magnet},box),["",false]);
+assert.equal(submitted,2);
+csrf="s";stalePage=true;
+assert.deepEqual(run("paste",{"text/plain":magnet},box),["",false]);
+assert.equal(submitted,2);
+stalePage=false;box.disabled=true;
+assert.deepEqual(run("paste",{"text/plain":magnet},box),["",false]);
+assert.equal(submitted,2);
 """
     result = subprocess.run(["node", "-e", harness + script + checks], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
