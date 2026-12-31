@@ -46,7 +46,7 @@ def srt(cues) -> str:
     """Cues in film time as SubRip; markup characters are dropped, never interpreted."""
     plain = str.maketrans("", "", "<>{}\\")
     return "".join(f"{n}\n{_stamp(c.start)} --> {_stamp(c.end)}\n{c.text.translate(plain)}\n\n"
-                   for n, c in enumerate(cues, 1))
+                   for n, c in enumerate((c for c in cues if c.text), 1))
 
 
 def folder() -> pathlib.Path:

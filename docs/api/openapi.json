@@ -1022,9 +1022,24 @@
             "type": "integer"
           },
           "film": {
-            "description": "cues, start_full and stop: a queue item's id, for its transcript instead of the one of what is playing",
+            "description": "cues, correct, start_full and stop: a queue item's id, for its transcript instead of the one of what is playing",
             "maxLength": 64,
             "type": "string"
+          },
+          "fixes": {
+            "description": "cues: corrections already read",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "language": {
+            "description": "start_full: the language spoken, \"\" to recognise it",
+            "maxLength": 3,
+            "type": "string"
+          },
+          "line": {
+            "description": "correct: which line of the transcript token, in arrival order",
+            "minimum": 0,
+            "type": "integer"
           },
           "name": {
             "maxLength": 80,
@@ -1036,6 +1051,7 @@
               "cues",
               "whole",
               "rename",
+              "correct",
               "start",
               "start_full",
               "stop",
@@ -1059,6 +1075,11 @@
             "maximum": 99,
             "minimum": 0,
             "type": "integer"
+          },
+          "text": {
+            "description": "correct: its words; none remove the line",
+            "maxLength": 500,
+            "type": "string"
           },
           "token": {
             "minimum": 0,

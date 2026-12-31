@@ -7,6 +7,7 @@ under another name finds it again, and a file that was changed does not.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 import os
 from pathlib import Path
 import textwrap
@@ -22,27 +23,49 @@ WIDE_LINE = 18  # of one written without spaces between words, whose characters 
 class Text:
     """One reading of one soundtrack. ``session`` holds the cues in film order."""
 
-    def __init__(self, film: str, sound: int, session: Any, serial: int, *, others: int = 0, label: str = "") -> None:
+    def __init__(self, film: str, sound: int, session: Any, serial: int, *, others: int = 0, label: str = "",
+                 asked: str = "") -> None:
         self.film, self.sound, self.session, self.serial = film, sound, session, serial
         self.seen = seen(film)
         self.finished = self.silent = False
         self.others = others  # soundtracks of the film besides this one
         self.label = label    # the soundtrack's name
-        self.changes = 0      # corrections made since
+        self.asked = asked    # the language it was read as, when somebody chose one
         self.content = ""     # SHA-256 of the file, worked out only when it could match another
 
     @property
     def revision(self) -> int:
         """Never the same for two states of any text: one reading's lines and corrections only add up."""
-        return (self.serial << 20) + len(self.session.cues) + self.changes
+        return (self.serial << 20) + len(self.session.cues) + len(self.session.fixes)
 
     @property
     def language(self) -> str:
-        """The language most of it is in, "" when nothing says."""
-        count: dict[str, int] = {}
-        for cue in list(self.session.cues):
-            count[cue.language] = count.get(cue.language, 0) + 1
-        return max(count, key=count.__getitem__) if count else ""
+        return spoken(self.session)
+
+
+def spoken(session: Any) -> str:
+    """The language most of it is in, "" when nothing says."""
+    count: dict[str, int] = {}
+    for cue in list(session.cues):
+        code = getattr(cue, "language", "")
+        count[code] = count.get(code, 0) + 1
+    return max(count, key=count.__getitem__) if count else ""
+
+
+def correct(session: Any, line: int, words: str) -> bool:
+    """Put a person's words in place of a line's; none at all removes it from what people read.
+
+    Lines are counted in arrival order, as pages receive them."""
+    with _lock:
+        read = session.cues if session.log is None else session.log
+        if not 0 <= line < len(read):
+            return False
+        old = read[line]
+        cue = replace(old, text=words, word_timing=None)  # the times belonged to other words
+        session.cues[next(n for n, other in enumerate(session.cues) if other is old)] = cue
+        read[line] = cue
+        session.fixes.append((line, words))
+        return True
 
 
 _lock = threading.RLock()
@@ -87,13 +110,14 @@ def find(film: str, sound: int | None = None) -> Text | None:
     return max(mine, key=lambda text: text.finished) if mine else None
 
 
-def same_recording(film: str, sound: int, scope: Any = None) -> Text | None:
+def same_recording(film: str, sound: int, scope: Any = None, asked: str = "") -> Text | None:
     """A finished text of the same contents under another name. Reads both files: for a worker only.
 
     Only a file of exactly the same size is worth reading, so this nearly always costs nothing."""
     now = seen(film)
     with _lock:
         alike = [text for text in _texts if text.finished and text.sound == sound and text.film != film
+                 and asked in ("", text.asked)
                  and text.seen is not None and now is not None and text.seen[0] == now[0]]
     if not alike:
         return None
@@ -104,8 +128,9 @@ def same_recording(film: str, sound: int, scope: Any = None) -> Text | None:
             text.content = text.content or (
                 fingerprint.exact_hash(text.film, scope=scope) if seen(text.film) == text.seen else "")
             if text.content == content:
-                twin = Text(film, sound, text.session, text.serial, others=text.others, label=text.label)
-                twin.finished, twin.silent, twin.changes, twin.content = True, text.silent, text.changes, content
+                twin = Text(film, sound, text.session, text.serial, others=text.others, label=text.label,
+                            asked=text.asked)
+                twin.finished, twin.silent, twin.content = True, text.silent, content
                 return add(twin)
     except OSError:
         error_log.log("A film could not be compared with one already transcribed", exc_info=True,
@@ -143,4 +168,4 @@ def rows(film: Path, sound: int = 0) -> dict[str, Any] | None:
     revision = text.revision  # before the cues: a line that arrives meanwhile is told of next time
     return {"language": text.language, "growing": not text.finished, "revision": revision,
             "soundtrack": "" if text.sound == sound else text.label or f"Soundtrack {text.sound + 1}",
-            "cues": [[round(cue.start, 3), round(cue.end, 3), lines(cue.text), 0] for cue in list(text.session.cues)]}
+            "cues": [[round(cue.start, 3), round(cue.end, 3), lines(cue.text), 0] for cue in list(text.session.cues) if cue.text]}
