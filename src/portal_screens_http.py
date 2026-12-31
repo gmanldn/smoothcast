@@ -109,7 +109,8 @@ def _invite_addresses(server, *, over_https: bool = False) -> dict:
         lan = False
     # A real named entry is only established by LAN presence, never by Host input.
     return {"url": url if lan or (url != direct and portal_join.is_join_url(url)) else None,
-            "direct_url": direct if lan else None, **({"secure_url": secure} if secure else {})}
+            "direct_url": direct if lan else None, **({"secure_url": secure} if secure else {}),
+            **({"local_url": server.local_url} if getattr(server, "local_url", None) else {})}
 
 
 def route(handler, method: str, path: str) -> bool:

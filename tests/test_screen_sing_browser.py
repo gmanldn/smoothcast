@@ -5,6 +5,7 @@ sound device is needed. Everything after ``getUserMedia`` is the page's own.
 """
 from __future__ import annotations
 
+import json
 import subprocess
 
 import pytest
@@ -29,13 +30,15 @@ FAKE = r"""(()=>{
     tone.connect(gain).connect(sides,0,1);sides.connect(out);tone.start();
     const track=out.stream.getAudioTracks()[0],settings={deviceId:id,channelCount:2,latency:.01};
     track.getSettings=()=>settings;fake.tracks.push(track);fake.tone=tone;fake.gain=gain;
+    // Somebody who sings the lines and is quiet between them, as people are.
+    if(fake.lines)setInterval(()=>{gain.gain.value=fake.lines.some(([from,to])=>video.currentTime>from-.1&&video.currentTime<to+.2)?fake.loud:0},20);
     return out.stream;
   };
   media.enumerateDevices=async()=>[...fake.inputs.map(id=>({kind:"audioinput",deviceId:id,label:"In "+id})),...fake.outputs.map(id=>({kind:"audiooutput",deviceId:id,label:"Out "+id}))];
   AudioContext.prototype.setSinkId=async function(id){if(!fake.outputs.concat("").includes(id))throw new DOMException("gone","NotFoundError");this.sink=id};
   Object.defineProperty(AudioContext.prototype,"sinkId",{get(){return this.sink||""}});
 })()"""
-SUNG = [(1, 5), (6, 10), (13, 17)]
+SUNG = [(3, 6), (7, 10), (13, 17)]
 
 
 def document(melody=True):
@@ -62,6 +65,7 @@ def screen(tmp_path, film):
             errors: list[str] = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.add_init_script(FAKE)
+            page.add_init_script(f"fake.lines={json.dumps(SUNG)}")
             page.melody = True
 
             def lyrics(route):
@@ -170,8 +174,9 @@ def test_unplugging_or_leaving_the_page_turns_it_off_and_the_song_plays_on(scree
 def test_singing_the_melody_is_scored_and_the_card_says_so(screen):
     screen.sing()
     screen.mic_on()
-    screen.played(.5, 5.6)
+    screen.played(0, 4)
     screen.locator("#singNow", has_text="A3").wait_for()
+    screen.wait_for_function("()=>video.currentTime>6.6")
     report = screen.evaluate("scSingReport()")
     assert report["lines"][0]["percent"] >= 90
     assert [line["percent"] for line in report["lines"][1:]] == [None, None]
@@ -181,18 +186,31 @@ def test_singing_the_melody_is_scored_and_the_card_says_so(screen):
     assert screen.locator("#singCardLines").inner_text().startswith("Lines judged: 1 of 3.")
     screen.locator("#singCardDone").click()
     assert not screen.locator("#singCard").is_visible()
+    screen.locator("#songAgain").click()        # a new try starts with a clean sheet
+    screen.wait_for_function("()=>scSingReport().lines[0].percent===null")
+
+
+def test_nothing_is_judged_until_the_loudspeaker_is_known(screen):
+    screen.sing()
+    screen.mic_on()
+    screen.played(2.9, 5)   # straight into the first line: no music without singing was heard yet
+    screen.locator("#singNow", has_text="Listening to the room").wait_for()
+    screen.wait_for_function("()=>video.currentTime>17.6")
+    scores = [line["percent"] for line in screen.evaluate("scSingReport().lines")]
+    assert scores[0] is None
+    assert scores[2] >= 90
 
 
 def test_a_wrong_note_and_silence_score_nothing_and_an_octave_costs_nothing(screen):
     screen.sing()
     screen.evaluate("fake.hz=110")
     screen.mic_on()
-    screen.played(.5, 5.6)
+    screen.played(0, 6.6)
     screen.evaluate("fake.tone.frequency.value=277.18")
-    screen.played(5.7, 8)
+    screen.played(6.7, 8)
     screen.locator("#singNow", has_text="C♯4 · too high").wait_for()
     screen.wait_for_function("()=>video.currentTime>10.6")
-    screen.evaluate("fake.gain.gain.value=0")
+    screen.evaluate("fake.loud=0")
     screen.played(12.5, 17.8)
     scores = [line["percent"] for line in screen.evaluate("scSingReport().lines")]
     assert scores[0] >= 90
@@ -214,7 +232,7 @@ def test_the_tools_leave_the_song_alone_after_a_click_but_not_a_person_at_the_ke
 def test_the_lane_shows_the_melody_and_what_was_sung(screen):
     screen.sing()
     screen.mic_on()
-    screen.played(.5, 3)
+    screen.played(0, 5)
     painted = screen.evaluate("""()=>{const g=singLane.getContext("2d").getImageData(0,0,singLane.width,singLane.height).data;
       const line=Math.round(.3*singLane.width),count={sung:0,ahead:0};
       for(let i=3;i<g.length;i+=4)if(g[i]>60){const x=(i-3)/4%singLane.width;if(x<line-4)count.sung++;else if(x>line+4)count.ahead++}
@@ -236,6 +254,7 @@ def test_without_a_melody_there_is_a_tuner_and_no_score(screen):
 
 def test_another_input_or_channel_can_be_chosen_and_a_lost_one_is_replaced(screen):
     screen.sing()
+    screen.evaluate("fake.lines=[[-1,99]]")
     screen.mic_on()
     screen.locator("#singInput").select_option(label="In line")
     screen.wait_for_function("()=>fake.tracks.length===2&&singMic.getAttribute('aria-pressed')==='true'")
@@ -276,7 +295,7 @@ def test_a_howl_is_cut(screen):
     screen.mic_on()
     screen.locator("#singBoothBox summary").click()
     screen.locator("#singHear").click()
-    screen.evaluate("fake.gain.gain.value=3")
+    screen.evaluate("fake.lines=[[-1,99]];fake.loud=3")
     says(screen, "Hearing yourself was turned off")
     assert screen.locator("#singHear").get_attribute("aria-pressed") == "false"
     assert screen.locator("#singMic").get_attribute("aria-pressed") == "true"
@@ -307,17 +326,19 @@ def test_every_singing_control_fits_a_phone(screen):
     assert wrong == []
 
 
-@pytest.mark.parametrize("secure", ["https://tv.home.test:8443/", None])
-def test_a_plain_address_says_where_the_microphone_works(screen, secure):
+@pytest.mark.parametrize("room", [{"secure_url": "https://tv.home.test:8443/"}, {"local_url": "http://127.0.0.1:8080/"}, {}])
+def test_a_plain_address_says_where_the_microphone_works(screen, room):
     screen.add_init_script("Object.defineProperty(window,'isSecureContext',{get:()=>false})")
-    screen.route("**/join-info.json", lambda route: route.fulfill(json={"url": None, **({"secure_url": secure} if secure else {})}))
+    screen.route("**/join-info.json", lambda route: route.fulfill(json={"url": None, **room}))
     screen.context.clear_cookies()
     screen.goto(screen.url)
     screen.enter()
     screen.sing()
     assert screen.locator("#singMic").is_disabled()
-    if secure:
-        assert screen.locator("#singWhere a").get_attribute("href") == secure + "screen"
+    where = screen.locator("#singWhere")
+    if "secure_url" in room:
+        assert where.locator("a").get_attribute("href") == "https://tv.home.test:8443/screen"
     else:
-        screen.locator("#singWhere", has_text="once the host switches on HTTPS in Settings").wait_for()
-        assert screen.locator("#singWhere a").count() == 0
+        where.filter(has_text="once the host switches on HTTPS in Settings").wait_for()
+        # An address that is not served is never named.
+        assert ("127.0.0.1" in where.inner_text()) is ("local_url" in room)
