@@ -29,6 +29,7 @@ CHILD = str(pathlib.Path(__file__).with_name("subtitle_transcribe.py"))
 MIN_FREE_BYTES = 700 * 1024 * 1024
 LOW_FREE_BYTES = 300 * 1024 * 1024  # while running: playback needs what is left
 LOW_MEMORY = "The transcript stopped because this computer is running low on memory."
+HELD_AT = -1000.0  # further behind any part of a film than the child may read ahead
 SHOW_AFTER_END = 1.5
 LOG_TAIL = 2000
 CUE_PAGE = 1000  # cues per transcript read; the page asks again for the rest
@@ -68,11 +69,32 @@ def _free_bytes() -> int:
     return int(psutil.virtual_memory().available)
 
 
+def cue_page(cues: list, serial: int, token: int, since: int) -> dict:
+    """The lines from ``since`` on for a page that holds that many of the text ``token``."""
+    first = min(since, len(cues)) if token == serial else 0
+    rows = []
+    for cue in cues[first:first + CUE_PAGE]:
+        row = {"start": round(cue.start, 3), "end": round(cue.end, 3), "text": cue.text}
+        speaker = getattr(cue, "speaker", None)  # optional, from speaker identification
+        if type(speaker) is int and speaker >= 0:
+            row["speaker"] = speaker
+        measured = getattr(cue, "speech_seconds", None)
+        if measured is not None:
+            row["speech_seconds"] = measured
+        words = getattr(cue, "word_timing", None)
+        if words:
+            row["word_timing"] = [dict(word) for word in words]
+        rows.append(row)
+    return {"token": serial, "from": first, "cues": rows, "total": len(cues)}
+
+
 class SpeechEngine:
     """Thread-safe owner of the install and of the single transcription child."""
 
     def __init__(self, *, run=None, popen=subprocess.Popen, present=_package_present,
-                 can_install=_can_install, folder=model_dir, free_bytes=_free_bytes) -> None:
+                 can_install=_can_install, folder=model_dir, free_bytes=_free_bytes, keep: bool = False) -> None:
+        """``keep``: a finished text outlives this engine's next film (the queue's reader)."""
+        self._keep, self._text = keep, None  # the text now being made, as players are offered it
         self._run, self._popen = run or self._run_tracked, popen
         self._installer = None  # the running install step, so that closing can kill it
         self._closed = False
@@ -88,6 +110,9 @@ class SpeechEngine:
         self._cues: subtitle_asr.CueSession | None = None
         self._analysis: subtitle_asr.AnalysisProgress | None = None
         self._finished = False
+        self._silent = False  # finished, and there was nothing to hear
+        self._sound = 0  # the soundtrack this transcript reads
+        self._others = 0  # soundtracks the film has besides it
         self._covered = 0.0  # film time the child has transcribed up to
         self._ended = False  # read to the end of the film; earlier parts may remain
         self._whole = False  # the TV needs more than the page's short look-ahead
@@ -105,6 +130,14 @@ class SpeechEngine:
 
     def ready(self) -> bool:
         return (self._folder() / "ready").is_file() and self._present()
+
+    def available(self) -> str:
+        """Whether films can be read here, whatever is being read now."""
+        return ("installing" if self._installing else "ready" if self.ready() else
+                "missing" if self._present() or self._can_install() else "unavailable")
+
+    def short_of_memory(self) -> bool:
+        return self._free() < MIN_FREE_BYTES
 
     def upgradable(self) -> bool:
         """An older install without the better speech model or the voice model (#9950)."""
@@ -173,15 +206,16 @@ class SpeechEngine:
         finally:
             self._installing = False
 
-    def start(self, item: str, position: float, duration: float, ffmpeg: str) -> str:
-        """Transcribe ``item`` from ``position``; returns "" or why it cannot."""
+    def start(self, item: str, position: float, duration: float, ffmpeg: str, *,
+              sound: int = 0, others: int = 0, label: str = "") -> str:
+        """Transcribe soundtrack ``sound`` of ``item`` from ``position``; returns "" or why it cannot."""
         with self._lock:
             self.stop()
             if not self.ready():
                 return "The speech engine is not installed."
             if not pathlib.Path(item).is_file():
                 return "Only a film stored on this computer can be transcribed."
-            if self._free() < MIN_FREE_BYTES:
+            if self.short_of_memory():
                 return "Not enough free memory to run speech recognition now."
             subtitle_asr.validate(subtitle_asr.AsrRequest(enabled=True), ())
             errors = tempfile.TemporaryFile()  # a file, so a chatty child can never block
@@ -189,7 +223,7 @@ class SpeechEngine:
             temp = tempfile.mkdtemp(prefix="sc-asr-")
             try:
                 child = self._popen([sys.executable, CHILD, "--run", str(self._folder()), item,
-                                     f"{max(0.0, position):.3f}", ffmpeg],
+                                     f"{max(0.0, position):.3f}", ffmpeg, str(sound)],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=errors, text=True,
                                     env={**os.environ, "TMPDIR": temp, "TEMP": temp, "TMP": temp})
@@ -200,12 +234,16 @@ class SpeechEngine:
             self._temp = temp
             self._child, self._item, self._finished, self._error = child, item, False, ""
             self._covered, self._whole, self._full = max(0.0, position), False, False
-            self._ended = False
+            self._ended = self._silent = False
+            self._sound, self._others = sound, others
             self._began = self._position = self._covered
             self._names = (0, {})  # a new transcript numbers its voices afresh
             self._serial = secrets.randbelow(2**31) + 1
             self._cues = subtitle_asr.CueSession(item, duration or None)
             self._analysis = subtitle_asr.AnalysisProgress(duration)
+            import transcript_track  # first use: not at daemon import (import budget)
+            self._text = transcript_track.add(transcript_track.Text(
+                item, sound, self._cues, self._serial, others=others, label=label))
         cues = self._cues
         self._spawn("speech-cues", "sc-speech-cues", lambda: self._read(child, cues, errors, temp))
         return ""
@@ -228,6 +266,9 @@ class SpeechEngine:
                         session.accept(session.source_id, session.generation, subtitle_asr.Cue(**row["cue"]))
                     if row.get("finished"):
                         self._finished, self._began = True, 0.0  # nothing is left unread
+                        self._silent = bool(row.get("silent"))
+                        if self._text is not None:
+                            self._text.finished, self._text.silent = True, self._silent
                     self._ended = self._ended or bool(row.get("ended"))
                     if "analysis" in row and self._analysis is not None:
                         self._analysis.record(row["analysis"], time.monotonic())
@@ -262,6 +303,10 @@ class SpeechEngine:
         with self._lock:
             child, self._child, self._cues, self._item = self._child, None, None, ""
             temp, self._temp = self._temp, ""
+            text, self._text = self._text, None
+            if text is not None and not (text.finished and self._keep):
+                import transcript_track  # loaded when the text was made
+                transcript_track.drop(text)
             self._fetching, self._label, self._fetch_error = None, "", ("", "")
             self._full = self._ended = False
             self._analysis = None
@@ -300,6 +345,46 @@ class SpeechEngine:
             self._names = (0, {})
             self._serial = secrets.randbelow(2**31) + 1
 
+    def load(self, text) -> None:
+        """Show a text that was already read, without reading anything again."""
+        with self._lock:
+            self.stop()
+            self._item, self._finished, self._error = text.film, True, ""
+            self._cues, self._serial, self._silent = text.session, text.serial, text.silent
+            self._sound, self._others = text.sound, text.others
+            self._began, self._covered = 0.0, text.session.cues[-1].end if text.session.cues else 0.0
+            self._names = (0, {})
+
+    def hold(self) -> None:
+        """Stand still after the part under way, for as long as this is called again within half a minute."""
+        with self._lock:
+            self._position, child = HELD_AT, self._child
+            waits, self._whole = not self._whole, False
+        if child is not None:
+            if not waits:
+                self._tell(child, "limit")
+            self._send(child, HELD_AT)
+
+    def resume(self) -> None:
+        """Go on after ``hold``."""
+        with self._lock:
+            self._position = 0.0
+        self.read_whole_film()
+
+    def holds(self, item: str, sound: int) -> bool:
+        """This soundtrack is being read, or has been read to the end: starting again would lose it."""
+        with self._lock:
+            return (self._item == item and self._sound == sound
+                    and (self._child is not None or (self._cues is not None and self._finished)))
+
+    @property
+    def reading(self) -> bool:
+        return self._child is not None
+
+    @property
+    def sound(self) -> int:
+        return self._sound
+
     @property
     def item(self) -> str:
         return self._item
@@ -323,22 +408,7 @@ class SpeechEngine:
             session = self._cues  # arrival order, so that ``since`` stays right
             cues = [] if session is None else session.cues if session.log is None else session.log
             serial = self._serial if self._cues is not None else 0
-            first = min(since, len(cues)) if token == serial else 0
-            rows = []
-            for cue in cues[first:first + CUE_PAGE]:
-                row = {"start": round(cue.start, 3), "end": round(cue.end, 3), "text": cue.text}
-                speaker = getattr(cue, "speaker", None)  # optional, from speaker identification
-                if type(speaker) is int and speaker >= 0:
-                    row["speaker"] = speaker
-                measured = getattr(cue, "speech_seconds", None)
-                if measured is not None:
-                    row["speech_seconds"] = measured
-                words = getattr(cue, "word_timing", None)
-                if words:
-                    row["word_timing"] = [dict(word) for word in words]
-                rows.append(row)
-            return {"token": serial, "from": first, "cues": rows, "total": len(cues),
-                    "begins": self._began, "covered": self._covered, "whole": self._full,
+            return {**cue_page(cues, serial, token, since), "begins": self._began, "covered": self._covered, "whole": self._full,
                     "earlier": self._ended and not self._finished and self._began > 0}
 
     def names(self, cast: int) -> dict:
@@ -386,11 +456,15 @@ class SpeechEngine:
             child = None if self._whole else self._child
             self._whole = self._whole or child is not None
         if child is not None:
-            try:
-                child.stdin.write("all\n")
-                child.stdin.flush()
-            except (OSError, ValueError):
-                pass  # the child has just exited; the reader records why
+            self._tell(child, "all")
+
+    @staticmethod
+    def _tell(child, word: str) -> None:
+        try:
+            child.stdin.write(word + "\n")
+            child.stdin.flush()
+        except (OSError, ValueError):
+            pass  # the child has just exited; the reader records why
 
     def read_ahead_only(self) -> None:
         """Put the look-ahead limit back: the TV no longer wants the whole film."""
@@ -399,11 +473,7 @@ class SpeechEngine:
                 return
             child, self._whole = (self._child if self._whole else None), False
         if child is not None:
-            try:
-                child.stdin.write("limit\n")
-                child.stdin.flush()
-            except (OSError, ValueError):
-                pass  # the child has just exited; the reader records why
+            self._tell(child, "limit")
 
     def view(self, item: str | None, position: float | None, showing: bool = True, *,
              discard: bool = True) -> dict:
@@ -422,15 +492,16 @@ class SpeechEngine:
             if cues is not None and position is not None and showing:
                 line = next((c.text for c in reversed(cues.cues)
                              if c.start <= position < c.end + SHOW_AFTER_END), "")
-            ready = self.ready()
             upgrade = not self._installing and self.upgradable()
             state = ("running" if child is not None else
                      "installing" if self._installing else
-                     "finished" if cues is not None and self._finished else
-                     "ready" if ready else
-                     "missing" if self._present() or self._can_install() else "unavailable")
+                     "finished" if cues is not None and self._finished else self.available())
             count = len(cues.cues) if cues is not None else 0
             error = self._error
+            ending = ""
+            if state == "finished" and not count and not self._label:
+                import transcript_sound  # first use: not at daemon import (import budget)
+                ending = transcript_sound.ending(self._silent, self._others)
             analysis = (self._analysis.snapshot(now=time.monotonic(), running=child is not None, full=self._full)
                         if self._analysis is not None and self._item == item else None)
             # The page keeps asking while there is still text ahead of playback.
@@ -439,7 +510,7 @@ class SpeechEngine:
             self._position = position
             self._send(child, position)
         result = {"state": state, "line": line, "cues": count, "error": error, "follow": follow,
-                  "upgrade": upgrade, "installing": self._installing, "analysis": analysis}
+                  "upgrade": upgrade, "installing": self._installing, "analysis": analysis, "ending": ending}
         if native_youtube.video_id(item):
             with self._lock:
                 fetching = self._fetching is not None

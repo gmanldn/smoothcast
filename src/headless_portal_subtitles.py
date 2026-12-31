@@ -1,11 +1,16 @@
 """The room page's subtitle controls for a film on the headless cast (#8526)."""
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import media_tools
 from portal_errors import PortalRequestError
 import subtitle_delay
 import subtitle_engine
 import track_choices
+
+if TYPE_CHECKING:
+    import transcript_queue
 
 SUBTITLE_OPERATIONS = frozenset({"subtitle_track", "subtitle_delay"})
 RESTARTING = "The picture restarts at this point with the new subtitle setting."
@@ -24,6 +29,23 @@ class HeadlessSubtitlesMixin:
         if self._speech is None:
             self._speech = subtitle_engine.SpeechEngine()
         return self._speech
+
+    _transcripts: transcript_queue.Reader | None = None
+
+    @property
+    def transcripts(self) -> transcript_queue.Reader:
+        """Transcripts of films in the queue; made on first use, it installs and starts nothing."""
+        if self._transcripts is None:
+            import transcript_queue  # first use: not at daemon import (import budget)
+            self._transcripts = transcript_queue.Reader(self._before_transcripts, self.speech_ffmpeg)
+        return self._transcripts
+
+    def _before_transcripts(self) -> str:
+        """What a queued film's transcript has to wait for. Asked off the owner thread; changes nothing."""
+        import transcript_queue
+        if self.owner.loading():
+            return transcript_queue.CASTING
+        return transcript_queue.LIVE if self._speech is not None and self._speech.reading else ""
 
     def speech_ffmpeg(self) -> str:
         return str(media_tools.resolve_media_tool("ffmpeg"))

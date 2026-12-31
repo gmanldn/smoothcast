@@ -474,6 +474,9 @@ class HostedPortal:
         # http://localhost:PORT reaches this same room, unless another program holds it (#4075).
         self.loopback, self.loopback_notice = portal_loopback.open_mirrors(self.server)
         host.loopback_notice = self.loopback_notice
+        # Browsers give the microphone to a page at this address, so /screen names it while it is served.
+        local = any(str(bound.server_address[0]) == "127.0.0.1" for bound in (self.server, *self.loopback))
+        self.server.local_url = f"http://127.0.0.1:{self.server.server_address[1]}/" if local else None
         if self.loopback_notice:
             print(f"SmoothCast: {self.loopback_notice}", file=sys.stderr, flush=True)
             error_log.log(self.loopback_notice)
@@ -576,6 +579,8 @@ class HostedPortal:
     def close(self) -> None:
         if self.host._speech is not None:
             self.host._speech.close()
+        if self.host._transcripts is not None:
+            self.host._transcripts.close()
         self.host._closing = True
         self.host.close_queue_crawl()
         self.server.preview_bridge.publish(None, allow_decode=False)
