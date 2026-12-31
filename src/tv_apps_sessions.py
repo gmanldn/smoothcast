@@ -175,10 +175,14 @@ class Sessions:
         live = self.note(session)
         with self._lock:
             known = live.playing if live.playing and live.playing.item.id == item.id else None
-        playing = known or Playing(item, _duration(self.service, item), tv_apps_dto.item_dto(self.service, session, item))
+        playing = known or Playing(item, _duration(self.service, item), tv_apps_dto.item_dto(self.service, session, item),
+                                   at=self._clock())
         with self._lock:
             changed = playing.paused != (told.get("IsPaused") is True)
-            at = self.position(playing) if place is None else place
+            if place is None:                   # a start may say nothing, or half a second before the beginning
+                at = 0.0 if kind == "start" else self.position(playing)
+            else:
+                at = place
             playing.position = min(at, playing.duration) if playing.duration else at
             playing.at, playing.paused = self._clock(), told.get("IsPaused") is True
             playing.report = {**playing.report, **_kept(told)}
@@ -205,7 +209,7 @@ class Sessions:
                   if type(told.get(field)) is int and -1 <= told[field] < 1000}
         if kind == "start":
             self._places.started(uid, key)
-        elif kind == "stop" and place is None and told.get("Failed") is not True:
+        elif kind == "stop" and told.get("PositionTicks") is None and told.get("Failed") is not True:
             self._places.finished(uid, key)
         elif place is not None and told.get("Failed") is not True:
             self._places.moved(uid, key, {**tv_apps_progress.settle(playing.position, playing.duration), **tracks},
@@ -427,7 +431,7 @@ def _kept(told: dict) -> dict:
                 "PlaybackOrder"):
         if isinstance(told.get(key), str) and len(told[key]) <= 128:
             kept[key] = told[key]
-    for key in ("CanSeek", "IsMuted"):
+    for key in ("CanSeek", "IsMuted", "Failed"):
         if isinstance(told.get(key), bool):
             kept[key] = told[key]
     queue = told.get("NowPlayingQueue")
