@@ -1979,8 +1979,9 @@ INTERRUPTED_MESSAGE = "Interrupted by a room restart. Use Retry to download it a
 # "blocked": accepted, but no qualified worker yet (#10581). Nothing external has run.
 BLOCKED_MESSAGE = ("Waiting for a download worker on the SmoothCast computer. The host can set it up in "
                    "Settings → Maintenance; this starts by itself when the worker is ready.")
-BLOCKED_RESTORED_MESSAGE = ("Waiting for a download worker on the SmoothCast computer. Kept after a restart: "
-                            "once the host has set up the worker, use Retry to start it.")
+# After a restart or an ended session nobody is there to act for, so it needs one click.
+BLOCKED_ORPHAN_MESSAGE = ("Waiting for a download worker on the SmoothCast computer. Once the host has set it up in "
+                          "Settings → Maintenance, use Retry to start it.")
 BLOCKED_POLL_SECONDS = 5.0
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -2111,7 +2112,7 @@ class _JobJournal:
                 interrupted, error = True, INTERRUPTED_MESSAGE
             elif stage == "pending" and record.get("blocked") is True:
                 # Additive field: an older build reads this row as interrupted, never as corrupt.
-                stage, error = "blocked", BLOCKED_RESTORED_MESSAGE
+                stage, error = "blocked", BLOCKED_ORPHAN_MESSAGE
             elif stage not in TERMINAL:
                 stage = "failed"
                 error = "Interrupted by a room restart. Any room participant can retry or remove it."
@@ -2899,7 +2900,8 @@ class LinkJobs:
             latest_by_source = {j.source: j.id for j in self._jobs.values()}
             return [{"id": j.id, "kind": j.source.kind, "title": j.title, "stage": j.stage,
                      "superseded": j.stage == "failed" and latest_by_source[j.source] != j.id,
-                     "received": j.received, "total": j.total, "rate": j.rate, "error": j.error,
+                     "received": j.received, "total": j.total, "rate": j.rate,
+                     "error": BLOCKED_ORPHAN_MESSAGE if j.stage == "blocked" and j.id in orphans else j.error,
                      "elapsed": (None if j.stage == "blocked" or j.stage in TERMINAL and not j.ended_at
                                  else round((j.ended_at or time.monotonic()) - j.started_at, 1)),
                      "playable": j.playable, "tail_ready": j.tail_ready,

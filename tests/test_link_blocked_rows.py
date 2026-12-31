@@ -183,7 +183,9 @@ def test_another_guest_cannot_take_over_a_waiting_row_but_can_clear_an_orphan(ro
         with pytest.raises(acquisition.LinkError) as refused:
             act("ben", ident)
         assert refused.value.status == 404
-    room.active.discard("ann")
+    room.active.discard("ann")    # her session ended without being revoked
+    row = room.row("ben")
+    assert "use Retry" in row["error"] and "by itself" not in row["error"] and row["can_retry"]
     jobs.remove_failed("ben", ident)
     assert jobs.snapshot("ben") == []
 
