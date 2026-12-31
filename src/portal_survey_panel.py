@@ -117,6 +117,7 @@ _PANEL = r"""
   function render(doc){
     last=doc;host=doc.role==="host";
     renderMesh(doc);
+    window.scMapSurvey?.(doc);
     scanBox.hidden=!(host&&doc.scan&&doc.scan.supported);
     if(!scanBox.hidden){
       scanText.textContent=doc.scan.enabled?doc.scan.note:"Local network scanning is off. Only devices SmoothCast already discovers are listed.";
@@ -149,17 +150,28 @@ _PANEL = r"""
   });
   async function poll(){
     if(request||!visible()||Date.now()<retryAt)return;
-    const controller=request=new AbortController();
+    const controller=request=new AbortController(),session=typeof csrf==="undefined"?"":csrf;
+    const current=()=>request===controller&&(typeof csrf==="undefined"?"":csrf)===session;
     try{
       const r=await fetch("/api/survey",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+      if(!current())return;
       if(r.status===429){const s=Math.min(60,Math.max(1,Math.ceil(Number(r.headers.get("Retry-After"))||1)));retryAt=Date.now()+s*1000;return}
       if(!r.ok){failures=Math.min(failures+1,4);retryAt=Date.now()+Math.min(60000,5000*2**failures);
         if(!last)body.replaceChildren(el("p","sv-note","This view could not be loaded right now. Retrying."));return}
-      failures=0;retryAt=0;render(await r.json());
-    }catch(error){if(error&&error.name!=="AbortError"){failures=Math.min(failures+1,4);retryAt=Date.now()+Math.min(60000,5000*2**failures)}}
+      const doc=await r.json();
+      if(current()){failures=0;retryAt=0;render(doc)}
+    }catch(error){if(current()&&error&&error.name!=="AbortError"){failures=Math.min(failures+1,4);retryAt=Date.now()+Math.min(60000,5000*2**failures)}}
     finally{if(request===controller)request=null}
   }
-  window.addEventListener("sc-rejoined",()=>{request?.abort();request=null;failures=0;retryAt=0;poll()});
+  window.addEventListener("sc-rejoined",()=>{
+    request?.abort();request=null;failures=0;retryAt=0;last=null;host=false;
+    window.scMapSurvey?.(null);
+    body.replaceChildren();notes.replaceChildren();scanBox.hidden=true;age.textContent="";
+    meshGroups?.replaceChildren();meshNotices?.replaceChildren();
+    if(meshSummary)meshSummary.textContent="";
+    if(meshState)meshState.textContent="Checking discovery…";
+    poll();
+  });
   function sync(){clearInterval(timer);timer=setInterval(poll,15000);poll()}
   new MutationObserver(()=>poll()).observe(dash,{attributes:true,attributeFilter:["data-room-blade","hidden"]});
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll()});
