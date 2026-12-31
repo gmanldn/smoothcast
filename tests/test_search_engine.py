@@ -196,3 +196,31 @@ def test_old_unfolded_index_is_rebuilt_and_stays_in_sync(tmp_path):
     assert titles(idx.search("aero")) == ["Ærø Holiday"]
     conn.execute("DELETE FROM entries")  # delete trigger must unindex the folded tokens
     assert titles(idx.search("aero")) == []
+
+
+def test_book_format_filters_do_not_fall_back_to_all_media(tmp_path):
+    idx = library(tmp_path, [
+        {"title": "The Running Grave", "kind": "video"},
+        {"title": "The Running Grave", "kind": "music"},
+    ])
+    for kind in ("book", "audiobook"):
+        for query in (f"kind:{kind}", f"running grave kind:{kind}", f"runing kind:{kind}"):
+            result = idx.search(query)
+            assert result["groups"] == []
+            assert result["partial"] is False
+
+
+def test_book_format_filters_only_select_explicitly_typed_rows(tmp_path):
+    # Synthetic index records test the filter contract, not document ingestion.
+    idx = library(tmp_path, [
+        {"title": "Example film", "kind": "video"},
+        {"title": "Example song", "kind": "music"},
+        {"title": "Example book", "kind": "book"},
+        {"title": "Example audiobook", "kind": "audiobook"},
+    ])
+    for kind in ("book", "audiobook"):
+        for query in (f"kind:{kind}", f"example kind:{kind}", f"exampl kind:{kind}"):
+            result = idx.search(query)
+            items = [item for group in result["groups"] for item in group["items"]]
+            assert [(item["kind"], item["title"]) for item in items] == [(kind, f"Example {kind}")]
+            assert result["partial"] is False
