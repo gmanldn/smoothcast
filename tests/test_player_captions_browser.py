@@ -5,7 +5,7 @@ import pytest
 
 from browser_journeys import OPT_IN, SKIP_REASON, chromium
 from test_portal_screens_http import PIN, Rig
-from test_screen_captions_browser import ENGLISH, HEBREW, film  # noqa: F401 - the fixture
+from test_screen_captions_browser import DRAWN, ENGLISH, HEBREW, STYLED, film  # noqa: F401 - the fixture
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser, pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 WORDS = """name=>{const video=document.getElementById(name),track=[...video.textTracks].find(one=>one.mode==="showing");
@@ -100,3 +100,23 @@ def test_a_file_from_this_device_in_an_old_writing_shows_the_right_letters(room,
     room.wait_for_function("()=>openLocalVideo.textTracks[0].cues?.length&&!openLocalVideo.textTracks[0].cues[0]?.text.includes('שלום')")
     room.locator("#openLocalSubEncoding").select_option(label="Hebrew")
     room.wait_for_function("()=>openLocalVideo.textTracks[0].cues[0]?.text==='שלום עולם!'")
+
+
+def test_drawn_subtitles_lie_over_the_queued_film_also_in_full_screen(room, film, tmp_path):  # noqa: F811
+    (tmp_path / "One.en.ass").write_bytes(STYLED)
+    item = room.rig.add("One.webm", film)
+    room.rig.queue[-1]["media_kind"] = "video"
+    play(room, item)
+    assert room.at("localPreviewVideo", 3) == []                                 # nothing drawn twice
+    room.wait_for_function("()=>JSON.stringify((" + DRAWN + ")())==='[true,false,true]'")
+    room.locator(".caption-full").click()
+    room.wait_for_function("()=>document.fullscreenElement?.id==='localPreviewStage'")
+    room.wait_for_function("""()=>{const a=document.querySelector('.caption-picture').getBoundingClientRect();
+        return a.width===innerWidth&&a.top>=0&&a.bottom<=innerHeight}""")
+    room.locator(".caption-full").click()
+    room.wait_for_function("()=>!document.fullscreenElement")
+    room.locator("#localPreviewSmartSubs").click()
+    assert not room.locator("#localPreviewSubSize").is_visible() and "Full screen".lower() in room.locator("#localPreviewSubNote").inner_text().lower()
+    room.locator("#localPreviewSubDrawer").select_option("here")
+    ready(room)
+    assert room.at("localPreviewVideo", 7) == ["low"] and room.locator(".caption-full").is_hidden()

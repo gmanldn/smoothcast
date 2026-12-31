@@ -17,7 +17,7 @@ CSS = """
 #localPreview[data-kind=audio] #localPreviewVideo{aspect-ratio:auto;height:72px}
 #localPreview{grid-column:1/-1;min-width:0;display:grid;gap:8px}
 #localPreview[hidden],#localPreviewVideo[hidden],#localPreviewStop[hidden],#localPreviewPlay[hidden]{display:none}
-#localPreview:not([open])>:is(.local-preview-status,#localPreviewControls,#localPreviewVideo,#localPreviewTitle,#localPreviewAudioCard){display:none}
+#localPreview:not([open])>:is(.local-preview-status,#localPreviewControls,#localPreviewStage,#localPreviewTitle,#localPreviewAudioCard){display:none}
 #localPreview>summary{display:list-item;cursor:pointer;font-weight:650;padding:var(--sc-space-xs) 0;min-height:44px;align-content:center;list-style:revert}
 #localPreview:not([open]){gap:0}
 #localPreview>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -69,7 +69,10 @@ CSS = """
 #localPreviewVideo[data-fit="fill"]{object-fit:fill}
 #localPreviewVideo[data-aspect="4:3"]{aspect-ratio:4/3}
 #localPreviewVideo[data-aspect="21:9"]{aspect-ratio:21/9}
-#localPreviewVideo:fullscreen{width:100%;height:100%;max-height:none;aspect-ratio:auto}
+#localPreviewStage{position:relative;min-width:0}
+#localPreviewStage:has(>video[hidden]){display:none}
+#localPreviewStage:fullscreen{background:var(--media-surface)}
+:is(#localPreviewVideo:fullscreen,#localPreviewStage:fullscreen>video){width:100%;height:100%;max-height:none;aspect-ratio:auto}
 
 #localPreviewStatus{flex:1 1 10rem;min-width:0;margin:0;overflow-wrap:anywhere}
 #localPreviewPath{flex:0 0 auto;padding:2px var(--sc-space-sm);border:1px solid var(--border);border-radius:var(--sc-radius-pill);font-size:.8rem;font-weight:650;white-space:nowrap}
@@ -98,7 +101,7 @@ HTML = """
 <summary id="localPreviewDisclosure" aria-haspopup="dialog" aria-controls="localPreviewChooser" title="Choose queued media to play here or on a device">Queued media…</summary>
 <p id="localPreviewTitle" class="big" hidden></p>
 <div id="localPreviewAudioCard" role="img" aria-label="SmoothCast local audio preview" hidden><strong>SmoothCast</strong><span>Local audio · this device</span></div>
-<video id="localPreviewVideo" controls playsinline disableremoteplayback preload="none" tabindex="0" aria-label="Local media player, not the television" hidden></video>
+<div id="localPreviewStage"><video id="localPreviewVideo" controls playsinline disableremoteplayback preload="none" tabindex="0" aria-label="Local media player, not the television" hidden></video></div>
 <div class="local-preview-status">
 <button id="localPreviewStop" data-entry-action="true" type="button" class="secondary" title="Stop only the local browser player" hidden>Stop local</button>
 <span id="localPreviewPath" role="note" hidden></span>
@@ -290,7 +293,7 @@ root.addEventListener("keydown",event=>{
   else if(key==="arrowleft")seekLocal(video.currentTime-10);
   else if(key==="arrowright")seekLocal(video.currentTime+10);
   else if(key==="m"){if(!event.repeat)video.muted=!video.muted}
-  else if(key==="f"){if(!event.repeat){if(document.fullscreenElement===video)void document.exitFullscreen?.().catch(()=>{});else if(video.requestFullscreen)void video.requestFullscreen().catch(()=>{})}}
+  else if(key==="f"){if(!event.repeat){const screen=previewSubs?.fullscreen()||video;if(document.fullscreenElement===screen)void document.exitFullscreen?.().catch(()=>{});else if(screen.requestFullscreen)void screen.requestFullscreen().catch(()=>{})}}
   else seekLocal(video.duration*Number(key)/10);
   syncControls();
 },true);
@@ -615,7 +618,7 @@ const subH=typeof OpenLocalHelpers!=="undefined"?OpenLocalHelpers:null,
       subStatus=document.getElementById("localPreviewSubStatus");
 const previewSubReady=Boolean(subH&&subButton&&subDialog&&subFile&&subAdd&&subPick&&subPosition&&subSize&&subBackground&&subStatus);
 let previewSubToken=0,previewSubPending=false,previewSubTracks=[],previewSubFilm=null;
-const previewSubs=previewSubReady&&typeof CaptionTools!=="undefined"?CaptionTools.create(video,"localPreview",text=>{subStatus.textContent=text}):null;
+const previewSubs=previewSubReady&&typeof CaptionTools!=="undefined"?CaptionTools.create(video,"localPreview",text=>{subStatus.textContent=text},document.getElementById("localPreviewStage")):null;
 if(previewSubs)video.addEventListener("loadedmetadata",()=>{
   if(source?.kind!=="video"||previewSubFilm===source.id)return;
   previewSubFilm=source.id;void previewSubs.film(source.id,session);
