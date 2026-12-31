@@ -142,11 +142,11 @@ def _failures(rows: list[dict], kinds: tuple[str, ...], codec_name: str, contain
 
 
 # -- which tracks play when nobody chose ------------------------------------------
-def usual_audio(tracks: Sequence[Track], config: dict[str, Any]) -> Track | None:
+def usual_audio(tracks: Sequence[Track], wishes: dict[str, Any]) -> Track | None:
     """The language set in the app, unless the file's own default is to win. By what the reference server answers."""
     first = next((t for t in tracks if t.info["IsDefault"]), None)
-    liked = language_prefs.normalize(str(config.get("AudioLanguagePreference") or ""))
-    if first is None or config.get("PlayDefaultAudioTrack") is False:
+    liked = language_prefs.normalize(str(wishes.get("AudioLanguagePreference") or ""))
+    if first is None or wishes.get("PlayDefaultAudioTrack") is False:
         first = next((t for t in tracks if liked and _speaks(t, liked)), first)
     return first or next(iter(tracks), None)
 
@@ -155,9 +155,9 @@ def _speaks(track: Track, language: str) -> bool:
     return not language or language_prefs.normalize(str(track.info.get("Language") or "")) == language
 
 
-def usual_subtitle(tracks: Sequence[Track], audio: Track | None, config: dict[str, Any]) -> Track | None:
+def usual_subtitle(tracks: Sequence[Track], audio: Track | None, wishes: dict[str, Any]) -> Track | None:
     """By the app's subtitle mode and language, or the file's own flags. By what the reference server answers."""
-    mode, liked = config.get("SubtitleMode"), language_prefs.normalize(str(config.get("SubtitleLanguagePreference") or ""))
+    mode, liked = wishes.get("SubtitleMode"), language_prefs.normalize(str(wishes.get("SubtitleLanguagePreference") or ""))
     if mode == "None":
         return None
     forced = [t for t in tracks if t.info["IsForced"]]

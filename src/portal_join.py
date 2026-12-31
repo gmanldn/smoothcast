@@ -20,14 +20,14 @@ def is_join_url(url: object) -> bool:
                 and (match.group(2) is None or 1 <= int(match.group(2)) <= 65535))
 
 
-def qr_png(url: str) -> bytes:
+def qr_png(url: str, *, secure_url: str | None = None) -> bytes:
     """Return a high contrast QR image containing only the room address.
 
     Accepts the numeric LAN endpoint or the stable ``smoothcast.local`` entry
-    name, so a printed code keeps working across DHCP changes. The QR never
-    carries a PIN or other secret.
+    name, so a printed code keeps working across DHCP changes, or exactly the
+    room's own HTTPS address. The QR never carries a PIN or other secret.
     """
-    if not is_join_url(url):
+    if url != secure_url and not is_join_url(url):
         raise ValueError("Expected a numeric LAN room URL or a smoothcast.local entry URL")
     import segno
 

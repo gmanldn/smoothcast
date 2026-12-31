@@ -83,8 +83,23 @@ def _room_url(server) -> str:
     return f"http://{ip}:{port}/"
 
 
-def _invite_addresses(server) -> dict:
+def _secure_url(server) -> str | None:
+    """The room's HTTPS address (#340) while it is served, else None."""
+    secure = getattr(server, "secure", None)
+    return secure.state()["url"] if secure is not None else None
+
+
+def _invite_url(handler) -> str:
+    """What this page's QR encodes: a page opened over HTTPS invites others to HTTPS."""
+    server = handler.server
+    return (handler._secure() and _secure_url(server)) or _room_url(server)
+
+
+def _invite_addresses(server, *, over_https: bool = False) -> dict:
     """Current shareable addresses; a loopback-only room cannot invite LAN guests."""
+    secure = _secure_url(server)
+    if secure and over_https:
+        return {"url": secure, "direct_url": None, "secure_url": secure}
     ip, port = server.server_address[:2]
     direct = f"http://{ip}:{port}/"
     url = _room_url(server)
@@ -94,22 +109,22 @@ def _invite_addresses(server) -> dict:
         lan = False
     # A real named entry is only established by LAN presence, never by Host input.
     return {"url": url if lan or (url != direct and portal_join.is_join_url(url)) else None,
-            "direct_url": direct if lan else None}
+            "direct_url": direct if lan else None, **({"secure_url": secure} if secure else {})}
 
 
 def route(handler, method: str, path: str) -> bool:
     if path == "/join-info.json" and method == "GET":
-        handler._send(200, _invite_addresses(handler.server))
+        handler._send(200, _invite_addresses(handler.server, over_https=handler._secure()))
         return True
     if path == "/join-qr.png" and method == "GET":
         # The QR and copy link must use the same snapshot. Never encode client input.
-        url = _room_url(handler.server)
+        url = _invite_url(handler)
         expected = parse_qs(urlsplit(handler.path).query, keep_blank_values=True).get("url")
         if expected is not None and expected != [url]:
             handler._error(409, "Room address changed; refresh the invitation")
             return True
         try:
-            png = portal_join.qr_png(url)
+            png = portal_join.qr_png(url, secure_url=_secure_url(handler.server))
         except (ValueError, ImportError):
             handler._error(503, "Room join QR unavailable on this network")
         else:
