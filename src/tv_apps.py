@@ -40,6 +40,7 @@ class TvApps:
     def __init__(self, address: tuple[str, int], state: Path, indexer: Callable[[], Any], *,
                  check_pin: Callable[[str, str], bool], pin_required: Callable[[], bool] = lambda: True,
                  room_name: Callable[[], str] = lambda: "SmoothCast") -> None:
+        import tv_apps_discovery
         import tv_apps_library
         import tv_apps_playback
         import tv_apps_sessions
@@ -58,6 +59,7 @@ class TvApps:
             self.store.close()
             raise
         self.port = int(self.server.server_address[1])
+        self.discovery: tv_apps_discovery.Discovery | None = None
 
     def start(self) -> None:
         runtime = task_runtime.shared()
@@ -65,8 +67,12 @@ class TvApps:
                                 thread_name="sc-tv-apps") is None:
             self.close(serving=False)
             raise RuntimeError("task runtime is shut down; TV apps not started")
+        import tv_apps_discovery
+        self.discovery = tv_apps_discovery.start(self)
 
     def close(self, *, serving: bool = True) -> None:
+        if self.discovery is not None:
+            self.discovery.close()
         self.sessions.close_all()
         self.playback.close()
         if serving:
