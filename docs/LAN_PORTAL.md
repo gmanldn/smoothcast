@@ -343,6 +343,14 @@ Automatic cross-platform sandbox setup and
 real-provider qualification are outstanding; unavailable workers are shown as
 unavailable instead of silently attempting unrestricted downloads.
 
+When the host allows a link kind but its worker is not qualified, a submitted
+link is kept as a **waiting** row in the acquisition journal and runs nothing.
+It starts by itself, once, when the worker qualifies and the submitter's session
+is still active. A waiting row survives a restart, but sessions do not: any
+paired guest who may add links can then press **Retry** to start it, or remove
+it. "Cast now" is not remembered for a waiting row. A link kind the host has
+switched off is still refused.
+
 The first slice accepts HTTPS single-video YouTube links (not playlists or
 active live streams) and v1 public magnet infohashes. Guest tracker/webseed
 parameters are discarded. BitTorrent metadata is acquired first via DHT,
