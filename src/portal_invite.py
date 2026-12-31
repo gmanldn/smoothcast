@@ -41,7 +41,7 @@ def invite_addresses(server, *, over_https: bool = False) -> dict:
     direct = f"http://{ip}:{port}/"
     url = room_url(server)
     try:
-        lan = not IPv4Address(ip).is_loopback and portal_join.isroom_url(direct)
+        lan = not IPv4Address(ip).is_loopback and portal_join.is_room_url(direct)
     except ValueError:
         lan = False
     # A real named entry is only established by LAN presence, never by Host input.
