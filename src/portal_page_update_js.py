@@ -1,5 +1,7 @@
 """Update control and reload-draft script, concatenated into the room page."""
 
+from portal_page_drafts_js import SCRIPT as DRAFTS
+
 JS = r"""(function(){
   const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
   let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0,checkShown=0,updateFailures=0;
@@ -342,12 +344,12 @@ JS = r"""(function(){
     if(t?.matches?.('#advancedPanel input,#advancedPanel select,#advancedPanel textarea')&&
         !["settingsFilter","settingsGroupSelect","linkInput","hostAccessPin"].includes(t.id))window.scMarkDraft(t);
   });
-  window.scHasDrafts=()=>dirty.size>0||["linkInput","liveLinkInput","projectCreateName"].some(id=>!!$(id)?.value?.trim());
-  // Only a page that really reloads hands its search on; other callers may stay.
+"""+DRAFTS+r"""  // Only a page that really reloads hands its search on; other callers may stay.
   window.scSaveDrafts=(reloading=false)=>{
     leaving=reloading===true;
     const again=leaving&&asked?.from.size&&recent(asked.at)&&onFind()&&find.value.trim()===asked.q;
     try{sessionStorage.setItem(key,JSON.stringify({find:(find?.value||"").slice(0,512),library:($("mediaSearch")?.value||"").slice(0,80),
+      pool:{tab:poolTab(),...Object.fromEntries(POOL_FILTERS.map(id=>[id,$(id)?.value]))},
       hash:location.hash,scroll:Math.max(0,window.scrollY||0),saved:Date.now(),
       ...(again?{again:{at:asked.at,from:[...asked.from]}}:{})}));dropIn(KEEP_MS)}catch(_){}
   };
@@ -357,6 +359,7 @@ JS = r"""(function(){
       const value=JSON.parse(sessionStorage.getItem(key)||"null");sessionStorage.removeItem(key);
       if(!value||value.hash!==location.hash||(Number.isFinite(value.saved)&&!recent(value.saved)))return;
       restored=value;
+      restorePool(value.pool);
       const library=$("mediaSearch");
       if(library&&typeof value.library==="string"&&value.library){library.value=value.library.slice(0,80);library.dispatchEvent(new Event("input"))}
       if(find&&typeof value.find==="string"&&value.find){find.value=value.find.slice(0,512);find.dispatchEvent(new Event("input"));
