@@ -280,6 +280,47 @@ def test_a_file_left_alone_is_removed_and_the_page_says_so(room, host, tmp_path)
     assert left(tmp_path) == [] and "left waiting" in host.ask("state")[1]["outcome"]["text"]
 
 
+@pytest.mark.parametrize("busy", ["never starts", "is slow"])
+def test_a_job_that_runs_out_of_time_says_so_and_changes_nothing(room, host, plex, tmp_path, monkeypatch, busy):
+    seen = host.upload(plex.save().read_bytes())
+    monkeypatch.setattr(page, "JOB_SECONDS", 0.3)
+    free = threading.Event()
+    runtime = task_runtime.shared()
+    if busy == "never starts":
+        for _ in range(task_runtime.LIMITS["disk"]):
+            runtime.submit("disk", runtime.scope(), lambda _scope: free.wait(20))
+    else:
+        run = page.importer.run
+        monkeypatch.setattr(page.importer, "run", lambda *a, **k: (free.wait(20), run(*a, **k))[1])
+    try:
+        assert host.ask("apply", id=seen["id"])[0] == 200
+        threading.Event().wait(0.5)
+    finally:
+        free.set()
+    state = host.settled()
+    assert (state["step"], state["outcome"]) == ("idle", {"kind": "failed", "text": page.TOO_LONG})
+    assert watched(tmp_path) == {} and left(tmp_path) == []
+
+
+def test_an_undo_that_never_gets_a_turn_can_be_asked_for_again(room, host, plex, tmp_path, monkeypatch):
+    seen = host.upload(plex.save().read_bytes())
+    host.ask("apply", id=seen["id"])
+    assert host.settled()["outcome"]["kind"] == "applied"
+    free = threading.Event()
+    runtime = task_runtime.shared()
+    for _ in range(task_runtime.LIMITS["disk"]):
+        runtime.submit("disk", runtime.scope(), lambda _scope: free.wait(20))
+    with monkeypatch.context() as short:
+        short.setattr(page, "JOB_SECONDS", 0.3)
+        host.ask("undo")
+        threading.Event().wait(0.5)
+        free.set()
+        assert host.settled()["outcome"] == {"kind": "failed", "text": page.TOO_LONG}
+    assert watched(tmp_path) != {}
+    host.ask("undo")
+    assert host.settled()["outcome"]["kind"] == "undone" and watched(tmp_path) == {}
+
+
 def test_a_crashed_rooms_file_goes_at_the_next_start_but_a_running_rooms_stays(room, host, plex, tmp_path):
     host.ask("start", name="a.db", size=5000, modified=1)
     running, = left(tmp_path)

@@ -35,10 +35,12 @@ PIECE = 4 * 1024 ** 2
 PIECE_TIMEOUT = 30                              # seconds without a byte, as for other uploads
 QUIET = 10                                      # no piece for this long: its page is gone
 RECEIVE_KEPT, PREVIEW_KEPT = 30 * 60, 2 * 60 * 60       # how long an abandoned file stays, in seconds
+JOB_SECONDS = 3600.0                            # reading, matching or undoing: far beyond any real library
 STAGED = "uploaded-library"                     # its name on disk; people see the name they chose
 SHOWN_NAMES = 20                                # per reason; the full list is a download
 HOST_ONLY = "Only the host computer can use this"
 BUSY = "Another Plex file is already being moved. Wait for it to finish, or cancel it first."
+TOO_LONG = "This computer was too busy to finish, so it was stopped. Nothing was changed. Try again."
 
 
 class Refused(Exception):
@@ -260,9 +262,9 @@ class Mover:
         try:
             report, receipt = importer.run(move.file, apply_changes=write, people=move.people,
                                            scratch=move.folder, tell=tell)
-        except _Dropped:
+        except _Dropped:                               # always before anything is written
             with self._lock:
-                self._drop(move, "")
+                self._drop(move, "" if scope.revoked or self._closing() else TOO_LONG)
             return
         except Exception as exc:  # noqa: BLE001 - a background job has nobody to raise to; the page must not wait for ever
             text = named(str(exc)) if isinstance(exc, importer.PlexLibraryError) else _unexpected()
@@ -326,8 +328,16 @@ class Mover:
                 self._outcome = {"kind": "failed", "text": problem}
 
     def _submit(self, job: Callable[[task_runtime.Scope], None]) -> None:
+        def ended(_result: object, error: BaseException | None) -> None:
+            if error is None:                           # the job has said how it went
+                return
+            with self._lock:                            # it waited for a free worker until its time was up
+                if self._undoing:
+                    self._undoing, self._outcome = False, {"kind": "failed", "text": TOO_LONG}
+                if self._move is not None:
+                    self._drop(self._move, TOO_LONG)
         runtime = task_runtime.shared()
-        if runtime.submit("disk", runtime.scope(), job) is None:
+        if runtime.submit("disk", runtime.scope(deadline=JOB_SECONDS), job, ended) is None:
             with self._lock:
                 self._undoing = False
                 if self._move is not None:
