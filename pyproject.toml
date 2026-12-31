@@ -519,6 +519,7 @@ py-modules = [
     "portal_brand_scene",
     "portal_browser_ranges",
     "portal_button_tags",
+    "portal_caption_tools",
     "portal_cast_upload",
     "portal_catalogue_art",
     "portal_clock_js",

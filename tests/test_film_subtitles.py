@@ -114,3 +114,10 @@ def test_a_closed_room_reads_no_more_films():
     assert service.subtitles() is service.subtitles()
     service.close()
     assert service.subtitles() is None
+
+
+def test_webvtt_keeps_simple_marks_and_makes_everything_else_harmless():
+    rows = [[0.0, 1.5, "<i>Up</i> & <img src=x>", 1], [3661.25, 3662.0, "two\nlines", 0]]
+    assert film_subtitles.webvtt(rows) == (
+        "WEBVTT\n\n00:00:00.000 --> 00:00:01.500 line:0\n<i>Up</i> &amp; &lt;img src=x&gt;\n"
+        "\n01:01:01.250 --> 01:01:02.000\ntwo\nlines\n")

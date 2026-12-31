@@ -144,6 +144,10 @@ def route(handler, method: str, path: str) -> bool:
         _guarded(handler, lambda: _tv_codes(handler) if method == "GET" else _tv_code(handler),
                  method=method, path=path, csrf=method == "POST")
         return True
+    if path == "/api/subtitles/text" and method == "POST":
+        import portal_film_subtitles  # first use: keep it off the start-up import path
+        _guarded(handler, lambda: portal_film_subtitles.loaded(handler), method=method, path=path, csrf=True)
+        return True
     match = _SCREEN_ROUTE.fullmatch(path)
     if match is not None:
         screen_id, verb = match.groups()

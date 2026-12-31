@@ -1,4 +1,5 @@
 """``/api/media/<item>?subtitles=…``: who may read a film's subtitles, and what a request may ask."""
+import base64
 import json
 import threading
 
@@ -57,3 +58,29 @@ def test_slow_work_is_answered_with_wait_and_then_the_words(rig: Rig, monkeypatc
         if status == 200:
             break
     assert status == 200 and answer["tracks"] == [] and answer["first"] == ""
+
+
+def test_a_guest_may_have_a_loaded_file_read_and_nothing_is_kept(rig: Rig):  # noqa: F811
+    cookie, csrf = rig.login("Guest")
+    own = {"cookie": cookie, "csrf": csrf}
+    url, before = "/api/subtitles/text", sorted(rig.tmp.rglob("*"))
+
+    def ask(raw, kind="srt", **more):
+        status, body, _headers = rig.request("POST", url, {"kind": kind, "data": base64.b64encode(raw).decode(), **more}, **own)
+        return status, json.loads(body)
+
+    hebrew = SRT.replace("Hello", "שלום עולם, אני לא יודע מה לומר").encode("cp1255")
+    status, answer = ask(hebrew)
+    assert status == 200 and answer["text"] == ("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nשלום עולם, אני לא יודע מה לומר\n")
+    assert "שלום" not in ask(hebrew, encoding="cp1251")[1]["text"]
+    ass = "[Events]\nFormat: Start, End, Style, Text\nDialogue: 0:00:01.00,0:00:02.00,Sign,{\\b1}2 < 3\n"
+    assert ask(ass.encode(), "ass")[1]["text"].endswith("00:00:01.000 --> 00:00:02.000\n2 &lt; 3\n")
+    assert " line:0\n" in ask(SRT.replace("Hello", "{\\an8}Hello").encode())[1]["text"]
+    status, answer = ask(b"no subtitles here")
+    assert status == 422 and answer["code"] == "subtitle.unreadable"
+    for bad in ({"encoding": "rot13"}, {"encoding": ["cp1255"]}, {"kind": "exe"}, {"data": "***"}, {"path": "/etc/passwd"}):
+        assert ask(hebrew, **bad)[0] == 400, bad
+    assert rig.request("POST", url, {"kind": "srt", "data": ""}, headers={"Content-Length": "9000000"}, **own)[0] == 413
+    assert sorted(rig.tmp.rglob("*")) == before
+    asked = {"kind": "srt", "data": ""}
+    assert rig.request("POST", url, asked)[0] == 401 and rig.request("POST", url, asked, cookie=cookie)[0] in (401, 403)

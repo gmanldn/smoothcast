@@ -92,8 +92,10 @@ def test_a_choice_is_kept_for_the_next_film_and_off_stays_off(screen):
 
 def test_wrong_letters_can_be_put_right_from_the_panel(screen):
     screen.play("One.webm", ru=HEBREW.encode("cp1255"))               # says Russian, is Hebrew
-    assert screen.at(3) != ["שלום עולם!"]
     screen.locator("#captionOpen").click()
+    screen.locator("#captionEncoding").select_option(label="Cyrillic (Windows)")
+    screen.wait_for_function("()=>captionStatus.textContent===''")
+    assert screen.at(3) not in ([], ["שלום עולם!"])
     screen.locator("#captionEncoding").select_option(label="Hebrew")
     screen.wait_for_function("()=>captionStatus.textContent===''&&document.querySelector('#captionView p')?.innerText==='שלום עולם!'")
     assert screen.evaluate("getComputedStyle(document.querySelector('#captionView p')).direction") == "rtl"

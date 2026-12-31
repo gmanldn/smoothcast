@@ -5,6 +5,8 @@ owner resolved; the request only names a track from the list it was given.
 """
 from __future__ import annotations
 
+import base64
+import json
 from pathlib import Path
 import re
 
@@ -12,6 +14,8 @@ import portal_local_preview_http
 import portal_media
 import portal_screens
 
+LOADED_BYTES = 5 * 1024 * 1024
+KINDS = {"srt": "subrip", "vtt": "webvtt", "ass": "ass", "ssa": "ssa"}
 _TRACK = re.compile(r"in\d{1,5}|by[0-9a-f]{16}")
 
 
@@ -26,7 +30,8 @@ def _wishes(handler) -> tuple[str, tuple[str, ...]]:
 def serve(handler, path: str, query: dict[str, list[str]], *, head: bool) -> None:
     import film_subtitles  # first use: keep it off the start-up import path
     asked, encoding = query["subtitles"][0], (query.get("encoding") or [""])[0]
-    if (set(query) - {"subtitles", "encoding"} or any(len(values) != 1 for values in query.values()) or head
+    if (set(query) - {"subtitles", "encoding", "as"} or query.get("as", ["vtt"]) != ["vtt"]
+            or any(len(values) != 1 for values in query.values()) or head
             or not (asked == "list" or _TRACK.fullmatch(asked)) or (encoding and encoding not in film_subtitles.ENCODINGS)):
         raise portal_media.MediaError(400, "Invalid subtitle request")
     film = Path(path)
@@ -41,6 +46,9 @@ def serve(handler, path: str, query: dict[str, list[str]], *, head: bool) -> Non
     try:
         if asked != "list":
             cues = films.cues(film, asked, encoding)
+            if cues is not None and "as" in query:
+                handler._send(200, {"ok": True, "text": film_subtitles.webvtt(json.loads(cues))})
+                return
             if cues is not None:
                 handler._send(200, b'{"ok":true,"cues":' + cues + b"}", content_type="application/json; charset=utf-8")
                 return
@@ -53,3 +61,33 @@ def serve(handler, path: str, query: dict[str, list[str]], *, head: bool) -> Non
     except film_subtitles.SubtitlesUnavailable as exc:
         raise portal_media.MediaError(404, str(exc)) from None
     handler._send(202, {"ok": True, "state": "working"})
+
+
+def loaded(handler) -> None:
+    """The words of a subtitle file loaded into a player that cannot read it by itself. Nothing is kept."""
+    import film_subtitles
+    try:
+        body = handler._body(max_bytes=LOADED_BYTES * 4 // 3 + 1024)
+        rows = _rows(body)
+    except film_subtitles.SubtitlesUnavailable as exc:
+        handler._error(422, str(exc), code="subtitle.unreadable")
+    except ValueError:
+        handler._error(400, "That subtitle file could not be read. Choose it again.", code="subtitle.unreadable")
+    except Exception as exc:  # noqa: BLE001 - only the page server's own refusals; anything else goes on up
+        status = getattr(exc, "status", None)
+        if status not in (400, 413):
+            raise
+        handler._error(status, "That subtitle file is too large. The limit is 5 MB." if status == 413
+                       else "That subtitle file could not be read. Choose it again.", code="subtitle.unreadable")
+    else:
+        handler._send(200, {"ok": True, "text": film_subtitles.webvtt(rows), "encodings": film_subtitles.ENCODING_NAMES})
+
+
+def _rows(body: dict) -> list[list]:
+    import film_subtitles
+    kind, encoding, data = body.get("kind"), body.get("encoding", ""), body.get("data")
+    if not (isinstance(kind, str) and isinstance(encoding, str) and isinstance(data, str)) or set(body) - {"kind", "encoding", "data"}:
+        raise ValueError("fields")
+    if kind not in KINDS or (encoding and encoding not in film_subtitles.ENCODINGS):
+        raise ValueError("fields")
+    return film_subtitles.loaded(base64.b64decode(data, validate=True), KINDS[kind], encoding)

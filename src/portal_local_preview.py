@@ -1,6 +1,7 @@
 """Independent native browser preview; no room transport actions (#4420)."""
 from __future__ import annotations
 
+import portal_caption_tools
 import portal_local_audio
 
 CSS = """
@@ -119,13 +120,14 @@ HTML = """
 <button id="localPreviewSmartSubs" data-entry-action="true" type="button" class="secondary" aria-haspopup="dialog" aria-controls="localPreviewSubtitleDialog" title="Manage captions on this device only" hidden disabled>Smart Subtitles…</button>
 <dialog id="localPreviewSubtitleDialog" aria-labelledby="localPreviewSubtitleHeading">
 <h3 id="localPreviewSubtitleHeading">Smart Subtitles</h3>
-<p class="field-hint">This device only. Subtitle files never leave your browser.</p>
-<input id="localPreviewSubFile" type="file" accept=".srt,.vtt,text/vtt" multiple hidden tabindex="-1" aria-hidden="true">
+<p class="field-hint">This device only. A subtitle file in an old writing, or an .ass file, is read by the SmoothCast computer and not kept there; others never leave your browser.</p>
+<input id="localPreviewSubFile" type="file" accept=".srt,.vtt,.ass,.ssa,text/vtt" multiple hidden tabindex="-1" aria-hidden="true">
 <label for="localPreviewSubTrack">Caption track</label><select id="localPreviewSubTrack"><option value="-1">Off</option></select>
 <div class="actions"><button id="localPreviewSubAdd" data-entry-action="true" type="button" class="secondary">Load subtitle files…</button></div>
 <div class="subtitle-style-grid"><label for="localPreviewSubPosition">Position<select id="localPreviewSubPosition"><option value="original">Original</option><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
 <label for="localPreviewSubSize">Size<select id="localPreviewSubSize"><option value="small">Small</option><option value="normal" selected>Normal</option><option value="large">Large</option></select></label>
 <label for="localPreviewSubBackground">Background<select id="localPreviewSubBackground"><option value="shaded">Shaded</option><option value="transparent">Transparent</option></select></label></div>
+__SC_CAPTION_TOOLS__
 <p id="localPreviewSubStatus" role="status" class="field-hint" aria-live="polite"></p>
 <p class="field-hint">Appearance changes are live on this device and do not alter the media. Burn-in and automatic transcription are not available here yet.</p>
 <form method="dialog"><button type="submit" class="secondary">Done</button></form>
@@ -612,7 +614,12 @@ const subH=typeof OpenLocalHelpers!=="undefined"?OpenLocalHelpers:null,
       subSize=document.getElementById("localPreviewSubSize"),subBackground=document.getElementById("localPreviewSubBackground"),
       subStatus=document.getElementById("localPreviewSubStatus");
 const previewSubReady=Boolean(subH&&subButton&&subDialog&&subFile&&subAdd&&subPick&&subPosition&&subSize&&subBackground&&subStatus);
-let previewSubToken=0,previewSubPending=false,previewSubFiles=[],previewSubTracks=[];
+let previewSubToken=0,previewSubPending=false,previewSubTracks=[],previewSubFilm=null;
+const previewSubs=previewSubReady&&typeof CaptionTools!=="undefined"?CaptionTools.create(video,"localPreview",text=>{subStatus.textContent=text}):null;
+if(previewSubs)video.addEventListener("loadedmetadata",()=>{
+  if(source?.kind!=="video"||previewSubFilm===source.id)return;
+  previewSubFilm=source.id;void previewSubs.film(source.id,session);
+});
 const previewCueOriginals=new WeakMap(),previewStyledTracks=new WeakSet();
 function syncPreviewSubtitleEntry(active){
   if(!previewSubReady)return;
@@ -648,43 +655,39 @@ function syncPreviewSubtitleTracks(){
   }
   subPick.value=String(tracks.findIndex(track=>track.mode==="showing"));
   subPick.disabled=!localReady()||!tracks.length;
-  subAdd.disabled=!localReady()||previewSubPending||previewSubFiles.length>=subH.MAX_SUBS;
+  subAdd.disabled=!localReady()||previewSubPending||previewSubs?.loaded()>=subH.MAX_SUBS;
   applyPreviewCaptionAppearance();
 }
 function clearPreviewSubtitles(){
   if(!previewSubReady)return;
   previewSubToken++;previewSubPending=false;
   if(subDialog.open)subDialog.close();
-  for(const {track,url} of previewSubFiles){track.remove();URL.revokeObjectURL(url)}
-  previewSubFiles=[];subStatus.textContent="";subFile.value="";
+  previewSubs?.clear();previewSubFilm=null;
+  subStatus.textContent="";subFile.value="";
 }
 async function loadPreviewSubtitles(files){
-  if(!previewSubReady||!localReady()||previewSubPending)return;
+  if(!previewSubReady||!previewSubs||!localReady()||previewSubPending)return;
   const token=previewSubToken,owner=source?.id;
   previewSubPending=true;syncPreviewSubtitleTracks();
-  let added=0,refused=0,last=null;
+  let added=0,refused=0,last=null,why="";
   try{
     for(const file of Array.from(files||[]).slice(0,subH.MAX_SUBS)){
       if(!localReady()||token!==previewSubToken||owner!==source?.id)return;
-      if(previewSubFiles.length>=subH.MAX_SUBS||!subH.isSubtitle(file)||file.size>subH.MAX_SUB_BYTES){refused++;continue}
+      if(previewSubs.loaded()>=subH.MAX_SUBS||!subH.isSubtitle(file)||file.size>subH.MAX_SUB_BYTES){refused++;continue}
       let text=null;
-      try{text=subH.toVtt(subH.decode(await file.arrayBuffer()))}catch(_){}
+      try{text=await CaptionTools.read(file,session)}catch(err){why=err.message}
       if(!localReady()||token!==previewSubToken||owner!==source?.id)return;
       if(!text){refused++;continue}
-      const track=document.createElement("track");
-      const code=subH.languageOf(file.name,source.title||"");
-      track.kind="subtitles";track.label=subH.subtitleLabel(file.name,source.title||"",previewSubFiles.length);
-      if(/^[a-z]{2,3}$/.test(code))track.srclang=code;
-      const url=URL.createObjectURL(new Blob([text],{type:"text/vtt"}));
-      previewSubFiles.push({track,url});track.src=url;video.append(track);
-      last=track.track;added++;
+      last=previewSubs.add({label:subH.subtitleLabel(file.name,source.title||"",previewSubs.loaded()),
+        language:subH.languageOf(file.name,source.title||""),text,lettered:true,load:code=>CaptionTools.read(file,session,code)});
+      added++;
     }
     if(last){
       endDialogue();
       for(const track of captionTracks())track.mode=track===last?"showing":"disabled";
     }
     subStatus.textContent=added?"Loaded "+added+" subtitle file"+(added===1?"":"s")+(refused?" · "+refused+" refused.":"."):
-      "No readable subtitle files. Choose SRT or VTT files under 5 MB.";
+      why||"No readable subtitle files. Choose .srt, .vtt or .ass files under 5 MB.";
   }finally{
     if(token===previewSubToken){previewSubPending=false;syncPreviewSubtitleTracks()}
   }
@@ -699,6 +702,7 @@ if(previewSubReady){
     if(!Number.isInteger(choice)||choice< -1||choice>=tracks.length)return;
     endDialogue();
     for(const [i,track] of tracks.entries())track.mode=i===choice?"showing":"disabled";
+    previewSubs?.picked(tracks[choice]||null);
     syncPreviewSubtitleTracks();
   });
   for(const control of [subPosition,subSize,subBackground])control.addEventListener("change",applyPreviewCaptionAppearance);
@@ -842,5 +846,6 @@ window.scLocalPreview={
 def panel_html() -> str:
     # Like the other inline components, retain an explicit script type.
     # The bare script tag is reserved for the room controller's test boundary.
-    markup = HTML.replace("__SC_LOCAL_LISTENING__", portal_local_audio.html())
-    return f'<style>{CSS}</style>{markup}<script type="text/javascript">{SCRIPT}</script>{portal_local_audio.assets()}'
+    markup = (HTML.replace("__SC_LOCAL_LISTENING__", portal_local_audio.html())
+              .replace("__SC_CAPTION_TOOLS__", portal_caption_tools.html("localPreview")))
+    return f'<style>{CSS}{portal_caption_tools.CSS}</style>{markup}<script type="text/javascript">{SCRIPT}</script>{portal_local_audio.assets()}'
