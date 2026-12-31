@@ -18,6 +18,7 @@ import paths
 import store
 
 MAX_BYTES = 8 * 1024 * 1024
+MAX_MUSIC = 300  # songs, about 4 MB each
 FIRST_AUDIO = 0  # the browser plays the file's first audio track, so that is the one timed
 
 
@@ -61,6 +62,20 @@ class Profiles:
     def save(self, recording: str, **fields: object) -> bool:
         """Set these fields and keep the others; False when the disk refused."""
         return store.Store(self._path(recording)).update(lambda kept: kept.update(fields))
+
+    def music(self, recording: str) -> Path | None:
+        """The song without its voice, when it was made and is still kept."""
+        path = self._path(recording).with_suffix(".m4a")
+        return path if path.is_file() else None
+
+    def keep_music(self, recording: str, made: Path) -> None:
+        """Move it here; the oldest go when there are more than a household's worth."""
+        if not made.is_file():
+            return
+        made.replace(self._path(recording).with_suffix(".m4a"))
+        songs = sorted(self._folder().glob("*.m4a"), key=lambda path: path.stat().st_mtime)
+        for old in songs[:-MAX_MUSIC]:
+            old.unlink(missing_ok=True)
 
     def delay(self, recording: str, document: dict) -> float | None:
         """Seconds a person moved exactly these lines; None when nobody did."""

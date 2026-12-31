@@ -73,6 +73,8 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
             .replace("<!--SING_LANE-->", portal_screen_sing.LANE)
             .replace("<!--SING_PANEL-->", portal_screen_sing.PANEL)
             .replace("<!--SONG_PANEL-->", portal_screen_song.PANEL)
+            .replace("<!--PREPARE_PANEL-->", portal_screen_prepare_js.PANEL)
+            .replace("/*PREPARE_CSS*/\n", portal_screen_prepare_js.CSS)
             .replace("/*PREPARE_JS*/\n", portal_screen_prepare_js.PREPARE_JS)
             .replace("__MIMES__", KNOWN_MIMES_JS)
             .replace("__SC_SCREEN_SCHEMA__", str(int(client_schema)))
