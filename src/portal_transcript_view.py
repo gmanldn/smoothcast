@@ -73,7 +73,8 @@ function add(cue){
   total.seconds+=valid?Math.min(span,measured):span;total.estimated||=!valid;
   const row={cue,node:el("div","","cue"),words:el("span"),at:el("button","","at"),section:s};
   row.at.type="button";row.at.disabled=!able;row.at.append(el("time",clock(cue.start)));row.at.addEventListener("click",()=>jump(cue));
-  row.node.append(row.at,row.words);if(fixing)offerFix(row);s.node.append(row.node);
+  row.words.dir="auto";row.node.append(row.at,row.words);  // Arabic and Hebrew lines run from the right
+  if(fixing)offerFix(row);s.node.append(row.node);
   cues.push(cue);rows.push(row);s.rows.push(row);mark(row);
   if(!row.node.hidden)s.node.hidden=false;else if(s.rows.length===1)s.node.hidden=true;
 }

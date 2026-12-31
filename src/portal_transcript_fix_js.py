@@ -9,7 +9,7 @@ FIX_JS = r"""function offerFix(row){
 }
 function edit(row){
   const box=el("div","","edit"),field=el("textarea"),keep=el("button","Save"),leave=el("button","Cancel","secondary");
-  field.value=row.cue.text;field.maxLength=__LINE_CHARS__;field.setAttribute("aria-label","Words of the line at "+clock(row.cue.start));
+  field.dir="auto";field.value=row.cue.text;field.maxLength=__LINE_CHARS__;field.setAttribute("aria-label","Words of the line at "+clock(row.cue.start));
   keep.type=leave.type="button";box.append(field,keep,leave);row.words.replaceWith(box);row.fix.hidden=true;
   const close=()=>{box.replaceWith(row.words);row.fix.hidden=false;row.fix.focus()};
   leave.addEventListener("click",close);
