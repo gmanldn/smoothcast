@@ -35,6 +35,7 @@ JOURNEYS = "tests/test_major_browser_journeys*.py"
 EXISTING_BROWSER_SUITES = (
     "tests/test_portal_https_browser.py",
     "tests/test_screen_captions_browser.py",
+    "tests/test_screen_singing_browser.py",
     "tests/test_portal_update_reserve_9799.py",
     "tests/test_compact_video_audio_panes.py",
     "tests/test_portal_queue_browser.py",
