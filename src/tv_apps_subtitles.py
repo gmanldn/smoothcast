@@ -271,6 +271,8 @@ class Texts:
             same = decide.codec(track.codec) in (kind, "ssa")
             most = subtitle_encoding.MAX_SUBTITLE_BYTES if track.text else MAX_PICTURES
             args += ["-map", f"0:{track.inside}", "-c:s", "copy" if same else "srt", "-fs", str(most), "-f", MUXERS[kind], _name(track)]
+        # FFmpeg counts a broadcast's or Blu-ray's zero from the streams it is asked for, so picture and sound take part.
+        args += ["-map", "0:v:0?", "-map", "0:a?", "-c", "copy", "-f", "null", "-"]
         proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=part,
                                 env=process_identity.tagged_environment("encoder"), **process_priority.launch_kwargs())
         process_priority.lower(proc)

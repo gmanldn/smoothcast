@@ -347,3 +347,15 @@ def test_chapters_are_kept_from_the_probe(films, tmp_path):  # noqa: F811
     ffmpeg("-i", films.clips / "beside.mp4", "-i", words, "-map_metadata", 1, "-c", "copy", tmp_path / "marked.mkv")
     found = tv_apps_media._probe(tmp_path / "marked.mkv")["chapters"]
     assert [(float(c["start_time"]), c["tags"]["title"]) for c in found] == [(0.0, "One"), (5.0, "Two")]
+
+
+@pytest.mark.parametrize("when", [2, 8])
+def test_blu_ray_pictures_inside_a_transport_stream_keep_their_time(films, tmp_path, when):  # noqa: F811
+    pgs(tmp_path / "a.sup", when, when + 4)
+    disc = tmp_path / "Disc.m2ts"
+    ffmpeg("-f", "lavfi", "-i", "color=black:s=160x90:r=24:d=20", "-f", "lavfi", "-i", "sine=d=20:r=48000", "-itsoffset", when,
+           "-i", tmp_path / "a.sup", "-map", 0, "-map", 1, "-map", 2, "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "ac3",
+           "-c:s", "copy", "-f", "mpegts", "-mpegts_m2ts_mode", 1, disc)
+    films.add(disc)
+    status, _, data = ask(films, "Disc", number(films, "Disc", "pgssub"), "0/Stream.pgssub")
+    assert status == 200 and int.from_bytes(data[2:6], "big") / 90000 == pytest.approx(when, abs=0.05)
