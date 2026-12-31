@@ -250,6 +250,7 @@
               "picture_enhancement",
               "picture_hue",
               "picture_saturation",
+              "portal_https",
               "portal_link_magnet",
               "portal_link_youtube",
               "portal_port",
@@ -946,6 +947,33 @@
         },
         "required": [
           "source",
+          "data"
+        ],
+        "type": "object"
+      },
+      "SubtitleFile": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "description": "the file, base64, up to 5 MB",
+            "type": "string"
+          },
+          "encoding": {
+            "description": "a code from the list the reply carries; empty to detect it",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "srt",
+              "vtt",
+              "ass",
+              "ssa"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
           "data"
         ],
         "type": "object"
@@ -4509,6 +4537,50 @@
           }
         ],
         "summary": "Playback, queue, room presence, receiver state and link acquisitions",
+        "tags": [
+          "room"
+        ]
+      }
+    },
+    "/api/subtitles/text": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubtitleFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Read a subtitle file loaded into a browser player; returns WebVTT and keeps nothing",
         "tags": [
           "room"
         ]

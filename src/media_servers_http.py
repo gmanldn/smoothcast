@@ -107,10 +107,8 @@ def call(base: str, method: str, path: str, query: dict[str, Any] | None = None,
         if str(exc) == "name did not resolve":
             raise ServerError("That server's name was not found on your network.", down=True) from None
         raise ServerError("That address is not on your home network.", status=400) from None
-    conn = http.client.HTTPConnection(target.addresses[0], target.port, timeout=min(CONNECT_TIMEOUT, timeout))
-    parts = urlsplit(url)
+    parts, conn = urlsplit(url), _connect(target, end)
     try:
-        conn.connect()
         conn.request(method, parts.path + ("?" + parts.query if parts.query else ""),
                      body=None if body is None else json.dumps(body).encode(),
                      headers={"Accept": "application/json", "Accept-Encoding": "identity", **(headers or {}),
@@ -138,9 +136,24 @@ def call(base: str, method: str, path: str, query: dict[str, Any] | None = None,
         conn.close()
 
 
+def _connect(target: egress.Target, end: float) -> http.client.HTTPConnection:
+    """Open to one of the checked addresses: a name often has an IPv6 one the server does not listen on."""
+    for address in dict.fromkeys(target.addresses):
+        left = end - time.monotonic()
+        if left <= 0:
+            break
+        conn = http.client.HTTPConnection(address, target.port, timeout=min(CONNECT_TIMEOUT, left))
+        try:
+            conn.connect()
+            return conn
+        except OSError:
+            conn.close()
+    raise ServerError("That server is not answering. Check that it is on.", down=True)
+
+
 def _refused(status: int) -> NoReturn:
     if status in (401, 403):
-        raise ServerError("That server refused the sign-in.", status=403)
+        raise ServerError("That server no longer accepts this sign-in. The host can sign in again in Settings.", status=403)
     if status == 404:
         raise ServerError("That server does not have this any more.", status=404)
     if 300 <= status < 400:

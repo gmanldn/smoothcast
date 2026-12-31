@@ -44,8 +44,9 @@ JS = r"""
   }
 
   function number(film){return Number.isInteger(film.season)&&Number.isInteger(film.episode)?"S"+String(film.season).padStart(2,"0")+"E"+String(film.episode).padStart(2,"0")+" · ":""}
+  const name=film=>(film.show&&!film.title.startsWith(film.show)?film.show+" · ":"")+number(film)+film.title;
   function row(server,film){
-    const li=make("li","queue-item server-film"),text=make("div"),title=make("strong","",(film.show?film.show+" · ":"")+number(film)+film.title);
+    const li=make("li","queue-item server-film"),text=make("div"),title=make("strong","",name(film));
     li.dataset.findAnchor="server:"+server.id+":"+film.id;
     const bits=[film.kind==="show"?"Show":"",film.year,film.duration?clock(film.duration):"",film.position>0?"stopped at "+clock(film.position):film.played?"watched":""].filter(Boolean);
     const note=make("p","field-hint");note.setAttribute("role","status");
@@ -94,6 +95,7 @@ JS = r"""
     const now=player.playing,box=make("div","queue-item server-now"),text=make("div");
     box.dataset.key=server.id+":"+player.id;
     const note=make("p","field-hint");note.setAttribute("role","status");
+    if(now.starting)note.textContent="If nothing starts, check that the app is open on the TV.";
     text.append(make("strong","",now.title),make("div","muted",(now.starting?"Starting on ":now.paused?"Paused on ":"Playing on ")+player.name+(now.starting?"":" - "+clock(now.position)+(now.duration?" of "+clock(now.duration):""))),note);
     const actions=make("div","queue-actions");
     const tell=(what,value)=>async()=>{
@@ -102,7 +104,7 @@ JS = r"""
     };
     if(!now.starting){
       const steps=[[now.paused?"Resume":"Pause",tell(now.paused?"resume":"pause")],
-        ["Back 30 s",tell("seek",()=>Math.max(0,now.position-30))],["On 30 s",tell("seek",()=>now.duration?Math.min(now.duration-1,now.position+30):now.position+30)],["Stop",tell("stop")]];
+        ["Back 30 s",tell("seek",()=>Math.max(0,now.position-30))],["Forward 30 s",tell("seek",()=>now.duration?Math.min(now.duration-1,now.position+30):now.position+30)],["Stop",tell("stop")]];
       for(const [name,run] of steps){const b=action(name,run);b.setAttribute("aria-label",name+" "+now.title+" on "+player.name);actions.append(b)}
     }
     box.append(text,actions);return box;
@@ -144,14 +146,13 @@ JS = r"""
     box.append(head,list,note);
     const more=action("Load more",async()=>{
       more.disabled=true;const mine=generation;
-      try{const d=await post(API+"films",{...body,showName:undefined,server:server.id,offset:Number(more.dataset.offset)});if(mine===generation)fill(d.servers[0])}
+      try{const d=await post(API+"films",{...body,showName:undefined,server:server.id,offset:Number(more.dataset.offset)});if(mine===generation){fill(d.servers[0]);nextPicture()}}
       catch(err){if(mine===generation){say(note,err.message);more.disabled=false}}
     });more.classList.add("more");more.dataset.offset="0";box.append(more);
     function fill(d){
       list.append(...(d.films||[]).map(film=>row(server,film)));
       more.dataset.offset=String(Number(more.dataset.offset)+12);more.hidden=!d.more;more.disabled=false;
       say(note,d.error||(list.children.length?"":body.q?"Nothing on "+server.name+" matches.":which==="unfinished"&&!body.show?"Nothing was left unfinished.":"No films here yet."));
-      nextPicture();
     }
     fill(server);return box;
   }
@@ -167,6 +168,7 @@ JS = r"""
     pictures.length=0;
     const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
     try{parts.replaceChildren(...(d.servers||[]).map(s=>part(s,body)));shown()}finally{restore()}
+    nextPicture();                                   // only once the rows are on the page
   }
   const shown=()=>{section.hidden=!known||kind==="music"||/[\w-]+:(?=\S)/.test(input.value)};
   const episodes=(server,film)=>load({server:server.id,show:film.id,showName:film.title});
@@ -240,4 +242,5 @@ JS = r"""
 CSS = r"""
 #serverFilms .server-poster{float:left;width:60px;height:90px;object-fit:cover;border-radius:var(--sc-radius-sm);margin:0 var(--sc-space-sm) var(--sc-space-sm) 0}
 #findPanel #serverFilms .server-now{margin:var(--sc-space-sm) 0}
+@media(min-width:820px){#findPanel #serverFilms .server-film{flex-direction:row;align-items:center}#findPanel #serverFilms .server-film>.queue-actions{width:auto;flex:0 0 auto;max-width:50%}}
 """

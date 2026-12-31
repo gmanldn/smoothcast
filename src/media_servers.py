@@ -166,6 +166,8 @@ class MediaServers:
             ident = old.id if old else secrets.token_hex(4)
             self._save([*others, Server(ident, kind, name, base, user, device, token)])
             self._resting.pop(ident, None)
+        if old:
+            self._submit(lambda: _quietly(CLIENTS[old.kind].sign_out, old))     # its earlier sign-in is no use now
 
     # -- films -------------------------------------------------------------------------------------
     def films(self, words: str = "", which: str = "latest", offset: int = 0,
@@ -331,7 +333,7 @@ class MediaServers:
     @staticmethod
     def _wait(future: Future | None, seconds: float = DEADLINE) -> Any:
         if future is None:
-            raise ServerError("SmoothCast is closing.", status=503)
+            raise ServerError("SmoothCast is closing.")
         try:
             answer = future.result(timeout=max(0.0, seconds))
         except (FutureTimeout, TimeoutError):

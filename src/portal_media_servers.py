@@ -28,13 +28,18 @@ def service(server) -> media_servers.MediaServers:
 
 def _fail(handler, exc: ServerError) -> None:
     # A 401 or 403 would read as the guest's own room session ending or being refused.
-    return handler._error(502 if exc.status in (401, 403) else exc.status, str(exc))
+    return _error(handler, 502 if exc.status in (401, 403) else exc.status, str(exc))
+
+
+def _error(handler, status: int, message: str) -> None:
+    return handler._error(status, message, code="app.save_failed" if status == 503 else
+                          "portal.server_unavailable" if status >= 500 else "portal.server_request")
 
 
 def films(handler, body: dict) -> None:
     query, offset = body.get("q", ""), body.get("offset", 0)
     if not isinstance(query, str) or len(query) > QUERY_MAX or type(offset) is not int:
-        return handler._error(400, "Type a film or show to look for.")
+        return _error(handler, 400, "Type a film or show to look for.")
     try:
         found = service(handler.server).films(" ".join(query.split()), str(body.get("list")), offset,
                                               body.get("server"), body.get("show"))
@@ -56,9 +61,9 @@ def play(handler, body: dict) -> None:
     value = body.get("value")
     if value is not None and (type(value) not in (int, float) or not math.isfinite(value)
                               or not 0 <= value <= 24 * 3600):
-        return handler._error(400, "That time is not valid.")
+        return _error(handler, 400, "That time is not valid.")
     if action == "seek" and value is None:
-        return handler._error(400, "Choose a time to move to.")
+        return _error(handler, 400, "Choose a time to move to.")
     try:
         if action == "play":
             message = servers.play(body.get("server"), body.get("film"), body.get("player"),
@@ -88,12 +93,12 @@ def settings(handler, body: dict) -> None:
         elif op == "remove":
             servers.remove(body.get("server"))
         elif op != "list":
-            return handler._error(400, "Unknown media server action.")
+            return _error(handler, 400, "Unknown media server action.")
         return handler._send(200, {"ok": True, **extra, "servers": servers.for_host()})
     except ServerError as exc:
         return _fail(handler, exc)
     except OSError:
-        return handler._error(503, "Could not save the connection on this computer.")
+        return _error(handler, 503, "Could not save the connection on this computer.")
 
 
 def poster(handler) -> None:
@@ -102,7 +107,7 @@ def poster(handler) -> None:
         fields = parse_qs(urlsplit(handler.path).query, max_num_fields=2)
         data, mime = service(handler.server).poster((fields.get("server") or [""])[0], (fields.get("film") or [""])[0])
     except ValueError:
-        return handler._error(400, "That picture is not valid.")
+        return _error(handler, 400, "That picture is not valid.")
     except ServerError as exc:
         return _fail(handler, exc)
     return handler._send(200, data, content_type=mime)
