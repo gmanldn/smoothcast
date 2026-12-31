@@ -65,7 +65,7 @@ On Windows, use `py -3 sc.py` if Python is installed through the Windows launche
 
 The web room URL is printed in the terminal when available. If the service fails during startup, a local recovery web URL is printed instead. That page reports the failure and is not a functioning casting room. Ctrl+C stops recovery.
 
-Platform-specific setup scripts under `setup/` remain available for explicit installation, dependency repair and Python provisioning. See [setup/README.md](setup/README.md). Native shortcuts open the installed `sc.py`. Version lookup remains side-effect free: `python3 sc.py --version` (Unix), `py -3 sc.py --version` (Windows).
+Platform-specific setup scripts under `setup/` remain available for explicit installation, dependency repair and Python provisioning. See [setup/README.md](setup/README.md). Native shortcuts open the installed `sc.py`. Version lookup remains side-effect free: `python3 sc.py --version` (Unix), `py -3 sc.py --version` (Windows). `python3 sc.py --help` lists the options and does nothing else.
 
 **Cross-platform status:** Linux, macOS and Windows have automated setup and installed-wheel contracts. What is measured per system is in [platform status](docs/PLATFORM_STATUS.md). Physical receiver and packaged-install acceptance remain separate.
 

@@ -152,6 +152,9 @@ def _main() -> int:
         # update outcome remains visible after the GUI exits.
         import update_installed
         return update_installed.main(sys.argv[2:])
+    import cli_help
+    if cli_help.wanted(sys.argv[1:]):  # commands with their own help returned above
+        return cli_help.show("smoothcast")
     if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
         print("Refusing to start the SmoothCast service from pytest; only portable tests run there.",
               file=sys.stderr)
