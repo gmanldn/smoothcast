@@ -63,7 +63,8 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
     """The standalone screen page. ``client_schema`` and ``client_build`` are the room's
     current page identity: joining is a browser write, and the room refuses browser
     writes that do not say which build they came from."""
-    import portal_screen_sing  # first use: keep it off the start-up import path
+    import portal_screen_sing  # first use: keep these off the start-up import path
+    import portal_screen_song
     return (_SCREEN_HTML.replace("/*KARAOKE_JS*/\n", portal_screen_karaoke_js.KARAOKE_JS)
             .replace("/*KARAOKE_CSS*/\n", portal_screen_karaoke_js.CSS + portal_screen_sing.CSS)
             .replace("<!--KARAOKE_VIEW-->", portal_screen_karaoke_js.VIEW)
@@ -71,6 +72,7 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
             .replace("<!--KARAOKE_PANEL-->", portal_screen_karaoke_js.PANEL)
             .replace("<!--SING_LANE-->", portal_screen_sing.LANE)
             .replace("<!--SING_PANEL-->", portal_screen_sing.PANEL)
+            .replace("<!--SONG_PANEL-->", portal_screen_song.PANEL)
             .replace("/*PREPARE_JS*/\n", portal_screen_prepare_js.PREPARE_JS)
             .replace("__MIMES__", KNOWN_MIMES_JS)
             .replace("__SC_SCREEN_SCHEMA__", str(int(client_schema)))
@@ -85,7 +87,7 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
             .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
             .replace("/*STANDALONE_BUTTONS*/", STANDALONE_BUTTON_CSS)
             .replace("<!--SING_CARD-->", portal_screen_sing.CARD)
-            .replace("</body></html>", portal_screen_sing.SCRIPT + portal_screen_captions.PART + "</body></html>")).encode("utf-8")
+            .replace("</body></html>", portal_screen_song.SCRIPT + portal_screen_sing.SCRIPT + portal_screen_captions.PART + "</body></html>")).encode("utf-8")
 
 
 def panel_html() -> str:
@@ -296,6 +298,7 @@ async function loop(){
       if(failures){failures=0;banner("");if(!current)setSlate(READY,"ok")}
       if(d.resync){seq=d.resync.from;stopPlayback()}
       for(const o of d.orders){if(o.seq>seq){seq=o.seq;apply(o)}}
+      globalThis.scSongOrder?.(d.karaoke);
       slateLayout(d.queue_empty)
     }catch(err){
       if(err.status===401||err.status===403){polling=false;return relogin()}
@@ -366,6 +369,7 @@ function report(force,ack){
   slot.lastReport=now;slot.lastState=s;slot.ended=s==="ended";
   const body={state:s,position:position(),duration:(current&&current.duration)||(isFinite(video.duration)&&!transcoded?video.duration:0),volume:Math.round(video.volume*100),play_seq:playSeq};
   if(s==="error")body.error=errorText();
+  const song=globalThis.scSongReport?.();if(song)body.karaoke=song;
   if(s==="ended"||s==="error"){
     // A terminal transition supersedes progress but must reach the room
     // in order, even when a previous POST is still waiting for a reply.
@@ -520,6 +524,9 @@ _PANEL_HTML = r"""
 #screensList .state-error{color:var(--danger)}
 #screensList li[aria-busy="true"] button{cursor:wait}
 #screensList button[aria-disabled="true"]{opacity:.65}
+#screensList .screen-song{grid-column:1/-1;width:100%}
+#screensList .screen-song .queue-actions{align-items:center;margin-bottom:var(--sc-space-xs)}
+#screensList .screen-song output{flex:2 1 auto;text-align:center}
 #tvCodeForm{margin-top:var(--sc-space-lg)}
 #tvCodeForm .queue-actions{align-items:center;justify-content:flex-start}
 #tvCode{width:9em;min-height:44px;letter-spacing:.15em}
@@ -566,7 +573,56 @@ _PANEL_HTML = r"""
       })()]);
       if(owns())msg.textContent=name+": command received; checking its state.";
     }catch(err){if(owns())msg.textContent=err.message||"No confirmation. Check the screen state before trying again."}
-    finally{clearTimeout(timer);if(pendingScreenCommands.get(key)===command){pendingScreenCommands.delete(key);refreshScreenPending(key)}}
+    finally{clearTimeout(timer);if(pendingScreenCommands.get(key)===command){pendingScreenCommands.delete(key);refreshScreenPending(key);sendSong(key)}}
+  }
+  // A remote for the song on a screen. The screen says what it can change (sc.karaoke.can).
+  const KARAOKE={
+    words:{least:-5,most:5,step:.25,usual:0,labels:["Words sooner","Words later"],say:v=>v?Math.abs(v)+" s "+(v>0?"later":"sooner"):"Words as written"},
+    speed:{least:.5,most:1.5,step:.05,usual:1,labels:["Slower","Faster"],say:v=>v===1?"Normal speed":Math.round(100*v)+" % speed"},
+    key:{least:-6,most:6,step:1,usual:0,labels:["Lower key","Higher key"],say:v=>v?Math.abs(v)+(Math.abs(v)===1?" semitone ":" semitones ")+(v>0?"higher":"lower"):"Own key"},
+    voice:{least:0,most:100,step:20,usual:100,labels:["Quieter singer","Louder singer"],say:v=>"Singer "+v+" %"}};
+  const wishes=new Map();      // presses not sent yet: the newest value of each setting counts
+  const sent=new Map();        // sent, but not yet in what the room says: a next press goes on from there
+  function sendSong(key){
+    const wish=wishes.get(key);
+    if(!wish||pendingScreenCommands.get(key)?.session===csrf)return;
+    wishes.delete(key);sent.set(key,{at:Date.now(),values:{...sent.get(key)?.values,...wish}});void send(key,{action:"karaoke",value:wish});
+  }
+  const songValue=(key,name)=>wishes.get(key)?.[name]??sent.get(key)?.values[name]??screenById.get(key)?.karaoke?.[name]??KARAOKE[name].usual;
+  function makeSong(key){
+    const box=el("details","help screen-song"),row=el("div","queue-actions"),again=el("button","secondary tiny","Start again"),next=el("button","secondary tiny","Next song");
+    again.type=next.type="button";
+    again.addEventListener("click",()=>void send(key,{action:"seek",value:0}));
+    next.addEventListener("click",()=>{const after=songAfter(key);if(after)void send(key,{action:"play",item:String(after.id),follow:true})});
+    row.append(again,next);box.append(el("summary","","Song controls"),row);
+    for(const [name,rule] of Object.entries(KARAOKE)){
+      const group=el("div","queue-actions"),shown=el("output");group.dataset.setting=name;group.setAttribute("role","group");
+      const press=(label,by)=>{
+        const button=el("button","secondary tiny",label);button.type="button";
+        button.addEventListener("click",()=>{
+          const value=Math.min(rule.most,Math.max(rule.least,Math.round(100*(songValue(key,name)+by))/100));
+          wishes.set(key,{...wishes.get(key),[name]:value});shown.textContent=rule.say(value);sendSong(key);
+        });
+        return button;
+      };
+      group.append(press(rule.labels[0],-rule.step),shown,press(rule.labels[1],rule.step));box.append(group);
+    }
+    return box;
+  }
+  function songAfter(key){const at=items.findIndex(q=>String(q.id)===screenById.get(key)?.item);return at<0?null:items[at+1]||null}
+  function updateSong(box,sc){
+    const key=String(sc.id),can=sc.karaoke?.can;
+    box.hidden=!sc.ready||!sc.item||!can;if(box.hidden)return;
+    const last=sent.get(key);
+    if(last&&(Date.now()-last.at>4000||Object.entries(last.values).every(([name,value])=>sc.karaoke[name]===value)))sent.delete(key);
+    const [,row,...groups]=box.children;
+    row.children[0].setAttribute("aria-label","Start again on "+sc.name);
+    row.children[1].disabled=!songAfter(key);row.children[1].setAttribute("aria-label","Play the next song on "+sc.name);
+    for(const group of groups){
+      const name=group.dataset.setting,rule=KARAOKE[name];group.hidden=!can.includes(name);
+      group.setAttribute("aria-label",rule.labels.join(" or ")+" on "+sc.name);
+      const text=rule.say(songValue(key,name));if(group.children[1].textContent!==text)group.children[1].textContent=text;
+    }
   }
   function updateScreenPlayButton(play,pick,ready){play.disabled=!ready||!pick.value}
   const label={idle:"Ready",loading:"Loading",playing:"Playing",paused:"Paused",buffering:"Buffering",ended:"Finished",error:"Problem"};
@@ -607,7 +663,7 @@ _PANEL_HTML = r"""
       const current=screenById.get(key);
       if(current?.ready&&current.item)void send(key,{action:"stop"});
     });
-    actions.append(pick,play,toggle,stop);li.append(box,actions);
+    actions.append(pick,play,toggle,stop);li.append(box,actions,makeSong(key));
     return li;
   }
   function updateScreenRow(li,sc){
@@ -638,6 +694,7 @@ _PANEL_HTML = r"""
     stop.setAttribute("aria-label","Stop playback on "+sc.name);
     stop.disabled=!sc.item||!sc.ready;
     markScreenPending(li,key);
+    if(li.children[2])updateSong(li.children[2],sc);
   }
   window.scRenderScreens=function(s){
     const screens=Array.isArray(s.screens)?s.screens:[];items=Array.isArray(s.queue)?s.queue:[];

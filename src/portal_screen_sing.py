@@ -22,7 +22,6 @@ html[data-sc-lane] #audioTitle{display:none}
 #singPanel meter{width:100%;height:14px}
 #singPanel summary{min-height:44px;display:flex;align-items:center;font-weight:650;cursor:pointer}
 #singPanel summary::before{content:"▸";width:1.2em}#singPanel [open]>summary::before{content:"▾"}
-#singPanel .row{align-items:center}
 #singPanel .even>button{flex:1 1 auto}
 #singCard{position:absolute;z-index:42;inset:0;margin:auto;width:min(30rem,calc(100% - 28px));height:max-content;max-height:calc(100% - 28px);overflow:auto;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:var(--sc-radius-lg);padding:var(--sc-space-lg);text-align:center}
 #singCard h2{margin:0;font-size:1.1rem}
@@ -38,6 +37,7 @@ PANEL = r"""<section id="singPanel" aria-labelledby="singHeading"><h3 id="singHe
 <div id="singMore" hidden><meter id="singLevel" min="0" max="1" high="0.92" optimum="0.5" aria-label="How loud the microphone is"></meter>
 <label for="singInput">Microphone or line-in</label><select id="singInput"></select>
 <div id="singChannels" hidden><label for="singChannel">Use input</label><select id="singChannel"><option value="both">1 and 2 together</option><option value="0">1 (left)</option><option value="1">2 (right)</option></select></div>
+<p id="singDeaf" hidden>This browser cannot tell the loudspeaker from your voice. Sing with headphones, or the recording may score for you.</p>
 <p id="singDelay"></p>
 <div class="row"><button class="ghost" id="singMeasure" type="button">Measure the delay</button><button class="ghost" id="singSooner" type="button" aria-label="Score me 20 milliseconds sooner">−20 ms</button><button class="ghost" id="singLater" type="button" aria-label="Score me 20 milliseconds later">+20 ms</button></div>
 <label id="singKeyName">I sing in another key</label><div class="row" role="group" aria-labelledby="singKeyName"><button class="ghost" id="singLower" type="button">Lower</button><output id="singKey" aria-live="polite">Same key</output><button class="ghost" id="singHigher" type="button">Higher</button></div>
@@ -107,17 +107,18 @@ function singScore(rows,marks,melody){
   return {lines,percent:heard?Math.round(100*hits/heard):null};
 }
 // What reaches the microphone in the music between the lines is the loudspeaker, always about the same
-// share of what is played. People hum and breathe there too, but a voice comes and goes: a share that
-// is not steady is not believed. It tells a silent singer from the recording's own voice.
-function singLeak(share=0){
-  const seen=[];
+// share of what is played. It tells a silent singer from the recording's own voice. People hum and
+// breathe there too, but a voice comes and goes: where the share is not steady, its low side is the
+// loudspeaker. Until a second of such music was heard, share is null and nothing can be judged.
+function singLeak(){
+  const seen=[];let share=null;
   return {
     learn(heard,played){
       if(played<.002)return;
       seen.push(heard/played);if(seen.length>200)seen.shift();
       if(seen.length<50||seen.length%10)return;
       const [low,usual,middle]=(one=>[.2,.35,.5].map(part=>one[Math.floor(one.length*part)]))([...seen].sort((a,b)=>a-b));
-      if(middle<=2*low||middle<.003)share=usual;
+      if(middle<=2*low||middle<.003)share=usual;else share??=low;
     },
     share:()=>share,
     only:(heard,played)=>share>0&&heard<1.6*share*played,
@@ -152,14 +153,18 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
   const secure=window.isSecureContext&&navigator.mediaDevices?.getUserMedia&&window.AudioContext;
   if(!secure){
     mic.disabled=true;
-    const where=$("singWhere"),plain="Browsers give the microphone only to a safe address. It works on the SmoothCast computer at "+location.protocol+"//localhost"+
-      (location.port?":"+location.port:"")+"/screen, and on phones once the host switches on HTTPS in Settings.";
+    const where=$("singWhere");
     // The host can switch HTTPS on at any time, so the room is asked each time the panel opens.
     const look=async()=>{
-      let link="";try{link=(await requestJSON("/join-info.json",{credentials:"same-origin",cache:"no-store"})).secure_url||""}catch(_){}
-      where.hidden=false;where.textContent=window.isSecureContext?"This browser cannot use a microphone.":plain;
-      if(!link||window.isSecureContext)return;
-      const open=document.createElement("a");open.href=link+"screen";open.textContent="Open this screen at the room's safe address";
+      let room={};try{room=await requestJSON("/join-info.json",{credentials:"same-origin",cache:"no-store"})}catch(_){}
+      where.hidden=false;
+      if(window.isSecureContext){where.textContent="This browser cannot use a microphone.";return}
+      if(!room.secure_url){
+        where.textContent="Browsers give the microphone only to a safe address. It works "+
+          (room.local_url?"on the SmoothCast computer at "+room.local_url+"screen, and on phones ":"")+"once the host switches on HTTPS in Settings.";
+        return;
+      }
+      const open=document.createElement("a");open.href=room.secure_url+"screen";open.textContent="Open this screen at the room's safe address";
       where.replaceChildren("The microphone does not work at this address. ",open," and sign in again to sing there.");
     };
     $("karaokeOpen").addEventListener("click",()=>void look());
@@ -180,8 +185,10 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
     const now=delay(),booth=kept.booths?.[boothPair()];
     $("singDelay").textContent="Your sound arrives "+Math.round(1000*now.seconds)+" ms after the song"+
       (now.measured?" with this microphone. The score allows for it.":" (a guess). Measure it once for a fair score.");
-    $("singHearDelay").textContent=booth!==undefined?"You hear yourself about "+Math.round(1000*booth)+" ms late (measured).":
-      run?.booth?"The browser reckons that you hear yourself "+Math.round(1000*(run.context.baseLatency+(run.context.outputLatency||0)+reported()))+" ms late. Measure the delay to be sure.":"";
+    const late=booth??(run?.booth?run.context.baseLatency+(run.context.outputLatency||0)+reported():0);
+    $("singHearDelay").textContent=!late?"":"You hear yourself about "+Math.round(1000*late)+" ms late"+
+      (booth!==undefined?" (measured).":" (the browser's guess; measure the delay to be sure).")+
+      (late>.03?" More than about 30 ms is hard to sing with. If your audio interface has direct monitoring, use that and leave this off.":"");
   }
   function setDelay(seconds){keep({delays:{...kept.delays,[pair()]:Math.max(-.2,Math.min(1,seconds))}});showDelay()}
 
@@ -190,7 +197,6 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
   function off(text=""){
     asking++;const old=run;hearing(false);run=null;
     if(old){
-      keep({leaks:{...kept.leaks,[old.device+"|"+(video.sinkId||"")]:old.leak.share()}});
       clearInterval(old.timer);cancelAnimationFrame(old.frame);old.click?.player.pause();release(old.stream);release(old.song?.mediaStream);void old.context.close().catch(()=>{});
     }
     mic.textContent="Use the microphone";mic.setAttribute("aria-pressed","false");
@@ -213,9 +219,9 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
       off(problems[error.name]||"The microphone could not be started. Press again to try once more.");return;
     }
     const track=stream.getAudioTracks()[0],settings=track.getSettings();
-    run={stream,track,context,source:context.createMediaStreamSource(stream),device:settings.deviceId||"",level:0,noise:.02,played:[],shown:0};
+    run={stream,track,context,source:context.createMediaStreamSource(stream),device:settings.deviceId||"",level:0,noise:.02,leak:singLeak(),played:[],shown:0};
     track.addEventListener("ended",()=>{if(run?.track===track)off("The microphone was unplugged or taken away. Press to use the microphone again.")});
-    run.leak=singLeak(kept.leaks?.[pair()]);wire();hearSong();
+    wire();hearSong();
     mic.textContent="Turn the microphone off";mic.setAttribute("aria-pressed","true");$("singMore").hidden=false;
     say("The microphone is on. Nothing is recorded or sent.");
     run.timer=setInterval(listen,20);
@@ -248,7 +254,7 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
       if(stream?.getAudioTracks().length){run.song=run.context.createMediaStreamSource(stream);run.songLevel=band(run.song)}
     }catch(_){}
     if(run.booth)booth();
-    $("singBlendBox").hidden=!run.song;
+    $("singBlendBox").hidden=!run.song;$("singDeaf").hidden=Boolean(video.captureStream);
   }
   async function devices(){
     const list=await navigator.mediaDevices.enumerateDevices().catch(()=>[]);if(!run)return;
@@ -322,12 +328,12 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
     // The middle of what was just heard belongs to this moment of the song.
     const sung=at-rate*(late+samples.length/2/context.sampleRate),step=melody?Math.round(sung/melody.hop):-1;
     if(melody&&moving&&step>=0&&!melody.hz.slice(Math.max(0,step-20),step+21).some(hz=>hz>0))run.leak.learn(level,played);
-    const only=moving&&run.leak.only(level,played);
+    const only=moving&&run.leak.only(level,played),unsure=moving&&played>.002&&run.leak.share()===null;
     const hz=only?0:karaokeVoice(samples,context.sampleRate,Math.max(SING_SMALLEST,run.noise*1.8))?.hz||0;
-    if(moving&&marks&&step>=0&&step<marks.length)judge(step,hz,wall,rate);else before=null;
+    if(moving&&!unsure&&marks&&step>=0&&step<marks.length)judge(step,hz,wall,rate);else before=null;
     const want=melody&&step>=0?singWanted(melody,step,hz,shift()):0;
     trace.push({t:sung,hz,want});while(trace.length>400||trace[0].t<sung-12||trace[0].t>sung+1)trace.shift();
-    if(wall-run.shown>.16){run.shown=wall;describe(hz,want,only,moving)}
+    if(wall-run.shown>.16){run.shown=wall;describe(hz,want,only,moving,unsure)}
   }
   const shift=()=>key+(globalThis.scSongKey||0);
   function judge(step,hz,wall,rate){
@@ -348,9 +354,10 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
     }
   }
   function tell(text){if(nowText.textContent!==text)nowText.textContent=text}
-  function describe(hz,want,only,moving){
+  function describe(hz,want,only,moving,unsure){
     const note=hz?karaokePitchNote(hz):null,name=note?note.note:"";
     if(only&&want)return tell("Mic on · only the loudspeaker is heard");
+    if(unsure&&want)return tell("Listening to the room · the score starts after the next music without singing");
     if(!note)return tell(want?"Mic on · no clear note":"Mic on");
     if(!melody)return tell(name+" · "+singNoteWords(note.cents)+" · no melody for this song, so no score");
     if(!moving||!want)return tell(name+(moving?" · music":" · "+singNoteWords(note.cents)));
@@ -491,6 +498,8 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
   window.addEventListener("pagehide",()=>off());
   video.addEventListener("loadedmetadata",sync);
   video.addEventListener("playing",hearSong);
+  // Back at the beginning is a new try.
+  video.addEventListener("seeked",()=>{if(marks&&position()<1){marks.fill(-1);marks.ahead=-1;entries=[];before=null}});
   video.addEventListener("ended",()=>{sync();if(run&&marks)card()});
   setInterval(sync,250);
   globalThis.scSingReport=report;

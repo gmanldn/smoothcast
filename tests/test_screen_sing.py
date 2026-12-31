@@ -82,16 +82,20 @@ def test_the_loudspeaker_is_told_from_a_singer():
     node(r"""
 const leak=singLeak();
 assert.equal(leak.only(.001,.3),false);
-for(let i=0;i<30;i++)leak.learn(.5,0);
-assert.equal(leak.share(),0);
+for(let i=0;i<90;i++)leak.learn(.5,0);
+for(let i=0;i<49;i++)leak.learn(.03,.3);
+assert.equal(leak.share(),null);
 for(let i=0;i<120;i++)leak.learn(.03+.002*(i%5),.3);
 assert.ok(leak.only(.035,.3));assert.ok(leak.only(.01,.1));
 assert.equal(leak.only(.2,.3),false);assert.equal(leak.only(.02,0),false);
 // Somebody who hums between the lines is not taken for the loudspeaker, and does not undo what is known.
 const known=leak.share(),hums=singLeak();
-for(let i=0;i<200;i++)for(const one of [leak,hums])one.learn(i%40<22?.2+.001*(i%7):.001,.3);
-assert.equal(hums.share(),0);assert.ok(Math.abs(leak.share()-known)<.01);
-assert.ok(singLeak(known).only(.035,.3));
+for(let i=0;i<200;i++)for(const one of [leak,hums])one.learn(i%40<22?.2+.001*(i%7):.03,.3);
+assert.ok(Math.abs(leak.share()-known)<.02);
+assert.ok(hums.only(.03,.3));assert.equal(hums.only(.2,.3),false);
+const headphones=singLeak();
+for(let i=0;i<60;i++)headphones.learn(0,.3);
+assert.equal(headphones.share(),0);assert.equal(headphones.only(0,.3),false);
 """)
 
 
