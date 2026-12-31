@@ -1,7 +1,7 @@
 """A film's own subtitles for the room's web players: the list, the words, the first choice."""
 import json
+import os
 import subprocess
-import time
 
 import pytest
 
@@ -70,8 +70,9 @@ def test_a_changed_file_is_read_again_and_a_missing_track_is_refused(films, film
     try:
         german = next(row["id"] for row in ready(lambda: films.tracks(film)) if row["language"] == "deu")
         assert json.loads(ready(lambda: films.cues(film, german)))[1][2] == "Two lines\nof text"
-        time.sleep(0.02)                                 # file times are what tells one version from the next
+        before = beside.stat().st_mtime_ns
         beside.write_text(SRT.replace("Two", "Drei"), encoding="utf-8")
+        os.utime(beside, ns=(before + 10**9, before + 10**9))    # file times are what tells one version from the next
         assert json.loads(ready(lambda: films.cues(film, german)))[1][2] == "Drei lines\nof text"
     finally:
         beside.unlink()
@@ -113,7 +114,8 @@ def test_top_lines_in_webvtt_and_entities():
 
 def test_a_closed_room_reads_no_more_films():
     service = portal_local_preview_http.Renditions()
-    assert service.subtitles() is service.subtitles()
+    first = service.subtitles()
+    assert first is not None and service.subtitles() is first
     service.close()
     assert service.subtitles() is None
 

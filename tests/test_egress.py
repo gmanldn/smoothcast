@@ -195,7 +195,8 @@ FAMILY_REASONS = {
     "setup/bootstrap.py": "one-shot developer/installer bootstrap, not a user-directed runtime fetcher: fixed Homebrew URL verified against a pinned SHA-256, and fixed msys2 release URLs from the GitHub API checked against the published .sha256 (no user-supplied URL; audited #2890)",
     "setup/auto_update.py": "updater verdict fetch: routed through managed_fetch.default_open, official hosts only (#2890)",
 }
-MIGRATED = {"house_fetch.py", "mesh_files.py", "mesh_library.py", "lan_guard.py", "mesh_model.py", "link_egress.py"}
+MIGRATED = {"house_fetch.py", "mesh_files.py", "mesh_library.py", "lan_guard.py", "mesh_model.py", "link_egress.py",
+            "media_servers_http.py"}
 
 
 def test_every_fetcher_is_migrated_or_documented():
