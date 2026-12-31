@@ -42,7 +42,7 @@ html[data-sc-lyrics] #audioTitle{font-size:clamp(1rem,2.6vh,1.6rem);font-weight:
 #karaokePanel{position:absolute;z-index:41;right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));width:min(24rem,calc(100% - 28px));max-height:calc(100% - 28px);overflow:auto;overscroll-behavior:contain;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:var(--sc-radius-lg);padding:var(--sc-space-lg)}
 #karaokePanel :is(h2,h3){margin:0;font-size:1.1rem}
 #karaokePanel h3{margin:var(--sc-space-lg) 0 var(--sc-space-xs);font-size:.95rem}
-#karaokePanel .row{display:flex;flex-wrap:wrap;gap:var(--sc-space-xs)}
+#karaokePanel .row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-xs)}
 #karaokePanel .foot{display:flex;justify-content:flex-end;margin-top:var(--sc-space-lg)}
 #karaokePanel label{margin:var(--sc-space-sm) 0 4px}
 #karaokePitchGuide{width:7rem;max-width:100%}
@@ -70,7 +70,7 @@ PANEL = r"""<section id="karaokePanel" aria-labelledby="karaokeHeading" hidden><
 <!--PREPARE_PANEL--><input type="file" id="karaokeFile" accept=".lrc,text/plain" hidden>
 <div id="karaokeControls" hidden><h3>When the words show</h3><div class="row"><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeAlign" type="button" title="Align the next displayed lyric to this exact playback position (within five seconds)">Align next line</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeSave" type="button" title="Download a separate LRC copy with the corrected line and word timings">Save timing…</button></div>
 <h3>On the screen</h3><div class="row"><button class="ghost" id="karaokeCadenceToggle" type="button" aria-pressed="true" title="Show or hide the lyric timing ball; word timing is used only when supplied in the lyric file">Timing ball</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div></div>
-<!--SING_PANEL--><h3>Practise one note</h3><div class="row"><button class="ghost" id="karaokePitchToggle" type="button" title="Use this browser’s microphone for local pitch analysis only; no recording or monitoring">Pitch tuner…</button></div><label id="karaokePitchReference" hidden>Guide Hz <input id="karaokePitchGuide" type="number" min="75" max="1000" step="0.1" placeholder="Auto note" title="Optional fixed reference frequency, not the song melody"></label><div id="karaokePitchView" hidden><output id="karaokePitchReadout" aria-label="Estimated live vocal pitch"></output></div><span id="karaokePitchStatus" role="status" hidden></span>
+<!--SONG_PANEL--><!--SING_PANEL--><h3>Practise one note</h3><div class="row"><button class="ghost" id="karaokePitchToggle" type="button" title="Use this browser’s microphone for local pitch analysis only; no recording or monitoring">Pitch tuner…</button></div><label id="karaokePitchReference" hidden>Guide Hz <input id="karaokePitchGuide" type="number" min="75" max="1000" step="0.1" placeholder="Auto note" title="Optional fixed reference frequency, not the song melody"></label><div id="karaokePitchView" hidden><output id="karaokePitchReadout" aria-label="Estimated live vocal pitch"></output></div><span id="karaokePitchStatus" role="status" hidden></span>
 <div class="foot"><button class="ghost" id="karaokeDone" type="button">Done</button></div></section>"""
 
 KARAOKE_JS = r"""// #9594: timed lyrics on this screen. Never guess vocal timing.
@@ -379,6 +379,7 @@ function karaokeCadence(lines,pos,delay){
     }catch(_){if(ticket===revision&&current===track&&csrf===token)message("Could not read the lyric file.")}
   });
   function setDelay(value){sync();if(!lines.length)return;delay=Math.max(-5,Math.min(5,value));message("Lyrics timing: "+(delay>0?"+":"")+delay.toFixed(2)+" s");sync();globalThis.scKaraokeTimingChanged?.(delay)}
+  globalThis.scKaraokeDelay=setDelay;
   function nudge(delta){setDelay(delay+delta)}
   $("karaokeEarlier").addEventListener("click",e=>{e.stopPropagation();nudge(-0.25)});
   $("karaokeLater").addEventListener("click",e=>{e.stopPropagation();nudge(0.25)});
