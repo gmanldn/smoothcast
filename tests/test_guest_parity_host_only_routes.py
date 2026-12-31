@@ -30,6 +30,7 @@ HOST_ONLY = {
     ("/api/settings/magnets", "post"): "host addons (addresses can carry a key) and tracker policy (#7615, #9462)",
     ("/api/settings/tmdb", "get"): "optional TMDB key: write-only credential, only its yes/no state is readable",
     ("/api/settings/tmdb", "post"): "optional TMDB key: write-only credential set by the host",
+    ("/api/settings/servers", "post"): "the home media servers' addresses and sign-ins; guests only list the films",
     ("/api/flows", "get"): "peer addresses of recent media flows",
     ("/api/survey", "post"): "host survey submission for this machine",
 }

@@ -6211,6 +6211,10 @@ from portal_find_sources_js import JS as FIND_SOURCES_JS
 
 JS += FIND_SOURCES_JS  # #10133
 
+from portal_media_servers_js import JS as MEDIA_SERVERS_JS
+
+JS += MEDIA_SERVERS_JS  # #493
+
 from portal_page_update_js import JS as UPDATE_JS
 
 JS += UPDATE_JS

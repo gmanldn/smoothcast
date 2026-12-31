@@ -995,6 +995,11 @@ from portal_page_update_details_js import CSS as UPDATE_DETAILS_CSS  # noqa: E40
 
 CSS += UPDATE_DETAILS_CSS
 
+# Films from the home's own media servers (#493).
+from portal_media_servers_js import CSS as MEDIA_SERVERS_CSS
+
+CSS += MEDIA_SERVERS_CSS
+
 # Live front page layout (#3983, #3985): its own module, appended last (#4123).
 from portal_page_live_css import LIVE_CSS  # noqa: E402
 
