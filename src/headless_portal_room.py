@@ -9,6 +9,7 @@ stops them in reverse.
 from __future__ import annotations
 
 import functools
+import os
 from typing import Any
 
 import headless_library
@@ -17,6 +18,7 @@ import headless_mesh
 import portal
 import room_presence
 import task_runtime
+import tv_apps
 
 
 def _serve(srv: Any, _scope: object) -> None:
@@ -58,3 +60,4 @@ def start(hosted, uploads_root) -> None:
                                            port=hosted.port, bind_ip=bind_ip, presence=hosted.presence,
                                            discovered=host.receivers.discovered)
     hosted.mesh.start()
+    hosted.tv_apps = tv_apps.attach(hosted, os.environ)
