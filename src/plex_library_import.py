@@ -11,6 +11,7 @@ import datetime
 import json
 import secrets
 import sqlite3
+import tempfile
 import time
 import zipfile
 import zlib
@@ -148,6 +149,9 @@ def plan(source: Path | str, library: Any, store: Store, *, people: Mapping[str,
     if not found.seen:
         report["notes"].append("This copy holds no viewing history. If Plex was running when it was copied, the "
                                f"newest history is in the file {found.file}-wal: copy that too, beside this one.")
+    if report["out"]["ratings"] > report["out"]["favourites"]:
+        report["notes"].append("Ratings are saved, but the TV apps do not show them yet: 10 out of 10 shows as a "
+                               "favourite, and those below 10 are only kept.")
     if result.lists:
         report["notes"].append("Playlists and collections are saved, but the TV apps do not show them yet.")
     for key in ("in", "out", "how"):
@@ -666,24 +670,27 @@ def is_library(source: Path) -> bool:
 
 
 @contextlib.contextmanager
-def _open_store() -> Iterator[Store]:
-    store = Store(paths.state_dir() / "tv-apps.sqlite3")
-    try:
-        yield store
-    finally:
-        store.close()
+def _open_store(*, writing: bool) -> Iterator[Store]:
+    """This computer's records; a preview before there are any uses empty ones and leaves no trace."""
+    path = paths.state_dir() / "tv-apps.sqlite3"
+    with tempfile.TemporaryDirectory(prefix="sc-plex-") as scratch:
+        store = Store(path if writing or path.exists() else Path(scratch) / path.name)
+        try:
+            yield store
+        finally:
+            store.close()
 
 
 def run(source: Path, *, apply_changes: bool = False, people: Mapping[str, str] | None = None
         ) -> tuple[dict[str, Any], Receipt | None]:
     """Plan, and on request apply, against this computer's own library and records."""
-    with _open_store() as store:
+    with _open_store(writing=apply_changes) as store:
         made = plan(source, library_index_v2.DEFAULT_DB, store, people=people)
         return made.report, apply(made) if apply_changes else None
 
 
 def undo_last() -> dict[str, Any]:
-    with _open_store() as store:
+    with _open_store(writing=False) as store:
         made = receipts(store)
         if not made:
             raise PlexLibraryError("There is no Plex import to undo")

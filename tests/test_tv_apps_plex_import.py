@@ -81,7 +81,7 @@ def test_a_family_moves_with_its_marks_places_counts_and_favourites(plex, store)
     assert store.users() == [] and made.report["changes"] == 5      # planning wrote nothing
     assert made.report["in"] == made.report["out"] == {
         "watched": 3, "views": 5, "resume": 2, "ratings": 1, "favourites": 1}
-    assert made.report["how"] == {"path": 3, "size": 1, "title": 1}
+    assert made.report["how"] == {"path": 3, "size": 1, "title": 1} and made.report["notes"] == []
     assert balanced(made.report) and json.loads(json.dumps(made.report)) == made.report
 
     receipt = move.apply(made)
@@ -194,6 +194,22 @@ def test_a_file_with_two_episodes_is_watched_only_when_both_are(plex, store):
     assert only(made.report["kept"], "Duo S01E01")["code"] == "shared" and balanced(made.report)
 
 
+def test_a_re_encoded_file_with_two_episodes_follows_the_same_rule(plex, store):
+    """Found by its title, not its size: the house's index knows only the first episode's number."""
+    show = plex.show("Duo")
+    file = (r"D:\old\Duo S01E01-E02.mkv", 900, 2600)
+    first, second = plex.episode(show, 1, 1, file), plex.episode(show, 1, 2, file)
+    plex.account(2, "Both")
+    plex.seen(first, count=1)
+    for number in (first, second):
+        plex.seen(number, 2, count=1)
+    house = [row("Duo/Season 1/duo.1x01-02.mkv", 400, 2610)]
+    made = move.plan(plex.save(), house, store)
+    move.apply(made)
+    assert store.plays(OWNER) == {} and store.play(user_id("Both"), house[0]["content_key"]).played
+    assert made.report["unmatched"] == [] and only(made.report["kept"], "Duo S01E01")["code"] == "shared"
+
+
 def test_every_version_of_a_film_gets_the_mark(plex, store):
     film = plex.item(1, "Tall", ("/m/Tall/Tall 4k.mkv", 50, 6000), ("/m/Tall/Tall sd.mkv", 40, 6001), year=2001)
     plex.seen(film, count=1)
@@ -254,6 +270,12 @@ def test_public_ids_in_folder_names_match_newer_and_older_agents(plex, store):
     plex.seen(old, count=1)
     made = move.plan(plex.save(), [row("Heat {tmdb-949}/h.mkv", 8, 101), row("Alien [imdbid-tt0078748].mkv", 9, 101)], store)
     assert made.report["how"] == {"id": 2} and made.report["out"]["watched"] == 2
+
+
+def test_a_rating_nothing_shows_yet_is_said_to_be_only_saved(plex, store):
+    plex.seen(plex.item(1, "Heat", ("/m/Heat.mkv", 1, 100), year=1995), rating=8)
+    made = move.plan(plex.save(), [row("Heat.mkv", 1, 100)], store)
+    assert made.report["out"] == {"ratings": 1} and "below 10" in made.report["notes"][0]
 
 
 def test_a_favourite_series_is_the_same_series_the_tv_apps_show(plex, store):
@@ -483,6 +505,12 @@ def test_command_line_previews_applies_and_undoes(computer, tmp_path, capsys):
     finally:
         store.close()
     assert importers.main(["plex", "--undo"]) == 1
+
+
+def test_a_preview_leaves_no_trace_on_this_computer(computer, tmp_path):
+    assert importers.main(["plex", str(computer)]) == 0
+    assert importers.main(["plex", "--undo"]) == 1
+    assert not (tmp_path / "state").exists()
 
 
 def test_an_uploaded_database_gives_the_usual_counts_and_the_full_report(computer):
