@@ -27,6 +27,10 @@ WRONG_CODES, WRONG_WINDOW = 5, 60.0
 class Refused(Exception):
     """An approval that did not happen, in words for the person who typed the code."""
 
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status, self.message = status, message      # what the room's route answers with
+
 
 @dataclass
 class Asked:
@@ -78,23 +82,23 @@ class QuickConnect:
         """TVs waiting, newest first. Never the codes: those are read off the TV."""
         with self._lock:
             self._expire()
-            return [{"device": a.app["device"], "app": a.app["client"], "expires": round(LASTS - (self._clock() - a.at))}
+            return [{"device": a.app["device"][:60], "app": a.app["client"][:60], "expires": round(LASTS - (self._clock() - a.at))}
                     for a in sorted(self._asked.values(), key=lambda a: a.at, reverse=True) if not a.name]
 
     def approve(self, code: object, name: object) -> dict[str, str]:
         """Sign the TV showing ``code`` in as ``name``; returns what was signed in."""
         person, digits = clean_name(name), "".join(str(code or "")[:32].split())
         if not person:
-            raise Refused("Type a name for this TV to use.")
+            raise Refused(400, "Type a name for this TV to use.")
         with self._lock:
             self._expire()
             now = self._clock()
             if len(self._wrong) == WRONG_CODES and now - self._wrong[0] < WRONG_WINDOW:
-                raise Refused("Too many wrong codes. Wait a minute, then try again.")
+                raise Refused(429, "Too many wrong codes. Wait a minute, then try again.")
             found = next((a for a in self._asked.values() if a.code == digits and not a.name), None)
             if found is None:
                 self._wrong.append(now)
-                raise Refused("No TV is showing that code. Check it, or ask the TV for a new one.")
+                raise Refused(404, "No TV is showing that code. Check it, or ask the TV for a new one.")
             found.name, found.at = person, now
             return {"device": found.app["device"], "app": found.app["client"], "name": person}
 
