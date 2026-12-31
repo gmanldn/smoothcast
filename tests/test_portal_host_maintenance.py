@@ -9,6 +9,8 @@ import portal_host_maintenance as hm
 
 
 class _Handler:
+    headers = {"Content-Type": "application/json"}
+
     def __init__(self, host=True):
         self.server = SimpleNamespace(session_key_is_host=lambda key: host,
                                       _session_key=lambda token: "k")

@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 
 DB_NAME = "com.plexapp.plugins.library.db"
+GB = 10 ** 9
 AT = 1_700_000_000                              # when things were watched, unless a test says otherwise
 SCHEMA = """
 CREATE TABLE "accounts" ("id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "name" varchar(255), "created_at" dt_integer(8));
@@ -138,3 +139,38 @@ def row(rel_path, size, duration, **columns):
                                          else {})
     entry["content_key"] = "qh:" + f"{abs(hash((rel_path, size))):032x}"[-32:]
     return {**entry, **columns}
+
+
+def home(plex):
+    """A family's Plex on Windows, and this house's files, reorganised since."""
+    plex.account(77, "Kid")                     # a managed user: an account with no plex.tv sign-in
+    heat = plex.item(1, "Heat", (r"D:\Films\Heat (1995)\Heat.1995.mkv", 9 * GB, 10200), year=1995)
+    alien = plex.item(1, "Alien", (r"D:\Films\Alien (1979)\Alien.mkv", 8 * GB, 7000), year=1979)
+    show = plex.show("The Wire", year=2002)
+    one = plex.episode(show, 1, 1, (r"\\nas\tv\The Wire\Season 1\The.Wire.S01E01.mkv", 2 * GB, 3700), title="The Target")
+    two = plex.episode(show, 1, 2, (r"\\nas\tv\The Wire\Season 1\The.Wire.S01E02.mkv", 2 * GB + 1, 3500))
+    plex.item(1, "Never Seen", (r"D:\Films\Never.mkv", 5, 100), year=2000)
+    plex.seen(heat, count=3, rating=10)
+    plex.seen(alien, at=1234.5)
+    plex.seen(one, 77, count=1)
+    plex.seen(two, 77, at=600)
+    plex.seen(heat, 77, count=1)
+    house = [row("Heat (1995)/Heat.1995.mkv", 9 * GB, 10200.2), row("sci-fi/a.mkv", 8 * GB, 7000),
+             row("The Wire/S1/The Wire - 1x01.mkv", GB, 3700.4), row("The Wire/Season 1/The.Wire.S01E02.mkv", GB, 3500)]
+    return house
+
+
+def install(monkeypatch, folder, house):
+    """Make ``house`` this computer's library index, with its own empty state and cache folders."""
+    import library_index_v2
+    import paths
+    index = folder / "library.sqlite3"
+    db = library_index_v2._open(index)
+    columns = library_index_v2.ENTRY_COLUMNS
+    db.executemany(f"INSERT INTO entries({','.join(columns)},updated_seq) VALUES ({','.join('?' * len(columns))},1)",
+                   [tuple(r[c] for c in columns) for r in ({**r, "ino": "1"} for r in house)])
+    db.commit()
+    db.close()
+    monkeypatch.setattr(library_index_v2, "DEFAULT_DB", index)
+    monkeypatch.setattr(paths, "state_dir", lambda: folder / "state")
+    monkeypatch.setattr(paths, "cache_dir", lambda: folder / "cache")

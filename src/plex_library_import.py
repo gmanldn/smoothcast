@@ -16,7 +16,7 @@ import time
 import zipfile
 import zlib
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -51,6 +51,13 @@ SCHEMA = (
 )
 SHOWN = ("plays", "lists")                      # what a person would call a change
 KEYS = {"users": ("id",), "plays": ("user_id", "item"), "plex_seen": ("user_id", "item"), "lists": ("id",)}
+
+
+Tell = Callable[[str, "float | None"], None]    # what is happening now, and how far along it is from 0 to 1
+
+
+def _quiet(_stage: str, _share: float | None) -> None:
+    pass
 
 
 @dataclass(frozen=True)
@@ -109,10 +116,14 @@ class Receipt:
 
 
 # -- planning ------------------------------------------------------------
-def plan(source: Path | str, library: Any, store: Store, *, people: Mapping[str, str] | None = None) -> Plan:
+def plan(source: Path | str, library: Any, store: Store, *, people: Mapping[str, str] | None = None,
+         scratch: Path | None = None, tell: Tell = _quiet) -> Plan:
     """``library`` is the live indexer, the index file's path, or its rows. ``people`` names a Plex person
-    (by name or account number) as somebody in this house; an empty name leaves them out."""
-    found = plex.read(Path(source))
+    (by name or account number) as somebody in this house; an empty name leaves them out. ``tell`` hears
+    about progress, and stops the work by raising."""
+    tell("reading", None)
+    found = plex.read(Path(source), scratch)
+    tell("matching", 0.0)
     house = House(_house_rows(library), twins(found.items.values(), plex.SHOW))
     if not house.count:
         raise PlexLibraryError("This house has no films or series yet. Add the folders in SmoothCast and let it "
@@ -122,10 +133,12 @@ def plan(source: Path | str, library: Any, store: Store, *, people: Mapping[str,
     by_account = {row["account"]: row for row in rows}
     report: dict[str, Any] = {
         "file": found.file, "newest": _date(max((s.last or 0 for s in found.seen), default=0)),
-        "people": rows, "in": Counter(), "out": Counter(), "how": Counter(), "unmatched": [], "kept": [],
+        "people": rows, "house": [user.name for user in store.users()], "in": Counter(), "out": Counter(), "how": Counter(), "unmatched": [], "kept": [],
         "items": {}, "derived": 0, "changes": 0, "notes": []}
     facts: dict[str, list[Fact]] = defaultdict(list)
-    for seen in found.seen:
+    for number, seen in enumerate(found.seen):
+        if number % 1000 == 0:
+            tell("matching", number / len(found.seen))
         item, match = finder.by_guid(seen.guid)
         if item.kind in NO_FILE:                # Plex works these marks out from the episodes, which move
             if seen.rating is None:
@@ -682,12 +695,23 @@ def _open_store(*, writing: bool) -> Iterator[Store]:
             store.close()
 
 
-def run(source: Path, *, apply_changes: bool = False, people: Mapping[str, str] | None = None
-        ) -> tuple[dict[str, Any], Receipt | None]:
+def run(source: Path, *, apply_changes: bool = False, people: Mapping[str, str] | None = None,
+        scratch: Path | None = None, tell: Tell = _quiet) -> tuple[dict[str, Any], Receipt | None]:
     """Plan, and on request apply, against this computer's own library and records."""
     with _open_store(writing=apply_changes) as store:
-        made = plan(source, library_index_v2.DEFAULT_DB, store, people=people)
-        return made.report, apply(made) if apply_changes else None
+        made = plan(source, library_index_v2.DEFAULT_DB, store, people=people, scratch=scratch, tell=tell)
+        if not apply_changes:
+            return made.report, None
+        tell("writing", None)
+        return made.report, apply(made)
+
+
+def last() -> Receipt | None:
+    """The import that ``undo_last`` would take back."""
+    if not (paths.state_dir() / "tv-apps.sqlite3").exists():
+        return None
+    with _open_store(writing=False) as store:
+        return next(iter(receipts(store)), None)
 
 
 def undo_last() -> dict[str, Any]:
