@@ -51,7 +51,9 @@ def test_whole_split_and_large_messages_arrive_with_pings_answered_in_between(pa
     (frame(1, b"x", masked=False), 1002), (frame(3, b"x"), 1002), (frame(0, b"x"), 1002),
     (frame(9, b"x", final=False), 1002), (b"\xf1" + frame(1, b"x")[1:], 1002), (frame(2, b"x"), 1003),
     (frame(1, b"\xff"), 1007), (frame(1, b"", final=False) + frame(1, b"x"), 1002),
-    (struct.pack("!BBQ", 0x81, 0xff, tv_apps_socket.MAX_MESSAGE + 1), 1009)])
+    (struct.pack("!BBQ", 0x81, 0xff, tv_apps_socket.MAX_MESSAGE + 1), 1009)],
+    ids=("unmasked", "unknown-kind", "stray-part", "split-ping", "extension-bits", "binary", "not-text",
+         "new-inside-old", "too-large"))
 def test_an_app_that_breaks_the_protocol_is_told_why_and_dropped(pair, sent, code):
     link, theirs, _ = pair
     theirs.sendall(sent)

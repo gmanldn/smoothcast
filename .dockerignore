@@ -6,3 +6,7 @@
 build
 dist
 *.egg-info
+# Not needed to install the app; keeps the image small and its layers cached.
+.github
+docs
+tests
