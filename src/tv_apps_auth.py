@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from tv_apps_http import HttpError, Request
+from tv_apps_http import HttpError, Request, origin_place
 from tv_apps_store import Store, User, digest
 
 MAX_NAME = 40
@@ -56,7 +56,10 @@ class Auth:
 
     def sign_in(self, request: Request, name: object, pin: object) -> tuple[str, Session]:
         with self._lock:
-            if self._pin_required() and not self._check_pin(request.client, str(pin or "")):
+            # A room without a PIN trusts whoever is on the network, not a web page that reached it
+            # through somebody's browser: that one needs the PIN, or approval by Quick Connect.
+            needed = self._pin_required() or origin_place(request.headers.get("origin", "")) != "home"
+            if needed and not self._check_pin(request.client, str(pin or "")):
                 raise HttpError(401, "Use the House PIN as the password")
             return self.grant(request, name)
 

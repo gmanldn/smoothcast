@@ -21,6 +21,12 @@ class Item:
     parent: str = ""                            # id of the season, series, album or view above
     row: dict | None = None                     # the index entry, for items that are one file
 
+    @property
+    def saved_as(self) -> str:
+        """What this item's watched state is stored under: the content key, so it survives a move
+        and an import can write it; the id for a series or season, which has no file."""
+        return self.key or self.id
+
 
 def item_id(kind: str, key: str) -> str:
     return hashlib.sha256(f"tv-apps\0{kind}\0{key}".encode("utf-8", "surrogatepass")).hexdigest()[:32]
