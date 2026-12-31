@@ -151,6 +151,11 @@ def test_a_list_is_brief_and_an_items_own_page_is_not(house):
     assert "UserData" not in house.get(MOVIES + "&limit=1&enableUserData=false")["Items"][0]
 
 
+def test_kodi_learns_that_subtitles_can_be_taken_out_of_a_film(house):
+    """It asks before every film, and plays nothing without an answer."""
+    assert house.get("/System/Configuration/encoding")["EnableSubtitleExtraction"] is True
+
+
 def test_unknown_items_are_not_found_and_absent_extras_are_empty(house):
     alien = house.find("Alien")
     for path in ("/Items/" + "0" * 32, f"/Shows/{alien.id}/Seasons", "/Genres/None",
