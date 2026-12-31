@@ -2711,6 +2711,11 @@ async function loadHostSettings(guest=typeof lastRoom!=="undefined"&&lastRoom?.c
     if(storage&&path&&typeof data.settings.storage_folder==="string"){
       path.textContent=data.settings.storage_folder;storage.hidden=false;
     }
+    const secure=data.settings.https,secureLine=$("hostHttpsLine");
+    if(secure&&secureLine){
+      secureLine.textContent=[secure.on?"The room is also at "+secure.url:"HTTPS is switched on but not working.",secure.problem].filter(Boolean).join(" ");
+      $("hostHttps").hidden=false;
+    }
     hostSettingsLoaded=true;
   }catch(error){
     // The host must see why its settings are missing (#3148); controls stay disabled until a retry loads them.

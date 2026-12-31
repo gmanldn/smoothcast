@@ -36,6 +36,10 @@ House PIN is enabled.
   need no cookie. Everything else requires a valid session.
 - **CSRF + Host/Origin.** Every state-changing request checks the CSRF token
   and the allowed Host/Origin.
+- **Optional HTTPS (#340).** One more listener on the same private address, off by default, TLS 1.2 or
+  newer, with the owner's certificate. It accepts only the certificate's names as Host and only its own
+  `https` Origin. Its cookie is separate (`__Host-`, Secure), so a session never crosses between the two.
+  No redirect and no HSTS: either would shut guests out of the plain room.
 - **Per-participant rate limits.** Token buckets per authenticated participant
   (room reads, mutations, upload control/chunks); exceeding a budget returns
   HTTP 429 with `Retry-After`.
