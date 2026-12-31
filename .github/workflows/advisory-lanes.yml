@@ -10,6 +10,7 @@ on:
     paths:
       - .github/workflows/advisory-lanes.yml
       - packaging/container/**
+      - scripts/ci/container_check.py
       - scripts/ci/run_gmediarender.sh
       - src/dlna.py
       - tests/test_dlna_real_renderer.py
@@ -56,6 +57,9 @@ jobs:
           done
           grep -qi smoothcast room.html
           echo "Room page answered in $((SECONDS - started)) s" >> "$GITHUB_STEP_SUMMARY"
+      - name: Sign in, index, update, run as a NAS user
+        timeout-minutes: 6
+        run: python3 scripts/ci/container_check.py --image smoothcast:ci
 
   # A renderer the project did not write (#9204). Loopback-isolated namespace only.
   dlna-software-renderer:

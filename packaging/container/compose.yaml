@@ -1,5 +1,6 @@
 # SmoothCast in a container. Start with:  podman compose up -d   (or docker compose up -d)
 # Host networking is required: Chromecast and DLNA discovery use multicast on your home network.
+name: smoothcast
 services:
   smoothcast:
     build:
@@ -8,11 +9,14 @@ services:
     image: smoothcast:local
     network_mode: host
     restart: unless-stopped
+    stop_grace_period: 30s                           # stopping can wait for a search for TVs to end
     environment:
       SMOOTHCAST_PIN: "${SMOOTHCAST_PIN:-}"          # leave empty to get a new PIN printed at each start
       SMOOTHCAST_PORTAL_PORT: "8666"
     volumes:
       - smoothcast-config:/config
+      - smoothcast-cache:/cache
       - ${SMOOTHCAST_MEDIA:-./media}:/media:ro
 volumes:
   smoothcast-config:
+  smoothcast-cache:
