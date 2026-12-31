@@ -78,9 +78,24 @@ def test_room_http_recognises_without_creating_a_job(tmp_path):
         conn.endheaders()
         assert conn.getresponse().status == 413
         conn.close()
+        jobs._start_worker = lambda _job: None
+        status, _reply, _ = rig.request("POST", "/api/link-jobs",
+                                        {"url": "magnet:?xt=urn:btih:" + digest,
+                                         "request_id": "torrent-file"}, **auth)
+        assert status == 202
+        queued = next(iter(jobs._jobs.values()))
+        assert queued.source.identity == digest and queued.stage == "pending"
         provider.capabilities = lambda: {"youtube": True, "magnet": False}
         status, _reply, _ = rig.request("POST", "/api/link-jobs/inspect", body, **auth)
-        assert status == 503
+        assert status == 200  # recognising the local file does not need an active worker
+        rig.server.link_jobs = None
+        status, reply, _ = rig.request("POST", "/api/link-jobs/inspect", body, **auth)
+        assert status == 200 and digest.encode() in reply
+        rig.server.link_jobs = jobs
+        status, _reply, _ = rig.request("POST", "/api/link-jobs",
+                                        {"url": "magnet:?xt=urn:btih:" + large_digest,
+                                         "request_id": "worker-off"}, **auth)
+        assert status == 503 and len(jobs._jobs) == 1
     finally:
         finish(jobs, provider)
         jobs.close()
@@ -115,7 +130,7 @@ const $=id=>elements[id];
 let csrf="s",stalePage=false;const on={};
 const showError=(id,text)=>{feedback[id]=text},openLinkAcquisition=()=>{};
 const location={hash:"#linkAcquisition"},addEventListener=()=>{};
-const post=()=>assert.fail("no torrent file here"),fileUnits=()=>"",endQuickCastFlow=()=>{};
+const post=()=>assert.fail("no torrent file here"),sendLink=()=>assert.fail("no torrent file here"),fileUnits=()=>"",endQuickCastFlow=()=>{};
 const document={addEventListener:(n,f)=>{on[n]=f}},window={addEventListener:(n,f)=>{on[n]=f}};
 """
     checks = """
@@ -163,17 +178,26 @@ assert.equal(submitted,2);
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_picker_torrents_are_staged_and_media_stays_selected():
     html = portal._HTML
-    script = js_slice.functions(html, "magnetFromText", "revealLinkBox", "stageMagnet", "stageTorrentFiles", "takeTorrentFiles")
+    script = js_slice.functions(html, "magnetFromText", "revealLinkBox", "stageMagnet", "sendLink",
+                                "stageTorrentFiles", "takeTorrentFiles")
     harness = """
 const assert=require("node:assert/strict");
 const picker={files:[],value:"x"};
 const elements={videoFile:picker,linkInput:{value:"",dispatchEvent(){},scrollIntoView(){}},linkSubmit:{disabled:false,focus(){}}};
 const $=id=>elements[id];
-let csrf="s",quickCastIntent=true,ended=0;const posts=[],shown={};
+let csrf="s",quickCastIntent=true,ended=0,failSubmission=false;const posts=[],shown={};
 const endQuickCastFlow=()=>{ended++};
 const showError=(id,text)=>{shown[id]=text},openLinkAcquisition=()=>{},fileUnits=n=>n+" B";
+let stalePage=false,linkPosting=false,linkAttempt=null,linkCapabilities={magnet:true};
+const updateLinkControls=()=>{},refresh=()=>{};
 const location={hash:"#linkAcquisition"},addEventListener=()=>{};
-const post=async(path,body)=>{posts.push([path,body]);return {url:"magnet:?xt=urn:btih:"+"a".repeat(40),name:"film.mkv",size:8}};
+const post=async(path,body)=>{
+  posts.push([path,body]);
+  if(path==="/api/link-jobs"&&failSubmission)throw Error("The download worker is not ready.");
+  return path==="/api/link-jobs/inspect"
+    ?{url:"magnet:?xt=urn:btih:"+"a".repeat(40),name:"film.mkv",size:8}
+    :{message:"Download accepted; follow Queue."};
+};
 globalThis.DataTransfer=class{constructor(){this.files=[];this.items={add:f=>this.files.push(f)}}};
 """
     checks = """
@@ -186,11 +210,21 @@ picker.files=[file("a.mp4")];assert.equal(takeTorrentFiles(),false);assert.equal
 assert.equal(quickCastIntent,true);
 picker.files=[file("a.mp4"),file("b.TORRENT")];assert.equal(takeTorrentFiles(),false);
 assert.deepEqual(picker.files.map(f=>f.name),["a.mp4"]);assert.equal(quickCastIntent,false);assert.equal(ended,1);
-setTimeout(()=>{
-  assert.deepEqual(posts,[["/api/link-jobs/inspect",{torrent:"AQID"}]]);
-  assert.equal($("linkInput").value,"magnet:?xt=urn:btih:"+"a".repeat(40));
-  assert(shown.uploadStatus.includes("film.mkv"));
+setTimeout(async()=>{
+  const magnet="magnet:?xt=urn:btih:"+"a".repeat(40);
+  assert.deepEqual(posts.map(([path])=>path),["/api/link-jobs/inspect","/api/link-jobs"]);
+  assert.equal(posts[1][1].url,magnet);
+  assert.equal($("linkInput").value,"");
+  assert(shown.uploadStatus.includes("film.mkv")&&shown.uploadStatus.includes("Download accepted"));
   picker.files=[file("b.torrent")];assert.equal(takeTorrentFiles(),true);assert.equal(picker.value,"");
+  await new Promise(resolve=>setTimeout(resolve,20));
+  assert.deepEqual(posts.map(([path])=>path),["/api/link-jobs/inspect","/api/link-jobs","/api/link-jobs/inspect","/api/link-jobs"]);
+  failSubmission=true;
+  picker.files=[file("c.torrent")];assert.equal(takeTorrentFiles(),true);assert.equal(picker.value,"");
+  await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal($("linkInput").value,magnet);
+  assert(shown.linkFeedback.includes("worker is not ready"));
+  assert.deepEqual(posts.slice(-2).map(([path])=>path),["/api/link-jobs/inspect","/api/link-jobs"]);
 },20);
 """
     result = subprocess.run(["node", "-e", harness + script + checks], capture_output=True, text=True, timeout=30)
