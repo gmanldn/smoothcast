@@ -100,7 +100,7 @@ class App:
         assert self.call("POST", f"/Sessions/Playing{path}", told)[0] == 204
 
     def saved(self, item):
-        return self.house.service.store.play(self.session.user.id, item.key)
+        return self.house.service.store.play(self.session.user.id, item.saved_as)
 
     def connect(self):
         return Socket(self.house.port, f"/socket?api_key={self.token}&deviceId={self.session.device_id}")
