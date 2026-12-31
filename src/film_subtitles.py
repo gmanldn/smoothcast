@@ -8,26 +8,33 @@ from __future__ import annotations
 
 import collections
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import html
 import json
 from pathlib import Path
 import re
+import tempfile
 import threading
+import time
 from typing import Any
 
+import closed_captions
 import error_log
 import language_prefs
 import paths
 import subtitle_charset
 import subtitle_encoding
+import subtitle_pictures
 import task_runtime
 import tv_apps_media
 import tv_apps_subtitles
 from tv_apps_library import Item
 from tv_apps_media import Track
 
+MAX_HIDDEN = 200
+PICTURES_REST = 120.0       # a player asks every ten seconds; after this it has stopped, and its pictures go
+MAX_BYTES = 48 * 1024 * 1024     # drawn pictures are far larger than words
 PROMPT_SECONDS = 1.5        # most answers are ready this soon; after that the page asks again
 MAX_KEPT = 16               # answers in memory; the words of a long film are about 200 KB
 MAX_WORKING = 2             # films read at the same time
@@ -44,6 +51,9 @@ _KEPT_TAGS = re.compile(r"</?(?!/?[ibu]>)[a-zA-Z][^<>]*>")
 _ASS_TAGS = re.compile(r"\{\\[^{}]*\}")
 _AT_TOP = re.compile(r"\{[^{}]*\\an?[789](?!\d)")
 _TOP_LINE = re.compile(r"\bline:(?:[0-6]|[1-3]?\d(?:\.\d+)?%)(?![\d%])")
+
+
+_HIDDEN = 100_000        # stands for "in the picture's own data" where a track has FFmpeg's stream number
 
 
 class SubtitlesUnavailable(Exception):
@@ -72,9 +82,19 @@ def _media(film: Path) -> tv_apps_media.Media:
 
 def track_id(track: Track) -> str:
     """Stays the same when another file is put beside the film."""
+    if track.inside >= _HIDDEN:
+        return f"cc{track.inside - _HIDDEN}"
     if track.beside is None:
         return f"in{track.inside}"
-    return "by" + hashlib.sha256(track.beside.name.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    name = "by" + hashlib.sha256(track.beside.name.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    return name if track.inside < 1 else f"{name}-{track.inside}"      # a DVD index file holds several languages
+
+
+def _kind(track: Track) -> str:
+    """"picture", "styled" (text with places, colours and fonts of its own), "text", or "" when the room cannot read it."""
+    if track.codec in subtitle_pictures.CODECS:
+        return "picture"
+    return "" if not track.text else "styled" if track.codec.lower() in subtitle_pictures.STYLED else "text"
 
 
 def _label(info: dict[str, Any], beside: bool) -> str:
@@ -97,7 +117,7 @@ def describe(tracks: Sequence[Track]) -> list[dict[str, Any]]:
         if track.kind == "Subtitle":
             rows.append({"id": track_id(track), "label": _label(track.info, track.beside is not None),
                          "language": str(track.info.get("Language") or ""), "default": bool(track.info.get("IsDefault")),
-                         "forced": bool(track.info.get("IsForced")), "beside": track.beside is not None, "text": track.text})
+                         "forced": bool(track.info.get("IsForced")), "beside": track.beside is not None, "kind": _kind(track)})
     seen: collections.Counter[str] = collections.Counter()
     for row in rows:                                    # two English tracks must not look like one
         label = str(row["label"])
@@ -119,9 +139,9 @@ def first_choice(rows: Sequence[dict[str, Any]], mode: str, preferred: Sequence[
 
     def rank(row: dict[str, Any]) -> tuple:
         known = row["language"] in wanted
-        return (not known, wanted.index(row["language"]) if known else 0, row["forced"], not row["beside"], not row["default"])
+        return (not known, wanted.index(row["language"]) if known else 0, row["forced"], not row["beside"], not row["default"], row["kind"] == "picture")
 
-    able = [row for row in rows if row["text"] and (
+    able = [row for row in rows if row["kind"] and (
         (row["beside"] and mode != "embedded") or row["default"] or row["forced"] or row["language"] in wanted)]
     return min(able, key=rank)["id"] if able else ""
 
@@ -172,14 +192,17 @@ class FilmSubtitles:
 
     def __init__(self, root: Path | None = None) -> None:
         self._texts = tv_apps_subtitles.Texts(root or paths.cache_dir() / "film-text")
+        self._pictures = subtitle_pictures.Pictures(self._texts)
         self._scope = task_runtime.shared().scope()
         self._change = threading.Condition()
         self._answers: collections.OrderedDict[tuple, dict] = collections.OrderedDict()
         self._working: set[tuple] = set()
+        self._pictured, self._clearing = 0.0, False         # when pictures were last asked for
+        self._hidden: collections.OrderedDict[tuple, list[int]] = collections.OrderedDict()     # which fields hold captions
 
     def tracks(self, film: Path) -> list[dict[str, Any]] | None:
         """The rows of ``describe``; None while the film is still being looked at."""
-        found = self._answer(("tracks", *_seen(film)), lambda: {"rows": describe(_media(film).tracks)})
+        found = self._answer(("tracks", *_seen(film)), lambda: {"rows": describe(self._media(film).tracks)})
         return None if found is None else found["rows"]
 
     def cues(self, film: Path, track: str, encoding: str = "") -> bytes | None:
@@ -187,17 +210,74 @@ class FilmSubtitles:
         found = self._answer(("cues", *_seen(film), track, encoding), lambda: {"json": self._read(film, track, encoding)})
         return None if found is None else found["json"]
 
-    def _read(self, film: Path, wanted: str, encoding: str) -> bytes:
+    def pictures(self, film: Path, track: str, encoding: str, at: float) -> bytes | None:
+        """The track drawn as pictures, for the stretch of film around *at*; None while they are being made."""
+        number = int(at // subtitle_pictures.WINDOW)
+        self._pictured = time.monotonic()
+        found = self._answer(("pictures", *_seen(film), track, encoding, number),
+                             lambda: {"json": self._draw(film, track, encoding, number)})
+        return None if found is None else found["json"]
+
+    def _draw(self, film: Path, wanted: str, encoding: str, number: int) -> bytes:
+        media, track = self._track(film, wanted)
+        text = None
+        if track.text:
+            text, kind = self._text(media, track, encoding)
+            text = tv_apps_subtitles.convert(text, kind, "ass")
+        try:
+            window = self._pictures.window(media, track, repr((wanted, _seen(film), encoding)), text, number)
+        except (subtitle_pictures.CannotDraw, OSError, ValueError):
+            raise SubtitlesUnavailable("The room's computer could not draw these subtitles") from None
+        return json.dumps(window, separators=(",", ":")).encode()
+
+    def _media(self, film: Path) -> tv_apps_media.Media:
+        """The film's tracks, with the captions hidden in its picture."""
         media = _media(film)
+        video = media.first("Video")
+        if video is None or media.path is None:
+            return media
+        seen = _seen(film)[:3]
+        with self._change:
+            fields = self._hidden.get(seen)
+        if fields is None:
+            try:
+                with tempfile.TemporaryDirectory(prefix="sc-captions-") as folder:
+                    fields = closed_captions.found(self._pictures.run, film, video.codec, media.duration, Path(folder))
+            except (subtitle_pictures.CannotDraw, OSError, ValueError):
+                fields = []
+            with self._change:
+                self._hidden[seen] = fields
+                while len(self._hidden) > MAX_HIDDEN:
+                    self._hidden.popitem(last=False)
+        names = {1: "Closed captions", 2: "Closed captions 2"}
+        return replace(media, tracks=(*media.tracks, *(
+            Track(-1, "Subtitle", "ass", {"Title": names[field]}, inside=_HIDDEN + field) for field in fields)))
+
+    def _track(self, film: Path, wanted: str) -> tuple[tv_apps_media.Media, Track]:
+        media = self._media(film)
         track = next((t for t in media.tracks if t.kind == "Subtitle" and track_id(t) == wanted), None)
-        if track is None or not track.text:
+        if track is None or not _kind(track):
             raise SubtitlesUnavailable("The film has no such subtitle")
+        return media, track
+
+    def _text(self, media: tv_apps_media.Media, track: Track, encoding: str) -> tuple[str, str]:
         if encoding and track.beside is not None:
             raw = subtitle_encoding._read_regular(track.beside, subtitle_encoding.MAX_SUBTITLE_BYTES)
-            text, kind = raw.decode(encoding, "replace").lstrip("\ufeff"), track.codec
-        else:
-            text, kind = self._texts.text(media, track)
-        rows = cue_rows(text, kind)
+            return raw.decode(encoding, "replace").lstrip("\ufeff"), track.codec
+        if track.inside >= _HIDDEN:
+            video = media.first("Video")
+            assert video is not None and media.path is not None
+            path, codec = media.path, video.codec
+            folder = self._texts._taken_out(media, "-hidden", lambda _key, into: closed_captions.write(self._pictures.run, path, codec, into))
+            raw = subtitle_encoding._read_regular(folder / f"{track.inside - _HIDDEN}.ass", subtitle_encoding.MAX_SUBTITLE_BYTES)
+            return raw.decode("utf-8", "replace"), "ass"
+        return self._texts.text(media, track)
+
+    def _read(self, film: Path, wanted: str, encoding: str) -> bytes:
+        media, track = self._track(film, wanted)
+        if not track.text:
+            raise SubtitlesUnavailable("These subtitles are pictures")
+        rows = cue_rows(*self._text(media, track, encoding))
         if not rows:
             raise SubtitlesUnavailable("This subtitle has no lines that can be shown")
         return json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
@@ -229,12 +309,28 @@ class FilmSubtitles:
         with self._change:
             self._working.discard(key)
             self._answers[key] = found
-            while len(self._answers) > MAX_KEPT:
+            while len(self._answers) > 1 and (len(self._answers) > MAX_KEPT
+                                              or sum(len(kept.get("json", b"")) for kept in self._answers.values()) > MAX_BYTES):
                 self._answers.popitem(last=False)
+            if key[0] == "pictures" and not self._clearing:
+                self._clearing = task_runtime.shared().spawn_daemon("film-subtitles-clear", self._scope, self._clear) is not None
             self._change.notify_all()
+
+    def _clear(self, scope: task_runtime.Scope) -> None:
+        """Let the pictures go once nobody has asked for any in a while."""
+        while True:
+            with self._change:
+                rest = self._pictured + PICTURES_REST - time.monotonic()
+                if rest <= 0 or scope.cancelled:
+                    for key in [key for key in self._answers if key[0] == "pictures"]:
+                        del self._answers[key]
+                    self._clearing = False
+                    return
+            scope.wait(rest)
 
     def close(self) -> None:
         self._scope.cancel()
+        self._pictures.close()
         self._texts.close()
 
 

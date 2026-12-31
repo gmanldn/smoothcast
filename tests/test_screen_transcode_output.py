@@ -57,3 +57,17 @@ def test_fragmented_mp4_decodes_odd_and_even_sources(tmp_path, width, height,
                     "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"],
                    check=True, capture_output=True, timeout=20)
     assert hashlib.sha256(source.read_bytes()).digest() == original
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
+                    reason="requires FFmpeg and FFprobe")
+def test_the_picture_starts_with_the_sound_and_comes_in_short_pieces(tmp_path):
+    source, output = tmp_path / "source.mkv", tmp_path / "stream.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=10", "-f", "lavfi", "-i", "sine",
+                    "-t", "5", "-c:v", "mpeg4", "-c:a", "ac3", str(source)], check=True, capture_output=True, timeout=30)
+    output.write_bytes(subprocess.run(portal_media.ffmpeg_command("ffmpeg", str(source), "video", 1), check=True,
+                                      capture_output=True, timeout=30).stdout)
+    starts = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=start_time", "-of", "csv=p=0", str(output)],
+                                     timeout=20).split()
+    assert [float(at) for at in starts] == pytest.approx([0, 0], abs=0.03)     # two frames late, 0.2 s here, before
+    assert output.read_bytes().count(b"moof") >= 4                             # a screen need not wait for the whole ten seconds

@@ -6,9 +6,11 @@ caption renderer, because they must keep clear of the lyrics and of the controls
 """
 from __future__ import annotations
 
+import portal_caption_tools
+
 PART = r"""
 <style>
-#captionView{position:absolute;left:5%;right:5%;bottom:6%;display:grid;justify-items:center;gap:.2em;pointer-events:none;text-align:center;font-size:clamp(1.05rem,3.4vw,2.7rem);font-weight:650;line-height:1.3;color:var(--media-text)}
+__PICTURE_CSS__#captionView{position:absolute;left:5%;right:5%;bottom:6%;display:grid;justify-items:center;gap:.2em;pointer-events:none;text-align:center;font-size:clamp(1.05rem,3.4vw,2.7rem);font-weight:650;line-height:1.3;color:var(--media-text)}
 #captionView[data-size=small]{font-size:clamp(.85rem,2.5vw,1.9rem)}
 #captionView[data-size=large]{font-size:clamp(1.4rem,4.8vw,4rem)}
 #captionView p{margin:0;max-width:100%;color:inherit;line-height:inherit;overflow-wrap:anywhere;white-space:pre-line;background:rgba(0,0,0,.72);border-radius:.2em;padding:.05em .45em;text-shadow:0 0 .12em rgb(0,0,0),0 0 .12em rgb(0,0,0)}
@@ -29,13 +31,15 @@ PART = r"""
 <label for="captionTrack">Show</label><select id="captionTrack"><option value="">Off</option></select>
 <div id="captionMore"><label id="captionDelayName">Timing</label>
 <div class="delay" role="group" aria-labelledby="captionDelayName"><button class="ghost" id="captionEarlier" type="button" title="Show the words a quarter of a second sooner">Earlier</button><output id="captionDelay" aria-live="polite">On time</output><button class="ghost" id="captionLater" type="button" title="Show the words a quarter of a second later">Later</button></div>
-<div class="pair"><div><label for="captionSize">Size</label><select id="captionSize"><option value="small">Small</option><option value="normal">Normal</option><option value="large">Large</option></select></div>
-<div><label for="captionPlace">Place</label><select id="captionPlace"><option value="film">As in the film</option><option value="bottom">Bottom</option><option value="top">Top</option></select></div>
-<div><label for="captionBackground">Behind the words</label><select id="captionBackground"><option value="box">Dark box</option><option value="none">Outline only</option></select></div>
+<div class="pair"><div id="captionDrawn"><label for="captionDrawer">Letters drawn by</label><select id="captionDrawer" title="The room's computer keeps the places, colours and fonts a film asks for, and has letters this screen may lack"><option value="here">This screen</option><option value="room">The room's computer</option></select></div>
+<div data-look><label for="captionSize">Size</label><select id="captionSize"><option value="small">Small</option><option value="normal">Normal</option><option value="large">Large</option></select></div>
+<div data-look><label for="captionPlace">Place</label><select id="captionPlace"><option value="film">As in the film</option><option value="bottom">Bottom</option><option value="top">Top</option></select></div>
+<div data-look><label for="captionBackground">Behind the words</label><select id="captionBackground"><option value="box">Dark box</option><option value="none">Outline only</option></select></div>
 <div id="captionLetters"><label for="captionEncoding">Wrong letters?</label><select id="captionEncoding"><option value="">Automatic</option></select></div></div></div>
 <p id="captionStatus" role="status" aria-live="polite"></p>
 <div class="foot"><button class="ghost" id="captionDone" type="button">Done</button></div></section>
 <script>
+__PICTURES_JS__
 // Rows are [start, end, words, 1 at the top], in order of start. A long line may still be up
 // when later ones have come and gone, so everything that could be is looked at.
 function captionsAt(rows,longest,t){
@@ -64,8 +68,10 @@ function captionLine(words){
   tools.prepend(button);player.append(view,panel);
   const track=$("captionTrack"),more=$("captionMore"),status=$("captionStatus"),encoding=$("captionEncoding"),letters=$("captionLetters");
   const looks={size:$("captionSize"),place:$("captionPlace"),background:$("captionBackground")};
+  const drawnBox=$("captionDrawn"),drawer=$("captionDrawer"),pictures=CaptionPictures.create(player,video,text=>say(text));
+  view.before(player.querySelector(".caption-picture"));
   const STEP=.25,MOST=60;
-  let film=null,tracks=[],chosen="",rows=[],longest=0,delay=0,ticket=0,shown="",letterSet="";
+  let film=null,tracks=[],chosen="",drawn=false,rows=[],longest=0,delay=0,ticket=0,shown="",letterSet="";
   // What this device's people like: kept for the next film. "off" is as much a choice as a language.
   let likes={};try{likes=JSON.parse(store.get("sc_captions"))||{}}catch(_){}
   const keep=change=>{likes={...likes,...change};store.set("sc_captions",JSON.stringify(likes))};
@@ -88,16 +94,17 @@ function captionLine(words){
     }
     throw Error("The subtitles took too long to get. Choose them again to try once more.");
   }
-  function forget(){ticket++;tracks=[];chosen="";rows=[];longest=0;delay=0;letterSet="";encoding.value="";panel.hidden=true;sync()}
+  // Pictures always, styled text unless asked otherwise, plain text only when asked.
+  const byRoom=row=>!!row&&pictures.able&&(row.kind==="picture"||(likes["draw_"+row.kind]||(row.kind==="styled"?"room":"here"))==="room");
+  function forget(){ticket++;pictures.stop();drawn=false;tracks=[];chosen="";rows=[];longest=0;delay=0;letterSet="";encoding.value="";panel.hidden=true;sync()}
   async function begin(item){
     const mine=++ticket;say("Looking for subtitles…");
     try{
       const answer=await ask(item,"list",mine);if(!answer)return;
-      tracks=answer.tracks.filter(row=>row.text);
-      const pictures=answer.tracks.length-tracks.length;
+      tracks=answer.tracks.filter(row=>row.kind==="picture"?pictures.able:row.kind);
       track.replaceChildren(new Option("Off",""),...tracks.map(row=>new Option(row.label,row.id)));
       if(encoding.options.length===1)encoding.append(...Object.entries(answer.encodings).map(([code,name])=>new Option(name,code)));
-      say(tracks.length?"":pictures?"This film's subtitles are pictures, which this screen cannot show yet.":"This film has no subtitles.");
+      say(tracks.length?"":answer.tracks.length?"This screen cannot show the kind of subtitles this film has.":"This film has no subtitles.");
       let first=answer.first;
       if(likes.off)first="";
       else if(likes.language!==undefined){
@@ -108,23 +115,29 @@ function captionLine(words){
     }catch(err){if(mine===ticket){say(err.message);sync()}}
   }
   async function choose(id){
-    const mine=++ticket;chosen=id;rows=[];sync();draw();
+    const mine=++ticket,code=letterSet?"&encoding="+letterSet:"";
+    chosen=id;rows=[];pictures.stop();drawn=byRoom(tracks.find(row=>row.id===id));sync();draw();
     if(!id){say("");return}
+    if(drawn){pictures.start(at=>ask(film,id+"&as=pictures&at="+at+code,mine));return}
     try{
-      const answer=await ask(film,id+(letterSet?"&encoding="+letterSet:""),mine);if(!answer)return;
+      const answer=await ask(film,id+code,mine);if(!answer)return;
       rows=answer.cues;longest=rows.reduce((most,row)=>Math.max(most,row[1]-row[0]),0);say("");draw();
     }catch(err){if(mine===ticket){say(err.message);chosen="";sync()}}
   }
   function sync(){
     button.hidden=!film;
     track.value=chosen;more.hidden=!chosen;
-    letters.hidden=!tracks.find(row=>row.id===chosen)?.beside;
+    const row=tracks.find(one=>one.id===chosen);
+    letters.hidden=!row?.beside||row.kind==="picture";
+    drawnBox.hidden=!pictures.able||!["text","styled"].includes(row?.kind);drawer.value=drawn?"room":"here";
+    for(const look of panel.querySelectorAll("[data-look]"))look.hidden=drawn;
     $("captionDelay").textContent=delay?`${Math.abs(delay).toFixed(2)} s ${delay<0?"earlier":"later"}`:"On time";
     button.setAttribute("aria-expanded",String(!panel.hidden));
   }
   function draw(){
     const item=itemOf();
     if(item!==film){film=item;forget();if(film)void begin(film);return}
+    if(drawn&&!video.error)pictures.draw(position()-delay,lowest());
     const now=film&&chosen&&!video.error?captionsAt(rows,longest,position()-delay):[];
     const key=now.map(row=>row[2]).join("\n\n");
     if(key!==shown){
@@ -132,6 +145,12 @@ function captionLine(words){
       view.dataset.size=looks.size.value;view.dataset.background=looks.background.value;
     }
     if(now.length)settle(looks.place.value==="top"||looks.place.value==="film"&&now.every(row=>row[3]));
+  }
+  // The lowest line drawn words may reach: above the controls while they show, and above sung lyrics.
+  function lowest(){
+    const lyrics=$("karaokeView"),hudBox=$("hud");
+    return Math.min(player.clientHeight,hudBox.classList.contains("hide")?1e6:hudBox.getBoundingClientRect().top-6,
+      lyrics.hidden?1e6:lyrics.getBoundingClientRect().top-6);
   }
   // Keep clear of whatever else is on the picture: the controls while they show, and sung lyrics always.
   function settle(top){
@@ -158,11 +177,13 @@ function captionLine(words){
     keep(row?{off:false,language:row.language,forced:row.forced}:{off:true});
     letterSet="";encoding.value="";delay=0;void choose(track.value);
   });
+  drawer.addEventListener("change",()=>{const row=tracks.find(one=>one.id===chosen);keep({["draw_"+row.kind]:drawer.value});void choose(chosen)});
   encoding.addEventListener("change",()=>{letterSet=encoding.value;void choose(chosen)});
   const shift=by=>{delay=Math.max(-MOST,Math.min(MOST,Math.round((delay+by)*100)/100));sync();draw()};
   $("captionEarlier").addEventListener("click",()=>shift(-STEP));
   $("captionLater").addEventListener("click",()=>shift(STEP));
   setInterval(draw,100);
+  setInterval(()=>{if(drawn&&!video.paused)draw()},40);
 })();
 </script>
-"""
+""".replace("__PICTURE_CSS__", portal_caption_tools.CSS).replace("__PICTURES_JS__", portal_caption_tools.PICTURES_JS)
