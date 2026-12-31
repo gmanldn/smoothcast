@@ -13,7 +13,6 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from typing import Any
 
 import error_log
@@ -21,10 +20,12 @@ import task_runtime
 import tv_apps_http
 import tv_apps_library
 import tv_apps_progress
+import tv_apps_quickconnect
 import tv_apps_remote
 import tv_apps_socket
 from tv_apps_auth import Session
 from tv_apps_http import HttpError, Request, Response, empty, reply
+from tv_apps_progress import iso
 
 TICKS = tv_apps_progress.TICKS
 MAX_LIVE, MAX_SOCKETS, SOCKETS_EACH = 128, 64, 4     # sockets hold listener connections (128 in all)
@@ -71,12 +72,6 @@ def message(kind: str, data: Any = None) -> str:
     return json.dumps({**body, "MessageType": kind}, ensure_ascii=False, separators=(",", ":"))
 
 
-def iso(at: float | None) -> str:
-    if at is None:
-        return "0001-01-01T00:00:00.0000000Z"
-    return datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f") + "0Z"
-
-
 def seconds(value: object) -> float | None:
     """Ticks from an app as seconds; None for anything that is not a sensible place."""
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 1 << 50:
@@ -97,6 +92,7 @@ class Sessions:
         self._live: dict[str, Live] = {}
         self._watching: dict[tv_apps_socket.Socket, list[float]] = {}    # socket -> [every, next due]
         self._places = tv_apps_progress.Places(service.store, clock=clock, now=now)
+        self.quick_connect = tv_apps_quickconnect.QuickConnect(clock=clock, now=now)
         self._ticking = False
         self.on_report: list[Listener] = []
 
@@ -325,6 +321,7 @@ class Sessions:
         with self._lock:
             gone, self._live = list(self._live.values()), {}
             self._watching.clear()
+        self.quick_connect.forget_all()
         self._flush(everything=True)
         for live in gone:
             self._ended(live, live.playing)
@@ -534,6 +531,7 @@ def _logout(service: Any, request: Request) -> Response:
 
 def register(router: tv_apps_http.Router) -> None:
     tv_apps_remote.register(router)
+    tv_apps_quickconnect.register(router)
     router.add("GET", "/socket", _socket)
     router.add("GET", "/Sessions", _list)
     router.add("POST", "/Sessions/Capabilities", _capabilities)

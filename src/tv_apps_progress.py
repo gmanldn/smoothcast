@@ -10,6 +10,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from datetime import datetime, timezone
 from typing import Any
 
 import tv_apps_store
@@ -17,6 +18,12 @@ import tv_apps_store
 TICKS = 10_000_000
 MIN_SHARE, MAX_SHARE, MIN_LENGTH = 0.05, 0.90, 300.0
 WRITE_EVERY = 10.0                              # with an app's own ten seconds, a power cut loses under fifteen
+
+
+def iso(at: float | None) -> str:
+    if at is None:
+        return "0001-01-01T00:00:00.0000000Z"
+    return datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f") + "0Z"
 
 
 def settle(seconds: float, duration: float) -> dict[str, Any]:
