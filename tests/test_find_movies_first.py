@@ -24,13 +24,19 @@ assert.ok(!filmTitleHit(film("Up",0),"us"));
 assert.ok(!filmTitleHit(film("Alien",0,{matched_person:"Alien"}),"alien"));
 assert.ok(!filmTitleHit({kind:"music",title:"Alien",match_rank:2},"alien"));
 
-const run=({videos=0,hover=false,focus=false,resting=false,title="Alien"}={})=>{
+const mixed=[{kind:"show",title:"Strike"},{kind:"book",title:"The Running Grave"}];
+assert.ok(compactCrossMedia(mixed));
+assert.ok(!compactCrossMedia(mixed.slice(0,1)));
+assert.ok(!compactCrossMedia([...mixed,...Array(3).fill(mixed[1])]));
+assert.ok(!compactCrossMedia([{kind:"show",title:"Strike"},{kind:"book",title:" "} ]));
+
+const run=({videos=0,hover=false,focus=false,resting=false,title="Alien",records=null}={})=>{
   panel={matches:()=>resting};
   const home={moved:0,matches:()=>hover,before(node){node.nextSibling=this;this.moved++}};
   nodes.youtubeResultsPanel=home;
   nodes.youtubeResults={children:Array(videos),contains:()=>focus};
   workBox={nextSibling:null};worksHeld=false;
-  placeWorks([film(title,0)]);
+  placeWorks(records||[film(title,0)]);
   return home;
 };
 assert.equal(run().moved,1);
@@ -49,6 +55,9 @@ panel.matches=()=>true;
 placeWorks([film("Alien",2)]);
 assert.equal(painted.moved,0);
 assert.equal(run({resting:true}).moved,0);
+assert.equal(run({records:mixed,videos:10}).moved,1);
+assert.equal(run({records:mixed,videos:10,hover:true}).moved,0);
+assert.equal(run({records:mixed,videos:10,focus:true}).moved,0);
 """
 
 
