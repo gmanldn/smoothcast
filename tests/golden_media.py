@@ -33,6 +33,8 @@ class Golden:
     suggests: bool = False  # search completion offers it (films and series only)
     never: tuple = ()  # creators whose works share words with the query but are not it
     artwork: bool = False  # a keyless catalogue offers its cover (films need the TMDB key)
+    also: tuple = ()  # independently identified cross-media works: (kind, title, identity)
+    never_titles: tuple = ()  # provider near matches which are not the named work
 
 
 DOGMA = dict(kind="film", title="Dogma", year=1999)
@@ -43,8 +45,10 @@ OTHER_HYPNOTIZE = ("System Of A Down", "The White Stripes")
 EXAMPLES = (
     Golden("dogma", suggests=True, **DOGMA),
     Golden("dogma kevin smith", **DOGMA),
-    Golden("strike running grave", never=("Richard Denham",), **GRAVE),
-    Golden("the running grave", **GRAVE),
+    Golden("strike running grave", never=("Richard Denham",), also=(("show", "Strike", "tvmaze:show:22390"),),
+           never_titles=("Strike!",), **GRAVE),
+    Golden("the running grave", also=(("show", "Strike", "tvmaze:show:22390"),),
+           never_titles=("Strike!",), **GRAVE),
     Golden("big hypnotise", never=OTHER_HYPNOTIZE, **HYPNOTIZE),
     Golden("b.i.g hypnotise", never=OTHER_HYPNOTIZE, **HYPNOTIZE),
     Golden("notorious big hypnotize", never=OTHER_HYPNOTIZE, **HYPNOTIZE),
@@ -84,11 +88,12 @@ def _words(text: str) -> set[str]:
     return {re.sub(r"ise$", "ize", word) for word in re.findall(r"[^\W_]{2,}", text)}
 
 
-def assert_well_formed(query: str, works: list) -> None:
+def assert_well_formed(query: str, works: list, related_identities=()) -> None:
     """Every row the page would draw: known group, related, readable, safe, listed once."""
     import external_identify
 
     shown = set()
+    related_identities = set(related_identities)
     for work in works:
         assert work["kind"] in ("film", "show", "music", "book"), work
         assert clean_text(work["title"]), work
@@ -108,7 +113,8 @@ def assert_well_formed(query: str, works: list) -> None:
                 assert value.startswith("/api/external/artwork?token="), work
             elif key != "description" and isinstance(value, str):
                 assert "://" not in value, work
-        assert _words(query) & _words(f"{work['title']} {creator or ''}"), f"unrelated: {work}"
+        assert (_words(query) & _words(f"{work['title']} {creator or ''}")
+                or work.get("identity_id") in related_identities), f"unrelated: {work}"
         row = (work["kind"], work["title"].casefold(), work.get("year"), (creator or "").casefold())
         assert row not in shown, f"listed twice: {row}"
         shown.add(row)
@@ -120,6 +126,8 @@ def assert_expected(example: Golden, works: list, classification: dict) -> None:
     assert classification["kind"] in allowed, classification
     creators = {work.get("artist") or work.get("author") for work in works}
     assert not creators & set(example.never), f"{example.query!r} listed another work: {works}"
+    titles = {work.get("title", "").casefold() for work in works}
+    assert not titles & {title.casefold() for title in example.never_titles}, works
     if not example.kind:
         return
     found = [work for work in works if work["kind"] == example.kind
@@ -127,6 +135,9 @@ def assert_expected(example: Golden, works: list, classification: dict) -> None:
              and work.get("year") == example.year
              and (work.get("artist") or work.get("author") or "") == example.creator]
     assert found, f"{example.query!r} did not find {example.title!r}: {works}"
+    for kind, title, identity in example.also:
+        assert any((work.get("kind"), work.get("title"), work.get("identity_id")) == (kind, title, identity)
+                   for work in works), works
     # #9188: the original leads its group, above any tribute, karaoke or cover.
     first = next(work for work in works if work["kind"] == example.kind)
     assert first in found, f"{example.query!r} listed {first} above the original"
@@ -205,7 +216,8 @@ def live() -> int:
         except (OSError, ValueError):
             suggestions = []
         try:
-            assert_well_formed(example.query, works)
+            assert_well_formed(example.query, works,
+                               (identity for _kind, _title, identity in example.also))
             assert_expected(example, works, classification)
             assert_suggestions(example, suggestions)
             verdict = "PASS" + (f" (with refusals: {sorted(set(refused))})" if refused else "")
