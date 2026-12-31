@@ -147,6 +147,13 @@ def test_signing_everyone_out_ends_every_app(room):
     assert told == [1]
 
 
+def test_an_app_may_leave_the_quotes_out_of_its_sign_in_header():
+    """What Kodi's add-on sends."""
+    raw = "MediaBrowser Client=Kodi, Device=Kodi%20%28den%29, DeviceId=ab-1, Version=2.2.0%2Bpy3, Token=c0de"
+    assert web.Request("GET", "/", {}, {"authorization": raw}, b"", "127.0.0.1").app() == {
+        "client": "Kodi", "device": "Kodi (den)", "deviceid": "ab-1", "version": "2.2.0+py3", "token": "c0de"}
+
+
 def test_signing_in_again_on_one_tv_replaces_only_that_tvs_token(room):
     den, kitchen = signed_in(room, device="den"), signed_in(room, device="kitchen")
     again = signed_in(room, device="den")
@@ -173,3 +180,22 @@ def test_an_import_that_fails_part_way_changes_nothing(store):
     with pytest.raises(sqlite3.IntegrityError):
         store.put_plays(ana.id, [Play("one", 5.0), Play(None, 5.0)])
     assert store.plays(ana.id) == {}
+
+
+def test_a_transaction_lands_whole_or_not_at_all_and_keeps_others_out(store, tmp_path):
+    ana = store.ensure_user("Ana")
+    mark = "INSERT INTO plays(user_id,item,position) VALUES (?,?,?)"
+    with pytest.raises(sqlite3.IntegrityError), store.transaction() as db:
+        db.execute(mark, (ana.id, "one", 5.0))
+        db.execute(mark, (ana.id, "one", 6.0))
+    assert store.plays(ana.id) == {}
+    path = store._db.execute("PRAGMA database_list").fetchone()[2]
+    other = sqlite3.connect(path, timeout=0)
+    try:
+        with store.transaction() as db:
+            db.execute(mark, (ana.id, "one", 5.0))
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                other.execute("DELETE FROM plays")
+        assert other.execute("SELECT position FROM plays").fetchall() == [(5.0,)]
+    finally:
+        other.close()

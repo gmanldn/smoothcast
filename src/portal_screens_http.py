@@ -24,6 +24,7 @@ import portal_screens
 import portal_routing
 
 _SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command|lyrics))?$")
+_TV_CODE_ROUTE = "/api/screens/quick-connect"
 _MEDIA_ROUTE = re.compile(r"^/api/media/([A-Za-z0-9_-]{1,64})$")
 _PATH_TTL = 3.0
 _PATH_CAPACITY = 64
@@ -62,6 +63,7 @@ def attach(server) -> None:
     """Give a portal server its screen registry and media-path cache."""
     server.screens = portal_screens.ScreenRegistry(
         clock=server.clock, can_transcode=portal_media.can_transcode)
+    server.tv_apps = None       # set by tv_apps.attach, which only runs when the host switched it on
     server.media_paths = _PathCache(clock=server.clock)
     server.local_renditions = portal_local_preview_http.Renditions()
     server.local_progressive = portal_local_preview_http.Progressive()
@@ -138,6 +140,10 @@ def route(handler, method: str, path: str) -> bool:
                  else _register(handler), method=method, path=path,
                  csrf=method == "POST")
         return True
+    if path == _TV_CODE_ROUTE and method in {"GET", "POST"}:
+        _guarded(handler, lambda: _tv_codes(handler) if method == "GET" else _tv_code(handler),
+                 method=method, path=path, csrf=method == "POST")
+        return True
     match = _SCREEN_ROUTE.fullmatch(path)
     if match is not None:
         screen_id, verb = match.groups()
@@ -205,6 +211,23 @@ def _participant(handler) -> str:
 
 def _list(handler) -> None:
     handler._send(200, {"ok": True, "screens": handler.server.screens.snapshot()})
+
+
+def _tv_codes(handler) -> None:
+    """Whether Jellyfin apps can sign in here, and which TVs show a code. Never the codes."""
+    apps = handler.server.tv_apps
+    handler._send(200, {"ok": True, "on": apps is not None,
+                        "waiting": apps.sessions.quick_connect.pending() if apps is not None else []})
+
+
+def _tv_code(handler) -> None:
+    """Sign in the TV that shows this code, as the person who typed it."""
+    apps = handler.server.tv_apps
+    if apps is None:
+        raise portal_screens.ScreenError(404, "Jellyfin apps are switched off in this room")
+    person = handler.server.room.touch(_participant(handler)).name
+    done = apps.sessions.quick_connect.approve(handler._body().get("code"), person)
+    handler._send(200, {"ok": True, **done})
 
 
 def _register(handler) -> None:
@@ -284,8 +307,9 @@ def _resolve(handler, item: str, *, allow_cached: bool = True, cache_result: boo
         cached = handler.server.media_paths.get(item)
         if cached is not None:
             return cached
-    info = handler.server.dispatch("media_path", {
-        "id": item, "_portal_auth_key": _key(handler)})
+    # Nobody asked when the queue moves on by itself: the room reads its own queue, under no session.
+    asked = {} if isinstance(handler, _Room) else {"_portal_auth_key": _key(handler)}
+    info = handler.server.dispatch("media_path", {"id": item, **asked})
     if (not isinstance(info, dict) or not isinstance(info.get("path"), str)
             or not info["path"]):
         raise portal_media.MediaError(404, "That item is no longer in the queue")
@@ -341,6 +365,27 @@ def _advance(handler, screen_id: str, finished: str, expected_play_seq: int) -> 
             return
 
 
+class _Room:
+    """Stands in for a request when the queue moves on by itself."""
+
+    def __init__(self, server) -> None:
+        self.server = server
+
+
+def advance(server, screen_id: str, finished: str, expected_play_seq: int) -> None:
+    """The same for an app, whose reports do not come through this server."""
+    _advance(_Room(server), screen_id, finished, expected_play_seq)
+
+
+def _order(handler, screen_id: str, action: str, **given) -> dict:
+    """Accept one order; a browser screen polls for it, an app is handed it now."""
+    screens = handler.server.screens
+    receipt = screens.command(screen_id, action, **given)
+    if screens.apps is not None:
+        screens.apps.deliver(screen_id)
+    return receipt
+
+
 def _queue_item(rows: list, item: str) -> dict:
     return next((row for row in rows if isinstance(row, dict) and row.get("id") == item), {})
 
@@ -351,6 +396,9 @@ def _play(handler, screen_id: str, item: str, *, follow: bool, start: float = 0.
     # A new order must revalidate membership and access. The short path
     # cache is for repeat HTTP range reads of an already requested resource.
     info = _resolve(handler, item, allow_cached=False)
+    screens = handler.server.screens
+    screen = screens.get(screen_id) if screens.apps is not None else None
+    media = screens.apps.find(info["path"], screen) if screen is not None and screen.app is not None else ""
     title = info.get("title")
     duration = info.get("duration")
     if not isinstance(title, str) or not title.strip():
@@ -364,11 +412,11 @@ def _play(handler, screen_id: str, item: str, *, follow: bool, start: float = 0.
             row = _queue_item(_queue_rows(handler), item) or row
     title = title or row.get("title") or "Untitled"
     duration = row.get("duration") or duration
-    return handler.server.screens.command(
-        screen_id, "play", command_id=command_id, item=item, title=title,
+    return _order(
+        handler, screen_id, "play", command_id=command_id, item=item, title=title,
         duration=duration if isinstance(duration, (int, float)) else 0.0,
         suffix=portal_media.safe_suffix(info["path"]), follow=follow, start=start,
-        expected_play_seq=expected_play_seq)
+        expected_play_seq=expected_play_seq, media=media)
 
 
 def _command(handler, screen_id: str) -> None:
@@ -382,8 +430,8 @@ def _command(handler, screen_id: str) -> None:
         receipt = _play(handler, screen_id, item, follow=bool(body.get("follow")),
                         start=body.get("start") or 0.0, command_id=command_id)
     else:
-        receipt = handler.server.screens.command(
-            screen_id, action if isinstance(action, str) else "",
+        receipt = _order(
+            handler, screen_id, action if isinstance(action, str) else "",
             command_id=command_id, value=body.get("value"),
             guest=not handler.server.session_is_host(handler._cookie_token()))
     handler.server.room.record(_participant(handler), "screen",
