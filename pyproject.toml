@@ -790,6 +790,7 @@ py-modules = [
     "speaker_presets",
     "speaker_voices",
     "speech_enhance",
+    "speech_install",
     "speech_models",
     "sqlite_backup",
     "sqlite_backup_restore",

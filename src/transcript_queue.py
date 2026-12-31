@@ -13,6 +13,9 @@ from typing import Any, NamedTuple
 
 import error_log
 import heavy_model
+import native_youtube
+from portal_errors import PortalRequestError
+import queue_metadata
 import subtitle_engine
 import task_runtime
 import transcript_sound
@@ -31,6 +34,7 @@ MEMORY = "It goes on when this computer has more free memory."
 NO_FILE = "This film is not a file on the SmoothCast computer, so it cannot be transcribed."
 NOT_READ = "This film's soundtracks could not be read."
 STOPPED = "Speech recognition stopped before the end of the film. Start it again."
+YOUTUBE_WAITS = "A YouTube video brings its own captions. Play it to read them here."
 FULL = f"At most {MAX_JOBS} films can wait for a transcript."
 
 
@@ -67,10 +71,12 @@ class Conversions:
 class Reader:
     """Thread-safe. ``first`` says what else has to go first now, or ""."""
 
-    def __init__(self, first: Callable[[], str], ffmpeg: Callable[[], str], *, engine=None,
+    def __init__(self, first: Callable[[], str], ffmpeg: Callable[[], str], *, engine=None, installer=None,
                  probe: Callable[[Path], Any] | None = None, converting: Callable[[], bool] | None = None) -> None:
+        """``installer`` is the engine that owns the install; both read the same folder."""
         self._first, self._ffmpeg = first, ffmpeg
         self._engine = engine or subtitle_engine.SpeechEngine(keep=True)
+        self._installer = installer or self._engine  # whose install the page shows
         self._probe, self._converting = probe or _probe, converting or Conversions()
         self._lock = threading.RLock()
         self._jobs: list[Job] = []
@@ -138,13 +144,14 @@ class Reader:
         text = transcript_track.find(film, job.sound if job else None)
         live = text is not None and not text.finished and job is None  # the cast's own transcript is reading it
         state = ("waiting" if ahead else "running" if ahead == 0 or live else "finished" if text
-                 else self._engine.available())
+                 else self._installer.available())
         analysis = self._engine.view(film, None, discard=False)["analysis"] if ahead == 0 else None
         cues = list(text.session.log or text.session.cues) if text else []
         ending = transcript_sound.ending(text.silent, text.others) if text and text.finished and not cues else ""
-        return {"state": state, "place": ahead, "why": why if ahead == 0 else "", "error": error, "ending": ending,
+        return {"state": state, "place": ahead, "why": why if ahead == 0 else "", "error": error or (self._installer.install_error if state == "missing" else ""), "ending": ending,
                 "line": "", "live": live, "follow": live or ahead is not None, "analysis": analysis, "whole": True, "queued": True,
-                "upgrade": self._engine.upgradable(), "installing": self._engine.available() == "installing",
+                "upgrade": not self._installer.install_view() and self._installer.upgradable(),
+                "installing": bool(self._installer.install_view()), "install": self._installer.install_view(),
                 **subtitle_engine.cue_page(cues, text.serial if text else 0, token, since),
                 "begins": 0.0, "covered": cues[-1].end if cues else 0.0, "earlier": False,
                 "position": None, "names": {}, "stopped": False, "sounds": transcript_sound.rows(media),
@@ -241,6 +248,30 @@ class Reader:
                 self._why = why or (self._why if standing or not started else "")
             scope.wait(LOOK)
         return ""
+
+
+def asked(w, payload: dict) -> dict:
+    """A film of the queue, by its opaque id; ``portal_transcript`` has checked who asks.
+
+    Looking into the file is left to the request's own thread."""
+    op, host = payload.get("op"), payload.get("_portal_host") is True
+    if op not in ("cues", "start_full", "stop"):
+        raise PortalRequestError(400, "Unknown transcript action.")
+    film = next((path for path in w.queue if queue_metadata.portal_queue_id(path) == payload["film"]), None)
+    if film is None:
+        raise PortalRequestError(404, "That queue item is no longer here")
+    if native_youtube.video_id(film) is not None:
+        raise PortalRequestError(409, YOUTUBE_WAITS)
+    reader = w.transcripts
+
+    def answer() -> dict:
+        if op == "stop":
+            reader.cancel(film)
+        elif op == "start_full" and (reason := reader.start(film, payload.get("sound"))):
+            raise PortalRequestError(409, reason)
+        return {**reader.view(film, payload.get("token", 0), payload.get("since", 0), sounds=host),
+                "can_control": host}
+    return {"_answer": answer}
 
 
 def _probe(film: Path) -> Any:

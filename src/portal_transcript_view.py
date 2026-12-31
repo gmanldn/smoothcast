@@ -55,6 +55,7 @@ _STYLE = """#dashboard #playback #transcriptOpen{grid-column:1/-1;flex:0 0 auto;
        + "\n@media(prefers-color-scheme:dark){#transcriptDialog{" + _DARK + "}}")
 
 _SCRIPT = r"""(()=>{
+__SC_INSTALL_TEXT__
 const get=id=>document.getElementById(id);
 const el=(tag,text,name)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(name)n.className=name;return n};
 const PAUSE=2,LONG_PAUSE=30;  // a section ends at a clear pause (speaker unknown) or a very long one
@@ -163,7 +164,7 @@ function statusText(){
   if(info.state==="running")return info.whole?"Transcribing the full recording.":"Transcribing ahead of playback.";
   if(info.state==="finished")return info.ending||"Transcript complete.";
   if(info.state==="fetching")return "Fetching YouTube captions.";
-  if(info.state==="installing")return "Installing the speech engine.";
+  if(info.state==="installing")return "Installing the speech engine."+installText(info.install);
   if(info.state==="missing")return "The speech engine is not installed."+(info.can_control
     ?" __SC_SPEECH_SIZE__"
     :" The host can install it.");
@@ -172,7 +173,7 @@ function statusText(){
   return info.state==="ready"?"No transcript yet.":"";
 }
 function upgradeText(){
-  if(info.installing)return info.state==="installing"?"":" Installing the speech engine.";
+  if(info.installing)return info.state==="installing"?"":" Installing the speech engine."+installText(info.install);
   return info.can_control&&info.upgrade?" __SC_SPEECH_UPGRADE__":"";
 }
 function estimateText(){
@@ -213,9 +214,9 @@ function draw(){
   get("transcriptViewStop").hidden=!host||!running;
   get("transcriptViewStop").textContent=info.state==="waiting"?"Cancel":"Stop transcription";
   get("transcriptKept").textContent=film&&(info.state==="running"||info.state==="finished")?"Kept in memory until this film leaves Up Next or SmoothCast closes. Then it is gone.":"";
-  get("transcriptViewInstall").hidden=!host||!(info.state==="missing"||info.upgrade);
+  get("transcriptViewInstall").hidden=!host||!(info.state==="missing"||info.upgrade||info.installing);
   if(!told&&!get("transcriptViewInstall").hidden)told=get("transcriptViewAbout").open=true;  // read before the press, not after it
-  get("transcriptViewInstall").textContent=info.upgrade?"Install better speech models":"Install speech engine";
+  get("transcriptViewInstall").textContent=info.installing?"Cancel the install":info.upgrade?"Install better speech models":"Install speech engine";
   get("transcriptViewStatus").textContent=statusText()+upgradeText();
   get("transcriptTitle").textContent=film?filmTitle:title||get("title").textContent;
   get("transcriptBegins").textContent=cues.length&&begins>=1?"Transcription started at "+clock(begins)+(info.state==="running"?"; the earlier part is read after the rest.":"."):"";
@@ -268,7 +269,7 @@ async function poll(){
 }
 async function control(op,extra){
   refusal="";
-  try{await post("/api/transcript",{op,...extra,...(film&&op!=="install"?{film}:{})})}
+  try{await post("/api/transcript",{op,...extra,...(film&&!op.startsWith("install")?{film}:{})})}
   catch(error){refusal=error.message||"The transcript request failed."}
   draw();await poll();
 }
@@ -291,7 +292,7 @@ get("transcriptViewStart").addEventListener("click",async()=>{
 });
 get("transcriptSound").addEventListener("change",()=>{picked=Number(get("transcriptSound").value);draw()});
 get("transcriptViewStop").addEventListener("click",()=>control("stop"));
-get("transcriptViewInstall").addEventListener("click",()=>control("install"));
+get("transcriptViewInstall").addEventListener("click",()=>control(info.installing?"install_cancel":"install"));
 get("transcriptText").addEventListener("click",()=>save(asText(),"txt"));
 get("transcriptSrt").addEventListener("click",()=>save(asSrt(),"srt"));
 get("transcriptCopy").addEventListener("click",async()=>{
@@ -322,7 +323,7 @@ setInterval(()=>{
   return poll();
 },1000);
 })();""".replace("__COLOURS__", str(len(SPEAKER_COLOURS))).replace("__SC_SPEECH_SIZE__", speech_models.SUMMARY).replace(
-    "__SC_SPEECH_UPGRADE__", speech_models.UPGRADE)
+    "__SC_SPEECH_UPGRADE__", speech_models.UPGRADE).replace("__SC_INSTALL_TEXT__", speech_models.INSTALL_TEXT)
 
 DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeading">
 <h2 id="transcriptViewHeading">Transcript</h2>

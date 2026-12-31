@@ -1,0 +1,183 @@
+"""Installing the optional speech engine: only when the host asks, with progress, and ended when told (#8530)."""
+from __future__ import annotations
+
+import importlib.util
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+import error_log
+import paths
+import task_runtime
+
+PACKAGE = "faster-whisper>=1.0,<2"
+CHILD = str(pathlib.Path(__file__).with_name("subtitle_transcribe.py"))
+LOG_TAIL = 2000
+# Held around "is the package there? if not, pip": two features install the same package here.
+PACKAGES = threading.Lock()
+PIP_TIMEOUT, MODELS_TIMEOUT = 3600, 4 * 3600  # a slow line is no failure: the host can cancel
+SPARE_DISK = 500 * 1024 * 1024  # left free for playback
+
+
+def _tail(data: bytes | str | None) -> str:
+    if isinstance(data, bytes):
+        data = data.decode("utf-8", "replace")
+    return (data or "")[-LOG_TAIL:].strip()
+
+
+def model_dir() -> pathlib.Path:
+    return paths.data_dir() / "speech-model-tiny"
+
+
+def _package_present() -> bool:
+    return importlib.util.find_spec("faster_whisper") is not None
+
+
+def _can_install() -> bool:
+    # Only ever into SmoothCast's own environment, never the system Python.
+    return sys.prefix != sys.base_prefix and importlib.util.find_spec("pip") is not None
+
+
+def _bytes_in(folder: pathlib.Path) -> int:
+    total = 0
+    for place, _folders, names in os.walk(folder):
+        for name in names:
+            try:
+                total += os.lstat(os.path.join(place, name)).st_size
+            except OSError:
+                continue  # renamed when it was complete
+    return total
+
+
+class Installer:
+    """The part of ``SpeechEngine`` that installs. Thread-safe."""
+
+    def __init__(self, *, run=None, present=_package_present, can_install=_can_install, folder=model_dir) -> None:
+        self._run = run or self._run_tracked
+        self._present, self._can_install, self._folder = present, can_install, folder
+        self._lock = threading.RLock()
+        self._installer = None  # the running install step, so that closing can kill it
+        self._closed = False
+        self._installing = self._cancelled = False
+        self._step, self._fetched = "", 0  # of the install: what it is at, bytes of the models here
+        self._error = ""
+
+    def ready(self) -> bool:
+        return (self._folder() / "ready").is_file() and self._present()
+
+    @property
+    def install_error(self) -> str:
+        return self._error
+
+    def available(self) -> str:
+        """Whether films can be read here, whatever is being read now."""
+        return ("installing" if self._installing else "ready" if self.ready() else
+                "missing" if self._present() or self._can_install() else "unavailable")
+
+    def upgradable(self) -> bool:
+        """An older install without the better speech model or the voice model (#9950)."""
+        folder = self._folder()
+        return self.ready() and not ((folder / "base" / "ready").is_file()
+                                     and (folder / "voxceleb_resnet34_LM.onnx").is_file())
+
+    def install(self) -> bool:
+        with self._lock:
+            if self._closed or self._installing or (self.ready() and not self.upgradable()) or not (self._present() or self._can_install()):
+                return False
+            import speech_models  # loaded with the page
+            need = speech_models.models_bytes() + (0 if self._present() else speech_models.PROGRAM_DISK_MB * 10**6)
+            if self._free_disk() < need + SPARE_DISK:
+                self._error = f"There is not enough free disk space: this needs {round((need + SPARE_DISK) / 1e6)} MB."
+                return False
+            self._installing, self._cancelled, self._error = True, False, ""
+            self._step, self._fetched = "program", 0
+        self._spawn("speech-install", "sc-speech-install", self._install)
+        return True
+
+    def cancel_install(self) -> None:
+        """End a running install. Files that arrived whole are kept, and the next one fetches the others."""
+        with self._lock:
+            self._cancelled, process = self._installing, self._installer
+        if process is not None:
+            process.kill()
+
+    def _free_disk(self) -> int:
+        folder = self._folder()
+        while not folder.exists():
+            folder = folder.parent
+        return shutil.disk_usage(folder).free
+
+    def install_view(self) -> dict | None:
+        """How far a running install is, in whole megabytes; None when there is none."""
+        if not self._installing:
+            return None
+        import speech_models  # loaded with the page
+        total = speech_models.models_bytes()
+        return {"step": self._step, "done": int(min(self._fetched, total) / 1e6), "total": round(total / 1e6)}
+
+    @staticmethod
+    def _spawn(name: str, thread_name: str, work) -> None:
+        runtime = task_runtime.shared()
+        runtime.spawn_daemon(name, runtime.scope(), lambda _scope: work(), thread_name=thread_name)
+
+    def _run_tracked(self, command, *, check, capture_output, timeout):
+        """``subprocess.run`` for the install steps, but ``close`` can reach the process."""
+        with self._lock:
+            if self._closed or self._cancelled:
+                raise OSError("The install was ended")
+            process = self._installer = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            until = time.monotonic() + timeout
+            while True:
+                try:
+                    out, err = process.communicate(timeout=1.0)
+                    break
+                except subprocess.TimeoutExpired:
+                    self._fetched = _bytes_in(self._folder())
+                    if time.monotonic() > until:
+                        raise
+        finally:
+            self._installer = None
+            if process.returncode is None:  # timed out or interrupted
+                process.kill()
+                process.wait()
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, command, out, err)
+
+    def _install(self) -> None:
+        folder = self._folder()
+        try:
+            while not PACKAGES.acquire(timeout=0.5):
+                if self._closed or self._cancelled:
+                    return
+            try:
+                if not self._present():
+                    self._run([sys.executable, "-m", "pip", "install", "--only-binary=:all:", PACKAGE],
+                              check=True, capture_output=True, timeout=PIP_TIMEOUT)
+                    importlib.invalidate_caches()
+            finally:
+                PACKAGES.release()
+            folder.mkdir(parents=True, exist_ok=True)
+            for part in folder.rglob("*.incomplete"):  # of an ended install: the hub starts such a file afresh
+                part.unlink(missing_ok=True)
+            self._step = "models"
+            self._run([sys.executable, CHILD, "--download", str(folder)],
+                      check=True, capture_output=True, timeout=MODELS_TIMEOUT)
+            self._step = "check"
+            self._run([sys.executable, CHILD, "--check", str(folder)],
+                      check=True, capture_output=True, timeout=300)
+            if not self._closed and not self._cancelled:
+                (folder / "ready").write_text("tiny\n", encoding="utf-8")
+        except Exception as exc:  # noqa: BLE001 - offline, no wheel, full disk: all one honest state
+            if self._closed or self._cancelled:
+                return  # killed by us, not a failure
+            error_log.log(f"Speech engine install failed: {_tail(getattr(exc, 'stderr', None))}",
+                          exc_info=True, code="cast.backend_failure")
+            self._error = "Installation failed. Check the internet connection and free disk space, then try again."
+        finally:
+            self._installing = False

@@ -33,19 +33,29 @@ MODELS = (
 )
 # Measured for 64-bit Linux and Python 3.13; the packages differ a little between systems.
 PROGRAM_MB = 117
+PROGRAM_DISK_MB = 369  # the same packages, unpacked
 
 
 def megabytes(size: int) -> str:
     return f"{size / 1e6:.1f} MB"
 
 
+def models_bytes() -> int:
+    return sum(model.size for model in MODELS)
+
+
 def total_mb() -> int:
-    return round(sum(model.size for model in MODELS) / 1e6) + PROGRAM_MB
+    return round(models_bytes() / 1e6) + PROGRAM_MB
 
 
 SUMMARY = f"Installing downloads about {total_mb()} MB to the SmoothCast computer. What is downloaded, and its licences, is listed below."
 UPGRADE = ("A better speech model and speaker voices can be installed: up to "
-           f"{round(sum(model.size for model in MODELS) / 1e6)} MB, downloaded to the SmoothCast computer. They are listed below with their licences.")
+           f"{round(models_bytes() / 1e6)} MB, downloaded to the SmoothCast computer. They are listed below with their licences.")
+
+
+# Where a running install is, after "Installing the speech engine."
+INSTALL_TEXT = ("""const installText=i=>!i?"":i.step==="program"?" First the program, about %d MB."
+  :i.step==="models"?" Speech models: "+i.done+" of "+i.total+" MB.":" Checking that it works.";""" % PROGRAM_MB)
 
 
 def about_html(name: str) -> str:
