@@ -16,8 +16,11 @@ const assert=require("node:assert/strict");
 const hop=.02,hz=[];for(let i=0;i<500;i++)hz.push(i>=50&&i<150?220:i>=300&&i<400?261.63:0);
 const melody={hop,hz},lines=[{t:1,text:"one"},{t:3,text:""},{t:6,text:"two",end:8}],rows=singLines(lines,0,melody);
 function sing(voice,{rows:judged=rows,shift=0,every=1}={}){
-  const marks=new Int8Array(hz.length).fill(-1);
-  for(let k=0;k<hz.length;k+=every)singMark(marks,melody,Math.max(0,k-every+1),k,voice(k*hop,hz[k]),shift);
+  const marks=new Int8Array(hz.length).fill(-1),own=singOwn();
+  for(let k=0;k<hz.length;k+=every){
+    const heard=voice(k*hop,hz[k]);own.add(heard,singWanted(melody,k,0,shift));
+    singMark(marks,melody,Math.max(0,k-every+1),k,heard,shift,own.cents());
+  }
   return singScore(judged,marks,melody);
 }
 """
@@ -41,13 +44,32 @@ assert.deepEqual(sing((t,want)=>t<4?want:0).lines.map(line=>line.percent),[100,0
 """)
 
 
-def test_nearly_right_counts_and_another_note_does_not():
+def test_points_fall_from_in_tune_to_a_semitone():
     node(r"""
 const off=cents=>sing((t,want)=>want*2**(cents/1200)).percent;
-assert.equal(off(60),100);assert.equal(off(-60),100);
-assert.equal(off(150),0);assert.equal(off(-300),0);
+assert.equal(off(25),100);assert.equal(off(-25),100);
+assert.ok(off(-50)>55&&off(-50)<75,String(off(-50)));
+assert.ok(off(-75)<40);assert.ok(off(100)<=1);assert.ok(off(-100)<=1);assert.equal(off(-300),0);
 assert.equal(sing((t,want)=>want*2**(3/12),{shift:3}).percent,100);
 assert.equal(sing((t,want)=>want,{shift:3}).percent,0);
+""")
+
+
+def test_vibrato_and_sliding_into_a_note_are_not_punished():
+    node(r"""
+assert.ok(sing((t,want)=>want*2**(80*Math.sin(2*Math.PI*5.5*t)/1200)).percent>=95);
+assert.ok(sing((t,want)=>{const since=t<4?t-1:t-6;return want*2**(-200*Math.max(0,1-since/.15)/1200)}).percent>=90);
+""")
+
+
+def test_flat_all_the_way_is_not_rescued_by_the_slides_of_a_moving_melody():
+    node(r"""
+// Half a second on each note, then a slide of 0.2 s to the next, up and down a scale.
+const steps=[0,2,4,5,7,5,4,2],moving={hop,hz:Array.from({length:500},(_,k)=>{
+  const t=k*hop,at=Math.floor(t/.7),part=Math.max(0,(t-.7*at-.5)/.2),a=steps[at%8],b=steps[(at+1)%8];return 220*2**((a+(b-a)*part)/12)})};
+const marks=new Int8Array(500).fill(-1),own=singOwn(),whole=singLines([{t:0,text:"x"}],0,moving);
+for(let k=0;k<500;k++){const heard=moving.hz[k]*2**(-1/12);own.add(heard,moving.hz[k]);singMark(marks,moving,k,k,heard,0,own.cents())}
+assert.ok(singScore(whole,marks,moving).percent<=5);assert.ok(Math.abs(own.cents()+100)<1);
 """)
 
 
