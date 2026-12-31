@@ -142,6 +142,25 @@ def test_every_segment_starts_where_the_playlist_says_wherever_the_app_jumps(fil
     assert sum(len(seen["video"]) for seen in whole.values()) == int(source.split()[0].strip(","))
 
 
+@pytest.mark.parametrize("name, container, copy", [("ac3", "mp4", True), ("plain", "mp4", False), ("mp3", "mp4", True), ("ac3", "ts", True)])
+def test_no_sound_is_lost_at_the_beginning(films, name, container, copy):
+    """Players built on FFmpeg can read an edit list as sound to skip."""
+    _, url = start(films, name, container, AllowVideoStreamCopy=copy)
+    head, links, _lengths = playlist(films, url)
+    data = (fetch(films, head) if head else b"") + fetch(films, links[0])
+
+    def loud(args, given=None):
+        sound = subprocess.run(["ffmpeg", "-v", "error", *args, "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], input=given,
+                               capture_output=True, check=True, timeout=30).stdout
+        samples = memoryview(sound).cast("h")
+        return next(at for at, value in enumerate(samples) if abs(value) > 500) / 8000, len(samples) / 8000
+
+    begins, _length = loud(["-i", str(next(films.clips.glob(name + ".*")))])
+    heard, length = loud(["-i", "-"], data)
+    seen = packets(data)["audio"]
+    assert heard == pytest.approx(begins, abs=0.03) and length == pytest.approx(seen[-1][0] - seen[0][0], abs=0.08)
+
+
 def test_transport_stream_segments_join_into_the_whole_film(films):
     _, url = start(films, "ac3", container="ts")
     head, links, lengths = playlist(films, url)
