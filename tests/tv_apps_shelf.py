@@ -42,13 +42,18 @@ def copy_clips(clip, root, names):
             file.write((8 + len(mark)).to_bytes(4, "big") + b"free" + mark)
 
 
+def indexed(state, *folders):
+    index = LibraryIndexer(Path(state) / "index.sqlite3")
+    index.set_folders(list(folders))
+    index.scan_all()
+    return index
+
+
 class Shelf:
     """A signed-in app (``get``, ``post``, ``delete``) and the service it talks to."""
 
-    def __init__(self, state, *folders, pin=True):
-        self.index = LibraryIndexer(Path(state) / "index.sqlite3")
-        self.index.set_folders(list(folders))
-        self.index.scan_all()
+    def __init__(self, state, *folders, pin=True, index=None):
+        self.index = index or indexed(state, *folders)
         self.service = tv_apps.TvApps(("127.0.0.1", 0), Path(state), lambda: self.index,
                                       check_pin=lambda _client, given: given == PIN, pin_required=lambda: pin,
                                       room_name=lambda: "Den")
