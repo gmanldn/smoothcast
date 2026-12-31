@@ -285,7 +285,7 @@ class _Builder:
                 loose.append(self._track(row, parent=view, view=view))
         artists: dict[str, tuple[str, list[Item]]] = {}
         for key, tracks in albums.items():
-            singers = tuple(dict.fromkeys(t["artist"] for t in tracks if t["artist"]))
+            singers = tuple(sorted({t["artist"] for t in tracks if t["artist"]}, key=plain))
             by = tracks[0]["album_artist"] or (singers[0] if len(singers) == 1 else "Various Artists")
             album, name = item_id("MusicAlbum", "\0".join(key)), tracks[0]["album"]
             artist = item_id("MusicArtist", same(by))
@@ -296,6 +296,11 @@ class _Builder:
                      genres=tuple(dict.fromkeys(g for t in made for g in t.genres)), where=made[0].where, view=view),
                 made, order=lambda t: (t.group or 0, t.index or 0, t.sort, t.id))
             artists.setdefault(artist, (by, []))[1].append(done)
+        for row in rows:                         # a guest on a track has a page too, though no shelf of their own
+            guest = item_id("MusicArtist", same(row["artist"] or ""))
+            if row["artist"] and guest not in artists:
+                self.tree.items[guest] = Item(guest, "MusicArtist", row["artist"], parent=view,
+                                              sort=sort_name(row["artist"]))
         return loose + [
             self._folder(Item(key, "MusicArtist", name, parent=view, sort=sort_name(name), view=view,
                               genres=tuple(dict.fromkeys(g for a in owned for g in a.genres)),

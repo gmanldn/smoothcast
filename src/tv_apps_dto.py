@@ -10,11 +10,13 @@ from collections.abc import Collection, Iterable
 from functools import lru_cache
 from typing import Any
 
+import chapters
 import tv_apps_images as pictures
 import tv_apps_media
-from tv_apps_library import FOLDERS, ROOT_ID, TICKS, Item, Snapshot, item_id, same
+from tv_apps_library import FOLDERS, ROOT_ID, TICKS, Item, Snapshot, item_id, same, sort_name
 from tv_apps_store import Play
 
+HD = 720                                        # lines
 NEVER = "0001-01-01T00:00:00.0000000Z"
 _COLLECTION = {item_id("CollectionFolder", kind): kind for kind in ("movies", "tvshows", "music")}
 _COUNTED = ("Trailer", "Movie", "Series", "Program", "Episode", "Song", "Album", "Artist", "MusicVideo")
@@ -143,7 +145,7 @@ class Dto:
         dto["ArtistItems"] = [a for name in item.artists if (a := self._artist(name))]
         if item.album_artist:
             dto["AlbumArtist"] = item.album_artist
-            dto["AlbumArtists"] = [a for a in (self._artist(item.album_artist),) if a]
+        dto["AlbumArtists"] = [a for a in (self._artist(item.album_artist),) if a]
         album = self.tree.items.get(item.album)
         if album:
             dto["Album"], dto["AlbumId"] = album.name, album.id
@@ -176,7 +178,7 @@ class Dto:
             if (any(s.get("codec_type") == "subtitle" for s in streams)
                     or pictures.subtitle_beside(self.service, item)):
                 dto["HasSubtitles"] = True
-            if (facts.get("width") or 0) >= 1280 and self.has("ishd"):
+            if (facts.get("height") or 0) >= HD and self.has("ishd"):
                 dto["IsHD"] = True
             for name in ("Width", "Height"):
                 if facts.get(name.lower()) and self.has(name.lower()):
@@ -184,7 +186,11 @@ class Dto:
             if self.has("trickplay"):
                 dto["Trickplay"] = {}
         if self.has("mediasources") or self.has("mediastreams"):
-            sources = [tv_apps_media.media_source(self.service, item, deep=self.deep)]
+            media = tv_apps_media.media(self.service, item, deep=self.deep)
+            sources = [media.source]
+            if self.has("chapters"):
+                dto["Chapters"] = [{"StartPositionTicks": round(c.start * TICKS), "Name": c.title,
+                                    "ImageDateModified": NEVER} for c in chapters.parse(media.facts)]
             if self.has("mediasources"):
                 dto["MediaSources"] = sources
             if self.has("mediastreams"):
@@ -208,8 +214,12 @@ class Dto:
         above = self.tree.items.get(item.series or item.album) if item.kind != "MusicAlbum" else None
         if above is not None and above.id != item.id:
             self._parent_images(dto, item, above, backdrop)
-        if self.has("primaryimageaspectratio") and (ratio := pictures.aspect(self.service, item)):
+        if self.has("primaryimageaspectratio") and (ratio := pictures.aspect(self.service, self._pictured(item))):
             dto["PrimaryImageAspectRatio"] = ratio
+
+    def _pictured(self, item: Item) -> Item:
+        """A season without a picture is drawn with its series' poster, so it has that shape."""
+        return self.tree.items[item.series] if item.kind == "Season" and not pictures.source(self.service, item) else item
 
     def _parent_images(self, dto: dict, item: Item, above: Item, own_backdrop: str) -> None:
         poster = self._tag(above, "Primary")
@@ -230,6 +240,8 @@ class Dto:
         for name, make in _SIMPLE.items():
             if self.has(name.lower()):
                 dto[name] = make(item)
+        if self.has("chapters"):
+            dto.setdefault("Chapters", [])
         if self.has("genres"):
             dto["Genres"] = list(item.genres)
             dto["GenreItems"] = [{"Name": g, "Id": genre_id(g)} for g in item.genres]
@@ -286,8 +298,9 @@ def shown_path(tree: Snapshot, item: Item) -> str:
 
 def by_name(service: Any, kind: str, name: str) -> dict:
     """A genre, studio or year: an item that is only a name."""
-    ident = item_id(kind, same(name))
+    ident = item_id(kind, name) if kind == "Year" else genre_id(name)
     return {"Name": name, "ServerId": service.server_id, "Id": ident, "ChannelId": None, "Type": kind,
+            "SortName": sort_name(name),
             "ImageTags": {}, "BackdropImageTags": [], "ImageBlurHashes": {}, "LocationType": "FileSystem",
             "MediaType": "Unknown",
             "UserData": {"PlaybackPositionTicks": 0, "PlayCount": 0, "IsFavorite": False, "Played": False,
@@ -298,7 +311,6 @@ _MUSIC = frozenset(("Audio", "MusicAlbum", "MusicArtist"))
 _SIMPLE: dict[str, Any] = {
     "CanDelete": lambda _i: False,
     "CanDownload": lambda i: bool(i.key),
-    "Chapters": lambda _i: [],
     "DateCreated": lambda i: iso(i.added),
     "DisplayPreferencesId": lambda i: i.id if i.kind in ("CollectionFolder", "UserRootFolder")
     else item_id("DisplayPreferences", i.kind),

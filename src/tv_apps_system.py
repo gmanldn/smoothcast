@@ -6,6 +6,7 @@ because apps treat a missing answer as a broken server.
 from __future__ import annotations
 
 import datetime
+import ipaddress
 import secrets
 from collections.abc import Callable
 from functools import lru_cache
@@ -18,6 +19,7 @@ from tv_apps_store import User
 
 VERSION = "12.4.0"                              # apps refuse a server whose version they do not know
 PRODUCT = "Jellyfin Server"                     # and check this name before they connect
+NEVER = "0001-01-01T00:00:00.0000000Z"
 MAX_TEST = 16 * 1024 * 1024
 MAX_LAYOUTS = 40                                # remembered screen layouts per person
 _NOISE = secrets.token_bytes(64 * 1024)         # incompressible, so the speed test is honest
@@ -54,8 +56,8 @@ def branding(service: Any, _request: Request) -> Response:
     return reply({**told, "SplashscreenEnabled": False})
 
 
-def endpoint(_service: Any, _request: Request) -> Response:
-    return reply({"IsLocal": False, "IsInNetwork": True})
+def endpoint(_service: Any, request: Request) -> Response:
+    return reply({"IsLocal": ipaddress.ip_address(request.client.split("%")[0]).is_loopback, "IsInNetwork": True})
 
 
 def bitrate_test(_service: Any, request: Request) -> Response:
@@ -264,6 +266,7 @@ def register(router: Router) -> None:
     get("/Localization/ParentalRatings", fixed([]))
 
     none = {"Items": [], "TotalRecordCount": 0, "StartIndex": 0}
+    get("/LiveTv/GuideInfo", fixed({"StartDate": NEVER, "EndDate": NEVER}))
     get("/LiveTv/Info", fixed({"Services": [], "IsEnabled": False, "EnabledUsers": []}))
     for name in ("Channels", "Programs", "Programs/Recommended", "Recordings", "Recordings/Folders",
                  "Recordings/Series", "Timers", "SeriesTimers"):
