@@ -94,6 +94,7 @@ def attach(hosted: Any, env: Mapping[str, str]) -> TvApps | None:
                          check_pin=room.pin_allowed, pin_required=lambda: room.pin_required,
                          room_name=lambda: settings.RoomSettings.from_config(hosted.host.cfg).name)
         service.start()
+        room.tv_apps = service                   # where the room's own pages find it; None while off
         return service
     except (OSError, RuntimeError, sqlite3.Error):
         error_log.log(error_log.site_tag("other") + "TV apps could not start; the room is unaffected",

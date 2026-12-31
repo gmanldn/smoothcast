@@ -7,6 +7,7 @@ import tv_apps_client
 
 import tv_apps_quickconnect as quick
 import tv_apps_system
+from test_room_conformance import RoomHarness
 from tv_apps_http import HttpError
 
 TV = {"client": "Jellyfin Roku", "device": "Den", "deviceid": "tv-1", "version": "3", "token": ""}
@@ -100,3 +101,41 @@ def test_codes_run_out_guesses_are_limited_and_the_list_is_bounded():
     with pytest.raises(HttpError) as refused:
         codes.ask({**TV, "deviceid": "x"}, "10.0.0.5")
     assert refused.value.status == 429 and codes.ask(TV, "10.0.0.6").code
+
+
+ROOM_CODES = "/api/screens/quick-connect"
+
+
+@pytest.fixture
+def room():
+    made = RoomHarness(count=1)
+    yield made
+    made.close()
+
+
+def test_a_guest_types_the_code_in_the_room_and_the_tv_is_theirs(room, house):
+    codes = house.service.sessions.quick_connect
+    ana, bo = room.login("Ana"), room.login("Bo")
+    room.server.tv_apps = house.service
+    asked = codes.ask(TV, "10.0.0.5")
+    status, seen, _ = room.request("GET", ROOM_CODES, cookie=bo.cookie)
+    assert (status, seen["on"], [w["device"] for w in seen["waiting"]]) == (200, True, ["Den"])
+    assert asked.code not in json.dumps(seen)
+
+    typed = {"code": asked.code, "name": "Ana"}             # a name in the request is not who asked
+    assert room.request("POST", ROOM_CODES, typed)[0] == 401
+    assert room.request("POST", ROOM_CODES, typed, cookie=bo.cookie)[0] == 403
+    assert room.request("GET", ROOM_CODES)[0] == 401
+    assert not codes.look(asked.secret).name
+    status, done, _ = room.request("POST", ROOM_CODES, typed, cookie=bo.cookie, csrf=bo.csrf)
+    assert (status, done) == (200, {"ok": True, "device": "Den", "app": "Jellyfin Roku", "name": "Bo"})
+    assert codes.take(asked.secret).name == "Bo"
+
+    status, refused, _ = room.request("POST", ROOM_CODES, {"code": "x"}, cookie=ana.cookie, csrf=ana.csrf)
+    assert status == 404 and refused["error"].startswith("No TV is showing that code")
+
+
+def test_a_room_without_tv_apps_says_so(room):
+    ana = room.login("Ana")
+    assert room.request("GET", ROOM_CODES, cookie=ana.cookie)[1] == {"ok": True, "on": False, "waiting": []}
+    assert room.request("POST", ROOM_CODES, {"code": "123456"}, cookie=ana.cookie, csrf=ana.csrf)[0] == 404
