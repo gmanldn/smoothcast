@@ -175,12 +175,11 @@ html[__SC_MOTION_ATTR__] #karaokeBall{transform:translate(-50%,0)}
 .screen-version.hide{opacity:0}
 /* Reserve the corner so Home and the version never cover a card or the slate. */
 .stage{padding-top:max(80px,calc(env(safe-area-inset-top) + 70px))}
-/* On a phone, keep video tools clear of the Home/version strip. */
-@media(max-width:600px){
-  #tools{top:max(68px,calc(env(safe-area-inset-top) + 54px));flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 28px)}
-  #banner{top:max(172px,calc(env(safe-area-inset-top) + 158px));width:max-content;max-width:calc(100% - 28px);overflow-wrap:anywhere;border-radius:var(--sc-radius-md)}
-  .card{padding:20px}
-}
+/* Home and the version strip lie above the video tools, so the tools go below them: a
+   lyric button under the strip could be seen but not pressed. */
+#tools{top:max(68px,calc(env(safe-area-inset-top) + 54px));flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 28px)}
+#banner{top:max(172px,calc(env(safe-area-inset-top) + 158px));width:max-content;max-width:calc(100% - 28px);overflow-wrap:anywhere;border-radius:var(--sc-radius-md)}
+@media(max-width:600px){.card{padding:20px}}
 @media(prefers-reduced-motion:reduce){#hud,#tools,.home-link,.screen-version{transition:none}}
 html[__SC_MOTION_ATTR__] #hud,html[__SC_MOTION_ATTR__] #tools,html[__SC_MOTION_ATTR__] .home-link,html[__SC_MOTION_ATTR__] .screen-version{transition:none}
 @media(forced-colors:active){.home-link{border:2px solid ButtonText}}
