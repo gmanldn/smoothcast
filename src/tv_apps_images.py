@@ -247,7 +247,12 @@ def _fetched(name: str) -> Source | None:
     if not query or query[0] not in ("film", "episode"):
         return None
     file = hashlib.sha256(repr((1, query)).encode()).hexdigest() + ".art"
-    return Source("file", root / file, file) if file in kept else None
+    if file not in kept:
+        return None
+    try:                                         # the name alone could be worked out from the title; the time cannot
+        return Source("file", root / file, f"{file}\0{(root / file).lstat().st_mtime_ns}")
+    except OSError:
+        return None
 
 
 def _cached_names(root: Path) -> frozenset[str]:
