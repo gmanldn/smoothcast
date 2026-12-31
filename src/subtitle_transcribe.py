@@ -340,7 +340,7 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
             if actual > 0:
                 emit(analysis={"start": at, "end": at + actual,
                                "elapsed": time.monotonic() - chunk_began})
-            emit(done=at + length)
+            emit(done=at + length, **({"heard": info.duration_after_vad} if hasattr(info, "duration_after_vad") else {}))
             # The first chunk also warms the model up, so it says nothing about speed.
             if whole:  # a sliver between two read parts says nothing about speed
                 slow = slow + 1 if warm and length < SLOWEST * (time.monotonic() - began) else 0

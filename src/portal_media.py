@@ -251,6 +251,9 @@ def ffmpeg_command(ffmpeg: str, path: str, kind: str, start: float, early: float
     return command
 
 
+converting: set[int] = set()  # the encoders at work for a browser, by process
+
+
 def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
                     start: float, mime: str, *,
                     write_headers: Callable[[int, dict], None],
@@ -280,26 +283,24 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
             **process_priority.launch_kwargs())
         process_priority.lower(proc)
         watch = media_activity.when_gone(getattr(handler, "connection", None), proc.kill)
-        import conversion_lead  # first use: not at daemon import (import budget)
+        converting.add(getattr(proc, "pid", 0))
         try:
             assert proc.stdout is not None
-            with conversion_lead.follow(proc) as progress:
-                first = proc.stdout.read(CHUNK)
-                if not first:
-                    raise MediaError(502, "The host could not convert that media")
-                write_headers(200, headers)
-                chunk = first
-                while chunk:
-                    progress.took(chunk)
-                    try:
-                        with progress.handing_over():
-                            handler.wfile.write(chunk)
-                    except OSError:
-                        return
-                    sent.add(len(chunk))
-                    chunk = proc.stdout.read(CHUNK)
+            first = proc.stdout.read(CHUNK)
+            if not first:
+                raise MediaError(502, "The host could not convert that media")
+            write_headers(200, headers)
+            chunk = first
+            while chunk:
+                try:
+                    handler.wfile.write(chunk)
+                except OSError:
+                    return
+                sent.add(len(chunk))
+                chunk = proc.stdout.read(CHUNK)
         finally:
             watch.cancel()
+            converting.discard(getattr(proc, "pid", 0))
             _reap(proc)
 
 
