@@ -16,7 +16,7 @@ LIMITS = {
     "words": (-5.0, 5.0),   # seconds that the lyrics show later than written
 }
 WHOLE = frozenset({"key", "voice"})
-# Why a song keeps its key. The screen sends the short name only: its page is a guest's, and a guest's
+# Why a song keeps its key or, "singer", its recorded singer. The screen sends the short name only: its page is a guest's, and a guest's
 # own words do not belong on everybody's phone. The screen's page shows the same sentences.
 KEY_NOTES = {
     "browser": "The browser on this screen cannot change the key.",
@@ -27,6 +27,7 @@ KEY_NOTES = {
     "sound": "The browser on this screen cannot take the sound out of this file, so the key stays.",
     "memory": "There is not enough memory to change the key of this song.",
     "refused": "The browser on this screen would not play the song in another key.",
+    "singer": "The music without the singer could not be used, so the singer stays.",
 }
 
 
@@ -79,10 +80,14 @@ class Settings:
         if isinstance(can, list) and values is not None:
             self.can, self.values = tuple(name for name in LIMITS if name in can), values
             why = said.get("why")
-            self.why = why if isinstance(why, str) and why in KEY_NOTES and "key" not in self.can else ""
+            self.why = why if isinstance(why, str) and why in KEY_NOTES and self._about(why) not in self.can else ""
+
+    @staticmethod
+    def _about(why: str) -> str:
+        return "voice" if why == "singer" else "key"
 
     def public(self) -> dict:
         if not self.can:
             return {}
-        note = {"key_note": KEY_NOTES[self.why]} if self.why else {}
+        note = {self._about(self.why) + "_note": KEY_NOTES[self.why]} if self.why else {}
         return {"karaoke": {"can": list(self.can), **self.values, **note}}

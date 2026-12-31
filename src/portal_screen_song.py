@@ -11,6 +11,7 @@ PANEL = r"""<section id="songPanel" aria-labelledby="songHeading"><h3 id="songHe
 <div class="row"><button class="ghost" id="songAgain" type="button">Start again</button></div>
 <div class="row" role="group" aria-label="Speed"><button class="ghost" id="songSlower" type="button">Slower</button><output id="songSpeed" aria-live="polite">Normal speed</output><button class="ghost" id="songFaster" type="button">Faster</button></div>
 <div class="row" role="group" aria-label="Key" aria-describedby="songNote"><button class="ghost" id="songLower" type="button">Lower</button><output id="songKey" aria-live="polite">Own key</output><button class="ghost" id="songHigher" type="button">Higher</button></div>
+<div class="row" id="songSinger" role="group" aria-label="Recorded singer" hidden><button class="ghost" id="songQuieter" type="button">Quieter singer</button><output id="songVoice" aria-live="polite">Singer 100 %</output><button class="ghost" id="songLouder" type="button">Louder singer</button></div>
 <p id="songNote" role="status" hidden></p></section>"""
 
 SCRIPT = r"""<script>
@@ -31,7 +32,9 @@ SCRIPT = r"""<script>
     const key=sound.key(),why=current?sound.note():"";
     $("songKey").textContent=key?Math.abs(key)+(Math.abs(key)===1?" semitone ":" semitones ")+(key>0?"higher":"lower"):"Own key";
     $("songLower").disabled=!keyed()||key<=-6;$("songHigher").disabled=!keyed()||key>=6;
-    const note=sound.late()?"After a jump the words may be off in this MP3. Start again puts them right.":sound.busy()?"Changing the key…":why;
+    $("songVoice").textContent="Singer "+sound.voice()+" %";$("songSinger").hidden=!current||!sound.singer();
+    $("songQuieter").disabled=sound.voice()<=0;$("songLouder").disabled=sound.voice()>=100;
+    const note=sound.late()?"After a jump the words may be off in this MP3. Start again puts them right.":sound.busy()?"Changing the sound…":why;
     if($("songNote").textContent!==note)$("songNote").textContent=note;
     $("songNote").hidden=!note;
   }
@@ -41,23 +44,27 @@ SCRIPT = r"""<script>
   // What a remote asked for. The room sends all of it with every answer, so each change is taken once.
   globalThis.scSongOrder=order=>{
     fresh();if(!order||order.rev===rev)return;rev=order.rev;
-    const {speed:wanted,words,key}=order.values;
+    const {speed:wanted,words,key,voice}=order.values;
     if(!current)return;
     if(wanted!==undefined&&wanted!==speed)setSpeed(wanted);
     if(key!==undefined&&key!==sound.key())sound.setKey(key);
+    if(voice!==undefined&&voice!==sound.voice())sound.setVoice(voice);
     if(words!==undefined&&words!==lyrics().delay)globalThis.scKaraokeDelay?.(words);
     report(true);
   };
   globalThis.scSongReport=()=>{
     if(!current)return null;
     const {lines,delay}=lyrics(),words=lines.length>0;
-    return {rev,why:sound.reason(),can:["speed",...(keyed()?["key"]:[]),...(words?["words"]:[])],values:{speed,...(keyed()?{key:sound.key()}:{}),...(words?{words:Math.round(100*delay)/100}:{})}};
+    const singer=sound.singer();
+    return {rev,why:sound.why(),can:["speed",...(keyed()?["key"]:[]),...(singer?["voice"]:[]),...(words?["words"]:[])],values:{speed,...(keyed()?{key:sound.key()}:{}),...(singer?{voice:sound.voice()}:{}),...(words?{words:Math.round(100*delay)/100}:{})}};
   };
   $("songAgain").addEventListener("click",()=>change(()=>{seekTo(0);if(video.paused)tryPlay()}));
   $("songSlower").addEventListener("click",()=>change(setSpeed,speed-.05));
   $("songFaster").addEventListener("click",()=>change(setSpeed,speed+.05));
   $("songLower").addEventListener("click",()=>change(sound.setKey,sound.key()-1));
   $("songHigher").addEventListener("click",()=>change(sound.setKey,sound.key()+1));
+  $("songQuieter").addEventListener("click",()=>change(sound.setVoice,sound.voice()-20));
+  $("songLouder").addEventListener("click",()=>change(sound.setVoice,sound.voice()+20));
   for(const name of ["loadstart","loadedmetadata","seeked"])video.addEventListener(name,()=>{fresh();show()});
   fresh();
 })();
