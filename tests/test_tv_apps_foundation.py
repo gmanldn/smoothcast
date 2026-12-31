@@ -1,6 +1,7 @@
 """TV apps: listener, routing, sign-in and saved state, over real loopback sockets."""
 import http.client
 import json
+import sqlite3
 import threading
 from types import SimpleNamespace
 
@@ -169,6 +170,6 @@ def test_a_place_in_a_film_survives_a_restart_and_tokens_are_not_stored_plainly(
 
 def test_an_import_that_fails_part_way_changes_nothing(store):
     ana = store.ensure_user("Ana")
-    with pytest.raises(Exception, match="NOT NULL|not supported|TypeError|'<'"):
+    with pytest.raises(sqlite3.IntegrityError):
         store.put_plays(ana.id, [Play("one", 5.0), Play(None, 5.0)])
     assert store.plays(ana.id) == {}
