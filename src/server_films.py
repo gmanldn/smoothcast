@@ -91,3 +91,14 @@ def add(queue: Any, payload: dict) -> str:
     if path not in host.queue:
         raise PortalRequestError(503, "The room could not accept this film. Retry shortly.")
     return "Added to Up Next."
+
+
+def elsewhere() -> Any:
+    """What the page's routes need for these films, loaded with the first one to keep start-up light."""
+    import portal_server_films
+    return portal_server_films
+
+
+def of_server(handler: Any, path: str, what: str) -> float:
+    """``begin`` or ``length`` of a film on the home's media server; 0 for a file of this computer."""
+    return getattr(elsewhere().here(handler), what)(path) if parts(path) else 0.0

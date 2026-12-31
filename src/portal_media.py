@@ -25,10 +25,11 @@ import threading
 from typing import Any, BinaryIO, Callable, Iterator
 
 import media_activity
-import process_priority
 import media_tools
+import process_priority
 import server_films
 from portal_errors import MediaError as MediaError
+from server_films import of_server as of_server
 
 CHUNK = 64 * 1024
 MAX_STREAMS = 8
@@ -134,21 +135,11 @@ def file_generation(info: os.stat_result) -> str:
     return hashlib.sha256(repr(identity).encode("ascii")).hexdigest()
 
 
-def _elsewhere() -> Any:
-    import portal_server_films  # first use: keep it off the start-up import path
-    return portal_server_films
-
-
-def of_server(handler, path: str, what: str) -> float:
-    """``begin`` or ``length`` of a film on the home's media server; 0 for a file of this computer."""
-    return getattr(_elsewhere().here(handler), what)(path) if server_films.parts(path) else 0.0
-
-
 @contextmanager
 def opened(handler, path) -> Iterator[tuple[Any, int, Callable[[], str]]]:
     """``(file, size, its generation)`` of a queued item, wherever its bytes are."""
     if server_films.parts(path) is not None:
-        with _elsewhere().opened(handler, path) as found:
+        with server_films.elsewhere().opened(handler, path) as found:
             yield found
         return
     file, size = open_regular(path)
@@ -288,7 +279,7 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
         return
     # Unknown total length, so no Content-Length: the connection closes at end.
     headers = {"Content-Type": mime, "X-Accel-Buffering": "no"}
-    away = _elsewhere().ffmpeg_source(handler, path) if server_films.parts(path) else nullcontext((None, bool))
+    away = server_films.elsewhere().ffmpeg_source(handler, path) if server_films.parts(path) else nullcontext((None, bool))
     with transcode_slot(), away as (source, lost), \
             media_activity.shared.serving(_peer(handler)) as sent:
         if source is not None:                  # chunks have an end mark, so a film cut short is not taken for its end

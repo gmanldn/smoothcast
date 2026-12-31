@@ -2,34 +2,18 @@
 from __future__ import annotations
 
 import contextlib
-import unicodedata
 
 import error_log
 import native_youtube
 from portal_errors import PortalRequestError
 
 # Starting, stopping and TV captions reload the film: the host's alone. Guests read the text.
-OPS = {"status": "room:read", "cues": "room:read", "whole": "room:host", "rename": "room:host", "start": "room:host", "start_full": "room:host", "stop": "room:host", "install": "room:host", "install_cancel": "room:host",
+OPS = {"status": "room:read", "cues": "room:read", "whole": "room:host", "rename": "room:host", "correct": "room:host", "start": "room:host", "start_full": "room:host", "stop": "room:host", "install": "room:host", "install_cancel": "room:host",
        "tv_on": "room:host", "tv_off": "room:host"}
 READS = ("status", "cues")  # what a guest may ask
 HOST_ONLY = "Only the SmoothCast computer can control the live transcript"
 NO_TV = "YouTube captions are shown on this page only."
 ELSEWHERE = "Live transcripts need SmoothCast's background room, which is not running here."
-
-
-NAME_CHARS, SPEAKERS = 40, 100
-BAD_NAME = f"A speaker name is plain text of up to {NAME_CHARS} characters."
-
-
-def _speaker_name(speaker: object, name: object) -> str:
-    """The name to keep for ``speaker``. No control or format characters and no markup:
-    it goes into the page and into downloaded subtitle files."""
-    if type(speaker) is not int or not 0 <= speaker < SPEAKERS or not isinstance(name, str):
-        raise PortalRequestError(400, BAD_NAME)
-    name = " ".join(name.split())
-    if len(name) > NAME_CHARS or any(c in "<>{}\\" or unicodedata.category(c).startswith("C") for c in name):
-        raise PortalRequestError(400, BAD_NAME)
-    return name
 
 
 @contextlib.contextmanager
@@ -103,8 +87,13 @@ def apply(w, payload: dict) -> dict:
     elif op == "whole":
         engine.keep_whole()
     elif op == "rename":
+        import transcript_words  # first use: not at daemon import (import budget)
         engine.rename(w.owner.cast_session, payload.get("speaker"),
-                      _speaker_name(payload.get("speaker"), payload.get("name")))
+                      transcript_words.speaker_name(payload.get("speaker"), payload.get("name")))
+    elif op == "correct":
+        import transcript_words  # first use: not at daemon import (import budget)
+        if not engine.correct(*transcript_words.corrected(payload)):
+            raise PortalRequestError(409, transcript_words.GONE)
     elif op == "stop":
         engine.stop()
         engine.held = (item, w.owner.cast_session)
@@ -150,7 +139,7 @@ def apply(w, payload: dict) -> dict:
 
 
 def _page(w, engine, payload: dict, position: float | None) -> dict:
-    page = engine.page(payload.get("token", 0), payload.get("since", 0))
+    page = engine.page(payload.get("token", 0), payload.get("since", 0), payload.get("fixes", 0))
     return {**page, "position": position if page["token"] else None,
             "names": engine.names(getattr(w.owner, "cast_session", 0))}
 
@@ -191,14 +180,13 @@ def respond(handler, body: dict) -> None:
                        HOST_ONLY if capability == "room:host" else "This needs room control")
         return
     try:
-        where = {name: body[name] for name in ("token", "since")
+        where = {name: body[name] for name in ("token", "since", "fixes")
                  if op == "cues" and type(body.get(name)) is int and body[name] >= 0}
         if op == "start_full":
             where = {"cast_session": body.get("cast_session")}
-            if type(body.get("sound")) is int:
-                where["sound"] = body["sound"]
-        if op == "rename":
-            where = {"speaker": body.get("speaker"), "name": body.get("name")}
+            where.update({name: body[name] for name, kind in (("sound", int), ("language", str)) if type(body.get(name)) is kind})
+        if op in ("rename", "correct"):
+            where = {name: body.get(name) for name in (("speaker", "name") if op == "rename" else ("token", "line", "text"))}
         if isinstance(body.get("film"), str) and len(body["film"]) <= 64:
             where["film"] = body["film"]
         result = server.dispatch("transcript", {

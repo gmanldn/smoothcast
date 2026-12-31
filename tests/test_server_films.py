@@ -400,7 +400,8 @@ def test_a_phone_says_how_far_it_is_like_a_screen_does(room, fake, server):
     here(room, item, "playing", 110, after=5)
     until(lambda: len(fake.heard()) == 2)
     here(room, item, "idle", 113, after=3)
-    until(lambda: fake.heard() == [("Playing", 110.0, False), ("Progress", 110.0, False), ("Stopped", 110.0, False)])
+    until(lambda: len(fake.heard()) == 3)
+    assert fake.heard() == [("Playing", 110.0, False), ("Progress", 110.0, False), ("Stopped", 110.0, False)]
 
 
 @pytest.mark.parametrize("body", [{"play": 0}, {"play": "7"}, {"state": "gone"}, {"position": -1}, {"position": True}, {"item": 3},
