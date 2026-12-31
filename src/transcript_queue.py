@@ -1,8 +1,8 @@
 """Transcripts for films waiting in the room: one after another, whether or not anything is cast (#8530).
 
 The host asks for them; everyone in the room can read them. A cast that is starting, a cast's own live
-transcript and any conversion go first: the reader stands still until they are done and then goes on
-where it was. It shares the turn for long model jobs with the preparation of songs.
+transcript and a conversion go first: the reader stands still until they are done and then goes on where
+it was. Beside a film converted for a browser it reads on, once that is well ahead of its viewer. It shares the turn for long model jobs with the preparation of songs.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ QUIET_LOOKS = 5  # looks without any other work before it goes on
 CONVERTING = 0.2  # of one processor core: less than this is not a conversion under way
 
 CASTING, LIVE = "A cast is starting first.", "The transcript of what is playing goes first."
-CONVERSION = "It goes on when SmoothCast has finished converting a film."
+CONVERSION = "Converting a film goes first."
 TURN = "A song is being prepared for singing first."
 MEMORY = "It goes on when this computer has more free memory."
 NO_FILE = "This film is not a file on the SmoothCast computer, so it cannot be transcribed."
@@ -47,18 +47,22 @@ class Job(NamedTuple):
 
 
 class Conversions:
-    """Whether an encoder of SmoothCast's own is really at work, for a cast, a browser or a stored copy."""
+    """Whether an encoder of SmoothCast's own needs the processor, for a cast, a browser or a stored copy."""
 
     def __init__(self) -> None:
         self._spent: dict[int, float] = {}
 
     def __call__(self) -> bool:
+        import conversion_lead  # first use: not at daemon import (import budget)
         import psutil
-        spent = {}
+        viewed = conversion_lead.running()
+        if any(conversion.needs_processor() for conversion in viewed):
+            return True
+        judged, spent = {conversion.pid for conversion in viewed}, {}
         try:
             for child in psutil.Process().children():
                 try:
-                    if child.name().lower().startswith("ffmpeg"):
+                    if child.pid not in judged and child.name().lower().startswith("ffmpeg"):
                         spent[child.pid] = sum(child.cpu_times()[:2])
                 except psutil.Error:
                     continue  # it has just ended
