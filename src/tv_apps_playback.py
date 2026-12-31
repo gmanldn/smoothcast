@@ -23,6 +23,8 @@ import tv_apps_decide
 import tv_apps_hls
 import tv_apps_http as web
 import tv_apps_media
+import tv_apps_store
+import tv_apps_subtitles
 from tv_apps_library import Item, clean_id
 
 MAX_PLAYS = 256
@@ -59,7 +61,8 @@ class Playback:
         self.service, self._clock = service, clock
         self._lock = threading.Lock()
         self._plays: collections.OrderedDict[str, Play] = collections.OrderedDict()
-        self.conversions = tv_apps_convert.Conversions()
+        self.texts = tv_apps_subtitles.Texts()
+        self.conversions = tv_apps_convert.Conversions(self.texts.stage)
 
     def begin(self, item: str, token: str) -> str:
         play_id = secrets.token_hex(16)
@@ -87,16 +90,21 @@ class Playback:
                 self._plays.move_to_end(play_id)
         return True
 
-    def stopped(self, play_id: str) -> None:
-        """The app is done with this play."""
+    def stopped(self, play_id: str, session_id: str | None = None) -> None:
+        """The app is done with this play; with a session id, only if that sign-in began it."""
         with self._lock:
+            play = self._plays.get(play_id)
+            owner = tv_apps_store.digest(play.token)[:32] if play else session_id
+            if owner is None or session_id not in (None, owner):
+                return
             self._plays.pop(play_id, None)
-        self.conversions.stop(play_id)
+        self.conversions.stop(f"{owner}:{play_id}")
 
     def close(self) -> None:
         with self._lock:
             self._plays.clear()
         self.conversions.close()
+        self.texts.close()
 
 
 def register(router: web.Router) -> None:
@@ -111,6 +119,7 @@ def register(router: web.Router) -> None:
     router.add("DELETE", "/Videos/ActiveEncodings", stop_encoding)
     router.add("POST", "/Videos/ActiveEncodings/Delete", stop_encoding)
     tv_apps_hls.register(router)
+    tv_apps_subtitles.register(router)
 
 
 def find(service: Any, request: web.Request) -> tuple[Item, Path]:
@@ -180,8 +189,6 @@ def playback_info(service: Any, request: web.Request) -> web.Response:
         choice = tv_apps_decide.decide(found, body, audio, subtitle)
     source = dict(found.source)
     source["SupportsDirectPlay"] = source["SupportsDirectStream"] = choice.direct
-    if choice.subtitle and choice.subtitle.text and choice.delivery.get(choice.subtitle.index, ("",))[0] == "Encode":
-        choice.target = None                    # until this server draws text into the picture
     target = choice.target or {}
     source["SupportsTranscoding"] = choice.target is not None
     if choice.target is not None:
@@ -192,14 +199,23 @@ def playback_info(service: Any, request: web.Request) -> web.Response:
     for name, value in (("DefaultAudioStreamIndex", audio), ("DefaultSubtitleStreamIndex", subtitle)):
         if value is not None:
             source[name] = value
-    # Only what can be fetched now: subtitles kept inside a file the app plays as it is.
-    source["MediaStreams"] = [{**t.info, "DeliveryMethod": "Embed"}
-                              if choice.direct and choice.delivery.get(t.index, ("",))[0] == "Embed" else t.info
-                              for t in found.tracks]
+    if choice.direct or choice.target is not None:
+        source["MediaStreams"] = [{**t.info, **_delivery(item.id, t, choice, request.app()["token"])} for t in found.tracks]
     answer: dict[str, Any] = {"MediaSources": [source], "PlaySessionId": play_id}
     if not (source["SupportsDirectPlay"] or source["SupportsTranscoding"]):
         answer["ErrorCode"] = "NoCompatibleStream"
     return web.reply(answer)
+
+
+def _delivery(item_id: str, track: tv_apps_media.Track, choice: tv_apps_decide.Decision, token: str) -> dict[str, Any]:
+    """How the app gets a subtitle: from its own copy of the film, from an address, or in the picture."""
+    way, kind = choice.delivery.get(track.index, ("", ""))
+    if not way:
+        return {}
+    if way != "External":
+        return {"DeliveryMethod": way}
+    return {"DeliveryMethod": way, "IsExternalUrl": False,
+            "DeliveryUrl": tv_apps_subtitles.address(item_id, tv_apps_hls.dashed(item_id), track.index, kind, token)}
 
 
 def send_file(found: tv_apps_media.Media, headers: dict[str, str] | None = None) -> web.Response:
@@ -265,5 +281,5 @@ def download(service: Any, request: web.Request) -> web.Response:
 
 
 def stop_encoding(service: Any, request: web.Request) -> web.Response:
-    service.playback.stopped(request.q("playsessionid"))
+    service.playback.stopped(request.q("playsessionid"), request.session.id)
     return web.empty()

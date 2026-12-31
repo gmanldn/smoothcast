@@ -9,7 +9,6 @@ import bisect
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from types import SimpleNamespace
 
 import hdr_tonemap
@@ -351,8 +350,3 @@ def _video_word(video: Track, plan: Plan) -> str:
 
 def segment_at(starts: list[float], when: float) -> int:
     return max(0, min(len(starts) - 2, bisect.bisect_right(starts, when + EARLY) - 1))
-
-
-def staged_subtitle(folder: Path, burn: Track) -> Path:
-    """Where the text to draw is kept: a name of our own, since a filter string cannot quote every film's."""
-    return folder / ("drawn.ass" if decide.codec(burn.codec) in ("ass", "ssa") else "drawn.srt")

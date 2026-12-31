@@ -26,12 +26,13 @@ import subtitle_search
 from tv_apps_library import Item
 
 TICKS = 10_000_000
+MAX_CHAPTERS = 1000
 MAX_PROBES = 512                                # remembered deep probes
 PROBE_SECONDS = 20
 MAX_SIDECARS = 64
 TEXT_SUBTITLES = frozenset({"subrip", "srt", "ass", "ssa", "webvtt", "vtt", "mov_text", "text", "ttml", "subviewer",
                             "microdvd", "sami", "realtext", "jacosub", "mpl2", "pjs", "stl", "vplayer"})
-SIDECAR_CODECS = {".srt": "subrip", ".vtt": "webvtt", ".ass": "ass", ".ssa": "ssa", ".ttml": "ttml"}
+SIDECAR_CODECS = {".srt": "subrip", ".vtt": "webvtt", ".ass": "ass", ".ssa": "ssa"}
 # What ffprobe calls it, then the name the apps know.
 CODEC_NAMES = {"hdmv_pgs_subtitle": "PGSSUB", "dvd_subtitle": "DVDSUB", "dvb_subtitle": "DVBSUB"}
 AUDIO_TITLES = {"ac3": "Dolby Digital", "eac3": "Dolby Digital+", "truehd": "Dolby TrueHD"}
@@ -106,7 +107,7 @@ _PROBES = _Probes()
 
 def _probe(path: Path) -> dict | None:
     args = [media_tools.resolve_media_tool("ffprobe"), "-v", "error", "-print_format", "json",
-            "-show_format", "-show_streams", str(path)]
+            "-show_format", "-show_streams", "-show_chapters", str(path)]
     try:
         result = media_probe_runner._ffprobe_cancellable(args, threading.Event(), timeout=PROBE_SECONDS)
         data = json.loads(result.stdout) if result.returncode == 0 else None
@@ -116,10 +117,11 @@ def _probe(path: Path) -> dict | None:
         media_probe_runner.check_index(data)
     except (OSError, media_probe_runner.StreamError, subprocess.SubprocessError, ValueError, TypeError, RecursionError):
         return None
-    layout, streams = data.get("format"), data.get("streams")
+    layout, streams, marks = data.get("format"), data.get("streams"), data.get("chapters")
     return {**(layout if isinstance(layout, dict) else {}),
             "streams": [s for s in streams if isinstance(s, dict)][:media_probe_facts.MAX_TRACKS]
-            if isinstance(streams, list) else []}
+            if isinstance(streams, list) else [],
+            "chapters": marks[:MAX_CHAPTERS] if isinstance(marks, list) else []}
 
 
 def _number(value: object) -> float:
