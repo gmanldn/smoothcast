@@ -365,7 +365,7 @@ def test_a_browser_conversion_is_known_while_it_lasts(tmp_path, monkeypatch):
     monkeypatch.setattr(portal_media, "ffmpeg_path", lambda: "ffmpeg")
     seen, chunks = [], [b"abc", b""]
     pipe = SimpleNamespace(read=lambda _n: chunks.pop(0), close=lambda: None)
-    process = SimpleNamespace(pid=2**30, stdout=pipe, poll=lambda: 0, wait=lambda **_kw: 0)
+    process = SimpleNamespace(pid=2**30, stdout=pipe, poll=lambda: 0, kill=lambda: None, wait=lambda **_kw: 0)
     handler = SimpleNamespace(wfile=SimpleNamespace(write=lambda _data: seen.append(set(portal_media.converting))))
     portal_media.serve_transcode(handler, film, "video", 0, "video/mp4", write_headers=lambda *_a: None, popen=lambda *_a, **_kw: process)
     assert seen == [{2**30}] and portal_media.converting == set()
