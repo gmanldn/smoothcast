@@ -14,6 +14,7 @@ open time (regular file, no symlink swap) and never reveals the path.
 """
 from __future__ import annotations
 
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 import hashlib
 import os
 from pathlib import Path
@@ -21,11 +22,13 @@ import re
 import stat
 import subprocess
 import threading
-from typing import BinaryIO, Callable
+from typing import Any, BinaryIO, Callable, Iterator
 
 import media_activity
 import process_priority
 import media_tools
+import server_films
+from portal_errors import MediaError as MediaError
 
 CHUNK = 64 * 1024
 MAX_STREAMS = 8
@@ -36,13 +39,6 @@ BROWSER_VIDEO_SCALE = "scale='max(2,trunc(min(1280,iw)/2)*2)':'max(2,round(ih*ow
 _RANGE = re.compile(r"^bytes=([0-9]{0,18})-([0-9]{0,18})$")
 _streams = threading.BoundedSemaphore(MAX_STREAMS)
 _transcodes = threading.BoundedSemaphore(MAX_TRANSCODES)
-
-
-class MediaError(Exception):
-    def __init__(self, status: int, message: str) -> None:
-        super().__init__(message)
-        self.status = status
-        self.message = message
 
 
 def ffmpeg_path() -> str | None:
@@ -138,15 +134,36 @@ def file_generation(info: os.stat_result) -> str:
     return hashlib.sha256(repr(identity).encode("ascii")).hexdigest()
 
 
+def _elsewhere() -> Any:
+    import portal_server_films  # first use: keep it off the start-up import path
+    return portal_server_films
+
+
+def begin(handler, path: str) -> float:
+    """Where a film starts when nobody said: the home's media server knows for its own."""
+    return _elsewhere().begin(handler, path) if server_films.parts(path) else 0.0
+
+
+@contextmanager
+def _opened(handler, path) -> Iterator[tuple[Any, int, Callable[[], str]]]:
+    """``(file, size, its generation)`` of a queued item, wherever its bytes are."""
+    if server_films.parts(path) is not None:
+        with _elsewhere().opened(handler, path) as found:
+            yield found
+        return
+    file, size = open_regular(path)
+    with file:
+        yield file, size, lambda: file_generation(os.fstat(file.fileno()))
+
+
 def serve_direct(handler, path: str | os.PathLike[str], mime: str, *,
                  head: bool = False,
                  mesh_generation: bool = False,
                  expected_generation: str | None = None,
                  write_headers: Callable[[int, dict], None]) -> None:
     """Send one file (or one byte range of it) to *handler*'s socket."""
-    file, size = open_regular(path)
-    with file:
-        if expected_generation is not None and file_generation(os.fstat(file.fileno())) != expected_generation:
+    with _opened(handler, path) as (file, size, generation):
+        if expected_generation is not None and generation() != expected_generation:
             raise MediaError(409, "Local preview source changed")
         try:
             span = parse_range(handler.headers.get("Range"), size)
@@ -162,7 +179,7 @@ def serve_direct(handler, path: str | os.PathLike[str], mime: str, *,
         headers = {"Content-Type": mime, "Content-Length": str(length),
                    "Accept-Ranges": "bytes"}
         if mesh_generation:
-            headers["X-SmoothCast-Generation"] = file_generation(os.fstat(file.fileno()))
+            headers["X-SmoothCast-Generation"] = generation()
         if status == 206:
             headers["Content-Range"] = f"bytes {first}-{last}/{size}"
         write_headers(status, headers)
@@ -189,14 +206,14 @@ def _peer(handler) -> str | None:
     return str(address[0]) if isinstance(address, tuple) and address else None
 
 
-def ffmpeg_command(ffmpeg: str, path: str, kind: str, start: float) -> list[str]:
-    """Argument list for a progressive fragmented-MP4 stream on stdout."""
+def ffmpeg_command(ffmpeg: str, path: str, kind: str, start: float, source: list[str] | None = None) -> list[str]:
+    """Argument list for a progressive fragmented-MP4 stream on stdout. *source* replaces the file."""
     start = min(max(0.0, float(start)), MAX_START_SECONDS)
     command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
     if start:
         command += ["-ss", f"{start:.3f}"]
     # "file:" pins FFmpeg to the local filesystem, whatever the name looks like.
-    command += ["-i", "file:" + os.path.abspath(str(path))]
+    command += source or ["-i", "file:" + os.path.abspath(str(path))]
     if kind == "video":
         command += [
             "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
@@ -223,16 +240,20 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
         raise MediaError(503, "The host cannot convert media (FFmpeg is missing)")
     # Validate the source exactly as direct play does, then hand FFmpeg the
     # already-checked path rather than any client-supplied string.
-    file, _size = open_regular(path)
-    file.close()
-    # Unknown total length, so no Content-Length: the connection closes at end.
-    headers = {"Content-Type": mime, "X-Accel-Buffering": "no"}
+    if server_films.parts(path) is None:
+        file, _size = open_regular(path)
+        file.close()
     if head:
         write_headers(200, {"Content-Type": mime})
         return
-    with transcode_slot(), media_activity.shared.serving(_peer(handler)) as sent:
+    # Unknown total length, so no Content-Length: the connection closes at end.
+    headers = {"Content-Type": mime, "X-Accel-Buffering": "no"}
+    with transcode_slot(), _ffmpeg_source(handler, path) as (source, lost), \
+            media_activity.shared.serving(_peer(handler)) as sent:
+        if source is not None:                  # chunks have an end mark, so a film cut short is not taken for its end
+            headers["Transfer-Encoding"] = "chunked"
         proc = popen(
-            ffmpeg_command(ffmpeg, str(path), kind, start),
+            ffmpeg_command(ffmpeg, str(path), kind, start, source),
             # FileIO reads available bytes rather than waiting to fill a
             # BufferedReader's 64 KiB request (notably the initial MP4 header).
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, bufsize=0,
@@ -243,18 +264,29 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
             assert proc.stdout is not None
             first = proc.stdout.read(CHUNK)
             if not first:
-                raise MediaError(502, "The host could not convert that media")
+                raise MediaError(502, "The home's media server is not answering. Check that it is on." if lost()
+                                 else "The host could not convert that media")
             write_headers(200, headers)
             chunk = first
             while chunk:
                 try:
-                    handler.wfile.write(chunk)
+                    handler.wfile.write(chunk if source is None else b"%x\r\n%s\r\n" % (len(chunk), chunk))
                 except OSError:
                     return
                 sent.add(len(chunk))
                 chunk = proc.stdout.read(CHUNK)
+            if source is not None and not lost():
+                try:
+                    handler.wfile.write(b"0\r\n\r\n")
+                except OSError:
+                    return
         finally:
             _reap(proc)
+
+
+def _ffmpeg_source(handler, path) -> AbstractContextManager[tuple[list[str] | None, Callable[[], bool]]]:
+    """FFmpeg's input when it is not a file of this computer, and whether what it reads was lost."""
+    return _elsewhere().ffmpeg_source(handler, path) if server_films.parts(path) else nullcontext((None, bool))
 
 
 def _reap(proc: subprocess.Popen) -> None:

@@ -40,6 +40,7 @@ import session_meter
 import skip_segments
 from cast_portal_queue import PortalQueueMixin, playing_queue_id, up_next_title
 import config_defaults
+import server_films
 import settings
 import settings_catalog
 import paths
@@ -254,6 +255,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                     cache_bind(self._verified_mesh_cache)
         if native_youtube.video_id(path) and not getattr(port, "NATIVE_YOUTUBE", False):
             return "This video needs a compatible Cast TV. Choose one or open it in YouTube."
+        if refusal := server_films.refusal(path, port):
+            return refusal
         kwargs = {"expected_port": expected_port} if expected_port is not None else {}
         caster = getattr(self._casting, "caster", None)
         if caster is not None:  # who asked: a different person may wait as next up (#8818)

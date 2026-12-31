@@ -82,6 +82,8 @@ PATHS: dict[str, dict] = {
                                          csrf=True, method_body="ServerPlayers", tag="search")},
     "/api/servers/play": {"post": _op("Start a server's film on one of its apps, or steer what the room started",
                                       csrf=True, method_body="ServerPlay", tag="control")},
+    "/api/servers/queue": {"post": _op("Add a server's film to Up Next, to play on the room's own screens",
+                                       csrf=True, method_body="ServerQueue", tag="control")},
     "/api/find/links": {"get": _op("List-search switches and new release titles for anyone who may search",
                                   tag="search")},
     "/api/find/suggest": {"post": _op("Find search completion from local titles; online asks Wikidata if title lookup is on",
@@ -375,6 +377,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/servers/films", "post"): "room:read",
     ("/api/servers/players", "post"): "room:read",
     ("/api/servers/play", "post"): "room:write",
+    ("/api/servers/queue", "post"): "room:write",
     ("/api/find/links", "get"): "link:search",
     ("/api/find/suggest", "post"): "link:search",
     ("/api/find/watch", "post"): "link:search",
@@ -567,6 +570,9 @@ SCHEMAS = {
         "action": {"type": "string", "enum": ["play", "pause", "resume", "seek", "stop", "next"]},
         "value": {"type": "number", "minimum": 0, "maximum": 86400, "description": "Seconds, for play and seek"},
         "replace": {"type": "boolean"}}},
+    "ServerQueue": {"type": "object", "required": ["server", "film"], "properties": {
+        "server": {"type": "string", "maxLength": 64}, "film": {"type": "string", "maxLength": 64},
+        "start": {"type": "integer", "enum": [0], "description": "0 plays from the start; left out, where the server saw it stop"}}},
     "ServerSettings": {"type": "object", "properties": {
         "op": {"type": "string", "enum": ["list", "add", "code", "check", "remove"]},
         "address": {"type": "string", "maxLength": 200}, "name": {"type": "string", "maxLength": 200},

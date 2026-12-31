@@ -6,15 +6,20 @@ Jellyfin's alone.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import media_servers_http as web
 import version
-from media_servers_http import Film, Player, Server, ServerError
+from media_servers_http import Copy, Film, Player, Server, ServerError, Words
 
 TICKS = 10_000_000
 DEFAULT_PORT = 8096
 ACTIONS = {"pause": "Pause", "resume": "Unpause", "stop": "Stop", "next": "NextTrack"}
+_PART = re.compile(r"[0-9A-Za-z_-]{1,64}")
+_CONTAINERS = {"mp4": ".mp4", "m4v": ".mp4", "mov": ".mov", "mkv": ".mkv", "matroska": ".mkv", "webm": ".webm",
+               "avi": ".avi", "ts": ".ts", "mpegts": ".ts", "m2ts": ".ts", "wmv": ".wmv", "asf": ".wmv",
+               "flv": ".flv", "mpg": ".mpg", "mpeg": ".mpg", "vob": ".mpg", "3gp": ".3gp", "ogv": ".ogv", "ogg": ".ogv"}
 _KINDS = {"Movie": "film", "Episode": "episode", "Series": "show"}
 
 
@@ -145,10 +150,56 @@ def episodes(server: Server, show: str, start: int, limit: int) -> tuple[list[Fi
 
 def film(server: Server, ident: str) -> Film:
     """That one film or episode as this account may see it; an error for anything else."""
-    found, _more = _films(server, 0, 1, ids=web.film_id(ident))
-    if not found or found[0].kind == "show":
+    return _one(server, ident)[0]
+
+
+def _one(server: Server, ident: str) -> tuple[Film, dict]:
+    answer = _get(server, "/Items", userId=server.user, ids=web.film_id(ident), recursive="true", limit=1,
+                  fields="ProductionYear,MediaSources")
+    rows = answer.get("Items") if isinstance(answer, dict) else None
+    row = rows[0] if isinstance(rows, list) and rows else None
+    found = _film(row)
+    if found is None or row is None or found.kind == "show" or found.id != ident:
         raise ServerError("That server does not have this film any more.", status=404)
-    return found[0]
+    return found, row
+
+
+# -- playing the film's own file through the room ----------------------------------------------------
+def copy(server: Server, ident: str) -> Copy:
+    found, row = _one(server, ident)
+    parts = row.get("MediaSources")
+    part = parts[0] if isinstance(parts, list) and parts and isinstance(parts[0], dict) else {}
+    names = str(part.get("Container") or "").lower().split(",")
+    suffix = next((_CONTAINERS[name] for name in names if name in _CONTAINERS), "")
+    if not suffix or not _PART.fullmatch(str(part.get("Id"))):
+        raise ServerError("SmoothCast cannot play this file. Use Play on a TV app to start it on one of that server's own apps.",
+                          status=415)
+    streams = part.get("MediaStreams")
+    return Copy(found, part["Id"], suffix, tuple(
+        Words(row["Index"], web.text(row.get("Language"), 12), web.text(row.get("Title"), 80),
+              row.get("IsDefault") is True, row.get("IsForced") is True, row.get("IsHearingImpaired") is True)
+        for row in (streams if isinstance(streams, list) else [])[:200]
+        if isinstance(row, dict) and row.get("Type") == "Subtitle" and row.get("IsTextSubtitleStream") is True
+        and web.number(row.get("Index")) is not None))
+
+
+def piece(server: Server, of: Copy, first: int, count: int, timeout: float) -> tuple[bytes, int]:
+    return web.piece(server.base, f"/Videos/{web.film_id(of.film.id)}/stream", {"static": "true", "mediaSourceId": of.part},
+                     first, count, headers=_headers(server.device, server.token), timeout=timeout)
+
+
+def words(server: Server, of: Copy, number: int, timeout: float) -> bytes:
+    """One subtitle track as SRT; the server takes it out of the film when it is inside."""
+    return web.call(server.base, "GET", f"/Videos/{web.film_id(of.film.id)}/{of.part}/Subtitles/{int(number)}/Stream.srt",
+                    headers=_headers(server.device, server.token), timeout=timeout)
+
+
+def report(server: Server, of: Copy, play: str, event: str, position: float, paused: bool) -> None:
+    """Tell the server how far the film is: *event* is start, progress or stop. "Played" is its own decision."""
+    path = {"start": "", "progress": "/Progress", "stop": "/Stopped"}[event]
+    _post(server, "/Sessions/Playing" + path, {
+        "ItemId": of.film.id, "MediaSourceId": of.part, "PlaySessionId": play, "CanSeek": True, "IsPaused": paused,
+        "PositionTicks": int(position * TICKS), "PlayMethod": "DirectStream"})
 
 
 def poster(server: Server, ident: str) -> tuple[bytes, str]:

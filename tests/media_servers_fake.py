@@ -23,6 +23,7 @@ class FakeServer:
         self.state, self.code_typed, self.signed_out = "idle", False, False
         self.odd = None                         # a function that answers in place of the recording
         self.released = threading.Event()
+        self.bytes, self.words = b"", {}        # the film's own file, and its subtitles by number
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -37,6 +38,8 @@ class FakeServer:
                 fake.asked.append((self.command, parts.path, query, dict(self.headers), body))
                 if fake.odd is not None and fake.odd(self):
                     return
+                if parts.path == f"/Videos/{fake.film}/stream":
+                    return fake.send_film(self)
                 status, answer = fake.answer(self.command, parts.path, query, body)
                 raw = answer if isinstance(answer, bytes) else b"" if answer is None else json.dumps(answer).encode()
                 self.reply(status, raw)
@@ -93,7 +96,28 @@ class FakeServer:
             self.state = {"Playing": "playing", "Unpause": "playing", "Pause": "paused", "Stop": "idle"}.get(
                 word, self.state)
             return 204, None
+        if method == "POST" and path.startswith("/Sessions/Playing"):
+            return 204, None
+        if path.startswith(f"/Videos/{self.film}/") and path.endswith("/Stream.srt"):
+            found = self.words.get(int(path.split("/")[-2]))
+            return (200, found) if found is not None else (404, b"")
         return 404, b""
+
+    def send_film(self, handler):
+        """A byte range of the film, as both servers answer it."""
+        first, last = (int(n) for n in handler.headers["Range"].removeprefix("bytes=").split("-"))
+        part = self.bytes[first:last + 1]
+        handler.reply(206, part, **{"Content-Range": f"bytes {first}-{first + len(part) - 1}/{len(self.bytes)}"})
+
+    def heard(self):
+        """What the server was told about how far the film is: ``(event, seconds, paused)``."""
+        return [(path.rpartition("/")[2], round(body["PositionTicks"] / 1e7, 1), body["IsPaused"])
+                for method, path, _q, _h, body in list(self.asked)
+                if method == "POST" and path.startswith("/Sessions/Playing")]
+
+    def switch(self, on):
+        """Off: every request is cut without an answer. The address stays."""
+        self.odd = None if on else lambda handler: handler.connection.shutdown(socket.SHUT_RDWR) or True
 
     def items(self, query):
         if "ids" in query:

@@ -1,11 +1,16 @@
 """The home's own media server on the real page: the host connects it, a guest picks and steers a film (#493)."""
 from __future__ import annotations
 
+import subprocess
+from types import SimpleNamespace
+
 import pytest
 
 import media_servers
-from browser_journeys import SKIP_UNLESS_BROWSER_SMOKE, Room, chromium
-from media_servers_fake import PASSWORD, FakeServer
+import media_tools
+import test_server_films
+from browser_journeys import SKIP_UNLESS_BROWSER_SMOKE, Guest, Room, chromium
+from media_servers_fake import PASSWORD, FakeServer, until
 from test_major_browser_journeys_settings import _join, _select_group
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser, SKIP_UNLESS_BROWSER_SMOKE]
@@ -117,3 +122,59 @@ def test_quick_connect_shows_the_code_and_finishes_by_itself(home):
         fake.code_typed = True
         says(host.page, "#mediaServersList", fake.address)
         host.assert_clean()
+
+
+@pytest.fixture
+def own(tmp_path, monkeypatch):
+    """The real room, with a server whose film this browser opens by itself."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    film = tmp_path / "film.webm"
+    subprocess.run([media_tools.resolve_media_tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "color=navy:s=320x180:r=10:d=60",
+                    "-c:v", "libvpx", "-b:v", "200k", "-g", "10", str(film)], check=True, timeout=60)
+    room, fake = test_server_films.Room(tmp_path), FakeServer()
+    try:
+        fake.bytes, fake.words[1] = film.read_bytes(), test_server_films.SRT
+        row = fake.said["film"]["Items"][0]
+        row["MediaSources"][0]["Container"], row["RunTimeTicks"] = "webm", 60 * 10**7
+        row["UserData"]["PlaybackPositionTicks"] = 5 * 10**7
+        room.connect(fake)
+        yield room, fake
+    finally:
+        room.close()
+        fake.close()
+
+
+def test_a_guest_adds_a_film_and_it_plays_on_a_room_screen(own):
+    room, fake = own
+    with chromium() as browser:
+        origin = f"http://127.0.0.1:{room.served.port}"
+        joined = Guest(browser, SimpleNamespace(origin=origin), "Bo", (390, 844))
+        joined.open("findPanel")
+        guest, errors = joined.page, joined.errors
+        guest.locator("#findInput").fill("tears")
+        guest.get_by_role("button", name="Add to Up Next: Tears of Steel").click()
+        says(guest, "#serverFilms li", "Added to Up Next")
+        assert fits(guest)
+
+        screen = browser.new_context().new_page()
+        screen.on("pageerror", lambda error: errors.append(str(error)))
+        screen.goto(origin + "/screen")
+        screen.locator("#name").fill("Den")
+        screen.locator("#loginSubmit").click()
+        screen.locator("#startButton").click()
+        screen.locator("#slate").wait_for()
+        row, = room.ask("/api/screens")[1]["screens"]
+        item, = room.queue()
+
+        def order(action, **more):
+            assert room.ask(f"/api/screens/{row['id']}/command", {"action": action, **more})[0] == 202
+        order("play", item=item["id"])
+        screen.wait_for_function("()=>video.videoWidth===320&&position()>5&&position()<20")
+        order("seek", value=40)
+        screen.wait_for_function("()=>position()>40.5&&captionTrack.options.length>1")
+        order("pause")
+        screen.wait_for_function("()=>video.paused")
+        order("stop")
+        screen.locator("#slate").wait_for()
+        assert errors == [] and test_server_films.TOKEN not in screen.content() + guest.content()
+        until(lambda: not room.servers.here._outbox)

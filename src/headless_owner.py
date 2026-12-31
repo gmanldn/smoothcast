@@ -20,6 +20,7 @@ from headless_audio_live import AudioLiveMixin
 from headless_ab_repeat import ABRepeatMixin
 import headless_external
 import native_youtube
+import server_films
 from headless_owner_status import ReceiverStatusMixin
 from headless_takeover import Caster, TakeoverMixin
 from room_service import RoomService
@@ -70,6 +71,8 @@ def _load(port: ReceiverPort, media: str, start: float, settings=None, guard=Non
         return bool(callable(guarded) and guarded(media, start, guard))
     if native_youtube.video_id(media) is not None and not getattr(port, "NATIVE_YOUTUBE", False):
         return False
+    if server_films.refusal(media, port):
+        return False
     bind = getattr(port, "bind_audio_settings", None)
     if settings is not None and callable(bind):
         bind(settings)
@@ -79,6 +82,8 @@ def _load(port: ReceiverPort, media: str, start: float, settings=None, guard=Non
 def _refused_message(media: str, port: ReceiverPort, guard: dict | None) -> str:
     if native_youtube.video_id(media):
         return "YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
+    if refusal := server_films.refusal(media, port):
+        return refusal
     # A guarded recovery is never re-offered (#8142), so it must not ask for Try again.
     if guard is None and getattr(port, "load_unreachable", False) is True:
         return UNREACHABLE

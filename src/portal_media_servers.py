@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import media_servers
 from media_servers_http import ServerError
+from portal_errors import PortalRequestError
 
 _CREATE = threading.Lock()
 QUERY_MAX = 100
@@ -23,6 +24,9 @@ def service(server) -> media_servers.MediaServers:
         found = getattr(server, "media_servers", None)
         if found is None:
             found = server.media_servers = media_servers.MediaServers()
+        screens = getattr(server, "screens", None)
+        if screens is not None and screens.watch is None:
+            screens.watch = lambda *said: found.here.watch(*said)
     return found
 
 
@@ -79,6 +83,25 @@ def play(handler, body: dict) -> None:
     return handler._send(202, {"ok": True, "message": message})
 
 
+def queue(handler, body: dict) -> None:
+    """Put a server's film in Up Next, for the room's own screens."""
+    start, who = body.get("start"), handler._cookie_token() or ""
+    if start is not None and (type(start) is not int or start != 0):
+        return _error(handler, 400, "Only the start can be chosen here.")
+    try:
+        found = service(handler.server).here.choose(body.get("server"), body.get("film"), start == 0)
+        message = handler.server.dispatch("queue_server_film", {
+            **found, "_portal_auth_key": handler.server._session_key(who)})
+    except ServerError as exc:
+        return _fail(handler, exc)
+    except PortalRequestError as exc:
+        return handler._exception_error(exc)
+    participant = handler.server.session_participant(who)
+    if participant is not None:
+        handler.server.room.record(participant, "action", {"action": "queue_add_key", "outcome": "accepted"})
+    return handler._send(200, {"ok": True, "message": str(message)})
+
+
 def settings(handler, body: dict) -> None:
     """Host only (the route needs room:host): list, sign in, sign in by code, remove."""
     servers, op = service(handler.server), body.get("op", "list")
@@ -114,4 +137,4 @@ def poster(handler) -> None:
 
 
 POSTS = {"media_server_films": films, "media_server_players": players, "media_server_play": play,
-         "media_server_settings": settings}
+         "media_server_queue": queue, "media_server_settings": settings}

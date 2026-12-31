@@ -1141,9 +1141,9 @@ function renderQueue(items,revision=queueRevision){
     set(li.children[0].children[1],"textContent",[item.channel,item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
       item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
       item.contributor?"Added by "+item.contributor:"",
-      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player"}[item.source_kind]||"",index===playingIndex?delivery:""].filter(Boolean).join(" · "));
+      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player",server:"Media server"}[item.source_kind]||"",index===playingIndex?delivery:""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
-    const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
+    const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player",server:"Media server"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
     if(item.channel)facts.push(["Channel",item.channel]);
     if(item.transfer_receipt)facts.push(...queueTransferFacts({...item.transfer_receipt,kind:item.media_kind},null,"Accepted by queue").filter(([name])=>name!=="Type"));
     appendQueueFacts(li.children[2],facts);

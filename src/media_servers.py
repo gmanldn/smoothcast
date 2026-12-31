@@ -16,21 +16,25 @@ from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import cache_privacy
 import media_servers_jellyfin
 import media_servers_http as web
 import paths
 import task_runtime
-from media_servers_http import Player, Server, ServerError
+from media_servers_http import Copy, Player, Server, ServerError
 from store import Store
+
+if TYPE_CHECKING:
+    import server_film_play
 
 MAX_SERVERS = 4
 PAGE = 12
 MAX_OFFSET = 20_000
 DEADLINE = 6.0
 REST = 20.0                                     # how long a silent server is left alone
+WORDS_SECONDS = 30.0
 CODE_SECONDS = 600.0
 START_SECONDS = 45.0                            # a TV app may take this long to report a film it was sent
 MAX_POSTERS = 64
@@ -73,6 +77,7 @@ class MediaServers:
         self._codes: dict[str, _Code] = {}
         self._started: dict[tuple[str, str], _Started] = {}
         self._posters: OrderedDict[tuple[str, str], tuple[bytes, str]] = OrderedDict()
+        self._here: Any = None
 
     # -- saved connections -------------------------------------------------------------------------
     def _file(self) -> Path:
@@ -211,6 +216,48 @@ class MediaServers:
                     self._posters.popitem(last=False)
         return held
 
+    # -- playing them here -------------------------------------------------------------------------
+    @property
+    def here(self) -> server_film_play.Films:
+        """Those the room plays on its own screens; made on first use to keep start-up light."""
+        import server_film_play
+        with self._lock:
+            if self._here is None:
+                self._here = server_film_play.Films(self, self._clock)
+            return self._here
+
+    def copy(self, ident: object, film: object) -> Copy:
+        one, name = self._server(ident), web.film_id(film)
+        return self._now(one, lambda: CLIENTS[one.kind].copy(one, name))
+
+    def pieces(self, ident: str, of: Copy) -> Callable[[int, int, float], tuple[bytes, int]]:
+        """Reads parts of that film's file. A server removed in the meantime gives no more of it."""
+        self._server(ident)
+
+        def ask(first: int, count: int, seconds: float) -> tuple[bytes, int]:
+            one = self._server(ident)
+            return CLIENTS[one.kind].piece(one, of, first, count, seconds)
+        return ask
+
+    def words(self, ident: str, of: Copy, number: int) -> bytes:
+        one = self._server(ident)               # taking a track out of a large film takes the server a while
+        return CLIENTS[one.kind].words(one, of, number, WORDS_SECONDS)
+
+    def report(self, ident: str, of: Copy, play: str, event: str, position: float, paused: bool) -> None:
+        one = self._server(ident)
+        try:
+            CLIENTS[one.kind].report(one, of, play, event, position, paused)
+        except ServerError as exc:
+            self._rest(one, exc)
+            raise
+
+    def later(self, ident: str, work: Callable[[], None]) -> bool:
+        """Run *work* for that server without waiting; False when it is being left alone or gone."""
+        with self._lock:
+            if self._resting.get(ident, 0.0) > self._clock() or all(s.id != ident for s in self.servers()):
+                return False
+        return self._submit(work, None) is not None
+
     # -- apps --------------------------------------------------------------------------------------
     def players(self, ident: object) -> list[dict[str, Any]]:
         """Apps to choose from. What an app plays is told only when the room started it."""
@@ -299,7 +346,7 @@ class MediaServers:
         return found
 
     # -- bounded work off the request thread -------------------------------------------------------
-    def _submit(self, work: Callable[[], Any], seconds: float = DEADLINE) -> Future | None:
+    def _submit(self, work: Callable[[], Any], seconds: float | None = DEADLINE) -> Future | None:
         """The runtime's futures drop errors, so the answer carries its own: ``(value, error)``."""
         def outcome(_scope: Any) -> tuple[Any, BaseException | None]:
             try:
@@ -322,10 +369,13 @@ class MediaServers:
         try:
             return self._wait(future, seconds)
         except ServerError as exc:
-            if exc.down:
-                with self._lock:
-                    self._resting[one.id] = self._clock() + REST
+            self._rest(one, exc)
             raise
+
+    def _rest(self, one: Server, exc: ServerError) -> None:
+        if exc.down:
+            with self._lock:
+                self._resting[one.id] = self._clock() + REST
 
     def _now(self, one: Server, work: Callable[[], Any]) -> Any:
         return self._answer(one, self._ask(one, work), DEADLINE)

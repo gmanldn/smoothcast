@@ -12,6 +12,7 @@ import re
 
 import portal_local_preview_http
 import portal_media
+import portal_server_films
 import portal_screens
 
 LOADED_BYTES = 5 * 1024 * 1024
@@ -40,7 +41,7 @@ def serve(handler, path: str, query: dict[str, list[str]], *, head: bool) -> Non
     # Taking a track out reads the whole film, so another site's link must not be able to start it.
     if not portal_local_preview_http._confirmed(handler):
         raise portal_media.MediaError(403, "Subtitles need this page's own session")
-    films = handler.server.local_renditions.subtitles()
+    films = portal_server_films.subtitles(handler, path) or handler.server.local_renditions.subtitles()
     if films is None:
         raise portal_media.MediaError(503, "The room is closing")
     try:

@@ -445,7 +445,102 @@
      },
      "LocationType": "FileSystem",
      "MediaType": "Video",
-     "OriginalLanguage": "en"
+     "OriginalLanguage": "en",
+     "MediaSources": [
+      {
+       "Id": "7352d077a7fc5f62afaf9fe27ac05389",
+       "Container": "mov",
+       "Size": 372178639,
+       "Protocol": "File",
+       "RunTimeTicks": 7341666670,
+       "MediaStreams": [
+        {
+         "Index": 0,
+         "Type": "Subtitle",
+         "Codec": "subrip",
+         "Language": "deu",
+         "DisplayTitle": "German - SUBRIP - External",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 1,
+         "Type": "Subtitle",
+         "Codec": "subrip",
+         "Language": "eng",
+         "DisplayTitle": "English - SUBRIP - External",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 2,
+         "Type": "Subtitle",
+         "Codec": "subrip",
+         "Language": "spa",
+         "DisplayTitle": "Spanish - SUBRIP - External",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 3,
+         "Type": "Subtitle",
+         "Codec": "subrip",
+         "Language": "fra",
+         "DisplayTitle": "French - SUBRIP - External",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 4,
+         "Type": "Subtitle",
+         "Codec": "subrip",
+         "Language": "heb",
+         "DisplayTitle": "Hebrew - SUBRIP - External",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 5,
+         "Type": "Video",
+         "Codec": "h264",
+         "Language": "eng",
+         "DisplayTitle": "720p H264 SDR",
+         "IsDefault": true,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": false,
+         "IsTextSubtitleStream": false
+        },
+        {
+         "Index": 6,
+         "Type": "Audio",
+         "Codec": "mp3",
+         "Language": "eng",
+         "DisplayTitle": "English - MP3 - Stereo - Default",
+         "IsDefault": true,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": false,
+         "IsTextSubtitleStream": false
+        }
+       ]
+      }
+     ]
     }
    ],
    "TotalRecordCount": 1,
@@ -1053,7 +1148,102 @@
       "Played": false
      },
      "ImageTags": {},
-     "MediaType": "Video"
+     "MediaType": "Video",
+     "MediaSources": [
+      {
+       "Id": "mediasource_8",
+       "Container": "mov",
+       "Size": 372178639,
+       "Protocol": "File",
+       "RunTimeTicks": 7341670000,
+       "MediaStreams": [
+        {
+         "Index": 0,
+         "Type": "Video",
+         "Codec": "h264",
+         "Language": "eng",
+         "DisplayTitle": "720p H264",
+         "IsDefault": true,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": false,
+         "IsTextSubtitleStream": false
+        },
+        {
+         "Index": 1,
+         "Type": "Audio",
+         "Codec": "mp3",
+         "Language": "eng",
+         "DisplayTitle": "English MP3 stereo (Default)",
+         "IsDefault": true,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": false,
+         "IsTextSubtitleStream": false
+        },
+        {
+         "Index": 2,
+         "Type": "Subtitle",
+         "Codec": "srt",
+         "Language": "de",
+         "DisplayTitle": "German (SRT)",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 3,
+         "Type": "Subtitle",
+         "Codec": "srt",
+         "Language": "en",
+         "DisplayTitle": "English (SRT)",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 4,
+         "Type": "Subtitle",
+         "Codec": "srt",
+         "Language": "es",
+         "DisplayTitle": "Spanish (SRT)",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 5,
+         "Type": "Subtitle",
+         "Codec": "srt",
+         "Language": "fr",
+         "DisplayTitle": "French (SRT)",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 6,
+         "Type": "Subtitle",
+         "Codec": "srt",
+         "Language": "he",
+         "DisplayTitle": "Hebrew (SRT)",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        }
+       ]
+      }
+     ]
     }
    ],
    "TotalRecordCount": 0

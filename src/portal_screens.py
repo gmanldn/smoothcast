@@ -278,6 +278,8 @@ class ScreenRegistry:
         self._screens: dict[str, Screen] = {}
         self._ids = 0
         self.apps: Apps | None = None
+        # Told of every report, with the lock held, so it must not wait. A sentence means the film did not end but was lost.
+        self.watch: Callable[[str, int, str, str, float, float], str] | None = None
 
     # -- lifecycle -----------------------------------------------------------
     def _expire(self, now: float) -> None:
@@ -509,6 +511,9 @@ class ScreenRegistry:
                         and screen.ack >= screen.volume_seq):
                     screen.volume, screen.volume_known = volume, True
                 error = report.get("error")
+                if self.watch is not None and (lost := self.watch(
+                        screen.id, screen.play_seq, screen.item, state, screen.position, screen.duration)):
+                    state, error = "error", lost
                 screen.error = clean_text(error, 120) if state == "error" else ""
                 screen.state = state
                 if state == "ended" and previous != "ended" and screen.follow \

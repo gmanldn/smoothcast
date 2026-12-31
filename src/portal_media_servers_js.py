@@ -7,7 +7,7 @@ server never holds up or changes what the room itself finds.
 PANEL = r"""
 <section id="mediaServersPanel" class="preference-map" hidden aria-labelledby="mediaServersHeading">
 <h4 id="mediaServersHeading">Jellyfin or Emby server in this home</h4>
-<p>Optional. Connect a server you already run, and everyone in the room can pick its films and start them on a TV app signed in to it. Guests see everything the account you use here can see, and where it stopped watching. The sign-in stays on this computer and is never shown again; your password is not kept.</p>
+<p>Optional. Connect a server you already run, and everyone in the room can pick its films, and play them on the room's screens or on a TV app signed in to it. The place where a film stopped goes back to your server. Guests see everything the account you use here can see, and where it stopped watching. The sign-in stays on this computer and is never shown again; your password is not kept.</p>
 <ul id="mediaServersList" class="find-list" aria-label="Connected media servers"></ul>
 <form id="mediaServersForm" class="queue-actions">
 <input id="mediaServersAddress" type="text" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Server address" title="Why use it: the room contacts only this address, on your home network." placeholder="192.168.1.20:8096">
@@ -57,18 +57,29 @@ JS = r"""
     text.append(title,make("div","muted",bits.join(" - ")),note);
     const actions=make("div","queue-actions");li.append(text,actions);
     if(film.kind==="show")actions.append(action("Episodes",()=>episodes(server,film)));
-    else actions.append(action("Play on…",()=>choose(server,film,actions,note),"Why use it: start this on a TV app signed in to "+server.name+"."));
+    else{
+      const add=(text,from)=>{const b=action(text,()=>queue(server,film,note,from,b),from===0?"Why use it: watch it again from the first minute.":"Why use it: play this on a room screen or on this device"+(film.position>0?", from where "+server.name+" saw it stop.":"."));b.setAttribute("aria-label",text+": "+film.title);return b};
+      actions.append(add("Add to Up Next"));
+      if(film.position>0)actions.append(add("Add from the start",0));
+      const apps=action("Play on a TV app…",()=>choose(server,film,actions,note),"Why use it: start this on a TV app signed in to "+server.name+".");apps.classList.add("secondary");actions.append(apps);
+    }
     actions.lastChild.setAttribute("aria-label",(film.kind==="show"?"Show episodes of ":"Choose where to play ")+film.title);
     return li;
   }
 
+  async function queue(server,film,note,from,button){
+    const session=csrf;button.disabled=true;say(note,"Adding…");
+    try{const d=await post(API+"queue",{server:server.id,film:film.id,...(from===0?{start:0}:{})});if(csrf===session)say(note,d.message==="Added to Up Next."?"Added to Up Next. Open it there to choose a screen or this device.":d.message)}
+    catch(err){if(csrf===session)say(note,err.message)}
+    finally{button.disabled=false}
+  }
   async function choose(server,film,actions,note){
     const session=csrf;say(note,"Looking for apps signed in to "+server.name+"…");
     let found;
     try{found=(await post(API+"players",{server:server.id})).players||[]}
     catch(err){if(csrf===session)say(note,err.message);return}
     if(csrf!==session)return;
-    if(!found.length){say(note,"No app is connected to "+server.name+". Open its app on the TV, sign in, then choose Play on… again.");return}
+    if(!found.length){say(note,"No app is connected to "+server.name+". Open its app on the TV, sign in, then choose Play on a TV app… again.");return}
     say(note,"Choose where to play:");
     const label=p=>p.name+(p.app?" ("+p.app+")":"");
     actions.replaceChildren(...found.map(p=>{
