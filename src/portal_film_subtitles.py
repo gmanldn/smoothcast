@@ -16,7 +16,7 @@ import portal_screens
 
 LOADED_BYTES = 5 * 1024 * 1024
 KINDS = {"srt": "subrip", "vtt": "webvtt", "ass": "ass", "ssa": "ssa"}
-_TRACK = re.compile(r"in\d{1,5}|by[0-9a-f]{16}(?:-\d{1,3})?")
+_TRACK = re.compile(r"in\d{1,5}|cc[12]|by[0-9a-f]{16}(?:-\d{1,3})?")
 
 
 def _wishes(handler) -> tuple[str, tuple[str, ...]]:

@@ -84,12 +84,12 @@ class Pictures:
         """The one track on its own, so that no window has to read the film, and when each picture shows."""
         beside = track.beside is not None
         source = track.beside or media.path
-        self._run([media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
+        self.run([media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
                    "-protocol_whitelist", "file", "-copyts", *([] if beside else ["-start_at_zero"]), "-i", f"file:{source}",
                    "-map", f"0:{track.inside}", "-c", "copy", "-fs", str(_MOST_BYTES), "-f", "matroska", "track.mks",
                    # FFmpeg counts a broadcast's zero from the streams it is asked for, so the picture and sound take part.
                    *([] if beside else ["-map", "0:v:0?", "-map", "0:a?", "-c", "copy", "-f", "null", "-"])], into, _COPY_SECONDS)
-        found, _said = self._run([media_tools.resolve_media_tool("ffprobe"), "-v", "error", "-show_entries",
+        found, _said = self.run([media_tools.resolve_media_tool("ffprobe"), "-v", "error", "-show_entries",
                                   "subtitle=pts_time,start_display_time,end_display_time,num_rects", "-of", "json", "track.mks"],
                                  into, _COPY_SECONDS)
         size = _SIZE.search((into / "track.mks").read_bytes()) if track.codec == "DVBSUB" else None
@@ -105,7 +105,7 @@ class Pictures:
             return []
         first = wanted[0][0]
         canvas = ["-canvas_size", "{}x{}".format(*known["canvas"])] if known["canvas"] else []
-        png, said = self._run([
+        png, said = self.run([
             media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "info", "-nostdin", "-copyts",
             *(["-ss", str(first - _BEFORE)] if first > _BEFORE else []), *canvas, "-i", "track.mks",
             "-filter_complex", f"[0:s:0]select='between(t,{first - 0.02:.3f},{end:.3f})',showinfo=checksum=0[out]",
@@ -135,14 +135,15 @@ class Pictures:
                  f"[black]{ass},split[b1][b2];[other]negate,{ass}[white];"
                  "[white][b1]blend=all_mode=subtract,negate,extractplanes=g[seen];"
                  "[b2][seen]alphamerge,format=gbrap,unpremultiply=inplace=1,format=rgba[out]")
-        png, _said = self._run([media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
+        png, _said = self.run([media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
                                 "-filter_complex", graph, "-map", "[out]", *_PNG], folder, _DRAW_SECONDS)
         frames_made = pngs(png)
         if len(frames_made) < len(spans_here):
             raise CannotDraw("pictures are missing")
         return _joined([(a, b, frame) for (a, b), frame in zip(spans_here, frames_made)], start, start + WINDOW)
 
-    def _run(self, args: list[str], folder: Path, seconds: float) -> tuple[bytes, bytes]:
+    def run(self, args: list[str], folder: Path, seconds: float) -> tuple[bytes, bytes]:
+        """What a program wrote, and said. Stopped when it takes too long or the room closes."""
         proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=folder,
                                 env=process_identity.tagged_environment("encoder"), **process_priority.launch_kwargs())
         process_priority.lower(proc)
