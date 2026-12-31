@@ -271,6 +271,7 @@
               "subs",
               "subtitle_boost_db",
               "subtitle_style",
+              "tv_apps",
               "update_channel"
             ],
             "type": "string"
