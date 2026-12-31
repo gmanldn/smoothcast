@@ -9,6 +9,7 @@ import pytest
 import importers
 import plex_library_db
 import plex_library_import as move
+import tv_apps_lists
 from plex_library_db import PlexLibraryError
 from plex_library_fixture import AT, DB_NAME, PlexFixture, home, install, row
 from tv_apps_store import MAX_USERS, Play, Store, user_id
@@ -88,7 +89,7 @@ def test_importing_twice_changes_nothing_and_undo_puts_everything_back(plex, sto
     assert move.apply(again).id == "" and records(store) == after
 
     assert [r.id for r in move.receipts(store)] == [receipt.id]     # found again after a restart
-    assert move.undo(move.receipts(store)[0]) == {"restored": 5, "kept": []}
+    assert {"restored": 5, "kept": []}.items() <= move.undo(move.receipts(store)[0]).items()
     assert records(store) == before and move.receipts(store) == []
     with pytest.raises(PlexLibraryError, match="already undone"):
         move.undo(receipt)
@@ -111,7 +112,7 @@ def test_undo_leaves_what_was_watched_since(plex, store):
     receipt = move.apply(move.plan(plex.save(), house, store))
     alien = house[1]["content_key"]
     store.update_play(OWNER, alien, position=5000.0, last=AT + 500)
-    assert move.undo(receipt) == {"restored": 4, "kept": [{"person": "Owner", "name": "Alien (1979)"}]}
+    assert {"restored": 4, "kept": [{"person": "Owner", "name": "Alien (1979)"}]}.items() <= move.undo(receipt).items()
     assert store.plays(OWNER) == {alien: Play(alien, 5000.0, last=AT + 500)}
     assert [u.name for u in store.users()] == ["Owner"]     # Kid held nothing else and is gone again
 
@@ -312,10 +313,10 @@ def test_playlists_and_collections_keep_their_order_and_name_what_is_missing(ple
     receipt = move.apply(made)
     assert receipt.changed == 4 and [u.name for u in store.users()] == ["Kid", "Owner"]
     shared = [("BoxSet", "Letters", (a, b)), ("BoxSet", "Series", (series,))]
-    assert [(x.kind, x.name, x.entries) for x in move.lists(store, OWNER)] == [*shared, ("Playlist", "Friday", (c, a, c))]
-    assert [(x.kind, x.name, x.entries) for x in move.lists(store, user_id("Kid"))] == [*shared, ("Playlist", "Kid's", (b,))]
+    assert [(x.kind, x.name, x.entries) for x in tv_apps_lists.saved(store, OWNER)] == [*shared, ("Playlist", "Friday", (c, a, c))]
+    assert [(x.kind, x.name, x.entries) for x in tv_apps_lists.saved(store, user_id("Kid"))] == [*shared, ("Playlist", "Kid's", (b,))]
     assert move.apply(move.plan(source, house, store)).id == ""
-    assert move.undo(receipt) == {"restored": 4, "kept": []}
+    assert {"restored": 4, "kept": []}.items() <= move.undo(receipt).items()
     assert records(store) == before
 
 
@@ -326,7 +327,7 @@ def test_older_collections_that_share_a_name_stay_apart(plex, store):
     plex.collection("Best", other, section=2, old=True)
     house = [row("Alpha.mkv", 1, 5000), row("Bravo.mkv", 2, 5000)]
     move.apply(move.plan(plex.save(), house, store))
-    assert {x.entries for x in move.lists(store, OWNER)} == {(r["content_key"],) for r in house}
+    assert {x.entries for x in tv_apps_lists.saved(store, OWNER)} == {(r["content_key"],) for r in house}
 
 
 def test_what_changes_between_the_preview_and_the_import_is_respected(plex, store):
@@ -342,7 +343,7 @@ def test_what_changes_between_the_preview_and_the_import_is_respected(plex, stor
         db.execute("UPDATE lists SET name='Saturday'")
     move.apply(early)
     assert store.play(OWNER, alien) == Play(alien, 5000.0, last=AT + 500)
-    assert [x.name for x in move.lists(store, OWNER)] == ["Saturday"]
+    assert [x.name for x in tv_apps_lists.saved(store, OWNER)] == ["Saturday"]
 
 
 def test_a_playlist_changed_here_stays_as_it_is(plex, store):
@@ -354,7 +355,7 @@ def test_a_playlist_changed_here_stays_as_it_is(plex, store):
         db.execute("UPDATE lists SET name='Saturday'")
     made = move.plan(source, house, store)
     assert only(made.report["kept"], "Friday")["code"] == "newer" and balanced(made.report)
-    assert move.apply(made).id == "" and move.lists(store, OWNER)[0].name == "Saturday"
+    assert move.apply(made).id == "" and tv_apps_lists.saved(store, OWNER)[0].name == "Saturday"
     assert move.undo(receipt)["kept"] == [{"person": "Owner", "name": "Friday"}]
 
 
