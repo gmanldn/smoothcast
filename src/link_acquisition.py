@@ -1993,6 +1993,13 @@ def cast_intent(value: object, owner: str) -> dict | None:
 
 JOURNAL_SCHEMA = 1
 INTERRUPTED_MESSAGE = "Interrupted by a room restart. Use Retry to download it again."
+# "blocked": accepted, but no qualified worker yet (#10581). Nothing external has run.
+BLOCKED_MESSAGE = ("Waiting for a download worker on the SmoothCast computer. The host can set it up in "
+                   "Settings → Maintenance; this starts by itself when the worker is ready.")
+# After a restart or an ended session nobody is there to act for, so it needs one click.
+BLOCKED_ORPHAN_MESSAGE = ("Waiting for a download worker on the SmoothCast computer. Once the host has set it up in "
+                          "Settings → Maintenance, use Retry to start it.")
+BLOCKED_POLL_SECONDS = 5.0
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -2120,6 +2127,9 @@ class _JobJournal:
             elif stage == "cancelled" and record.get("interrupted") is True:
                 # Additive field: older journals lack it and stay plain cancelled.
                 interrupted, error = True, INTERRUPTED_MESSAGE
+            elif stage == "pending" and record.get("blocked") is True:
+                # Additive field: an older build reads this row as interrupted, never as corrupt.
+                stage, error = "blocked", BLOCKED_ORPHAN_MESSAGE
             elif stage not in TERMINAL:
                 stage = "failed"
                 error = "Interrupted by a room restart. Any room participant can retry or remove it."
@@ -2160,7 +2170,8 @@ class _JobJournal:
         cache_privacy.write_private_json_atomic(self.path, {
             "schema": JOURNAL_SCHEMA,
             "jobs": [{"id": job.id, "kind": job.source.kind, "identity": job.source.identity,
-                      "stage": job.stage,
+                      "stage": "pending" if job.stage == "blocked" else job.stage,
+                      **({"blocked": True} if job.stage == "blocked" else {}),
                       **({"interrupted": True} if job.interrupted and job.stage == "cancelled" else {}),
                       **({"speculative": True} if job.speculative else {}),
                       # Content identity only: no file name or path is persisted.
@@ -2188,6 +2199,7 @@ class LinkJobs:
         self._worker: threading.Thread | None = None
         self._worker_scope: task_runtime.Scope | None = None
         self._worker_started = False
+        self._blocked_scope: task_runtime.Scope | None = None
         self._closed = False
         self._revision = 0
         self._journal = None
@@ -2205,18 +2217,18 @@ class LinkJobs:
         """Only healthy, occupied journals can benefit from waiting for idle."""
         with self._lock:
             return (not self._closed and not self._journal_error
-                    and (self._worker is not None
-                         or any(job.stage not in TERMINAL for job in self._jobs.values())))
+                    and (self._worker is not None or self._working()))
 
     def rebind_idle_provider(self, provider) -> bool:
         """Publish a qualified capability gain without replacing the journal.
 
         Admission and the worker lifecycle share this lock. A pending or
         delivering job must finish on its original provider; never cancel it.
+        A blocked job has touched no provider: it starts on the new one.
         """
         with self._lock:
             if (self._closed or self._journal_error or self._worker is not None
-                    or any(job.stage not in TERMINAL for job in self._jobs.values())):
+                    or self._working()):
                 return False
             if provider.kinds != self.provider.kinds:
                 return False
@@ -2228,7 +2240,66 @@ class LinkJobs:
                 return False
             self.provider = provider
             self._revision += 1
+            self._start_blocked()
             return True
+
+    def _working(self) -> bool:
+        """Caller holds _lock. A job in, or queued for, the worker; blocked rows are neither."""
+        return any(job.stage not in TERMINAL | {"blocked"} for job in self._jobs.values())
+
+    def _owner_enabled(self, kind: str) -> bool:
+        """The host's own switch for this source; a provider without one admits only when ready."""
+        return kind in getattr(self.provider, "kinds", ())
+
+    def _orphaned(self, job: _Job) -> bool:
+        """A blocked row whose submitter is gone (a restart, an ended session) is shared work."""
+        return job.stage == "blocked" and not (job.owner and self.owner_active(job.owner))
+
+    def _start_blocked(self) -> bool:
+        """Caller holds _lock. Start blocked rows whose submitter is still here and worker is ready.
+
+        Returns whether any submitter is still waiting. Restored rows have no
+        session to act for, so they wait for an explicit Retry (#3900).
+        """
+        ready, started, waiting = self.capabilities(), [], False
+        for job in self._jobs.values():
+            if job.stage != "blocked" or self._orphaned(job):
+                continue
+            if ready.get(job.source.kind):
+                started.append(job)
+            else:
+                waiting = True
+        for job in started:
+            self._change(job, stage="pending", error="", started_at=time.monotonic())
+        # A failed save turns pending rows into visible failures and starts nothing.
+        if started and self._save() and self._worker is None:
+            self._start_worker(started[0])
+        return waiting
+
+    def _watch_blocked(self) -> None:
+        """Caller holds _lock. One owned waiter while a submitter waits: start-up
+        qualification can make the current provider ready without a rebind."""
+        if self._blocked_scope is not None:
+            return
+        runtime = task_runtime.shared()
+        scope = self._blocked_scope = runtime.scope()
+
+        def run(owner_scope: task_runtime.Scope) -> None:
+            try:
+                while not owner_scope.wait(BLOCKED_POLL_SECONDS):
+                    with self._lock:
+                        if self._closed or self._journal_error or not self._start_blocked():
+                            # Under the lock, so a new blocked row always gets its own waiter.
+                            self._blocked_scope = None
+                            return
+            finally:
+                with self._lock:
+                    if self._blocked_scope is owner_scope:
+                        self._blocked_scope = None
+
+        if runtime.spawn_daemon("room-link-blocked", scope, run, thread_name="room-link-blocked") is None:
+            scope.cancel()
+            self._blocked_scope = None
 
     def capabilities(self):
         if self._journal_error or self._closed:
@@ -2328,9 +2399,10 @@ class LinkJobs:
                     if job.source != source:
                         raise LinkError(409, "Submission identifier was already used for another link.")
                     return job.id
-            if not self.capabilities().get(source.kind):
+            blocked = not self.capabilities().get(source.kind)
+            if blocked and not self._owner_enabled(source.kind):
                 raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
-            return self._enqueue(owner, source, request, cast=intent)
+            return self._enqueue(owner, source, request, cast=intent, blocked=blocked)
 
     @staticmethod
     def _shared_failed(job):
@@ -2353,8 +2425,13 @@ class LinkJobs:
                 raise LinkError(503, "The SmoothCast computer could not save the download. Try again shortly.")
             job = self._jobs.get(job_id) if isinstance(job_id, str) else None
             if job is None or (job.owner != owner and not _adoptable(job)
-                               and not self._shared_failed(job)):
+                               and not self._shared_failed(job) and not self._orphaned(job)):
                 raise LinkError(404, "That download is not available to retry.")
+            if job.stage == "blocked":  # the same row: it starts now, or when the worker is ready
+                if not self._owner_enabled(job.source.kind):
+                    raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
+                self._join_blocked(owner, job)
+                return job.id
             if job.stage not in {"failed", "cancelled"}:
                 raise LinkError(409, "Only a failed or cancelled download can be retried.")
             if not self.capabilities().get(job.source.kind):
@@ -2366,6 +2443,13 @@ class LinkJobs:
                     return latest.id
             return self._enqueue(owner, job.source, job.request or "retry-" + job.id)
 
+    def _join_blocked(self, owner: str, job: _Job) -> None:
+        """Caller holds _lock. An explicit request for a blocked row; adopt it if its owner is gone."""
+        if self._orphaned(job):
+            self._change(job, owner=owner, error=BLOCKED_MESSAGE)
+        if self._start_blocked():
+            self._watch_blocked()
+
     @update_admission.shared.wrap(_update_draining)
     def remove_failed(self, owner: str, job_id: object, *, host: bool = False) -> None:
         """Forget a failed receipt only; never touch files or accepted queue entries."""
@@ -2376,16 +2460,16 @@ class LinkJobs:
                 raise LinkError(503, "The room cannot save download changes. Try again shortly.")
             job = self._jobs.get(job_id) if isinstance(job_id, str) else None
             if job is None or (job.owner != owner and not (host and not job.owner)
-                               and not self._shared_failed(job)):
+                               and not self._shared_failed(job) and not self._orphaned(job)):
                 raise LinkError(404, "That download is not available.")
-            if job.stage != "failed":
+            if job.stage != "failed" and not self._orphaned(job):
                 raise LinkError(409, "Only a failed download can be removed here.")
             previous_jobs = self._jobs.copy()
             previous_requests = self._requests.copy()
             # Receipts are insertion-ordered; dismiss this failed attempt and
             # its older failed predecessors, but never a newer attempt or
             # a receipt recording successful/uncertain delivery.
-            dismissed = set()
+            dismissed = {job.id}
             for prior in self._jobs.values():
                 if prior.source == job.source and prior.stage == "failed":
                     dismissed.add(prior.id)
@@ -2415,7 +2499,8 @@ class LinkJobs:
         with self._lock:
             if self._closed or self._journal_error or not self.capabilities().get(source.kind):
                 return None
-            if any(j.stage not in TERMINAL for j in self._jobs.values()):
+            if self._working() or any(j.stage == "blocked" and j.source == source
+                                      for j in self._jobs.values()):
                 return None  # any live job (user or speculative) occupies the single lane
             return self._enqueue(owner, source, secrets.token_hex(12),
                                  speculative=True, byte_cap=byte_cap)
@@ -2439,7 +2524,7 @@ class LinkJobs:
 
     def _enqueue(self, owner: str, source: Source, request: str, *,
                  speculative: bool = False, byte_cap: int | None = None,
-                 cast: dict | None = None) -> str:
+                 cast: dict | None = None, blocked: bool = False) -> str:
         """Caller holds _lock: create or join the one attempt for *source*."""
         same = [j for j in self._jobs.values() if j.source == source]
         for job in same:
@@ -2447,7 +2532,10 @@ class LinkJobs:
                 if job.speculative and not speculative:
                     job.speculative = False  # a user wants it: promote, keep the transfer
                     self._revision += 1
-                job.cast = cast or job.cast  # "Cast now" on a download already in flight
+                if job.stage == "blocked":
+                    self._join_blocked(owner, job)
+                if job.stage != "blocked":
+                    job.cast = cast or job.cast  # "Cast now" on a download already in flight
                 self._remember_request(owner, request, job.id)
                 return job.id  # still working: one external download per source
         retained = next((j for j in reversed(same) if j.stage == "ready" and j.digest), None)
@@ -2458,7 +2546,9 @@ class LinkJobs:
                     return job.id
         if not speculative:
             self._cancel_speculative()  # user work always outranks prefetch
-        if sum(j.stage not in TERMINAL and not j.speculative for j in self._jobs.values()) >= MAX_PENDING:
+        # Blocked rows have their own allowance: they must not hold up a source that works.
+        if sum(j.stage not in TERMINAL and not j.speculative and (j.stage == "blocked") is blocked
+               for j in self._jobs.values()) >= MAX_PENDING:
             raise LinkError(429, "The download queue is full. Try again when one of the current downloads finishes.")
         previous_jobs = self._jobs.copy()
         previous_requests = self._requests.copy()
@@ -2482,6 +2572,8 @@ class LinkJobs:
                     self._requests.pop(key)
         job = _Job(secrets.token_hex(12), owner, request, source, title=source.label,
                    speculative=speculative, byte_cap=byte_cap, cast=cast)
+        if blocked:  # no "Cast now": it would reach the TV at some unexpected later time
+            job.stage, job.error, job.cast = "blocked", BLOCKED_MESSAGE, None
         if source.kind == "magnet":
             # Advisory display facts only: never trust them for worker admission,
             # file selection, progress denominators or playback eligibility.
@@ -2506,7 +2598,9 @@ class LinkJobs:
             history[:] = previous_history
             raise LinkError(503, "The download could not be recorded, so nothing was downloaded. Try again shortly.")
         self._revision += 1
-        if self._worker is None:
+        if blocked:
+            self._watch_blocked()
+        elif self._worker is None:
             self._start_worker(job)
         return job.id
 
@@ -2817,11 +2911,15 @@ class LinkJobs:
         # Checked outside _lock: the session authority has its own lock.
         adopter = isinstance(owner, str) and bool(owner) and bool(self.owner_active(owner))
         with self._lock:
+            waiting = [j for j in self._jobs.values() if j.stage == "blocked"]
+        orphans = {j.id for j in waiting if self._orphaned(j)}
+        with self._lock:
             latest_by_source = {j.source: j.id for j in self._jobs.values()}
             return [{"id": j.id, "kind": j.source.kind, "title": j.title, "stage": j.stage,
                      "superseded": j.stage == "failed" and latest_by_source[j.source] != j.id,
-                     "received": j.received, "total": j.total, "rate": j.rate, "error": j.error,
-                     "elapsed": (None if j.stage in TERMINAL and not j.ended_at
+                     "received": j.received, "total": j.total, "rate": j.rate,
+                     "error": BLOCKED_ORPHAN_MESSAGE if j.stage == "blocked" and j.id in orphans else j.error,
+                     "elapsed": (None if j.stage == "blocked" or j.stage in TERMINAL and not j.ended_at
                                  else round((j.ended_at or time.monotonic()) - j.started_at, 1)),
                      "playable": j.playable, "tail_ready": j.tail_ready,
                      "container_duration": j.container_duration,
@@ -2831,11 +2929,18 @@ class LinkJobs:
                      "cancelling": j.cancel.is_set() and j.stage not in TERMINAL,
                      "can_cancel": adopter and bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
                      "can_retry": adopter and ((j.owner == owner and j.stage in {"failed", "cancelled"})
-                                               or _adoptable(j) or self._shared_failed(j)),
-                     "can_remove": adopter and self._shared_failed(j),
+                                               or _adoptable(j) or self._shared_failed(j)
+                                               or j.id in orphans),
+                     "can_remove": adopter and (self._shared_failed(j) or j.id in orphans),
                      "can_watch": adopter and not self._closed and j.stage == "failed"
                      and j.source.kind == "youtube" and latest_by_source[j.source] == j.id}
                     for j in self._jobs.values()]
+
+    def receipt_message(self, job_id: str, accepted: str) -> str:
+        """*accepted*, or the plain truth for a row that is still waiting for a worker."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            return ("Saved in Up Next. " + job.error) if job is not None and job.stage == "blocked" else accepted
 
     def revision(self):
         with self._lock:
@@ -2853,7 +2958,7 @@ class LinkJobs:
             if job.stage in TERMINAL or job.stage == "queueing":
                 raise LinkError(409, "That download has already finished or is already in Up Next.")
             job.cancel.set()
-            if job.stage == "pending":
+            if job.stage in {"pending", "blocked"}:
                 self._change(job, stage="cancelled", error=guest_messages.DOWNLOAD_CANCELLED)
                 self._save()
 
@@ -2862,7 +2967,7 @@ class LinkJobs:
             for job in self._jobs.values():
                 if job.owner in owners and job.stage not in TERMINAL and job.stage != "queueing":
                     job.cancel.set()
-                    if job.stage == "pending":
+                    if job.stage in {"pending", "blocked"}:
                         self._change(job, stage="cancelled", error=guest_messages.ACCESS_REMOVED)
             self._save()
 
@@ -2871,8 +2976,10 @@ class LinkJobs:
             self._closed = True
             if self._worker_scope is not None:
                 self._worker_scope.cancel()
+            if self._blocked_scope is not None:
+                self._blocked_scope.cancel()
             for job in self._jobs.values():
-                if job.stage not in TERMINAL and job.stage != "queueing":
+                if job.stage not in TERMINAL | {"queueing", "blocked"}:  # blocked rows are kept
                     # A user's Cancel or a revoke already set the event: those stay plain cancels.
                     job.interrupted = not job.cancel.is_set()
                     job.cancel.set()
