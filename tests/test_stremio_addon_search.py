@@ -787,3 +787,33 @@ def test_open_films_are_found_by_ordinary_queries_and_not_by_unrelated_ones(quer
     rows = [{"id": digest, "title": title, "kind": "film"} for title, _slug, digest in la._WEBTORRENT_FILMS]
     ranks = la.magnet_search_response(rows, query)["title_matches"]   # found films must not be filed as another title
     assert {row["title"] for row in rows if ranks[row["id"]]} == set(films)
+
+
+@pytest.mark.parametrize("edition_first", [True, False])
+def test_release_year_and_literal_title_digits_have_separate_cache_entries(provider, monkeypatch, edition_first):
+    """#10620: an edition selector changes the catalogue request even with identical tokens."""
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        provider.asked.append(url)
+        if "/catalog/movie/" in url and url.endswith("%202008.json"):
+            return b'{"metas":[{"id":"tt7654321","name":"Big Buck Bunny 2008"}]}'
+        if "/stream/movie/tt7654321.json" in url:
+            return json.dumps({"streams": [{"infoHash": B, "title": "Literal title"}]}).encode()
+        return _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    queries = [("Big Buck Bunny (2008)", A), ("Big Buck Bunny 2008", B)]
+    if not edition_first:
+        queries.reverse()
+    for text, expected in queries:
+        rows = provider.search_magnets(text, lambda: False)
+        assert [row["id"] for row in rows] == [expected]
+        assert rows.coverage["addons"] == "searched"
+    calls = len(provider.asked)
+    for text, expected in queries:
+        rows = provider.search_magnets(text.upper().replace(" ", "  "), lambda: False)
+        assert [row["id"] for row in rows] == [expected]
+        assert rows.coverage["addons"] == "cached"
+    assert len(provider.asked) == calls

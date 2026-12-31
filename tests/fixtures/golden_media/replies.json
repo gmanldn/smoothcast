@@ -33,6 +33,32 @@
 "https://api.tvmaze.com/search/shows?q=dogma+kevin+smith": [],
 "https://api.tvmaze.com/search/shows?q=notorious+big+hypnotize": [],
 "https://api.tvmaze.com/search/shows?q=strike+running+grave": [],
+"https://api.tvmaze.com/search/shows?q=Strike": [
+{
+"score": 0.9002886,
+"show": {
+"id": 22390,
+"name": "Strike",
+"premiered": "2017-08-27",
+"url": "https://www.tvmaze.com/shows/22390/strike",
+"externals": {"imdb": "tt4276618"},
+"averageRuntime": 59,
+"summary": "<p><b>Strike</b> is a drama series based on the novels by Robert Galbraith. Cormoran Strike, an injured war veteran turned PI, and secretary Robin Ellacott seek the truth surrounding a mysterious death.</p>"
+}
+},
+{
+"score": 0.7822816,
+"show": {
+"id": 93153,
+"name": "Strike!",
+"premiered": "2026-05-13",
+"url": "https://www.tvmaze.com/shows/93153/strike",
+"externals": {"imdb": "tt39221173"},
+"averageRuntime": 22,
+"summary": "<p>Behind every woman stands an insecure man. Or so it seems in the comedy series about the Hendrickx family, headed by ex-commissioner Marcel and businesswoman Rita. Their three daughters each lead their own lives, together with their partners. The sons-in-law and son Jeroen form the \"Kloefkappers\" and discuss their lives weekly at the bowling alley. As long as the men are together, they feel on top of the world and their self-confidence knows no bounds. Then they can handle any problem – or so they think. Once left to their own devices again, however, they quickly transform back into those hesitant creatures desperately trying to keep their heads above water. Fortunately, behind each of our insecure men stands a strong woman who does know how to handle things, and her husband. It is this age-old tension between the sexes that provides the very recognizable humor in Strike.</p>"
+}
+}
+],
 "https://api.tvmaze.com/search/shows?q=the+running+grave": [],
 "https://api.tvmaze.com/search/shows?q=uk+union+jack": [],
 "https://itunes.apple.com/search?term=b.i.g+hypnotise&media=ebook&entity=ebook&limit=50&country=GB": {

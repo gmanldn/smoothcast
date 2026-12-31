@@ -1273,11 +1273,14 @@ class CommandProvider:
         text = _search_text(value)
         if not self.magnet_search_available():
             raise LinkError(503, "Magnet discovery is unavailable in this room. Try again later.")
+        # A parenthesised year selects an edition. Bare digits belong to the title (#10620).
+        title, edition = find_query.split_year(text)
+        query_key = (" ".join(re.findall(r"[^\W_]+", title.casefold())), edition)
+
         def current():
             policy = magnet_sources.Policy().read()
             addons = stremio_addons.Registry().active()
-            return policy, addons, (" ".join(re.findall(r"[^\W_]+", text.casefold())),
-                                    json.dumps(policy, sort_keys=True), stremio_addons.signature(addons))
+            return policy, addons, (query_key, json.dumps(policy, sort_keys=True), stremio_addons.signature(addons))
 
         policy, addons, key = current()
         publisher_on = policy["webtorrent"]
