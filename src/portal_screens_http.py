@@ -8,7 +8,6 @@ media and poll reads need the cookie only.
 from __future__ import annotations
 
 from collections import OrderedDict
-from ipaddress import IPv4Address
 import re
 import sys
 import threading
@@ -22,6 +21,7 @@ import portal_local_preview_http
 import portal_screen_page
 import portal_screens
 import portal_routing
+from portal_invite import invite_addresses as _invite_addresses, invite_url as _invite_url, secure_url as _secure_url
 
 _SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command|lyrics|music))?$")
 _PREPARATION_ROUTE = "/api/screens/preparation"
@@ -29,7 +29,6 @@ _TV_CODE_ROUTE = "/api/screens/quick-connect"
 _MEDIA_ROUTE = re.compile(r"^/api/media/([A-Za-z0-9_-]{1,64})$")
 _PATH_TTL = 3.0
 _PATH_CAPACITY = 64
-_STREAM_TIMEOUT = 60.0
 
 
 class _PathCache:
@@ -73,50 +72,6 @@ def attach(server) -> None:
     if (paths.data_dir() / "karaoke" / "jobs.json").is_file():  # songs a restart interrupted
         import portal_screen_preparation
         portal_screen_preparation.resume(server, _songs)
-
-
-def _room_url(server) -> str:
-    """The stable join URL when the portal has claimed an entry name, else the bound endpoint."""
-    getter = getattr(server, "join_url", None)
-    if callable(getter):
-        try:
-            url = getter()
-        except Exception:  # noqa: BLE001 - a URL getter failure means no URL
-            url = None
-        if portal_join.is_join_url(url):
-            return url
-    ip, port = server.server_address[:2]
-    return f"http://{ip}:{port}/"
-
-
-def _secure_url(server) -> str | None:
-    """The room's HTTPS address (#340) while it is served, else None."""
-    secure = getattr(server, "secure", None)
-    return secure.state()["url"] if secure is not None else None
-
-
-def _invite_url(handler) -> str:
-    """What this page's QR encodes: a page opened over HTTPS invites others to HTTPS."""
-    server = handler.server
-    return (handler._secure() and _secure_url(server)) or _room_url(server)
-
-
-def _invite_addresses(server, *, over_https: bool = False) -> dict:
-    """Current shareable addresses; a loopback-only room cannot invite LAN guests."""
-    secure = _secure_url(server)
-    if secure and over_https:
-        return {"url": secure, "direct_url": None, "secure_url": secure}
-    ip, port = server.server_address[:2]
-    direct = f"http://{ip}:{port}/"
-    url = _room_url(server)
-    try:
-        lan = not IPv4Address(ip).is_loopback and portal_join.is_room_url(direct)
-    except ValueError:
-        lan = False
-    # A real named entry is only established by LAN presence, never by Host input.
-    return {"url": url if lan or (url != direct and portal_join.is_join_url(url)) else None,
-            "direct_url": direct if lan else None, **({"secure_url": secure} if secure else {}),
-            **({"local_url": server.local_url} if getattr(server, "local_url", None) else {})}
 
 
 def route(handler, method: str, path: str) -> bool:
@@ -540,56 +495,6 @@ def _media(handler, item: str, head: bool) -> None:
         _send_media(handler, info, query, local, head)
 
 
-def _media_headers(handler):
-    def write_headers(status: int, headers: dict) -> None:
-        handler.send_response(status)
-        for name, value in headers.items():
-            handler.send_header(name, value)
-        handler.send_header("Cache-Control", "private, no-store")
-        handler.send_header("X-Content-Type-Options", "nosniff")
-        handler.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        handler.send_header("Content-Disposition", "inline")
-        handler.send_header("Connection", "close")
-        handler.end_headers()
-    return write_headers
-
-
-def _prepare_stream(handler) -> None:
-    # A paused or buffering browser stops reading; allow it to idle without the
-    # short request timeout used for ordinary API calls.
-    handler.connection.settimeout(_STREAM_TIMEOUT)
-    handler.close_connection = True
-
-
 def _send_media(handler, info: dict, query: dict, local: bool, head: bool) -> None:
-    path = info["path"]
-    suffix = portal_media.safe_suffix(path)
-    mode = (query.get("mode") or [""])[0]
-    start = 0.0
-    try:
-        start = float((query.get("start") or ["0"])[0])
-    except ValueError:
-        raise portal_media.MediaError(400, "Start position is invalid") from None
-    if not 0 <= start <= portal_media.MAX_START_SECONDS:
-        raise portal_media.MediaError(400, "Start position is out of range")
-    kind = portal_screens.media_kind(suffix)
-    if kind is None:
-        raise portal_media.MediaError(415, "That file type cannot be played on a screen")
-
-    write_headers = _media_headers(handler)
-    _prepare_stream(handler)
-    if local:
-        portal_local_preview_http.serve(handler, info, query, head=head, write_headers=write_headers)
-        return
-    with portal_media.stream_slot():
-        if mode == "transcode":
-            mime = "video/mp4" if kind == "video" else "audio/mp4"
-            portal_media.serve_transcode(handler, path, kind, start, mime,
-                                         write_headers=write_headers, head=head)
-            return
-        mime = portal_screens.direct_mime(suffix)
-        if not mime:
-            raise portal_media.MediaError(
-                415, "This format needs the host to convert it for your screen")
-        portal_media.serve_direct(handler, path, mime, head=head,
-                                  write_headers=write_headers)
+    import portal_screen_media  # with the first film a screen asks for (import budget)
+    portal_screen_media.send(handler, info, query, local, head)

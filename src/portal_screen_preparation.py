@@ -7,6 +7,7 @@ import threading
 from urllib.parse import parse_qs, urlsplit
 
 import portal_media
+import portal_screen_media
 import portal_screens
 import task_runtime
 
@@ -37,9 +38,9 @@ def answer(handler, method: str, screen_id: str, screens) -> None:
     """``screens`` is ``portal_screens_http``, whose helpers know the room's screens and queue."""
     if screen_id:
         path = screens._songs(handler.server).music(screens._asked_song(handler, screen_id)[2])
-        screens._prepare_stream(handler)
+        portal_screen_media.prepare_stream(handler)
         with portal_media.stream_slot():
-            portal_media.serve_direct(handler, path, "audio/mp4", write_headers=screens._media_headers(handler))
+            portal_media.serve_direct(handler, path, "audio/mp4", write_headers=portal_screen_media.media_headers(handler))
         return
     respond(handler, method, songs=screens._songs, key=screens._key, rows=screens._queue_rows,
             resolve=screens._resolve)
