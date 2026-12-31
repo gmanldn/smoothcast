@@ -251,6 +251,25 @@ def test_a_connection_lost_in_a_piece_keeps_what_arrived(host, plex):
     assert host.settled()["step"] == "ready"
 
 
+@pytest.mark.parametrize("failure", [ValueError("I/O operation on closed file"), RuntimeError("unforeseen")])
+def test_a_piece_that_fails_in_an_unforeseen_way_does_not_block_the_move(room, host, plex, failure):
+    data = plex.save().read_bytes()
+    _status, state = host.ask("start", name="a.db", size=len(data), modified=1)
+
+    class Stream:
+        parts = [data[:1000]]
+
+        def read1(self, _most):
+            if self.parts:
+                return self.parts.pop()
+            raise failure
+    with pytest.raises((page.Refused, RuntimeError)):
+        room.server.plex_mover.receive(state["id"], 0, 2000, Stream())
+    assert host.ask("state")[1]["received"] == 1000
+    assert host.piece(state["id"], 1000, data[1000:], len(data))[0] == 200
+    assert host.settled()["step"] == "ready"
+
+
 def test_a_file_left_alone_is_removed_and_the_page_says_so(room, host, tmp_path):
     host.ask("start", name="a.db", size=5000, modified=1)
     now = room.server.plex_mover._clock

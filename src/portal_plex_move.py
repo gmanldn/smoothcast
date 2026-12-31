@@ -194,20 +194,28 @@ class Mover:
             failure = Refused(507, _no_room(move.size - start)) if full else \
                 Refused(503, "The file could not be stored on this computer. Check its disk, then try again.")
             written = -1
-        with self._lock:
-            move.writing, move.touched = False, self._clock()
-            if self._move is not move:          # cancelled meanwhile; Windows could not delete the open file then
-                _remove(move)
-                raise Refused(409, "This move was cancelled.")
-            if written < 0:
-                self._drop(move, str(failure))
-            else:
-                move.received += written
+        finally:                                # whatever happened, somebody can carry on or the watcher can tidy
+            kept = self._put_down(move, written, str(failure))
+        if not kept:
+            raise Refused(409, "This move was cancelled.")
         if failure is not None:
             raise failure
         if move.received == move.size:
             self._begin(move, "receiving", "checking", {})
         return self.state()
+
+    def _put_down(self, move: _Move, written: int, problem: str) -> bool:
+        """A piece ended: count what arrived, or drop the move if the disk failed. False when it was cancelled."""
+        with self._lock:
+            move.writing, move.touched = False, self._clock()
+            if self._move is not move:          # Windows could not delete the file while it was open
+                _remove(move)
+                return False
+            if written < 0:
+                self._drop(move, problem)
+            else:
+                move.received += written
+            return True
 
     # -- previewing and applying -----------------------------------------
     def preview(self, number: object, people: object) -> dict[str, Any]:
@@ -351,7 +359,7 @@ class Mover:
 def _some(stream: Any, most: int) -> bytes:
     try:
         data = stream.read1(min(most, 1024 * 1024))
-    except OSError as exc:
+    except (OSError, ValueError) as exc:        # ValueError: the connection was already closed
         raise Refused(408, "The connection was lost. Choose the file again to carry on.") from exc
     if not data:
         raise Refused(400, "The connection was lost. Choose the file again to carry on.")
