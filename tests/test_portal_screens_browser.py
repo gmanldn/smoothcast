@@ -379,3 +379,48 @@ def test_every_lyric_button_can_be_pressed_beside_home_and_the_version(spatial_b
     }""")
     context.close()
     assert covered == []
+
+
+def test_a_song_is_prepared_from_the_page_and_its_lyrics_come_up_by_themselves(spatial_browser):
+    context = spatial_browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
+    page = context.new_page()
+    page.route("**/*", lambda route: route.abort())
+    page.set_content(portal_screen_page.screen_page().decode())
+    page.evaluate("""() => {
+      for (const view of ["loginView", "startView", "slate"]) document.getElementById(view).hidden = true;
+      document.getElementById("player").hidden = false;
+      csrf = "token"; screenId = "abcdef01"; current = {item: "one", seq: 4};
+      globalThis.asked = [];
+      globalThis.view = {state: "missing", download_mb: 600, licences: "MIT", can_control: true, waiting: 0};
+      const lyrics = {state: "candidate", item: "one", play_seq: 4, revision: "sha256:r", delay: null, document: {
+        recording: "sha256:x", source: "aligned", kind: "word", checked: true,
+        lines: [{t: 0, end: 5, text: "Ho ho", words: [{t: 0, text: "Ho "}, {t: 1, text: "ho"}]}]}};
+      api = async (method, path, body) => {
+        asked.push([method, path, body && body.op].join(" "));
+        return path.includes("/lyrics") ? lyrics : view;
+      };
+    }""")
+    page.click("#karaokePrepare")
+    text = page.locator("#karaokeWorkText")
+    text.filter(has_text="one-time download of about 600 MB. MIT").wait_for()
+    page.evaluate("view = {...view, can_control: false}")
+    page.click("#karaokePrepare")
+    page.click("#karaokePrepare")
+    text.filter(has_text="Only the SmoothCast computer can start this").wait_for()
+    assert not page.locator("#karaokeWork button:visible").count()
+    page.evaluate("view = {...view, state: 'ready', can_control: true}")
+    page.click("#karaokePrepare")
+    page.click("#karaokePrepare")
+    page.get_by_role("button", name="Prepare this song").wait_for()
+    page.evaluate("view = {...view, song: {state: 'running', step: 'timing', part: 0.42}}")
+    page.click("#karaokeWorkGo")
+    text.filter(has_text="Finding when each word is sung… 42 %").wait_for()
+    assert page.locator("#karaokeWorkBar").evaluate("bar => bar.value") == 0.42
+    assert page.locator("#karaokeWorkStop").is_visible()
+    page.evaluate("view = {...view, song: {state: 'done', result: {outcome: 'partly'}}}")
+    text.filter(has_text="not sure about every line").wait_for()
+    page.locator("#karaokeLine", has_text="Ho ho").wait_for()
+    asked = page.evaluate("asked")
+    context.close()
+    assert "POST /api/screens/preparation start" in asked
+    assert asked[-1].startswith("GET /api/screens/abcdef01/lyrics?item=one&play_seq=4")
