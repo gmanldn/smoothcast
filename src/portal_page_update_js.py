@@ -342,12 +342,38 @@ JS = r"""(function(){
     if(t?.matches?.('#advancedPanel input,#advancedPanel select,#advancedPanel textarea')&&
         !["settingsFilter","settingsGroupSelect","linkInput","hostAccessPin"].includes(t.id))window.scMarkDraft(t);
   });
-  window.scHasDrafts=()=>dirty.size>0||["linkInput","liveLinkInput","projectCreateName"].some(id=>!!$(id)?.value?.trim());
+  // Neither form is emptied once used, so what was used is remembered: it no longer waits.
+  // The share link may be private: it holds the refresh and is never stored.
+  const SEASON=["findSeasonShow","findSeasonNumber","findSeasonEpisodes"],used={share:"",season:""};
+  const shareLink=()=>$("smartShareImportUrl")?.value?.trim()||"";
+  const seasonForm=()=>{
+    if($("findSeason")?.hidden||$("findLists")?.hidden)return "";
+    const fields=SEASON.map($).filter(Boolean);
+    return fields.some(field=>field.value.trim()!==(field.defaultValue??""))?fields.map(field=>field.value.trim()).join("\n"):"";
+  };
+  const unused=(name,value)=>!!value&&value!==used[name];
+  $("findSeasonSearch")?.addEventListener?.("click",()=>{if($("findSeasonShow").value.trim())used.season=seasonForm()});
+  let sending="";
+  $("smartShareImport")?.addEventListener?.("click",()=>{sending=shareLink()});
+  window.addEventListener?.("sc-smart-upload-stored",()=>{if(sending){used.share=sending;sending=""}});
+  window.scHasDrafts=()=>dirty.size>0||["linkInput","liveLinkInput","projectCreateName"].some(id=>!!$(id)?.value?.trim())||
+    unused("share",shareLink())||unused("season",seasonForm());
+  const POOL_TABS=["mediaTabVideo","mediaTabMusic","mediaTabPictures","mediaTabOther"],POOL_FILTERS=["mediaSort","mediaAvailability","mediaSource"];
+  const poolTab=()=>POOL_TABS.find(id=>$(id)?.getAttribute?.("aria-selected")==="true");
+  const restorePool=pool=>{
+    // The list reads the filters when it next draws. A choice this version lacks keeps its default.
+    for(const id of POOL_FILTERS){
+      const select=$(id);
+      if([...(select?.options||[])].some(option=>option.value===pool?.[id]))select.value=pool[id];
+    }
+    if(POOL_TABS.includes(pool?.tab)&&pool.tab!==poolTab())$(pool.tab)?.click?.();
+  };
   // Only a page that really reloads hands its search on; other callers may stay.
   window.scSaveDrafts=(reloading=false)=>{
     leaving=reloading===true;
     const again=leaving&&asked?.from.size&&recent(asked.at)&&onFind()&&find.value.trim()===asked.q;
     try{sessionStorage.setItem(key,JSON.stringify({find:(find?.value||"").slice(0,512),library:($("mediaSearch")?.value||"").slice(0,80),
+      pool:{tab:poolTab(),...Object.fromEntries(POOL_FILTERS.map(id=>[id,$(id)?.value]))},
       hash:location.hash,scroll:Math.max(0,window.scrollY||0),saved:Date.now(),
       ...(again?{again:{at:asked.at,from:[...asked.from]}}:{})}));dropIn(KEEP_MS)}catch(_){}
   };
@@ -357,6 +383,7 @@ JS = r"""(function(){
       const value=JSON.parse(sessionStorage.getItem(key)||"null");sessionStorage.removeItem(key);
       if(!value||value.hash!==location.hash||(Number.isFinite(value.saved)&&!recent(value.saved)))return;
       restored=value;
+      restorePool(value.pool);
       const library=$("mediaSearch");
       if(library&&typeof value.library==="string"&&value.library){library.value=value.library.slice(0,80);library.dispatchEvent(new Event("input"))}
       if(find&&typeof value.find==="string"&&value.find){find.value=value.find.slice(0,512);find.dispatchEvent(new Event("input"));
