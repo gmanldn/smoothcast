@@ -47,7 +47,7 @@ def films(clips, tmp_path, monkeypatch):
     for name in ("CONFIG", "CACHE"):
         monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
     known = {f"{n:032x}": (Item(f"{n:032x}", "Movie", path.stem, key=path.name), path)
-             for n, path in enumerate(sorted(clips.iterdir()), 1)}
+             for n, path in enumerate(sorted(p for p in clips.iterdir() if p.suffix not in (".idx", ".sub")), 1)}
     library = SimpleNamespace(item=lambda value: known.get(clean_id(value), (None,))[0], facts=lambda _item: {},
                               path=lambda item: known[item.id][1])
     store = Store(tmp_path / "tv.sqlite3")
