@@ -1018,8 +1018,13 @@
       "Transcript": {
         "properties": {
           "cast_session": {
-            "description": "required by start_full: the cast the host reviewed",
+            "description": "required by start_full of what is playing: the cast the host reviewed",
             "type": "integer"
+          },
+          "film": {
+            "description": "cues, start_full and stop: a queue item's id, for its transcript instead of the one of what is playing",
+            "maxLength": 64,
+            "type": "string"
           },
           "name": {
             "maxLength": 80,

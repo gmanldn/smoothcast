@@ -576,6 +576,8 @@ class HostedPortal:
     def close(self) -> None:
         if self.host._speech is not None:
             self.host._speech.close()
+        if self.host._transcripts is not None:
+            self.host._transcripts.close()
         self.host._closing = True
         self.host.close_queue_crawl()
         self.server.preview_bridge.publish(None, allow_decode=False)

@@ -5,6 +5,8 @@ from typing import Any
 
 import portal_tracks
 
+UNKNOWN = "This film has no such soundtrack. Choose one from the list."
+
 
 def rows(media: Any) -> list[dict[str, Any]]:
     """Every soundtrack as ``{"index", "label"}``; empty while the film is not known."""
