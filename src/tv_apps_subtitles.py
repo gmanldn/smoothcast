@@ -1,7 +1,8 @@
-"""Text subtitles for the apps: any text track of a film in the format an app asks for.
+"""Subtitles for the apps: any text track of a film in the format an app asks for, Blu-ray pictures as
+they are, and the fonts stored in a film.
 
-Tracks inside a film are taken out once, all together because the whole file must be read for one,
-and kept. Everything is UTF-8 from here on, whatever a file beside the film was written in.
+What is inside a film is taken out once and kept: all texts together, because the whole file must be
+read for one, but pictures, which are big, only for the track asked for. Text is UTF-8 from here on, whatever a file beside the film was written in.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import subprocess
 import threading
 import time
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -33,8 +35,11 @@ import tv_apps_media
 from tv_apps_library import clean_id
 from tv_apps_media import TICKS, Media, Track
 
+PICTURES = "pgssub"                             # the one kind of picture that is a file of its own
 EXTRACT_SECONDS = 900.0                         # a very long film on a slow disk; the app is told to retry sooner
 WAIT_SECONDS = 100.0
+MUXERS = {"ass": "ass", "subrip": "srt", PICTURES: "sup"}
+MAX_PICTURES = 200 * 1024 * 1024                # a very long disc has about a third of this
 KEPT_FILMS, KEPT_BYTES = 200, 256 * 1024 * 1024
 MAX_CUES = 100_000
 TS_TICKS = 900_000                              # where this server's transport streams start: ten seconds, at 90 kHz
@@ -190,23 +195,49 @@ class Texts:
 
     def text(self, media: Media, track: Track) -> tuple[str, str]:
         """(UTF-8 text, codec it is written in). Raises HttpError when there is none."""
+        if not track.text:
+            raise web.HttpError(400, "This subtitle is a picture, not text")
         try:
             if track.beside is not None:
                 raw = subtitle_encoding._read_regular(track.beside, subtitle_encoding.MAX_SUBTITLE_BYTES)
                 hint = str(track.info.get("Language") or "") or subtitle_encoding.name_language(track.beside)
                 return subtitle_encoding.decode_text(raw, hint)[0], decide.codec(track.codec)
-            if not track.text:
-                raise web.HttpError(400, "This subtitle is a picture, not text")
             kind = _inside_kind(track)
-            raw = subtitle_encoding._read_regular(self._taken_out(media) / _name(track), subtitle_encoding.MAX_SUBTITLE_BYTES)
+            texts = [t for t in media.tracks if t.kind == "Subtitle" and t.text and t.beside is None]
+            folder = self._taken_out(media, "", lambda key, part: self._extract(media, texts, key, part))
+            raw = subtitle_encoding._read_regular(folder / _name(track), subtitle_encoding.MAX_SUBTITLE_BYTES)
             return subtitle_encoding.decode_text(raw)[0], kind
         except (OSError, ValueError):           # gone, empty, or not text
             raise web.HttpError(404, "This subtitle cannot be read") from None
 
-    def _taken_out(self, media: Media) -> Path:
+    def pictures(self, media: Media, track: Track) -> Path:
+        """The file of a Blu-ray track, for apps that draw it themselves."""
+        if track.beside is not None:
+            return track.beside
+        try:
+            return self._taken_out(media, f"-{track.inside}", lambda key, part: self._extract(media, [track], key, part)) / _name(track)
+        except OSError:
+            raise web.HttpError(404, "This subtitle cannot be read") from None
+
+    def font(self, media: Media, number: int) -> Path:
+        """A font stored in the film, by FFmpeg's stream number. Never the name written in the film."""
+        def make(_key: str, part: Path) -> None:
+            if media.path is None or font_attachments.prepare_fonts(media.path, part, "kept") is None:
+                raise OSError("no fonts")
+        try:
+            found = list((self._taken_out(media, "-fonts", make) / "fonts-kept").glob(f"font-{number}.*"))
+        except OSError:
+            found = []
+        if not found:
+            raise web.HttpError(404, "The film has no such font")
+        return found[0]
+
+    def _taken_out(self, media: Media, part_of: str, make: Callable[[str, Path], None]) -> Path:
+        """The folder *make* once filled from this film; *part_of* tells apart what is taken out separately."""
         assert media.path is not None
         seen = media.path.stat()
-        key = hashlib.sha256(f"{media.path}\0{seen.st_size}\0{seen.st_mtime_ns}".encode("utf-8", "surrogatepass")).hexdigest()[:32]
+        name = f"{media.path}\0{seen.st_size}\0{seen.st_mtime_ns}".encode("utf-8", "surrogatepass")
+        key = hashlib.sha256(name).hexdigest()[:32] + part_of
         root = paths.ensure_private(self._root or paths.cache_dir() / "tv-apps-text")
         folder = root / key
         with self._change:
@@ -222,7 +253,7 @@ class Texts:
         part = root / f"part-{secrets.token_hex(8)}"
         try:
             part.mkdir(mode=0o700)
-            self._extract(media, key, part)
+            make(key, part)
             part.rename(folder)
         finally:
             shutil.rmtree(part, ignore_errors=True)
@@ -232,15 +263,14 @@ class Texts:
         _tidy(root)
         return folder
 
-    def _extract(self, media: Media, key: str, part: Path) -> None:
+    def _extract(self, media: Media, tracks: list[Track], key: str, part: Path) -> None:
         args = [media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist",
                 "file", "-copyts", "-start_at_zero", "-i", "file:" + str(media.path)]
-        for track in media.tracks:
-            if track.kind == "Subtitle" and track.text and track.beside is None:
-                kind = _inside_kind(track)
-                same = decide.codec(track.codec) in (kind, "ssa")
-                args += ["-map", f"0:{track.inside}", "-c:s", "copy" if same else "srt", "-fs", str(subtitle_encoding.MAX_SUBTITLE_BYTES),
-                         "-f", "ass" if kind == "ass" else "srt", _name(track)]
+        for track in tracks:
+            kind = _inside_kind(track)
+            same = decide.codec(track.codec) in (kind, "ssa")
+            most = subtitle_encoding.MAX_SUBTITLE_BYTES if track.text else MAX_PICTURES
+            args += ["-map", f"0:{track.inside}", "-c:s", "copy" if same else "srt", "-fs", str(most), "-f", MUXERS[kind], _name(track)]
         proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=part,
                                 env=process_identity.tagged_environment("encoder"), **process_priority.launch_kwargs())
         process_priority.lower(proc)
@@ -280,11 +310,12 @@ class Texts:
 
 
 def _inside_kind(track: Track) -> str:
-    return "ass" if decide.codec(track.codec) in ("ass", "ssa") else "subrip"
+    kind = decide.codec(track.codec)
+    return kind if kind == PICTURES else "ass" if kind in ("ass", "ssa") else "subrip"
 
 
 def _name(track: Track) -> str:
-    return f"{track.inside}.{'ass' if _inside_kind(track) == 'ass' else 'srt'}"
+    return f"{track.inside}.{MUXERS[_inside_kind(track)]}"
 
 
 def _tidy(root: Path) -> None:
@@ -313,17 +344,38 @@ def register(router: web.Router) -> None:
     router.add("GET", here + "/Stream.{format}", stream, auth=False)
     router.add("GET", here + "/{start}/Stream.{format}", stream, auth=False)
     router.add("GET", here + "/subtitles.m3u8", playlist)
+    router.add("GET", "/Videos/{id}/{source}/Attachments/{index}", font, auth=False)
 
 
 def address(item_id: str, dashed: str, index: int, kind: str, token: str) -> str:
     return f"/Videos/{dashed}/{item_id}/Subtitles/{index}/0/Stream.{kind}?{urllib.parse.urlencode({'ApiKey': token})}"
 
 
-def _track(service: Any, request: web.Request) -> tuple[Media, Track]:
+def font_address(item_id: str, dashed: str, index: int, token: str) -> str:
+    return f"/Videos/{dashed}/{item_id}/Attachments/{index}?{urllib.parse.urlencode({'ApiKey': token})}"
+
+
+def _film(service: Any, request: web.Request) -> Media:
     item = service.library.item(request.args["id"])
     if item is None or service.library.path(item) is None or clean_id(request.args["source"]) != item.id:
         raise web.HttpError(404, "This is no longer in the library")
-    media = tv_apps_media.media(service, item)
+    return tv_apps_media.media(service, item)
+
+
+def font(service: Any, request: web.Request) -> web.Response:
+    if not service.playback.allowed(request, clean_id(request.args["id"])):
+        raise web.HttpError(401)
+    media = _film(service, request)
+    known = next((f for f in media.source["MediaAttachments"] if str(f["Index"]) == request.args["index"]), None)
+    if known is None:
+        raise web.HttpError(404, "The film has no such font")
+    path = service.playback.texts.font(media, known["Index"] - sum(1 for t in media.tracks if t.beside))
+    # The kind by what the file is, not by what the film says it is: that could be a web page.
+    return web.Response(content_type="font/" + path.suffix[1:], file=path)
+
+
+def _track(service: Any, request: web.Request) -> tuple[Media, Track]:
+    media = _film(service, request)
     index = request.args["index"]
     track = media.track(int(index), "Subtitle") if index.isdecimal() and len(index) < 6 else None
     if track is None:
@@ -340,9 +392,13 @@ def stream(service: Any, request: web.Request) -> web.Response:
     if not service.playback.allowed(request, clean_id(request.args["id"])):
         raise web.HttpError(401)
     kind = decide.codec(request.args["format"])
-    if kind not in KINDS:
+    if kind not in KINDS and kind != PICTURES:
         raise web.HttpError(400, "No such subtitle format")
     media, track = _track(service, request)
+    if kind == PICTURES:
+        if decide.codec(track.codec) != kind:
+            raise web.HttpError(400, "This subtitle is of another kind")
+        return web.Response(content_type="application/octet-stream", file=service.playback.texts.pictures(media, track))
     text, have = service.playback.texts.text(media, track)
     start = _ticks(request.args.get("start") or request.q("startpositionticks"), 0.0)
     ts_ticks = None

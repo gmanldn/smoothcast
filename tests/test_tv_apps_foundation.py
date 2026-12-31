@@ -154,6 +154,13 @@ def test_an_app_may_leave_the_quotes_out_of_its_sign_in_header():
         "client": "Kodi", "device": "Kodi (den)", "deviceid": "ab-1", "version": "2.2.0+py3", "token": "c0de"}
 
 
+def test_plus_signs_in_a_sign_in_header_are_spaces():
+    """What Android TV sends for its name."""
+    raw = 'MediaBrowser Client="Jellyfin+for+Android+TV", Device="Den%2B+TV"'
+    app = web.Request("GET", "/", {}, {"authorization": raw}, b"", "127.0.0.1").app()
+    assert (app["client"], app["device"]) == ("Jellyfin for Android TV", "Den+ TV")
+
+
 def test_signing_in_again_on_one_tv_replaces_only_that_tvs_token(room):
     den, kitchen = signed_in(room, device="den"), signed_in(room, device="kitchen")
     again = signed_in(room, device="den")

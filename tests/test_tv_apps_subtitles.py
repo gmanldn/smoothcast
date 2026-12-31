@@ -1,13 +1,14 @@
 """TV apps: subtitles as text over HTTP and drawn into the picture, from real files."""
 import json
 import re
+import shutil
 import struct
 import subprocess
 import threading
 
 
 import pytest
-from test_tv_apps_hls import fetch, ffmpeg, films, playlist, start  # noqa: F401 - fixture and helpers
+from test_tv_apps_hls import fetch, ffmpeg, films, packets, playlist, start  # noqa: F401 - fixture and helpers
 
 import tv_apps_media
 import tv_apps_subtitles as subtitles
@@ -20,12 +21,15 @@ ASS = subtitles.ASS_HEAD.replace("Arial,18", "Arial,40") + (
     "Dialogue: 0,0:00:08.00,0:00:12.00,Default,,0,0,0,,Second\n")
 
 
-def pgs(path, when, until, width=160, height=90):
+FONT = b"\x00\x01\x00\x00" + bytes(200)
+
+
+def pgs(path, when, until, width=160, height=90, top=60):
     """A Blu-ray subtitle: one white block in the lower half, from *when* to *until*."""
     def part(at, kind, body):
         return b"PG" + struct.pack(">IIBH", round(at * 90000), 0, kind, len(body)) + body
 
-    wide, high, left, top = 60, 16, 40, 60
+    wide, high, left = 60, 16, 40
     drawn = (b"\x00" + bytes([0x80 | wide]) + b"\x01\x00\x00") * high       # a run of colour 1, then the end of the line
     show = struct.pack(">HHBHBBBB", width, height, 0x10, 1, 0x80, 0, 0, 1) + struct.pack(">HBBHH", 0, 0, 0, left, top)
     hide = struct.pack(">HHBHBBBB", width, height, 0x10, 2, 0, 0, 0, 0)
@@ -34,6 +38,28 @@ def pgs(path, when, until, width=160, height=90):
     path.write_bytes(part(when, 0x16, show) + part(when, 0x17, window) + part(when, 0x14, bytes([0, 0, 1, 235, 128, 128, 255]))
                      + part(when, 0x15, picture) + part(when, 0x80, b"")
                      + part(until, 0x16, hide) + part(until, 0x17, window) + part(until, 0x80, b""))
+
+
+def vobsub(folder, name, sup, shown):
+    """The picture in *sup* as a VobSub pair, one track a language: {language: second it appears}, for four seconds."""
+    ffmpeg("-i", sup, "-c:s", "dvd_subtitle", "-s", "160x90", folder / "one.mkv")
+    ffmpeg("-i", folder / "one.mkv", "-map", "0:0", "-c", "copy", "-f", "data", folder / "one.bin")
+    picture = (folder / "one.bin").read_bytes()
+    first = int.from_bytes(picture[2:4], "big")
+    last = int.from_bytes(picture[first + 2:first + 4], "big")          # the order to hide, which FFmpeg dates wrongly
+    picture = picture[:last] + (4 * 90000 // 1024).to_bytes(2, "big") + picture[last + 2:]
+    index = ["# VobSub index file, v7 (do not modify this line!)", "size: 160x90",
+             "palette: " + ", ".join(["000000", "ffffff"] * 8), "langidx: 0"]
+    packs = b""
+    for track, (language, at) in enumerate(shown.items()):
+        index += [f"id: {language}, index: {track}", f"timestamp: 00:00:{at:02d}:000, filepos: {len(packs):09x}"]
+        pts = at * 90000
+        stamp = bytes([0x21 | (pts >> 29 & 14), pts >> 22 & 255, 1 | (pts >> 14 & 254), pts >> 7 & 255, 1 | (pts << 1 & 254)])
+        body = b"\x81\x80\x05" + stamp + bytes([0x20 | track]) + picture
+        pack = bytes.fromhex("000001ba44000400040101 89c3f8 000001bd") + struct.pack(">H", len(body)) + body
+        packs += pack + b"\x00\x00\x01\xbe" + struct.pack(">H", 2042 - len(pack)) + b"\xff" * (2042 - len(pack))
+    (folder / f"{name}.idx").write_text("\n".join(index) + "\n", encoding="ascii")
+    (folder / f"{name}.sub").write_bytes(packs)
 
 
 @pytest.fixture(scope="module")
@@ -49,6 +75,18 @@ def clips(tmp_path_factory):
            "-map", 4, *made, "-c:s:0", "copy", "-c:s:1", "copy", "-c:s:2", "copy", "-metadata:s:s:0", "language=eng", folder / "inside.mkv")
     ffmpeg("-i", folder / "inside.mkv", "-map", "0:v", "-map", "0:a", "-map", "0:s:0", "-c:v", "copy", "-c:a", "aac", "-c:s", "mov_text", folder / "text.mp4")
     ffmpeg("-i", folder / "inside.mkv", "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-c:a", "aac", folder / "beside.mp4")
+    vobsub(parts, "a", parts / "a.sup", {"en": 8, "de": 14})
+    ffmpeg(*black, "-i", parts / "a.idx", "-map", 0, "-map", 1, "-map", "2:0", "-map", "2:0", *made, "-c:s:0", "copy",
+           "-c:s:1", "dvb_subtitle", "-t", 20, folder / "disc.mkv")
+    ffmpeg("-i", folder / "disc.mkv", "-map", "0:v", "-map", "0:a", "-map", "0:s:1", "-c", "copy", "-c:a", "mp2", folder / "air.ts")
+    ffmpeg("-i", folder / "beside.mp4", "-c", "copy", folder / "files.mp4")
+    for made_as, kept_as in (("a.sup", "files.fr.forced.sup"), ("a.idx", "files.idx"), ("a.sub", "files.sub")):
+        shutil.copy(parts / made_as, folder / kept_as)
+    pgs(folder / "files.it.sup", 8, 12, 160, 120, top=103)      # a taller canvas, the words in the bar that was cut off
+    (parts / "font.ttf").write_bytes(FONT)
+    ffmpeg("-i", folder / "beside.mp4", "-i", parts / "a.ass", "-map", 0, "-map", 1, "-c", "copy", "-attach", parts / "font.ttf",
+           "-metadata:s:t:0", "mimetype=application/x-truetype-font", folder / "styled.mkv")
+    (folder / "styled.en.srt").write_text(SRT, encoding="utf-8")
     russian = SRT.replace("Hello", "Привет, как твои дела сегодня").replace("Two lines", "Мы все здесь и ждём тебя")
     (folder / "beside.ru.srt").write_bytes(russian.encode("cp1251"))
     (folder / "beside.en.srt").write_bytes(("\ufeff" + SRT).encode("utf-16-le"))
@@ -176,9 +214,12 @@ def brightness(data):
 
 
 @pytest.mark.parametrize("name, codec, shown", [("inside", "subrip", (8, 12.5)), ("inside", "ass", (8, 12)), ("inside", "pgssub", (8, 12)),
-                                                ("text", "mov_text", (8, 12.5)), ("beside", "webvtt", None), ("beside", "subrip", (8, 12.5))])
+                                                ("text", "mov_text", (8, 12.5)), ("beside", "webvtt", None), ("beside", "subrip", (8, 12.5)),
+                                                ("disc", "dvdsub", (8, 12)), ("disc", "dvbsub", (8, 12)), ("air", "dvbsub", (8, 12)),
+                                                ("files", "pgssub fra", (8, 12)), ("files", "pgssub ita", (8, 12)),
+                                                ("files", "dvdsub eng", (8, 12)), ("files", "dvdsub deu", (14, 18))])
 def test_an_app_that_shows_no_subtitles_gets_them_in_the_picture(films, name, codec, shown):  # noqa: F811
-    _, url = start(films, name, SubtitleStreamIndex=number(films, name, codec))
+    _, url = start(films, name, SubtitleStreamIndex=number(films, name, *codec.split()))
     head, links, lengths = playlist(films, url)
     init, seen = fetch(films, head), {}
     # The middle first: after a jump into it, a subtitle already on the screen must be there too.
@@ -192,11 +233,57 @@ def test_an_app_that_shows_no_subtitles_gets_them_in_the_picture(films, name, co
             assert light < 40, when
 
 
-def test_single_stream_apps_get_them_drawn_in_too(films):  # noqa: F811
-    _, url = start(films, "inside", "ts", "http", SubtitleStreamIndex=number(films, "inside", "subrip"), StartTimeTicks=60_000_000)
-    seen = brightness(films.call("GET", url, token="")[2])
+@pytest.mark.parametrize("name, codec", [("inside", "subrip"), ("inside", "pgssub"), ("files", "pgssub fra"), ("files", "dvdsub eng")])
+@pytest.mark.parametrize("begin", [6, 10])
+def test_single_stream_apps_get_them_drawn_in_too(films, name, codec, begin):  # noqa: F811
+    _, url = start(films, name, "ts", "http", SubtitleStreamIndex=number(films, name, *codec.split()), StartTimeTicks=begin * 10_000_000)
+    data = films.call("GET", url, token="")[2]
+    seen, sound = brightness(data), packets(data)["audio"]
     first = min(seen)
-    assert seen[min(seen, key=lambda when: abs(when - first - 3))] > 100 and seen[first] < 40      # shown at 8, from 6
+    assert first == pytest.approx(sound[0][0], abs=0.1) and max(seen) - first == pytest.approx(20 - begin, abs=0.1)
+
+    def light(when):
+        return seen[min(seen, key=lambda at: abs(at - first - (when - begin)))]
+
+    assert (light(6.2) < 40 if begin == 6 else light(10.1) > 100) and light(11) > 100 and light(14) < 40        # shown from 8
+
+
+def test_blu_ray_pictures_go_as_a_file_to_apps_that_draw_them(films):  # noqa: F811
+    profile = {"DirectPlayProfiles": [{"Type": "Video"}], "SubtitleProfiles": [{"Format": "pgssub", "Method": "External"}]}
+    for name, language in (("inside", ""), ("files", "fra")):
+        index = number(films, name, "pgssub", language)
+        _, _, data = films.call("POST", f"/Items/{films.items[name].id}/PlaybackInfo", {"DeviceProfile": profile, "SubtitleStreamIndex": index})
+        source = json.loads(data)["MediaSources"][0]
+        track = next(s for s in source["MediaStreams"] if s["Index"] == index)
+        assert source["SupportsDirectPlay"] and track["DeliveryMethod"] == "External"
+        status, _, body = films.call("GET", track["DeliveryUrl"], token="")
+        at = int.from_bytes(body[2:6], "big") / 90000
+        assert status == 200 and body[:2] == b"PG" and at == pytest.approx(8, abs=0.01)
+    assert ask(films, "inside", number(films, "inside", "subrip"), "0/Stream.pgssub")[0] == 400
+    assert ask(films, "files", number(films, "files", "dvdsub", "eng"), "0/Stream.vtt")[0] == 400
+
+
+def test_files_of_pictures_beside_the_film_are_listed(films, tmp_path):  # noqa: F811
+    tracks = [t for t in tv_apps_media.media(films.service, films.items["files"]).tracks if t.kind == "Subtitle"]
+    assert [(t.codec, t.info["Language"], t.info["IsForced"], t.info["IsDefault"]) for t in tracks] == [
+        ("PGSSUB", "fra", True, False), ("DVDSUB", "eng", False, True), ("DVDSUB", "deu", False, False), ("PGSSUB", "ita", False, False)]
+    folder = tmp_path / "Subs" / "Film"
+    folder.mkdir(parents=True)
+    for name in ("Film.mkv", "Subs/2_English.sup", "Subs/Film/3_French.sup", "Subs/Film/alone.idx", "Film.txt"):
+        (tmp_path / name).write_bytes(b"x")
+    assert [p.name for p in tv_apps_media.sidecars(tmp_path / "Film.mkv")] == ["2_English.sup", "3_French.sup", "alone.idx"]
+    assert not tv_apps_media._sidecar(0, tmp_path / "Film.mkv", folder / "alone.idx")           # its pictures are missing
+
+
+def test_a_font_stored_in_the_film_is_served_to_who_may_play_it(films):  # noqa: F811
+    answer, _ = start(films, "styled")
+    font, = answer["MediaSources"][0]["MediaAttachments"]
+    assert (font["FileName"], font["MimeType"]) == ("font.ttf", "application/x-truetype-font")
+    status, headers, body = films.call("GET", font["DeliveryUrl"], token="")
+    assert (status, headers["Content-Type"], body) == (200, "font/ttf", FONT)
+    bare = font["DeliveryUrl"].partition("?")[0]
+    assert films.call("GET", bare, token="")[0] == 401
+    assert films.call("GET", bare.rsplit("/", 1)[0] + "/0")[0] == 404
 
 
 def test_chapters_are_kept_from_the_probe(films, tmp_path):  # noqa: F811
