@@ -218,6 +218,10 @@ PATHS: dict[str, dict] = {
     "/api/screens": {"get": _op("List browser screens", tag="screens"),
                      "post": _op("Register this browser as a screen or speaker", csrf=True,
                                  tag="screens")},
+    "/api/screens/quick-connect": {
+        "get": _op("Whether Jellyfin apps can sign in, and which TVs show a code", tag="screens"),
+        "post": _op("Sign in the TV showing this code, as the person who typed it", csrf=True,
+                    method_body="TvCode", tag="screens")},
     "/api/screens/{id}": {"get": _op("Screen state", params=[_p("id", "path")], tag="screens"),
                           "delete": _op("Remove a screen", params=[_p("id", "path")], csrf=True,
                                         tag="screens")},
@@ -335,6 +339,8 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/flows", "get"): "room:host",
     ("/api/survey", "post"): "room:host",
     ("/api/screens", "get"): "room:read",
+    ("/api/screens/quick-connect", "get"): "room:read",
+    ("/api/screens/quick-connect", "post"): "room:write",
     ("/api/screens/{id}", "get"): "room:read",
     ("/api/screens/{id}/poll", "get"): "room:read",
     ("/api/media/{id}", "get"): "media:read",
@@ -537,6 +543,8 @@ SCHEMAS = {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}, "kind": {"type": "string", "maxLength": 16}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
+    "TvCode": {"type": "object", "required": ["code"], "properties": {
+        "code": {"type": "string", "maxLength": 32, "description": "The six digits; spaces are ignored"}}},
     "TorrentFile": {"type": "object", "required": ["torrent"], "properties": {
         "torrent": {"type": "string", "contentEncoding": "base64"}}},
     "LinkStart": {"type": "object", "required": ["url", "request_id"], "properties": {
