@@ -28,7 +28,7 @@ import store
 import subtitle_engine
 import task_runtime
 
-CHILD = str(Path(__file__).with_name("karaoke_child")) + ".py"
+CHILD = str(Path(__file__).with_name("karaoke_child")) + ".py"  # the module's bare name: tests/unwired_modules.py follows it
 DOWNLOAD_MB = 1270  # the models; the speech engine's own package adds a few hundred when absent
 LICENCES = ("Spleeter (Deezer) and Whisper (OpenAI), MIT licence; "
             "Omnilingual speech recognition (Meta), Apache licence 2.0")
