@@ -25,6 +25,8 @@ STYLE = """#dashboard #playback #transcriptOpen{grid-column:1/-1;flex:0 0 auto;m
 #transcriptDialog .actions{margin:0}
 #transcriptDialog :is(input,select){box-sizing:border-box;width:100%}
 #transcriptDialog summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
+#transcriptDialog summary::before{content:"\\25B8";margin-inline-end:.5em}
+#transcriptDialog details[open]>summary::before{content:"\\25BE"}
 #transcriptNameRows{max-height:25vh;overflow:auto}
 #transcriptNameRows label{display:block}
 #transcriptDialog textarea{box-sizing:border-box;width:100%;min-height:96px}
