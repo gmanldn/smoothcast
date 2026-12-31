@@ -5,7 +5,7 @@ Served inside the page's one inline script, after the player code it reads from
 """
 from __future__ import annotations
 
-KARAOKE_JS = r"""// #9594: screen-local timed lyrics. Never upload, fetch or guess vocal timing.
+KARAOKE_JS = r"""// #9594: timed lyrics on this screen. Never guess vocal timing.
 function parseKaraokeLrc(text){
   if(typeof text!=="string"||text.length>524288)return [];
   const stamp=/^(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?$/;
@@ -14,7 +14,7 @@ function parseKaraokeLrc(text){
   let offset=0,wordBudget=20000;
   for(const raw of rawLines){
     const m=/^\[offset:([+-]?\d{1,6})\]$/i.exec(raw.trim());
-    if(m)offset=Math.max(-60,Math.min(60,Number(m[1])/1000));
+    if(m)offset=-Math.max(-60,Math.min(60,Number(m[1])/1000)); // LRC: + makes lyrics appear sooner
   }
   for(const raw of rawLines){
     let body=raw.trim(),times=[];
@@ -172,9 +172,7 @@ function karaokeCadence(lines,pos,delay){
   const picker=$("karaokeFile"),load=$("karaokeLoad"),view=$("karaokeView"),controls=$("karaokeControls"),
         line=$("karaokeLine"),next=$("karaokeNext"),note=$("karaokeStatus");
   if(!picker||!load||!view||!controls||!line||!next||!note)return;
-  let owner=null,session="",lines=[],delay=0,revision=0,painted="",guideEnabled=true,frame=null,finding=false;
-  const find=$("karaokeFind");
-  function findingState(value){finding=value;if(find)find.textContent=value?"Cancel lookup":"Find lyrics"}
+  let owner=null,session="",lines=[],delay=0,revision=0,painted="",guideEnabled=true,frame=null;
   const cadence=$("karaokeCadence"),ball=$("karaokeBall"),cadenceLabel=$("karaokeCadenceLabel"),guideToggle=$("karaokeCadenceToggle");
   function stopFrame(){if(frame!==null){cancelAnimationFrame(frame);frame=null}}
   const reduced=()=>Boolean(document.documentElement?.hasAttribute("data-sc-reduce-motion")||
@@ -199,7 +197,7 @@ function karaokeCadence(lines,pos,delay){
   }
   function message(text){note.textContent=text;note.hidden=!text}
   function clear(){
-    revision++;findingState(false);lines=[];delay=0;painted="";picker.value="";
+    revision++;globalThis.scKaraokeReplaced?.();lines=[];delay=0;painted="";picker.value="";
     stopFrame();if(cadence)cadence.hidden=true;
     controls.hidden=true;view.hidden=true;line.textContent="";next.textContent="";message("");
   }
@@ -223,29 +221,17 @@ function karaokeCadence(lines,pos,delay){
     next.textContent=lines[at.line+1]?.text||"";next.hidden=!next.textContent;
   }
   globalThis.scKaraokeSync=sync;
+  globalThis.scKaraokeSay=message;
+  // Show a timed-lyrics document (karaoke_document.py), moved by this many seconds.
+  globalThis.scKaraokeLoad=(doc,seconds,text)=>{
+    sync();revision++;
+    lines=doc.lines.map(row=>({t:row.t,text:row.text,words:row.words}));
+    delay=Math.max(-5,Math.min(5,seconds||0));painted="";controls.hidden=false;message(text||"");sync();
+  };
   load.addEventListener("click",event=>{event.stopPropagation();sync();if(owner&&session)picker.click()});
-  find?.addEventListener("click",async event=>{
-    event.stopPropagation();sync();
-    if(finding){revision++;findingState(false);message("Lyric lookup cancelled.");return}
-    if(!owner||!session)return;
-    const track=owner,token=session,ticket=++revision;
-    findingState(true);message("Checking for a local lyric file…");
-    const owns=()=>ticket===revision&&current===track&&csrf===token;
-    try{
-      const result=await api("GET",`/api/screens/${encodeURIComponent(screenId)}/lyrics?item=${encodeURIComponent(track.item)}&play_seq=${encodeURIComponent(track.seq)}`);
-      if(!owns())return;
-      if(result.item!==track.item||result.play_seq!==track.seq){message("Playback changed; find lyrics again.");return}
-      if(result.state!=="candidate"){message(result.state==="missing"?"No local lyrics found. Choose an LRC file.":"Local lyric file is unusable. Choose another LRC file.");return}
-      const parsed=parseKaraokeLrc(result.text);
-      if(!parsed.some(row=>row.text.trim())){message("Local lyrics have no usable timing. Choose a timed LRC file.");return}
-      lines=parsed;delay=0;painted="";controls.hidden=false;
-      message("Local lyric timing loaded · not independently verified.");sync();
-    }catch(_){if(owns())message("Lyric lookup failed. Try again or choose an LRC file.")}
-    finally{if(owns())findingState(false)}
-  });
   picker.addEventListener("change",async()=>{
     sync();const file=picker.files?.[0],ticket=++revision,track=owner,token=session;
-    picker.value="";findingState(false);
+    picker.value="";globalThis.scKaraokeReplaced?.();
     if(!file||!track||!token)return;
     if(file.size>524288){message("Choose a timed LRC file under 512 KiB.");return}
     try{
@@ -255,7 +241,7 @@ function karaokeCadence(lines,pos,delay){
       lines=parsed;delay=0;painted="";controls.hidden=false;message("Lyrics timing: 0.00 s");sync();
     }catch(_){if(ticket===revision&&current===track&&csrf===token)message("Could not read the lyric file.")}
   });
-  function setDelay(value){sync();if(!lines.length)return;delay=Math.max(-5,Math.min(5,value));message("Lyrics timing: "+(delay>0?"+":"")+delay.toFixed(2)+" s");sync()}
+  function setDelay(value){sync();if(!lines.length)return;delay=Math.max(-5,Math.min(5,value));message("Lyrics timing: "+(delay>0?"+":"")+delay.toFixed(2)+" s");sync();globalThis.scKaraokeTimingChanged?.(delay)}
   function nudge(delta){setDelay(delay+delta)}
   $("karaokeEarlier").addEventListener("click",e=>{e.stopPropagation();nudge(-0.25)});
   $("karaokeLater").addEventListener("click",e=>{e.stopPropagation();nudge(0.25)});

@@ -318,7 +318,7 @@
   "log_jsonl.py": 30,
   "loudness.py": 283,
   "low_end_policy.py": 225,
-  "lyrics_sync.py": 143,
+  "lyrics_sync.py": 357,
   "magnet_cache.py": 64,
   "magnet_settings_view.py": 150,
   "magnet_sources.py": 226,

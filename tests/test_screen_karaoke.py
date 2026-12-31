@@ -26,7 +26,7 @@ def test_karaoke_parser_and_clock_support_repeated_lines_words_and_offsets():
     helper = html[start:html.index("(()=>{", start)]
     checks = r"""
 const assert=require("node:assert/strict");
-const lines=parseKaraokeLrc("[00:01.00][00:10.00]<00:01.00>Ho <00:01.50>ho\n[00:03.00]Next\n[offset:+100]");
+const lines=parseKaraokeLrc("[00:01.00][00:10.00]<00:01.00>Ho <00:01.50>ho\n[00:03.00]Next\n[offset:-100]");
 assert.deepEqual(lines.map(l=>l.t),[1.1,3.1,10.1]);
 assert.equal(lines[2].words[1].t,10.6);
 const check=(pos,delay,line,word)=>assert.deepEqual(karaokeAt(lines,pos,delay),{line,word});
@@ -124,6 +124,8 @@ const matchMedia=()=>({matches:motion});
 const screenId="abcdef01";let answer,requested;
 const api=async(method,path)=>{requested=[method,path];return new Promise(resolve=>{answer=resolve})};
 const position=()=>pos;
+const found=(text,delay=null)=>({revision:"sha256:one",delay,document:{recording:"sha256:0",source:"local-sidecar",kind:"line",
+  checked:false,lines:[{t:1,text,words:[]}]}});
 const event={stopPropagation(){}};
 """
     checks = r"""
@@ -170,20 +172,20 @@ const event={stopPropagation(){}};
   let lookup=find.handlers.click(event);
   assert.equal(find.textContent,"Cancel lookup");
   assert.deepEqual(requested,["GET","/api/screens/abcdef01/lyrics?item=three&play_seq=7"]);
-  assert.ok(status.textContent.includes("Checking"));
+  assert.ok(status.textContent.includes("Looking"));
   find.handlers.click(event);
-  answer({item:"three",play_seq:7,state:"candidate",text:"[00:01.00]Cancelled"});await lookup;
+  answer({item:"three",play_seq:7,state:"candidate",...found("Cancelled")});await lookup;
   assert.equal(view.hidden,true);assert.equal(find.textContent,"Find lyrics");
   lookup=find.handlers.click(event);
   answer({item:"three",play_seq:7,state:"missing"});await lookup;
-  assert.ok(status.textContent.includes("No local lyrics"));
+  assert.ok(status.textContent.includes("No lyrics beside"));
   lookup=find.handlers.click(event);
-  answer({item:"three",play_seq:7,state:"candidate",text:"[00:01.00]Local"});await lookup;
+  answer({item:"three",play_seq:7,state:"candidate",...found("Local")});await lookup;
   assert.equal(line.textContent,"Local");assert.equal(pos,1.5);
-  assert.ok(status.textContent.includes("not independently verified"));
+  assert.ok(status.textContent.includes("not checked against the voice"));
   lookup=find.handlers.click(event);
   picker.files=[{size:30,text:async()=>"[00:01.00]Manual"}];await picker.handlers.change();
-  answer({item:"three",play_seq:7,state:"candidate",text:"[00:01.00]Stale"});await lookup;
+  answer({item:"three",play_seq:7,state:"candidate",...found("Stale")});await lookup;
   assert.equal(line.textContent,"Manual");assert.equal(find.textContent,"Find lyrics");
   picker.files=[{size:64,text:async()=>"[00:01.00]<00:00.00>[00:02.00]literal"}];
   await picker.handlers.change();
@@ -193,7 +195,7 @@ const event={stopPropagation(){}};
   assert.equal(line.textContent,"[00:02.00]literal");assert.equal(pos,1.5);
   lookup=find.handlers.click(event);
   current={item:"four",seq:8};globalThis.scKaraokeSync();
-  answer({item:"three",play_seq:7,state:"candidate",text:"[00:01.00]Wrong"});await lookup;
+  answer({item:"three",play_seq:7,state:"candidate",...found("Wrong")});await lookup;
   assert.equal(view.hidden,true);
   csrf="replacement";globalThis.scKaraokeSync();assert.equal(view.hidden,true);
   assert.equal(frame,null);assert.equal(guide.hidden,true);
