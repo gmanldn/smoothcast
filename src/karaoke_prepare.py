@@ -21,15 +21,17 @@ import time
 import error_log
 import fingerprint
 import karaoke_check
+import karaoke_child
 import paths
 import store
 import subtitle_engine
 import task_runtime
 
-CHILD = str(Path(__file__).with_name("karaoke_child")) + ".py"
+CHILD = str(Path(__file__).with_name("karaoke_child.py"))
 DOWNLOAD_MB = 600  # the four models; the speech engine's own package adds a few hundred when absent
 LICENCES = ("Spleeter (Deezer) and Whisper (OpenAI), MIT licence; "
             "Omnilingual speech recognition (Meta), Apache licence 2.0")
+SPARE_MB = 500  # left free after the download, for playback and for the room's own files
 MAX_JOBS = 100
 MIN_FREE_BYTES = 2200 * 1024 * 1024  # listening peaks at about 1.6 GB
 LOW_FREE_BYTES = 400 * 1024 * 1024
@@ -41,7 +43,8 @@ NO_AUDIO = "This song's sound could not be read."
 TOO_LONG = "This is longer than 20 minutes, too long to prepare as one song."
 STOPPED = "Preparing this song stopped unexpectedly. Try again."
 GONE = "The song's file is no longer where it was."
-INSTALL_FAILED = ("Installation failed. Check the internet connection and free disk space, then try again.")
+INSTALL_FAILED = "The download did not finish. Check the internet connection and try again: what already arrived is kept."
+NO_ROOM = f"There is not enough free disk space: this needs {DOWNLOAD_MB + SPARE_MB} MB."
 
 
 def model_dir() -> Path:
@@ -72,6 +75,12 @@ class Preparer:
         if self._jobs and self.ready():
             self._wake()
 
+    def _free_disk(self) -> int:
+        folder = self._models()
+        while not folder.exists():
+            folder = folder.parent
+        return shutil.disk_usage(folder).free
+
     def _store(self) -> store.Store:
         return store.Store(self._folder() / "jobs.json")
 
@@ -83,6 +92,9 @@ class Preparer:
     def install(self) -> bool:
         with self._lock:
             if self._installing or self.ready() or not (self._present() or self._can_install()):
+                return False
+            if self._free_disk() < (DOWNLOAD_MB + SPARE_MB) * 1024 * 1024:
+                self._error = NO_ROOM
                 return False
             self._installing, self._error = True, ""
         task_runtime.shared().spawn_daemon("karaoke-install", self._scope, lambda _scope: self._install(),
@@ -160,7 +172,7 @@ class Preparer:
         except Exception as exc:  # noqa: BLE001 - offline, no wheel, full disk: all one honest state
             detail = subtitle_engine._tail(getattr(exc, "stderr", None))
             error_log.log(f"Karaoke preparation install failed: {detail}", exc_info=True, code="cast.backend_failure")
-            self._error = INSTALL_FAILED
+            self._error = NO_ROOM if karaoke_child.DISK_FULL in detail else INSTALL_FAILED
         finally:
             self._installing = False
         if self.ready():

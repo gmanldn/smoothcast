@@ -418,7 +418,7 @@ def test_a_song_is_prepared_from_the_page_and_its_lyrics_come_up_by_themselves(s
     assert page.locator("#karaokeWorkBar").evaluate("bar => bar.value") == 0.42
     assert page.locator("#karaokeWorkStop").is_visible()
     page.evaluate("view = {...view, song: {state: 'done', result: {outcome: 'partly'}}}")
-    text.filter(has_text="not sure about every line").wait_for()
+    text.filter(has_text="not sure when every line is sung").wait_for()
     page.locator("#karaokeLine", has_text="Ho ho").wait_for()
     asked = page.evaluate("asked")
     context.close()

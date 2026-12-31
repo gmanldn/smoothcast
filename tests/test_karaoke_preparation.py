@@ -1,15 +1,18 @@
 """Preparing a song: order of work, restart, cancelling, and never claiming what was not heard."""
 from __future__ import annotations
 
+import errno
 import io
 import json
 from pathlib import Path
+import subprocess
 import threading
 import time
 
 import pytest
 
 import karaoke_check
+import karaoke_child
 import karaoke_prepare
 import karaoke_profiles
 import portal_screen_lyrics
@@ -29,10 +32,14 @@ def test_another_songs_words_change_nothing_and_say_so():
     assert document is None and said["outcome"] == "unsure"
 
 
-def test_a_line_that_was_not_heard_keeps_line_timing_only():
-    document, said = karaoke_check.settle(RECORDING, _placed(-1, -1, -5, -1), None, True)
-    assert said["outcome"] == "partly"
-    assert [bool(line["words"]) for line in document["lines"]] == [True, True, False, True]
+def test_a_line_that_was_not_heard_gets_no_time_of_its_own():
+    document, said = karaoke_check.settle(RECORDING, _placed(-1, -1, -5, -6, -1), None, True)
+    assert said["outcome"] == "partly" and (said["sure"], said["lines"]) == (3, 5)
+    lines = document["lines"]
+    assert [bool(line["words"]) for line in lines] == [True, True, False, True]
+    # On show from the end of the line before to the start of the next.
+    assert (lines[2]["text"], lines[2]["t"], lines[2]["end"]) == ("line 2 / line 3", 4.0, 9.0)
+    assert lines[2]["loose"] and not any("loose" in line for line in (lines[0], lines[1], lines[3]))
     assert document["checked"] and document["source"] == "aligned"
 
 
@@ -198,3 +205,50 @@ def test_a_song_whose_file_is_gone_or_result_is_missing_says_so(room, tmp_path):
     room.children[0].kill()
     _until(lambda: _state(owner, song) == "failed")
     assert owner.view(song)["song"]["problem"] == karaoke_prepare.STOPPED
+
+
+def _install(room, run, disk=50 << 30):
+    (room.models / "ready").unlink(missing_ok=True)
+    owner = room.start()
+    owner._run, owner._free_disk = run, lambda: disk
+    started = owner.install()
+    _until(lambda: owner.view()["state"] != "installing")
+    return started, owner
+
+
+def test_a_download_that_breaks_off_or_fills_the_disk_says_so_and_can_be_tried_again(room):
+    def fail(said):
+        def run(command, **_given):
+            raise subprocess.CalledProcessError(1, command, b"", said)
+        return run
+
+    started, owner = _install(room, fail(b"ConnectionError"))
+    assert started and owner.view()["state"] == "missing"
+    assert "internet connection" in owner.view()["error"] and not owner.ready()
+    _started, owner = _install(room, fail(karaoke_child.DISK_FULL.encode()))
+    assert "not enough free disk space" in owner.view()["error"]
+    ran = []
+    started, owner = _install(room, lambda command, **_given: ran.append(command), disk=100 << 20)
+    assert not started and not ran and "not enough free disk space" in owner.view()["error"]
+    started, owner = _install(room, lambda command, **_given: ran.append(command))
+    assert started and owner.view()["state"] == "ready" and owner.view()["error"] == ""
+
+
+@pytest.mark.parametrize("problem,full", [
+    (OSError(errno.ENOSPC, "No space left on device"), True),
+    (RuntimeError("Task error: IO Error: No space left on device (os error 28)"), True),
+    (RuntimeError("connection reset"), False)])
+def test_a_full_disk_is_told_apart_and_the_unfinished_part_is_removed(tmp_path, monkeypatch, capsys, problem, full):
+    whole, part = tmp_path / "vocals.onnx", tmp_path / ".cache" / "x.incomplete"
+    part.parent.mkdir()
+    part.write_bytes(b"part")
+    whole.write_bytes(b"whole")
+
+    def fetch(_folder):
+        raise problem
+
+    monkeypatch.setattr(karaoke_child, "_fetch", fetch)
+    with pytest.raises(type(problem)):
+        karaoke_child.download(tmp_path)
+    assert (karaoke_child.DISK_FULL in capsys.readouterr().err) is full
+    assert part.exists() is not full and whole.exists()

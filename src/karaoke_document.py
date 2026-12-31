@@ -2,6 +2,7 @@
 
 ``{recording, lines: [{t, end?, text, words: [{t, end?, text}]}], source, kind, checked, reference?}``.
 Times are seconds on the source file's clock. The word texts of a line, joined, are the line.
+A ``loose`` line has no time of its own: it is sung somewhere between its ``t`` and ``end``.
 ``kind`` is "word" only when words really have their own times; "line" promises no more than lines.
 """
 from __future__ import annotations
@@ -37,7 +38,8 @@ def lines(rows: list[dict]) -> list[dict]:
             words = []
         budget -= len(words)
         kept.append({**_times(row), "text": row["text"].strip()[:lyrics_sync.MAX_LINE_CHARS],
-                     "words": [{**_times(word), "text": word["text"]} for word in words]})
+                     "words": [{**_times(word), "text": word["text"]} for word in words],
+                     **({"loose": True} if row.get("loose") else {})})
     return kept
 
 

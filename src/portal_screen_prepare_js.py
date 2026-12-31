@@ -74,7 +74,7 @@ PREPARE_JS = r"""// #10196: lyrics from the SmoothCast computer, by exact record
   const steps={identify:"Reading the song file",memory:"Waiting until the computer has enough free memory",
     voice:"Taking the voice out of the music",melody:"Following the melody",words:"Listening for the words",
     timing:"Finding when each word is sung"};
-  const results={word:"Done. Every word has its own time.",partly:"Done, but not sure about every line. Those lines show without word times.",
+  const results={word:"Done. Every word has its own time.",partly:"Done, but not sure when every line is sung. Those lines are on show early and are not followed word by word.",
     line:"Done, but the words could not be timed. The lyrics follow line by line.",
     unsure:"Not sure enough: the words found do not fit what is sung in this recording, so nothing was changed.",
     nothing:"No singing with clear words was found in this song, so there is nothing to show."};

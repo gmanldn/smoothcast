@@ -8,10 +8,13 @@ order's own work folder: a song that was interrupted goes on from there.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import sys
 import traceback
 
@@ -36,6 +39,7 @@ FILES = (  # repository, revision, file, SHA-256
      "a7a044c52cb29cbe8b0dc1953e92cefd4ca16b0ed968177b6beab21f9a7d0b31"),
 )
 MUSIC = "music.m4a"  # the song without its voice
+DISK_FULL = "smoothcast: the disk is full"
 MAX_SECONDS = 20 * 60.0  # longer is a concert or a film, not a song
 
 
@@ -56,9 +60,25 @@ def _digest(path: Path) -> str:
 
 
 def download(folder: Path) -> None:
-    """Every file at its pinned revision, kept only when its SHA-256 matches."""
-    from huggingface_hub import hf_hub_download
+    """Every file at its pinned revision, kept only when its SHA-256 matches.
+
+    A file that arrived whole is not fetched again. On a full disk the part of the one under way is
+    removed: it must not keep SmoothCast from its other work."""
     folder.mkdir(parents=True, exist_ok=True)
+    try:
+        _fetch(folder)
+    except Exception as exc:  # noqa: BLE001 - the downloader has its own error types; re-raised
+        # Its fast path reports a full disk as text only (28 on Linux and macOS, 112 on Windows).
+        full = re.search(r"No space left|os error (?:28|112)\b", str(exc))
+        if full or getattr(exc, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
+            shutil.rmtree(folder / ".cache", ignore_errors=True)
+            print(DISK_FULL, file=sys.stderr)
+        raise
+    check(folder)
+
+
+def _fetch(folder: Path) -> None:
+    from huggingface_hub import hf_hub_download
     for repository, revision, name, sha256 in FILES:
         target = folder / name
         if target.is_file() and _digest(target) == sha256:
@@ -71,7 +91,6 @@ def download(folder: Path) -> None:
     if not (speech / "ready").is_file():
         from faster_whisper import download_model
         subtitle_transcribe._download_better(download_model, speech)
-    check(folder)
 
 
 def check(folder: Path) -> None:

@@ -29,10 +29,25 @@ def singable(rows: list[str]) -> list[str]:
 
 
 def _timed(placed: list[dict], floor: float) -> tuple[list[dict], int]:
-    """Lines for the document; words only where they were heard well enough."""
-    sure = sum(line["sure"] >= floor for line in placed)
-    return [{"t": line["t"], "end": line["end"], "text": line["text"],
-             "words": line["words"] if line["sure"] >= floor else []} for line in placed], sure
+    """Lines for the document. One that was not heard well enough gets no time of its own: it is on
+    show from the end of the line before until the next line starts, for it is sung in between."""
+    rows: list[dict] = []
+    waiting: list[str] = []
+
+    def show_waiting(until: float) -> None:
+        if waiting:
+            start = rows[-1]["end"] if rows else 0.0
+            rows.append({"t": min(start, until), "end": until, "text": " / ".join(waiting), "words": [], "loose": True})
+            waiting.clear()
+
+    for line in placed:
+        if line["sure"] < floor:
+            waiting.append(line["text"])
+            continue
+        show_waiting(line["t"])
+        rows.append({"t": line["t"], "end": line["end"], "text": line["text"], "words": line["words"]})
+    show_waiting(placed[-1]["end"])
+    return rows, sum(line["sure"] >= floor for line in placed)
 
 
 def _agreement(placed: list[dict], given: list[dict]) -> tuple[float, float]:
@@ -64,5 +79,5 @@ def settle(recording: str, placed: list[dict], given: dict | None, known: bool) 
     if document is None:
         return None, said
     said["outcome"] = ("line" if document["kind"] == "line" else
-                       "word" if said["sure"] == len(rows) else "partly")
+                       "word" if said["sure"] == len(placed) else "partly")
     return document, said
