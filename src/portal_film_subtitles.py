@@ -16,6 +16,7 @@ import portal_screens
 
 LOADED_BYTES = 5 * 1024 * 1024
 KINDS = {"srt": "subrip", "vtt": "webvtt", "ass": "ass", "ssa": "ssa"}
+MADE = "made"        # the words speech recognition heard in the film; only when someone had it transcribed
 _TRACK = re.compile(r"in\d{1,5}|cc[1-4]|by[0-9a-f]{16}(?:-\d{1,3})?")
 
 
@@ -27,6 +28,18 @@ def _wishes(handler) -> tuple[str, tuple[str, ...]]:
     return chosen.mode, chosen.preferred_languages
 
 
+def _made(film: Path, sound: str) -> dict | None:
+    """The transcript of the film as it stands, for a player that plays its soundtrack number ``sound``."""
+    import transcript_track  # first use, as above
+    return transcript_track.rows(film, int(sound))
+
+
+def _made_row(made: dict) -> dict:
+    """In the list like any other, but it never comes on by itself: a machine may have misheard."""
+    label = "Made by speech recognition" + (f", from {made['soundtrack']}" if made["soundtrack"] else "")
+    return {"id": MADE, "label": label, "language": made["language"], "default": False, "forced": False, "beside": False, "kind": "words"}
+
+
 def _seconds(said: str) -> float | None:
     """A moment in the film, or None for anything that is not one."""
     return float(said) if re.fullmatch(r"\d{1,6}(?:\.\d{1,3})?", said) else None
@@ -36,10 +49,12 @@ def serve(handler, path: str, query: dict[str, list[str]], *, head: bool) -> Non
     import film_subtitles  # first use: keep it off the start-up import path
     asked, encoding = query["subtitles"][0], (query.get("encoding") or [""])[0]
     form = (query.get("as") or [""])[0]
+    sound, known = (query.get("sound") or ["0"])[0], (query.get("known") or [""])[0]
     at = _seconds((query.get("at") or ["0"])[0])
-    if (set(query) - {"subtitles", "encoding", "as", "at"} or form not in ("", "vtt", "pictures") or at is None
+    if (set(query) - {"subtitles", "encoding", "as", "at", "sound", "known"} or form not in ("", "vtt", "pictures") or at is None
             or any(len(values) != 1 for values in query.values()) or head
-            or not (asked == "list" or _TRACK.fullmatch(asked)) or (encoding and encoding not in film_subtitles.ENCODINGS)):
+            or not (asked == "list" or asked == MADE or _TRACK.fullmatch(asked))
+            or not re.fullmatch(r"\d{1,2}", sound) or not re.fullmatch(r"\d{0,30}", known) or (encoding and encoding not in film_subtitles.ENCODINGS)):
         raise portal_media.MediaError(400, "Invalid subtitle request")
     film = Path(path)
     if portal_screens.media_kind(film.suffix) != "video":
@@ -47,6 +62,13 @@ def serve(handler, path: str, query: dict[str, list[str]], *, head: bool) -> Non
     # Taking a track out reads the whole film, so another site's link must not be able to start it.
     if not portal_local_preview_http._confirmed(handler):
         raise portal_media.MediaError(403, "Subtitles need this page's own session")
+    made = _made(film, sound) if asked in ("list", MADE) else None
+    if asked == MADE:
+        if made is None:
+            raise portal_media.MediaError(404, "The transcript of this film is no longer there")
+        said = {"growing": made["growing"], "revision": str(made["revision"])}      # as text: a page counts only to 2**53
+        handler._send(200, {"ok": True, **said, **({} if known == said["revision"] else {"cues": made["cues"]})})
+        return
     films = handler.server.local_renditions.subtitles()
     if films is None:
         raise portal_media.MediaError(503, "The room is closing")
@@ -67,7 +89,8 @@ def serve(handler, path: str, query: dict[str, list[str]], *, head: bool) -> Non
         else:
             rows = films.tracks(film)
             if rows is not None:
-                handler._send(200, {"ok": True, "tracks": rows, "first": film_subtitles.first_choice(rows, *_wishes(handler)),
+                handler._send(200, {"ok": True, "tracks": [*rows, *([_made_row(made)] if made else [])],
+                                    "first": film_subtitles.first_choice(rows, *_wishes(handler)),
                                     "encodings": film_subtitles.ENCODING_NAMES, "unread": film_subtitles.unread(rows)})
                 return
     except film_subtitles.SubtitlesUnavailable as exc:

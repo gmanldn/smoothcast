@@ -3626,8 +3626,27 @@ $("subtitlesToggle").addEventListener("click",()=>changeSubtitles("subtitle_togg
 $("captionsOn").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{value:true}));
 $("captionsOff").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{value:false}));
 document.querySelectorAll("[data-subtitle-delay]").forEach(button=>{
-  button.addEventListener("click",()=>changeSubtitles("subtitle_delay",{value:Number(button.dataset.subtitleDelay)}));
+  button.addEventListener("click",()=>pressDelay(Number(button.dataset.subtitleDelay)));
 });
+// Every change of timing starts the picture again, so presses in a row go out as one.
+let delaySteps=0,delayReset=false,delayTimer=0,delayUntil=0;
+function pressDelay(value){
+  if(value)delaySteps+=value;else{delaySteps=0;delayReset=true}
+  $("subtitleFeedback").textContent=(delayReset?"Reset":"")+(delayReset&&delaySteps?", then ":"")+
+    (delaySteps?`${(Math.abs(delaySteps)/10).toFixed(1)} s ${delaySteps<0?"earlier":"later"}`:delayReset?"":"No change")+"…";
+  delayUntil=Date.now()+20000;clearTimeout(delayTimer);delayTimer=setTimeout(sendDelay,value?700:0);
+}
+async function sendDelay(){
+  if(!delayReset&&!delaySteps)return;
+  if(subtitlePending||!shortcutState?.can_delay_subtitles){                 // the last change is still on its way
+    if(Date.now()<delayUntil)delayTimer=setTimeout(sendDelay,300);else{delaySteps=0;delayReset=false}
+    return;
+  }
+  const value=delayReset?0:delaySteps;
+  if(delayReset)delayReset=false;else delaySteps=0;
+  await changeSubtitles("subtitle_delay",{value});
+  if(delaySteps){clearTimeout(delayTimer);delayTimer=setTimeout(sendDelay,300)}
+}
 
 // Only a deliberate device-play action may request this confirmation.
 async function confirmDeviceTarget(session){

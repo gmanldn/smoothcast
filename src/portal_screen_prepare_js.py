@@ -36,7 +36,7 @@ PREPARE_JS = r"""// #10196: lyrics from the SmoothCast computer, by exact record
   globalThis.scKaraokeReplaced=forget;
   function described(doc,seconds){
     return (origins[doc.source]||"Lyrics for this song")+" · "+(doc.kind==="word"?"timed by word":"timed by line")+
-      " · "+(doc.checked?"checked against the voice":"not checked against the voice")+
+      (doc.source==="heard"?"":doc.checked?" · checked against the voice":" · not checked against the voice")+
       (seconds?" · your correction "+signed(seconds):"");
   }
   const nothing={missing:"No lyrics beside this song or in it. Choose an LRC file, or prepare the song.",
