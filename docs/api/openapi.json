@@ -1044,6 +1044,11 @@
             "minimum": 0,
             "type": "integer"
           },
+          "sound": {
+            "description": "start_full: the soundtrack to read; without it, the one the TV plays",
+            "minimum": 0,
+            "type": "integer"
+          },
           "speaker": {
             "maximum": 99,
             "minimum": 0,
