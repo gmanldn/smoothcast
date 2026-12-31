@@ -108,7 +108,7 @@ def test_only_dropped_links_and_pasted_magnets_outside_fields_are_staged():
     harness = """
 const assert=require("node:assert/strict");
 let submitted=0;const feedback={};
-const elements={linkInput:{value:"",dispatchEvent(){},scrollIntoView(){}},linkSubmit:{disabled:true},
+const elements={linkInput:{value:"",dispatchEvent(){},scrollIntoView(){}},linkSubmit:{disabled:true,focus(){}},
   linkForm:{requestSubmit(button){assert.equal(button,elements.linkSubmit);submitted++}},
   linkAvailability:{textContent:"Worker setup required."}};
 const $=id=>elements[id];
