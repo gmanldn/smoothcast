@@ -83,6 +83,8 @@ PATHS: dict[str, dict] = {
                                     csrf=True, method_body="FindWatch", tag="search")},
     "/api/import": {"post": _op("Dry-run or apply a Jellyfin, Plex or Kodi watched-state export (host only)",
                                  csrf=True, method_body="StateImport", tag="settings")},
+    "/api/subtitles/text": {"post": _op("Read a subtitle file loaded into a browser player; returns WebVTT and keeps nothing",
+                                        csrf=True, method_body="SubtitleFile")},
     "/api/status": {"get": _op("Playback, queue, room presence, receiver state and link acquisitions")},
     "/api/preview": {"post": {
         **_op("Request a lazy source-video still by opaque preview identifier", csrf=True,
@@ -320,6 +322,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/session", "get"): "room:read",
     ("/api/status", "get"): "room:read",
     ("/api/preview", "post"): "room:read",
+    ("/api/subtitles/text", "post"): "room:read",
     ("/api/cover", "post"): "room:read",
     ("/api/search", "get"): "room:read",
     ("/api/search/stream", "get"): "room:read",
@@ -492,6 +495,10 @@ SCHEMAS = {
         "speaker": {"type": "integer", "minimum": 0, "maximum": 99},
         "name": {"type": "string", "maxLength": 80},
         "token": {"type": "integer", "minimum": 0}, "since": {"type": "integer", "minimum": 0}}},
+    "SubtitleFile": {"type": "object", "additionalProperties": False, "required": ["kind", "data"], "properties": {
+        "kind": {"type": "string", "enum": ["srt", "vtt", "ass", "ssa"]},
+        "encoding": {"type": "string", "description": "a code from the list the reply carries; empty to detect it"},
+        "data": {"type": "string", "description": "the file, base64, up to 5 MB"}}},
     "SurveyPrefs": {"type": "object", "additionalProperties": False, "required": ["scan"],
                     "properties": {"scan": {"type": "boolean"}}},
     "RoomAccess": {"type": "object", "required": ["op"], "properties": {

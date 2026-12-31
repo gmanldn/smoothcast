@@ -140,6 +140,33 @@ def cue_rows(text: str, kind: str) -> list[list]:
     return rows
 
 
+def webvtt(rows: Sequence[Sequence]) -> str:
+    """The same rows for a player that draws subtitles itself."""
+    def words(text: str) -> str:
+        plain = html.escape(text, quote=False)
+        return re.sub(r"&lt;(/?[ibu])&gt;", r"<\1>", plain)
+
+    return "WEBVTT\n" + "".join(
+        f"\n{_clock(start)} --> {_clock(end)}{' line:0' if top else ''}\n{words(text)}\n" for start, end, text, top in rows)
+
+
+def _clock(seconds: float) -> str:
+    ms = max(0, round(seconds * 1000))
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d}.{ms % 1000:03d}"
+
+
+def loaded(raw: bytes, kind: str, encoding: str = "") -> list[list]:
+    """The rows of a subtitle file somebody loaded into a player. Nothing is kept."""
+    try:
+        text = raw.decode(encoding, "replace").lstrip("\ufeff") if encoding else subtitle_encoding.decode_text(raw)[0]
+    except ValueError:
+        raise SubtitlesUnavailable("The writing in this file is not one the room knows. Choose it by hand.") from None
+    rows = cue_rows(text, kind)
+    if not rows:
+        raise SubtitlesUnavailable("There are no subtitles in this file that can be read.")
+    return rows
+
+
 class FilmSubtitles:
     """Answers about films, each worked out once in the background."""
 
