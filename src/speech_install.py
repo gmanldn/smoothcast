@@ -1,6 +1,7 @@
 """Installing the optional speech engine: only when the host asks, with progress, and ended when told (#8530)."""
 from __future__ import annotations
 
+import importlib.metadata
 import importlib.util
 import os
 import pathlib
@@ -34,7 +35,13 @@ def model_dir() -> pathlib.Path:
 
 
 def _package_present() -> bool:
-    return importlib.util.find_spec("faster_whisper") is not None
+    """Installed whole: pip writes its record of a package only after the last of its files."""
+    if importlib.util.find_spec("faster_whisper") is None:
+        return False
+    try:
+        return importlib.metadata.distribution("faster-whisper").read_text("RECORD") is not None
+    except importlib.metadata.PackageNotFoundError:
+        return False
 
 
 def _can_install() -> bool:
@@ -66,8 +73,12 @@ class Installer:
         self._step, self._fetched = "", 0  # of the install: what it is at, bytes of the models here
         self._error = ""
 
+    def _program(self) -> bool:
+        """The package is here and nothing has shown it to be broken."""
+        return self._present() and not (self._folder() / "repair").is_file()
+
     def ready(self) -> bool:
-        return (self._folder() / "ready").is_file() and self._present()
+        return (self._folder() / "ready").is_file() and self._program()
 
     @property
     def install_error(self) -> str:
@@ -89,7 +100,7 @@ class Installer:
             if self._closed or self._installing or (self.ready() and not self.upgradable()) or not (self._present() or self._can_install()):
                 return False
             import speech_models  # loaded with the page
-            need = speech_models.models_bytes() + (0 if self._present() else speech_models.PROGRAM_DISK_MB * 10**6)
+            need = speech_models.models_bytes() + (0 if self._program() else speech_models.PROGRAM_DISK_MB * 10**6)
             if self._free_disk() < need + SPARE_DISK:
                 self._error = f"There is not enough free disk space: this needs {round((need + SPARE_DISK) / 1e6)} MB."
                 return False
@@ -139,7 +150,7 @@ class Installer:
                     break
                 except subprocess.TimeoutExpired:
                     self._fetched = _bytes_in(self._folder())
-                    if time.monotonic() > until:
+                    if time.monotonic() > until or self._closed or self._cancelled:  # a child of it may keep the pipe
                         raise
         finally:
             self._installer = None
@@ -149,6 +160,14 @@ class Installer:
         if process.returncode:
             raise subprocess.CalledProcessError(process.returncode, command, out, err)
 
+    def _loads(self) -> bool:
+        """Whether the installed program can be loaded at all."""
+        try:
+            self._run([sys.executable, "-c", "import faster_whisper"], check=True, capture_output=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return True
+
     def _install(self) -> None:
         folder = self._folder()
         try:
@@ -156,9 +175,11 @@ class Installer:
                 if self._closed or self._cancelled:
                     return
             try:
-                if not self._present():
-                    self._run([sys.executable, "-m", "pip", "install", "--only-binary=:all:", PACKAGE],
+                if not self._program():
+                    repair = ["--force-reinstall"] if self._present() else []
+                    self._run([sys.executable, "-m", "pip", "install", "--only-binary=:all:", *repair, PACKAGE],
                               check=True, capture_output=True, timeout=PIP_TIMEOUT)
+                    (folder / "repair").unlink(missing_ok=True)
                     importlib.invalidate_caches()
             finally:
                 PACKAGES.release()
@@ -178,6 +199,9 @@ class Installer:
                 return  # killed by us, not a failure
             error_log.log(f"Speech engine install failed: {_tail(getattr(exc, 'stderr', None))}",
                           exc_info=True, code="cast.backend_failure")
+            if self._step != "program" and not self._loads():
+                (folder / "ready").unlink(missing_ok=True)
+                (folder / "repair").touch()  # the next press installs the program again, not only the models
             self._error = "Installation failed. Check the internet connection and free disk space, then try again."
         finally:
             self._installing = False
