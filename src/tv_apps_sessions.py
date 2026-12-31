@@ -21,6 +21,7 @@ import task_runtime
 import tv_apps_http
 import tv_apps_library
 import tv_apps_progress
+import tv_apps_remote
 import tv_apps_socket
 from tv_apps_auth import Session
 from tv_apps_http import HttpError, Request, Response, empty, reply
@@ -514,6 +515,7 @@ def _logout(service: Any, request: Request) -> Response:
 
 
 def register(router: tv_apps_http.Router) -> None:
+    tv_apps_remote.register(router)
     router.add("GET", "/socket", _socket)
     router.add("GET", "/Sessions", _list)
     router.add("POST", "/Sessions/Capabilities", _capabilities)

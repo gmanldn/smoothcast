@@ -36,6 +36,21 @@ class Films:
     def items(self):
         return list(self.films.values())
 
+    def add_series(self, name, *seasons):
+        """Seasons are lists of episode names; all episodes last ten minutes."""
+        def make(kind, title, parent, **more):
+            made = tv_apps_library.Item(tv_apps_library.item_id(kind, title), kind, title, parent=parent, **more)
+            self.films[made.id] = made
+            return made
+        series = make("Series", name, self.view.id)
+        for number, episodes in enumerate(seasons, 1):
+            season = make("Season", f"{name} {number}", series.id)
+            for episode in episodes:
+                make("Episode", episode, season.id, key=episode, row={"duration": 600})
+
+    def children(self, item):
+        return [found for found in self.films.values() if found.parent == item.id]
+
     def path(self, item):
         return Path(self.folder) / item.name if self.folder else None
 
