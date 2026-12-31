@@ -2,16 +2,21 @@
 import base64
 import json
 import threading
-from types import SimpleNamespace
 
 import film_subtitles
+import subtitle_asr
 import transcript_track
 from test_portal_screens_http import Rig, rig  # noqa: F401 - the fixture
 
+def said(start, end, text):
+    return subtitle_asr.Cue(start, end, text, language="en")
+
+
 def heard(film, *lines, sound=0, label=""):
     """A transcript of the film that is still growing; more lines go into ``session.cues``."""
-    said = [SimpleNamespace(start=start, end=start + 2, text=text, language="en") for start, text in lines]
-    return transcript_track.add(transcript_track.Text(str(film), sound, SimpleNamespace(cues=said), 7, label=label))
+    session = subtitle_asr.CueSession(str(film))
+    session.cues += [said(start, start + 2, text) for start, text in lines]
+    return transcript_track.add(transcript_track.Text(str(film), sound, session, 7, label=label))
 
 
 SRT = "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n"
@@ -113,7 +118,7 @@ def test_a_transcript_is_one_more_track_that_never_comes_on_by_itself(rig: Rig, 
         first = ask("made")[1]
         assert first["cues"] == [[1, 3, "Hello there", 0]] and first["growing"] is True
         assert "cues" not in ask("made&known=" + first["revision"])[1]
-        text.session.cues.append(SimpleNamespace(start=5, end=6, text="More", language="en"))
+        text.session.cues.append(said(5, 6, "More"))
         text.finished = True
         later = ask("made&known=" + first["revision"])[1]
         assert len(later["cues"]) == 2 and later["growing"] is False

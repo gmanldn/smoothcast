@@ -1,13 +1,12 @@
 """Subtitles in the room page's own two players: the film's tracks, loaded files, timing and old writings."""
 from __future__ import annotations
 
-from types import SimpleNamespace
 
 import pytest
 
 import transcript_track
 from browser_journeys import OPT_IN, SKIP_REASON, chromium
-from test_film_subtitles_http import heard
+from test_film_subtitles_http import heard, said
 from test_portal_screens_http import PIN, Rig
 from test_screen_captions_browser import DRAWN, ENGLISH, HEBREW, STYLED, film  # noqa: F401 - the fixture
 
@@ -171,7 +170,7 @@ def test_words_heard_by_speech_recognition_join_the_choices_and_grow(room, film,
         room.locator("#localPreviewSubTrack").select_option(label="Made by speech recognition")
         ready(room)
         assert room.at("localPreviewVideo", 3) == ["2 < 3 & so on"]
-        text.session.cues.append(SimpleNamespace(start=6, end=8, text="Later words", language="en"))
+        text.session.cues.append(said(6, 8, "Later words"))
         text.finished = True
         room.wait_for_function("()=>[...localPreviewVideo.textTracks].some(one=>one.cues?.length===2)")
         assert room.at("localPreviewVideo", 7) == ["Later words"]

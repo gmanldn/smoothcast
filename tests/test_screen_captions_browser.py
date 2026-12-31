@@ -3,14 +3,13 @@ from __future__ import annotations
 
 import subprocess
 import time
-from types import SimpleNamespace
 
 import pytest
 
 import media_tools
 import transcript_track
 from browser_journeys import OPT_IN, SKIP_REASON, chromium
-from test_film_subtitles_http import heard
+from test_film_subtitles_http import heard, said
 from test_portal_screens_http import PIN, Rig
 from test_subtitle_pictures import HEAD, line
 
@@ -178,7 +177,7 @@ def test_words_heard_by_speech_recognition_are_offered_and_grow_while_they_show(
         screen.locator("#captionOpen").click()
         screen.locator("#captionTrack").select_option(label="Made by speech recognition")
         screen.wait_for_function("()=>captionStatus.textContent.includes('still listening')")
-        text.session.cues.append(SimpleNamespace(start=6, end=8, text="Later words", language="en"))
+        text.session.cues.append(said(6, 8, "Later words"))
         text.finished = True
         screen.clock.run_for(3500)
         screen.wait_for_function("()=>captionStatus.textContent===''")
