@@ -208,13 +208,16 @@ function draw(){
   get("transcriptViewEstimate").textContent=estimateText();
   get("transcriptViewStop").hidden=!host||!running;get("transcriptRecognise").hidden=!host||!info.doubt;
   get("transcriptViewStop").textContent=info.state==="waiting"?"Cancel":"Stop transcription";
-  get("transcriptKept").textContent=film&&(info.state==="running"||info.state==="finished")?"Kept in memory until this film leaves Up Next or SmoothCast closes. Then it is gone.":"";
+  get("transcriptForget").hidden=!host||!info.keeps||!(running||cues.length);
+  get("transcriptKept").textContent=info.keeps?info.unkept?"This transcript could not be written to the SmoothCast computer's disk. It is here until this film leaves the room or SmoothCast closes.":"Kept on this computer until the host deletes it."
+    :film&&(info.state==="running"||info.state==="finished")?"Kept in memory until this film leaves Up Next or SmoothCast closes. Then it is gone.":"";
   get("transcriptViewInstall").hidden=!host||!(info.state==="missing"||info.upgrade||info.installing);
   if(!told&&!get("transcriptViewInstall").hidden)told=get("transcriptViewAbout").open=true;  // read before the press, not after it
   get("transcriptViewInstall").textContent=info.installing?"Cancel the install":info.upgrade?"Install better speech models":"Install speech engine";
   get("transcriptViewStatus").textContent=statusText()+upgradeText();
   get("transcriptTitle").textContent=film?filmTitle:title||get("title").textContent;
-  get("transcriptBegins").textContent=cues.length&&begins>=1?"Transcription started at "+clock(begins)+(info.state==="running"?"; the earlier part is read after the rest.":"."):"";
+  get("transcriptBegins").textContent=cues.length&&begins>=1?"Transcription started at "+clock(begins)+(info.state==="running"?"; the earlier part is read after the rest.":".")
+    :cues.length&&info.joined?"SmoothCast was restarted at "+clock(info.joined)+" of this film. After that the same person can have another speaker number.":"";
   for(const id of ["transcriptCopy","transcriptText","transcriptSrt","transcriptVtt"])get(id).disabled=!cues.length;
   const q=search.value.trim();
   get("transcriptMatches").textContent=q?rows.filter(row=>!row.node.hidden).length+" matching lines":"";
@@ -296,6 +299,7 @@ get("transcriptRecognise").addEventListener("click",()=>{spoken="";return begin(
 get("transcriptFix").addEventListener("click",()=>{fixing=!fixing;redraw([]);draw()});
 get("transcriptUndo").addEventListener("click",()=>{const back=undo;undo=null;return correct(back.cue,back.text)});
 get("transcriptViewStop").addEventListener("click",()=>control("stop"));
+get("transcriptForget").addEventListener("click",()=>{if(globalThis.confirm("Delete this transcript for everyone in the room?")){reset();token=0;return control("forget")}});
 get("transcriptViewInstall").addEventListener("click",()=>control(info.installing?"install_cancel":"install"));
 get("transcriptText").addEventListener("click",()=>save(asText(),"txt"));
 get("transcriptSrt").addEventListener("click",()=>save(asSrt(),"srt"));
@@ -350,7 +354,8 @@ DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeadin
 <button type="button" data-entry-action="true" id="transcriptSrt" class="secondary" disabled>Download SRT</button>
 <button type="button" data-entry-action="true" id="transcriptVtt" class="secondary" disabled>Download VTT</button>
 <button type="button" data-entry-action="true" id="transcriptFix" class="secondary" hidden>Correct lines</button>
-<button type="button" data-entry-action="true" id="transcriptUndo" class="secondary" hidden>Undo last correction</button></div>
+<button type="button" data-entry-action="true" id="transcriptUndo" class="secondary" hidden>Undo last correction</button>
+<button type="button" data-entry-action="true" id="transcriptForget" class="secondary" hidden>Delete this transcript</button></div>
 <p id="transcriptFixHint" class="field-hint" hidden>Everyone in the room sees a corrected line, and so do downloads. Leave a line empty to remove it. Corrections go when the transcript goes, so download it to keep them.</p>
 <p id="transcriptSpoken" class="field-hint"></p>
 <p id="transcriptOneLanguage" class="field-hint" hidden>Only one language is read; anything spoken in another comes out wrong.</p>

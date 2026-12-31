@@ -148,6 +148,18 @@ LOUDNESS_MODES = ("off", "programme", "album", "streaming")
 
 
 @dataclass(frozen=True)
+class TranscriptSettings:
+    """The host's choice to keep transcripts on this computer's disk."""
+
+    keep: bool
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "TranscriptSettings":
+        from config_defaults import DEFAULTS
+        return cls(keep=cfg.get("keep_transcripts", DEFAULTS["keep_transcripts"]) is True)
+
+
+@dataclass(frozen=True)
 class ExternalLookupSettings:
     """Separate owner consent for public-video and catalogue metadata lookup."""
 

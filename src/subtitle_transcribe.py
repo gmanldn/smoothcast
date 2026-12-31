@@ -274,14 +274,14 @@ def pick(unread: list, start: float, position: float) -> "tuple[float, float, bo
 
 def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[float | None]",
         voices: "speaker_voices.Voices | None" = None, smaller=None, sound: int = 0,
-        language: "str | None" = None) -> None:
-    """``smaller()`` loads a quicker model, used once ``model`` cannot keep ahead. ``language``: when somebody said it."""
+        language: "str | None" = None, joined: bool = False) -> None:
+    """``joined``: all before ``start`` was read earlier. ``smaller()`` loads a quicker model, used once ``model`` cannot keep ahead. ``language``: when somebody said it."""
     position, ahead, silent = start, AHEAD, None  # silent: until some sound has been measured
     heard, slow, warm = time.monotonic(), 0, False
     read = functools.partial(extract, sound=sound) if sound else extract
     with tempfile.TemporaryDirectory(prefix="sc-asr-") as folder:
         wav = str(pathlib.Path(folder) / "chunk.wav")
-        unread = [[a, b] for a, b in ((0.0, start), (start, math.inf)) if b - a >= SLIVER]
+        unread = [[a, b] for a, b in ((start if joined else 0.0, start), (start, math.inf)) if b - a >= SLIVER]
         while unread:
             # What has already played, loading included, is not waited for: it is read later.
             at, last, earlier = pick(unread, start, position)
@@ -405,7 +405,7 @@ def main(argv: list[str]) -> int:
         source, start, ffmpeg = argv[2:5]
         sound = int(argv[5]) if len(argv) > 5 else 0
         run(model, source, float(start), ffmpeg, positions, speaker_voices.open_voices(folder),
-            functools.partial(load_model, folder) if chosen != folder else None, sound, argv[7] or None if len(argv) > 7 else None)
+            functools.partial(load_model, folder) if chosen != folder else None, sound, argv[7] or None if len(argv) > 7 else None, **({"joined": True} if argv[8:] else {}))
         return 0
     except Exception as exc:  # noqa: BLE001 - the parent reads an exit status and logs stderr
         traceback.print_exc()

@@ -1,11 +1,14 @@
 """The room page's subtitle controls for a film on the headless cast (#8526)."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import media_tools
+import paths
 from portal_errors import PortalRequestError
 import subtitle_delay
+import task_runtime
 import track_choices
 
 if TYPE_CHECKING:
@@ -37,10 +40,37 @@ class HeadlessSubtitlesMixin:
     def transcripts(self) -> transcript_queue.Reader:
         """Transcripts of films in the queue; made on first use, it installs and starts nothing."""
         if self._transcripts is None:
-            import transcript_queue  # first use: not at daemon import (import budget)
+            import transcript_kept  # first use: not at daemon import (import budget)
+            import transcript_queue
             self._transcripts = transcript_queue.Reader(self._before_transcripts, self.speech_ffmpeg,
-                                                          installer=self.speech)
+                                                          installer=self.speech, waiting=self._transcripts_waiting,
+                                                          kept=transcript_kept.Kept(self._keep_transcripts, self._upload_folder))
         return self._transcripts
+
+    _transcripts_waiting: Path | None = None  # set while this room saves its queue
+
+    def _keep_transcripts(self) -> bool:
+        import settings
+        return settings.TranscriptSettings.from_config(self.cfg).keep
+
+    def _upload_folder(self) -> Path | None:
+        return getattr(getattr(getattr(self._portal, "server", None), "uploads", None), "root", None)
+
+    def restore_transcripts(self, beside: Path) -> None:
+        """Once the saved queue ``beside`` is back: go on with what was being read, and tidy what is kept."""
+        self._transcripts_waiting = waiting = beside.with_name("room-transcripts.json")  # transcript_waiting.NAME
+        if self._keep_transcripts() or waiting.exists() or (paths.data_dir() / "transcripts").exists():
+            films, reader = self.held_items(), self.transcripts
+            runtime = task_runtime.shared()  # it looks into each film
+            runtime.spawn_daemon("transcript-restore", runtime.scope(), lambda _scope: reader.restore(films),
+                                 thread_name="sc-transcript-restore")
+
+    def keeping_transcripts_changed(self) -> None:
+        """The host used the switch: off deletes all that is kept, now."""
+        if self._keep_transcripts():
+            self.transcripts.kept.look(self.held_items())
+        else:
+            self.transcripts.kept.purge()
 
     def _before_transcripts(self) -> str:
         """What a queued film's transcript has to wait for. Asked off the owner thread; changes nothing."""
