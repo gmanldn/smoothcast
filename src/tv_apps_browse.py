@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime
 import random
+import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
@@ -30,6 +31,8 @@ def shelf(service: Any, request: Request) -> dto.Shelf:
 
 def wanted(tree: Any, value: object) -> Item:
     item = tree.items.get(clean_id(value))
+    if item is None and not re.fullmatch("[0-9a-f]{32}", clean_id(value)):
+        raise HttpError(400, "That is not an item id")
     if item is None:
         raise HttpError(404, "That item is not in the library")
     return item
@@ -102,8 +105,11 @@ def tests(here: dto.Shelf, request: Request) -> list[Test]:
     member("artists", lambda i: (a.lower() for a in _credits(i)))
     for name in ("artistIds", "albumArtistIds", "contributingArtistIds"):
         member(name, lambda i: (item_id("MusicArtist", same(a)) for a in _credits(i)), _ids)
-    member("imageTypes", lambda i: (kind.lower() for kind in tv_apps_images.TYPES
-                                    if tv_apps_images.source(here.service, i, kind)))
+    pictures = _lower(request, "imageTypes")
+    if pictures:
+        with_one = frozenset[str]().union(*(tv_apps_images.having(here.service, kind)
+                                            for kind in tv_apps_images.TYPES if kind.lower() in pictures))
+        add(lambda i: i.id in with_one)
     for name in ("audioLanguages", "subtitleLanguages"):
         member(name, partial(_languages, here, stream=name[:-9]))
     for name in ("studios", "studioIds", "person", "personIds", "tags", "officialRatings", "seriesStatus"):
@@ -132,7 +138,9 @@ def tests(here: dto.Shelf, request: Request) -> list[Test]:
     flag("isSeries", lambda i: i.kind == "Series")
     flag("isHd", lambda i: _sized("height", 1, dto.HD, i))
     flag("is4K", lambda i: _sized("width", 1, 3800, i))
-    flag("hasSubtitles", lambda i: bool(i.key) and "HasSubtitles" in dto.Dto(here, (), images=False).one(i))
+    if request.q_bool("hasSubtitles") is not None:
+        with_text = tv_apps_images.having(here.service, "Subtitles")
+        flag("hasSubtitles", lambda i: i.id in with_text)
     flag("hasTrailer", lambda i: any(e.kind == "Trailer" for e in here.tree.extras.get(i.id, ())))
     flag("hasSpecialFeature", lambda i: any(e.kind != "Trailer" for e in here.tree.extras.get(i.id, ())))
     for name in ("hasThemeSong", "hasThemeVideo", "hasOverview", "hasImdbId", "hasTmdbId", "hasTvdbId", "isMissing",
@@ -318,8 +326,20 @@ def items(service: Any, request: Request) -> Response:
     return result(select(here, request), request, writer(here, request).many)
 
 
+def _genre(here: dto.Shelf, value: str) -> tuple[str, str] | None:
+    """Kind and name when the id is a genre's: apps open one like any other item."""
+    ident = clean_id(value)
+    if ident in here.tree.items:
+        return None
+    return next((("MusicGenre" if item.kind in dto.MUSIC else "Genre", name) for item in here.tree.listed
+                 for name in item.genres if dto.genre_id(name) == ident), None)
+
+
 def one(service: Any, request: Request) -> Response:
     here = shelf(service, request)
+    genre = _genre(here, request.args["id"])
+    if genre:
+        return reply(dto.by_name(service, *genre))
     return reply(dto.Dto(here, None, deep=True).one(wanted(here.tree, request.args["id"])))
 
 
@@ -340,6 +360,8 @@ def grouping(service: Any, request: Request) -> Response:
 
 def ancestors(service: Any, request: Request) -> Response:
     here = shelf(service, request)
+    if _genre(here, request.args["id"]):
+        return no_list(service, request)
     item, above = wanted(here.tree, request.args["id"]), []
     while item.parent and (item := here.tree.items[item.parent]):
         above.append(item)
