@@ -109,7 +109,8 @@ def _invite_addresses(server, *, over_https: bool = False) -> dict:
         lan = False
     # A real named entry is only established by LAN presence, never by Host input.
     return {"url": url if lan or (url != direct and portal_join.is_join_url(url)) else None,
-            "direct_url": direct if lan else None, **({"secure_url": secure} if secure else {})}
+            "direct_url": direct if lan else None, **({"secure_url": secure} if secure else {}),
+            **({"local_url": server.local_url} if getattr(server, "local_url", None) else {})}
 
 
 def route(handler, method: str, path: str) -> bool:
@@ -460,8 +461,8 @@ def _play(handler, screen_id: str, item: str, *, follow: bool, start: float = 0.
     duration = row.get("duration") or duration
     return _order(
         handler, screen_id, "play", command_id=command_id, item=item, title=title,
-        duration=(duration if isinstance(duration, (int, float)) else 0.0) or portal_media.length(handler, info["path"]),
-        suffix=portal_media.safe_suffix(info["path"]), follow=follow, start=start or portal_media.begin(handler, info["path"]),
+        duration=(duration if isinstance(duration, (int, float)) else 0.0) or portal_media.of_server(handler, info["path"], "length"),
+        suffix=portal_media.safe_suffix(info["path"]), follow=follow, start=start or portal_media.of_server(handler, info["path"], "begin"),
         expected_play_seq=expected_play_seq, media=media)
 
 

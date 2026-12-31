@@ -319,7 +319,7 @@ def _from_server(handler, path, query, *, head, write_headers):
         raise portal_media.MediaError(400, "A local preview generation is required")
     with portal_media.opened(handler, path) as (_file, _size, generation):
         handler._send(200, {"ok": True, "generation": generation(), "mime": mime,
-                            "start": portal_media.begin(handler, str(path))})
+                            "start": portal_media.of_server(handler, str(path), "begin")})
 
 
 def serve(handler, info, query, *, head, write_headers):

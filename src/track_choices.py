@@ -29,7 +29,9 @@ def describe(media_key: str, generation: object, tracks: list[dict], *, libass: 
         codec = str(t.get("codec") or "").lower()
         reason = ""
         if kind == "subtitle":
-            if remote_url:
+            if t.get("reason"):
+                reason = str(t["reason"])
+            elif remote_url:
                 reason = "Not available for remote links."
             elif codec in BITMAP_SUBS and not libass:
                 reason = "This subtitle format needs burn-in support that is not installed."

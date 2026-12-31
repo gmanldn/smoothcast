@@ -1193,6 +1193,14 @@ function renderQueue(items,revision=queueRevision){
     }else if(li._resetWatchLink){
       li._resetWatchLink();delete li._resetWatchLink;li.children[2].children[1]?.remove();
     }
+    if(item.source_kind!=="youtube"&&!li._words){
+      const line=document.createElement("div"),words=li._words=document.createElement("button");
+      line.className="queue-watch-links";words.type="button";words.className="secondary tiny";words.textContent="Transcript…";
+      words.title="Read what is said in this film, or have it written down, without playing it.";
+      words.addEventListener("click",()=>window.scTranscript?.(id,li.children[0].children[0].textContent));
+      line.append(words);li.children[2].append(line);
+    }
+    if(li._words)attr(li._words,"aria-label","Transcript of "+itemTitle);
     // Playback and preparation state are visible in the bar, not a reason to pin the inspector open.
     li.dataset.expanded="false";
     set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");
@@ -3424,6 +3432,10 @@ function renderSubtitleTracks(state){
   const hidden=!tracks.length,disabled=hidden||!valid||!state.can_select_subtitle_track||state.busy;
   if(row.hidden!==hidden)row.hidden=hidden;
   if(pick.disabled!==disabled)pick.disabled=disabled;
+  // What a choice will cost, where the TV must be sent the whole film again.
+  let note=$("subtitleTrackNote");const said=!hidden&&typeof state.subtitle_note==="string"?state.subtitle_note:"";
+  if(said&&!note){note=document.createElement("p");note.id="subtitleTrackNote";note.className="field-hint";row.append(note);pick.setAttribute("aria-describedby",note.id)}
+  if(note&&note.textContent!==said){note.textContent=said;note.hidden=!said}
   const sig=JSON.stringify([state?.session_id||"",tracks.map(t=>[t.id,t.label,t.available,t.reason])]);
   const changed=pick.dataset.sig!==sig;
   if(changed){

@@ -37,7 +37,6 @@ import lan_sweep
 import portal_status
 import portal_uploads
 import session_meter
-import skip_segments
 from cast_portal_queue import PortalQueueMixin, playing_queue_id, up_next_title
 import config_defaults
 import server_films
@@ -390,7 +389,9 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
             doc["external_devices"] = watch.devices.snapshot(self._bound_display_name)
         if active and external is None:
             doc.update(self._subtitle_status(item))
-            if loaded:  # chapter jumps and Skip intro, from the verified loaded file (#9330)
+            if loaded:
+                import skip_segments  # first use: keep it off the start-up import path
+                # chapter jumps and Skip intro, from the verified loaded file (#9330)
                 doc.update(skip_segments.room_fields(
                     loaded[1].chapters, loaded[1].duration,
                     settings.PlaybackSettings.from_config(self.cfg).skip_intro_auto))
@@ -477,6 +478,9 @@ class HostedPortal:
         # http://localhost:PORT reaches this same room, unless another program holds it (#4075).
         self.loopback, self.loopback_notice = portal_loopback.open_mirrors(self.server)
         host.loopback_notice = self.loopback_notice
+        # Browsers give the microphone to a page at this address, so /screen names it while it is served.
+        local = any(str(bound.server_address[0]) == "127.0.0.1" for bound in (self.server, *self.loopback))
+        self.server.local_url = f"http://127.0.0.1:{self.server.server_address[1]}/" if local else None
         if self.loopback_notice:
             print(f"SmoothCast: {self.loopback_notice}", file=sys.stderr, flush=True)
             error_log.log(self.loopback_notice)
@@ -579,6 +583,8 @@ class HostedPortal:
     def close(self) -> None:
         if self.host._speech is not None:
             self.host._speech.close()
+        if self.host._transcripts is not None:
+            self.host._transcripts.close()
         self.host._closing = True
         self.host.close_queue_crawl()
         self.server.preview_bridge.publish(None, allow_decode=False)

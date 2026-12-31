@@ -36,11 +36,6 @@ def _feed(handler, path) -> Iterator[Any]:
         raise MediaError(404 if exc.status == 404 else 503, str(exc)) from None
 
 
-def begin(handler, path: str) -> float:
-    """Where that server last saw its film stop."""
-    return here(handler).begin(path)
-
-
 def subtitles(handler, path) -> Any:
     """The server's own subtitles for its film; None for a file of this computer."""
     return here(handler).subtitles() if server_films.parts(path) else None

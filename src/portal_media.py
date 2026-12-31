@@ -14,7 +14,7 @@ open time (regular file, no symlink swap) and never reveals the path.
 """
 from __future__ import annotations
 
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 import hashlib
 import os
 from pathlib import Path
@@ -139,14 +139,9 @@ def _elsewhere() -> Any:
     return portal_server_films
 
 
-def length(handler, path: str) -> float:
-    """How long a film is that nobody measured here, such as one still in Up Next after a restart."""
-    return _elsewhere().here(handler).length(path) if server_films.parts(path) else 0.0
-
-
-def begin(handler, path: str) -> float:
-    """Where a film starts when nobody said: the home's media server knows for its own."""
-    return _elsewhere().begin(handler, path) if server_films.parts(path) else 0.0
+def of_server(handler, path: str, what: str) -> float:
+    """``begin`` or ``length`` of a film on the home's media server; 0 for a file of this computer."""
+    return getattr(_elsewhere().here(handler), what)(path) if server_films.parts(path) else 0.0
 
 
 @contextmanager
@@ -211,25 +206,65 @@ def _peer(handler) -> str | None:
     return str(address[0]) if isinstance(address, tuple) and address else None
 
 
-def ffmpeg_command(ffmpeg: str, path: str, kind: str, start: float, source: list[str] | None = None) -> list[str]:
-    """Argument list for a progressive fragmented-MP4 stream on stdout. *source* replaces the file."""
+_NO_INDEX = frozenset({".ts", ".m2ts", ".mts", ".m2t", ".trp", ".mpg", ".mpeg", ".vob"})
+_LONGEST_GROUP = 12.0
+
+
+def run_in(ffmpeg: str, path: str, start: float, source: list[str] | None = None) -> float:
+    """How many seconds before *start* FFmpeg must begin, to have the picture ready at *start*.
+
+    Discs and broadcasts have no list of their whole pictures. FFmpeg lands between two of them, and the
+    screen stood still on a frame from later on, for up to a whole group of frames. Copying the last
+    seconds, which takes about a tenth of a second, tells where the whole picture before *start* is.
+    """
+    start = min(max(0.0, float(start)), MAX_START_SECONDS)
+    if not start or safe_suffix(path) not in _NO_INDEX:
+        return 0.0
+    back = min(start, _LONGEST_GROUP)
+    try:
+        listing = subprocess.run(
+            [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-copyts", "-start_at_zero",
+             *(["-ss", f"{start - back:.3f}"] if start > back else []), "-t", f"{back:.3f}", *(source or ["-i", "file:" + os.path.abspath(str(path))]),
+             "-map", "0:v:0", "-c", "copy", "-f", "framecrc", "-",
+             "-map", "0:a:0?", "-c", "copy", "-f", "null", "-"],        # the file's zero is that of picture and sound together
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4, check=False).stdout.decode("ascii", "replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return min(back, 3.0)
+    base = re.search(r"^#tb 0: (\d+)/(\d+)", listing, re.MULTILINE)
+    tick = int(base[1]) / int(base[2]) if base else 0.0
+    whole = [int(row[1]) * tick for row in (line.split(",") for line in listing.splitlines() if "F=0x0" not in line)
+             if len(row) > 5 and row[0] == "0" and int(row[2]) * tick <= start]
+    return min(start, start - whole[-1] + 0.3) if whole else back
+
+
+def ffmpeg_command(ffmpeg: str, path: str, kind: str, start: float, early: float = 0.0,
+                   source: list[str] | None = None) -> list[str]:
+    """Argument list for a progressive fragmented-MP4 stream on stdout.
+
+    *early* comes from ``run_in``; *source* is FFmpeg's input when it is not a file of this computer.
+    """
     start = min(max(0.0, float(start)), MAX_START_SECONDS)
     command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
-    if start:
-        command += ["-ss", f"{start:.3f}"]
+    if start > early:
+        command += ["-ss", f"{start - early:.3f}"]
     # "file:" pins FFmpeg to the local filesystem, whatever the name looks like.
     command += source or ["-i", "file:" + os.path.abspath(str(path))]
+    if early:
+        command += ["-ss", f"{early:.3f}"]
     if kind == "video":
         command += [
             "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-            "-vf", BROWSER_VIDEO_SCALE, "-profile:v", "main",
+            # Frames sent out of order would push the picture two frames behind the sound and the subtitles:
+            # this kind of file, begun before its length is known, has no place to say so.
+            "-vf", BROWSER_VIDEO_SCALE, "-profile:v", "main", "-bf", "0",
             "-c:a", "aac", "-ac", "2", "-b:a", "160k",
         ]
     else:
         command += ["-vn", "-sn", "-dn", "-map", "0:a:0",
                     "-c:a", "aac", "-ac", "2", "-b:a", "192k"]
-    command += ["-movflags", "frag_keyframe+empty_moov+default_base_moof",
+    # A piece each second: waiting for a whole group of frames kept a screen black for several seconds.
+    command += ["-frag_duration", "1000000", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
                 "-f", "mp4", "pipe:1"]
     return command
 
@@ -253,12 +288,14 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
         return
     # Unknown total length, so no Content-Length: the connection closes at end.
     headers = {"Content-Type": mime, "X-Accel-Buffering": "no"}
-    with transcode_slot(), _ffmpeg_source(handler, path) as (source, lost), \
+    away = _elsewhere().ffmpeg_source(handler, path) if server_films.parts(path) else nullcontext((None, bool))
+    with transcode_slot(), away as (source, lost), \
             media_activity.shared.serving(_peer(handler)) as sent:
         if source is not None:                  # chunks have an end mark, so a film cut short is not taken for its end
             headers["Transfer-Encoding"] = "chunked"
+        early = run_in(ffmpeg, str(path), start, source) if kind == "video" else 0.0
         proc = popen(
-            ffmpeg_command(ffmpeg, str(path), kind, start, source),
+            ffmpeg_command(ffmpeg, str(path), kind, start, early, source),
             # FileIO reads available bytes rather than waiting to fill a
             # BufferedReader's 64 KiB request (notably the initial MP4 header).
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, bufsize=0,
@@ -281,17 +318,10 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
                 sent.add(len(chunk))
                 chunk = proc.stdout.read(CHUNK)
             if source is not None and not lost():
-                try:
+                with suppress(OSError):
                     handler.wfile.write(b"0\r\n\r\n")
-                except OSError:
-                    return
         finally:
             _reap(proc)
-
-
-def _ffmpeg_source(handler, path) -> AbstractContextManager[tuple[list[str] | None, Callable[[], bool]]]:
-    """FFmpeg's input when it is not a file of this computer, and whether what it reads was lost."""
-    return _elsewhere().ffmpeg_source(handler, path) if server_films.parts(path) else nullcontext((None, bool))
 
 
 def _reap(proc: subprocess.Popen) -> None:

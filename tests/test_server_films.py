@@ -688,6 +688,14 @@ def test_a_screen_that_asks_for_its_lyrics_is_told_there_are_none(room, fake, se
     assert status == 200 and not answer.get("lines") and fake.asked == []
 
 
+@pytest.mark.parametrize("op", ["start_full", "cues"])
+def test_no_transcript_is_written_of_it(room, fake, server, op):
+    item = room.add(server, fake)
+    fake.asked.clear()
+    status, answer = room.ask("/api/transcript", {"op": op, "film": item}, room.owner)
+    assert status == 409 and "own subtitles" in answer["error"] and fake.asked == []
+
+
 def test_nobody_can_fetch_or_share_it_as_a_file(room, fake, server):
     room.add(server, fake)
     path, = room.host.queue

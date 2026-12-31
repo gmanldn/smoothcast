@@ -34,7 +34,8 @@ def test_only_this_rooms_own_pages_may_start_the_work(rig: Rig):  # noqa: F811
     assert ask(sound, "subtitles=list", **own) == 415
     assert ask("nothing", "subtitles=list", **own) == 404
     for bad in ("subtitles=../../etc/passwd", "subtitles=list&subtitles=in1", "subtitles=in1&encoding=rot13",
-                "subtitles=list&preview=1", "subtitles=in1&start=3"):
+                "subtitles=list&preview=1", "subtitles=in1&start=3", "subtitles=in1&as=pdf", "subtitles=in1&as=pictures&at=-1",
+                "subtitles=in1&as=pictures&at=nan", "subtitles=in1&as=pictures&at=1e9"):
         assert ask(item, bad, **own) == 400, bad
 
 
