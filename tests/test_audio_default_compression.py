@@ -78,6 +78,22 @@ def test_a_loud_side_does_not_shift_the_stereo_image(profile):
     assert _db(out[:, 0]) - _db(out[:, 1]) == pytest.approx(20.0, abs=0.5)
 
 
+@NEEDS_FFMPEG
+@pytest.mark.parametrize("profile", ["dialogue", "night"])
+def test_a_spike_in_one_channel_is_caught_like_one_in_both(profile):
+    # Averaging the channels would under-read a one-sided spike and let it through.
+    t = np.arange(4 * RATE) / RATE
+    level = np.where(t < 2, 10 ** (-32 / 20), 10 ** (-14 / 20)) * np.sqrt(2)
+    tone = np.sin(2 * np.pi * 1000 * t)
+    quiet = 10 ** (-32 / 20) * np.sqrt(2) * np.sin(2 * np.pi * 1300 * t)
+
+    def jump(right):
+        left = _run(np.column_stack([tone * level, right]), _shipped(profile))[:, 0]
+        return _db(left[3 * RATE:]) - _db(left[RATE:2 * RATE])
+
+    assert jump(quiet) == pytest.approx(jump(tone * level), abs=0.5)
+
+
 @pytest.mark.parametrize("preset", [dc.DEFAULT_PRESET, "legacy", "warm"])
 def test_music_analysis_measures_the_chain_the_encoder_will_use(monkeypatch, preset):
     asked = []

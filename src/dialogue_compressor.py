@@ -107,13 +107,15 @@ def filter_args(settings=None, limiter: bool = True) -> list[str]:
     values = clamp(settings)
     chain = []
     if not is_neutral(values):
+        # link=maximum: the louder channel sets the gain for both. FFmpeg's default averages them,
+        # which lets a one-sided gunshot or advert through up to 4 dB louder (#10598).
         # acompressor takes knee as a linear factor (1..8); map the dB width onto it.
         knee = 10 ** (values["knee_db"] / 20.0) if values["knee_db"] else 1.0
         chain.append(
             f"acompressor=threshold={values['threshold_db']:.1f}dB:ratio={values['ratio']:.2f}"
             f":attack={values['attack_ms']:.1f}:release={values['release_ms']:.1f}"
             f":knee={min(8.0, knee):.2f}:makeup={10 ** (values['makeup_db'] / 20.0):.3f}"
-            f":mix={values['mix']:.2f}")
+            f":mix={values['mix']:.2f}:link=maximum")
     if abs(values["output_gain_db"]) >= 0.05:
         chain.append(f"volume={values['output_gain_db']:.1f}dB")
     if chain and limiter:
