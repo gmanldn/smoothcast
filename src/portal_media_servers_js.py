@@ -6,15 +6,17 @@ server never holds up or changes what the room itself finds.
 
 PANEL = r"""
 <section id="mediaServersPanel" class="preference-map" hidden aria-labelledby="mediaServersHeading">
-<h4 id="mediaServersHeading">Jellyfin or Emby server in this home</h4>
-<p>Optional. Connect a server you already run, and everyone in the room can pick its films, and play them on the room's screens or on a TV app signed in to it. The place where a film stopped goes back to your server. Guests see everything the account you use here can see, and where it stopped watching. The sign-in stays on this computer and is never shown again; your password is not kept.</p>
+<h4 id="mediaServersHeading">Jellyfin, Emby or Plex server in this home</h4>
+<p>Optional. Connect a server you already run, and everyone in the room can pick its films, and play them on the room's screens, or on a TV app signed in to a Jellyfin or Emby server. The place where a film stopped goes back to your server. Guests see everything the account you use here can see, and where it stopped watching. The sign-in stays on this computer and is never shown again; your password is not kept.</p>
 <ul id="mediaServersList" class="find-list" aria-label="Connected media servers"></ul>
 <form id="mediaServersForm" class="queue-actions">
+<select id="mediaServersKind" aria-label="Kind of server" title="Why use it: Plex is signed in to with a token instead of a name and password."><option value="">Jellyfin or Emby</option><option value="plex">Plex</option></select>
 <input id="mediaServersAddress" type="text" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Server address" title="Why use it: the room contacts only this address, on your home network." placeholder="192.168.1.20:8096">
 <input id="mediaServersName" type="text" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="User name on that server" title="Why use it: the films guests see are the ones this account can see." placeholder="User name">
 <input id="mediaServersPassword" type="password" maxlength="500" autocomplete="off" aria-label="Password on that server" title="Why use it: sent once to your server to sign in, and not kept." placeholder="Password">
 <button type="submit" id="mediaServersAdd" title="Why use it: sign in and share this server's films with the room.">Sign in</button>
 <button type="button" class="secondary" id="mediaServersCode" title="Why use it: sign in to Jellyfin without a password, by typing a short code into an app where you are already signed in.">Use Quick Connect</button></form>
+<p id="mediaServersPlexHint" class="field-hint" hidden>Leave the token empty if your Plex server lets this computer in without signing in. Otherwise paste the token of your Plex account: in Plex's web app open a film's menu, choose Get Info, then View XML, and copy what follows X-Plex-Token= in the address. SmoothCast shows only what that account sees, and cannot start films on Plex's own apps.</p>
 <p id="mediaServersStatus" role="status" aria-live="polite"></p>
 </section>"""
 
@@ -65,6 +67,7 @@ JS = r"""
       const add=(text,from)=>{const b=action(text,()=>queue(server,film,note,from,b),from===0?"Why use it: watch it again from the first minute.":"Why use it: play this on a room screen or on this device"+(film.position>0?", from where "+server.name+" saw it stop.":"."));b.setAttribute("aria-label",text+": "+film.title);return b};
       actions.append(add("Add to Up Next"));
       if(film.position>0)actions.append(add("Add from the start",0));
+      if(server.kind==="plex")return li;              // its own apps take orders only through Plex's cloud
       const apps=action("Play on a TV app…",()=>choose(server,film,actions,note),"Why use it: start this on a TV app signed in to "+server.name+".");apps.classList.add("secondary");actions.append(apps);
     }
     actions.lastChild.setAttribute("aria-label",(film.kind==="show"?"Show episodes of ":"Choose where to play ")+film.title);
@@ -205,9 +208,16 @@ JS = r"""
 (()=>{
   const box=$("mediaServersPanel"),form=$("mediaServersForm"),list=$("mediaServersList"),status=$("mediaServersStatus");
   if(!box||!form||!list||!status)return;
-  const address=$("mediaServersAddress"),name=$("mediaServersName"),password=$("mediaServersPassword"),byCode=$("mediaServersCode"),add=$("mediaServersAdd");
+  const address=$("mediaServersAddress"),name=$("mediaServersName"),password=$("mediaServersPassword"),byCode=$("mediaServersCode"),kind=$("mediaServersKind"),hint=$("mediaServersPlexHint"),add=$("mediaServersAdd");
   const ask=body=>post("/api/settings/servers",body);
   let loaded=false,retryAt=0,waiting=0;
+  kind.addEventListener("change",()=>{
+    const plex=kind.value==="plex";waiting++;
+    name.hidden=byCode.hidden=plex;hint.hidden=!plex;address.placeholder=plex?"192.168.1.20:32400":"192.168.1.20:8096";
+    password.placeholder=plex?"Token (may be empty)":"Password";password.setAttribute("aria-label",plex?"Token for that server":"Password on that server");
+    password.title=plex?"Why use it: kept on this computer to read your films, and never shown again.":"Why use it: sent once to your server to sign in, and not kept.";
+    password.value="";status.textContent="";
+  });
   function show(d){
     list.replaceChildren(...(d.servers||[]).map(s=>{
       const li=document.createElement("li"),text=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div"),b=document.createElement("button");
@@ -227,7 +237,7 @@ JS = r"""
   form.addEventListener("submit",async event=>{
     event.preventDefault();waiting++;
     const secret=password.value;password.value="";
-    if(await change({op:"add",address:address.value,name:name.value,password:secret},"Connected. Its films now appear under Find.")){address.value="";name.value=""}
+    if(await change({op:"add",address:address.value,...(kind.value?{kind:kind.value}:{name:name.value}),password:secret},"Connected. Its films now appear under Find.")){address.value="";name.value=""}
   });
   byCode.addEventListener("click",async()=>{
     const mine=++waiting;status.textContent="Asking for a code…";

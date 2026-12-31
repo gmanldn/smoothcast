@@ -823,6 +823,13 @@
             "maxLength": 200,
             "type": "string"
           },
+          "kind": {
+            "description": "Left out for Jellyfin and Emby",
+            "enum": [
+              "plex"
+            ],
+            "type": "string"
+          },
           "name": {
             "maxLength": 200,
             "type": "string"

@@ -1,4 +1,4 @@
-"""A media server on loopback that gives the answers a genuine Jellyfin and Emby gave.
+"""A media server on loopback that gives the answers a genuine Jellyfin, Emby and Plex gave.
 
 ``tests/data/media_servers_recorded.json`` holds those answers. What is made up here is only which
 one comes next: the app reports the film once told to play it, and pauses when told to.
@@ -17,6 +17,7 @@ JPEG = b"\xff\xd8\xff\xe0" + b"picture" * 20
 
 
 class FakeServer:
+    ROOM_READS, ROOM_TELLS = "/Videos/", "/Sessions/Playing"
     def __init__(self, kind="jellyfin", host="127.0.0.1"):
         self.said, self.kind = RECORDED[kind], kind
         self.asked = []                         # (method, path, query, headers, body)
@@ -38,7 +39,7 @@ class FakeServer:
                 fake.asked.append((self.command, parts.path, query, dict(self.headers), body))
                 if fake.odd is not None and fake.odd(self):
                     return
-                if parts.path == f"/Videos/{fake.film}/stream":
+                if parts.path == fake.film_path:
                     return fake.send_film(self)
                 status, answer = fake.answer(self.command, parts.path, query, body)
                 raw = answer if isinstance(answer, bytes) else b"" if answer is None else json.dumps(answer).encode()
@@ -69,6 +70,27 @@ class FakeServer:
     @property
     def film(self):
         return self.said["film"]["Items"][0]["Id"]
+
+    @property
+    def film_path(self):
+        return f"/Videos/{self.film}/stream"
+
+    @property
+    def signing_in(self):
+        return {"name": "host", "password": PASSWORD}
+
+    def token_of(self, headers):
+        return headers.get("Authorization", "").partition('Token="')[2].partition('"')[0]
+
+    @property
+    def place(self):
+        """Where the recorded film says how far it was seen: ``(row, key, how many make a second)``."""
+        return self.said["film"]["Items"][0]["UserData"], "PlaybackPositionTicks", 10**7
+
+    @property
+    def file(self):
+        """Where it says what kind of file the film is: ``(row, key)``."""
+        return self.said["film"]["Items"][0]["MediaSources"][0], "Container"
 
     def answer(self, method, path, query, body):
         said = self.said
@@ -115,6 +137,9 @@ class FakeServer:
                 for method, path, _q, _h, body in list(self.asked)
                 if method == "POST" and path.startswith("/Sessions/Playing")]
 
+    def plays(self):
+        return {body["PlaySessionId"] for _m, path, _q, _h, body in list(self.asked) if path.startswith(self.ROOM_TELLS)}
+
     def switch(self, on):
         """Off: every request is cut without an answer. The address stays."""
         self.odd = None if on else lambda handler: handler.connection.shutdown(socket.SHUT_RDWR) or True
@@ -140,6 +165,104 @@ class FakeServer:
         self.http.shutdown()
         self.http.server_close()
         self.thread.join(5)
+
+
+class FakePlex(FakeServer):
+    """The same film on Plex. ``lets_in`` is a server that asks this computer for no token, as an unclaimed one does."""
+    ROOM_READS, ROOM_TELLS = "/library/parts/", "/:/timeline"
+    TOKEN = "recorded-token-1"
+
+    def __init__(self, host="127.0.0.1"):
+        super().__init__("plex", host)
+        self.lets_in = False
+
+    @property
+    def row(self):
+        return self.said["film"]["MediaContainer"]["Metadata"][0]
+
+    @property
+    def film(self):
+        return self.row["ratingKey"]
+
+    @property
+    def app(self):
+        return "no-app"
+
+    @property
+    def film_path(self):
+        return self.file[0]["key"]
+
+    @property
+    def signing_in(self):
+        return {"kind": "plex", "password": "" if self.lets_in else self.TOKEN}
+
+    def token_of(self, headers):
+        return headers.get("X-Plex-Token", "")
+
+    @property
+    def place(self):
+        return self.row, "viewOffset", 1000
+
+    @property
+    def file(self):
+        return self.row["Media"][0]["Part"][0], "container"
+
+    def answer(self, method, path, query, body):
+        said = self.said
+        if path == "/identity":
+            return 200, said["identity"]
+        if not self.lets_in and self.token_of(self.asked[-1][3]) != self.TOKEN:
+            return 401, b"<html><head><title>Unauthorized</title></head></html>"
+        if path in ("/", "/library/sections"):
+            return 200, said["root" if path == "/" else "sections"]
+        if path == "/library/all":
+            return 200, self.page(said["latest" if query["sort"].startswith("addedAt") else "everything"], query)
+        if path == "/hubs/continueWatching/items":
+            return 200, self.page(said["unfinished"], query)
+        if path == "/library/search":
+            return 200, said["search"]
+        if path.startswith("/library/metadata/"):
+            ident, _, more = path.removeprefix("/library/metadata/").partition("/")
+            if more == "allLeaves":
+                return 200, self.page(said["episodes"], query)
+            if ident == self.film:
+                return 200, said["film"]
+            found = [row for row in said["everything"]["MediaContainer"]["Metadata"] if row["ratingKey"] == ident]
+            return (200, {"MediaContainer": {"Metadata": found}}) if found else (404, b"")
+        if path == "/photo/:/transcode":
+            return 200, JPEG
+        if path == "/:/timeline":
+            return 200, {"MediaContainer": {"size": 0, "playbackState": "progress"}}
+        if path.startswith("/library/streams/"):
+            found = self.words.get(int(path.rpartition("/")[2]))
+            return (200, found) if found is not None else (501, b"")
+        return 404, b""
+
+    @staticmethod
+    def page(box, query):
+        rows = box["MediaContainer"]["Metadata"]
+        first, count = int(query["X-Plex-Container-Start"]), int(query["X-Plex-Container-Size"])
+        part = rows[first:first + count]
+        return {"MediaContainer": {"size": len(part), "totalSize": len(rows), "offset": first, "Metadata": part}}
+
+    def heard(self):
+        """In Jellyfin's words: Plex calls the start and every later word of a viewing "playing"."""
+        found, seen = [], set()
+        for _m, path, query, headers, _b in list(self.asked):
+            if path == "/:/timeline":
+                play = headers["X-Plex-Session-Identifier"]
+                event = "Stopped" if query["state"] == "stopped" else "Progress" if play in seen else "Playing"
+                seen.add(play)
+                found.append((event, round(int(query["time"]) / 1000, 1), query["state"] == "paused"))
+        return found
+
+    def plays(self):
+        return {headers["X-Plex-Session-Identifier"] for _m, path, _q, headers, _b in list(self.asked)
+                if path == self.ROOM_TELLS}
+
+
+def server_of(kind):
+    return FakePlex() if kind == "plex" else FakeServer(kind)
 
 
 def until(check, seconds=5.0):

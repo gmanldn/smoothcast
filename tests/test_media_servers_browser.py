@@ -10,7 +10,7 @@ import media_servers
 import media_tools
 import test_server_films
 from browser_journeys import SKIP_UNLESS_BROWSER_SMOKE, Guest, Room, chromium
-from media_servers_fake import PASSWORD, FakeServer, until
+from media_servers_fake import PASSWORD, FakePlex, FakeServer, until
 from test_major_browser_journeys_settings import _join, _select_group
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser, SKIP_UNLESS_BROWSER_SMOKE]
@@ -76,8 +76,7 @@ def test_the_host_connects_a_server_and_a_guest_plays_from_it(home, size):
                             ("Forward 30 s", "Playing/Seek"), ("Stop", "Playing/Stop")):
             steer.filter(has_text=word).click(timeout=15000)
             says(page, "#serverNow", {"Pause": "Paused on", "Resume": "Playing on"}.get(word, ""))
-            page.wait_for_timeout(100)
-            assert fake.told()[-1][0] == order
+            until(lambda order=order: fake.told()[-1][0] == order)
         page.wait_for_function("() => !document.getElementById('serverNow').children.length", timeout=15000)
         assert fits(page)
         guest.assert_clean()
@@ -108,6 +107,39 @@ def test_a_guest_reads_why_there_are_no_films_and_the_host_can_mend_it(home):
         host.page.locator("#mediaServersList button").click()
         says(host.page, "#mediaServersStatus", "no longer shown")
         assert not guest.errors + guest.console_errors
+
+
+@pytest.mark.parametrize("size", [(1366, 800), (390, 844)])
+def test_a_plex_server_is_connected_with_a_token(home, size):
+    room, _jellyfin = home
+    plex = FakePlex()
+    try:
+        with chromium() as browser:
+            host = _join(browser, room, "Host", size, host=True)
+            host.open("advancedPanel")
+            page = host.page
+            _select_group(page, "mediaServersPanel")
+            page.locator("#mediaServersKind").select_option("plex")
+            assert page.locator("#mediaServersPlexHint").is_visible() and fits(page)
+            assert not page.locator("#mediaServersName").is_visible() and not page.locator("#mediaServersCode").is_visible()
+            page.locator("#mediaServersAddress").fill(plex.address)
+            page.locator("#mediaServersAdd").click()
+            says(page, "#mediaServersStatus", "wants a token")
+            page.locator("#mediaServersPassword").fill(plex.TOKEN)
+            page.locator("#mediaServersAdd").click()
+            says(page, "#mediaServersList", "Plex at " + plex.address)
+            assert page.locator("#mediaServersPassword").input_value() == "" and plex.TOKEN not in page.content()
+
+            guest = _join(browser, room, "Guest", size, host=False)
+            page = guest.page
+            guest.open("findPanel")
+            page.locator("#findInput").fill("steel")
+            page.wait_for_function("() => document.querySelectorAll('#serverFilms li').length === 1")
+            assert [button.inner_text() for button in page.locator("#serverFilms li button").all()] == ["Add to Up Next"]
+            assert page.get_by_role("button", name="Add to Up Next: Tears of Steel").is_visible() and fits(page)
+            guest.assert_clean()
+    finally:
+        plex.close()
 
 
 def test_quick_connect_shows_the_code_and_finishes_by_itself(home):

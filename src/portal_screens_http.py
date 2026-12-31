@@ -314,7 +314,7 @@ def _report(handler, screen_id: str) -> None:
     item = result["advance"]
     if item:
         _advance(handler, screen_id, item, result["play_seq"])
-    handler._send(200, {"ok": True, "play_seq": result["play_seq"]})
+    handler._send(200, {"ok": True, "play_seq": result["play_seq"], "lost": result["lost"]})
 
 
 def _queue_rows(handler) -> list[dict]:

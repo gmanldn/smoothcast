@@ -585,6 +585,7 @@ SCHEMAS = {
         "position": {"type": "number", "minimum": 0, "maximum": 604800, "description": "Seconds"}}},
     "ServerSettings": {"type": "object", "properties": {
         "op": {"type": "string", "enum": ["list", "add", "code", "check", "remove"]},
+        "kind": {"type": "string", "enum": ["plex"], "description": "Left out for Jellyfin and Emby"},
         "address": {"type": "string", "maxLength": 200}, "name": {"type": "string", "maxLength": 200},
         "password": {"type": "string", "maxLength": 500}, "ticket": {"type": "string", "maxLength": 64},
         "server": {"type": "string", "maxLength": 64}}},

@@ -14,10 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT))
 
-import headless_e2e as e2e  # noqa: E402
-import media_tools  # noqa: E402
-from fakecast.receiver import FakeCastReceiver  # noqa: E402
-from media_servers_fake import PASSWORD, FakeServer, until  # noqa: E402
+import headless_e2e as e2e
+import media_tools
+from fakecast.receiver import FakeCastReceiver
+from media_servers_fake import PASSWORD, FakeServer, until
 
 pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("headless_http_journey"),
               pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")]

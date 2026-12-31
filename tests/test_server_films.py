@@ -1,4 +1,4 @@
-"""A film from the home's own Jellyfin or Emby server, played on SmoothCast's own screens (#493)."""
+"""A film from the home's own Jellyfin, Emby or Plex server, played on SmoothCast's own screens (#493)."""
 import http.client
 import json
 import logging
@@ -33,7 +33,7 @@ import server_films
 import streamer
 import task_runtime
 import tv_apps_room
-from media_servers_fake import PASSWORD, FakeServer, until
+from media_servers_fake import server_of, until
 
 TOKEN = "recorded-token-1"
 CAPS = ["video/mp4"]
@@ -87,8 +87,7 @@ class Room:
         return reply.getheader("Set-Cookie").split(";")[0], body["csrf"]
 
     def connect(self, fake):
-        status, answer = self.ask("/api/settings/servers", {"op": "add", "address": fake.address, "name": "host",
-                                                            "password": PASSWORD}, self.owner)
+        status, answer = self.ask("/api/settings/servers", {"op": "add", "address": fake.address, **fake.signing_in}, self.owner)
         assert status == 200
         return answer["servers"][0]["id"]
 
@@ -129,6 +128,7 @@ class Screen:
         self.room.ask(f"/api/screens/{self.id}/report", {
             "state": state, "position": position, "duration": LENGTH, "volume": 50, "play_seq": self.seq,
             "ack": self.seq}, self.who)
+        self.told = json.loads(self.room.sent[-1])
         return next(row for row in self.room.ask("/api/screens")[1]["screens"] if row["id"] == self.id)
 
 
@@ -151,9 +151,9 @@ def room(tmp_path, monkeypatch):
         made.close()
 
 
-@pytest.fixture(params=["jellyfin", "emby"])
+@pytest.fixture(params=["jellyfin", "emby", "plex"])
 def fake(request, film):
-    made = FakeServer(request.param)
+    made = server_of(request.param)
     made.bytes = film
     yield made
     made.close()
@@ -190,7 +190,7 @@ def test_a_guest_adds_a_film_and_a_screen_gets_its_bytes(room, fake, server, fil
 def test_no_more_than_a_block_is_asked_of_the_server_at_a_time(room, fake, server, film):
     room.get(f"/api/media/{room.add(server, fake)}")
     asked = [tuple(int(n) for n in headers["Range"][6:].split("-")) for _m, path, _q, headers, _b in fake.asked
-             if path.endswith("/stream")]
+             if path == fake.film_path]
     assert len(film) > 2 * 256 * 1024 and max(last - first + 1 for first, last in asked) <= 256 * 1024
 
 
@@ -208,9 +208,9 @@ def test_nothing_strange_is_queued(room, fake, server, body):
 
 
 def test_a_file_the_room_cannot_play_is_refused_with_what_to_do(room, fake, server, monkeypatch):
-    monkeypatch.setitem(fake.said["film"]["Items"][0]["MediaSources"][0], "Container", "iso")
+    monkeypatch.setitem(*fake.file, "iso")
     status, answer = room.ask("/api/servers/queue", {"server": server, "film": fake.film})
-    assert status == 415 and "Play on a TV app" in answer["error"] and room.queue() == []
+    assert status == 415 and ("Play on a TV app" in answer["error"] or "Plex app" in answer["error"]) and room.queue() == []
 
 
 def test_the_film_is_still_in_up_next_after_a_restart(room, fake, server, tmp_path):
@@ -257,7 +257,8 @@ def test_only_an_item_the_room_made_counts_as_one(room, name):
 
 # -- where it starts and how far it got ------------------------------------------------------------
 def kept(fake, monkeypatch, seconds):
-    monkeypatch.setitem(fake.said["film"]["Items"][0]["UserData"], "PlaybackPositionTicks", int(seconds * 1e7))
+    row, key, second = fake.place
+    monkeypatch.setitem(row, key, int(seconds * second))
 
 
 def test_a_screen_starts_where_the_server_saw_it_stop(room, fake, server, monkeypatch):
@@ -308,8 +309,7 @@ def test_the_place_goes_back_every_ten_seconds_and_at_pause_and_stop(room, fake,
     screen.says("idle")
     until(lambda: fake.heard()[-1] == ("Stopped", 328.0, False))
     assert len(fake.heard()) == 6
-    plays = {body["PlaySessionId"] for _m, path, _q, _h, body in fake.asked if path.startswith("/Sessions/Playing")}
-    assert len(plays) == 1
+    assert len(fake.plays()) == 1
 
 
 def test_the_end_is_told_once_and_the_server_decides_what_played_means(room, fake, server):
@@ -379,7 +379,7 @@ def test_nothing_is_prepared_for_a_phone_that_cannot_open_it(room, fake, server,
 
 
 def test_a_phone_is_told_so_when_the_file_is_not_for_browsers(room, fake, server, monkeypatch):
-    monkeypatch.setitem(fake.said["film"]["Items"][0]["MediaSources"][0], "Container", "avi")
+    monkeypatch.setitem(*fake.file, "avi")
     reply, raw = room.get(f"/api/media/{room.add(server, fake)}?preview=1")
     assert reply.status == 415 and "Play it on a screen" in json.loads(raw)["error"]
 
@@ -430,6 +430,7 @@ def test_an_end_far_too_early_is_a_lost_server_and_nothing_else_starts(room, fak
     room.get(f"/api/media/{item}", Range="bytes=0-9")
     screen.says("playing", 100)
     screen.says("playing", 112, after=12)
+    assert screen.told["lost"] == ""
     said = screen.says("ended", 120)
     assert said["state"] == "error" and "media server stopped answering" in said["error"] and said["item"] == item
     until(lambda: fake.heard()[-1] == ("Stopped", 112.0, False))
@@ -443,6 +444,7 @@ def test_a_server_that_is_off_gives_a_sentence_not_a_film(room, fake, server, mo
     reply, data = room.get(f"/api/media/{item}")
     assert reply.status == 503 and "not answering" in json.loads(data)["error"]
     assert "media server stopped answering" in screen.says("error")["error"]
+    assert screen.told["lost"] == server_film_play.LOST     # so the screen can say it too
     fake.switch(on=True)
     assert room.get(f"/api/media/{item}", Range="bytes=0-9")[0].status == 206
 
@@ -452,7 +454,7 @@ def test_direct_play_cut_short_is_a_fault_not_an_end(room, fake, server, film, m
     item, sent = room.add(server, fake), []
 
     def odd(handler):
-        if handler.path.partition("?")[0].endswith("/stream"):
+        if handler.path.partition("?")[0] == fake.film_path:
             sent.append(handler.path)
             if len(sent) > 2:
                 handler.connection.shutdown(2)
@@ -481,7 +483,7 @@ def test_only_the_bytes_that_were_asked_for_are_taken(room, fake, server, film, 
     item = room.add(server, fake)
 
     def odd(handler):
-        if not handler.path.partition("?")[0].endswith("/stream"):
+        if not handler.path.partition("?")[0] == fake.film_path:
             return False
         reply = {"whole": (200, film, {}), "elsewhere": (206, film[5:6], {"Content-Range": f"bytes 5-5/{len(film)}"}),
                  "short": (206, b"", {"Content-Range": f"bytes 0-0/{len(film)}"})}[answer]
@@ -544,7 +546,7 @@ def test_a_conversion_whose_server_is_lost_does_not_look_finished(room, fake, se
     item, served = room.add(server, fake), []
 
     def odd(handler):
-        if handler.path.partition("?")[0].endswith("/stream"):
+        if handler.path.partition("?")[0] == fake.film_path:
             served.append(1)
             if len(served) > 4:
                 handler.connection.shutdown(2)
@@ -587,6 +589,26 @@ def test_the_servers_subtitles_are_offered_and_shown(room, fake, server):
 
 
 # -- who may, and what is never told ---------------------------------------------------------------
+@pytest.mark.parametrize("codec, sent", [
+    ("vtt", b"WEBVTT\n\n00:02.000 --> 00:04.000\nFirst\n"),
+    ("ass", b"[Events]\nFormat: Layer, Start, End, Style, Text\nDialogue: 0,0:00:02.00,0:00:04.00,Default,{\\an8}First\n")])
+def test_plex_sends_a_subtitle_file_as_it_lies_there(room, film, monkeypatch, codec, sent):
+    plex = server_of("plex")
+    plex.bytes = film
+    try:
+        track = next(stream for stream in plex.file[0]["Stream"] if stream["streamType"] == 3)
+        monkeypatch.setitem(track, "codec", codec)
+        inside = next(stream for stream in plex.file[0]["Stream"] if stream["streamType"] == 3 and stream is not track)
+        monkeypatch.delitem(inside, "key")      # one inside the film, which it hands to nobody
+        plex.words[track["id"]] = sent
+        item = room.add(room.connect(plex), plex)
+        rows = words(room, item, subtitles="list")
+        assert f"in{track['id']}" in str(rows) and f"in{inside['id']}" not in str(rows)
+        assert "First" in str(words(room, item, subtitles=f"in{track['id']}"))
+    finally:
+        plex.close()
+
+
 def test_guests_who_may_only_look_browse_but_neither_add_nor_play(room, fake, server):
     item = room.add(server, fake)
     screen = room.screen()
@@ -604,7 +626,7 @@ def test_guests_who_may_only_look_browse_but_neither_add_nor_play(room, fake, se
         "words": room.get(f"/api/media/{item}?subtitles=list")[0].status}
     assert refused == dict.fromkeys(refused, 403)
     assert room.ask("/api/servers/queue", {"server": server, "film": fake.film}, room.owner)[0] == 200
-    assert not [path for _m, path, *_rest in fake.asked if path.startswith("/Videos/")]
+    assert not [path for _m, path, *_rest in fake.asked if path.startswith(fake.ROOM_READS)]
 
 
 def test_the_sign_in_and_the_address_stay_in_the_room(room, fake, server, caplog, started, tmp_path):
@@ -624,8 +646,8 @@ def test_the_sign_in_and_the_address_stay_in_the_room(room, fake, server, caplog
         for name in names:
             if name != "media-servers.json":
                 assert TOKEN.encode() not in (Path(folder) / name).read_bytes()
-    assert all(TOKEN in headers["Authorization"] and TOKEN not in path + str(query)
-               for _m, path, query, headers, _b in fake.asked if path.startswith(("/Videos/", "/Sessions/Playing")))
+    assert all(fake.token_of(headers) == TOKEN and TOKEN not in path + str(query)
+               for _m, path, query, headers, _b in fake.asked if path.startswith((fake.ROOM_READS, fake.ROOM_TELLS)))
 
 
 # -- everything else that meets such an item ----------------------------------------------------------
@@ -647,7 +669,7 @@ def test_a_tv_that_cannot_play_it_is_sent_nothing_and_the_guest_reads_why(room, 
     tv = room.host.owner._port = Tv()
     monkeypatch.setattr(room.host, "_portal_upload_target", lambda: {"target_id": "a" * 64})
     status, answer = room.ask("/api/action", {"action": "queue_play", "id": item, "cast_target": "a" * 64})
-    assert status == 409 and "room screen" in answer["error"] and "Play on a TV app" in answer["error"]
+    assert status == 409 and "room screen" in answer["error"] and "server's own app" in answer["error"]
     assert tv.calls == [] and room.host.now_playing is None
 
 
@@ -790,7 +812,7 @@ def test_a_server_that_is_off_or_removed_starts_nothing_on_the_tv(room, fake, se
 @pytest.mark.parametrize("change", ["file", "music_autogain", "auto_crop", "auto_deinterlace"])
 def test_what_a_tv_cannot_be_sent_is_refused_before_it_hears_of_it(room, fake, server, tv, monkeypatch, change):
     if change == "file":
-        monkeypatch.setitem(fake.said["film"]["Items"][0]["MediaSources"][0], "Container", "avi")
+        monkeypatch.setitem(*fake.file, "avi")
     else:
         room.host.cfg[change] = True
     item = room.add(server, fake)

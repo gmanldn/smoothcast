@@ -23,7 +23,7 @@ _FILM = re.compile(r"[0-9A-Za-z-]{1,64}")
 
 CAST = frozenset({".mp4", ".mov", ".mkv", ".webm"})   # what the caster reads without a file (streamer.MESH_STREAM_SUFFIXES)
 NOT_AS_IT_ARRIVES = ("A TV cannot be sent this kind of file from the home's media server; play it on a room screen, "
-                     "or use Play on a TV app.")
+                     "or in the server's own app.")
 NEEDS_THE_FILE = ("Music autogain, cropping black bars and deinterlacing need the film's file on this computer; switch them "
                   "off to send a film from the home's media server to the TV, or play it on a room screen.")
 
@@ -36,7 +36,7 @@ def refusal(path: object, port: object = None, where: str = "The chosen TV or sp
         if Path(str(path)).suffix not in CAST:
             return NOT_AS_IT_ARRIVES
         return NEEDS_THE_FILE if cfg and _needs_file(cfg) else ""
-    return f"{where} cannot play a film from the home's media server; play it on a room screen, or use Play on a TV app."
+    return f"{where} cannot play a film from the home's media server; play it on a room screen, or in the server's own app."
 
 
 def _needs_file(cfg: dict) -> bool:

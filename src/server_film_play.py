@@ -418,9 +418,10 @@ class Subtitles(film_subtitles.FilmSubtitles):
         raise film_subtitles.SubtitlesUnavailable("The home's media server gives these subtitles as words only")
 
     def _fetch(self, path: str, track: str) -> bytes:
-        if track not in {f"in{w.number}" for w in _said(lambda: self._films.words(path))}:
+        form = {f"in{w.number}": w.form for w in _said(lambda: self._films.words(path))}.get(track)
+        if form is None:
             raise film_subtitles.SubtitlesUnavailable("The film has no such subtitle")
-        rows = film_subtitles.cue_rows(_said(lambda: self._films.srt(path, int(track[2:]))), "subrip")
+        rows = film_subtitles.cue_rows(_said(lambda: self._films.srt(path, int(track[2:]))), form)
         if not rows:
             raise film_subtitles.SubtitlesUnavailable("This subtitle has no lines that can be shown")
         return json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")

@@ -17,9 +17,6 @@ TICKS = 10_000_000
 DEFAULT_PORT = 8096
 ACTIONS = {"pause": "Pause", "resume": "Unpause", "stop": "Stop", "next": "NextTrack"}
 _PART = re.compile(r"[0-9A-Za-z_-]{1,64}")
-_CONTAINERS = {"mp4": ".mp4", "m4v": ".mp4", "mov": ".mov", "mkv": ".mkv", "matroska": ".mkv", "webm": ".webm",
-               "avi": ".avi", "ts": ".ts", "mpegts": ".ts", "m2ts": ".ts", "wmv": ".wmv", "asf": ".wmv",
-               "flv": ".flv", "mpg": ".mpg", "mpeg": ".mpg", "vob": ".mpg", "3gp": ".3gp", "ogv": ".ogv", "ogg": ".ogv"}
 _KINDS = {"Movie": "film", "Episode": "episode", "Series": "show"}
 
 
@@ -42,9 +39,14 @@ def _post(server: Server, path: str, body: dict | None = None, **query: Any) -> 
 # -- signing in ------------------------------------------------------------------------------------
 def identify(base: str) -> tuple[str, str]:
     """``(kind, name)`` of the server at *base*."""
-    info = web.call_json(base, "GET", "/System/Info/Public")
+    try:
+        info = web.call_json(base, "GET", "/System/Info/Public")
+    except ServerError as exc:
+        if exc.down or exc.status == 400:
+            raise
+        info = None
     if not isinstance(info, dict) or not info.get("Id") or not info.get("Version"):
-        raise ServerError("That address answered, but not as Jellyfin or Emby does.")
+        raise ServerError("That address answered, but not as Jellyfin or Emby does. If it is a Plex server, choose Plex.")
     kind = "jellyfin" if str(info.get("ProductName") or "").startswith("Jellyfin") else "emby"
     return kind, web.text(info.get("ServerName"), 60) or kind.title()
 
@@ -169,8 +171,7 @@ def copy(server: Server, ident: str) -> Copy:
     found, row = _one(server, ident)
     parts = row.get("MediaSources")
     part = parts[0] if isinstance(parts, list) and parts and isinstance(parts[0], dict) else {}
-    names = str(part.get("Container") or "").lower().split(",")
-    suffix = next((_CONTAINERS[name] for name in names if name in _CONTAINERS), "")
+    suffix = web.suffix(str(part.get("Container") or ""))
     if not suffix or not _PART.fullmatch(str(part.get("Id"))):
         raise ServerError("SmoothCast cannot play this file. Use Play on a TV app to start it on one of that server's own apps.",
                           status=415)

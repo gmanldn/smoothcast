@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 import cache_privacy
 import media_servers_jellyfin
+import media_servers_plex
 import media_servers_http as web
 import paths
 import task_runtime
@@ -39,7 +40,8 @@ CODE_SECONDS = 600.0
 START_SECONDS = 45.0                            # a TV app may take this long to report a film it was sent
 MAX_POSTERS = 64
 MAX_STARTED = 32
-CLIENTS: dict[str, Any] = {"jellyfin": media_servers_jellyfin, "emby": media_servers_jellyfin}
+CLIENTS: dict[str, Any] = {"jellyfin": media_servers_jellyfin, "emby": media_servers_jellyfin,
+                           "plex": media_servers_plex}
 LISTS = ("latest", "unfinished", "everything")
 ACTIONS = ("pause", "resume", "seek", "stop", "next")
 
@@ -119,6 +121,17 @@ class MediaServers:
             self._keep(base, kind, title, device, CLIENTS[kind].sign_in(base, device, name.strip(), password))
         self._wait(self._submit(work, 2 * DEADLINE), 2 * DEADLINE)
 
+    def add_plex(self, typed: object, token: object) -> None:
+        """With the token of a Plex account, or with none where the server lets this computer in by itself."""
+        if not isinstance(token, str):
+            raise ServerError("Paste the server's token, or leave it empty.", status=400)
+        base, device = self._new(typed, media_servers_plex.DEFAULT_PORT), secrets.token_hex(16)
+
+        def work() -> None:
+            title, kept = media_servers_plex.sign_in(base, device, token.strip())
+            self._keep(base, "plex", title, device, ("", kept))
+        self._wait(self._submit(work, 2 * DEADLINE), 2 * DEADLINE)
+
     def quick_start(self, typed: object) -> tuple[str, str]:
         """``(ticket, code)``: the host types the code into an app already signed in to that server."""
         base, device = self._new(typed), secrets.token_hex(16)
@@ -157,8 +170,8 @@ class MediaServers:
             self._started = {key: row for key, row in self._started.items() if key[0] != server.id}
         self._submit(lambda: _quietly(CLIENTS[server.kind].sign_out, server))   # nobody waits for it
 
-    def _new(self, typed: object) -> str:
-        base = web.address(typed, media_servers_jellyfin.DEFAULT_PORT)
+    def _new(self, typed: object, port: int = media_servers_jellyfin.DEFAULT_PORT) -> str:
+        base = web.address(typed, port)
         if len(self.servers()) >= MAX_SERVERS and all(s.base != base for s in self.servers()):
             raise ServerError(f"This room can hold {MAX_SERVERS} servers. Remove one first.", status=409)
         return base

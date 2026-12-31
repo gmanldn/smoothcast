@@ -119,7 +119,9 @@ def settings(handler, body: dict) -> None:
     servers, op = service(handler.server), body.get("op", "list")
     extra: dict = {}
     try:
-        if op == "add":
+        if op == "add" and body.get("kind") == "plex":
+            servers.add_plex(body.get("address"), body.get("password"))
+        elif op == "add":
             servers.add(body.get("address"), body.get("name"), body.get("password"))
         elif op == "code":
             extra["ticket"], extra["code"] = servers.quick_start(body.get("address"))

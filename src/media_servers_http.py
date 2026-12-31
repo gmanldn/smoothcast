@@ -23,6 +23,9 @@ MAX_JSON = 2 * 1024 * 1024
 MAX_IMAGE = 1024 * 1024
 ID = re.compile(r"[0-9A-Za-z-]{1,64}")
 _RANGE = re.compile(r"bytes (\d{1,18})-(\d{1,18})/(\d{1,18})")
+_CONTAINERS = {"mp4": ".mp4", "m4v": ".mp4", "mov": ".mov", "mkv": ".mkv", "matroska": ".mkv", "webm": ".webm",
+               "avi": ".avi", "ts": ".ts", "mpegts": ".ts", "m2ts": ".ts", "wmv": ".wmv", "asf": ".wmv",
+               "flv": ".flv", "mpg": ".mpg", "mpeg": ".mpg", "vob": ".mpg", "3gp": ".3gp", "ogv": ".ogv", "ogg": ".ogv"}
 _IMAGES = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"))
 
 
@@ -84,6 +87,7 @@ class Words:
     default: bool = False
     forced: bool = False
     hearing: bool = False
+    form: str = "subrip"                        # or ass, webvtt
 
 
 @dataclass(frozen=True)
@@ -227,6 +231,11 @@ def film_id(value: object) -> str:
 def text(value: object, limit: int = 200) -> str:
     """One printable line out of a server's answer."""
     return "".join(c if c.isprintable() else " " for c in value).strip()[:limit] if isinstance(value, str) else ""
+
+
+def suffix(container: str) -> str:
+    """The file ending for what a server calls a container; "" when the room cannot read it."""
+    return next((_CONTAINERS[name] for name in container.lower().split(",") if name in _CONTAINERS), "")
 
 
 def number(value: object) -> int | None:
