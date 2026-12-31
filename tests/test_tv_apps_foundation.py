@@ -173,3 +173,22 @@ def test_an_import_that_fails_part_way_changes_nothing(store):
     with pytest.raises(sqlite3.IntegrityError):
         store.put_plays(ana.id, [Play("one", 5.0), Play(None, 5.0)])
     assert store.plays(ana.id) == {}
+
+
+def test_a_transaction_lands_whole_or_not_at_all_and_keeps_others_out(store, tmp_path):
+    ana = store.ensure_user("Ana")
+    mark = "INSERT INTO plays(user_id,item,position) VALUES (?,?,?)"
+    with pytest.raises(sqlite3.IntegrityError), store.transaction() as db:
+        db.execute(mark, (ana.id, "one", 5.0))
+        db.execute(mark, (ana.id, "one", 6.0))
+    assert store.plays(ana.id) == {}
+    path = store._db.execute("PRAGMA database_list").fetchone()[2]
+    other = sqlite3.connect(path, timeout=0)
+    try:
+        with store.transaction() as db:
+            db.execute(mark, (ana.id, "one", 5.0))
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                other.execute("DELETE FROM plays")
+        assert other.execute("SELECT position FROM plays").fetchall() == [(5.0,)]
+    finally:
+        other.close()

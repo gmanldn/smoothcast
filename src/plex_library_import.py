@@ -366,7 +366,8 @@ def _account_for(made: Plan, facts: dict[str, list[Fact]], rows: dict[str, dict]
     """Fill in what arrives, and name everything that does not."""
     report = made.report
     for uid, mine in facts.items():
-        said_before = _told(made.store, uid)
+        with made.store.transaction(write=False) as db:
+            said_before = _told(db, uid)
         plays, incoming = made.store.plays(uid), made.incoming[uid]
         after = {key: merge(plays.get(key), said, said_before.get(key), key) for key, said in incoming.items()}
         report["changes"] += sum(_changed(plays.get(key), play) for key, play in after.items())
@@ -419,7 +420,8 @@ def _lost(fact: Fact, amounts: dict[str, int], incoming: dict[str, Incoming], af
 
 
 def _plan_lists(made: Plan, found: plex.PlexLibrary, finder: _Finder, people: dict[int, dict]) -> None:
-    kept = _kept_lists(made.store)
+    with made.store.transaction(write=False) as db:
+        kept = _kept_lists(db)
     for one in found.lists:
         person = people.get(one.account, {}) if one.account is not None else {}
         what = "playlist" if one.kind == plex.PLAYLIST else "collection"
@@ -485,19 +487,20 @@ def _edited(row: dict[str, str] | None) -> bool:
     return row is not None and row["said"] != json.dumps([row["name"], row["entries"]])
 
 
-def _kept_lists(store: Store) -> dict[str, dict[str, str]]:
+def _kept_lists(db: sqlite3.Connection) -> dict[str, dict[str, str]]:
     columns = ("user_id", "kind", "name", "entries", "said")
-    with store._lock:
-        if not _has_table(store._db, "lists"):
-            return {}
-        return {number: dict(zip(columns, row)) for number, *row in
-                store._db.execute(f"SELECT id,{','.join(columns)} FROM lists")}
+    if not _has_table(db, "lists"):
+        return {}
+    return {number: dict(zip(columns, row)) for number, *row in
+            db.execute(f"SELECT id,{','.join(columns)} FROM lists")}
 
 
 def lists(store: Store, uid: str) -> list[HouseList]:
     """This person's playlists and the house's collections, by name."""
+    with store.transaction(write=False) as db:
+        kept = _kept_lists(db)
     return sorted((HouseList(number, row["user_id"], row["kind"], row["name"], tuple(json.loads(row["entries"])))
-                   for number, row in _kept_lists(store).items() if row["user_id"] in ("", uid)),
+                   for number, row in kept.items() if row["user_id"] in ("", uid)),
                   key=lambda one: (one.kind, one.name.casefold(), one.id))
 
 
@@ -508,10 +511,9 @@ def _date(at: float) -> str | None:
 # -- writing -------------------------------------------------------------
 @contextlib.contextmanager
 def _transaction(store: Store) -> Iterator[sqlite3.Connection]:
-    """All of an import or none of it. The store's own methods each commit, so they cannot be used inside."""
+    """All of an import or none of it."""
     try:
-        with store._lock, store._db as db:      # commits at the end, rolls back on any error
-            db.execute("BEGIN IMMEDIATE")
+        with store.transaction() as db:
             yield db
     except sqlite3.OperationalError as exc:
         raise PlexLibraryError(f"Nothing was changed: the house's records could not be written ({exc})") from exc
@@ -521,11 +523,10 @@ def _has_table(db: sqlite3.Connection, name: str) -> bool:
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
-def _told(store: Store, uid: str) -> dict[str, str]:
-    with store._lock:
-        if not _has_table(store._db, "plex_seen"):
-            return {}
-        return dict(store._db.execute("SELECT item, said FROM plex_seen WHERE user_id=?", (uid,)))
+def _told(db: sqlite3.Connection, uid: str) -> dict[str, str]:
+    if not _has_table(db, "plex_seen"):
+        return {}
+    return dict(db.execute("SELECT item, said FROM plex_seen WHERE user_id=?", (uid,)))
 
 
 class _Nothing(Exception):
@@ -569,7 +570,7 @@ def _changes(made: Plan, db: sqlite3.Connection, now: float) -> list[Change]:
                 raise PlexLibraryError("Nothing was changed: this house has as many people as it can hold")
             changes.append(("users", (uid,), None, {"name": name, "folded": name.casefold(), "created": now,
                                                     "seen": now}))
-        plays, told = made.store.plays(uid), _told(made.store, uid)
+        plays, told = made.store.plays(uid), _told(db, uid)
         for key, said in incoming.items():
             local, before = plays.get(key), told.get(key)
             after = merge(local, said, before, key)
@@ -583,7 +584,7 @@ def _changes(made: Plan, db: sqlite3.Connection, now: float) -> list[Change]:
                 changes.append(("plex_seen", (uid, key),
                                 None if before is None else {"rating": json.loads(before)[4], "said": before},
                                 {"rating": said.rating, "said": said.said}))
-    kept = _kept_lists(made.store)
+    kept = _kept_lists(db)
     for one in made.lists:
         now_, then = _list_row(one), kept.get(one.id)
         if now_ != then and not _edited(then):
@@ -615,10 +616,10 @@ def _where(table: str) -> str:
 # -- undoing -------------------------------------------------------------
 def receipts(store: Store) -> list[Receipt]:
     """Imports that can still be undone, newest first."""
-    with store._lock:
-        if not _has_table(store._db, "plex_imports"):
+    with store.transaction(write=False) as db:
+        if not _has_table(db, "plex_imports"):
             return []
-        rows = store._db.execute("SELECT id, at, changes FROM plex_imports ORDER BY at DESC, rowid DESC").fetchall()
+        rows = db.execute("SELECT id, at, changes FROM plex_imports ORDER BY at DESC, rowid DESC").fetchall()
     return [Receipt(number, at, json.loads(zlib.decompress(changes))["changed"], store) for number, at, changes in rows]
 
 

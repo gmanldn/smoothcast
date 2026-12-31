@@ -5,12 +5,14 @@ library's content key, so a renamed or moved film keeps its place.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
+import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -80,6 +82,16 @@ class Store:
     def close(self) -> None:
         with self._lock:
             self._db.close()
+
+    @contextlib.contextmanager
+    def transaction(self, *, write: bool = True) -> Iterator[sqlite3.Connection]:
+        """Several statements as one: all of them land or none, and nobody else changes anything between.
+
+        Inside, change things only through the connection given: this class's own writing methods commit.
+        """
+        with self._lock, self._db as db:         # commits at the end, rolls back on any error
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield db
 
     # -- meta ------------------------------------------------------------
     def meta(self, key: str, make: Callable[[], str]) -> str:
