@@ -31,6 +31,8 @@ Rules for new or changed connections:
 | `src/library_index.py` | library index v1 | 5 s (`connect_bounded` background) | busy_timeout=5000 |
 | `src/library_index_v2.py` | library index v2 | 5 s | `sqlite_busy.connect_bounded("background")` |
 | `src/importers.py` | foreign DB import | default | read-only |
+| `src/plex_library_db.py` | copy of a Plex library | 5 s (`connect_bounded` background) | original opened `mode=ro&immutable=1`; pending WAL/journal is merged only on a private temporary copy |
+| `src/plex_library_import.py` | local library index, read for matching | 5 s (`connect_bounded` background) | `mode=ro`; writes go through `tv_apps_store`'s connection in one transaction |
 | `src/diagnostics.py` | diagnostics probe | default | read-only / :memory: |
 | `src/sqlite_busy.py` | shared bounded connect helper | named budget | adopted per owner |
 | `src/sqlite_backup.py` | backup/verify/restore | 5 s | read-only source; restore moves the damaged db aside, never deletes |
