@@ -20,7 +20,9 @@ HTML = (
     '</div></div>'
 )
 
-_SHOWN = ":root:has(#floatBar:not([hidden]))"
+# ":not(#_)" matches everything and adds the weight of one id, so these offsets still beat
+# the settings sections' own two-id scroll margin (#10333).
+_SHOWN = ":root[data-sc-float]:not(#_)"
 
 CSS = (
     r"""
@@ -31,7 +33,7 @@ CSS = (
 #floatBar>[data-float-peer]{align-items:center;box-sizing:border-box;max-width:calc(100% - 16px);padding-inline-start:var(--sc-space-md)}
 #floatBar [data-float-peer]>*{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
 #floatBar a{display:inline-block;box-sizing:border-box;min-height:44px;line-height:44px;padding:0 var(--sc-space-md);flex:0 1 auto}
-:root:has(#dashboard[hidden]) #floatBar{display:none}
+:root:not([data-sc-room]) #floatBar{display:none}
 @media(min-width:1100px){#floatBar{margin-inline-start:136px}}
 @media print{#floatBar{display:none}}
 """

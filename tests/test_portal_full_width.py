@@ -161,7 +161,7 @@ def test_audio_reference_console_rendered_geometry(width, height, theme):
     for ident in ("audioShaping", "audioShapingRest"):
         panel = panel.replace(f'id="{ident}" hidden', f'id="{ident}"')
     panel = panel.replace('id="audioShapingGuest"', 'id="audioShapingGuest" hidden')
-    markup = ('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">'
+    markup = ('<!doctype html><html data-sc-room data-sc-pane="audioPanel"><meta name="viewport" content="width=device-width, initial-scale=1">'
               f'<style>{css}</style><main><div id="dashboard" data-room-blade="audioPanel">'
               f'{panel}</div></main>')
     with sync_playwright() as pw:

@@ -1407,6 +1407,37 @@ def _touch(session, kind, x=None, y=None):
 
 
 @pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_dragging_in_a_long_queue_has_no_long_task():
+    """Issues 9370 and 10333: no task over 50 ms while dragging through 200 items as the room updates."""
+    from playwright.sync_api import sync_playwright
+
+    rig = _RealQueueRig([f"/private/song{i}.mp3" for i in range(200)])
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = _reorder_page(browser, rig, 1280)
+            x, y = _centre(page.locator("#queue [data-queue-id]").nth(1).locator(".queue-position"))
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x, y + 10, steps=3)
+            page.wait_for_function("() => document.querySelector('#queue').dataset.dragging === 'true'")
+            page.evaluate("""() => { window.longTasks = []; new PerformanceObserver(list =>
+                window.longTasks.push(...list.getEntries().map(e => e.duration))).observe({type: 'longtask'}) }""")
+            for step in range(1, 30):
+                # What a room update does: rewrite one connected label.
+                page.evaluate("step => { document.getElementById('nowDetails').textContent = 'Update ' + step }", step)
+                page.mouse.move(x, y + step * 12)
+            page.wait_for_timeout(300)
+            assert page.locator("#queue").get_attribute("data-dragging") == "true"
+            worst = max(page.evaluate("window.longTasks"), default=0)
+            page.keyboard.press("Escape")
+            page.mouse.up()
+            assert worst <= 50, worst
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
 @pytest.mark.parametrize("pointer", ("mouse", "touch", "keyboard"))
 def test_row_five_moves_to_position_two_with_every_pointer(pointer):
     """Issue 9370: Up Next reorders by mouse, by touch at 375 px and by keyboard alone."""

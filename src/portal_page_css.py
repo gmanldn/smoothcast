@@ -375,7 +375,7 @@ input[type="range"]{accent-color:var(--accent);background:transparent;border:0;p
 @media(min-width:520px){#playback .actions button[data-action="play_pause"]{flex-basis:auto;flex-grow:2}}
 .invite{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:center;max-width:660px;margin:0 auto 14px;padding:18px 20px}
 #login:not([hidden])~.invite{margin-top:var(--sc-space-xs)}
-body:has(#dashboard:not([hidden])) .invite{max-width:none}
+:root[data-sc-room] .invite{max-width:none}
 .invite h2{margin:0 0 var(--sc-space-xs);font-size:1.15rem}
 .invite-how{margin:0 0 var(--sc-space-xs);color:var(--text)}
 .invite .room-link{border-top:0;margin-top:10px;padding-top:0}
@@ -496,7 +496,7 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #homePanel .home-card{padding:var(--sc-space-md);background:var(--card)}
 #homePanel .home-card summary{cursor:pointer;min-height:32px;font-weight:650}
 #homePanel #castEntry{padding:0;margin-top:0;background:transparent;border:0}
-body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePanel"])) #roomInvite{display:none}
+:root[data-sc-room][data-sc-pane]:not([data-sc-pane="homePanel"]) #roomInvite{display:none}
 @media(min-width:720px){#homePanel .home-actions{grid-template-columns:repeat(4,minmax(0,1fr))}}
 /* GTK parity (ticket 708): the Now Playing card is the same hero card as the desktop app. */
 #playback{padding:var(--sc-space-xl);background-image:linear-gradient(160deg,color-mix(in srgb,var(--accent) 10%,transparent),transparent 48%)}
@@ -625,8 +625,8 @@ header.app-bar::after{content:"";position:absolute;inset:auto 0 0;height:1px;bac
 .home-btn svg{width:18px;height:18px}
 .home-btn:hover{filter:none;border-color:var(--accent);background:var(--tint)}
 /* Now Playing is already on screen in the Live pane; the chip is the way back from the others. */
-body:has(#dashboard:not([data-room-blade])) #barNow,body:has(#dashboard[data-room-blade="homePanel"]) #barNow{display:none}
-body:has(#dashboard:not([hidden])) .site-intro{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+:root:not([data-sc-pane]) #barNow,:root[data-sc-pane="homePanel"] #barNow{display:none}
+:root[data-sc-room] .site-intro{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(max-width:560px){.brand h1{display:block;font-size:1.02rem}.brand .sc-version{font-size:.58rem;overflow-wrap:normal}.home-btn{min-height:44px;width:44px;padding:0;justify-content:center}.home-btn span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.bar-now{max-width:34vw;min-height:44px}}
 /* Section tabs: one segmented control. */
 #dashboard nav{justify-self:start;max-width:100%;margin:var(--sc-space-sm) 0 2px;padding:5px;gap:2px;border:var(--hair);border-radius:var(--sc-radius-pill);background:var(--card);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);scrollbar-width:none}

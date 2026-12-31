@@ -10,6 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import portal
+import portal_page_facts_js
 
 
 def test_live_pane_margin_reset_spares_dialogs():
@@ -32,6 +33,7 @@ def test_browser_live_pane_dialogs_open_centred():
             page.route("**/*", lambda route: route.abort())
             page.set_content(markup)
             page.evaluate("document.getElementById('dashboard').hidden=false")
+            page.evaluate(portal_page_facts_js.SCRIPT)  # the markup above has no page script
             for dialog in ("subtitlesDialog", "pictureDialog"):
                 page.evaluate("id=>document.getElementById(id).showModal()", dialog)
                 box = page.locator(f"#{dialog}").bounding_box()

@@ -4,18 +4,19 @@
 # header, navigation, notices and scroll offsets) share --bar-h. Desktop
 # does not grow to accommodate a branding or status-control change.
 # Below 560px the two header rows need 46 + 4 + 48 px, not 112 (#9626).
+# The page's state comes from portal_page_facts_js, never :has() on the root (#10333).
 MASTHEAD_HEIGHT_CSS = r"""
-:root:has(#appBar){--bar-h:92px}
-@media(max-width:760px){:root:has(#appBar){--bar-h:92px}}
-@media(max-width:560px){:root:has(#appBar){--bar-h:76px}}
+:root{--bar-h:92px}
+@media(max-width:760px){:root{--bar-h:92px}}
+@media(max-width:560px){:root{--bar-h:76px}}
 @media(max-width:960px){
- :root:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden])){--bar-h:112px}
+ :root[data-sc-chips]{--bar-h:112px}
 }
 @media(min-width:560.02px) and (max-width:760px){
- :root:has(#appBar #barNow:not([hidden])):not(:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden]))){--bar-h:112px}
+ :root[data-sc-now]:not([data-sc-chips]){--bar-h:112px}
 }
 @media(max-width:560px){
- :root:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden])),:root:has(#appBar #barNow:not([hidden])){--bar-h:100px}
+ :root[data-sc-chips],:root[data-sc-now]{--bar-h:100px}
 }
 """
 
