@@ -138,7 +138,7 @@ def _wanted(request: web.Request) -> dict[str, Any]:
 def choose_tracks(service: Any, user_id: str, item: Item, found: tv_apps_media.Media,
                   body: dict[str, Any]) -> tuple[int | None, int | None]:
     """What the app asked for, else what this person last used here, else the house's languages, else the file's."""
-    kept = service.store.play(user_id, item.id)
+    kept = service.store.play(user_id, item.saved_as)
     prefs = language_prefs.load(str(found.path) if found.path else None)
     sound = [_Speech(t.index, t.info.get("Language", ""), t.info["IsDefault"], t.info.get("Title", ""))
              for t in found.tracks if t.kind == "Audio"]
