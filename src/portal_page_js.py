@@ -5493,10 +5493,18 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   }
   // The recognised film the person typed goes above the video results. It moves
   // once per query, never from under the pointer and never past video rows in use.
+  // A compact set of TV and book identities is useful as a whole, not a choice
+  // between media kinds. Long lists still start collapsed as before.
+  function compactCrossMedia(records){
+    if(!Array.isArray(records))return false;
+    const count=kind=>records.filter(work=>work?.kind===kind&&typeof work.title==="string"&&work.title.trim()&&work.title.length<=200).length;
+    const shows=count("show"),books=count("book");
+    return shows>0&&shows<=3&&books>0&&books<=3;
+  }
   function placeWorks(records){
     const videoPanel=$("youtubeResultsPanel"),videos=$("youtubeResults"),query=input.value.trim();
     if(!videoPanel||!videos||!workBox||worksHeld||workBox.nextSibling===videoPanel
-      ||!Array.isArray(records)||!records.some(work=>filmTitleHit(work,query)))return;
+      ||!Array.isArray(records)||(!compactCrossMedia(records)&&!records.some(work=>filmTitleHit(work,query))))return;
     worksHeld=panel.matches(":hover")
       ||Boolean(videos.children.length&&(videoPanel.matches(":hover")||videos.contains(document.activeElement)));
     if(!worksHeld)videoPanel.before(workBox);
@@ -5553,8 +5561,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       group._workSignature=groupSignature;
       group.className="find-work-group";group.dataset.kind=kind;head.dataset.findAnchor="work-group:"+kind;
       group.dataset.hasWorks=String(Boolean(entries.length));
-      // Long Music and Books lists start closed; the count stays on the summary.
-      group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&kind!=="book";
+      // Long Music and Books lists start closed. A small TV/book result set
+      // exposes both interpretations, but never overrides a reader's choice.
+      group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&(kind!=="book"||compactCrossMedia(records));
       const note=observed==="searched"?(entries.length?"":" · no matches"):
         observed==="partial"?" · partial coverage":observed==="unavailable"?" · live lookup unavailable":searched?" · live lookup not checked":"";
       head.className="find-group-head";head.textContent=label+" · recognised works ("+entries.length+")"+note;

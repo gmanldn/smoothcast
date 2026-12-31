@@ -248,8 +248,7 @@ def test_smartfind_keeps_book_and_tv_works_without_magnet_results(find):
     for kind, title in (("show", "Strike"), ("book", "The Running Grave")):
         group = catalogue.locator(f"details[data-kind={kind}]")
         expect(group.locator("li.queue-item")).to_have_count(1)
-        if not _open(page, kind):
-            group.locator(":scope > summary").click()
+        assert _open(page, kind), "compact TV and book results must both be expanded"
         row = group.locator("li.queue-item")
         expect(row).to_be_visible()
         expect(row).to_contain_text(title)
@@ -259,5 +258,6 @@ def test_smartfind_keeps_book_and_tv_works_without_magnet_results(find):
     expect(page.locator("#youtubeResults li").first).to_be_visible()
     expect(page.locator("#findInput")).to_have_value(query)
     assert submitted == [query], "multiple work identities must not trigger a replacement query"
+    assert _leads(page), "compact recognised works should lead unrelated YouTube results"
     assert catalogue.evaluate(
         "el => !document.getElementById('magnetResultsPanel').contains(el)")
