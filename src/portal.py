@@ -1797,7 +1797,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _secure(self) -> bool:
         """Whether this request came over HTTPS."""
-        secure = self.server.secure
+        secure = getattr(getattr(self, "server", None), "secure", None)
         return secure is not None and secure.carries(self.connection)
 
     def _cookie_name(self) -> str:
