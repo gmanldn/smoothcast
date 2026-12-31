@@ -539,6 +539,8 @@ def _find_store_titles(name, kind, fetch, cancelled):
         about = row.get("description")
         if find_query.names_work(name, title, creator, about[:4000] if isinstance(about, str) else ""):
             entry["query_match"] = True  # named by title plus creator or subject words
+        if isinstance(about, str) and about:
+            entry["about"] = about[:4000]  # internal relation evidence; never projected to the portal
         out.append(entry)
     return out
 

@@ -8,6 +8,7 @@ contacts a source or claims the isolation launcher is secure.
 """
 from __future__ import annotations
 
+import os
 import sys
 
 LABELS = {"youtube": "YouTube", "magnet": "BitTorrent magnets"}
@@ -99,6 +100,28 @@ def rows(readiness: dict, *, running: dict | None = None, platform: str | None =
         out.append({"kind": kind, "label": LABELS[kind], "status": status,
                     "summary": summary, "repair": steps})
     return out
+
+
+def download_tools_notice() -> str:
+    """What a BitTorrent worker still needs installed here, and the command; else empty (#9905).
+
+    An automatic update switches SmoothCast's own files and never installs system
+    packages, so an older install stays without a tool that newer setups add.
+    Only looks for files: never installs, runs a tool or selects the peer worker.
+    """
+    import link_provision
+    import link_ubuntu_limit
+    if link_provision.unsupported_platform() or link_ubuntu_limit.namespace_block():
+        return ""  # no package can help
+    packages = {"aria2c": "aria2"}
+    if not os.environ.get("SMOOTHCAST_LINK_SANDBOX"):  # an owner's own launcher has its own needs
+        packages.update({"bwrap": "bubblewrap", **link_provision._PEER_PACKAGES})
+    missing = [package for tool, package in packages.items() if not link_provision._peer_tool(tool)]
+    if not missing:
+        return ""
+    return ("Magnet downloads need " + ", ".join(missing) + ". SmoothCast updates do not install system packages. "
+            "Install on the SmoothCast computer (Debian or Ubuntu: sudo apt install " + " ".join(missing)
+            + "), then choose Set up BitTorrent worker. Casting is not affected.")
 
 
 def subtitle(row: dict) -> str:

@@ -73,3 +73,25 @@ def test_the_host_moves_a_home_from_plex_and_takes_it_back(tmp_path, monkeypatch
             host.assert_clean()
     finally:
         room.close()
+
+
+def test_the_host_calls_a_move_off_after_the_preview(tmp_path, monkeypatch):
+    plex = PlexFixture(tmp_path / "plex")
+    install(monkeypatch, tmp_path, home(plex))
+    room = Room([])
+    try:
+        with chromium() as browser:
+            host = Guest(browser, room, "Owner", (1366, 850))
+            page = host.page
+            _panel(page)
+            page.set_input_files("#plexMoveFile", str(plex.save()))
+            page.click("#plexMoveSend")
+            _says(page, "Ready")
+            page.click("#plexMoveCancel")
+            page.locator("#plexMoveApply").wait_for(state="hidden")
+            page.locator("#plexMoveSend").wait_for(state="visible")     # ready for another file
+            assert page.locator("#plexMoveReport").is_hidden() and page.locator("#plexMoveUndo").is_hidden()
+            assert not (tmp_path / "state" / "tv-apps.sqlite3").exists()
+            host.assert_clean()
+    finally:
+        room.close()

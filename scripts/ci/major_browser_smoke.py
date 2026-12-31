@@ -34,6 +34,7 @@ JOURNEYS = "tests/test_major_browser_journeys*.py"
 # The existing real-browser suites join the gate whole: every case must pass, none may skip.
 EXISTING_BROWSER_SUITES = (
     "tests/test_portal_https_browser.py",
+    "tests/test_media_servers_browser.py",
     "tests/test_screen_captions_browser.py",
     "tests/test_screen_singing_browser.py",
     "tests/test_player_captions_browser.py",
