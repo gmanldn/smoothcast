@@ -46,8 +46,9 @@ def page(items: Sequence[Any], request: Request) -> Sequence[Any]:
 
 
 def result(rows: Sequence[Any], request: Request, make: Callable[[Iterable[Any]], list[dict]]) -> Response:
+    shown = page(rows, request)
     counted = request.q_bool("enableTotalRecordCount") is not False
-    return reply({"Items": make(page(rows, request)), "TotalRecordCount": len(rows) if counted else 0,
+    return reply({"Items": make(shown), "TotalRecordCount": len(rows if counted else shown),
                   "StartIndex": max(0, request.q_int("startIndex") or 0)})
 
 
@@ -129,8 +130,8 @@ def tests(here: dto.Shelf, request: Request) -> list[Test]:
     flag("isFavorite", lambda i: here.play(i).favourite)
     flag("isMovie", lambda i: i.kind == "Movie")
     flag("isSeries", lambda i: i.kind == "Series")
-    flag("isHd", lambda i: _wide(i) >= 1200)
-    flag("is4K", lambda i: _wide(i) >= 3800)
+    flag("isHd", lambda i: _sized("height", 1, dto.HD, i))
+    flag("is4K", lambda i: _sized("width", 1, 3800, i))
     flag("hasSubtitles", lambda i: bool(i.key) and "HasSubtitles" in dto.Dto(here, (), images=False).one(i))
     flag("hasTrailer", lambda i: any(e.kind == "Trailer" for e in here.tree.extras.get(i.id, ())))
     flag("hasSpecialFeature", lambda i: any(e.kind != "Trailer" for e in here.tree.extras.get(i.id, ())))
@@ -174,10 +175,6 @@ def _credits(item: Item) -> tuple[str, ...]:
 def _name(here: dto.Shelf, ident: str) -> str:
     found = here.tree.items.get(ident)
     return found.name.lower() if found else ""
-
-
-def _wide(item: Item) -> int:
-    return (item.row or {}).get("width") or 0
 
 
 def _started(here: dto.Shelf, item: Item) -> bool:
@@ -583,19 +580,25 @@ def _scope(here: dto.Shelf, parent: str, kinds: set[str], excluded: set[str]) ->
 def named(kind: str) -> Callable[[Any, Request], Response]:
     def handler(service: Any, request: Request) -> Response:
         here, key = shelf(service, request), same(request.args["name"])
-        for item in here.tree.listed:
-            for name in (item.genres if kind == "Genre" else (str(item.year),) if item.year else ()):
-                if same(name) == key:
-                    return reply(dto.by_name(service, kind, name))
-        raise HttpError(404)
+        def holds(item: Item) -> str:
+            names = (str(item.year or ""),) if kind == "Year" else item.genres
+            return next((name for name in names if name and same(name) == key), "")
+
+        inside = [item for item in here.tree.listed if holds(item)]
+        if not inside:
+            raise HttpError(404)
+        return reply({**dto.by_name(service, kind, holds(inside[0])), **dto.counts(inside), "ChildCount": len(inside)})
     return handler
 
 
 def artists(service: Any, request: Request) -> Response:
     here = shelf(service, request)
     checks = tests(here, request)
-    parent = clean_id(request.q("parentId"))
-    rows = [i for i in _scope(here, parent, {"musicartist"}, set()) if all(check(i) for check in checks)]
+    above = here.tree.items.get(clean_id(request.q("parentId")))
+    known = here.tree.below(above) if above else here.tree.listed
+    if not above and not request.path.lower().rstrip("/").endswith("albumartists"):
+        known = sorted(here.tree.items.values(), key=lambda i: i.sort)
+    rows = [i for i in known if i.kind == "MusicArtist" and all(check(i) for check in checks)]
     if request.q("searchTerm").strip():
         rows = search(here, rows, request.q("searchTerm"))
     return result(ordered(here, rows, request), request, writer(here, request).many)
@@ -730,7 +733,8 @@ def register(router: Router) -> None:
     get(_names("Genre", lambda i: i.genres), "/Genres")
     get(_names("MusicGenre", lambda i: i.genres if i.kind == "Audio" else ()), "/MusicGenres")
     get(_names("Year", lambda i: (str(i.year),) if i.year else ()), "/Years")
-    get(named("Genre"), "/Genres/{name}", "/MusicGenres/{name}")
+    get(named("Genre"), "/Genres/{name}")
+    get(named("MusicGenre"), "/MusicGenres/{name}")
     get(named("Year"), "/Years/{name}")
     get(artists, "/Artists", "/Artists/AlbumArtists")
     get(artist, "/Artists/{name}")

@@ -204,7 +204,7 @@ def playback_info(service: Any, request: web.Request) -> web.Response:
 
 def send_file(found: tv_apps_media.Media, headers: dict[str, str] | None = None) -> web.Response:
     kind = TYPES.get(str(found.source["Container"]), "application/octet-stream")
-    if found.first("Video") is None and kind.startswith("video/"):
+    if found.first("Audio") and found.first("Video") is None and kind.startswith("video/"):    # not when unknown yet
         kind = "audio/" + kind.partition("/")[2]
     return web.Response(content_type=kind, file=found.path, headers=headers or {})
 
@@ -237,7 +237,7 @@ def _plays_as_is(found: tv_apps_media.Media, wanted: str) -> bool:
 def universal(service: Any, request: web.Request) -> web.Response:
     """Music: the file when the app can play it, else converted to what it says it takes."""
     item, _path = find(service, request)
-    found = tv_apps_media.media(service, item, deep=False)
+    found = tv_apps_media.media(service, item)
     limit = request.q_int("maxstreamingbitrate") or tv_apps_decide.PLENTY
     if _plays_as_is(found, ",".join(request.query.get("container", ()))) and found.source["Bitrate"] <= limit:
         return send_file(found)
