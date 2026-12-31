@@ -17,6 +17,7 @@ from typing import Any
 
 import error_log
 import task_runtime
+import tv_apps_dto
 import tv_apps_http
 import tv_apps_library
 import tv_apps_progress
@@ -174,7 +175,7 @@ class Sessions:
         live = self.note(session)
         with self._lock:
             known = live.playing if live.playing and live.playing.item.id == item.id else None
-        playing = known or Playing(item, _duration(self.service, item), _shown(self.service, session, item))
+        playing = known or Playing(item, _duration(self.service, item), tv_apps_dto.item_dto(self.service, session, item))
         with self._lock:
             changed = playing.paused != (told.get("IsPaused") is True)
             at = self.position(playing) if place is None else place
@@ -217,9 +218,8 @@ class Sessions:
     def _ended(self, live: Live, playing: Playing | None) -> None:
         """This film is over on this app, whether it said so or vanished: free what fed it."""
         if playing is not None:
-            stopped = getattr(self.service.playback, "stopped", None)       # the playback part, once it lands
-            if stopped is not None and playing.report.get("PlaySessionId"):
-                stopped(playing.report["PlaySessionId"])
+            if playing.report.get("PlaySessionId"):
+                self.service.playback.stopped(playing.report["PlaySessionId"])
             self._tell(live.session.id, "stop", playing)
 
     # -- live connections --------------------------------------------------
@@ -295,7 +295,7 @@ class Sessions:
         for item_id in item_ids:
             item = self.service.library.item(item_id)
             while item is not None and item.id not in changed:      # and the season, series or view above it
-                changed[item.id] = _user_data(self.service, session, item)
+                changed[item.id] = tv_apps_dto.user_data(self.service, session, item)
                 item = self.service.library.item(item.parent) if item.parent else None
         if changed:
             self._send_all("UserDataChanged", {"UserId": user_id, "UserDataList": list(changed.values())}, uid=user_id)
@@ -442,32 +442,6 @@ def _duration(service: Any, item: tv_apps_library.Item) -> float:
     return float(value) if isinstance(value, (int, float)) and 0 < value < 1e6 else 0.0
 
 
-def _dto() -> Any:
-    try:
-        import tv_apps_dto                      # the browsing part; until it lands, the bare facts below
-    except ImportError:
-        return None
-    return tv_apps_dto
-
-
-def _shown(service: Any, session: Session, item: tv_apps_library.Item) -> dict:
-    dto = _dto()
-    if dto is not None:
-        return dto.item_dto(service, session, item)
-    return {"Name": item.name, "ServerId": service.server_id, "Id": item.id, "Type": item.kind, "MediaType": "Video",
-            "IsFolder": False, "RunTimeTicks": round(_duration(service, item) * TICKS)}
-
-
-def _user_data(service: Any, session: Session, item: tv_apps_library.Item) -> dict:
-    dto = _dto()
-    if dto is not None:
-        return dto.user_data(service, session, item)
-    play = service.store.play(session.user.id, item.saved_as)
-    found = {"PlaybackPositionTicks": round(play.position * TICKS), "PlayCount": play.count,
-             "IsFavorite": play.favourite, "Played": play.played, "Key": item.id, "ItemId": item.id}
-    return found if play.last is None else {**found, "LastPlayedDate": iso(play.last)}
-
-
 # -- routes ------------------------------------------------------------------
 def _socket(service: Any, request: Request) -> Response:
     session = request.session
@@ -506,7 +480,7 @@ def _viewing(service: Any, request: Request) -> Response:
     item = service.library.item(request.q("itemId"))
     if item is None:
         raise HttpError(400)
-    service.sessions.note(request.session).viewing = _shown(service, request.session, item)
+    service.sessions.note(request.session).viewing = tv_apps_dto.item_dto(service, request.session, item)
     return empty()
 
 

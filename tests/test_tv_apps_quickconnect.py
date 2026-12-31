@@ -6,7 +6,6 @@ import pytest
 import tv_apps_client
 
 import tv_apps_quickconnect as quick
-import tv_apps_system
 from test_room_conformance import RoomHarness
 from tv_apps_http import HttpError
 
@@ -14,10 +13,7 @@ TV = {"client": "Jellyfin Roku", "device": "Den", "deviceid": "tv-1", "version":
 
 
 @pytest.fixture
-def house(tmp_path, monkeypatch):
-    # The sign-in answer belongs to the system part; only what this test reads is stood in for.
-    monkeypatch.setattr(tv_apps_system, "signed_in", raising=False, value=lambda _service, token, session: {
-        "AccessToken": token, "User": {"Name": session.user.name}})
+def house(tmp_path):
     made = tv_apps_client.House(tmp_path, {"Film": 600})
     yield made
     made.close()
@@ -50,7 +46,7 @@ def test_a_code_typed_in_the_room_signs_the_tv_in_once(house):
         "device": "Den", "app": "Jellyfin Roku", "name": "Ana"}
     assert codes.pending() == [] and call(house, "GET", connect)[1]["Authenticated"] is True
     status, done = call(house, "POST", enter, {"secret": asked["Secret"]})
-    assert (status, done["User"]) == (200, {"Name": "Ana"})
+    assert (status, done["User"]["Name"]) == (200, "Ana")
     assert call(house, "GET", "/Sessions", Token=done["AccessToken"])[1][0]["DeviceName"] == "Den"
     assert call(house, "POST", enter, {"Secret": asked["Secret"]})[0] == 404
 

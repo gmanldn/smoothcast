@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import tv_apps_http
+import tv_apps_system
 from tv_apps_auth import clean_name
 from tv_apps_http import HttpError, Request, Response, reply
 from tv_apps_progress import iso
@@ -135,7 +136,6 @@ def _look(service: Any, request: Request) -> Response:
 
 
 def _enter(service: Any, request: Request) -> Response:
-    import tv_apps_system                       # its sign-in answer is the same for a name and PIN
     secret = {key.lower(): value for key, value in request.json().items()}.get("secret")
     asked = service.sessions.quick_connect.take(secret) if isinstance(secret, str) else None
     if asked is None:
