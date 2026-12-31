@@ -139,7 +139,7 @@ function follow(){
 function statusText(){
   if(refusal||info.error)return refusal||info.error;
   if(token&&info.token!==token&&cues.length)return "Transcription has stopped. This is the copy kept on this page.";
-  if(info.doubt)return "Something is said here, but no line is clear enough in "+languageName(info.asked)+". Perhaps another language is spoken.";
+  if(info.doubt)return "People speak here, but hardly anything is clear in "+languageName(info.asked)+". Perhaps it is another language.";
   if(info.state==="waiting")return "Waiting: "+(info.place===1?"one film is":info.place+" films are")+" read before this one.";
   if(film&&info.state==="running"&&info.live)return "Being transcribed as it plays.";
   if(film&&info.state==="running"&&info.why)return (cues.length?"Paused. ":"Waiting. ")+info.why;

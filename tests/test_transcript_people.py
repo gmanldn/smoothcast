@@ -157,7 +157,11 @@ def test_a_chosen_language_without_a_line_is_doubted_after_a_minute(desk, monkey
     now[0] += 30
     say(desk.children[0], 40.0, "Bore da")
     settle(lambda: desk.reader.view(film)["total"] == 1)
-    assert doubt() is False
+    assert doubt() is False  # too early to call one line few
+    desk.children[0].say(done=44.0, heard=40.0)
+    settle(doubt)  # one line in 52 seconds of speech
+    say(desk.children[0], 45.0, "Mae hyn yn llawer o eiriau. " * 8)
+    settle(lambda: not doubt())
     assert desk.reader.start(film, None, "") == ""  # recognise it instead, while it is still being read
     settle(lambda: len(desk.children) == 2)
     assert desk.children[1].command[8:] == ["19", ""]
@@ -279,6 +283,6 @@ def test_the_page_jumps_corrects_undoes_and_saves():
     assert out["removed"] == three[1:] and out["back"] == three
     assert out["third"] == [2, "one", "a < b & c", "3"]
     assert out["jumpable"] is False and out["quiet"] is True  # nothing of this film is playing
-    assert out["doubted"] == ["Something is said here, but no line is clear enough in Welsh. Perhaps another language is spoken.", True, False]
+    assert out["doubted"] == ["People speak here, but hardly anything is clear in Welsh. Perhaps it is another language.", True, False]
     assert out["instead"] == {"op": "start_full", "language": "", "film": "film-1"} and out["guest"] is False
     assert out["again"] is True and out["start"]["language"] == "cy"

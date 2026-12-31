@@ -17,7 +17,11 @@ from typing import Any
 
 import error_log
 
-NO_LINES = 60.0  # seconds without a line before a chosen language is doubted
+NO_LINES = 60.0  # seconds with hardly a line before a chosen language is doubted
+# Characters for each second of speech. Seven recordings in the right language had 3.8 (Chinese) to 16.5,
+# eight in a wrong one 0 to 11; this finds five of those and none of the right ones.
+HARDLY = 3.0
+ENOUGH = 30.0  # seconds of speech, before a few lines say anything
 LINE = 42       # characters of a subtitle line; the usual measure for Latin writing
 WIDE_LINE = 18  # of one written without spaces between words, whose characters are twice as wide
 
@@ -43,9 +47,10 @@ class Text:
 
     @property
     def doubt(self) -> bool:
-        """Read as a language somebody chose, something is said, and still there is not one line."""
-        return bool(self.asked and self.heard and not self.session.cues
-                    and (self.finished or time.monotonic() - self.began > NO_LINES))
+        """Read as a language somebody chose, and next to nothing comes of what is said."""
+        cues = list(self.session.cues)
+        few = sum(len(cue.text) for cue in cues) < HARDLY * self.heard and self.heard >= (ENOUGH if cues else 0.1)
+        return bool(self.asked and few and (self.finished or time.monotonic() - self.began > NO_LINES))
 
     @property
     def language(self) -> str:
