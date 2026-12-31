@@ -37,6 +37,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_media_servers_browser.py",
     "tests/test_screen_captions_browser.py",
     "tests/test_screen_singing_browser.py",
+    "tests/test_screen_sing_browser.py",
     "tests/test_player_captions_browser.py",
     "tests/test_portal_update_reserve_9799.py",
     "tests/test_compact_video_audio_panes.py",

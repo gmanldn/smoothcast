@@ -63,11 +63,14 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
     """The standalone screen page. ``client_schema`` and ``client_build`` are the room's
     current page identity: joining is a browser write, and the room refuses browser
     writes that do not say which build they came from."""
+    import portal_screen_sing  # first use: keep it off the start-up import path
     return (_SCREEN_HTML.replace("/*KARAOKE_JS*/\n", portal_screen_karaoke_js.KARAOKE_JS)
-            .replace("/*KARAOKE_CSS*/\n", portal_screen_karaoke_js.CSS)
+            .replace("/*KARAOKE_CSS*/\n", portal_screen_karaoke_js.CSS + portal_screen_sing.CSS)
             .replace("<!--KARAOKE_VIEW-->", portal_screen_karaoke_js.VIEW)
             .replace("<!--KARAOKE_OPEN-->", portal_screen_karaoke_js.OPEN)
             .replace("<!--KARAOKE_PANEL-->", portal_screen_karaoke_js.PANEL)
+            .replace("<!--SING_LANE-->", portal_screen_sing.LANE)
+            .replace("<!--SING_PANEL-->", portal_screen_sing.PANEL)
             .replace("/*PREPARE_JS*/\n", portal_screen_prepare_js.PREPARE_JS)
             .replace("__MIMES__", KNOWN_MIMES_JS)
             .replace("__SC_SCREEN_SCHEMA__", str(int(client_schema)))
@@ -81,7 +84,8 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
             .replace("__SC_SCREEN_START_BRAND__", smoothcast_assets.brand_svg("scScreenStart"))
             .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
             .replace("/*STANDALONE_BUTTONS*/", STANDALONE_BUTTON_CSS)
-            .replace("</body></html>", portal_screen_captions.PART + "</body></html>")).encode("utf-8")
+            .replace("<!--SING_CARD-->", portal_screen_sing.CARD)
+            .replace("</body></html>", portal_screen_sing.SCRIPT + portal_screen_captions.PART + "</body></html>")).encode("utf-8")
 
 
 def panel_html() -> str:
@@ -210,7 +214,7 @@ a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 <!--KARAOKE_VIEW-->
 <div id="banner" role="status" aria-live="polite" hidden></div>
 <div id="tools"><!--KARAOKE_OPEN--><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
-<!--KARAOKE_PANEL-->
+<!--KARAOKE_PANEL--><!--SING_CARD-->
 <div id="hud"><div class="title" id="hudTitle"></div><div class="bar"><i id="hudBar"></i></div>
 <div class="meta"><span id="hudState"></span><span id="hudTime"></span></div></div></div>
 

@@ -59,7 +59,7 @@ VIEW = (
     '<div id="karaokeView" hidden aria-label="Karaoke lyrics"><div id="karaokeCadence" hidden>'
     '<div id="karaokeCadenceRail" aria-hidden="true"><i id="karaokeBall"></i></div>'
     '<span id="karaokeCadenceLabel">Lyric timing guide</span></div>'
-    '<p id="karaokeBreak" hidden></p><p id="karaokeLine"></p><p id="karaokeNext"></p></div>')
+    '<!--SING_LANE--><p id="karaokeBreak" hidden></p><p id="karaokeLine"></p><p id="karaokeNext"></p></div>')
 
 OPEN = ('<button class="ghost" id="karaokeOpen" type="button" aria-expanded="false" '
         'aria-controls="karaokePanel">Karaoke…</button>')
@@ -160,7 +160,9 @@ function karaokeExport(lines,delay){
 }
 // Bounded monophonic fundamental estimator (YIN-style cumulative difference).
 // A low periodicity error is evidence of a periodic signal, not a singer identity.
-function karaokePitch(samples,rate){
+function karaokePitch(samples,rate){return karaokeVoice(samples,rate,0.006)}
+// The floor is the quietest sound that is looked at; the singing screen lowers it to the room it is in.
+function karaokeVoice(samples,rate,floor){
   if(!samples||samples.length>4096||samples.length<256||!Number.isFinite(rate)||rate<8000||rate>96000)return null;
   const stride=Math.max(1,Math.floor(rate/12000)),hz=rate/stride;
   const n=Math.floor(samples.length/stride),x=new Float64Array(n);
@@ -171,7 +173,7 @@ function karaokePitch(samples,rate){
   }
   mean/=n;let energy=0;
   for(let i=0;i<n;i++){x[i]-=mean;energy+=x[i]*x[i]}
-  if(Math.sqrt(energy/n)<0.006)return null;
+  if(Math.sqrt(energy/n)<floor)return null;
   const lo=Math.max(2,Math.floor(hz/1000)),hi=Math.min(Math.ceil(hz/75),Math.floor(n/2)-1);
   if(hi<=lo+2)return null;
   const span=n-hi,d=new Float64Array(hi+1);let running=0;
@@ -253,7 +255,7 @@ function karaokeCadence(lines,pos,delay){
   const picker=$("karaokeFile"),load=$("karaokeLoad"),view=$("karaokeView"),controls=$("karaokeControls"),
         line=$("karaokeLine"),next=$("karaokeNext"),note=$("karaokeStatus"),pause=$("karaokeBreak");
   if(!picker||!load||!view||!controls||!line||!next||!note)return;
-  let owner=null,session="",lines=[],delay=0,revision=0,painted="",shownRow=null,spans=[],due=null,guideEnabled=true,frame=null;
+  let owner=null,session="",lines=[],melody=null,delay=0,revision=0,painted="",shownRow=null,spans=[],due=null,guideEnabled=true,frame=null;
   const cadence=$("karaokeCadence"),ball=$("karaokeBall"),cadenceLabel=$("karaokeCadenceLabel"),guideToggle=$("karaokeCadenceToggle");
   function stopFrame(){if(frame!==null){cancelAnimationFrame(frame);frame=null}}
   const reduced=()=>Boolean(document.documentElement?.hasAttribute("data-sc-reduce-motion")||
@@ -324,7 +326,7 @@ function karaokeCadence(lines,pos,delay){
   }
   function sync(event){
     globalThis.scKaraokePitchSync?.();
-    if(owner!==current||session!==csrf){clear();owner=current;session=csrf}
+    if(owner!==current||session!==csrf){clear();melody=null;owner=current;session=csrf}
     scheduleCadence();
     if(!owner||!session||!lines.length||video.ended){hide();return}
     const t=position()-delay,at=karaokeAt(lines,position(),delay),rest=karaokeBreak(lines,t);
@@ -354,10 +356,13 @@ function karaokeCadence(lines,pos,delay){
   }
   globalThis.scKaraokeSync=sync;
   globalThis.scKaraokeSay=message;
+  // The melody belongs to the recording, so it stays when somebody chooses other words for the same song.
+  globalThis.scSinging=()=>({lines,delay,melody});
   // Show a timed-lyrics document (karaoke_document.py), moved by this many seconds.
   globalThis.scKaraokeLoad=(doc,seconds,text)=>{
     sync();revision++;
     lines=doc.lines.map(row=>({t:row.t,end:row.end,text:row.text,words:row.words}));
+    if(doc.reference?.hop>0&&Array.isArray(doc.reference.hz))melody=doc.reference;
     delay=Math.max(-5,Math.min(5,seconds||0));painted="";controls.hidden=false;message(text||"");sync();
   };
   load.addEventListener("click",event=>{event.stopPropagation();sync();if(owner&&session)picker.click()});

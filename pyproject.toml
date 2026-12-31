@@ -638,6 +638,7 @@ py-modules = [
     "portal_screen_lyrics",
     "portal_screen_page",
     "portal_screen_prepare_js",
+    "portal_screen_sing",
     "portal_screens",
     "portal_screens_http",
     "portal_sender_http",
