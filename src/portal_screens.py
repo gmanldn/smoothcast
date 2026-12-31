@@ -16,6 +16,10 @@ Trust boundaries: a screen is owned by the paired session that registered it.
 Only that session may poll or report for it; any paired participant may send it
 commands, exactly like the shared queue. Media is addressed only by the room's
 opaque queue IDs; filesystem paths never appear here.
+
+A signed-in Jellyfin app can be a row too (``ScreenRegistry.apps``, set only while the host
+allows such apps). It has no page that polls: ``apps`` says which apps are connected and what
+they are doing, and orders for them are taken with ``take``.
 """
 from __future__ import annotations
 
@@ -25,15 +29,17 @@ import math
 import re
 import threading
 import time
-from typing import Callable
+from typing import Any, Callable, Protocol
 
 import guest_messages
 import volume_ceiling
 
 MAX_SCREENS = 8
+MAX_APPS = 8                # beside the browser screens, never instead of one
 SCREEN_TTL = 30.0          # seconds without any poll/report before removal
 STALE_AFTER = 12.0         # seconds without contact before "not ready"
 MAX_NAME = 32
+APP_MARK = " (Jellyfin app)"  # the app chose its own name; this says what it is wherever the name is shown
 MAX_PENDING_ORDERS = 16
 COMMAND_CACHE = 64
 MAX_POSITION = 24 * 60 * 60
@@ -182,6 +188,25 @@ def _intent(action: str, item: object, start: object, value: object,
 
 
 @dataclass
+class AppPlay:
+    """What the room last started on an app row."""
+
+    media: str = ""          # the app's own ID for it; "" when the room holds nothing there
+    started: bool = False    # the app has reported playing it
+    ordered: float = 0.0
+
+
+class Apps(Protocol):
+    """Where app rows come from. Called with the registry's lock held: must not call back or wait."""
+
+    def rows(self) -> list[tuple[str, str, bool]]:
+        """(stable key, name the app gave, connected now), most recent first."""
+
+    def refresh(self, screen: Screen, now: float) -> None:
+        """Bring the row up to date with what the app last reported."""
+
+
+@dataclass
 class Screen:
     id: str
     name: str
@@ -210,10 +235,11 @@ class Screen:
     commands: OrderedDict = field(default_factory=OrderedDict)
     anchor: dict | None = None  # latest play/stop order, kept after the mailbox evicts it
     resume_ack: int = 0  # reclaimed: this ack proves a new document applied the resume
+    app: AppPlay | None = None  # set for a Jellyfin app, None for a browser
 
     def public(self, now: float) -> dict:
         age = max(0.0, now - self.last_seen)
-        return {
+        row = {
             "id": self.id, "name": self.name, "ready": age <= STALE_AFTER,
             "state": self.state, "position": round(self.position, 1),
             "duration": round(self.duration, 1), "item": self.item,
@@ -222,6 +248,15 @@ class Screen:
             "video": "video/mp4" in self.capabilities
                      or "video/webm" in self.capabilities,
         }
+        return row if self.app is None else {**row, "app": True}
+
+    def let_go(self) -> None:
+        """Forget what was playing: nothing here belongs to the room any more."""
+        self.follow, self.state, self.error = False, "idle", ""
+        self.item = self.title = self.kind = self.mode = ""
+        self.position = self.duration = 0.0
+        if self.app is not None:
+            self.app = AppPlay()
 
 
 class ScreenRegistry:
@@ -234,12 +269,32 @@ class ScreenRegistry:
         self._lock = threading.RLock()
         self._screens: dict[str, Screen] = {}
         self._ids = 0
+        self.apps: Apps | None = None
 
     # -- lifecycle -----------------------------------------------------------
     def _expire(self, now: float) -> None:
+        if self.apps is not None:
+            self._sync_apps(self.apps, now)
         for screen_id, screen in list(self._screens.items()):
             if now - screen.last_seen > SCREEN_TTL:
                 self._drop_screen(screen_id)
+
+    def _sync_apps(self, apps: Apps, now: float) -> None:
+        """One row per connected app. A row outlives a lost connection as long as a browser's does."""
+        held = {s.owner_key: s for s in self._screens.values() if s.app is not None}
+        for key, name, connected in apps.rows():
+            screen = held.get(key)
+            if screen is None:
+                if not connected or len(held) >= MAX_APPS:
+                    continue
+                screen = held[key] = Screen(
+                    self._new_id(), self._unique_name(clean_name(name, "TV"), mark=APP_MARK), key, "",
+                    frozenset(KNOWN_MIMES), now, now, threading.Condition(self._lock), app=AppPlay())
+                self._screens[screen.id] = screen
+            if connected:
+                screen.last_seen = now
+        for screen in held.values():
+            apps.refresh(screen, now)
 
     def _drop_screen(self, screen_id: str) -> None:
         screen = self._screens.pop(screen_id)
@@ -284,7 +339,7 @@ class ScreenRegistry:
                 if existing.resume_ack:
                     existing._orders_changed.notify_all()
                 return existing
-            if len(self._screens) >= MAX_SCREENS:
+            if sum(s.app is None for s in self._screens.values()) >= MAX_SCREENS:
                 raise ScreenError(409, "This room already has the maximum number "
                                        "of screens")
             screen = Screen(self._new_id(), self._unique_name(clean), owner_key,
@@ -292,16 +347,16 @@ class ScreenRegistry:
             self._screens[screen.id] = screen
             return screen
 
-    def _unique_name(self, name: str, *, except_id: str = "") -> str:
+    def _unique_name(self, name: str, *, except_id: str = "", mark: str = "") -> str:
         taken = {s.name for s in self._screens.values() if s.id != except_id}
-        if name not in taken:
-            return name
+        if name + mark not in taken:
+            return name + mark
         for number in range(2, 100):
             suffix = f" {number}"
-            candidate = f"{name[:MAX_NAME - len(suffix)]}{suffix}"
+            candidate = f"{name[:MAX_NAME - len(suffix)]}{suffix}{mark}"
             if candidate not in taken:
                 return candidate
-        return name
+        return name + mark
 
     def remove(self, screen_id: str, owner_key: str) -> bool:
         with self._lock:
@@ -324,7 +379,7 @@ class ScreenRegistry:
         """Drop screens whose session is no longer valid."""
         with self._lock:
             doomed = [sid for sid, s in self._screens.items()
-                      if not is_active(s.owner_key)]
+                      if s.app is None and not is_active(s.owner_key)]
             for sid in doomed:
                 self._drop_screen(sid)
             return len(doomed)
@@ -453,6 +508,23 @@ class ScreenRegistry:
                     advance = screen.item
             return {"advance": advance, "play_seq": screen.play_seq}
 
+    # -- app side ------------------------------------------------------------
+    def take(self, screen_id: str) -> list[dict]:
+        """The orders an app has not been given yet, oldest first. They are given once."""
+        with self._lock:
+            screen = self._screens.get(screen_id)
+            if screen is None or screen.app is None:
+                return []
+            orders = list(screen.orders)
+            screen.orders.clear()
+            return orders
+
+    def with_app(self, key: str, change: Callable[[Screen], Any]) -> Any:
+        """Run ``change`` on an app's row under the lock; None when it has no row."""
+        with self._lock:
+            screen = next((s for s in self._screens.values() if s.app is not None and s.owner_key == key), None)
+            return change(screen) if screen is not None else None
+
     # -- controller side -----------------------------------------------------
     @staticmethod
     def _stop(screen: Screen, order: dict) -> None:
@@ -462,6 +534,8 @@ class ScreenRegistry:
         screen.state = "idle"
         screen.item = screen.title = screen.kind = screen.mode = ""
         screen.position = screen.duration = 0.0
+        if screen.app is not None:
+            screen.app = AppPlay()
         screen.anchor = dict(order)
         screen.orders.append(order)
 
@@ -469,7 +543,7 @@ class ScreenRegistry:
                 item: str = "", title: str = "", duration: float = 0.0,
                 suffix: str = "", value: object = None,
                 follow: bool = False, start: float = 0.0,
-                expected_play_seq: int | None = None, guest: bool = False) -> dict:
+                expected_play_seq: int | None = None, guest: bool = False, media: str = "") -> dict:
         """Issue one fenced order to a screen; identical retries are idempotent."""
         if action not in ACTIONS:
             raise ScreenError(400, "Unsupported screen action")
@@ -494,14 +568,19 @@ class ScreenRegistry:
                         409, "That command ID was already used for a different request")
                 screen.commands.move_to_end(command_id)
                 return dict(stored_receipt)
+            if screen.app is not None and action == "board":
+                raise ScreenError(409, "A Jellyfin app cannot show the quiz board. Open the screen page on that TV instead.")
+            if screen.app is not None and action == "play" and not media:
+                raise ScreenError(415, "A Jellyfin app can only play files from a shared library folder")
             if now - screen.last_seen > STALE_AFTER:
                 raise ScreenError(409, "That screen is not responding right now")
             order: dict = {"kind": action}
             if action == "play":
                 if not _ITEM.fullmatch(item or ""):
                     raise ScreenError(400, "Choose something from the queue")
-                route = choose_route(suffix, screen.capabilities,
-                                     can_transcode=self._can_transcode())
+                # An app fetches the film itself and settles the format when it does.
+                route = choose_route(suffix, screen.capabilities, can_transcode=self._can_transcode())\
+                    if screen.app is None else Route(media_kind(suffix) or "video", "direct", "")
                 begin = _number(start) or 0.0
                 base = f"/api/media/{item}"
                 convert = f"{base}?mode=transcode" if self._can_transcode() else ""
@@ -555,6 +634,9 @@ class ScreenRegistry:
                 screen.state = "loading"
                 screen.error = ""
                 screen.follow = order["follow"]
+                if screen.app is not None:
+                    screen.app = AppPlay(media, ordered=now)
+                    order["media"] = media
             if action == "play":
                 screen.anchor = dict(order)
             elif action == "volume":
