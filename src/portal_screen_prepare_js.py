@@ -6,12 +6,27 @@ script's ``scKaraokeLoad`` and ``scKaraokeSay``, and hears from it through ``scK
 """
 from __future__ import annotations
 
+CSS = """#karaokeWork{flex-basis:100%;display:grid;gap:var(--sc-space-sm);max-width:34rem;margin-left:auto;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-sm) var(--sc-space-lg)}
+#karaokeWork[hidden]{display:none}#karaokeWork p{margin:0;color:inherit;font-size:.9rem;overflow-wrap:anywhere}#karaokeWork progress{width:100%}
+#karaokeWork div{display:flex;flex-wrap:wrap;gap:var(--sc-space-xs)}
+"""
+
+PANEL = (
+    '<button class="ghost" id="karaokePrepare" type="button" aria-expanded="false" aria-controls="karaokeWork" '
+    'title="Let the SmoothCast computer listen to this song and time its words">Prepare song</button>'
+    '<section id="karaokeWork" hidden aria-label="Prepare songs for singing"><p id="karaokeWorkText" role="status"></p>'
+    '<progress id="karaokeWorkBar" max="1" hidden aria-label="How much of this song is prepared"></progress>'
+    '<div><button class="ghost" id="karaokeWorkGo" type="button" hidden></button>'
+    '<button class="ghost" id="karaokeWorkQueue" type="button" hidden>Prepare all songs in the queue</button>'
+    '<button class="ghost" id="karaokeWorkStop" type="button" hidden>Cancel this song</button></div></section>')
+
 PREPARE_JS = r"""// #10196: lyrics from the SmoothCast computer, by exact recording.
 (()=>{
   const find=$("karaokeFind");
   if(!find)return;
   const say=text=>globalThis.scKaraokeSay(text);
-  const origins={"local-sidecar":"Lyrics from the file beside this song","file-tags":"Lyrics from this song file"};
+  const origins={"local-sidecar":"Lyrics from the file beside this song","file-tags":"Lyrics from this song file",
+    aligned:"Your lyrics, timed by listening to the voice",heard:"Words heard by the computer: they can be wrong"};
   let ticket=0,finding=false,track=null,token="",kept="",keeping=null;
   const lyricsPath=()=>`/api/screens/${encodeURIComponent(screenId)}/lyrics`;
   const signed=seconds=>(seconds>0?"+":"")+seconds.toFixed(2)+" s";
@@ -24,8 +39,8 @@ PREPARE_JS = r"""// #10196: lyrics from the SmoothCast computer, by exact record
       " · "+(doc.checked?"checked against the voice":"not checked against the voice")+
       (seconds?" · your correction "+signed(seconds):"");
   }
-  const nothing={missing:"No lyrics beside this song or in it. Choose an LRC file.",
-    untimed:"The words are here but have no times, so they cannot follow the song yet.",
+  const nothing={missing:"No lyrics beside this song or in it. Choose an LRC file, or prepare the song.",
+    untimed:"The words are here but have no times, so they cannot follow the song yet. Prepare the song to time them.",
     reading:"This file could not be read in time. Try again.",
     unusable:"The lyric file beside this song is unusable. Choose another LRC file."};
   function show(result){
@@ -52,6 +67,66 @@ PREPARE_JS = r"""// #10196: lyrics from the SmoothCast computer, by exact record
     }catch(_){if(owns())say("Lyric lookup failed. Try again or choose an LRC file.")}
     finally{if(owns())state(false)}
   });
+  // Making the lyrics: the panel follows one song; asking is cheap and stops when nothing happens.
+  const open=$("karaokePrepare"),panel=$("karaokeWork"),work=$("karaokeWorkText"),bar=$("karaokeWorkBar"),
+    go=$("karaokeWorkGo"),queue=$("karaokeWorkQueue"),stop=$("karaokeWorkStop"),place="/api/screens/preparation";
+  let asking=null,followed="",going="",turn=0;
+  const steps={identify:"Reading the song file",memory:"Waiting until the computer has enough free memory",
+    voice:"Taking the voice out of the music",melody:"Following the melody",words:"Listening for the words",
+    timing:"Finding when each word is sung"};
+  const results={word:"Done. Every word has its own time.",partly:"Done, but not sure about every line. Those lines show without word times.",
+    line:"Done, but the words could not be timed. The lyrics follow line by line.",
+    unsure:"Not sure enough: the words found do not fit what is sung in this recording, so nothing was changed.",
+    nothing:"No singing with clear words was found in this song, so there is nothing to show."};
+  function button(el,text,op){el.hidden=!text;if(text)el.textContent=text;el.dataset.op=op||""}
+  function paint(view){
+    const song=view.song||{},active=song.state==="running"||song.state==="waiting";
+    bar.hidden=song.state!=="running";if(!bar.hidden)bar.value=song.part||0;
+    let text=view.error||"";
+    if(song.state==="running")text=(steps[song.step]||"Working")+"… "+Math.round((song.part||0)*100)+" %. The song can keep playing.";
+    else if(song.state==="waiting")text=song.ahead?"Waiting. Songs before this one: "+song.ahead+".":"Starting…";
+    else if(song.state==="done")text=(results[song.result&&song.result.outcome]||"Done.");
+    else if(song.state==="failed")text=song.problem;
+    else if(!text)text={installing:"Downloading what is needed. This can take several minutes; the room stays usable.",
+      unavailable:"Songs cannot be prepared with this copy of SmoothCast.",
+      missing:"The SmoothCast computer can listen to a song and time its words. That needs a one-time download of about "+
+        view.download_mb+" MB. "+view.licences+". The song itself never leaves the computer.",
+      ready:"The SmoothCast computer listens to this song and times its words. This takes about as long as the song."}[view.state]||"";
+    if(!view.can_control&&!active&&song.state!=="done")text+=" Only the SmoothCast computer can start this.";
+    work.textContent=text;
+    const host=view.can_control;
+    button(go,host&&view.state==="missing"?"Download and install":host&&view.state==="ready"&&!active&&current?
+      (song.state?"Prepare again":"Prepare this song"):"",view.state==="missing"?"install":"start");
+    button(queue,host&&view.state==="ready"&&!active?"Prepare all songs in the queue":"","start_queue");
+    button(stop,host&&active?"Cancel this song":"","cancel");
+    return active||view.state==="installing";
+  }
+  async function ask(body){
+    clearTimeout(asking);const mine=++turn,item=current?current.item:"";
+    if(!csrf)return;
+    let again=0;
+    try{
+      const view=body?await api("POST",place,{...body,item}):
+        await api("GET",place+(item?"?item="+encodeURIComponent(item):""));
+      if(mine!==turn)return;
+      if((current?current.item:"")!==item){again=1}
+      else{
+        if(paint(view))again=2000;
+        const state=view.song?view.song.state:"";
+        // Lyrics made while the song plays are used at once.
+        if(state==="done"&&going===item&&["word","partly","line"].includes(view.song.result.outcome)&&!finding)find.click();
+        going=state==="running"||state==="waiting"?item:"";
+      }
+    }catch(error){if(mine!==turn)return;work.textContent=body?(error&&error.message)||"That did not work. Try again.":"The SmoothCast computer did not answer.";again=body?0:5000}
+    if(again&&(!panel.hidden||going))asking=setTimeout(()=>ask(),again);
+  }
+  open.addEventListener("click",event=>{
+    event.stopPropagation();panel.hidden=!panel.hidden;open.setAttribute("aria-expanded",String(!panel.hidden));
+    if(!panel.hidden){work.textContent="Asking the SmoothCast computer…";ask()}
+  });
+  for(const el of [go,queue,stop])el.addEventListener("click",event=>{event.stopPropagation();const op=el.dataset.op;el.hidden=true;ask({op})});
+  video.addEventListener("loadedmetadata",()=>{const item=current?current.item:"";if(item!==followed){followed=item;going="";if(!panel.hidden)ask()}});
+
   // Kept for the household: the same recording starts with this correction next time.
   globalThis.scKaraokeTimingChanged=seconds=>{
     clearTimeout(keeping);

@@ -17,10 +17,7 @@ FRAMES = 50  # per second
 WINDOW, CONTEXT = 24.0, 2.0  # seconds heard at once, and how much of each side only gives context
 BLANK = 0
 MAX_LETTERS = 12000
-UNHEARD = 4.0  # nats below the likeliest letter: how readily other singing passes between lines
-SURE = -2.0  # a line whose letters score below this on average was not heard there
-HEADING = re.compile(r"^\s*[\[(](?:verse|chorus|bridge|intro|outro|refrain|hook|pre-?chorus|instrumental|solo)"
-                     r"[^\])]*[\])]\s*:?\s*$", re.I)
+UNHEARD = 0.5  # nats below the likeliest letter: how readily other singing passes between the lines
 
 
 def vocabulary(path: Path) -> dict[str, int]:
@@ -118,12 +115,6 @@ def path(scores, best, labels: list[int], loose: list[bool]):
     return states
 
 
-def sung_lines(text: str) -> list[str]:
-    """The lines to place: no headings such as [Chorus], no empty lines."""
-    return [line for line in (" ".join(row.split()) for row in text.splitlines())
-            if line and not HEADING.match(line)]
-
-
 def align(session, samples, rows: list[str], letters: dict[str, int],
           report: Callable[[float], None] = lambda _seconds: None) -> list[dict]:
     """``rows`` with times: ``{t, end, text, words, sure}``; ``sure`` is how well each was heard."""
@@ -163,15 +154,15 @@ def align(session, samples, rows: list[str], letters: dict[str, int],
         total = frames = 0.0
         lead = ""
         for w, word in enumerate(row):
-            known = found.get((r, w))
-            if known is None:  # nothing the model can spell: said together with its neighbour
+            heard = found.get((r, w))
+            if heard is None:  # nothing the model can spell: said together with its neighbour
                 if timed:
                     timed[-1]["text"] += word
                 else:
                     lead += word
                 continue
-            timed.append({"t": known[0] / FRAMES, "end": (known[1] + 1) / FRAMES, "text": lead + word})
-            lead, total, frames = "", total + known[2], frames + known[3]
+            timed.append({"t": heard[0] / FRAMES, "end": (heard[1] + 1) / FRAMES, "text": lead + word})
+            lead, total, frames = "", total + heard[2], frames + heard[3]
         if timed:
             placed.append({"t": timed[0]["t"], "end": timed[-1]["end"], "text": rows[r], "words": timed,
                            "sure": round(float(np.float64(total / frames)), 3)})

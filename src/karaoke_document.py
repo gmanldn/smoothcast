@@ -20,7 +20,7 @@ def _joined(line: dict) -> list[dict]:
         return []
     lead = text[:len(text) - len(said.strip())]
     first = [{"t": line["t"], "text": lead}] if lead.strip() else []
-    joined = [*first, *({"t": word["t"], "text": word["text"]} for word in words if word["text"])]
+    joined = [*first, *({**word} for word in words if word["text"])]
     times = [line["t"], *(word["t"] for word in joined)]
     return joined if all(a <= b for a, b in zip(times, times[1:])) else []
 
@@ -36,9 +36,15 @@ def lines(rows: list[dict]) -> list[dict]:
         if len(words) > budget:
             words = []
         budget -= len(words)
-        kept.append({"t": round(row["t"], 3), "text": row["text"].strip()[:lyrics_sync.MAX_LINE_CHARS],
-                     "words": [{**word, "t": round(word["t"], 3)} for word in words]})
+        kept.append({**_times(row), "text": row["text"].strip()[:lyrics_sync.MAX_LINE_CHARS],
+                     "words": [{**_times(word), "text": word["text"]} for word in words]})
     return kept
+
+
+def _times(part: dict) -> dict:
+    """Start, and the end where it is known: aligned lyrics have one, LRC files do not."""
+    end = part.get("end")
+    return {"t": round(part["t"], 3), **({"end": round(end, 3)} if end is not None and end >= part["t"] else {})}
 
 
 def build(recording: str, rows: list[dict], source: str, *, checked: bool = False) -> dict | None:
@@ -68,6 +74,9 @@ def sound(document: dict, recording: str) -> bool:
         if (not all(type(t) in (int, float) and 0 <= t <= MAX_SECONDS for t in times)
                 or not all(isinstance(text, str) for text in texts)
                 or line["t"] < last or times != sorted(times)):
+            return False
+        ends = [part["end"] for part in (line, *line["words"]) if "end" in part]
+        if not all(type(end) in (int, float) and 0 <= end <= MAX_SECONDS for end in ends):
             return False
         last = line["t"]
     return bool(document["lines"])

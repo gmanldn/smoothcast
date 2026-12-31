@@ -58,52 +58,63 @@ def blocks(ffmpeg: str, source: str) -> Iterator:
         child.wait()
 
 
-def separate(ffmpeg: str, source: str, models: Path, target: Path, report: Callable[[float], None]) -> float:
-    """Write the voice as 16 kHz mono; returns the seconds of song read."""
+def _writer(ffmpeg: str, channels: int, target: Path, *encode: str) -> subprocess.Popen:
+    return subprocess.Popen(
+        [ffmpeg, "-nostdin", "-v", "error", "-y", "-f", "f32le", "-ar", str(RATE), "-ac", str(channels), "-i", "-",
+         *encode, str(target)],
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def separate(ffmpeg: str, source: str, models: Path, target: Path, music: Path,
+             report: Callable[[float], None]) -> float:
+    """Write the voice as 16 kHz mono and the music without it; returns the seconds of song read."""
     import numpy as np
     window = np.hanning(WINDOW + 1)[:-1].astype(np.float32)
     frames = np.arange(WINDOW)[None] + STEP * np.arange(BLOCK)[:, None]
     voice, rest = session(models / "vocals.onnx"), session(models / "accompaniment.onnx")
     name = voice.get_inputs()[0].name
-    out = subprocess.Popen(
-        [ffmpeg, "-nostdin", "-v", "error", "-y", "-f", "f32le", "-ar", str(RATE), "-ac", "1", "-i", "-",
-         "-ar", str(VOICE_RATE), "-c:a", "pcm_s16le", "-f", "wav", str(target)],
-        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    assert out.stdin is not None
+    outputs = (_writer(ffmpeg, 1, target, "-ar", str(VOICE_RATE), "-c:a", "pcm_s16le", "-f", "wav"),
+               _writer(ffmpeg, CHANNELS, music, "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-f", "mp4"))
     read, wrote, late = 0, 0, WINDOW - STEP
 
-    def keep(part) -> None:  # the last block is padded with silence: no longer than the song
+    def keep(sung, whole) -> None:  # the last block is padded with silence: no longer than the song
         nonlocal wrote
-        part = part[:read - wrote]
-        out.stdin.write(part.astype("<f4").tobytes())
-        wrote += len(part)
+        sung, whole = sung[:, :read - wrote], whole[:, :read - wrote]
+        wrote += sung.shape[1]
+        for output, sound in zip(outputs, (sung.mean(axis=0), (whole - sung).T)):
+            assert output.stdin is not None
+            output.stdin.write(sound.astype("<f4").tobytes())
 
-    tail = np.zeros(WINDOW - STEP, np.float32)
+    tail = np.zeros((CHANNELS, WINDOW - STEP), np.float32)
+    end = tail
     try:
         for sound, count in blocks(ffmpeg, source):
             spectrum = np.fft.rfft(sound[:, frames] * window, axis=-1)[..., :BINS]
             loud = np.abs(spectrum).astype(np.float32)[:, None]
             sung, played = (model.run(None, {name: loud})[0][:, 0] for model in (voice, rest))
             mask = (sung ** 2 + 5e-11) / (sung ** 2 + played ** 2 + 1e-10)
-            full = np.zeros((BLOCK, WINDOW // 2 + 1), np.complex64)
-            full[:, :BINS] = (spectrum * mask).mean(axis=0)
+            full = np.zeros((CHANNELS, BLOCK, WINDOW // 2 + 1), np.complex64)
+            full[..., :BINS] = spectrum * mask
             parts = np.fft.irfft(full, axis=-1).astype(np.float32) * window / 1.5  # Hann squared, 4 deep
-            mono = np.zeros(BLOCK * STEP + WINDOW - STEP, np.float32)
-            for index, part in enumerate(parts):
-                mono[index * STEP:index * STEP + WINDOW] += part
-            mono[:WINDOW - STEP] += tail
-            tail = mono[BLOCK * STEP:].copy()
+            clean = np.zeros((CHANNELS, BLOCK * STEP + WINDOW - STEP), np.float32)
+            for index in range(BLOCK):
+                clean[:, index * STEP:index * STEP + WINDOW] += parts[:, index]
+            clean[:, :WINDOW - STEP] += tail
+            tail, end = clean[:, BLOCK * STEP:].copy(), sound[:, BLOCK * STEP:].copy()
             read += count
-            keep(mono[late:BLOCK * STEP])  # the first window only fills the overlap
+            keep(clean[:, late:BLOCK * STEP], sound[:, late:BLOCK * STEP])  # the first window only fills the overlap
             late = 0
             report(read / RATE)
-        keep(tail)
-        out.stdin.close()
-        if out.wait(timeout=60) or not read:
+        keep(tail, end)
+        for output in outputs:
+            assert output.stdin is not None
+            output.stdin.close()
+        if any([output.wait(timeout=120) for output in outputs]) or not read:
             raise RuntimeError("the voice could not be written")
     finally:
-        out.kill()
-        out.wait()
+        for output in outputs:
+            output.kill()
+            output.wait()
     return read / RATE
 
 
@@ -160,7 +171,8 @@ def melody(samples) -> dict:
     loud = float(np.percentile(level, 95)) if len(level) else 0.0
     if loud < 1e-3:
         return {"hop": MELODY_STEP / VOICE_RATE, "hz": [], "sure": []}
-    pitch, cost = _candidates(samples, loud)
+    half = MELODY_WINDOW // 2  # so that a value belongs to the middle of what was listened to
+    pitch, cost = _candidates(np.pad(samples, (half, half)), loud)
     note = np.log2(np.maximum(pitch, 1.0))
     # The cheapest path; the last state is "no pitch". Jumps cost more than small steps.
     states = np.concatenate([cost, np.full((len(cost), 1), APERIODIC, np.float32)], axis=1)

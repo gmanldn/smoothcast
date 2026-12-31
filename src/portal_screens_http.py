@@ -22,7 +22,8 @@ import portal_screen_page
 import portal_screens
 import portal_routing
 
-_SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command|lyrics))?$")
+_SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command|lyrics|music))?$")
+_PREPARATION_ROUTE = "/api/screens/preparation"
 _TV_CODE_ROUTE = "/api/screens/quick-connect"
 _MEDIA_ROUTE = re.compile(r"^/api/media/([A-Za-z0-9_-]{1,64})$")
 _PATH_TTL = 3.0
@@ -64,6 +65,7 @@ def attach(server) -> None:
         clock=server.clock, can_transcode=portal_media.can_transcode)
     server.tv_apps = None       # set by tv_apps.attach, which only runs when the host switched it on
     server.songs = None         # made by _songs on first use
+    server.preparer = None      # made by portal_screen_preparation on first use
     server.media_paths = _PathCache(clock=server.clock)
     server.local_renditions = portal_local_preview_http.Renditions()
     server.local_progressive = portal_local_preview_http.Progressive()
@@ -144,11 +146,17 @@ def route(handler, method: str, path: str) -> bool:
         _guarded(handler, lambda: _tv_codes(handler) if method == "GET" else _tv_code(handler),
                  method=method, path=path, csrf=method == "POST")
         return True
+    if path == _PREPARATION_ROUTE and method in {"GET", "POST"}:
+        _guarded(handler, lambda: _preparation(handler, method), method=method, path=path,
+                 csrf=method == "POST")
+        return True
     match = _SCREEN_ROUTE.fullmatch(path)
     if match is not None:
         screen_id, verb = match.groups()
         if verb == "poll" and method == "GET":
             _guarded(handler, lambda: _poll(handler, screen_id), method=method, path=path)
+        elif verb == "music" and method == "GET":
+            _guarded(handler, lambda: _music(handler, screen_id), method=method, path=path)
         elif verb == "lyrics" and method == "GET":
             _guarded(handler, lambda: _lyrics(handler, screen_id), method=method, path=path)
         elif verb == "lyrics" and method == "POST":
@@ -343,17 +351,30 @@ def _loaded_song(handler, screen_id: str, item: object, generation: int):
     return _resolve(handler, str(item), allow_cached=False, cache_result=False)["path"], check
 
 
-def _lyrics(handler, screen_id: str) -> None:
-    """Only the owning screen can ask for lyrics of its exact loaded item."""
+def _asked_song(handler, screen_id: str):
+    """The song a GET of the owning screen names: item, playback generation, path and re-check."""
     args = _query(handler)
     item, seq = args.get("item"), args.get("play_seq")
     if not item or not seq or not re.fullmatch(r"[0-9]{1,16}", seq[0]):
         raise portal_screens.ScreenError(400, "Current item and playback generation required")
     generation = int(seq[0])
-    media, check = _loaded_song(handler, screen_id, item[0], generation)
+    return item[0], generation, *_loaded_song(handler, screen_id, item[0], generation)
+
+
+def _lyrics(handler, screen_id: str) -> None:
+    """Only the owning screen can ask for lyrics of its exact loaded item."""
+    item, generation, media, check = _asked_song(handler, screen_id)
     result = _songs(handler.server).lyrics(media)
     check()
-    handler._send(200, {"ok": True, "item": item[0], "play_seq": generation, **result})
+    handler._send(200, {"ok": True, "item": item, "play_seq": generation, **result})
+
+
+def _music(handler, screen_id: str) -> None:
+    """The loaded song without its voice, for a singer who wants the voice quieter."""
+    path = _songs(handler.server).music(_asked_song(handler, screen_id)[2])
+    _prepare_stream(handler)
+    with portal_media.stream_slot():
+        portal_media.serve_direct(handler, path, "audio/mp4", write_headers=_media_headers(handler))
 
 
 def _move_lyrics(handler, screen_id: str) -> None:
@@ -366,6 +387,11 @@ def _move_lyrics(handler, screen_id: str) -> None:
     if not _songs(handler.server).move(media, body.get("revision"), body.get("delay")):
         raise portal_screens.ScreenError(409, "This timing could not be kept on the SmoothCast computer")
     handler._send(200, {"ok": True})
+
+
+def _preparation(handler, method: str) -> None:
+    import portal_screen_preparation  # first use, like _songs
+    portal_screen_preparation.respond(handler, method, songs=_songs, key=_key, rows=_queue_rows, resolve=_resolve)
 
 
 def _advance(handler, screen_id: str, finished: str, expected_play_seq: int) -> None:
@@ -498,6 +524,27 @@ def _media(handler, item: str, head: bool) -> None:
         _send_media(handler, info, query, local, head)
 
 
+def _media_headers(handler):
+    def write_headers(status: int, headers: dict) -> None:
+        handler.send_response(status)
+        for name, value in headers.items():
+            handler.send_header(name, value)
+        handler.send_header("Cache-Control", "private, no-store")
+        handler.send_header("X-Content-Type-Options", "nosniff")
+        handler.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        handler.send_header("Content-Disposition", "inline")
+        handler.send_header("Connection", "close")
+        handler.end_headers()
+    return write_headers
+
+
+def _prepare_stream(handler) -> None:
+    # A paused or buffering browser stops reading; allow it to idle without the
+    # short request timeout used for ordinary API calls.
+    handler.connection.settimeout(_STREAM_TIMEOUT)
+    handler.close_connection = True
+
+
 def _send_media(handler, info: dict, query: dict, local: bool, head: bool) -> None:
     path = info["path"]
     suffix = portal_media.safe_suffix(path)
@@ -513,21 +560,8 @@ def _send_media(handler, info: dict, query: dict, local: bool, head: bool) -> No
     if kind is None:
         raise portal_media.MediaError(415, "That file type cannot be played on a screen")
 
-    def write_headers(status: int, headers: dict) -> None:
-        handler.send_response(status)
-        for name, value in headers.items():
-            handler.send_header(name, value)
-        handler.send_header("Cache-Control", "private, no-store")
-        handler.send_header("X-Content-Type-Options", "nosniff")
-        handler.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        handler.send_header("Content-Disposition", "inline")
-        handler.send_header("Connection", "close")
-        handler.end_headers()
-
-    # A paused or buffering browser stops reading; allow it to idle without the
-    # short request timeout used for ordinary API calls.
-    handler.connection.settimeout(_STREAM_TIMEOUT)
-    handler.close_connection = True
+    write_headers = _media_headers(handler)
+    _prepare_stream(handler)
     if local:
         portal_local_preview_http.serve(handler, info, query, head=head, write_headers=write_headers)
         return
