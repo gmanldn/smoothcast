@@ -2,7 +2,7 @@
 
 The host asks for them; everyone in the room can read them. A cast that is starting, a cast's own live
 transcript and a conversion for the TV go first: the reader stands still until they are done and then goes on where
-it was. Beside a film converted for a browser it reads on at the lowest priority, which took nothing from
+it was; so do the copies made for Play Locally. Beside a film converted for the /screen page it reads on at the lowest priority, which took nothing from
 that film when it was measured: no pause, no later first picture. A rule to wait until the conversion is
 twenty seconds ahead was measured too and brought nothing, so there is none. It shares the turn for long model jobs with the preparation of songs.
 """
@@ -160,7 +160,7 @@ class Reader:
         analysis = self._engine.view(film, None, discard=False)["analysis"] if ahead == 0 else None
         cues = list(text.session.cues) if text else []
         ending = transcript_sound.ending(text.silent, text.others) if text and text.finished and not cues else ""
-        return {"state": state, "place": ahead, "why": why if ahead == 0 else "", "error": error or (self._installer.install_error if state == "missing" else ""), "ending": ending,
+        return {"state": state, "place": ahead, "why": why if ahead == 0 else "", "slow": ahead == 0 and why == BUSY, "error": error or (self._installer.install_error if state == "missing" else ""), "ending": ending,
                 "line": "", "live": live, "follow": live or ahead is not None, "analysis": analysis, "whole": True, "queued": True,
                 "upgrade": not self._installer.install_view() and self._installer.upgradable(),
                 "installing": bool(self._installer.install_view()), "install": self._installer.install_view(),

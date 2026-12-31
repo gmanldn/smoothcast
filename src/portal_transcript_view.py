@@ -142,7 +142,7 @@ function statusText(){
   if(info.doubt)return "People speak here, but hardly anything is clear in "+languageName(info.asked)+". Perhaps it is another language.";
   if(info.state==="waiting")return "Waiting: "+(info.place===1?"one film is":info.place+" films are")+" read before this one.";
   if(film&&info.state==="running"&&info.live)return "Being transcribed as it plays.";
-  if(film&&info.state==="running"&&info.why)return (cues.length?"Paused. ":"Waiting. ")+info.why;
+  if(film&&info.state==="running"&&info.why)return (info.slow?"":cues.length?"Paused. ":"Waiting. ")+info.why;
   if(film&&info.state==="ready"&&!info.can_control)return "No transcript yet. The host can start this.";
   if(info.state==="running"&&info.earlier)return "Transcribing the earlier part of the film.";
   if(info.state==="running")return info.whole?"Transcribing the full recording.":"Transcribing ahead of playback.";
@@ -186,6 +186,7 @@ function drawLanguage(host){
   get("transcriptLanguageRow").hidden=!host||Boolean(info.youtube)||["missing","unavailable","installing"].includes(info.state);
   if(!drawLanguage.done){drawLanguage.done=true;select.append(...[["","Recognise it"],...languages].map(([code,name])=>{const o=el("option",name);o.value=code;return o}))}
   if(spoken===null)select.value=info.asked||"";
+  get("transcriptOneLanguage").hidden=!info.language||!cues.length||Boolean(info.asked);
   get("transcriptSpoken").textContent=info.language&&cues.length?"Language: "+languageName(info.language)+(info.asked?", chosen by the host.":", recognised."):"";
 }
 const startable=()=>info.state==="ready"||(info.state==="finished"&&(info.youtube||otherSound()))||(info.state==="running"&&!film&&(!info.whole||otherSound()))||(Boolean(film)&&!info.live&&["running","waiting"].includes(info.state)&&otherLanguage());
@@ -352,6 +353,7 @@ DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeadin
 <button type="button" data-entry-action="true" id="transcriptUndo" class="secondary" hidden>Undo last correction</button></div>
 <p id="transcriptFixHint" class="field-hint" hidden>Everyone in the room sees a corrected line, and so do downloads. Leave a line empty to remove it. Corrections go when the transcript goes, so download it to keep them.</p>
 <p id="transcriptSpoken" class="field-hint"></p>
+<p id="transcriptOneLanguage" class="field-hint" hidden>Only one language is read; anything spoken in another comes out wrong.</p>
 <p id="transcriptCopyStatus" role="status"></p>
 </details>
 <textarea id="transcriptFull" readonly aria-label="Transcript text" hidden></textarea>
