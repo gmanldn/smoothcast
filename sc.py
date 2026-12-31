@@ -285,6 +285,12 @@ def main(argv: list[str] | None = None) -> int:
 
 def _main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    # First of all: asking how to use it must never install, stop or start anything.
+    if args[:1] != ["--install"]:  # that one has its own help
+        sys.path.insert(0, str(ROOT / "src"))
+        import cli_help
+        if cli_help.wanted(args):
+            return cli_help.show("python3 sc.py", installs=True)
     version_query = args in (["--version"], ["-V"])
     latest_tip_env = "SMOOTHCAST_LATEST_DEVELOP_TIP"
     confirmed_tip = (os.environ.get(latest_tip_env)
