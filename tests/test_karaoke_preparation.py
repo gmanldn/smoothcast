@@ -249,6 +249,8 @@ def test_a_full_disk_is_told_apart_and_the_unfinished_part_is_removed(tmp_path, 
     asked = []
 
     def one(file, _place):
+        assert not part.exists()  # left behind by the try before this one
+        part.write_bytes(b"part")
         asked.append(file.name)
         raise problem
 

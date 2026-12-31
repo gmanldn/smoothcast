@@ -43,6 +43,8 @@ def fetch(folder: Path, files: Iterable[Pinned]) -> None:
         place = folder / file.folder
         if (place / file.name).is_file() and digest(place / file.name) == file.sha256:
             continue
+        for left in (place / ".cache").rglob("*.incomplete"):
+            left.unlink(missing_ok=True)  # a broken-off part is never taken up again, only left behind
         try:
             fetched = _one(file, place)
         except Exception as exc:  # noqa: BLE001 - the downloader has its own error types; re-raised
