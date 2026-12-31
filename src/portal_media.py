@@ -139,13 +139,18 @@ def _elsewhere() -> Any:
     return portal_server_films
 
 
+def length(handler, path: str) -> float:
+    """How long a film is that nobody measured here, such as one still in Up Next after a restart."""
+    return _elsewhere().here(handler).length(path) if server_films.parts(path) else 0.0
+
+
 def begin(handler, path: str) -> float:
     """Where a film starts when nobody said: the home's media server knows for its own."""
     return _elsewhere().begin(handler, path) if server_films.parts(path) else 0.0
 
 
 @contextmanager
-def _opened(handler, path) -> Iterator[tuple[Any, int, Callable[[], str]]]:
+def opened(handler, path) -> Iterator[tuple[Any, int, Callable[[], str]]]:
     """``(file, size, its generation)`` of a queued item, wherever its bytes are."""
     if server_films.parts(path) is not None:
         with _elsewhere().opened(handler, path) as found:
@@ -162,7 +167,7 @@ def serve_direct(handler, path: str | os.PathLike[str], mime: str, *,
                  expected_generation: str | None = None,
                  write_headers: Callable[[int, dict], None]) -> None:
     """Send one file (or one byte range of it) to *handler*'s socket."""
-    with _opened(handler, path) as (file, size, generation):
+    with opened(handler, path) as (file, size, generation):
         if expected_generation is not None and generation() != expected_generation:
             raise MediaError(409, "Local preview source changed")
         try:

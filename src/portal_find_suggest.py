@@ -109,7 +109,7 @@ _POSTS = {"find_playlist": playlist, "find_suggest": post, "find_watch": portal_
           "tmdb_settings_update": portal_find_watch.save_key}
 # The home's own media servers (#493), loaded on first use to keep start-up light.
 _SERVER_POSTS = frozenset({"media_server_films", "media_server_players", "media_server_play",
-                           "media_server_queue", "media_server_settings"})
+                           "media_server_queue", "media_server_progress", "media_server_settings"})
 HANDLERS = frozenset(_POSTS) | _SERVER_POSTS
 
 

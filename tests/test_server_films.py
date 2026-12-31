@@ -221,6 +221,19 @@ def test_the_film_is_still_in_up_next_after_a_restart(room, fake, server, tmp_pa
     assert TOKEN not in checkpoint.read_text() and fake.address not in checkpoint.read_text()
 
 
+def test_a_restored_film_still_says_what_it_is_and_how_long(room, fake, server):
+    room.add(server, fake)
+    path, = room.host.queue
+    room.host._portal_queue_provenance, room.host._portal_provisional_durations = {}, {}      # a restart keeps neither
+    room.servers._here = None
+    room.host._portal_invalidate_queue_status()
+    room.host._publish_portal_status()
+    row, = room.queue()
+    assert (row["source_kind"], row["duration"]) == ("server", 0)
+    order = room.screen().order("play", item=row["id"])
+    assert round(order["duration"]) == 734
+
+
 def test_the_item_is_no_file_for_anything_that_reads_files(room, fake, server):
     room.add(server, fake)
     path, = map(Path, room.host.queue)
@@ -340,6 +353,69 @@ def test_reading_bytes_or_words_writes_no_position(room, fake, server):
     room.get(f"/api/media/{item}")
     room.get(f"/api/media/{item}?subtitles=list")
     assert fake.heard() == []
+
+
+# -- on the phone or computer itself ---------------------------------------------------------------
+def test_a_phone_opens_the_film_itself_from_where_the_server_saw_it_stop(room, fake, server, film, monkeypatch):
+    item = room.add(server, fake)
+    kept(fake, monkeypatch, 300)
+    _reply, raw = room.get(f"/api/media/{item}?preview=1")
+    told = json.loads(raw)
+    assert (told["mime"], told["start"]) == ("video/mp4", 300)
+    reply, data = room.get(f"/api/media/{item}?preview=1&generation={told['generation']}", Range="bytes=5-9")
+    assert (reply.status, data) == (206, film[5:10])
+    assert room.get(f"/api/media/{item}?preview=1&generation={'0' * 64}")[0].status == 409
+
+
+@pytest.mark.parametrize("more", ["prepare=1", "tracks=1&generation=" + "0" * 64, "rendition=" + "0" * 64 + "&generation=" + "0" * 64])
+def test_nothing_is_prepared_for_a_phone_that_cannot_open_it(room, fake, server, more):
+    item = room.add(server, fake)
+    reply, raw = room.get(f"/api/media/{item}?preview=1&{more}", **{"X-CSRF-Token": room.guest[1]})
+    assert reply.status == 415 and "Play it on a screen" in json.loads(raw)["error"]
+
+
+def test_a_phone_is_told_so_when_the_file_is_not_for_browsers(room, fake, server, monkeypatch):
+    monkeypatch.setitem(fake.said["film"]["Items"][0]["MediaSources"][0], "Container", "avi")
+    reply, raw = room.get(f"/api/media/{room.add(server, fake)}?preview=1")
+    assert reply.status == 415 and "Play it on a screen" in json.loads(raw)["error"]
+
+
+def here(room, item, state, position, after=0.0, play=7):
+    room.now += after
+    status, answer = room.ask("/api/servers/progress", {"item": item, "play": play, "state": state, "position": position})
+    assert status == 200
+    return answer["lost"]
+
+
+def test_a_phone_says_how_far_it_is_like_a_screen_does(room, fake, server):
+    item = room.add(server, fake)
+    here(room, item, "playing", 40, after=20)   # it never asked for a byte
+    room.get(f"/api/media/{item}?preview=1")
+    here(room, item, "playing", 100)
+    here(room, item, "playing", 105, after=5)
+    here(room, item, "playing", 110, after=5)
+    until(lambda: len(fake.heard()) == 2)
+    here(room, item, "idle", 113, after=3)
+    until(lambda: fake.heard() == [("Playing", 110.0, False), ("Progress", 110.0, False), ("Stopped", 110.0, False)])
+
+
+@pytest.mark.parametrize("body", [{"play": 0}, {"play": "7"}, {"state": "gone"}, {"position": -1}, {"position": True}, {"item": 3},
+                                  {"position": float("nan")}])
+def test_a_strange_position_is_refused(room, fake, server, body):
+    status, _answer = room.ask("/api/servers/progress", {"item": room.add(server, fake), "play": 7, "state": "playing",
+                                                         "position": 5, **body})
+    assert status == 400 and fake.heard() == []
+
+
+def test_a_phone_hears_that_the_server_went_away(room, fake, server, monkeypatch):
+    monkeypatch.setattr(server_film_play, "READ", 0.3)
+    item = room.add(server, fake)
+    generation = json.loads(room.get(f"/api/media/{item}?preview=1")[1])["generation"]
+    assert here(room, item, "error", 5) == ""
+    fake.switch(on=False)
+    with pytest.raises(http.client.IncompleteRead):
+        room.get(f"/api/media/{item}?preview=1&generation={generation}")
+    assert "media server stopped answering" in here(room, item, "error", 5, play=8)
 
 
 # -- a server that goes away -----------------------------------------------------------------------
@@ -519,6 +595,8 @@ def test_guests_who_may_only_look_browse_but_neither_add_nor_play(room, fake, se
         "play on a screen": room.ask(f"/api/screens/{screen.id}/command", {"action": "play", "item": item})[0],
         "bytes": room.get(f"/api/media/{item}")[0].status,
         "converted": room.get(f"/api/media/{item}?mode=transcode")[0].status,
+        "here": room.get(f"/api/media/{item}?preview=1")[0].status,
+        "how far": room.ask("/api/servers/progress", {"item": item, "play": 1, "state": "playing", "position": 1})[0],
         "words": room.get(f"/api/media/{item}?subtitles=list")[0].status}
     assert refused == dict.fromkeys(refused, 403)
     assert room.ask("/api/servers/queue", {"server": server, "film": fake.film}, room.owner)[0] == 200

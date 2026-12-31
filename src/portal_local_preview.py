@@ -300,7 +300,7 @@ let nativeGeneration=null,preparedAttempted=false,wantsPlayback=false,metadataRe
 function rowSource(row){
   if(!row||typeof row.id!=="string"||!/^[A-Za-z0-9_-]{1,64}$/.test(row.id)
       ||!["video","audio"].includes(row.media_kind))return null;
-  return {id:row.id,title:String(row.title||"Queued media"),kind:row.media_kind,key:row.id,position:0};
+  return {id:row.id,title:String(row.title||"Queued media"),kind:row.media_kind,key:row.id,position:0,server:row.source_kind==="server"};
 }
 function updatePlaylist(s){
   const seen=new Set();
@@ -340,6 +340,23 @@ picker.addEventListener("change",()=>chooseLocal(picker.value));
 function note(text){if(status.textContent!==text)status.textContent=text}
 function changed(){window.dispatchEvent(new Event("sc-local-preview-change"))}
 function ready(){note(source?"Ready to play selected queued item":"")}
+// A film on the home's media server (#493): this device opens it by itself or not at all, and says how far it is.
+const ELSEWHERE="This device cannot open this film. Play it on a screen.";
+let viewing=0,toldAt=0;
+async function tell(state){
+  if(!viewing||!source?.server||!session)return "";
+  const play=viewing;toldAt=performance.now();
+  if(state==="idle"||state==="error")viewing=0;
+  try{
+    const reply=await fetch("/api/servers/progress",{method:"POST",credentials:"same-origin",keepalive:true,
+      headers:{"Content-Type":"application/json","X-CSRF-Token":session},
+      body:JSON.stringify({item:source.id,play,state,position:Math.max(0,video.currentTime||0)})});
+    return (await reply.json()).lost||"";
+  }catch(_){return ""}
+}
+video.addEventListener("timeupdate",()=>{if(viewing&&localReady()&&!video.paused&&performance.now()-toldAt>5000)void tell("playing")});
+for(const [event,state] of [["playing","playing"],["pause","paused"],["ended","ended"]])
+  video.addEventListener(event,()=>{if(viewing&&localReady()&&(state!=="paused"||!video.ended))void tell(state)});
 let audioTracks=[],audioKey="",audioChoice=null,playingAudio=null,audioLoadedFor="",preparedGeneration=null;
 let trackRequest=null;
 function validAudioRow(row){
@@ -368,7 +385,7 @@ function cancelTrackDiscovery(){
   if(trackRequest){trackRequest.abort();trackRequest=null;audioLoadedFor=""}
 }
 async function loadTracks(generation,token){
-  if(token!==epoch||!running||!validGeneration(generation)||!source
+  if(token!==epoch||!running||!validGeneration(generation)||!source||source.server
       ||audioLoadedFor===generation||trackRequest)return;
   const base="/api/media/"+source.id+"?preview=1",credential=session;
   const controller=new AbortController();trackRequest=controller;audioLoadedFor=generation;
@@ -421,6 +438,7 @@ function selectQueueView(view){
 }
 queueViewSwitch?.addEventListener("click",()=>{if(running)selectQueueView(root.dataset.view==="local"?"room":"local")});
 function clear(){
+  void tell("idle");
   endDialogue();epoch++;clearPreviewSubtitles();if(request)request.abort();request=null;cancelTrackDiscovery();
   wantsPlayback=false;metadataReady=false;
   const was=running;running=false;nativeGeneration=null;preparedGeneration=null;preparedAttempted=false;
@@ -507,6 +525,7 @@ async function attachMedia(url,position,token){
 }
 async function prepareLocal(generation,position,audio=null,switchTrack=false){
   if(!source||!session||!running||preparedAttempted)return;
+  if(source.server){failLocal(new Error(ELSEWHERE),epoch);return}
   endDialogue();preparedAttempted=true;
   const token=++epoch,selected=source,credential=session,chosen=audio===null?null:audio;
   cancelTrackDiscovery();
@@ -581,6 +600,7 @@ async function begin(view="local"){
     const {status,data}=await descriptor(url,controller);
     if(token!==epoch)return;
     if(controller.signal.aborted)throw new DOMException("Timed out","AbortError");
+    if(selected.server&&status!==200)throw new Error(data?.error||"Local media unavailable. Check the queue.");
     if(status===415){void prepareLocal(null,selected.position);return}
     if(status!==200)throw new Error("Local media unavailable. Check the queue.");
     if(!data?.ok||!validGeneration(data.generation)||typeof data.mime!=="string")
@@ -588,7 +608,8 @@ async function begin(view="local"){
     if(!video.canPlayType(data.mime)){void prepareLocal(data.generation,selected.position);return}
     nativeGeneration=data.generation;preparedGeneration=data.generation;
     void loadTracks(data.generation,token);
-    await attachMedia(url+"&generation="+data.generation,selected.position,token);
+    if(selected.server)viewing=1+Math.floor(Math.random()*2147483646);
+    await attachMedia(url+"&generation="+data.generation,selected.server&&data.start>0?data.start:selected.position,token);
   }catch(err){failLocal(err,token)}
   finally{if(request===controller)request=null}
 }
@@ -779,6 +800,10 @@ video.addEventListener("ended",()=>{
 });
 video.addEventListener("error",()=>{
   if(!running||!video.error||!video.hasAttribute("src"))return;
+  if(source?.server){
+    const text=video.error.code===2?"Local playback unavailable. Retry or choose another item.":ELSEWHERE,told=tell("error");
+    clear();note(text);void told.then(lost=>{if(lost&&!running)note(lost)});return;
+  }
   if(!preparedAttempted&&nativeGeneration&&[3,4].includes(video.error.code)){
     const position=metadataReady&&Number.isFinite(video.currentTime)?Math.max(0,video.currentTime):startAt;
     void prepareLocal(nativeGeneration,position);return;

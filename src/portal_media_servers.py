@@ -102,6 +102,18 @@ def queue(handler, body: dict) -> None:
     return handler._send(200, {"ok": True, "message": str(message)})
 
 
+def progress(handler, body: dict) -> None:
+    """How far a film of a server is on the phone or computer that plays it by itself."""
+    play, state, position = body.get("play"), body.get("state"), body.get("position")
+    if (type(play) is not int or not 0 < play < 2**31 or state not in ("playing", "paused", "ended", "error", "idle")
+            or not isinstance(body.get("item"), str) or not isinstance(position, (int, float))
+            or isinstance(position, bool) or not 0 <= position <= 7 * 86400):
+        return _error(handler, 400, "That position is not valid.")
+    who = handler.server._session_key(handler._cookie_token() or "")
+    lost = service(handler.server).here.watch(f"{who}:{play}", play, body["item"], state, float(position), 0.0)
+    return handler._send(200, {"ok": True, "lost": lost})
+
+
 def settings(handler, body: dict) -> None:
     """Host only (the route needs room:host): list, sign in, sign in by code, remove."""
     servers, op = service(handler.server), body.get("op", "list")
@@ -137,4 +149,4 @@ def poster(handler) -> None:
 
 
 POSTS = {"media_server_films": films, "media_server_players": players, "media_server_play": play,
-         "media_server_queue": queue, "media_server_settings": settings}
+         "media_server_queue": queue, "media_server_progress": progress, "media_server_settings": settings}

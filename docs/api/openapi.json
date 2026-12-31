@@ -756,6 +756,43 @@
         ],
         "type": "object"
       },
+      "ServerProgress": {
+        "properties": {
+          "item": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "play": {
+            "description": "A number the page picks for each viewing",
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "position": {
+            "description": "Seconds",
+            "maximum": 604800,
+            "minimum": 0,
+            "type": "number"
+          },
+          "state": {
+            "enum": [
+              "playing",
+              "paused",
+              "ended",
+              "error",
+              "idle"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "item",
+          "play",
+          "state",
+          "position"
+        ],
+        "type": "object"
+      },
       "ServerQueue": {
         "properties": {
           "film": {
@@ -4032,6 +4069,50 @@
         "summary": "Apps signed in to one media server that can be told to play",
         "tags": [
           "search"
+        ]
+      }
+    },
+    "/api/servers/progress": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerProgress"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Say how far a server's film is on the device that plays it by itself",
+        "tags": [
+          "control"
         ]
       }
     },

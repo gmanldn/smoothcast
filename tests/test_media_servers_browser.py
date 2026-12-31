@@ -156,6 +156,13 @@ def test_a_guest_adds_a_film_and_it_plays_on_a_room_screen(own):
         says(guest, "#serverFilms li", "Added to Up Next")
         assert fits(guest)
 
+        fake.words.clear()
+        joined.open("homePanel")
+        guest.locator("#localPreviewDisclosure").click()
+        guest.locator("#localPreviewPlay").click()
+        guest.wait_for_function("()=>{const v=document.getElementById('localPreviewVideo');return v.videoWidth===320&&v.currentTime>5&&v.currentTime<20}")
+        guest.locator("#localPreviewStop").click()
+        fake.words[1] = test_server_films.SRT
         screen = browser.new_context().new_page()
         screen.on("pageerror", lambda error: errors.append(str(error)))
         screen.goto(origin + "/screen")

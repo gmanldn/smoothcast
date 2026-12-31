@@ -146,6 +146,12 @@ class Films:
             return 0.0                          # the play itself will say that the server is not answering
         return film.position if not film.duration or film.position < film.duration - 5 else 0.0
 
+    def length(self, path: str) -> float:
+        try:
+            return self._copy(path).film.duration
+        except ServerError:
+            return 0.0
+
     def _copy(self, path: str, *, fresh: bool = False) -> Copy:
         with self._lock:
             held = self._copies.get(path)

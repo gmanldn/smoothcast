@@ -125,6 +125,7 @@ PROBES: dict[str, Probe] = {
     "POST /api/servers/films": Probe("media_servers:MediaServers.films"),
     "POST /api/servers/players": Probe("media_servers:MediaServers.players", {"server": "a"}),
     "POST /api/servers/play": Probe("media_servers:MediaServers.play", {"server": "a", "player": "b", "film": "c"}),
+    "POST /api/servers/progress": Probe("server_film_play:Films.watch", {"item": "a", "play": 1, "state": "playing", "position": 1}),
     "POST /api/servers/queue": Probe("media_servers:MediaServers.copy", {"server": "a", "film": "c"}),
     "POST /api/settings/servers": Probe("media_servers:MediaServers.for_host"),
     "GET /api/settings/tmdb": Probe("find_watch.configured", still='"configured": false'),

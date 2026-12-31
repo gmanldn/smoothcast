@@ -275,6 +275,7 @@ class PortalQueueController:
                 # duration/start/end and scrub-still progress; absent when idle.
                 **({"crawl": crawl} if crawl else {}),
                 **provenance.get(path, {}),
+                **({"source_kind": "server"} if server_films.parts(path) else {}),
             })
         w._portal_observe_queue()
         self._queue_status_rows_by_path = {path: row for path, row in zip(visible, rows)}
