@@ -723,3 +723,31 @@ def test_only_the_host_is_told_how_many_addon_requests_were_answered(provider, m
     assert reply(host=True)["addon_attempts"] == {
         "addons": 3, "title_lookups": titles[0], "title_answers": titles[1],
         "torrent_lookups": lists[0], "torrent_answers": lists[1]}
+
+
+@pytest.mark.parametrize("query, known, lists, state", [
+    ("fixture title", False, (0, 0), "not_applicable"),
+    ("big buck bunny", True, (2, 2), "searched"),
+    # How Find itself writes a film it identified on the TV: the year is not part of the name.
+    ("Big Buck Bunny (2008)", True, (2, 2), "searched"),
+], ids=["unknown-title", "plain-title", "title-with-year"])
+def test_a_titles_addon_and_two_stream_addons_ask_for_torrents_once_the_title_is_known(
+        provider, monkeypatch, query, known, lists, state):
+    """#10463: 3 addons on, titles 2/2, lists 0/0 means the catalogue named nothing, not that the addons clash."""
+    _policy(monkeypatch)
+    for url, types in ((STREAMS, ["movie", "series", "anime"]), (DOWN, ["movie", "series"])):
+        sa.Registry().install(url, sa.parse_manifest(json.dumps(
+            _streams_for(types=types, idPrefixes=["tt", "kitsu"])).encode()))
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        provider.asked.append(url)
+        if "/catalog/" in url and not url.lower().endswith("/search=big%20buck%20bunny.json"):
+            return b'{"metas": []}'
+        return _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    rows = provider.search_magnets(query, lambda: False)
+    assert bool(rows) is known and rows.complete is True and rows.coverage["addons"] == state
+    assert rows.addon_attempts == {"addons": 3, "title_lookups": 2, "title_answers": 2,
+                                   "torrent_lookups": lists[0], "torrent_answers": lists[1]}
+    assert sum("/stream/" in url for url in provider.asked) == lists[0]
