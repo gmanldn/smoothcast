@@ -876,6 +876,7 @@ py-modules = [
     "tv_apps_browse",
     "tv_apps_decide",
     "tv_apps_dto",
+    "tv_apps_discovery",
     "tv_apps_http",
     "tv_apps_images",
     "tv_apps_library",
