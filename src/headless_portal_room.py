@@ -17,8 +17,8 @@ import headless_links
 import headless_mesh
 import portal
 import room_presence
+import settings
 import task_runtime
-import tv_apps
 
 
 def _serve(srv: Any, _scope: object) -> None:
@@ -60,4 +60,6 @@ def start(hosted, uploads_root) -> None:
                                            port=hosted.port, bind_ip=bind_ip, presence=hosted.presence,
                                            discovered=host.receivers.discovered)
     hosted.mesh.start()
-    hosted.tv_apps = tv_apps.attach(hosted, os.environ)
+    if settings.tv_apps_wanted(host.cfg, os.environ):
+        import tv_apps  # loaded only when on: the daemon's start-up pays nothing for it
+        hosted.tv_apps = tv_apps.attach(hosted, os.environ)

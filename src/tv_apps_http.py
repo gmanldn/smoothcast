@@ -186,6 +186,20 @@ def host_allowed(header: str) -> bool:
         return bool(_HOSTNAME.fullmatch(host.lower()))
 
 
+def origin_place(header: str) -> str:
+    """Where a browser says a request comes from: ``home``, ``web`` or ``unknown``.
+
+    No Origin means a native app or our own page. ``null`` and ``file:`` are what apps that carry
+    their own copy of the web client send, but any website can produce ``null`` too.
+    """
+    if not header:
+        return "home"
+    split = urllib.parse.urlsplit(header)
+    if split.scheme not in ("http", "https"):
+        return "unknown"
+    return "home" if host_allowed(split.netloc) else "web"
+
+
 def parse_range(header: str, size: int) -> tuple[int, int] | None:
     """One ``bytes=`` range as (start, end inclusive); None to send everything; raises 416."""
     found = re.fullmatch(r"\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*", header)
@@ -270,6 +284,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _read(self) -> Request:
         if not host_allowed(self.headers.get("Host", "")):
             raise HttpError(403, "Use this computer's home-network address")
+        if origin_place(self.headers.get("Origin", "")) == "web":
+            raise HttpError(403, "Websites cannot use this server")
         if self.headers.get("Transfer-Encoding"):
             raise HttpError(411)
         raw = self.headers.get("Content-Length") or "0"
@@ -306,7 +322,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _send(self, request: Request | None, response: Response) -> None:
         method = request.method if request else self.command
-        headers = {"Access-Control-Allow-Origin": "*",     # token auth, no cookies: nothing ambient to steal
+        headers = {"Access-Control-Allow-Origin": "*",     # public websites were refused in _read
                    "Access-Control-Expose-Headers": "Content-Range, Accept-Ranges, Content-Length",
                    "X-Content-Type-Options": "nosniff", **response.headers}
         if response.content_type:
