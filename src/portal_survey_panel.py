@@ -58,6 +58,7 @@ _PANEL = r"""
   let timer=null,request=null,failures=0,retryAt=0,last=null,host=false;
   const visible=()=>!document.hidden&&!dash.hidden&&[slot,meshSlot].some(target=>target&&target.offsetParent!==null);
   const ago=s=>s<10?"just now":s<90?s+" s ago":Math.round(s/60)+" min ago";
+  const plural=(n,word)=>n+" "+word+(n===1?"":"s");
   const noun=g=>g.label.charAt(0).toLowerCase()+g.label.slice(1);
   function card(e){
     const li=el("li","sv-card"),dot=el("span","sv-dot"+(e.status==="away"?" away":""));

@@ -1,4 +1,4 @@
-"""What the cluster harness does while a daemon's mesh is still starting (#10344). No daemon runs."""
+"""The cluster harness without daemons: a mesh still starting (#10344), and repeatable loss (#9317)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,6 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mesh_cluster
+from mesh_fault_proxy import FaultProxy
 
 STARTING = (503, {"ok": False, "error": "The mesh is not running"}, {})
 BOTH = (200, {"ok": True, "mesh": {"nodes": [{"node_id": "a"}, {"node_id": "b"}]}}, {})
@@ -62,3 +63,25 @@ def test_only_waiting_is_forgiving():
     made, _asked = cluster(STARTING)
     with pytest.raises(AssertionError, match="/api/mesh returned 503"):
         made.peers(0)
+
+
+def lost_to_a_joining_node(seed: int, background: int) -> list[bool]:
+    """The fate of five hellos on one link while other links carry *background* messages between them."""
+    proxy = FaultProxy(3, octet=1, port=1, seed=seed)
+    try:
+        proxy.drop(0.2)
+        fates = []
+        for _ in range(5):
+            for _ in range(background):
+                proxy._lost(0, 1, "B")
+                proxy._lost(1, 0, "mesh")
+            fates.append(proxy._lost(2, 0, "H"))
+        return fates
+    finally:
+        proxy._loop.close()
+
+
+def test_a_seed_loses_the_same_messages_whatever_else_is_sent():
+    for seed in range(10):
+        assert lost_to_a_joining_node(seed, 0) == lost_to_a_joining_node(seed, 7), seed
+    assert len({tuple(lost_to_a_joining_node(seed, 0)) for seed in range(10)}) > 1

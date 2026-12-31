@@ -4,8 +4,10 @@ from __future__ import annotations
 import functools
 import json
 import os
+import pathlib
 import signal
 import subprocess
+import sys
 import threading
 import time
 from typing import Any
@@ -51,7 +53,9 @@ def check_index(data: dict) -> None:
     """Refuse a file the probe could not fully read within its memory limit, before anything plays it."""
     streams = [s for s in data.get("streams") or () if isinstance(s, dict)]
     counts = {n: int(s["nb_frames"]) for n, s in enumerate(streams) if str(s.get("nb_frames", "")).isdecimal()}
-    if (sum(counts.values()) * _INDEX_ENTRY_BYTES > media_tools.PROBE_BLOCK_BYTES
+    # A small file gets only the base memory, so an index near that size may not have been read either.
+    surely_read = min(media_tools.PROBE_BLOCK_BYTES, media_tools.PROBE_MEMORY_BASE)
+    if (sum(counts.values()) * _INDEX_ENTRY_BYTES > surely_read
             and any("start_time" not in streams[n] for n in counts)):
         raise StreamPreparationError(UNREADABLE, code="media.probe_failed")
 
@@ -74,11 +78,25 @@ _LIMIT_MESSAGE = "ffprobe output exceeded the safe size limit for this file"
 def _kill_tree(proc) -> None:
     """Kill the owned child (and its own session group on POSIX); never others."""
     try:
+        pid = getattr(proc, "pid", None)
+        if (sys.platform == "win32" and type(pid) is int and pid > 1
+                and isinstance(proc, subprocess.Popen)):
+            taskkill = pathlib.Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
+            try:
+                result = subprocess.run(
+                    [str(taskkill), "/PID", str(pid), "/T", "/F"], timeout=4, check=False,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                if result.returncode == 0:
+                    return
+            except (OSError, subprocess.SubprocessError):
+                pass
         # getattr: killpg/SIGKILL do not exist on Windows (portability ratchet #265).
         killpg = getattr(os, "killpg", None)
         sigkill = getattr(signal, "SIGKILL", None)
-        if killpg and sigkill and getattr(proc, "pid", None) and getattr(proc, "_sc_group", False):
-            killpg(proc.pid, sigkill)
+        if killpg and sigkill and pid and getattr(proc, "_sc_group", False):
+            killpg(pid, sigkill)
         else:
             proc.kill()
     except (OSError, ProcessLookupError):

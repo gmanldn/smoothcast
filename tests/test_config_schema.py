@@ -18,6 +18,9 @@ import config_persistence
 import config_read
 
 DEFAULTS = {"schema_version": 1, "quality": "balanced", "audio_gain": 6.0}
+# Both writers finish within 60 s on hosted Windows. Past this they are stuck: fail with their
+# progress before pytest-timeout ends the whole worker at 180 s (#9784).
+_WRITERS_DEADLINE_S = 120.0
 
 
 def _write_config_key(path: str, key: str, gate) -> None:
@@ -163,8 +166,16 @@ class ConfigSchemaTests(unittest.TestCase):
         ]
         for worker in workers:
             worker.start()
+            self.addCleanup(worker.join, 5)
+            self.addCleanup(worker.kill)  # a failure here must not leave a writer behind
         gate.wait(timeout=20)
+        deadline = time.monotonic() + _WRITERS_DEADLINE_S
+        text = "nothing read yet"
         while any(worker.is_alive() for worker in workers):
+            if time.monotonic() >= deadline:
+                self.fail(f"writers still running after {_WRITERS_DEADLINE_S:g} s: "
+                          f"exit codes left={workers[0].exitcode} right={workers[1].exitcode} "
+                          f"(None: still running); last settings read: {text}")
             try:
                 text = cc.read_settled_text(self.path)
             except PermissionError:

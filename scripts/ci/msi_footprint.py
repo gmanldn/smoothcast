@@ -4,7 +4,8 @@
 Takes a snapshot of every system-wide hook an installer could leave behind (Windows
 Defender Firewall rules, services, scheduled tasks, Run/RunOnce keys, Startup folders),
 installs the exact MSI, snapshots again, uninstalls, and snapshots a third time. Any
-difference between "before" and "installed", or "before" and "removed", fails. Windows
+difference between "before" and "installed", or "before" and "removed", fails. The one
+exception is Windows updating its own Defender meanwhile: see ``defender_updates``. Windows
 only; refuses any machine that is not disposable CI.
 """
 from __future__ import annotations
@@ -14,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 
@@ -49,6 +51,22 @@ $startup = foreach ($d in [Environment]::GetFolderPath('Startup'), [Environment]
 } | ConvertTo-Json -Compress -Depth 4
 """
 
+# Defender's own services, and the only program each may run. A platform update (KB4052623, monthly
+# through Windows Update) installs a new version folder and points these existing services at it:
+# https://learn.microsoft.com/en-us/defender-endpoint/microsoft-defender-antivirus-updates
+DEFENDER = {"MDCoreSvc": "MpDefenderCoreService.exe", "WdNisSvc": "NisSrv.exe", "WinDefend": "MsMpEng.exe"}
+_DEFENDER_SERVICE = re.compile(
+    r'(?P<name>\w+)\|"(?P<path>C:\\ProgramData\\Microsoft\\Windows Defender\\Platform'
+    r'\\(?P<version>[0-9]+(?:\.[0-9]+){3}-[0-9]+)\\(?P<exe>\w+\.exe))"')
+
+SIGNATURE_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+ConvertTo-Json -Compress -InputObject @($env:FOOTPRINT_PATHS | ConvertFrom-Json | ForEach-Object {
+  $s = Get-AuthenticodeSignature -LiteralPath $_
+  [ordered]@{ path = $_; status = [string]$s.Status
+              subject = [string]$s.SignerCertificate.Subject; issuer = [string]$s.SignerCertificate.Issuer }
+})
+"""
 
 SHORTCUT_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
@@ -113,6 +131,76 @@ def diff_snapshots(before: dict[str, list[str]], after: dict[str, list[str]]) ->
     return changes
 
 
+def _defender_service(item: str) -> re.Match[str] | None:
+    match = _DEFENDER_SERVICE.fullmatch(item)
+    return match if match and DEFENDER.get(match["name"]) == match["exe"] else None
+
+
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.split(r"[.-]", text))
+
+
+def defender_updates(changes: dict[str, dict[str, list[str]]]) -> tuple[dict[str, dict[str, list[str]]], dict[str, str]]:
+    """Split off Defender services that only moved to a newer version folder. Pure.
+
+    Returns the changes that remain, and what moved (program path -> "service old -> new"). A
+    service counts only when it was there before and still is, once each, under its own exact name,
+    folder and program. A new service is never excused, whatever it is called.
+    """
+    services = changes.get("services", {"added": [], "removed": []})
+    left = {side: list(services[side]) for side in ("added", "removed")}
+    moved: dict[str, str] = {}
+    for name in DEFENDER:
+        was, now = ([item for item in services[side] if item.split("|", 1)[0].lower() == name.lower()]
+                    for side in ("removed", "added"))
+        if len(was) != 1 or len(now) != 1:
+            continue
+        old, new = _defender_service(was[0]), _defender_service(now[0])
+        if old and new and _version(old["version"]) < _version(new["version"]):
+            left["removed"].remove(was[0])
+            left["added"].remove(now[0])
+            moved[new["path"]] = f"{name} {old['version']} -> {new['version']}"
+    rest = {name: change for name, change in changes.items() if name != "services"}
+    if left["added"] or left["removed"]:
+        rest["services"] = left
+    return rest, moved
+
+
+def check_signatures(paths: list[str], facts: list[dict]) -> list[str]:
+    """Problems with the programs' signatures (empty list = Microsoft signed them all). Pure."""
+    found = {fact.get("path"): fact for fact in facts}
+    problems = []
+    for path in paths:
+        fact = found.get(path, {})
+        names = [re.split(r",\s*", str(fact.get(side) or "")) for side in ("subject", "issuer")]
+        if fact.get("status") != "Valid" or not all("O=Microsoft Corporation" in parts for parts in names):
+            problems.append(f"{path} is not signed by Microsoft: {json.dumps(fact)}")
+    return problems
+
+
+def signature_problems(paths: list[str]) -> list[str]:
+    done = subprocess.run(["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", SIGNATURE_SCRIPT],
+                          capture_output=True, text=True, timeout=120, check=False,
+                          env={**os.environ, "FOOTPRINT_PATHS": json.dumps(paths)})
+    if done.returncode:
+        raise FootprintError(f"signature probe failed: {done.stderr.strip()[:300]}")
+    return check_signatures(paths, json.loads(done.stdout.strip().splitlines()[-1]))
+
+
+def require_same_hooks(before: dict[str, list[str]], after: dict[str, list[str]], problem: str, evidence: Path) -> str:
+    """Raise unless only Defender's own update separates the snapshots; returns a note about that update."""
+    changes = diff_snapshots(before, after)
+    if changes:  # complete, because the report's detail is cut short
+        evidence.write_text(json.dumps(changes, indent=2) + "\n", encoding="utf-8")
+    rest, moved = defender_updates(changes)
+    if rest or mentions_product(after):
+        raise FootprintError(f"{problem}: {json.dumps(rest)[:600]}")
+    unsigned = signature_problems(list(moved)) if moved else []
+    if unsigned:
+        raise FootprintError(f"{problem}: {'; '.join(unsigned)[:600]}")
+    return f"; Windows updated Defender itself meanwhile: {', '.join(moved.values())}" if moved else ""
+
+
 def mentions_product(snapshot: dict[str, list[str]]) -> list[str]:
     """Any entry that names SmoothCast, even if it was already present."""
     return [f"{name}: {item}" for name in CATEGORIES for item in snapshot.get(name, [])
@@ -157,10 +245,9 @@ def run(directory: Path, report: Path, *, commit: str) -> dict:
         if code not in (0, 3010):
             raise FootprintError(f"install returned {code}")
         installed = take_snapshot()
-        changes = diff_snapshots(before, installed)
-        if changes or mentions_product(installed):
-            raise FootprintError(f"install changed system hooks: {json.dumps(changes)[:600]}")
-        finish("install_adds_no_system_hook", "pass", "no firewall rule, service, task, Run key or Startup file")
+        note = require_same_hooks(before, installed, "install changed system hooks", log_dir / "install-changes.json")
+        finish("install_adds_no_system_hook", "pass",
+               "no firewall rule, service, task, Run key or Startup file" + note)
         facts = read_shortcut()
         problems = check_shortcut(facts)
         if problems:
@@ -171,10 +258,9 @@ def run(directory: Path, report: Path, *, commit: str) -> dict:
         if code not in (0, 3010):
             raise FootprintError(f"uninstall returned {code}")
         removed = take_snapshot()
-        changes = diff_snapshots(before, removed)
-        if changes:
-            raise FootprintError(f"uninstall left a different footprint: {json.dumps(changes)[:600]}")
-        finish("uninstall_restores_baseline", "pass", "system hooks identical to the baseline")
+        note = require_same_hooks(before, removed, "uninstall left a different footprint",
+                                  log_dir / "uninstall-changes.json")
+        finish("uninstall_restores_baseline", "pass", "system hooks identical to the baseline" + note)
     except Exception as exc:  # noqa: BLE001 - evidence must survive any harness fault
         pending = next((n for n in STEPS if n not in steps), STEPS[-1])
         finish(pending, "fail", f"{type(exc).__name__}: {exc}")

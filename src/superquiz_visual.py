@@ -69,6 +69,18 @@ def card(topic, level, title, parts, answer, wrong, why):
                 answer=answer, incorrect_answers=wrong, explanation=why)
 
 
+def ask_for_number(question):
+    """Typed Link Three: "bird" or "clouds" is as good as our own name for the group."""
+    choices = [question["answer"], *question["incorrect_answers"]]
+    random.SystemRandom().shuffle(choices)
+    title, *clues = question["question"].split(" · ")
+    labels = " / ".join(f"{i}. {name}" for i, name in enumerate(choices, 1))
+    number = str(choices.index(question["answer"]) + 1)
+    # The list goes in the title: quizClue draws every later part as a clue tile.
+    question.update(question=" · ".join([f"{title} Type the number: {labels}", *clues]), answer=number,
+                    explanation=f"{number}. {question.get('explanation', '')}")
+
+
 def rounds():
     rng = random.Random(10405)
     years = sorted(EVENTS)

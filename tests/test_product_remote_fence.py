@@ -48,6 +48,19 @@ def test_a_network_git_command_on_a_real_remote_is_refused(clone, argv):
     assert refused("git", *argv, cwd=clone)
 
 
+@pytest.mark.parametrize("wrapper", [
+    ("nice", "-n", "10"), ("/usr/bin/nice", "-n10"), ("nice", "--adjustment=10"), ("nice", "--adjustment", "10"), ("nice", "-10"), ("nice",),
+    ("nice", "-n", "19", "ionice", "-c", "3"), ("ionice", "-c2", "-n", "7", "--"), ("taskset", "-c", "0,1", "nice", "-n", "10")])
+def test_a_priority_wrapper_does_not_hide_the_command(clone, wrapper):
+    """The updater runs ``nice -n 10 git ...``, which the fence once took for a program called nice (#10528)."""
+    assert refused(*wrapper, "git", "-C", str(clone), "fetch", "-q", "real")
+    assert refused(*wrapper, "git", "clone", "https://github.invalid/a/b.git", "x", cwd=clone)
+    assert refused(*wrapper, "gh", "api", "user")
+    for free in (("git", "-C", str(clone), "fetch", "-q", "origin"), ("git", "log", "--grep", "fetch"),
+                 ("echo", "git", "clone", "https://github.invalid/a/b.git"), ("python3", "gh"), ()):
+        assert fence.refusal([*wrapper, *free], cwd=clone) is None
+
+
 def test_the_remote_is_read_from_the_repository_the_command_names(clone, tmp_path):
     git(clone, "remote", "set-url", "origin", "https://github.invalid/owner/repo.git")
     assert refused("git", "-C", str(clone), "fetch", "-q", cwd=tmp_path)

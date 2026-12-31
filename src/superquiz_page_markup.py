@@ -139,7 +139,7 @@ h1,h2,h3,p{margin:0}
 .foot{margin-top:auto;padding-top:18px;text-align:center;color:var(--dim);font-size:.8rem}
 
 /* ---------- play ---------- */
-.hud{display:flex;align-items:center;gap:12px}
+.hud{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 .bar{flex:1;height:8px;border-radius:999px;background:var(--line);overflow:hidden}
 .bar i{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,var(--accent),var(--blue));transition:width .45s cubic-bezier(.2,.8,.2,1)}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-weight:800;font-size:.9rem;white-space:nowrap}

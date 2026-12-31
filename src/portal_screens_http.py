@@ -24,6 +24,7 @@ import portal_screens
 import portal_routing
 
 _SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command|lyrics))?$")
+_TV_CODE_ROUTE = "/api/screens/quick-connect"
 _MEDIA_ROUTE = re.compile(r"^/api/media/([A-Za-z0-9_-]{1,64})$")
 _PATH_TTL = 3.0
 _PATH_CAPACITY = 64
@@ -62,6 +63,7 @@ def attach(server) -> None:
     """Give a portal server its screen registry and media-path cache."""
     server.screens = portal_screens.ScreenRegistry(
         clock=server.clock, can_transcode=portal_media.can_transcode)
+    server.tv_apps = None       # set by tv_apps.attach, which only runs when the host switched it on
     server.media_paths = _PathCache(clock=server.clock)
     server.local_renditions = portal_local_preview_http.Renditions()
     server.local_progressive = portal_local_preview_http.Progressive()
@@ -138,6 +140,10 @@ def route(handler, method: str, path: str) -> bool:
                  else _register(handler), method=method, path=path,
                  csrf=method == "POST")
         return True
+    if path == _TV_CODE_ROUTE and method in {"GET", "POST"}:
+        _guarded(handler, lambda: _tv_codes(handler) if method == "GET" else _tv_code(handler),
+                 method=method, path=path, csrf=method == "POST")
+        return True
     match = _SCREEN_ROUTE.fullmatch(path)
     if match is not None:
         screen_id, verb = match.groups()
@@ -205,6 +211,23 @@ def _participant(handler) -> str:
 
 def _list(handler) -> None:
     handler._send(200, {"ok": True, "screens": handler.server.screens.snapshot()})
+
+
+def _tv_codes(handler) -> None:
+    """Whether Jellyfin apps can sign in here, and which TVs show a code. Never the codes."""
+    apps = handler.server.tv_apps
+    handler._send(200, {"ok": True, "on": apps is not None,
+                        "waiting": apps.sessions.quick_connect.pending() if apps is not None else []})
+
+
+def _tv_code(handler) -> None:
+    """Sign in the TV that shows this code, as the person who typed it."""
+    apps = handler.server.tv_apps
+    if apps is None:
+        raise portal_screens.ScreenError(404, "Jellyfin apps are switched off in this room")
+    person = handler.server.room.touch(_participant(handler)).name
+    done = apps.sessions.quick_connect.approve(handler._body().get("code"), person)
+    handler._send(200, {"ok": True, **done})
 
 
 def _register(handler) -> None:

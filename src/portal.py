@@ -403,6 +403,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.pin = pin
         self.dispatch = dispatch
         self.uploads = uploads
+        if uploads is not None:
+            uploads.forget_copy = self._forget_mesh_copy
+            uploads.forget_prepared = self._forget_prepared
         self.link_jobs = None
         self.youtube_queue_enabled: Callable[[], bool] | None = None
         self.mesh_acquisition_activity = None
@@ -690,6 +693,13 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 commands.close()
         finally:
             super().server_close()
+
+    def _forget_mesh_copy(self, key: str) -> bool:
+        import mesh_cache_forget  # first use: keep it off the start-up import path
+        return self.library_browser is not None and mesh_cache_forget.forgotten(self, key)
+
+    def _forget_prepared(self, sources) -> bool:
+        return self.local_renditions.forget(sources)
 
     def service_actions(self) -> None:
         """Expire sessions and stale presence on the server's regular poll."""
@@ -2746,7 +2756,8 @@ class _Handler(BaseHTTPRequestHandler):
                             partial(portal_find_watch.enrich_works, self.server, owner))
                     try:
                         payload = link_acquisition.magnet_discovery_response(
-                            discover, query, body.get("kind"), lookup, cancelled)
+                            discover, query, body.get("kind"), lookup, cancelled,
+                            host=self.server.session_key_is_host(owner))
                     finally:
                         if finish is not None:
                             finish()
@@ -3526,7 +3537,7 @@ __SC_ROOM_GLANCE__
 <p id="linkAvailability" class="field-hint" role="status" aria-live="polite">Checking whether downloads are available…</p>
 <form id="linkForm">
 <label for="linkInput">YouTube video or magnet link</label>
-<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/… or magnet:…" aria-describedby="linkAvailability" required title="Paste a supported YouTube URL or magnet link.">
+<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/… or magnet:…" aria-describedby="linkAvailability" required title="Paste an authorised magnet to add it immediately when downloads are ready, or enter a YouTube URL and submit.">
 
 <button id="linkSubmit" type="submit" disabled title="Resolve the link, check the downloaded media and request addition to Up Next.">Download and add to Up Next</button>
 </form>

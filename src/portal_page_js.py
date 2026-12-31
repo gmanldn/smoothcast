@@ -4247,8 +4247,8 @@ $("cancelUpload").addEventListener("click",async()=>{
   uploading=true;updateUploadControls();try{await discardUpload()}catch(error){showError("uploadStatus",error.message);const f=$("queueFeedback");if(f)f.textContent=error.message}
   finally{finishUpload()}
 });
-// #9125: a .torrent file or a dropped/pasted magnet fills the existing add-link box.
-// Staging only: the guest still presses the existing add button to start a download.
+// #9125: a picked/dropped .torrent uses the same admission route as a pasted magnet.
+// Magnets pasted or dropped outside the dedicated Queue field remain staged for review.
 function magnetFromText(text){
   const match=/^magnet:\?([^#\s]+)$/i.exec(String(text||"").trim());
   if(!match)return null;
@@ -4273,21 +4273,45 @@ function stageMagnet(url,message){
   });
 }
 async function stageTorrentFiles(files){
-  const file=files[0],session=csrf;
+  const session=csrf,accepted=[];
   const say=text=>{showError("uploadStatus",text);showError("linkFeedback",text)};
-  if(!(file.size>0&&file.size<=2*1024*1024)){say(file.name+" is empty or over 2 MiB, so it is not a usable torrent file.");return}
   revealLinkBox(()=>{});
-  say("Checking "+file.name+"…");
-  try{
-    const bytes=new Uint8Array(await file.arrayBuffer());
-    let binary="";
-    for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
-    const found=await post("/api/link-jobs/inspect",{torrent:btoa(binary)});
-    if(!session||csrf!==session)return;
-    const message="Torrent recognised: "+found.name+" ("+fileUnits(found.size)+"). Choose Add torrent media to Up Next."+
-      (files.length>1?" One torrent at a time: add the others afterwards.":"");
-    stageMagnet(found.url,message);showError("uploadStatus",message);
-  }catch(error){say(error.message)}
+  for(let i=0;i<files.length;i++){
+    const file=files[i],progress=accepted.length?"Queued "+accepted.length+" of "+files.length+". ":"";
+    if(!(file.size>0&&file.size<=2*1024*1024)){
+      say(progress+file.name+" is empty or over 2 MiB, so it is not a usable torrent file.");
+      return false;
+    }
+    say(progress+"Checking "+file.name+"…");
+    try{
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      let binary="";
+      for(let offset=0;offset<bytes.length;offset+=32768)
+        binary+=String.fromCharCode(...bytes.subarray(offset,offset+32768));
+      const found=await post("/api/link-jobs/inspect",{torrent:btoa(binary)});
+      if(!session||csrf!==session||stalePage)return false;
+      try{
+        const result=await sendLink(found.url);
+        if(!session||csrf!==session||stalePage)return false;
+        accepted.push(found.name);
+        say("Added to acquisition: "+found.name+" ("+fileUnits(found.size)+"). "+
+          (result||"Follow progress in Queue."));
+      }catch(error){
+        if(!session||csrf!==session||stalePage)return false;
+        const message=progress+"Torrent recognised: "+found.name+" ("+fileUnits(found.size)+"). "+
+          (error.message||"Download was not accepted.");
+        stageMagnet(found.url,message);
+        showError("uploadStatus",message);
+        return false;
+      }
+    }catch(error){
+      if(!session||csrf!==session||stalePage)return false;
+      say(progress+file.name+": "+(error.message||"Torrent could not be read."));
+      return false;
+    }
+  }
+  if(accepted.length>1)say("Added "+accepted.length+" torrents to acquisition: "+accepted.join(", ")+". Follow progress in Queue.");
+  return accepted.length===files.length;
 }
 // Takes .torrent files out of the media selection; true when nothing else is left.
 function takeTorrentFiles(){
@@ -4307,9 +4331,21 @@ function magnetIntakeAllowed(event){
 document.addEventListener("paste",event=>{
   const url=magnetFromText(event.clipboardData?.getData("text/plain"));
   if(!url)return;
-  // The box itself only needs help when the trackers would overflow its length limit.
-  const oversized=event.target===$("linkInput")&&event.clipboardData.getData("text/plain").trim().length>1500;
-  if(!oversized&&!magnetIntakeAllowed(event))return;
+  // Pasting into the dedicated queue link field is an explicit add action.
+  // Canonicalise before the browser truncates a long magnet's tracker list.
+  if(event.target===$("linkInput")){
+    const input=$("linkInput"),button=$("linkSubmit");
+    if(!csrf||stalePage||event.defaultPrevented||input.disabled)return;
+    event.preventDefault();
+    input.value=url;input.dispatchEvent(new Event("input"));
+    if(!button.disabled){
+      $("linkForm").requestSubmit(button); // existing readiness, idempotency and server checks
+    }else{
+      showError("linkFeedback","Magnet kept here. "+($("linkAvailability")?.textContent||"Downloads are not ready."));
+    }
+    return;
+  }
+  if(!magnetIntakeAllowed(event))return;
   event.preventDefault();
   stageMagnet(url,"Magnet recognised. Choose Add torrent media to Up Next.");
 });
@@ -5244,7 +5280,24 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       .filter(([id])=>typeof coverage[id]==="string"&&Object.prototype.hasOwnProperty.call(labels,coverage[id]))
       .map(([id,label])=>label+": "+labels[coverage[id]]).join(" · ");
   }
-  function addonHint(message){
+  // #10463: what this search really asked the addons, and what to do next. Only a host reply carries the counts.
+  function addonAttemptsNote(attempts,state){
+    const names=["addons","title_lookups","title_answers","torrent_lookups","torrent_answers"];
+    if(!attempts||typeof attempts!=="object"||!names.every(name=>Number.isSafeInteger(attempts[name])&&attempts[name]>=0))return "";
+    const [on,titles,named,lists,listed]=names.map(name=>attempts[name]);
+    const next={no_title_lookup:"Add or switch on an addon that names titles, in Settings under Addons.",
+      not_applicable:"Check the spelling. Your addons may not cover this kind of title.",
+      no_torrent_lookup:"Add an addon that lists torrents for this kind of title, in Settings under Addons.",
+      no_torrents:"Your addons answered, but list no torrents for this title.",
+      partial:"Try again shortly. Test in Settings checks an addon's manifest only, not its searches.",
+      incomplete:"Try again shortly. Test in Settings checks an addon's manifest only, not its searches."};
+    return on+(on===1?" addon":" addons")+" on · Title lookups answered: "+named+" of "+titles+" · Torrent lists answered: "+listed+" of "+lists+
+      (Object.prototype.hasOwnProperty.call(next,state)?". "+next[state]:"");
+  }
+  function addonHint(message,attempts=""){
+    let line=$("magnetAddonAttempts");
+    if(!line&&attempts){line=document.createElement("p");line.id="magnetAddonAttempts";line.className="field-hint";$("magnetLiveSummary")?.after(line)}
+    if(line){line.textContent=attempts;line.hidden=!attempts}
     let link=$("magnetAddonHint");
     const show=typeof lastRoom!=="undefined"&&lastRoom?.can_rename===true&&needsStreamAddon(message);
     if(!link&&show){link=document.createElement("a");link.id="magnetAddonHint";link.href="#addonSection";link.textContent="Open Addons settings";$("magnetLiveSummary")?.after(link)}
@@ -5884,7 +5937,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
       syncPicks();
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
-      magnetIncomplete=Boolean(response.discovery_error||response.incomplete===true);magnetSetupNeeded=needsStreamAddon(response.discovery_error);addonHint(response.discovery_error);
+      magnetIncomplete=Boolean(response.discovery_error||response.incomplete===true);magnetSetupNeeded=needsStreamAddon(response.discovery_error);
+      addonHint(response.discovery_error,!results.length||magnetIncomplete?addonAttemptsNote(response.addon_attempts,response.magnet_coverage?.addons):"");
       magnetCoverageText=magnetCoverageNote(response.magnet_coverage);
       staleNote=[coverageNote(response),magnetCoverageText].filter(Boolean).join(" ")+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;

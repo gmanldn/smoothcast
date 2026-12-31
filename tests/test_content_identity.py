@@ -140,6 +140,7 @@ def test_exact_hash_accepts_the_two_change_times_windows_gives_one_file(tmp_path
 
     with monkeypatch.context() as patched:
         patched.setattr(fingerprint.os, "fstat", handle_view)
+        patched.setattr(fingerprint.os, "name", "posix")    # on Windows it is already "nt"
         with pytest.raises(OSError, match="changed before hashing"):
             fingerprint.exact_hash(path)
         patched.setattr(fingerprint.os, "name", "nt")

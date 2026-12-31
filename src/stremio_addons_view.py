@@ -29,7 +29,7 @@ function paintAddons(data){
     remove.title="Why use it: stop using this addon and forget its install link.";
     remove.addEventListener("click",()=>changeAddon({action:"remove",url:addon.url},addon.name+" removed."));
     const test=document.createElement("button");test.type="button";test.className="tiny secondary";test.textContent="Test";
-    test.title="Why use it: check that this addon answers right now.";test.setAttribute("aria-label","Test "+addon.name);
+    test.title="Why use it: check that this addon's manifest answers right now. It does not run a search.";test.setAttribute("aria-label","Test "+addon.name);
     test.addEventListener("click",()=>changeAddon({action:"test",url:addon.url},""));
     row.append(on,name,what,test,remove);list.append(row);
   }

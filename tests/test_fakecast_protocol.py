@@ -14,12 +14,32 @@ from pychromecast_backend import PyChromecastBackend
 
 
 def wait_for(predicate, timeout: float = 3.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    """Poll for *timeout* seconds of running time.
+
+    The receiver and the sender are threads of this process, so while a busy host pauses it they
+    cannot answer either. Each poll therefore spends at most 0.1 s of the budget (#7214).
+    """
+    left, last = timeout, time.monotonic()
+    while left > 0:
         if predicate():
             return True
         time.sleep(0.01)
+        now = time.monotonic()
+        left, last = left - min(now - last, 0.1), now
     return bool(predicate())
+
+
+def test_a_paused_process_does_not_use_up_the_wait(monkeypatch):
+    now, polls = [0.0], []
+
+    def sleep(seconds):
+        now[0] += 5.0 if len(polls) == 1 else seconds       # the host stops us once for 5 s
+
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(time, "sleep", sleep)
+    assert wait_for(lambda: polls.append(1) or len(polls) == 4)
+    polls.clear()
+    assert not wait_for(lambda: polls.append(1)) and now[0] < 15.0      # still bounded
 
 
 @pytest.mark.parametrize("jitter_seed", [

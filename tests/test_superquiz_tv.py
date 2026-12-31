@@ -74,6 +74,27 @@ def test_the_board_needs_only_the_code_and_never_holds_an_answer_before_the_reve
     assert after["question"]["answer"] == "Paris" and after["players"][0]["correct"] is True
 
 
+def test_no_question_is_sent_until_the_host_starts_the_round_or_a_rematch(game):
+    store, clock, made, seats = game
+    code, host = made["code"], made["host_token"]
+
+    def views():
+        return (store.board(code), store.snapshot(code, player_id=seats["Grace"]), store.snapshot(code, host_token=host))
+
+    def waiting():
+        return [(view["state"], view["question"], view["question_count"]) for view in views()]
+
+    assert waiting() == [("waiting", None, len(QUESTIONS))] * 3
+    assert store.start(code, host)["question"]["question"] == QUESTIONS[0]["question"]
+    assert all(view["question"]["options"] == QUESTIONS[0]["options"] for view in views())
+    for _ in QUESTIONS:
+        store.reveal(code, host)
+        clock.now += superquiz_rooms.REVEAL_MAX_SECONDS
+        store.advance(code, host)
+    assert store.replay(code, host, 1, QUESTIONS)["question"] is None
+    assert waiting() == [("waiting", None, len(QUESTIONS))] * 3
+
+
 def test_the_board_of_an_unknown_room_is_not_found(game):
     store = game[0]
     with pytest.raises(KeyError):

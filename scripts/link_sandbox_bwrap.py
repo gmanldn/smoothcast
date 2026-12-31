@@ -33,7 +33,7 @@ import link_egress  # noqa: E402
 PROXY_PORT = 3128
 INSIDE = r"""
 import os, resource, socket, subprocess, sys, threading
-SOCK = "/run/smoothcast-egress/e.sock"
+SOCK = "/proc/self/fd/" + sys.argv.pop(1)  # the launcher's proxy; its file is already gone
 def pipe(a, b):
     try:
         while data := a.recv(65536):
@@ -114,13 +114,14 @@ def main(argv: list[str]) -> int:
         return 2
     staging = Path.cwd().resolve()
     home = Path.home().resolve()
-    run = Path(tempfile.mkdtemp(prefix="smoothcast-egress-"))
-    run.chmod(0o700)
-    proxy = link_egress.EgressProxy(run / "e.sock")
+    # Cancel kills this process outright, so nothing it must remove later may exist while the tool
+    # runs. The open descriptor keeps the socket reachable after its private folder is removed.
+    with tempfile.TemporaryDirectory(prefix="smoothcast-egress-") as run:
+        proxy = link_egress.EgressProxy(Path(run) / "e.sock")
+        egress = os.open(proxy.path, os.O_PATH | os.O_NOFOLLOW)
     command = [bwrap, "--ro-bind", "/", "/", "--tmpfs", str(home), "--tmpfs", "/tmp", "--tmpfs", "/run",
                "--dev", "/dev", "--proc", "/proc", "--unshare-net", "--unshare-pid", "--unshare-ipc",
-               "--die-with-parent", "--new-session", "--bind", str(staging), str(staging),
-               "--bind", str(run), "/run/smoothcast-egress", "--chdir", str(staging)]
+               "--die-with-parent", "--new-session", "--bind", str(staging), str(staging), "--chdir", str(staging)]
     for folder in {exe.parent.resolve(), *(Path(a).parent.resolve() for a in argv[1:]
                                            if a.startswith("/") and Path(a).is_file())}:
         if folder != staging and str(folder).startswith(str(home) + os.sep):
@@ -128,8 +129,8 @@ def main(argv: list[str]) -> int:
     command += _venv_tool_mounts(exe, home)
     # A venv Python under the masked home may be invisible inside bwrap.
     # The relay is stdlib-only and can use the resolved system interpreter.
-    command += ["--", str(Path(sys.executable).resolve()), "-c", INSIDE, *argv]
-    child = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL)
+    command += ["--", str(Path(sys.executable).resolve()), "-c", INSIDE, str(egress), *argv]
+    child = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL, pass_fds=(egress,))
 
     def stop(*_: object) -> None:
         try:
@@ -144,7 +145,6 @@ def main(argv: list[str]) -> int:
     finally:
         stop()
         proxy.close()
-        shutil.rmtree(run, ignore_errors=True)
 
 
 if __name__ == "__main__":

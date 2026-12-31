@@ -304,3 +304,42 @@ def test_ship_credits_the_ratchet_files_that_passed_beside_a_base_red(monkeypatc
     status, proven, _report = agent.debt_ratchets("b" * 40)
     assert status == "baseline"
     assert proven == listed - {"tests/test_store.py", "tests/test_import_cycles.py"}
+
+
+@pytest.mark.skipif(os.name != "posix", reason="ship signals a process group on POSIX only")
+def test_a_run_stopped_at_the_ship_limit_leaves_no_comparison_worktree(repo, tmp_path, monkeypatch):
+    """ship ends the step at its own limit, in the middle of the base run (#10547)."""
+    agent = importlib.import_module("agent")
+    scratch, started = tmp_path / "scratch", tmp_path / "base-started"
+    scratch.mkdir()
+    (repo / "tests" / "test_debt.py").write_text(
+        "import pathlib, time\n\n\ndef test_debt_budget():\n"
+        "    if pathlib.Path('mine.debt').exists():\n        assert not 'debt'\n"
+        f"    pathlib.Path({str(started)!r}).touch()\n    time.sleep(120)\n")
+    base = _commit(repo)
+    _commit(repo, "mine.debt")
+    monkeypatch.setenv("SMOOTHCAST_TMPDIR", str(scratch))  # never the host's real scratch folder
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    real = subprocess.Popen.communicate
+
+    def until_base_runs(self, *args, timeout=None, **kwargs):
+        """The step's limit runs out exactly while the base comparison is running."""
+        if timeout is not None and "scripts/ci/pr_ratchets.py" in self.args and not started.exists():
+            for _ in range(600):
+                if started.exists():
+                    raise subprocess.TimeoutExpired(self.args, timeout)
+                threading.Event().wait(0.1)
+            raise AssertionError("the base comparison never started")
+        return real(self, *args, timeout=timeout, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", until_base_runs)
+    real_acquire = agent.process_budget.acquire
+    monkeypatch.setattr(agent.process_budget, "acquire",
+                        lambda slots=None, wait=60.0, root=None, **kw: real_acquire(1, wait, tmp_path / "permits", **kw))
+    (repo / "scripts").symlink_to(ROOT / "scripts")
+    result, reason = agent._budgeted_check(
+        [sys.executable, "scripts/ci/pr_ratchets.py", "--base", base], agent.RATCHET_SECONDS, repo)
+    assert result is None and "time budget" in reason
+    assert started.exists()
+    assert not list(scratch.glob("sc-ratchet-base-*"))
+    assert _git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1

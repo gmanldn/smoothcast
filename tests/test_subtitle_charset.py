@@ -176,9 +176,9 @@ class DetectorSafetyTests(unittest.TestCase):
         raw = srt(REGIONAL["Russian"][0]).encode("cp1251")
         big = raw * (subtitle_encoding.MAX_SUBTITLE_BYTES // len(raw))
         self.assertGreater(len(big), 50 * subtitle_charset.SAMPLE_BYTES)
-        started = time.monotonic()
+        started = time.thread_time()  # its own work: a busy host stretched 1 s of it to 38 s (#10545)
         self.assertEqual(subtitle_charset.detect(big), "cp1251")
-        self.assertLess(time.monotonic() - started, 5.0)  # ~0.2 s; whole file would take minutes
+        self.assertLess(time.thread_time() - started, 5.0)  # ~1 s; whole file would take minutes
 
     def test_sample_cut_inside_a_multibyte_character_is_still_recognised(self):
         raw = srt(REGIONAL["Chinese (simplified)"][0]).encode("gbk")

@@ -28,6 +28,9 @@ def main() -> int:
 
 
 def _main() -> int:
+    import frozen_runtime
+    frozen_runtime.add_homebrew_to_path()  # first: every packaged process starts here
+    frozen_runtime.restore_library_path()
     # Before frozen helper dispatch: demo runs in a throwaway
     # loopback-only profile and never touches the user's SmoothCast (#523).
     if any(arg == "--demo" or arg.startswith("--demo=") for arg in sys.argv[1:]):
@@ -149,6 +152,9 @@ def _main() -> int:
         # update outcome remains visible after the GUI exits.
         import update_installed
         return update_installed.main(sys.argv[2:])
+    import cli_help
+    if cli_help.wanted(sys.argv[1:]):  # commands with their own help returned above
+        return cli_help.show("smoothcast")
     if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
         print("Refusing to start the SmoothCast service from pytest; only portable tests run there.",
               file=sys.stderr)

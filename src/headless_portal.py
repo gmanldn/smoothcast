@@ -517,7 +517,8 @@ class HostedPortal:
         if self.port_fallback:
             print(f"SmoothCast: requested room port {address[1]} is unavailable; using {self.url}. "
                   "The preferred port will be retried on the next launch.", file=sys.stderr, flush=True)
-        # Links, library, serve thread, presence and mesh, in the desktop room's order.
+        self.tv_apps = None
+        # Links, library, serve thread, presence, mesh and TV apps, in the desktop room's order.
         headless_portal_room.start(self, uploads.root)
 
     def publish_endpoint(self, write: Callable[[str, str | None], object] | None = None) -> None:
@@ -534,6 +535,8 @@ class HostedPortal:
 
     def _pin_rotated(self, pin: str) -> None:
         self.pin = pin
+        if self.tv_apps is not None:            # signing everyone out includes the TV apps
+            self.tv_apps.auth.revoke_all()
         listener = self.on_pin_rotated
         if listener is None:
             return
@@ -582,6 +585,8 @@ class HostedPortal:
         self.host.external_watch.close()
         self.host.receivers.close()
         self.sweeper.close()
+        if self.tv_apps is not None:
+            self.tv_apps.close()
         self.mesh.close()  # before the entry name it may reuse, as the desktop stops the mesh first
         self.presence.close()
         self.host._entry_name = None

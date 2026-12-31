@@ -66,9 +66,17 @@ def _exact_parts(key: str) -> list[str]:
     return [word for word in key.split() if len(word) == 1 or set(word) <= set("ivx") or any(c.isdigit() for c in word)]
 
 
+def _clock_padded(given: object, wanted: object) -> object:
+    """1:15 is the time 01:15; the zero is only supplied when the answer itself is written with one."""
+    typed = str(given or "").strip()
+    is_clock = re.fullmatch(r"0[0-9]:[0-5][0-9]", str(wanted or "").strip())
+    return "0" + typed if is_clock and re.fullmatch(r"[0-9][:.][0-5][0-9]", typed) else given
+
+
 def answer_matches(given: object, wanted: object, wrong: object = ()) -> bool:
     """Typed answers: ignore case, accents, punctuation and a leading article; forgive one slip in a
     longer word, but never in a number or a numeral, nor when it spells one of the ``wrong`` answers."""
+    given = _clock_padded(given, wanted)
     a, b = _typed_key(given), _typed_key(wanted)
     literal = [str(value or "").strip().casefold().replace("\u2212", "-") for value in (given, wanted)]
     if literal[0] == literal[1]:
@@ -325,7 +333,7 @@ class RoomStore:
         """
         with self._lock:
             room = self._room_locked(code)
-            if host_token and secrets.compare_digest(room["host_token"], str(host_token)):
+            if self._is_host(room, host_token):
                 inviter = room["players"].get(room.get("host_player_id"), {})
             elif player_id and player_id in room["players"]:
                 inviter = room["players"][player_id]
@@ -493,7 +501,7 @@ class RoomStore:
     def snapshot(self, code: str, *, player_id: str = "", host_token: str = "") -> dict[str, Any]:
         with self._lock:
             room = self._room_locked(code)
-            is_host = bool(host_token and secrets.compare_digest(room["host_token"], host_token))
+            is_host = self._is_host(room, host_token)
             if not is_host and player_id not in room["players"]:
                 raise ValueError("Join this room to see the game")
             self._expire_locked(room)
@@ -582,8 +590,7 @@ class RoomStore:
         """
         with self._lock:
             room = self._room_locked(code)
-            is_host = bool(host_token) and secrets.compare_digest(
-                room["host_token"].encode(), str(host_token).encode())
+            is_host = self._is_host(room, host_token)
             player = room["players"].get(player_id) if player_id else None
             if not is_host and player is None:
                 raise PermissionError("Join this room to review the round")
@@ -626,13 +633,20 @@ class RoomStore:
         return room
 
     @staticmethod
-    def _authorize_host(room: dict[str, Any], token: str) -> None:
-        if not token or not secrets.compare_digest(room["host_token"], str(token)):
+    def _is_host(room: dict[str, Any], token: str) -> bool:
+        """Compared as bytes: ``compare_digest`` raises on text outside ASCII."""
+        return bool(token) and secrets.compare_digest(
+            room["host_token"].encode(), str(token).encode("utf-8", "replace"))
+
+    def _authorize_host(self, room: dict[str, Any], token: str) -> None:
+        if not self._is_host(room, token):
             raise PermissionError("Host access required")
 
     def _snapshot(self, room: dict[str, Any], *, is_host: bool, viewer_player_id: str = "") -> dict[str, Any]:
         index = room["question_index"]
-        question = room["questions"][index] if index < len(room["questions"]) else None
+        # Nothing of the first question leaves the lobby: a head start would spoil a timed round.
+        question = (room["questions"][index]
+                    if room["state"] != "waiting" and index < len(room["questions"]) else None)
         safe_question = None
         if question is not None:
             safe_question = {

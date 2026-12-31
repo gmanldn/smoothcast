@@ -2,11 +2,15 @@
 
     smoothcast import jellyfin items.json  [--media DIR ...] [--apply]
     smoothcast import plex     library.csv [--media DIR ...] [--apply]
+    smoothcast import plex     com.plexapp.plugins.library.db [--person "PLEX NAME=NAME"] [--apply]
+    smoothcast import plex     --undo
     smoothcast import kodi     MyVideos.db [--media DIR ...] [--apply]
 
 Dry run by default: prints matched / ambiguous / unmatched counts and writes
 nothing. ``--apply`` merges resume positions and "watched" events into
 SmoothCast's settings, touching only those two keys. No live server access.
+A copy of Plex's own database (or a zip or folder of it) instead brings every
+person across: ``plex_library_import``.
 
 Matching, best first: the exported path exists here; a unique local file with
 the same name; normalised title + year (films) or show + SxxEyy (episodes).
@@ -368,6 +372,8 @@ def run_upload(source: str, payload: bytes, *, apply_changes: bool = False,
     parser = PARSERS.get(source)
     if parser is None:
         raise ImportError_("Unsupported import source")
+    if source == "plex" and payload.startswith((b"SQLite format 3\0", b"PK\x03\x04")):
+        return _upload_plex_library(payload, apply_changes)
     config_file = config_file or cache_policy.config_path()
     folders = _library_folders(config_file) if folders is None else folders
     if not folders:
@@ -388,6 +394,48 @@ def run_upload(source: str, payload: bytes, *, apply_changes: bool = False,
     return result
 
 
+def _upload_plex_library(payload: bytes, apply_changes: bool) -> dict:
+    """The same counts as any upload, plus the full report of who gets what and what has no file here."""
+    import tempfile
+    import plex_library_import
+    if len(payload) > MAX_INPUT_BYTES:
+        raise ImportError_("That database is too large to upload. On this computer, run: "
+                           "smoothcast import plex and the file's name")
+    with tempfile.TemporaryDirectory(prefix="sc-import-") as tmp:
+        upload = Path(tmp) / plex_library_import.plex.DB_NAME
+        upload.write_bytes(payload)
+        try:
+            report, receipt = plex_library_import.run(upload, apply_changes=apply_changes)
+        except plex_library_import.PlexLibraryError as exc:
+            raise ImportError_(str(exc)) from exc
+    return {**report["items"], "applied": receipt is not None, "changed": receipt.changed if receipt else 0,
+            "report": report}
+
+
+def _plex_library(args: argparse.Namespace) -> int:
+    """``smoothcast import plex`` with Plex's own database, or ``--undo``."""
+    import plex_library_import
+    try:
+        if args.undo:
+            done = plex_library_import.undo_last()
+            print(f"Undone: {done['restored']} item(s) put back as they were")
+            for row in done["kept"]:
+                _say(f"  left alone, changed since: {row['person']}: {row['name']}")
+            return 0
+        people = dict(pair.rpartition("=")[::2] for pair in args.person)
+        report, receipt = plex_library_import.run(args.file, apply_changes=args.apply, people=people)
+    except plex_library_import.PlexLibraryError as exc:
+        print(f"Import failed: {exc}", file=sys.stderr)
+        return 1
+    for line in plex_library_import.summary(report):
+        _say(line)
+    if receipt is None:
+        print("Dry run: nothing written. Re-run with --apply to import.")
+    else:
+        print(f"Imported: {receipt.changed} item(s) changed. Take it back with: smoothcast import plex --undo")
+    return 0
+
+
 def _say(text: str) -> None:
     """Print text that may hold lone surrogates (non-UTF-8 paths) without crashing."""
     encoding = sys.stdout.encoding or "utf-8"
@@ -400,12 +448,24 @@ def main(argv: list[str] | None = None) -> int:
         description="Bring watched/resume state from a Jellyfin, Plex or Kodi export. "
                     "Dry run unless --apply.")
     parser.add_argument("source", choices=sorted(PARSERS))
-    parser.add_argument("file", type=Path, help="Jellyfin JSON, Plex CSV or a copy of Kodi MyVideos.db")
+    parser.add_argument("file", type=Path, nargs="?",
+                        help="Jellyfin JSON, Plex CSV or library database, or a copy of Kodi MyVideos.db")
     parser.add_argument("--media", type=Path, action="append", default=[], metavar="DIR",
                         help="local media folder to match against (default: library folders)")
     parser.add_argument("--apply", action="store_true", help="write the matched state")
     parser.add_argument("-v", "--verbose", action="store_true", help="list each item")
+    parser.add_argument("--person", action="append", default=[], metavar="PLEX=NAME",
+                        help="Plex database: who somebody is here; PLEX= leaves them out")
+    parser.add_argument("--undo", action="store_true", help="Plex database: take back the last import")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    if args.file is None and not (args.undo and args.source == "plex"):
+        parser.error("choose the file to import")
+    if any("=" not in pair for pair in args.person):
+        parser.error('--person needs both names, as in --person "PLEX NAME=NAME"')
+    if args.source == "plex":
+        import plex_library_import
+        if args.undo or plex_library_import.is_library(args.file):
+            return _plex_library(args)
     config_file = cache_policy.config_path()
     folders = args.media or _library_folders(config_file)
     if not folders:

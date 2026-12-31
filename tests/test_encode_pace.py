@@ -9,12 +9,15 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import cast_receiver_port  # noqa: E402
 import encode_pace  # noqa: E402
 import headless_owner as ho  # noqa: E402
 import headless_pace  # noqa: E402
+import headless_position
 import headless_portal as hp  # noqa: E402
 
 MEDIA = str(Path("/media/film.mkv"))
@@ -217,7 +220,27 @@ def make_owner(monkeypatch, **kwargs):
     return owner, port, log
 
 
-def test_the_owner_restarts_a_slow_item_once_at_its_position(monkeypatch):
+@pytest.fixture
+def clock(monkeypatch):
+    """The stream clock's own time: it moves only when a test says so."""
+    now = [1000.0]
+    monkeypatch.setattr(headless_position, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    return now
+
+
+@pytest.mark.parametrize("last_word", [None, {"player_state": "BUFFERING", "current_time": 0.0}])
+def test_the_lighter_picture_starts_where_the_film_is_not_at_the_last_report(monkeypatch, clock, last_word):
+    """A TV playing steadily reports nothing, so its last report can be many minutes old (#9085)."""
+    owner, port, log = make_owner(monkeypatch)
+    port.observe({"player_state": "PLAYING", "current_time": 10.0}, True)
+    clock[0] += 1200.0
+    if last_word is not None:
+        port.observe(last_word, True)  # a rebuffer placeholder is not a place either
+    run(port, 0.7, out=1200.0)  # the encoder ends four seconds ahead: nearly dry
+    assert log[-1] == ("start", 1210.0, headless_pace.LIGHTER_QUALITY)
+
+
+def test_the_owner_restarts_a_slow_item_once_at_its_position(monkeypatch, clock):
     owner, port, log = make_owner(monkeypatch)
     changed = []
     owner.on_change = lambda: changed.append(True)
@@ -250,7 +273,7 @@ def test_the_owner_never_overrides_a_pause_a_stop_or_a_newer_play(monkeypatch):
     assert log[-1] == ("start", 0.0, "high")
 
 
-def test_a_dip_while_the_receiver_is_well_fed_never_restarts_until_it_runs_dry(monkeypatch):
+def test_a_dip_while_the_receiver_is_well_fed_never_restarts_until_it_runs_dry(monkeypatch, clock):
     owner, port, log = make_owner(monkeypatch)
     port.observe({"player_state": "PLAYING", "current_time": 5.0}, True)
     run(port, 0.5, out=60.0)  # a busy host mid-film: slow, but a minute is already encoded
@@ -258,6 +281,18 @@ def test_a_dip_while_the_receiver_is_well_fed_never_restarts_until_it_runs_dry(m
     port.observe({"player_state": "PLAYING", "current_time": 68.0}, True)  # the lead is gone
     run(port, 0.5, start=21.0, out=70.5)
     assert log[-1] == ("start", 68.0, headless_pace.LIGHTER_QUALITY)
+
+
+def test_a_brief_dip_never_restarts_a_tv_that_last_reported_in_the_first_second(monkeypatch, clock):
+    """A Cast TV reports only changes: steady playback sends nothing new (#9085)."""
+    owner, port, log = make_owner(monkeypatch)
+    port.observe({"player_state": "PLAYING", "current_time": 0.5}, True)
+    clock[0] += 1200.0
+    run(port, 0.7, out=1300.0)  # slow for a moment, with 100 seconds in hand
+    assert len(log) == 1 and port.pace_view(MEDIA)["rate"] is not None  # said, not restarted
+    clock[0] += 110.0  # still slow, and now the TV has nearly played what it had
+    run(port, 0.1, start=21.0, out=1314.1)
+    assert log[-1] == ("start", 1310.5, headless_pace.LIGHTER_QUALITY)
 
 
 def test_a_receiver_that_never_started_or_is_buffering_counts_as_running_dry(monkeypatch):
@@ -272,7 +307,7 @@ def test_a_receiver_that_never_started_or_is_buffering_counts_as_running_dry(mon
 
 
 # -- the room page: the guest is told, before, during and after the restart ---------------
-def test_room_status_explains_a_slow_encode_through_the_restart(monkeypatch):
+def test_room_status_explains_a_slow_encode_through_the_restart(monkeypatch, clock):
     port, log = make_port(monkeypatch)
     work = []
     owner = ho.HeadlessOwner(port=port, spawn=work.append)
