@@ -110,7 +110,7 @@ class Dto:
             "Name": item.name, "ServerId": self.service.server_id, "Id": item.id, "ChannelId": None,
             "IsFolder": folder, "Type": item.kind, "LocationType": "FileSystem",
             "MediaType": "Unknown" if folder else "Audio" if item.kind == "Audio" else "Video"}
-        if item.kind in _MUSIC:
+        if item.kind in MUSIC:
             self._music(dto, item)
         if item.year:
             dto["ProductionYear"] = item.year
@@ -170,13 +170,11 @@ class Dto:
 
     def _file(self, dto: dict, item: Item) -> None:
         facts = self.service.library.facts(item)
-        streams = facts.get("streams") or ()
         dto["RunTimeTicks"] = item.ticks
         dto["Container"] = container(facts, item)
         if item.kind != "Audio":
             dto["VideoType"] = "VideoFile"
-            if (any(s.get("codec_type") == "subtitle" for s in streams)
-                    or pictures.subtitle_beside(self.service, item)):
+            if pictures.subtitled(self.service, item):
                 dto["HasSubtitles"] = True
             if (facts.get("height") or 0) >= HD and self.has("ishd"):
                 dto["IsHD"] = True
@@ -307,7 +305,7 @@ def by_name(service: Any, kind: str, name: str) -> dict:
                          "Key": f"{kind}-{name}", "ItemId": ident}}
 
 
-_MUSIC = frozenset(("Audio", "MusicAlbum", "MusicArtist"))
+MUSIC = frozenset(("Audio", "MusicAlbum", "MusicArtist"))
 _SIMPLE: dict[str, Any] = {
     "CanDelete": lambda _i: False,
     "CanDownload": lambda i: bool(i.key),
