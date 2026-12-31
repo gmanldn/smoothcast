@@ -49,7 +49,7 @@ def test_unsynced_text_is_static_and_empty_is_safe():
 
 
 def test_offset_tag_and_long_line_and_line_cap():
-    assert ly.parse("[offset:+500]\n[00:10.00]x")["lines"][0]["t"] == 10.5
+    assert ly.parse("[offset:+500]\n[00:10.00]x")["lines"][0]["t"] == 9.5  # the format: + is sooner
     assert len(ly.parse("[00:01.00]" + "a" * 5000)["lines"][0]["text"]) == ly.MAX_LINE_CHARS
     assert len(ly.parse("\n".join(f"[00:{i % 60:02d}.00]l{i}" for i in range(9000)))["lines"]) <= ly.MAX_LINES
 

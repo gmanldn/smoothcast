@@ -42,7 +42,7 @@ def parse(text: str) -> dict:
             meta[mm.group(1).lower()] = mm.group(2).strip()
             if mm.group(1).lower() == "offset":
                 try:
-                    base_offset = float(mm.group(2)) / 1000.0
+                    base_offset = -float(mm.group(2)) / 1000.0  # LRC: + makes lyrics appear sooner
                 except ValueError:
                     pass
             continue

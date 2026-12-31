@@ -26,7 +26,7 @@ def test_karaoke_parser_and_clock_support_repeated_lines_words_and_offsets():
     helper = html[start:html.index("(()=>{", start)]
     checks = r"""
 const assert=require("node:assert/strict");
-const lines=parseKaraokeLrc("[00:01.00][00:10.00]<00:01.00>Ho <00:01.50>ho\n[00:03.00]Next\n[offset:+100]");
+const lines=parseKaraokeLrc("[00:01.00][00:10.00]<00:01.00>Ho <00:01.50>ho\n[00:03.00]Next\n[offset:-100]");
 assert.deepEqual(lines.map(l=>l.t),[1.1,3.1,10.1]);
 assert.equal(lines[2].words[1].t,10.6);
 const check=(pos,delay,line,word)=>assert.deepEqual(karaokeAt(lines,pos,delay),{line,word});

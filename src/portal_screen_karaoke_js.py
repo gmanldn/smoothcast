@@ -14,7 +14,7 @@ function parseKaraokeLrc(text){
   let offset=0,wordBudget=20000;
   for(const raw of rawLines){
     const m=/^\[offset:([+-]?\d{1,6})\]$/i.exec(raw.trim());
-    if(m)offset=Math.max(-60,Math.min(60,Number(m[1])/1000));
+    if(m)offset=-Math.max(-60,Math.min(60,Number(m[1])/1000)); // LRC: + makes lyrics appear sooner
   }
   for(const raw of rawLines){
     let body=raw.trim(),times=[];
