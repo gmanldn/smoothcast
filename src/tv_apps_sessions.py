@@ -103,18 +103,20 @@ class Sessions:
     # -- who is here -----------------------------------------------------
     def note(self, session: Session) -> Live:
         """The live record of a signed-in app, made on its first word to us."""
-        replaced: list[tv_apps_socket.Socket] = []
+        replaced: list[Live] = []
         with self._lock:
             live = self._live.get(session.id)
             if live is None:
                 live = self._live[session.id] = Live(session, self._clock(), self._known(session))
                 replaced = self._make_room(session)
             live.session, live.seen, live.listed = session, self._clock(), True
-        for link in replaced:
-            link.close()
+        for old in replaced:
+            self._ended(old, old.playing)
+            for link in old.sockets:
+                link.close()
         return live
 
-    def _make_room(self, session: Session) -> list[tv_apps_socket.Socket]:
+    def _make_room(self, session: Session) -> list[Live]:
         """One record per app: signing in again, or as someone else, replaces the earlier one."""
         old = [live for live in self._live.values() if live.session.id != session.id and session.device_id
                and (live.session.device_id, live.session.client) == (session.device_id, session.client)]
@@ -122,7 +124,7 @@ class Sessions:
                        key=lambda live: live.seen)
         for live in old + spare[:max(0, len(self._live) - len(old) - MAX_LIVE)]:
             self._live.pop(live.session.id, None)
-        return [link for live in old for link in live.sockets]
+        return old
 
     @staticmethod
     def _key(session: Session) -> str:
@@ -185,18 +187,23 @@ class Sessions:
             playing.report = {**playing.report, **_kept(told)}
             live.checked_in = self._now()
             live.paused_since = (live.paused_since or live.checked_in) if playing.paused and kind != "stop" else None
+            replaced = live.playing if kind != "stop" and not known else None   # some apps never say it stopped
             if kind != "stop":
                 live.playing = playing
             elif known:
                 live.playing = None
+        self._ended(live, replaced)
         self._save(uid, kind, told, playing, place, at_once=changed or kind == "stop")
         if kind != "progress":
             self.user_data_changed(uid, [item.id])
-        self._tell(live.session.id, kind, playing)
+        if kind == "stop":
+            self._ended(live, playing)
+        else:
+            self._tell(live.session.id, kind, playing)
         self._keep_ticking()
 
     def _save(self, uid: str, kind: str, told: dict, playing: Playing, place: float | None, *, at_once: bool) -> None:
-        key = playing.item.key
+        key = playing.item.saved_as
         tracks = {name: told[field] for name, field in (("audio", "AudioStreamIndex"), ("subtitle", "SubtitleStreamIndex"))
                   if type(told.get(field)) is int and -1 <= told[field] < 1000}
         if kind == "start":
@@ -210,6 +217,14 @@ class Sessions:
     def _tell(self, session_id: str, kind: str, playing: Playing) -> None:
         for listener in list(self.on_report):
             listener(session_id, kind, playing)
+
+    def _ended(self, live: Live, playing: Playing | None) -> None:
+        """This film is over on this app, whether it said so or vanished: free what fed it."""
+        if playing is not None:
+            stopped = getattr(self.service.playback, "stopped", None)       # the playback part, once it lands
+            if stopped is not None and playing.report.get("PlaySessionId"):
+                stopped(playing.report["PlaySessionId"])
+            self._tell(live.session.id, "stop", playing)
 
     # -- live connections --------------------------------------------------
     def serve(self, session: Session, link: tv_apps_socket.Socket) -> None:
@@ -300,8 +315,10 @@ class Sessions:
         with self._lock:
             live = self._live.pop(session_id, None)
         self._flush(everything=True)
-        for link in live.sockets if live else ():
-            link.close()
+        if live is not None:
+            self._ended(live, live.playing)
+            for link in live.sockets:
+                link.close()
 
     def close_all(self) -> None:
         """Close every app's live connection. Used when everyone is signed out and when the room ends."""
@@ -310,6 +327,7 @@ class Sessions:
             self._watching.clear()
         self._flush(everything=True)
         for live in gone:
+            self._ended(live, live.playing)
             for link in live.sockets:
                 link.close(1001)
 
@@ -350,7 +368,7 @@ class Sessions:
                 del self._live[key]
         self._flush()
         for live, playing in lost:
-            self._tell(live.session.id, "stop", playing)
+            self._ended(live, playing)
         if due:
             text = message("Sessions", [self.info(live) for live in self.listing()])
             for link in due:
@@ -447,7 +465,7 @@ def _user_data(service: Any, session: Session, item: tv_apps_library.Item) -> di
     dto = _dto()
     if dto is not None:
         return dto.user_data(service, session, item)
-    play = service.store.play(session.user.id, item.key)
+    play = service.store.play(session.user.id, item.saved_as)
     found = {"PlaybackPositionTicks": round(play.position * TICKS), "PlayCount": play.count,
              "IsFavorite": play.favourite, "Played": play.played, "Key": item.id, "ItemId": item.id}
     return found if play.last is None else {**found, "LastPlayedDate": iso(play.last)}

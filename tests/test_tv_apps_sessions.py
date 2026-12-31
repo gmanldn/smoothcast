@@ -199,24 +199,25 @@ def test_signing_out_ends_that_apps_connection_and_signing_everyone_out_ends_all
     assert links[1].read()[0] == 8 and phone.call("GET", "/Sessions")[0] == 401
 
 
-def make(tmp_path, clock):
+def make(tmp_path, clock, ended):
     films = tv_apps_client.Films({"Film": 600})
-    service = types.SimpleNamespace(store=Store(tmp_path / "db"), library=films, server_id="s")
+    service = types.SimpleNamespace(store=Store(tmp_path / "db"), library=films, server_id="s",
+                                    playback=types.SimpleNamespace(stopped=ended.append))
     service.sessions = tv_apps_sessions.Sessions(service, clock=lambda: clock[0])
     service.sessions._keep_ticking = lambda: None           # the test turns the clock itself
     return service, films.named("Film")
 
 
 def test_a_film_moves_on_between_reports_but_a_vanished_app_is_let_go_with_its_place(tmp_path):
-    clock = [1000.0]
-    service, film = make(tmp_path, clock)
+    clock, ended = [1000.0], []
+    service, film = make(tmp_path, clock, ended)
     user = service.store.ensure_user("Ana")
     session = tv_apps_sessions.Session("s1", user, "den", "Den", "Test", "1", "127.0.0.1")
     sessions, heard = service.sessions, []
     sessions.on_report.append(lambda _id, kind, playing: heard.append((kind, playing.position)))
 
     def told(kind, at):
-        sessions.report(session, kind, {"ItemId": film.id, "PositionTicks": at * 10_000_000})
+        sessions.report(session, kind, {"ItemId": film.id, "PositionTicks": at * 10_000_000, "PlaySessionId": "p1"})
 
     told("start", 0)
     told("progress", 100)
@@ -229,7 +230,27 @@ def test_a_film_moves_on_between_reports_but_a_vanished_app_is_let_go_with_its_p
     clock[0] += 200
     sessions.tick()
     assert sessions.get("s1").playing is None and heard[-1] == ("stop", 100)
+    assert ended == ["p1"]                                  # and its conversion, if any, is freed
+    told("start", 0)
+    told("stop", 50)
+    told("start", 0)
+    sessions.end("s1")
+    assert ended == ["p1"] * 3
+    sessions.note(session)
     clock[0] += 2000
     sessions.tick()
     assert sessions.get("s1") is None
+    service.store.close()
+
+
+def test_a_film_that_is_replaced_without_a_word_has_ended(tmp_path):
+    clock, ended, heard = [1000.0], [], []
+    service, film = make(tmp_path, clock, ended)
+    other = tv_apps_client.Films({"Other": 600}).named("Other")
+    service.library.films[other.id] = other
+    session = tv_apps_sessions.Session("s1", service.store.ensure_user("Ana"), "den", "Den", "Test", "1", "127.0.0.1")
+    service.sessions.on_report.append(lambda _id, kind, playing: heard.append((kind, playing.item.name)))
+    for item in (film, other):                              # what the mpv app does when told to play something else
+        service.sessions.report(session, "start", {"ItemId": item.id, "PositionTicks": 0, "PlaySessionId": item.name})
+    assert heard == [("start", "Film"), ("stop", "Film"), ("start", "Other")] and ended == ["Film"]
     service.store.close()
