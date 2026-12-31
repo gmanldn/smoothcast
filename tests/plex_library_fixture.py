@@ -91,6 +91,25 @@ class PlexFixture:
         number = row[0] if row else self._add("tags", tag=tag, tag_type=kind)
         self._add("taggings", metadata_item_id=item, tag_id=number)
 
+    def playlist(self, title, *items, account=1, uri=None):
+        number = self.item(15, title, extra_data=f'{{"pv:owner":"{account}"}}')
+        self._add("metadata_item_accounts", account_id=account, metadata_item_id=number)
+        for place, item in enumerate(items, 1):
+            self._add("play_queue_generators", playlist_id=number, metadata_item_id=item, order=place * 1000.0)
+        if uri:
+            self._add("play_queue_generators", playlist_id=number, uri=uri, order=0.0)
+        return number
+
+    def collection(self, title, *items, section=1, smart=False, old=False):
+        """``old`` is how versions before guids in tags wrote them, with a query string for extra data."""
+        extra = ("at%3Asmart=1" if old else '{"at:smart":"1"}') if smart else None
+        number = self.item(18, title, library_section_id=section, extra_data=extra)
+        tag = self._add("tags", tag=title, tag_type=2,
+                        extra_data=None if old else f'{{"at:guid":"{self.guid(number)}"}}')
+        for item in items:
+            self._add("taggings", metadata_item_id=item, tag_id=tag)
+        return number
+
     def save(self):
         """The finished file, as Plex leaves it when stopped."""
         self.db.commit()
