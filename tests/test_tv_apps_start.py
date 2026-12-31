@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import paths
+import portal_screens
 import settings
 import task_runtime
 import tv_apps
@@ -17,7 +18,8 @@ def hosted(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "state_dir", lambda: tmp_path)
     runtime = task_runtime.Runtime()
     monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
-    room = SimpleNamespace(server_address=("127.0.0.1", 0), pin_required=True, pin_allowed=lambda _c, pin: pin == "1")
+    room = SimpleNamespace(server_address=("127.0.0.1", 0), pin_required=True, pin_allowed=lambda _c, pin: pin == "1",
+                           screens=portal_screens.ScreenRegistry())
     yield SimpleNamespace(host=SimpleNamespace(cfg={}, _library_indexer=None), server=room)
     runtime.shutdown()
 

@@ -531,7 +531,7 @@ _PANEL_HTML = r"""
 <p>Any browser can be a screen or speaker for this room — no app, no account. Open <a href="/screen" target="_blank" rel="noopener">this room's screen page</a> on a TV, tablet or laptop and enter the House PIN only if one has been set. Tap Start screen once to allow sound.</p>
 <ul id="screensList"><li class="empty">No screens yet. Open the screen page on a TV, tablet or laptop to add one.</li></ul>
 <form id="tvCodeForm" hidden><h3>Sign in a Jellyfin app</h3>
-<p id="tvCodeHelp">On the TV, open the Jellyfin app, choose this room and then Quick Connect. Type the six digits it shows. The app signs in as you.</p>
+<p id="tvCodeHelp">On the TV, open the Jellyfin app, choose this room and then Quick Connect. Type the six digits it shows. The app signs in as you. It then appears in the list above and can play queue items that are in your shared library folders.</p>
 <p id="tvCodeWaiting" class="muted"></p>
 <label for="tvCode">Quick Connect code</label><div class="queue-actions"><input id="tvCode" inputmode="numeric" autocomplete="off" maxlength="11" required aria-describedby="tvCodeHelp"><button type="submit" class="secondary tiny">Sign in this TV</button></div>
 <p id="tvCodeMsg" role="status" aria-live="polite"></p></form>
@@ -614,7 +614,7 @@ _PANEL_HTML = r"""
   }
   function updateScreenRow(li,sc){
     const key=String(sc.id),[box,actions]=li.children,[head,info]=box.children,[pick,play,toggle,stop]=actions.children;
-    head.textContent=sc.name+(sc.video?" · screen":" · speaker");
+    head.textContent=sc.name+(sc.app?"":sc.video?" · screen":" · speaker");
     info.className="muted"+(sc.state==="error"?" state-error":"");
     info.textContent=!sc.ready?"Not responding":(label[sc.state]||sc.state)+(sc.title?" — "+sc.title:"")+
       (sc.duration?" · Position "+clock(sc.position)+" · Length "+clock(sc.duration):"")+
