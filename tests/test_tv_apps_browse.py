@@ -127,6 +127,8 @@ def test_music_by_artist_album_and_genre(house):
     genres = house.get("/MusicGenres")["Items"]
     assert [g["Name"] for g in genres] == ["Jazz", "Rock"]
     assert house.names(f"/Items?recursive=true&includeItemTypes=MusicAlbum&genreIds={genres[1]['Id']}") == ["Red"]
+    assert house.get(f"/Items/{genres[0]['Id']}")["Type"] == "MusicGenre"
+    assert house.get(f"/Items/{genres[0]['Id']}/Ancestors") == []
     assert house.get("/MusicGenres/Jazz")["Id"] == genres[0]["Id"] == song["GenreItems"][0]["Id"]
     assert house.names(f"/Items/{house.find('Sky').id}/InstantMix")[0] == "Sky"
 
@@ -151,13 +153,33 @@ def test_a_list_is_brief_and_an_items_own_page_is_not(house):
 
 def test_unknown_items_are_not_found_and_absent_extras_are_empty(house):
     alien = house.find("Alien")
-    for path in ("/Items/" + "0" * 32, "/Items/nothing", f"/Shows/{alien.id}/Seasons", "/Genres/None",
+    for path in ("/Items/" + "0" * 32, f"/Shows/{alien.id}/Seasons", "/Genres/None",
                  f"/Items/{'0' * 32}/Similar", "/Artists/Nobody"):
         assert house.call("GET", path)[0] == 404, path
     assert house.call("GET", "/Shows/NextUp?nextUpDateCutoff=soon")[0] == 400
+    assert house.call("GET", "/Items/nothing")[0] == 400
     for path in (f"/Items/{alien.id}/Intros", f"/Items/{alien.id}/Similar", "/Persons", "/Studios", "/Shows/Upcoming"):
         assert house.get(path)["Items"] == [], path
     assert house.get(f"/Items/{alien.id}/ThemeMedia")["ThemeSongsResult"]["TotalRecordCount"] == 0
+
+
+def test_filters_that_need_the_disk_do_not_hold_a_request_up(house, monkeypatch):
+    import threading
+
+    import tv_apps_images
+    house.service.library.snapshot().notes.clear()
+    assert house.names("/Items?recursive=true&imageTypes=Primary&includeItemTypes=Series&sortBy=SortName") == ["Alpha", "Beta"]
+    assert house.names("/Items?recursive=true&imageTypes=Backdrop") == []
+    house.service.library.snapshot().notes.clear()
+    slow, look = threading.Event(), tv_apps_images.source
+    monkeypatch.setattr(tv_apps_images, "SURVEY_WAIT", 0.05)
+    monkeypatch.setattr(tv_apps_images, "source", lambda *asked: slow.wait(10) and look(*asked))
+    try:                                         # answers while the disk is stuck, and in full once it is not
+        assert house.names("/Items?recursive=true&hasSubtitles=true&enableImages=false") == []
+    finally:
+        slow.set()
+    assert house.service.library.snapshot().notes[("survey",)].done.wait(10)
+    assert house.names("/Items?recursive=true&hasSubtitles=true") == ["Toy Story"]
 
 
 def test_two_people_keep_separate_marks(house):
