@@ -64,6 +64,7 @@ def attach(server) -> None:
     server.screens = portal_screens.ScreenRegistry(
         clock=server.clock, can_transcode=portal_media.can_transcode)
     server.tv_apps = None       # set by tv_apps.attach, which only runs when the host switched it on
+    server.songs = portal_screen_lyrics.Songs()
     server.media_paths = _PathCache(clock=server.clock)
     server.local_renditions = portal_local_preview_http.Renditions()
     server.local_progressive = portal_local_preview_http.Progressive()
@@ -151,6 +152,9 @@ def route(handler, method: str, path: str) -> bool:
             _guarded(handler, lambda: _poll(handler, screen_id), method=method, path=path)
         elif verb == "lyrics" and method == "GET":
             _guarded(handler, lambda: _lyrics(handler, screen_id), method=method, path=path)
+        elif verb == "lyrics" and method == "POST":
+            _guarded(handler, lambda: _move_lyrics(handler, screen_id), method=method,
+                     path=path, csrf=True)
         elif verb == "report" and method == "POST":
             _guarded(handler, lambda: _report(handler, screen_id), method=method,
                      path=path, csrf=True)
@@ -318,27 +322,44 @@ def _resolve(handler, item: str, *, allow_cached: bool = True, cache_result: boo
     return info
 
 
+def _loaded_song(handler, screen_id: str, item: object, generation: int):
+    """The path of the song this session's own screen has loaded, and a check that it still has."""
+    owner = _key(handler)
+
+    def check() -> None:
+        screen = handler.server.screens.get(screen_id)
+        if screen is None or screen.owner_key != owner:
+            raise portal_screens.ScreenError(404, "This screen is no longer registered")
+        if not screen.item or screen.item != item or screen.play_seq != generation:
+            raise portal_screens.ScreenError(409, "Playback changed; find lyrics again")
+
+    check()
+    return _resolve(handler, str(item), allow_cached=False, cache_result=False)["path"], check
+
+
 def _lyrics(handler, screen_id: str) -> None:
     """Only the owning screen can ask for lyrics of its exact loaded item."""
-    owner = _key(handler)
     args = _query(handler)
     item, seq = args.get("item"), args.get("play_seq")
     if not item or not seq or not re.fullmatch(r"[0-9]{1,16}", seq[0]):
         raise portal_screens.ScreenError(400, "Current item and playback generation required")
     generation = int(seq[0])
-
-    def check():
-        screen = handler.server.screens.get(screen_id)
-        if screen is None or screen.owner_key != owner:
-            raise portal_screens.ScreenError(404, "This screen is no longer registered")
-        if not screen.item or screen.item != item[0] or screen.play_seq != generation:
-            raise portal_screens.ScreenError(409, "Playback changed; find lyrics again")
-
-    check()
-    info = _resolve(handler, item[0], allow_cached=False, cache_result=False)
-    result = portal_screen_lyrics.local_lyrics(info["path"])
+    media, check = _loaded_song(handler, screen_id, item[0], generation)
+    result = handler.server.songs.lyrics(media)
     check()
     handler._send(200, {"ok": True, "item": item[0], "play_seq": generation, **result})
+
+
+def _move_lyrics(handler, screen_id: str) -> None:
+    """Keep the timing somebody corrected, for this exact recording and these exact lines."""
+    body = handler._body()
+    generation = body.get("play_seq")
+    if type(generation) is not int:
+        raise portal_screens.ScreenError(400, "Current item and playback generation required")
+    media, _check = _loaded_song(handler, screen_id, body.get("item"), generation)
+    if not handler.server.songs.move(media, body.get("revision"), body.get("delay")):
+        raise portal_screens.ScreenError(409, "This timing could not be kept on the SmoothCast computer")
+    handler._send(200, {"ok": True})
 
 
 def _advance(handler, screen_id: str, finished: str, expected_play_seq: int) -> None:

@@ -10,6 +10,7 @@ import re
 import design_tokens
 import portal_reduce_motion
 import portal_screen_karaoke_js
+import portal_screen_prepare_js
 import smoothcast_assets
 import ui_tokens
 import version
@@ -62,6 +63,7 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
     current page identity: joining is a browser write, and the room refuses browser
     writes that do not say which build they came from."""
     return (_SCREEN_HTML.replace("/*KARAOKE_JS*/\n", portal_screen_karaoke_js.KARAOKE_JS)
+            .replace("/*PREPARE_JS*/\n", portal_screen_prepare_js.PREPARE_JS)
             .replace("__MIMES__", KNOWN_MIMES_JS)
             .replace("__SC_SCREEN_SCHEMA__", str(int(client_schema)))
             .replace("__SC_SCREEN_BUILD__", client_build if re.fullmatch(r"[0-9A-Za-z.+_-]{0,64}", client_build) else "")
@@ -215,7 +217,7 @@ a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 <div id="audioArt" hidden><div class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><p class="big" id="audioTitle"></p></div>
 <div id="karaokePitchView" hidden><output id="karaokePitchReadout" aria-label="Estimated live vocal pitch"></output></div><div id="karaokeView" hidden aria-label="Karaoke lyrics"><div id="karaokeCadence" hidden><div id="karaokeCadenceRail" aria-hidden="true"><i id="karaokeBall"></i></div><span id="karaokeCadenceLabel">Lyric timing guide</span></div><p id="karaokeLine"></p><p id="karaokeNext"></p></div>
 <div id="banner" role="status" aria-live="polite" hidden></div>
-<div id="tools"><button class="ghost" id="karaokeLoad" type="button" title="Load a timed LRC lyric file on this screen only">Karaoke…</button><button class="ghost" id="karaokeFind" type="button" title="Check the loaded recording for a local lyric sidecar; playback continues">Find lyrics</button><input type="file" id="karaokeFile" accept=".lrc,text/plain" hidden>
+<div id="tools"><button class="ghost" id="karaokeLoad" type="button" title="Load a timed LRC lyric file on this screen only">Karaoke…</button><button class="ghost" id="karaokeFind" type="button" title="Look beside this song and inside its file for lyrics; playback continues">Find lyrics</button><input type="file" id="karaokeFile" accept=".lrc,text/plain" hidden>
 <div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeAlign" type="button" title="Align the next displayed lyric to this exact playback position (within five seconds)">Align next line</button><button class="ghost" id="karaokeSave" type="button" title="Download a separate LRC copy with the corrected line and word timings">Save timing…</button><button class="ghost" id="karaokeCadenceToggle" type="button" aria-pressed="true" title="Show or hide the lyric timing ball; word timing is used only when supplied in the lyric file">Timing ball</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="karaokePitchToggle" type="button" title="Use this browser’s microphone for local pitch analysis only; no recording or monitoring">Pitch tuner…</button><label id="karaokePitchReference" hidden>Guide Hz <input id="karaokePitchGuide" type="number" min="75" max="1000" step="0.1" placeholder="Auto note" title="Optional fixed reference frequency, not the song melody"></label><span id="karaokePitchStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
 <div id="hud"><div class="title" id="hudTitle"></div><div class="bar"><i id="hudBar"></i></div>
 <div class="meta"><span id="hudState"></span><span id="hudTime"></span></div></div></div>
@@ -510,6 +512,7 @@ async function resumeFromBoard(){
 }
 resumeFromBoard();
 /*KARAOKE_JS*/
+/*PREPARE_JS*/
 </script></body></html>
 """
 
