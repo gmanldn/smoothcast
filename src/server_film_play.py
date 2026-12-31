@@ -22,6 +22,7 @@ import film_subtitles
 import language_prefs
 import queue_metadata
 import server_films
+import task_runtime
 from browser_range_source import BrowserRangeSource
 from growing_file import Cancelled, Stalled
 from media_servers_http import Copy, ServerError, Words
@@ -34,6 +35,7 @@ RETRY = 0.5
 REST = 5.0
 WATCHED = 10.0                                  # this long before anything is written: a look is not a viewing
 EVERY = 10.0
+FOLLOW = 2.0                                    # how often a TV's place is looked at, on this computer
 GONE = 60.0                                     # a player that has said nothing for this long has left
 MAX_PLAYS = 32
 LOST = "The home's media server stopped answering. Check that it is on, then play the film again."
@@ -92,6 +94,54 @@ class Reader:
         return data
 
 
+class CastSource:
+    """The feed as the caster reads a film that another computer holds (``mesh_playback_source``)."""
+
+    is_mesh_source = True
+
+    def __init__(self, feed: Feed, title: str, resume_at: float, release: Callable[[], None]) -> None:
+        self.total, self.title, self.resume_at = feed.total, title, resume_at
+        self.http_range_window = feed.http_range_window
+        self.on_lost: Callable[[str], None] | None = None       # told once; FFmpeg alone would call it the film's end
+        self._feed, self._release = feed, release
+        self._lock = threading.Lock()
+        self._url: str | None = None
+        self._closed = False
+
+    def input_url(self) -> str:
+        import growing_http
+        with self._lock:
+            if self._closed:
+                raise Cancelled()
+            if self._url is None:
+                self._url = growing_http.publish(self)
+            return self._url
+
+    def read(self, position: int, count: int, **limits: float) -> bytes:
+        if self._closed:
+            raise Cancelled()
+        try:
+            return self._feed.read(position, count, **limits)
+        except Stalled:
+            if self._feed.lost and not self._closed:
+                tell, self.on_lost = self.on_lost, None
+                if tell is not None:
+                    tell(LOST)
+            raise
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed, url, self._url = True, self._url, None
+        if url is not None:
+            import growing_http
+            growing_http.unpublish(url)
+        self._release()
+
+    cancel = close
+
+
 @dataclass
 class _Play:
     """One player's viewing of one film."""
@@ -121,6 +171,7 @@ class Films:
         self._away: OrderedDict[str, None] = OrderedDict()      # films whose server did not answer the last time
         self._orders = 0
         self._words: Subtitles | None = None
+        self._tv: tuple[int, str] | None = None                 # the cast that is being followed
 
     # -- choosing ----------------------------------------------------------------------------------
     def choose(self, server: object, film: object, from_start: bool) -> dict[str, Any]:
@@ -172,15 +223,44 @@ class Films:
         try:
             yield feed
         finally:
-            with self._lock:
-                feed.users -= 1
-                if feed.lost:
-                    _keep(self._away, path, None, MAX_KNOWN)
-                    if not feed.users and self._feeds.get(path) is feed:
-                        del self._feeds[path]   # the next play looks at the server afresh
-                        self._copies.pop(path, None)
-                        feed.cancel()
-                self._tidy()
+            self._leave(path, feed)
+
+    def _leave(self, path: str, feed: Feed) -> None:
+        with self._lock:
+            feed.users -= 1
+            if feed.lost:
+                _keep(self._away, path, None, MAX_KNOWN)
+                if not feed.users and self._feeds.get(path) is feed:
+                    del self._feeds[path]       # the next play looks at the server afresh
+                    self._copies.pop(path, None)
+                    feed.cancel()
+            self._tidy()
+
+    # -- on a Cast TV ------------------------------------------------------------------------------
+    def for_tv(self, path: str, cast: int, look: Callable[[], tuple[str, float] | None]) -> CastSource:
+        """The film for one start of a cast. *look* tells what the TV does; None once the cast is over."""
+        start, copy = self.begin(path), self._copy(path)
+        feed = self._take(path)
+        source = CastSource(feed, _name(copy).removesuffix(copy.suffix), start, lambda: self._leave(path, feed))
+        with self._lock:
+            follow, self._tv = self._tv != (cast, path), (cast, path)
+        if follow:                              # a jump starts the converter again, not the viewing
+            runtime = task_runtime.shared()
+            runtime.spawn_daemon("server-film-tv", runtime.scope(), lambda scope: self._follow(scope, path, cast, look))
+        return source
+
+    def _follow(self, scope: task_runtime.Scope, path: str, cast: int,
+                look: Callable[[], tuple[str, float] | None]) -> None:
+        item = queue_metadata.portal_queue_id(path)
+        while (seen := look()) is not None:
+            if seen[0]:
+                self.watch("tv", cast, item, *seen, 0.0)
+            if scope.wait(FOLLOW):
+                return
+        self.watch("tv", cast, item, "idle", 0.0, 0.0)
+        with self._lock:
+            if self._tv == (cast, path):
+                self._tv = None
 
     def _take(self, path: str) -> Feed:
         with self._lock:

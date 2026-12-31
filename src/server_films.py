@@ -21,11 +21,28 @@ _SERVER = re.compile(r"[0-9a-f]{8}")
 _FILM = re.compile(r"[0-9A-Za-z-]{1,64}")
 
 
-def refusal(path: object, port: object = None, where: str = "The chosen TV or speaker") -> str:
+CAST = frozenset({".mp4", ".mov", ".mkv", ".webm"})   # what the caster reads without a file (streamer.MESH_STREAM_SUFFIXES)
+NOT_AS_IT_ARRIVES = ("A TV cannot be sent this kind of file from the home's media server; play it on a room screen, "
+                     "or use Play on a TV app.")
+NEEDS_THE_FILE = ("Music autogain, cropping black bars and deinterlacing need the film's file on this computer; switch them "
+                  "off to send a film from the home's media server to the TV, or play it on a room screen.")
+
+
+def refusal(path: object, port: object = None, where: str = "The chosen TV or speaker", cfg: dict | None = None) -> str:
     """Why this output cannot play *path*, and what to do instead; "" when it can."""
-    if parts(path) is None or getattr(port, "SERVER_FILMS", False):
+    if parts(path) is None:
         return ""
+    if getattr(port, "SERVER_FILMS", False):
+        if Path(str(path)).suffix not in CAST:
+            return NOT_AS_IT_ARRIVES
+        return NEEDS_THE_FILE if cfg and _needs_file(cfg) else ""
     return f"{where} cannot play a film from the home's media server; play it on a room screen, or use Play on a TV app."
+
+
+def _needs_file(cfg: dict) -> bool:
+    import settings
+    picture = settings.PlaybackSettings.from_config(cfg)
+    return settings.AudioSettings.from_config(cfg).music_autogain or picture.auto_crop or picture.auto_deinterlace
 
 
 def item(server: str, film: str, suffix: str) -> str:

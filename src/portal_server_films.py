@@ -50,6 +50,33 @@ def opened(handler, path) -> Iterator[tuple[Any, int, Callable[[], str]]]:
             f"{path} {feed.total}".encode()).hexdigest()
 
 
+def cast_source(host, media: str) -> Any:
+    """What a Cast TV's converter reads, asked for on the thread that starts the cast; words say why not."""
+    import portal_media_servers
+    from media_servers_http import ServerError
+    from streamer import StreamPreparationError
+    server, owner = getattr(host._portal, "server", None), host.owner
+    reason = server_films.refusal(media, owner.bound_port(), cfg=host.cfg)
+    if reason or server is None:
+        raise StreamPreparationError(reason or "The room is not ready yet. Try again.", code="media.probe_failed")
+    films, cast = portal_media_servers.service(server).here, owner.cast_session
+
+    def look() -> tuple[str, float] | None:
+        """``(state, position)`` on the TV, "" while there is nothing to say; None once this cast is over."""
+        playback = owner.room.snapshot()["playback"]
+        if owner.cast_session != cast or playback["item"] != media or playback["status"] == "idle":
+            return None
+        shown = None if owner.loading() else owner.playback_display(media)
+        if shown is None:
+            return "", 0.0
+        paused = playback["status"] == "paused" or shown[2] == "PAUSED"
+        return "paused" if paused else "playing", float(shown[0] or 0.0)
+    try:
+        return films.for_tv(media, cast, look)
+    except ServerError as exc:
+        raise StreamPreparationError(str(exc), code="media.probe_failed") from None
+
+
 @contextmanager
 def ffmpeg_source(handler, path) -> Iterator[tuple[list[str], Callable[[], bool]]]:
     """FFmpeg's input for such a film, and whether its server was lost.

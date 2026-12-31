@@ -83,6 +83,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                  port_factory: headless_discovery.PortFactory | None = None,
                  observer_factory: Callable[[str, object], object] | None = None) -> None:
         self.owner = owner
+        owner.films_elsewhere = self.bind_remote_sources
         if cfg is None:  # production: the same profile file the desktop window uses
             configure(paths.config_dir() / "config.json", config_defaults.DEFAULTS,
                       lambda message: print(message, file=sys.stderr))
@@ -246,15 +247,10 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     def _cast_path(self, path, start: float, *, expected_port=None) -> str | None:
         port = expected_port if expected_port is not None else self.owner.bound_port()
         if str(path) in self._mesh_cast_sources:
-            bind = getattr(port, "bind_mesh_source", None)
-            if callable(bind):
-                bind(self._resolve_mesh_source)
-                cache_bind = getattr(port, "bind_mesh_cache", None)
-                if callable(cache_bind):
-                    cache_bind(self._verified_mesh_cache)
+            self.bind_remote_sources(port)
         if native_youtube.video_id(path) and not getattr(port, "NATIVE_YOUTUBE", False):
             return "This video needs a compatible Cast TV. Choose one or open it in YouTube."
-        if refusal := server_films.refusal(path, port):
+        if refusal := server_films.refusal(path, port, cfg=self.cfg):
             return refusal
         kwargs = {"expected_port": expected_port} if expected_port is not None else {}
         caster = getattr(self._casting, "caster", None)

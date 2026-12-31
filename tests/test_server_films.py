@@ -4,15 +4,18 @@ import json
 import logging
 import os
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 import cast_path
+import growing_file
 import growing_http
 import headless_owner
 import headless_portal
+import headless_state
 import media_index
 import media_servers
 import media_tools
@@ -27,6 +30,7 @@ import room_checkpoint
 import room_policy
 import server_film_play
 import server_films
+import streamer
 import task_runtime
 import tv_apps_room
 from media_servers_fake import PASSWORD, FakeServer, until
@@ -653,6 +657,148 @@ def test_a_queue_that_reaches_it_by_itself_sends_the_tv_nothing(room, fake, serv
     owner = headless_owner.HeadlessOwner(port=(tv := Tv()))
     assert owner.handle("play", {"media": path})["accepted"] is False
     assert tv.calls == [] and "room screen" in owner.last_error
+
+
+# -- on a Cast TV; tests/test_server_film_cast_end_to_end.py has a made-up TV and real conversion ------
+class CastTv(Tv):
+    """What a Cast TV's side of the room does with such a film, without a TV."""
+    SERVER_FILMS = True
+
+    def __init__(self):
+        super().__init__()
+        self.sources, self.load_refusal, self.at = [], "", ("PLAYING", 0.0)
+
+    def bind_mesh_source(self, resolve):
+        self.resolve = resolve
+
+    def load(self, media, start=0.0):
+        try:
+            source = self.resolve(media)
+        except streamer.StreamPreparationError as exc:
+            self.load_refusal = str(exc)
+            return False
+        self.sources.append(source)
+        self.at = ("PLAYING", start or source.resume_at)
+        return True
+
+    def reload_at_seek(self, _position):
+        return True
+
+    def playback_display(self, _media):
+        return self.at[1], 1.0, self.at[0]
+
+
+@pytest.fixture
+def tv(room, monkeypatch):
+    monkeypatch.setattr(server_film_play, "FOLLOW", 0.02)
+    room.host.owner._port = made = CastTv()
+    yield made
+    room.host.owner.handle("stop", {})
+    for source in made.sources:
+        source.close()
+
+
+def cast(room, tv):
+    """Start it as the daemon does, where the room says "playing" while the TV is still being prepared."""
+    room.host.owner._spawn = headless_owner.run_in_thread
+    assert room.host.owner.handle("play", {"media": room.host.queue[0]})["accepted"]
+    until(lambda: room.servers.here._plays)
+    return tv.sources[-1]
+
+
+def watched(room, tv, fake, after, at, state="PLAYING"):
+    """The TV has gone on to *at*, and the room has looked."""
+    told = len(fake.heard())
+    tv.at = state, at
+    room.now += after
+    until(lambda: len(fake.heard()) > told)
+
+
+def test_a_tv_starts_at_the_servers_place_and_tells_it_how_far(room, fake, server, tv, film, monkeypatch):
+    kept(fake, monkeypatch, 300)
+    room.add(server, fake)
+    source = cast(room, tv)
+    assert (source.resume_at, source.total, source.title[:14]) == (300, len(film), "Tears of Steel")
+    assert source.read(5, 20) == film[5:25] and source.input_url().startswith("http://127.0.0.1:")
+    watched(room, tv, fake, 11, 311)
+    until(lambda: [said[0] for said in fake.heard()] == ["Playing", "Progress"])
+    watched(room, tv, fake, 2, 313, "PAUSED")
+    assert fake.heard()[-1] == ("Progress", 313, True)
+    watched(room, tv, fake, 2, 313)             # playing again
+    assert room.host.owner.handle("seek", {"position": 0})["accepted"]
+    until(lambda: len(tv.sources) == 2 and not room.host.owner.loading())
+    watched(room, tv, fake, 11, 11)
+    room.host.owner.handle("stop", {})
+    until(lambda: fake.heard()[-1][0] == "Stopped")
+    assert [said[0] for said in fake.heard()].count("Playing") == 1
+
+
+def test_a_look_on_the_tv_writes_nothing(room, fake, server, tv):
+    room.add(server, fake)
+    cast(room, tv)
+    room.host.owner.handle("stop", {})
+    until(lambda: room.servers.here._tv is None)
+    assert fake.heard() == []
+
+
+def test_autoplay_reaches_a_film_added_later(room, fake, server, tv, tmp_path):
+    own = tmp_path / "Own.mp4"
+    own.write_bytes(b"x")
+    tv.resolve = lambda _media: SimpleNamespace(resume_at=0.0, close=lambda: None)
+    room.host._enqueue([str(own)])
+    assert room.host.owner.handle("play", {"media": str(own)})["accepted"]
+    room.add(server, fake)
+    room.host.owner._port_ended(tv, str(own), room.host.owner._load_generation, True)
+    assert len(tv.sources) == 2 and tv.sources[1].total == len(fake.bytes)
+
+
+def test_a_restart_goes_on_with_it(room, fake, server, tv, tmp_path):
+    room.add(server, fake)
+    path, = room.host.queue
+    saved = headless_state.QueueCheckpoint(room.host.owner, tmp_path / "cfg" / "room-checkpoint.json")
+    saved._pending_resume = (path, 120.0, time.time())
+    tv.external_info = lambda: {"app_id": "", "player_state": "UNKNOWN"}
+    assert saved.resume_playback() is True and tv.at == ("PLAYING", 120.0)
+
+
+def test_a_tv_is_told_in_words_when_the_server_went_away(room, fake, server, tv, monkeypatch):
+    monkeypatch.setattr(server_film_play, "READ", 0.3)
+    room.add(server, fake)
+    room.host.owner.handle("play", {"media": room.host.queue[0]})
+    said, source = [], tv.sources[0]
+    source.on_lost = said.append
+    fake.switch(False)
+    for _ in range(2):
+        with pytest.raises(growing_file.Stalled):
+            source.read(0, 10)
+    assert said == [server_film_play.LOST]
+
+
+def test_a_server_that_is_off_or_removed_starts_nothing_on_the_tv(room, fake, server, tv, monkeypatch):
+    monkeypatch.setattr(server_film_play, "READ", 0.3)
+    room.add(server, fake)
+    path, = room.host.queue
+    fake.switch(False)
+    assert room.host.owner.handle("play", {"media": path})["accepted"] is False
+    assert "not answering" in room.host.owner.last_error or "did not answer" in room.host.owner.last_error
+    fake.switch(True)
+    assert room.ask("/api/settings/servers", {"op": "remove", "server": server}, room.owner)[0] == 200
+    assert room.host.owner.handle("play", {"media": path})["accepted"] is False
+    assert tv.sources == [] and room.host.owner.last_error
+
+
+@pytest.mark.parametrize("change", ["file", "music_autogain", "auto_crop", "auto_deinterlace"])
+def test_what_a_tv_cannot_be_sent_is_refused_before_it_hears_of_it(room, fake, server, tv, monkeypatch, change):
+    if change == "file":
+        monkeypatch.setitem(fake.said["film"]["Items"][0]["MediaSources"][0], "Container", "avi")
+    else:
+        room.host.cfg[change] = True
+    item = room.add(server, fake)
+    monkeypatch.setattr(room.host, "_portal_upload_target", lambda: {"target_id": "a" * 64})
+    status, answer = room.ask("/api/action", {"action": "queue_play", "id": item, "cast_target": "a" * 64})
+    assert status == 409 and "room screen" in answer["error"]
+    assert room.host.owner.handle("play", {"media": room.host.queue[0]})["accepted"] is False    # nor by itself
+    assert "room screen" in room.host.owner.last_error and tv.sources == [] == tv.calls
 
 
 def test_a_jellyfin_app_and_the_desktop_window_refuse_it_in_words(room, fake, server):

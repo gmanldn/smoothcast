@@ -65,7 +65,10 @@ def _record(event_type: str) -> None:
     install_store.record_event(event_type)
 
 
-def _load(port: ReceiverPort, media: str, start: float, settings=None, guard=None) -> bool:
+def _load(port: ReceiverPort, media: str, start: float, settings=None, guard=None,
+          films_elsewhere=None) -> bool:
+    if films_elsewhere is not None and server_films.parts(media) is not None:
+        films_elsewhere(port)  # whatever starts it: a person, autoplay, Try again, a restart
     if guard is not None:  # confirmed recovery: the port's guarded entry or a refusal, never a plain LOAD (#8142)
         guarded = getattr(port, "load_recovery", None)
         return bool(callable(guarded) and guarded(media, start, guard))
@@ -116,6 +119,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         self._port = port
         self._spawn = spawn
         self.on_attached: Callable[[], object] | None = None  # after a receiver binds
+        self.films_elsewhere: Callable[[object], None] | None = None  # lets a port read the home's server films
         self.last_error = ""
         self._lock = threading.Lock()
         self._load_generation = 0
@@ -769,7 +773,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         self._arm(media, port)
         self._start_status(port)
         self._load_dispatched = True
-        if _load(port, media, start, self.settings, recovery_guard):
+        if _load(port, media, start, self.settings, recovery_guard, self.films_elsewhere):
             self._on_tv = True
             self._send("play", item=media)
             self._pause_restarted(port, self._load_generation)
@@ -827,7 +831,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
                 self._arm(media, port)
                 getattr(port, "begin_load", lambda: None)()
                 self._load_dispatched = True
-            ok = _load(port, media, start, self.settings, guard)
+            ok = _load(port, media, start, self.settings, guard, self.films_elsewhere)
         except Exception:  # noqa: BLE001 - report a refused LOAD instead of losing the worker
             ok = False
         with self._lock:

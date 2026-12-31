@@ -108,6 +108,7 @@ def _is_connection_failure(exc: BaseException) -> bool:
 
 class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastReceiverSubtitlesMixin,
                        CastReceiverYouTubeMixin):
+    SERVER_FILMS = True  # a film on the home's media server reaches it as one that another computer holds
     # The mixins read these through the module so a patched module value still applies.
     def _settle_timeout(self) -> float: return LOAD_SETTLE_TIMEOUT  # noqa: E704
     def _transport_timeout(self) -> float: return TRANSPORT_TIMEOUT  # noqa: E704
@@ -317,6 +318,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                         if candidate is self._mesh_source:
                             return False  # a replacement must own a fresh generation
                     source = candidate
+                    if start <= 0 and getattr(self._loaded_media, "path", None) != pathlib.Path(media):
+                        start = getattr(candidate, "resume_at", 0.0)    # a fresh play, not a jump back to the start
             if attempt is None:
                 accepted = self._load(media, start)
                 return accepted
@@ -496,7 +499,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             session.start_transcode(
                 info, start, device=device, quality=quality, audio_profile=cfg["audio"],
                 **self._subtitle_args(media, info, cfg),
-                title=str(getattr(info, "title", "") or "").strip() or pathlib.Path(media).stem,
+                title=str(getattr(info, "title", "") or getattr(mesh_source, "title", "")).strip() or pathlib.Path(media).stem,
                 device_ip=self.host, audio_gain_db=audio.gain, audio_loudness=audio.loudness,
                 music_autogain=audio.music_autogain, master_strip=audio, **cancel_kw)
         except Exception as exc:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
