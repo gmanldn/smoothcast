@@ -47,7 +47,7 @@ def screen(tmp_path, film):
             page.locator("#slate").wait_for()
             cookie, csrf = rig.login("Host")
 
-            def play(name, **beside):
+            def play(name, choices=2, **beside):
                 item = rig.add(name, film)
                 for tags, text in beside.items():
                     ending = "ass" if text is STYLED else "srt"
@@ -55,7 +55,7 @@ def screen(tmp_path, film):
                 _status, listed = rig.json("GET", "/api/screens", cookie=cookie)
                 rig.request("POST", f"/api/screens/{listed['screens'][0]['id']}/command", {"action": "play", "item": item},
                             cookie=cookie, csrf=csrf)
-                page.wait_for_function("name=>current?.title===name&&video.readyState>1&&captionTrack.options.length>1", arg=name)
+                page.wait_for_function("([name,n])=>current?.title===name&&video.readyState>1&&captionTrack.options.length>=n", arg=[name, choices])
                 page.evaluate("video.pause()")
 
             def at(seconds):
@@ -96,6 +96,20 @@ def test_a_choice_is_kept_for_the_next_film_and_off_stays_off(screen):
     screen.locator("#captionTrack").select_option("")
     screen.play("Three.webm", en=ENGLISH.encode())
     assert screen.at(7) == []
+
+
+def test_nothing_of_the_last_film_can_be_picked_while_the_next_list_is_on_its_way(screen):
+    screen.play("One.webm", en=ENGLISH.encode(), fr=ENGLISH.encode())
+    held = []
+    screen.route("**/api/media/*subtitles=list*", lambda route: held.append(route))
+    screen.play("Two.webm", choices=1, en=ENGLISH.encode())
+    screen.wait_for_function("()=>captionTrack.disabled&&captionTrack.options.length===1")
+    while not held:
+        screen.wait_for_timeout(20)
+    held.pop().continue_()
+    screen.unroute("**/api/media/*subtitles=list*")
+    screen.wait_for_function("()=>!captionTrack.disabled&&captionTrack.options.length===2")
+    assert screen.at(7) == ["Second\nline"]
 
 
 def test_wrong_letters_can_be_put_right_from_the_panel(screen):

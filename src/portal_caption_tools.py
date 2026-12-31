@@ -140,7 +140,7 @@ async function read(file,token,encoding=""){
 function create(video,prefix,say,stage=null){
   const $=name=>document.getElementById(prefix+name),entries=[],times=new WeakMap();
   const timing=$("SubTiming"),letters=$("SubLetters"),encoding=$("SubEncoding"),shown=$("SubDelay");
-  const drawnBox=$("SubDrawn"),drawer=$("SubDrawer"),note=$("SubNote"),pictures=stage&&CaptionPictures.create(stage,video,say),full=document.createElement("button");
+  const drawnBox=$("SubDrawn"),drawer=$("SubDrawer"),note=$("SubNote"),pictures=stage&&CaptionPictures.create(stage,video,text=>say(text||aside)),full=document.createElement("button");
   let delay=0,visit=0,drawing=null,ticking=0;
   if(pictures){
     full.type="button";full.className="caption-full";full.textContent="Full screen";full.hidden=true;
@@ -198,7 +198,7 @@ function create(video,prefix,say,stage=null){
     try{
       const text=await entry.load(asked);
       if(!entries.includes(entry))return;
-      if(asked===entry.encoding&&!byRoom(entry)){put(entry,text);say("")}
+      if(asked===entry.encoding&&!byRoom(entry)){put(entry,text);say(aside)}
     }catch(err){
       if(!entries.includes(entry))return;
       if(!entry.url)entry.element.track.mode="disabled";
@@ -218,6 +218,7 @@ function create(video,prefix,say,stage=null){
     return element.track;
   }
   // The film's own subtitles. A list that takes long comes when it comes: playing never waits for it.
+  let aside="";        // what the film also has and the room cannot read
   async function film(item,token){
     const mine=++visit,url=`/api/media/${item}?subtitles=`;
     async function ask(query){
@@ -232,6 +233,7 @@ function create(video,prefix,say,stage=null){
     }
     let found;try{found=await ask("list")}catch(_){return}
     if(mine!==visit)return;
+    aside=found.unread||"";say(aside);
     const rows=found.tracks.filter(row=>row.kind==="picture"?pictures?.able:row.kind),mode=likes();
     let first=mode.off?"":found.first;
     if(!mode.off&&mode.language!==undefined){
@@ -252,7 +254,7 @@ function create(video,prefix,say,stage=null){
     if(row)keep({off:false,language:row.language,forced:row.forced});else if(!track)keep({off:true});
   }
   function clear(){
-    visit++;delay=0;
+    visit++;delay=0;aside="";
     for(const entry of entries.splice(0)){entry.element.remove();if(entry.url)URL.revokeObjectURL(entry.url)}
     sync();
   }

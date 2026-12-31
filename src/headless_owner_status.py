@@ -93,6 +93,8 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
         for hook, ran_out in (("on_encoder_death", False), ("on_media_end", True)):
             if hasattr(port, hook):
                 setattr(port, hook, lambda media, ran_out=ran_out: self._port_ended(port, media, load, ran_out))
+        if hasattr(port, "on_subtitles_ready"):  # a TV that is sent whole films: this one is prepared now
+            port.on_subtitles_ready = lambda media, index: self._subtitles_ready(port, load, index)
         if hasattr(port, "on_source_lost"):
             port.on_source_lost = lambda media, why: self._port_ended(port, media, load, False, why)
         connect = getattr(port, "connect", None)
@@ -105,6 +107,10 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
                           code="cast.backend_failure")
             return
         self._status.start(device)
+
+    def _subtitles_ready(self, port, generation: int, index: int) -> None:
+        if generation == self._load_generation:
+            self.handle("subtitles", {"index": index}, expected_port=port)
 
     _restarting = False
 
