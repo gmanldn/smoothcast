@@ -18,6 +18,7 @@ SERVICES = {1: "Closed captions", 3: "Closed captions 2", 2: "Closed captions 3"
 UNREAD = 0
 _PAGES, _CAPTIONS = (0x2a, 0x2b), (0x20, 0x25, 0x26, 0x27, 0x29)        # orders that begin a page of text, or captions
 _LOOK, _LOOK_SECONDS, _READ_SECONDS = 90, 30.0, 900.0
+_GENTLE, _GENTLE_SECONDS = 2, 120.0   # beside a film that plays: read at twice its own pace, and so for longer
 _NO_TIME = -(1 << 62)        # how FFmpeg writes a time it does not know
 _MARK = b"GA94\x03"
 _DISC_MARK = b"CC\x01\xf8"
@@ -30,9 +31,10 @@ _TIME_BASE = re.compile(r"^#tb 0: (\d+)/(\d+)", re.MULTILINE)
 Run = Callable[[list[str], Path, float], tuple[bytes, bytes]]
 
 
-def found(run: Run, film: Path, codec: str, duration: float, folder: Path) -> list[int]:
+def found(run: Run, film: Path, codec: str, duration: float, folder: Path, *, gently: bool = False) -> list[int]:
     """The services that hold letters in the first minutes, or in the middle, of the film.
 
+    *gently* is for a film that is being played, perhaps from a slow disk, and nobody waits for the answer.
     Only ``UNREAD`` when it has nothing but the newer kind of captions (CEA-708), which FFmpeg cannot read.
     """
     if codec not in _UNITS:
@@ -41,7 +43,7 @@ def found(run: Run, film: Path, codec: str, duration: float, folder: Path) -> li
     seen: set[int] = set()
     newer = False
     for start in starts:
-        pairs = _pairs(run, film, codec, folder, start, _LOOK)
+        pairs = _pairs(run, film, codec, folder, start, _LOOK, _GENTLE if gently else 0)
         newer = newer or any(field == UNREAD for _at, field, _pair in pairs)
         seen |= {service for _at, service, pair in spoken(pairs) if pair[0] & 127 >= 32}
     return [service for service in SERVICES if service in seen] or ([UNREAD] if newer else [])
@@ -72,17 +74,17 @@ def scc(rows: list[tuple[float, bytes]]) -> str:
     return "Scenarist_SCC V1.0\n" + "".join(f"\n{clock}\t{' '.join(pairs)}\n" for clock, pairs in lines)
 
 
-def _pairs(run: Run, film: Path, codec: str, folder: Path, start: float, seconds: float) -> list[tuple[float, int, bytes]]:
+def _pairs(run: Run, film: Path, codec: str, folder: Path, start: float, seconds: float, pace: int = 0) -> list[tuple[float, int, bytes]]:
     """(second, field, two letters) in the order they are shown."""
     only = ["-c", "copy", "-bsf:v", f"filter_units=pass_types={_UNITS[codec]}"]
     part = ["-t", str(seconds)] if seconds else []
     # The same packets twice: their bytes, and the list of their times and sizes.
     run([media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-protocol_whitelist", "file",
-         "-copyts", "-start_at_zero", *(["-ss", f"{start:.3f}"] if start else []), *part, "-i", f"file:{film}",
+         "-copyts", "-start_at_zero", *(["-ss", f"{start:.3f}"] if start else []), *(["-readrate", str(pace)] if pace else []), *part, "-i", f"file:{film}",
          "-map", "0:v:0", *only, "-fs", str(_MOST_DATA), "-f", "data", "units.bin",
          "-map", "0:v:0", *only, "-f", "framecrc", "units.txt",
          # A broadcast's zero is that of picture and sound together.
-         "-map", "0:a?", "-c", "copy", "-f", "null", "-"], folder, _LOOK_SECONDS if seconds else _READ_SECONDS)
+         "-map", "0:a?", "-c", "copy", "-f", "null", "-"], folder, _GENTLE_SECONDS if pace else _LOOK_SECONDS if seconds else _READ_SECONDS)
     listing = (folder / "units.txt").read_text(encoding="ascii", errors="replace")
     base = _TIME_BASE.search(listing)
     tick = int(base[1]) / int(base[2]) if base else 0.0

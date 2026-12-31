@@ -621,7 +621,7 @@ let previewSubToken=0,previewSubPending=false,previewSubTracks=[],previewSubFilm
 const previewSubs=previewSubReady&&typeof CaptionTools!=="undefined"?CaptionTools.create(video,"localPreview",text=>{subStatus.textContent=text},document.getElementById("localPreviewStage")):null;
 if(previewSubs)video.addEventListener("loadedmetadata",()=>{
   if(source?.kind!=="video"||previewSubFilm===source.id)return;
-  previewSubFilm=source.id;void previewSubs.film(source.id,session);
+  previewSubFilm=source.id;void previewSubs.film(source.id,session,()=>Math.max(0,audioTracks.findIndex(row=>row.index===audioChoice)));
 });
 const previewCueOriginals=new WeakMap(),previewStyledTracks=new WeakSet();
 function syncPreviewSubtitleEntry(active){

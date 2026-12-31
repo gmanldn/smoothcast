@@ -36,6 +36,7 @@ import command_trace
 import portal_command_ack
 import picture_adjustments
 import settings
+import subtitle_delay
 
 ACTIONS = actions.ENVELOPE_ACTIONS
 CLIENT_ID_MAX = 64
@@ -175,7 +176,7 @@ def _payload(action: str, value: object) -> dict:
         return {"key": key, "value": float(setting)}
     if action == "subtitle_delay":
         direction = value.get("value")
-        if type(direction) is not int or direction not in (-1, 0, 1):
+        if type(direction) is not int or abs(direction) > subtitle_delay.MOST_STEPS:
             raise CommandError(400, "Subtitle timing requires earlier, later or reset")
         return {"value": direction}
     if action == "subtitle_toggle" and value:  # explicit captions on/off (#9530)

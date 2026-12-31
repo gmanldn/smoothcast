@@ -12,11 +12,11 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable
 from typing import Any
 
 import cache_policy
-from cast_receiver_subtitles import CastReceiverSubtitlesMixin, OFF, SIDECAR
+from cast_receiver_subtitles import CastReceiverSubtitlesMixin, KEPT, OFF, SIDECAR
+from cast_subtitle_beside import FIRST_FILE
 import dlna
 import error_log
 import media_tools
@@ -26,7 +26,7 @@ import task_runtime
 _PIECE = 6.0            # seconds of film converted to learn how fast this computer is
 _PIECE_SECONDS = 90.0
 _FIRST_MOMENTS = 20.0
-KEPT = "kept"
+_A_DAY = 86400.0
 FAILED = "The subtitles could not be drawn into this film. It goes on without them."
 NO_FILES = "not possible on this TV yet, only subtitles inside the film"
 
@@ -34,7 +34,6 @@ NO_FILES = "not possible on this TV yet, only subtitles inside the film"
 class DlnaSubtitlesMixin(CastReceiverSubtitlesMixin):
     ONLY_WHEN_ASKED = True
 
-    on_subtitles_ready: Callable[[str, int], None] | None = None    # film, subtitle track: start it again now
     _job: "_Job | None" = None                  # the film being prepared
     _ready: tuple[str, int] | None = None       # the last film prepared, and its subtitle track
     _problem: tuple[str, str] = ("", "")        # film, what went wrong
@@ -70,7 +69,7 @@ class DlnaSubtitlesMixin(CastReceiverSubtitlesMixin):
         view = super().subtitle_view(media)
         if view is None:
             return None
-        rows = [{**row, "reason": NO_FILES} if row["index"] == SIDECAR else row for row in view["rows"]]
+        rows = [{**row, "reason": NO_FILES} if row["index"] == SIDECAR or row["index"] >= FIRST_FILE else row for row in view["rows"]]
         job = self._job
         return {**view, "rows": rows, "selected": view["selected"] if job is None else job.index,
                 "changes_live": False, "note": self._note(media, job)}
@@ -98,8 +97,9 @@ class DlnaSubtitlesMixin(CastReceiverSubtitlesMixin):
     def _note(self, media: str, job: "_Job | None") -> str:
         if self._problem[0] == media:
             return self._problem[1]
-        cost = self._speeds.get(_kind(self._info))
-        wait = f"about {_minutes(cost * self._info.duration)} on this computer" if cost else "it can take as long as the film itself"
+        work = self._speeds.get(_kind(self._info), 0) * self._info.duration
+        known = 0 < work < _A_DAY           # some files give a length of weeks
+        wait = f"about {_minutes(work)} on this computer" if known else "it can take longer than the film"
         if job is not None:
             return (f"Drawing the subtitles into the film: {wait}. It goes on without them until then. "
                     "Choose Subtitles off to stop the work.")
@@ -192,6 +192,7 @@ class DlnaSubtitlesMixin(CastReceiverSubtitlesMixin):
             proc.wait()
 
     def close_subtitles(self) -> None:
+        super().close_subtitles()
         self.forget_preparation()
         self._scope.cancel()
 

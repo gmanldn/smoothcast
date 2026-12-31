@@ -169,13 +169,7 @@ loop().then(()=>console.log(JSON.stringify({{log,seq}})));
     assert got["seq"] == 21
 
 
-@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
-def test_recovery_budget_survives_stalls_network_errors_and_pause():
-    import json
-
-    script = _scripts(portal_screen_page.screen_page().decode())[0]
-    recovery = script[script.index("function apply("):script.index("function wake(")]
-    harness = r"""
+_PLAYER = r"""
 const READY="Ready",screenId="screen",csrf="token";
 let now=100000,serial=0,playSeq=0,current=null,lastReport=0,lastState="";
 let fallbackTried=false;
@@ -202,12 +196,27 @@ function $(id){return {textContent:"",hidden:true}}
 function banner(text){if(text)banners.push(text)}
 function show(){}function setSlate(){}function wake(){}function safe(fn){fn()}
 async function api(method,path,body){reports.push(body)}
-""" + recovery + r"""
+"""
+_PLAYER_ORDERS = r"""
 function play(seq,start=0){
   apply({kind:"play",seq,url:"/play?item="+seq,start,route:{mode:"transcode"}});
 }
 function networkError(){video.error={code:2};emit("error")}
 async function drain(){for(let i=0;i<8;i++)await Promise.resolve()}
+"""
+
+
+def _player() -> str:
+    """The page's own orders, playback and recovery, around a stand-in for the video element and the clock."""
+    script = _scripts(portal_screen_page.screen_page().decode())[0]
+    return _PLAYER + script[script.index("function apply("):script.index("function wake(")] + _PLAYER_ORDERS
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_recovery_budget_survives_stalls_network_errors_and_pause():
+    import json
+
+    harness = _player() + r"""
 (async()=>{
 play(1,120);await drain();
 for(let i=0;i<8;i++){
@@ -247,6 +256,24 @@ console.log(JSON.stringify({ended,nextReloads,pausedReloads,progressReloads,
     assert data["progressReloads"] == 2
     assert data["stopped"] == {"pending": 0, "src": ""}
     assert data["replacementReloads"] == 0
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_a_broken_connection_goes_on_from_where_the_film_was():
+    """Chromium was seen to set the clock back to 0 before it reported the broken connection."""
+    import json
+
+    harness = _player() + r"""
+play(1,120);
+video.currentTime=52.9;emit("timeupdate");
+video.currentTime=0;networkError();
+const again=loads.at(-1);
+play(2,10);networkError();          // the next film never goes on from the place of the last one
+console.log(JSON.stringify([again,loads.at(-1)]));
+"""
+    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == ["/play?item=1&start=172.9", "/play?item=2&start=10"]
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_screen_reports_coalesce_preserve_end_and_drop_the_old_registration():
