@@ -135,3 +135,43 @@ def test_a_stranger_cannot_find_out_what_a_house_with_a_pin_owns(house):
     assert [house.call("GET", path, token="")[0] for path in asked] == [404, 404]
     assert house.call("GET", f"{asked[0]}?tag={'0' * 32}", token="")[0] == 404
     assert house.call("GET", f"{asked[0]}?tag={tag}", token="")[0] == 200
+
+
+def test_owning_the_same_film_does_not_give_its_tag_away(media, tmp_path):
+    tags = []
+    for name in ("one", "two"):
+        house = Shelf(tmp_path / name, folder("films", media / "films"))
+        try:
+            house.sign_in()
+            tags.append(house.get(f"/Items/{house.find('The Matrix').id}")["ImageTags"]["Primary"])
+        finally:
+            house.close()
+    assert tags[0] != tags[1]
+
+
+def test_artwork_the_room_looked_up_is_used_and_its_tag_cannot_be_worked_out(media, tmp_path, monkeypatch):
+    import hashlib
+    import os
+
+    import paths
+    from external_identity import external_title_query
+    monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path / "cache")
+    kept = tmp_path / "cache" / "catalogue-art"
+    kept.mkdir(parents=True)
+    query = external_title_query({"title": "The.Matrix.1999.720p.BluRay.x264-GRP.mp4"})
+    art = kept / (hashlib.sha256(repr((1, query)).encode()).hexdigest() + ".art")
+    make_picture(tmp_path / "art.jpg", "40x60")
+    art.write_bytes((tmp_path / "art.jpg").read_bytes())
+    tags = []
+    for time in (1_600_000_000, 1_700_000_000):
+        os.utime(art, (time, time))
+        house = Shelf(tmp_path / str(time), folder("films", media / "films"))
+        try:
+            house.sign_in()
+            matrix = house.get(f"/Items/{house.find('The Matrix').id}")
+            assert matrix["PrimaryImageAspectRatio"] == pytest.approx(2 / 3)
+            assert _jpeg_size(house.call("GET", f"/Items/{matrix['Id']}/Images/Primary")[2]) == (40, 60)
+            tags.append(matrix["ImageTags"]["Primary"])
+        finally:
+            house.close()
+    assert tags[0] != tags[1]

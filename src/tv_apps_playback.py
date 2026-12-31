@@ -18,7 +18,9 @@ from pathlib import Path
 from typing import Any
 
 import language_prefs
+import tv_apps_convert
 import tv_apps_decide
+import tv_apps_hls
 import tv_apps_http as web
 import tv_apps_media
 from tv_apps_library import Item, clean_id
@@ -51,12 +53,13 @@ class Play:
 
 
 class Playback:
-    """Play session ids handed out, and (from its own module) the conversions behind them."""
+    """Play session ids handed out, and the conversions behind them."""
 
     def __init__(self, service: Any, *, clock: Callable[[], float] = time.monotonic) -> None:
         self.service, self._clock = service, clock
         self._lock = threading.Lock()
         self._plays: collections.OrderedDict[str, Play] = collections.OrderedDict()
+        self.conversions = tv_apps_convert.Conversions()
 
     def begin(self, item: str, token: str) -> str:
         play_id = secrets.token_hex(16)
@@ -88,10 +91,12 @@ class Playback:
         """The app is done with this play."""
         with self._lock:
             self._plays.pop(play_id, None)
+        self.conversions.stop(play_id)
 
     def close(self) -> None:
         with self._lock:
             self._plays.clear()
+        self.conversions.close()
 
 
 def register(router: web.Router) -> None:
@@ -105,6 +110,7 @@ def register(router: web.Router) -> None:
     router.add("GET", "/Items/{id}/File", original)
     router.add("DELETE", "/Videos/ActiveEncodings", stop_encoding)
     router.add("POST", "/Videos/ActiveEncodings/Delete", stop_encoding)
+    tv_apps_hls.register(router)
 
 
 def find(service: Any, request: web.Request) -> tuple[Item, Path]:
@@ -174,7 +180,15 @@ def playback_info(service: Any, request: web.Request) -> web.Response:
         choice = tv_apps_decide.decide(found, body, audio, subtitle)
     source = dict(found.source)
     source["SupportsDirectPlay"] = source["SupportsDirectStream"] = choice.direct
-    source["SupportsTranscoding"] = False       # until this server converts
+    if choice.subtitle and choice.subtitle.text and choice.delivery.get(choice.subtitle.index, ("",))[0] == "Encode":
+        choice.target = None                    # until this server draws text into the picture
+    target = choice.target or {}
+    source["SupportsTranscoding"] = choice.target is not None
+    if choice.target is not None:
+        source["TranscodingUrl"] = tv_apps_hls.address(found, item.id, choice, body, request.app()["deviceid"],
+                                                       request.app()["token"], play_id)
+        source["TranscodingSubProtocol"] = str(target.get("Protocol") or "http").lower()
+        source["TranscodingContainer"] = str(target.get("Container") or "ts").lower().split(",")[0]
     for name, value in (("DefaultAudioStreamIndex", audio), ("DefaultSubtitleStreamIndex", subtitle)):
         if value is not None:
             source[name] = value
@@ -190,7 +204,7 @@ def playback_info(service: Any, request: web.Request) -> web.Response:
 
 def send_file(found: tv_apps_media.Media, headers: dict[str, str] | None = None) -> web.Response:
     kind = TYPES.get(str(found.source["Container"]), "application/octet-stream")
-    if found.first("Video") is None and kind.startswith("video/"):
+    if found.first("Audio") and found.first("Video") is None and kind.startswith("video/"):    # not when unknown yet
         kind = "audio/" + kind.partition("/")[2]
     return web.Response(content_type=kind, file=found.path, headers=headers or {})
 
@@ -199,10 +213,14 @@ def stream(service: Any, request: web.Request) -> web.Response:
     if not service.playback.allowed(request, clean_id(request.args["id"])):
         raise web.HttpError(401)
     item, _path = find(service, request)
-    found = tv_apps_media.media(service, item, deep=False)
     if not request.q_bool("static"):
-        raise web.HttpError(400, "This server cannot convert this film")
-    return send_file(found)
+        container = request.args.get("container") or request.q("container") or "ts"
+        if container.lower() not in TYPES:
+            raise web.HttpError(400)
+        if request.session is None:             # a play id opens the file, not this computer's processor
+            raise web.HttpError(401)
+        return tv_apps_hls.straight(service, request, container.lower(), TYPES[container.lower()])
+    return send_file(tv_apps_media.media(service, item, deep=False))
 
 
 def _plays_as_is(found: tv_apps_media.Media, wanted: str) -> bool:
@@ -217,13 +235,20 @@ def _plays_as_is(found: tv_apps_media.Media, wanted: str) -> bool:
 
 
 def universal(service: Any, request: web.Request) -> web.Response:
-    """Music: the file when the app can play it."""
+    """Music: the file when the app can play it, else converted to what it says it takes."""
     item, _path = find(service, request)
-    found = tv_apps_media.media(service, item, deep=False)
+    found = tv_apps_media.media(service, item)
     limit = request.q_int("maxstreamingbitrate") or tv_apps_decide.PLENTY
     if _plays_as_is(found, ",".join(request.query.get("container", ()))) and found.source["Bitrate"] <= limit:
         return send_file(found)
-    raise web.HttpError(415, "This server cannot convert this track")
+    container = request.q("transcodingcontainer", "mp3").lower()
+    if request.q("transcodingprotocol").lower() == "hls":
+        request.query["segmentcontainer"] = [container if container == "ts" else "mp4"]
+        item_id = tv_apps_hls.dashed(item.id)
+        return web.Response(302, headers={"Location": f"/Audio/{item_id}/master.m3u8?{tv_apps_hls.query(request)}"})
+    if container not in TYPES:
+        raise web.HttpError(400)
+    return tv_apps_hls.straight(service, request, container, TYPES[container])
 
 
 def original(service: Any, request: web.Request) -> web.Response:
