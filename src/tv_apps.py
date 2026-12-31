@@ -51,7 +51,12 @@ class TvApps:
         self.playback = tv_apps_playback.Playback(self)
         self.sessions = tv_apps_sessions.Sessions(self)
         self.auth.on_revoke.append(self.sessions.close_all)
-        self.server = tv_apps_http.TvAppsServer(address, router(), self)
+        try:
+            self.server = tv_apps_http.TvAppsServer(address, router(), self)
+        except OSError:                          # the port is taken: give the database back
+            self.playback.close()
+            self.store.close()
+            raise
         self.port = int(self.server.server_address[1])
 
     def start(self) -> None:
@@ -71,15 +76,10 @@ class TvApps:
 
 
 def attach(hosted: Any, env: Mapping[str, str]) -> TvApps | None:
-    """Start beside the room in *hosted* when the host (or the environment) asks; else None.
+    """Start beside the room in *hosted*, which has checked ``settings.tv_apps_wanted``.
 
-    A busy port or an unreadable database must never stop the room, so failures are logged.
+    A busy port or an unreadable database must never stop the room: it is logged, and None returned.
     """
-    wanted = env.get("SMOOTHCAST_TV_APPS", "").strip()
-    if wanted not in ("0", "1"):
-        wanted = "1" if settings.PortalSettings.from_config(hosted.host.cfg).tv_apps else "0"
-    if wanted != "1":
-        return None
     room = hosted.server
     port = env.get("SMOOTHCAST_TV_APPS_PORT", "").strip()
     try:

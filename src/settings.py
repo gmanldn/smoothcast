@@ -10,6 +10,7 @@ migrate; never read these keys by literal outside this module.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 import math
 
@@ -102,6 +103,12 @@ class PortalSettings:
                    port_custom=_flag(cfg, "portal_port_custom", False),
                    survey_scan=_flag(cfg, "survey_scan", True),
                    tv_apps=_flag(cfg, "tv_apps", False))
+
+
+def tv_apps_wanted(cfg: dict, env: Mapping[str, str]) -> bool:
+    """Whether to answer Jellyfin apps: ``SMOOTHCAST_TV_APPS`` of 0 or 1 wins over the saved setting."""
+    forced = env.get("SMOOTHCAST_TV_APPS", "").strip()
+    return forced == "1" if forced in ("0", "1") else PortalSettings.from_config(cfg).tv_apps
 
 
 def _number(cfg: dict, key: str, default: float, lo: float, hi: float) -> float:
