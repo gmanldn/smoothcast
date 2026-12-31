@@ -855,4 +855,5 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
 
     def close(self) -> None:
         self.stop()
+        self.close_subtitles()
         self.close_idle()

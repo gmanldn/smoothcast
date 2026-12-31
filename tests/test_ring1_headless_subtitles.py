@@ -1,10 +1,13 @@
 """Headless cast subtitles (#8526): what the encoder is given, and the room's controls."""
+import shutil
+import subprocess
 from types import SimpleNamespace
 
 import pytest
 
 import cast_receiver_subtitles as subs
 from portal_errors import PortalRequestError
+import portal_page_js
 from headless_portal_subtitles import HeadlessSubtitlesMixin
 
 SRT = "1\n00:00:01,000 --> 00:00:02,000\nHello\n"
@@ -240,3 +243,64 @@ def test_picker_is_locked_while_loading_even_before_the_old_view_goes(tmp_path):
     status = host._subtitle_status(media)
     assert status["subtitle_tracks"] and not status["can_select_subtitle_track"]
     assert not status["can_delay_subtitles"] and not status["can_toggle_subtitles"]
+
+
+def test_every_file_beside_the_film_can_be_picked_and_keeps_its_place_in_the_list(tmp_path):
+    info, port = film(tmp_path), Port()
+    media, french = str(info.path), tmp_path / "Film.fr.srt"
+    french.write_text("1\n00:00:01,000 --> 00:00:02,000\nBonjour\n", encoding="utf-8")
+    (tmp_path / "Film.sup").write_bytes(b"PG")
+    port._subtitle_args(media, info, {"subs": "auto"})
+    rows = {row["label"]: row for row in port.subtitle_view(media)["rows"]}
+    assert list(rows) == ["Subtitles off", "File: Film.srt", "File: fr.srt", "File: Film.sup"]
+    assert port.choose_subtitle(media, index=rows["File: Film.sup"]["index"]) is False and rows["File: Film.sup"]["reason"]
+    assert port.choose_subtitle(media, index=rows["File: fr.srt"]["index"])
+    (tmp_path / "Film.da.srt").write_bytes(french.read_bytes())            # a new file must not move the choice
+    assert port._subtitle_args(media, info, {"subs": "auto"})["subs_file"].name == "Film.fr.srt"
+    french.unlink()
+    assert port._subtitle_args(media, info, {"subs": "auto"})["burn_subs"] is False
+
+
+def test_one_request_may_move_the_words_by_many_steps(tmp_path):
+    info, port = film(tmp_path), Port()
+    media = str(info.path)
+    port._subtitle_args(media, info, {"subs": "auto"})
+    host = Host(port, media)
+    host._subtitle_command("subtitle_delay", {"value": -14})
+    assert host.calls == [("subtitles", {"delay_ms": -1400})]
+    with pytest.raises(PortalRequestError):
+        host._subtitle_command("subtitle_delay", {"value": 10**6})
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is required")
+def test_presses_in_a_row_go_out_as_one_change():
+    source = portal_page_js.JS
+    script = """
+const assert=require("node:assert/strict"),sent=[],box={textContent:""},$=()=>box;
+let subtitlePending=false,shortcutState={can_delay_subtitles:true},due=[];
+const setTimeout=(work,wait)=>{due.push(work);return due.length},clearTimeout=id=>{due[id-1]=null};
+const changeSubtitles=async(action,payload)=>{sent.push([action,payload.value])};
+const run=async()=>{for(const work of due.splice(0))await work?.()};
+""" + source[source.index("let delaySteps=0"):source.index("// Only a deliberate device-play action")] + """
+(async()=>{
+  for(let i=0;i<4;i++)pressDelay(1);
+  assert.match(box.textContent,/0\.4 s later/);await run();assert.deepEqual(sent,[["subtitle_delay",4]]);
+  subtitlePending=true;pressDelay(-1);await run();assert.equal(sent.length,1);      // waits, and is not lost
+  pressDelay(-1);subtitlePending=false;await run();assert.deepEqual(sent[1],["subtitle_delay",-2]);
+  pressDelay(1);pressDelay(0);await run();await run();assert.deepEqual(sent.slice(2),[["subtitle_delay",0]]);
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    subprocess.run(["node", "-e", script], check=True, timeout=20, stdin=subprocess.DEVNULL)
+
+
+def test_a_track_picked_for_a_film_is_there_again_after_the_room_restarts(tmp_path):
+    info, port = film(tmp_path, tracks=[TRACK]), Port()
+    media, cfg = str(info.path), {"subs": "auto"}
+    port._subtitle_args(media, info, cfg)
+    host = Host(port, media)
+    host.cfg = cfg
+    labels = {row["label"]: row["id"] for row in host._subtitle_status(media)["subtitle_tracks"]}
+    host._subtitle_command("subtitle_track", {"track_id": labels["EN"]})
+    assert Port()._subtitle_args(media, info, host.saved[-1])["embedded_subtitle_index"] == 0
+    host._subtitle_command("subtitle_track", {"track_id": labels["File: Film.srt"]})
+    assert Port()._subtitle_args(media, info, host.saved[-1])["subs_file"].name == "Film.srt"

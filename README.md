@@ -216,6 +216,17 @@ value is used on your next cast. The FFmpeg arguments are covered by
 `tests/test_audio_delay.py`; it has **not** been verified on a physical
 receiver yet.
 
+**Subtitles in the web players:** `/screen`, **Play Locally** and **Open & Play Locally** have a **Subtitles**
+control for the track, timing in quarter seconds, size, place, background and, for a file in an old writing,
+the letters. `/screen` and **Play Locally** show the film's own tracks and the files beside it: text,
+styled .ass, Blu-ray, DVD and broadcast pictures, and closed captions inside the picture (CEA-608 only).
+Pictures and styled text are drawn by the SmoothCast computer; when it is too busy, styled text falls back
+to plain letters. The choice is kept on that device for the next film.
+
+**Subtitles on a DLNA TV:** only tracks inside the film, never by themselves. The whole film is prepared
+first while the TV plays on, and the page says about how long that takes. Checked with fake receivers only,
+**not** on a physical TV.
+
 **Subtitle delay:** if captions run early or late, use the subtitle delay
 buttons on the web page, or press **G** (100 ms earlier) / **H** (100 ms later).
 The offset is whole milliseconds, limited to ±30 s, and is

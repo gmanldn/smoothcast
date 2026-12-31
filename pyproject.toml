@@ -102,6 +102,7 @@ py-modules = [
     "cast_agent_protocol",
     "cast_audio_sync",
     "cast_av",
+    "cast_closed_captions",
     "cast_connect_retry",
     "cast_contract",
     "cast_failure_code",
