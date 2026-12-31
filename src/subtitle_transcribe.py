@@ -389,7 +389,7 @@ def main(argv: list[str]) -> int:
         checking = argv[:1] == ["--check"]
         folder = argv[1]
         if hasattr(os, "nice"):
-            os.nice(10)  # playback and its encoder come first
+            os.nice(int(argv[6]) if len(argv) > 6 else 10)  # a film nobody waits for: after everything else
         from faster_whisper import WhisperModel
         positions: "queue.Queue[float | None]" = queue.Queue()
         if not checking:  # read while the model loads, so the first chunk starts at the playhead

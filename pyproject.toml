@@ -157,6 +157,7 @@ py-modules = [
     "console_log",
     "control_api",
     "control_lease",
+    "conversion_lead",
     "core_liveness",
     "core_process",
     "crossfade_plan",
