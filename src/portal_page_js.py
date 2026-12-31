@@ -2471,7 +2471,8 @@ function renderTimelineStart(s,mirrorView=false){
 }
 function liveSnapshotOf(s,position){
   const str=(v,n)=>typeof v==="string"?v.slice(0,n):"",num=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0?v:0;
-  return {v:1,state:str(s.state,24),state_label:str(s.state_label,80),title:str(s.title,300),receiver:str(s.receiver,120),
+  const subtitles=s.v===1?null:window.scLiveSubtitles?.line(s);
+  return {v:1,subtitle_line:str(subtitles?subtitles.text:s.subtitle_line,200),subtitle_button:str(subtitles?subtitles.label:s.subtitle_button,40),state:str(s.state,24),state_label:str(s.state_label,80),title:str(s.title,300),receiver:str(s.receiver,120),
     media_kind:str(s.media_kind,12),media_details:str(s.media_details,160),media_size:str(s.media_size,40),
     external_view:!!s.external_view,external_app:str(s.external_app,60),length_label:str(s.length_label,40),
     cover_year:Number.isInteger(s.cover_year)&&s.cover_year>=1920&&s.cover_year<=2049?s.cover_year:null,
@@ -2498,6 +2499,7 @@ function paintLiveSnapshot(s){
   // Same toggle as renderSmartSubtitles, so the heading does not reflow on reconcile.
   const captions=$("subtitlesOpen");if(captions){captions.hidden=!s.active;captions.disabled=true}
   const words=$("transcriptOpen");if(words){words.hidden=!s.active||s.external_view;words.disabled=true}
+  window.scLiveSubtitles?.stale(s);
   const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
   renderNowIdentity(s,titleCopy);
     const app=$("nowApp");if(app){app.textContent=s.external_view?"From "+(s.external_app||"another app"):"";app.hidden=!s.external_view}
@@ -3322,7 +3324,7 @@ function renderExtraTransport(state){
   renderChapters(state);renderSkipMark(state);
   renderAudioTracks(state);
   renderSubtitleTracks(state);
-  renderSmartSubtitles(state);
+  renderSmartSubtitles(state);window.scLiveSubtitles?.update(state);
   renderPicture(state);
   const valid=state&&typeof state.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
     Number.isSafeInteger(state.revision)&&state.revision>=0;
@@ -3549,6 +3551,7 @@ function renderSmartSubtitles(state){
   button.hidden=!view.active;button.disabled=false;
   const restarting=view.active&&Boolean(state.starting);
   hint.textContent=restarting?"Playback is restarting. Caption controls come back when it is ready.":
+    state?.subtitle_info?.state==="none"?"No usable subtitles found for this film. Transcribe can make a transcript from its speech.":
     view.available?"Caption controls for the current cast. Some changes may restart the stream.":
     "This playback does not currently expose editable captions. Local subtitle controls are independent.";
   // Every accepted command rotates the session (#9467): the dialog follows its own, no other.

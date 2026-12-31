@@ -39,7 +39,22 @@ class HeadlessSubtitlesMixin:
                 for row in view["rows"]]
         return view, rows
 
+    _subtitle_facts: tuple[str, dict] | None = None  # item, last published summary
+
+    def _subtitle_info(self, item: str | None) -> dict:
+        """The Live card's subtitle facts; a restart of the same film keeps the last ones."""
+        read = getattr(self.owner, "subtitle_summary", None)
+        info = read(item) if item and read is not None else None
+        kept = self._subtitle_facts
+        if info is None and kept is not None and kept[0] == item and self.owner.loading():
+            info = kept[1]
+        self._subtitle_facts = (item, info) if item and info is not None else None
+        return {} if info is None else {"subtitle_info": info}
+
     def _subtitle_status(self, item: str | None) -> dict:
+        return {**self._subtitle_info(item), **self._subtitle_picker(item)}
+
+    def _subtitle_picker(self, item: str | None) -> dict:
         locked = {"can_select_subtitle_track": False, "can_delay_subtitles": False,
                   "can_toggle_subtitles": False}
         shown = self._subtitle_shown
