@@ -4247,8 +4247,8 @@ $("cancelUpload").addEventListener("click",async()=>{
   uploading=true;updateUploadControls();try{await discardUpload()}catch(error){showError("uploadStatus",error.message);const f=$("queueFeedback");if(f)f.textContent=error.message}
   finally{finishUpload()}
 });
-// #9125: a .torrent file or a dropped/pasted magnet fills the existing add-link box.
-// Staging only: the guest still presses the existing add button to start a download.
+// #9125: a picked/dropped .torrent uses the same admission route as a pasted magnet.
+// Magnets pasted or dropped outside the dedicated Queue field remain staged for review.
 function magnetFromText(text){
   const match=/^magnet:\?([^#\s]+)$/i.exec(String(text||"").trim());
   if(!match)return null;
@@ -4273,21 +4273,45 @@ function stageMagnet(url,message){
   });
 }
 async function stageTorrentFiles(files){
-  const file=files[0],session=csrf;
+  const session=csrf,accepted=[];
   const say=text=>{showError("uploadStatus",text);showError("linkFeedback",text)};
-  if(!(file.size>0&&file.size<=2*1024*1024)){say(file.name+" is empty or over 2 MiB, so it is not a usable torrent file.");return}
   revealLinkBox(()=>{});
-  say("Checking "+file.name+"…");
-  try{
-    const bytes=new Uint8Array(await file.arrayBuffer());
-    let binary="";
-    for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
-    const found=await post("/api/link-jobs/inspect",{torrent:btoa(binary)});
-    if(!session||csrf!==session)return;
-    const message="Torrent recognised: "+found.name+" ("+fileUnits(found.size)+"). Choose Add torrent media to Up Next."+
-      (files.length>1?" One torrent at a time: add the others afterwards.":"");
-    stageMagnet(found.url,message);showError("uploadStatus",message);
-  }catch(error){say(error.message)}
+  for(let i=0;i<files.length;i++){
+    const file=files[i],progress=accepted.length?"Queued "+accepted.length+" of "+files.length+". ":"";
+    if(!(file.size>0&&file.size<=2*1024*1024)){
+      say(progress+file.name+" is empty or over 2 MiB, so it is not a usable torrent file.");
+      return false;
+    }
+    say(progress+"Checking "+file.name+"…");
+    try{
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      let binary="";
+      for(let offset=0;offset<bytes.length;offset+=32768)
+        binary+=String.fromCharCode(...bytes.subarray(offset,offset+32768));
+      const found=await post("/api/link-jobs/inspect",{torrent:btoa(binary)});
+      if(!session||csrf!==session||stalePage)return false;
+      try{
+        const result=await sendLink(found.url);
+        if(!session||csrf!==session||stalePage)return false;
+        accepted.push(found.name);
+        say("Added to acquisition: "+found.name+" ("+fileUnits(found.size)+"). "+
+          (result||"Follow progress in Queue."));
+      }catch(error){
+        if(!session||csrf!==session||stalePage)return false;
+        const message=progress+"Torrent recognised: "+found.name+" ("+fileUnits(found.size)+"). "+
+          (error.message||"Download was not accepted.");
+        stageMagnet(found.url,message);
+        showError("uploadStatus",message);
+        return false;
+      }
+    }catch(error){
+      if(!session||csrf!==session||stalePage)return false;
+      say(progress+file.name+": "+(error.message||"Torrent could not be read."));
+      return false;
+    }
+  }
+  if(accepted.length>1)say("Added "+accepted.length+" torrents to acquisition: "+accepted.join(", ")+". Follow progress in Queue.");
+  return accepted.length===files.length;
 }
 // Takes .torrent files out of the media selection; true when nothing else is left.
 function takeTorrentFiles(){

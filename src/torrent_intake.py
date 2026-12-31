@@ -37,14 +37,11 @@ def inspect_file(data: bytes) -> dict:
 
 def post(handler, body: dict):
     """``POST /api/link-jobs/inspect``; the caller has applied the route gates."""
-    jobs = handler.server.link_jobs
-    if jobs is None:
-        return handler._error(503, guest_messages.LINK_DOWNLOADS_OFF)
     try:
-        if not jobs.owner_active(handler.server._session_key(handler._cookie_token() or "")):
+        owner = handler.server._session_key(handler._cookie_token() or "")
+        active = getattr(handler.server, "session_key_active", None)
+        if not callable(active) or not active(owner):
             return handler._error(401, guest_messages.ACCESS_REMOVED)
-        if not jobs.capabilities().get("magnet"):
-            return handler._error(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
         encoded = body.get("torrent")
         try:
             if not isinstance(encoded, str):
