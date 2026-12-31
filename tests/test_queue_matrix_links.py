@@ -63,6 +63,10 @@ async function post(path,body){calls.push({path,body});if(fail){fail=false;throw
   assert.equal(input.value,"");assert.equal(linkAttempt,null);assert.equal(refreshes,1);
   assert.equal(feedback,"Download accepted; Up Next updates when ready");
   linkCapabilities={youtube:false,magnet:true};input.value="https://youtu.be/dQw4w9WgXcQ";
+  // #10581: allowed by the host but no worker yet: the add is sent and waits in Up Next.
+  assert.equal(updateLinkControls(),true);assert.match($("linkAvailability").textContent,/waits in Up Next/);
+  linkStorageAvailable=null;assert.equal(updateLinkControls(),false,"no job store to keep it in");linkStorageAvailable=true;
+  linkOwnerEnabled={youtube:false};
   assert.equal(updateLinkControls(),false,"unavailable source cannot submit");
   assert.equal(button.disabled,true);assert.match($("linkAvailability").textContent,/unavailable in this room/);
   input.value="magnet:?xt=urn:btih:"+"a".repeat(40);

@@ -2807,8 +2807,8 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"ok": True, "message": "Failed download removed"})
                 if handler_name == "link_jobs_retry":
                     job_id = jobs.retry(owner, body.get("id"), host=self.server.session_key_is_host(owner))
-                    return self._send(202, {"ok": True, "id": job_id,
-                                            "message": "Retry accepted; Up Next updates when the media is ready"})
+                    return self._send(202, {"ok": True, "id": job_id, "message": jobs.receipt_message(
+                        job_id, "Retry accepted; Up Next updates when the media is ready")})
                 cast = body.get("cast_when_ready")
                 if cast is not None and "room:write" not in self.server.participant_capabilities(
                         self.server.session_participant(self._cookie_token()) or "",
@@ -2816,8 +2816,8 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._error(403, "This action requires the room:write capability",
                                        code="portal.missing_capability")
                 job_id = jobs.submit(owner, body.get("url"), body.get("request_id"), cast=cast)
-                return self._send(202, {"ok": True, "id": job_id,
-                                        "message": "Download accepted; Up Next updates when the media is ready"})
+                return self._send(202, {"ok": True, "id": job_id, "message": jobs.receipt_message(
+                    job_id, "Download accepted; Up Next updates when the media is ready")})
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
         if handler_name == "profile":

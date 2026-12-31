@@ -30,6 +30,7 @@ ACTIONS = ("ask", "dismiss", "play", "want", "unwant", "remove")
 # Fixed words per journal stage: job errors are never forwarded into the pool.
 LINK_STATES = {
     "pending": ("waiting", "Waiting to download"),
+    "blocked": ("waiting", "Waiting for a download worker"),
     "resolving": ("downloading", "Looking up the torrent"),
     "downloading": ("downloading", "Downloading to this computer"),
     "verifying": ("downloading", "Checking the download"),

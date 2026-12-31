@@ -241,7 +241,7 @@ function meshDeviceRows(state){
         acquisitionRows.dataset.sig=fingerprint;
         acquisitionRows.replaceChildren(...active.map(job=>{
           const row=el("li","mesh-stream");
-          row.append(el("strong","",job.title||"Media acquisition"),el("span","muted","Room host · "+(job.stage==="pending"?"Waiting for worker":job.stage)));
+          row.append(el("strong","",job.title||"Media acquisition"),el("span","muted","Room host · "+(job.stage==="pending"||job.stage==="blocked"?"Waiting for worker":job.stage)));
           if(Number.isSafeInteger(job.received)&&Number.isSafeInteger(job.total)&&job.total>0&&job.received>=0&&job.received<=job.total){
             const meter=el("progress");meter.max=job.total;meter.value=job.received;meter.setAttribute("aria-label","Reported acquisition progress");row.append(meter);
           }

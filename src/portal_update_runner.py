@@ -204,7 +204,8 @@ def room_transfers_active(server) -> bool:
         jobs = getattr(server, "link_jobs", None)
         if jobs is not None:
             rows = jobs.snapshot()
-            if not isinstance(rows, list) or any(row.get("stage") not in link_acquisition.TERMINAL for row in rows):
+            idle = link_acquisition.TERMINAL | {"blocked"}  # a blocked row has no transfer to lose
+            if not isinstance(rows, list) or any(row.get("stage") not in idle for row in rows):
                 return True
         uploads = getattr(server, "uploads", None)
         if uploads is None:
