@@ -182,7 +182,12 @@ def test_web_change_detector_observes_only_declared_fields():
     assert metadata_only <= published, sorted(metadata_only - published)
     assert metadata_only <= observed, sorted(metadata_only - observed)
     assert not metadata_only & state_parity.keys()
-    unknown = observed - web_only - headless_only - metadata_only - state_parity.keys()
+    # The room's own subtitle facts (#10625); the desktop window publishes its track list instead.
+    facts = source_scan.function("_subtitle_info", owner="HeadlessSubtitlesMixin").node
+    subtitle_only = {key.value for node in ast.walk(facts) if isinstance(node, ast.Dict)
+                     for key in node.keys if isinstance(key, ast.Constant)}
+    assert subtitle_only == {"subtitle_info"} and not subtitle_only & state_parity.keys()
+    unknown = observed - web_only - headless_only - metadata_only - subtitle_only - state_parity.keys()
     assert not unknown, sorted(unknown)
 
 
