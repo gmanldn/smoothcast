@@ -67,6 +67,9 @@ def _script():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
     # monitorText is a later page helper paintIncoming calls; stubbed here exactly as the page defines it.
     stub = "function monitorText(id,value){const node=$(id),text=String(value);if(node&&node.textContent!==text)node.textContent=text}\n"
+    # Reasons a waiting row shows on a platform or room that cannot download (#10581).
+    stub += ('function linkPlatformGap(){return ""}\n'
+             'function linkWorkerExplanation(){return "Ask the host to enable guest downloads."}\n')
     return source[source.index("let queueLinkJobs=[]"):source.index("function playbackFeedback(")] + stub
 
 
@@ -430,8 +433,7 @@ def test_failed_row_has_retry_and_remove_and_blocks_cross_clicks():
 def test_a_waiting_row_says_why_and_offers_only_actions_that_can_work():
     """#10581: accepted with no download worker; the submitter cancels, others retry an orphan."""
     _check_node("""
-globalThis.linkOwnerEnabled={magnet:true};globalThis.linkPlatformGap=()=>"";
-globalThis.linkWorkerExplanation=()=>"Ask the host to enable guest downloads.";
+globalThis.linkOwnerEnabled={magnet:true};
 const job={id:"abc",kind:"magnet",title:"Film",stage:"blocked",error:"Waiting for a worker. The host can set it up.",can_cancel:true};
 const row=()=>queue.children[0],side=()=>row().children[1].children;
 queueLinkJobs=[job];paintIncoming();
