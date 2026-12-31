@@ -7,6 +7,7 @@ import pytest
 
 import cast_receiver_subtitles as subs
 from headless_portal_subtitles import HeadlessSubtitlesMixin
+import js_slice
 import portal
 import portal_live_subtitles
 
@@ -85,12 +86,14 @@ def test_a_restart_keeps_the_facts_and_another_film_does_not(tmp_path):
     assert host._subtitle_status("/a.mkv") == {}
 
 
-CASES = r"""
+DOM = r"""
 const assert=require("node:assert/strict");
 class El{constructor(){this.hidden=true;this.disabled=false;this.textContent="";this.clicks=0;this.handlers={}}
   addEventListener(k,f){this.handlers[k]=f}click(){this.clicks++;if(this.onclick)this.onclick()}focus(){this.focused=true}}
 const els={};globalThis.document={getElementById:id=>els[id]||(els[id]=new El())};globalThis.window={};
 __SCRIPT__
+"""
+CASES = r"""
 const live=window.scLiveSubtitles,$=id=>document.getElementById(id);
 const at=(info,more)=>({active:true,subtitle_info:info,...more});
 // Unknown, idle and another app's playback say nothing at all.
@@ -123,7 +126,7 @@ live.update({active:false});assert.equal($("liveSubtitles").hidden,true);
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_the_line_and_its_button():
-    script = CASES.replace("__SCRIPT__", portal_live_subtitles._SCRIPT)
+    script = DOM.replace("__SCRIPT__", portal_live_subtitles._SCRIPT) + CASES
     done = subprocess.run(["node", "-"], input=script, text=True, capture_output=True, timeout=30)
     assert done.returncode == 0, done.stderr
 
@@ -143,8 +146,8 @@ def test_the_page_has_one_line_and_wakes_open_pages():
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_the_last_known_picture_keeps_the_line_across_two_reloads():
     from portal_page_js import JS
-    lifted = JS[JS.index("function liveSnapshotOf("):JS.index("function forgetLiveSnapshot(")]
-    script = CASES[:CASES.index("const live=")].replace("__SCRIPT__", portal_live_subtitles._SCRIPT) + lifted + r"""
+    lifted = js_slice.functions(JS, "liveSnapshotOf", "readLiveSnapshot")
+    script = DOM.replace("__SCRIPT__", portal_live_subtitles._SCRIPT) + lifted + r"""
 const LIVE_SNAPSHOT_MAX_AGE_MS=1000;function sourceResumeStart(){return null}
 let snap=liveSnapshotOf({active:true,subtitle_info:{state:"on",showing:"English",count:1}},0);
 for(let n=0;n<2;n++){snap=readLiveSnapshot(JSON.stringify({...snap,at:5}),6);
