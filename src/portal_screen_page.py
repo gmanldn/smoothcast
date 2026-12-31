@@ -65,6 +65,7 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
     writes that do not say which build they came from."""
     import portal_screen_sing  # first use: keep these off the start-up import path
     import portal_screen_song
+    import portal_screen_sound
     return (_SCREEN_HTML.replace("/*KARAOKE_JS*/\n", portal_screen_karaoke_js.KARAOKE_JS)
             .replace("/*KARAOKE_CSS*/\n", portal_screen_karaoke_js.CSS + portal_screen_sing.CSS)
             .replace("<!--KARAOKE_VIEW-->", portal_screen_karaoke_js.VIEW)
@@ -87,7 +88,7 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
             .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
             .replace("/*STANDALONE_BUTTONS*/", STANDALONE_BUTTON_CSS)
             .replace("<!--SING_CARD-->", portal_screen_sing.CARD)
-            .replace("</body></html>", portal_screen_song.SCRIPT + portal_screen_sing.SCRIPT + portal_screen_captions.PART + "</body></html>")).encode("utf-8")
+            .replace("</body></html>", portal_screen_sound.SCRIPT + portal_screen_song.SCRIPT + portal_screen_sing.SCRIPT + portal_screen_captions.PART + "</body></html>")).encode("utf-8")
 
 
 def panel_html() -> str:

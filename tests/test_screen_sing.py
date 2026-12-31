@@ -51,7 +51,7 @@ assert.equal(off(25),100);assert.equal(off(-25),100);
 assert.ok(off(-50)>55&&off(-50)<75,String(off(-50)));
 assert.ok(off(-75)<40);assert.ok(off(100)<=1);assert.ok(off(-100)<=1);assert.equal(off(-300),0);
 assert.equal(sing((t,want)=>want*2**(3/12),{shift:3}).percent,100);
-assert.equal(sing((t,want)=>want,{shift:3}).percent,0);
+assert.equal(sing((t,want)=>want,{shift:3}).percent,0);       // the old melody, sung to the song three semitones up
 """)
 
 
