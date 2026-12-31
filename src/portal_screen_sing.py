@@ -152,7 +152,7 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
   const secure=window.isSecureContext&&navigator.mediaDevices?.getUserMedia&&window.AudioContext;
   if(!secure){
     mic.disabled=true;
-    const where=$("singWhere"),plain="Browsers give the microphone only to a safe address. It works on the SmoothCast computer at http://localhost"+
+    const where=$("singWhere"),plain="Browsers give the microphone only to a safe address. It works on the SmoothCast computer at "+location.protocol+"//localhost"+
       (location.port?":"+location.port:"")+"/screen, and on phones once the host switches on HTTPS in Settings.";
     // The host can switch HTTPS on at any time, so the room is asked each time the panel opens.
     const look=async()=>{
