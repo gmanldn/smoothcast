@@ -633,3 +633,64 @@ def test_oversized_integers_clamp_or_reject_instead_of_overflowing(registry):
         registry.command(screen.id, "seek", value=-(10**400))
     assert error.value.status == 400
     assert registry.report(screen.id, "k1", {"state": "playing", "position": 10**400})
+
+
+# -- Jellyfin apps as rows ---------------------------------------------------
+
+class Apps:
+    """Two facts per app: connected or not, and whatever refresh should set."""
+
+    def __init__(self, **connected):
+        self.connected = connected
+
+    def rows(self):
+        return [(key, f"{key} TV", on) for key, on in self.connected.items()]
+
+    def refresh(self, screen, now):
+        pass
+
+
+def test_connected_apps_are_marked_rows_that_need_no_poll_and_no_room_session(registry, clock):
+    browser = make(registry, "k1", "Den TV (Jellyfin app)")
+    plain = dict(registry.snapshot()[0])
+    registry.apps = Apps(Den=True, Attic=False)
+    assert plain in registry.snapshot() and "app" not in plain              # a browser's row is what it was
+    row = next(r for r in registry.snapshot() if r != plain)
+    assert (row["name"], row["app"], row["ready"]) == ("Den TV 2 (Jellyfin app)", True, True)
+    clock.now += screens.SCREEN_TTL * 5
+    registry.retain_owner_keys(lambda _key: False)
+    assert [r["id"] for r in registry.snapshot()] == [row["id"]] and registry.get(browser.id) is None
+    registry.apps.connected = {}
+    clock.now += screens.STALE_AFTER + 1
+    assert registry.snapshot()[0]["ready"] is False
+    with pytest.raises(screens.ScreenError, match="not responding"):
+        registry.command(row["id"], "play", item="abc", suffix=".mp4", media="m")
+    clock.now += screens.SCREEN_TTL
+    assert registry.snapshot() == []
+
+
+def test_apps_never_use_up_a_browsers_place(registry):
+    registry.apps = Apps(**{f"a{n}": True for n in range(screens.MAX_APPS + 3)})
+    for number in range(screens.MAX_SCREENS):
+        make(registry, f"k{number}")
+    assert sum(row.get("app", False) for row in registry.snapshot()) == screens.MAX_APPS
+    with pytest.raises(screens.ScreenError, match="maximum"):
+        make(registry, "one-too-many")
+
+
+def test_an_apps_orders_are_taken_once_and_a_quiz_board_is_refused(registry):
+    registry.apps = Apps(Den=True)
+    row = registry.get(registry.snapshot()[0]["id"])
+    with pytest.raises(screens.ScreenError, match="shared library"):
+        registry.command(row.id, "play", item="abc", suffix=".mp4")
+    with pytest.raises(screens.ScreenError, match="quiz board"):
+        registry.command(row.id, "board", value="ABCD")
+    registry.command(row.id, "play", item="abc", suffix=".avi", start=12, media="m1", command_id="c1")
+    registry.command(row.id, "play", item="abc", suffix=".avi", start=12, media="m1", command_id="c1")
+    registry.command(row.id, "pause")
+    assert [(o["kind"], o.get("media"), o.get("start")) for o in registry.take(row.id)] == [
+        ("play", "m1", 12.0), ("pause", None, None)]
+    assert registry.take(row.id) == [] and row.app.media == "m1"
+    registry.command(row.id, "stop")
+    assert row.app.media == "" and row.state == "idle"
+    assert registry.take(make(registry).id) == []
