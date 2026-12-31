@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import subprocess
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -76,7 +77,10 @@ def test_the_host_connects_a_server_and_a_guest_plays_from_it(home, size):
                             ("Forward 30 s", "Playing/Seek"), ("Stop", "Playing/Stop")):
             steer.filter(has_text=word).click(timeout=15000)
             says(page, "#serverNow", {"Pause": "Paused on", "Resume": "Playing on"}.get(word, ""))
-            until(lambda order=order: fake.told()[-1][0] == order)
+            deadline = time.monotonic() + 15
+            while fake.told()[-1][0] != order and time.monotonic() < deadline:
+                page.evaluate("() => new Promise(requestAnimationFrame)")
+            assert fake.told()[-1][0] == order
         page.wait_for_function("() => !document.getElementById('serverNow').children.length", timeout=15000)
         assert fits(page)
         guest.assert_clean()

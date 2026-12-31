@@ -7,16 +7,12 @@ import unicodedata
 import error_log
 import native_youtube
 from portal_errors import PortalRequestError
-import queue_metadata
-import server_films
 
 # Starting, stopping and TV captions reload the film: the host's alone. Guests read the text.
-OPS = {"status": "room:read", "cues": "room:read", "whole": "room:host", "rename": "room:host", "start": "room:host", "start_full": "room:host", "stop": "room:host", "install": "room:host",
+OPS = {"status": "room:read", "cues": "room:read", "whole": "room:host", "rename": "room:host", "start": "room:host", "start_full": "room:host", "stop": "room:host", "install": "room:host", "install_cancel": "room:host",
        "tv_on": "room:host", "tv_off": "room:host"}
 READS = ("status", "cues")  # what a guest may ask
 HOST_ONLY = "Only the SmoothCast computer can control the live transcript"
-YOUTUBE_WAITS = "A YouTube video brings its own captions. Play it to read them here."
-SERVER_FILM = "A transcript needs the film's file on this computer. The media server's own subtitles are in the player."
 NO_TV = "YouTube captions are shown on this page only."
 ELSEWHERE = "Live transcripts need SmoothCast's background room, which is not running here."
 
@@ -82,63 +78,17 @@ def watch(w) -> None:
         error_log.log("Checking the live transcript failed", exc_info=True, code="cast.backend_failure")
 
 
-def _start(w, engine, payload: dict, item: str, position: float) -> str:
-    """Read the soundtrack asked for, or the one the TV plays. What is already read stays."""
-    import transcript_sound  # first use: not at daemon import (import budget)
-    media = transcript_sound.casting(w.owner, item)
-    rows, sound = transcript_sound.rows(media), payload.get("sound")
-    if sound is None:
-        sound = engine.sound if engine.holds(item, engine.sound) else transcript_sound.heard(media)
-    elif sound not in [row["index"] for row in rows]:
-        return transcript_sound.UNKNOWN
-    if engine.holds(item, sound):
-        return ""
-    import transcript_track  # first use: not at daemon import (import budget)
-    read = transcript_track.find(item, sound)
-    if read is not None and read.finished:  # while the film was waiting in the queue
-        engine.load(read)
-        return ""
-    return engine.start(item, position, w.owner.playback_duration(item), w.speech_ffmpeg(), sound=sound,
-                        others=max(0, len(rows) - 1),
-                        label=next((row["label"] for row in rows if row["index"] == sound), ""))
-
-
-def _queued(w, payload: dict) -> dict:
-    """A film of the queue, by its opaque id. Looking into the file is left to the request's own thread."""
-    op, host = payload.get("op"), payload.get("_portal_host") is True
-    if op not in ("cues", "start_full", "stop"):
-        raise PortalRequestError(400, "Unknown transcript action.")
-    if op != "cues" and not host:
-        raise PortalRequestError(403, HOST_ONLY)
-    film = next((path for path in w.queue if queue_metadata.portal_queue_id(path) == payload["film"]), None)
-    if film is None:
-        raise PortalRequestError(404, "That queue item is no longer here")
-    if native_youtube.video_id(film) is not None:
-        raise PortalRequestError(409, YOUTUBE_WAITS)
-    if server_films.parts(film) is not None:
-        raise PortalRequestError(409, SERVER_FILM)
-    reader = w.transcripts
-
-    def answer() -> dict:
-        if op == "stop":
-            reader.cancel(film)
-        elif op == "start_full" and (reason := reader.start(film, payload.get("sound"))):
-            raise PortalRequestError(409, reason)
-        return {**reader.view(film, payload.get("token", 0), payload.get("since", 0), sounds=host),
-                "can_control": host}
-    return {"_answer": answer}
-
-
 def apply(w, payload: dict) -> dict:
     """One operation on the headless room owner."""
     engine = getattr(w, "speech", None)
     if engine is None:
         raise PortalRequestError(409, ELSEWHERE)
-    if "film" in payload:
-        return _queued(w, payload)
     op, host = payload.get("op"), payload.get("_portal_host") is True
     if op not in READS and not host:
         raise PortalRequestError(403, HOST_ONLY)
+    if "film" in payload:
+        import transcript_queue  # first use: not at daemon import (import budget)
+        return transcript_queue.asked(w, payload)
     with _owner_settled(w.owner, 1.0) as settled:
         # Mid-change the room may look idle; a poll must not discard the job for that.
         item = _current_item(w, engine) if settled else engine.item or None
@@ -148,6 +98,8 @@ def apply(w, payload: dict) -> dict:
     youtube = native_youtube.video_id(item) is not None
     if op == "install":
         engine.install()
+    elif op == "install_cancel":
+        engine.cancel_install()
     elif op == "whole":
         engine.keep_whole()
     elif op == "rename":
@@ -167,7 +119,8 @@ def apply(w, payload: dict) -> dict:
             import youtube_transcript  # first use: not at daemon import (import budget)
             reason = youtube_transcript.start(w, engine, item)
         else:
-            reason = _start(w, engine, payload, item, position)
+            import transcript_sound  # first use: not at daemon import (import budget)
+            reason = transcript_sound.start(w, engine, payload, item, position)
         if reason:
             raise PortalRequestError(409, reason)
         if op == "start_full" and not youtube:
@@ -206,7 +159,8 @@ def follow(w, payload: dict) -> dict:
     """A guest's poll, answered on its own thread so it never queues ahead of the host's
     Pause or Stop. Takes no owner lock and never ends the running transcript."""
     if "film" in payload:
-        return _queued(w, payload)
+        import transcript_queue  # first use: not at daemon import (import budget)
+        return transcript_queue.asked(w, payload)
     engine = w.speech
     item = engine.item or None
     display = w.owner.playback_display(item) if item else None
@@ -262,7 +216,8 @@ def panel_html() -> str:
     """Controls inside the Smart Subtitles dialog."""
     import speech_models  # with the page, not at daemon import (import budget)
     return (_PANEL.replace("__SC_SPEECH_ABOUT__", speech_models.about_html("transcriptAbout"))
-            .replace("__SC_SPEECH_SIZE__", speech_models.SUMMARY).replace("__SC_SPEECH_UPGRADE__", speech_models.UPGRADE))
+            .replace("__SC_SPEECH_SIZE__", speech_models.SUMMARY).replace("__SC_SPEECH_UPGRADE__", speech_models.UPGRADE)
+            .replace("__SC_INSTALL_TEXT__", speech_models.INSTALL_TEXT))
 
 
 def line_html() -> str:
@@ -285,10 +240,10 @@ __SC_SPEECH_ABOUT__
 <script type="text/javascript">
 (()=>{
 const get=id=>document.getElementById(id);
-let running=false,asking=false,follow=false,probed=false,refusal="",state="",idle=0,told=false;
+let running=false,asking=false,follow=false,probed=false,refusal="",state="",idle=0,told=false,installing=false;
 const words={missing:"The speech engine is not installed. __SC_SPEECH_SIZE__",
   unavailable:"Speech recognition cannot be installed into this copy of SmoothCast.",
-  installing:"Installing the speech engine. This can take several minutes.",ready:"Ready.",
+  installing:"Installing the speech engine.",ready:"Ready.",
   running:"Transcribing from the current position.",finished:"Transcript complete.",
   upgrade:"__SC_SPEECH_UPGRADE__"};
 function analysisText(a){
@@ -302,6 +257,7 @@ function analysisText(a){
     text+=" · transcription ETA "+clock(eta[0])+"–"+clock(eta[1]);
   return text;
 }
+__SC_INSTALL_TEXT__
 function show(d){
   running=d.state==="running";follow=!!d.follow;
   if(d.state!==state)refusal="";  // a refusal holds until the state moves or another press
@@ -312,14 +268,15 @@ function show(d){
   const progress=get("transcriptProgress");
   if(progress){const text=running?analysisText(d.analysis):"";if(progress.textContent!==text)progress.textContent=text;progress.hidden=!text;}
   const host=!!d.can_control,offer=host&&!!d.upgrade;
-  get("transcriptInstall").hidden=!(offer||host&&d.state==="missing");
-  get("transcriptInstall").textContent=offer?"Install better speech models":"Install speech engine";
+  installing=!!d.installing;
+  get("transcriptInstall").hidden=!(offer||host&&(installing||d.state==="missing"));
+  get("transcriptInstall").textContent=installing?"Cancel the install":offer?"Install better speech models":"Install speech engine";
   get("transcriptAbout").hidden=!host||d.state==="unavailable"||yt;
   if(!told&&!get("transcriptInstall").hidden)told=get("transcriptAbout").open=true;  // read before the press, not after it
   get("transcriptStart").hidden=!host||running||(d.state==="finished"&&!yt);  // all of it has been read
   get("transcriptStart").disabled=!(d.state==="ready"||d.state==="finished");
   get("transcriptStop").hidden=!host||!(running||(yt&&d.state!=="ready"));
-  get("transcriptStatus").textContent=refusal||d.error||(d.state==="fetching"?"Fetching YouTube captions.":d.label||d.ending)||(words[d.state]||"")+(offer?" "+words.upgrade:"")+(d.installing&&d.state!=="installing"?" "+words.installing:"");
+  get("transcriptStatus").textContent=refusal||d.error||(d.state==="fetching"?"Fetching YouTube captions.":d.label||d.ending)||(words[d.state]||"")+(offer?" "+words.upgrade:"")+(d.installing&&d.state!=="installing"?" "+words.installing:"")+installText(d.install);
   get("transcriptTvOn").hidden=!host||yt||!!d.tv_wanted||!(running||d.state==="finished");
   get("transcriptTvOff").hidden=!host||!d.tv_wanted;
   get("transcriptTvStatus").textContent=d.tv_note||"";
@@ -333,7 +290,7 @@ async function ask(op){
   }
 }
 for(const [id,op] of [["transcriptInstall","install"],["transcriptStart","start"],["transcriptStop","stop"],["transcriptTvOn","tv_on"],["transcriptTvOff","tv_off"]])
-  get(id).addEventListener("click",()=>{refusal="";return ask(op)});
+  get(id).addEventListener("click",()=>{refusal="";return ask(op==="install"&&installing?"install_cancel":op)});
 // Every second while the dialog is open or text is ahead of playback. Otherwise every fifth
 // while the room casts or a line is up, so someone already here sees a transcript start and end.
 setInterval(async()=>{

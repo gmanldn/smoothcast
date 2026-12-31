@@ -1108,6 +1108,7 @@
               "start_full",
               "stop",
               "install",
+              "install_cancel",
               "tv_on",
               "tv_off"
             ],

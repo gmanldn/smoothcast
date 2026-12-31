@@ -115,6 +115,26 @@ def test_the_same_recording_under_another_name_is_not_read_twice(desk, tmp_path)
     assert desk.children[1].command[4] == desk.films[2]
 
 
+def test_the_text_of_a_twin_file_is_never_offered_for_its_other_soundtrack(desk, tmp_path):
+    film, twin = desk.films[1], tmp_path / "twin" / "b.mkv"
+    twin.parent.mkdir()
+    twin.write_bytes(Path(film).read_bytes())
+    desk.reader.start(film, 1)
+    settle(lambda: desk.children)
+    say(desk.children[0], 1, "hello")
+    end(desk.children[0])
+    settle(lambda: state(desk, film) == "finished")
+    desk.reader.start(str(twin), 0)  # the French one: another reading, not the English words
+    settle(lambda: len(desk.children) == 2)
+    assert desk.children[1].command[4:8] == [str(twin), "0.000", "ffmpeg", "0"]
+    end(desk.children[1])
+    settle(lambda: state(desk, str(twin)) == "finished")
+    assert desk.reader.view(str(twin))["total"] == 0
+    desk.reader.start(str(twin), 1)
+    settle(lambda: transcript_track.find(str(twin), 1))
+    assert len(desk.children) == 2 and transcript_track.rows(twin, 1)["cues"] == [[1, 3, "hello", 0]]
+
+
 def test_a_cast_goes_first_and_no_line_is_lost(desk):
     film = desk.films[0]
     desk.reader.start(film)

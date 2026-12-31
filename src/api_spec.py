@@ -508,7 +508,7 @@ SCHEMAS = {
         "address": {"type": "string", "maxLength": 64},
         "id": {"type": "string", "maxLength": 128}}},
     "Transcript": {"type": "object", "required": ["op"], "properties": {
-        "op": {"type": "string", "enum": ["status", "cues", "whole", "rename", "start", "start_full", "stop", "install",
+        "op": {"type": "string", "enum": ["status", "cues", "whole", "rename", "start", "start_full", "stop", "install", "install_cancel",
                                           "tv_on", "tv_off"]},
         "film": {"type": "string", "maxLength": 64, "description": "cues, start_full and stop: a queue item's id, for its transcript instead of the one of what is playing"},
         "cast_session": {"type": "integer", "description": "required by start_full of what is playing: the cast the host reviewed"},

@@ -1,8 +1,8 @@
 """Transcripts for films waiting in the room: one after another, whether or not anything is cast (#8530).
 
 The host asks for them; everyone in the room can read them. A cast that is starting, a cast's own live
-transcript and any conversion go first: the reader stands still until they are done and then goes on
-where it was. It shares the turn for long model jobs with the preparation of songs.
+transcript and a conversion go first: the reader stands still until they are done and then goes on where
+it was. Beside a film converted for a browser it reads on, once that is well ahead of its viewer. It shares the turn for long model jobs with the preparation of songs.
 """
 from __future__ import annotations
 
@@ -13,6 +13,10 @@ from typing import Any, NamedTuple
 
 import error_log
 import heavy_model
+import native_youtube
+from portal_errors import PortalRequestError
+import queue_metadata
+import server_films
 import subtitle_engine
 import task_runtime
 import transcript_sound
@@ -25,12 +29,14 @@ QUIET_LOOKS = 5  # looks without any other work before it goes on
 CONVERTING = 0.2  # of one processor core: less than this is not a conversion under way
 
 CASTING, LIVE = "A cast is starting first.", "The transcript of what is playing goes first."
-CONVERSION = "It goes on when SmoothCast has finished converting a film."
+CONVERSION = "Converting a film goes first."
 TURN = "A song is being prepared for singing first."
 MEMORY = "It goes on when this computer has more free memory."
 NO_FILE = "This film is not a file on the SmoothCast computer, so it cannot be transcribed."
 NOT_READ = "This film's soundtracks could not be read."
 STOPPED = "Speech recognition stopped before the end of the film. Start it again."
+YOUTUBE_WAITS = "A YouTube video brings its own captions. Play it to read them here."
+SERVER_FILM = "A transcript needs the film's file on this computer. The media server's own subtitles are in the player."
 FULL = f"At most {MAX_JOBS} films can wait for a transcript."
 
 
@@ -43,18 +49,22 @@ class Job(NamedTuple):
 
 
 class Conversions:
-    """Whether an encoder of SmoothCast's own is really at work, for a cast, a browser or a stored copy."""
+    """Whether an encoder of SmoothCast's own needs the processor, for a cast, a browser or a stored copy."""
 
     def __init__(self) -> None:
         self._spent: dict[int, float] = {}
 
     def __call__(self) -> bool:
+        import conversion_lead  # first use: not at daemon import (import budget)
         import psutil
-        spent = {}
+        viewed = conversion_lead.running()
+        if any(conversion.needs_processor() for conversion in viewed):
+            return True
+        judged, spent = {conversion.pid for conversion in viewed}, {}
         try:
             for child in psutil.Process().children():
                 try:
-                    if child.name().lower().startswith("ffmpeg"):
+                    if child.pid not in judged and child.name().lower().startswith("ffmpeg"):
                         spent[child.pid] = sum(child.cpu_times()[:2])
                 except psutil.Error:
                     continue  # it has just ended
@@ -67,10 +77,12 @@ class Conversions:
 class Reader:
     """Thread-safe. ``first`` says what else has to go first now, or ""."""
 
-    def __init__(self, first: Callable[[], str], ffmpeg: Callable[[], str], *, engine=None,
+    def __init__(self, first: Callable[[], str], ffmpeg: Callable[[], str], *, engine=None, installer=None,
                  probe: Callable[[Path], Any] | None = None, converting: Callable[[], bool] | None = None) -> None:
+        """``installer`` is the engine that owns the install; both read the same folder."""
         self._first, self._ffmpeg = first, ffmpeg
         self._engine = engine or subtitle_engine.SpeechEngine(keep=True)
+        self._installer = installer or self._engine  # whose install the page shows
         self._probe, self._converting = probe or _probe, converting or Conversions()
         self._lock = threading.RLock()
         self._jobs: list[Job] = []
@@ -138,13 +150,14 @@ class Reader:
         text = transcript_track.find(film, job.sound if job else None)
         live = text is not None and not text.finished and job is None  # the cast's own transcript is reading it
         state = ("waiting" if ahead else "running" if ahead == 0 or live else "finished" if text
-                 else self._engine.available())
+                 else self._installer.available())
         analysis = self._engine.view(film, None, discard=False)["analysis"] if ahead == 0 else None
         cues = list(text.session.log or text.session.cues) if text else []
         ending = transcript_sound.ending(text.silent, text.others) if text and text.finished and not cues else ""
-        return {"state": state, "place": ahead, "why": why if ahead == 0 else "", "error": error, "ending": ending,
+        return {"state": state, "place": ahead, "why": why if ahead == 0 else "", "error": error or (self._installer.install_error if state == "missing" else ""), "ending": ending,
                 "line": "", "live": live, "follow": live or ahead is not None, "analysis": analysis, "whole": True, "queued": True,
-                "upgrade": self._engine.upgradable(), "installing": self._engine.available() == "installing",
+                "upgrade": not self._installer.install_view() and self._installer.upgradable(),
+                "installing": bool(self._installer.install_view()), "install": self._installer.install_view(),
                 **subtitle_engine.cue_page(cues, text.serial if text else 0, token, since),
                 "begins": 0.0, "covered": cues[-1].end if cues else 0.0, "earlier": False,
                 "position": None, "names": {}, "stopped": False, "sounds": transcript_sound.rows(media),
@@ -241,6 +254,32 @@ class Reader:
                 self._why = why or (self._why if standing or not started else "")
             scope.wait(LOOK)
         return ""
+
+
+def asked(w, payload: dict) -> dict:
+    """A film of the queue, by its opaque id; ``portal_transcript`` has checked who asks.
+
+    Looking into the file is left to the request's own thread."""
+    op, host = payload.get("op"), payload.get("_portal_host") is True
+    if op not in ("cues", "start_full", "stop"):
+        raise PortalRequestError(400, "Unknown transcript action.")
+    film = next((path for path in w.queue if queue_metadata.portal_queue_id(path) == payload["film"]), None)
+    if film is None:
+        raise PortalRequestError(404, "That queue item is no longer here")
+    if native_youtube.video_id(film) is not None:
+        raise PortalRequestError(409, YOUTUBE_WAITS)
+    if server_films.parts(film) is not None:
+        raise PortalRequestError(409, SERVER_FILM)
+    reader = w.transcripts
+
+    def answer() -> dict:
+        if op == "stop":
+            reader.cancel(film)
+        elif op == "start_full" and (reason := reader.start(film, payload.get("sound"))):
+            raise PortalRequestError(409, reason)
+        return {**reader.view(film, payload.get("token", 0), payload.get("since", 0), sounds=host),
+                "can_control": host}
+    return {"_answer": answer}
 
 
 def _probe(film: Path) -> Any:

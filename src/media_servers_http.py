@@ -34,7 +34,7 @@ class ServerError(Exception):
 
     def __init__(self, message: str, *, status: int = 502, down: bool = False) -> None:
         super().__init__(message)
-        self.status, self.down = status, down
+        self.message, self.status, self.down = message, status, down
 
 
 @dataclass(frozen=True)

@@ -372,8 +372,8 @@ def keep_cache_beside(folder: str) -> None:
     Must run before ``faster_whisper`` is imported: the hub reads these then.
     """
     cache = pathlib.Path(folder).resolve().parent / "speech-hub"
-    os.environ.update(HF_HOME=str(cache), HF_HUB_CACHE=str(cache / "hub"),
-                      HF_XET_CACHE=str(cache / "xet"))
+    os.environ.update(HF_HOME=str(cache), HF_HUB_CACHE=str(cache / "hub"), HF_XET_CACHE=str(cache / "xet"),
+                      HF_HUB_DISABLE_XET="1")  # that path writes a file only at its end: no progress to show
 
 
 def main(argv: list[str]) -> int:
@@ -389,7 +389,7 @@ def main(argv: list[str]) -> int:
         checking = argv[:1] == ["--check"]
         folder = argv[1]
         if hasattr(os, "nice"):
-            os.nice(10)  # playback and its encoder come first
+            os.nice(int(argv[6]) if len(argv) > 6 else 10)  # a film nobody waits for: after everything else
         from faster_whisper import WhisperModel
         positions: "queue.Queue[float | None]" = queue.Queue()
         if not checking:  # read while the model loads, so the first chunk starts at the playhead

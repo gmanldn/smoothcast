@@ -33,7 +33,7 @@ def _feed(handler, path) -> Iterator[Any]:
         with here(handler).feed(str(path)) as feed:
             yield feed
     except ServerError as exc:
-        raise MediaError(404 if exc.status == 404 else 503, str(exc)) from None
+        raise MediaError(404 if exc.status == 404 else 503, exc.message) from None
 
 
 def subtitles(handler, path) -> Any:
@@ -74,7 +74,7 @@ def cast_source(host, media: str) -> Any:
     try:
         return films.for_tv(media, cast, look)
     except ServerError as exc:
-        raise StreamPreparationError(str(exc), code="media.probe_failed") from None
+        raise StreamPreparationError(exc.message, code="media.probe_failed") from None
 
 
 @contextmanager
