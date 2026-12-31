@@ -56,6 +56,13 @@ def test_singing_that_is_not_in_the_words_does_not_pull_them_away():
     assert [line["t"] for line in lines] == [4.0, 8.0]
 
 
+def test_a_line_is_not_torn_apart_by_a_stray_sound_long_before_it():
+    # Its first word is heard far too early and mumbled where the line really is.
+    voice = _Voice({**_say(100, "oh yes"), **_say(160, "so "), **_say(700, "far away")})
+    lines = karaoke_align.align(voice, _sound(18), ["oh yes", "so far away"], LETTERS)
+    assert lines[1]["t"] > 13.5
+
+
 def test_words_the_listener_cannot_spell_stay_in_their_line():
     voice = _Voice({**_say(100, "ho"), **_say(150, "ho")})
     (line,) = karaoke_align.align(voice, _sound(6), ["99 ho \u2013 ho"], LETTERS)

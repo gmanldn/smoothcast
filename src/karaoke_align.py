@@ -19,6 +19,8 @@ BLANK = 0
 MAX_LETTERS = 12000
 UNHEARD = 0.5  # nats below the likeliest letter: how readily other singing passes between the lines
 
+PAUSE = 0.1   # nats per frame: a long rest belongs between two lines, not between two words of one
+
 
 def vocabulary(path: Path) -> dict[str, int]:
     letters: dict[str, int] = {}
@@ -87,6 +89,7 @@ def path(scores, best, labels: list[int], loose: list[bool]):
     skip = np.zeros(count, bool)
     skip[3::2] = column[3::2] != column[1:-2:2]
     gaps = np.array([2 * i for i, free in enumerate(loose) if free])
+    inside = np.array([2 * i for i, free in enumerate(loose) if not free], np.int64)
     other = best - UNHEARD
     low = np.float32(-1e9)
     now = np.full(count, low, np.float32)
@@ -94,6 +97,7 @@ def path(scores, best, labels: list[int], loose: list[bool]):
     for at in range(len(scores)):
         heard = scores[at, column]
         heard[gaps] = np.maximum(heard[gaps], other[at])
+        heard[inside] -= PAUSE
         if not at:
             now[:2] = heard[:2]
             stay.append(np.packbits(np.ones(count, bool)))
