@@ -85,7 +85,7 @@ def test_a_film_that_is_gone_says_so(films, tmp_path):
 
 
 def row(name, language="", **kind):
-    return {"id": name, "language": language, "default": False, "forced": False, "beside": False, "text": True, **kind}
+    return {"id": name, "language": language, "default": False, "forced": False, "beside": False, "kind": "text", **kind}
 
 
 @pytest.mark.parametrize("rows, mode, preferred, first", [
@@ -97,7 +97,9 @@ def row(name, language="", **kind):
     ([row("marked", "eng", default=True), row("file", "fra", beside=True)], "auto", ("en",), "marked"),
     ([row("marked", "eng", default=True), row("file", "fra", beside=True)], "embedded", (), "marked"),
     ([row("marked", "eng", default=True), row("file", "fra", beside=True)], "off", ("en",), ""),
-    ([row("picture", "eng", default=True, text=False)], "auto", (), ""),
+    ([row("unreadable", "eng", default=True, kind="")], "auto", (), ""),
+    ([row("picture", "eng", default=True, kind="picture")], "auto", (), "picture"),
+    ([row("picture", "eng", kind="picture"), row("words", "eng")], "auto", ("en",), "words"),
     ([], "auto", ("en",), ""),
 ])
 def test_what_shows_before_anyone_chooses(rows, mode, preferred, first):

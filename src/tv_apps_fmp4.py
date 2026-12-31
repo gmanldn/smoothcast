@@ -156,13 +156,16 @@ def build(number: int, runs: list[tuple[Stream, int, list[tuple[int, int, bool, 
 
 
 def with_delay(head: bytes, delay: float) -> bytes:
-    """The same init segment with an edit list that takes *delay* off every time.
+    """The same init segment with an edit list that takes *delay* off the time of every picture.
 
     Pictures are decoded before they are shown, and FFmpeg's reader (so mpv and Kodi) shifts a film
-    whose frames say so with a negative offset. So every stored time is late by one constant instead.
+    whose frames say so with a negative offset. So every stored picture is late by one constant instead.
+    Never the sound: there the same reader takes an edit list as sound to leave out.
     """
     def track(body: bytes) -> bytes:
         found = tracks(_box(b"moov", _box(b"trak", body)))[0]
+        if not found.video:
+            return body
         edit = _box(b"edts", _box(b"elst", struct.pack(">IIQqI", 1 << 24, 1, 0, round(delay * found.rate), 0x10000)))
         start, _end = _find(body, 0, len(body), b"tkhd") or (8, 8)
         after = start - 8 + struct.unpack_from(">I", body, start - 8)[0]
@@ -307,8 +310,7 @@ class Cutter:
         plain = (stream, max(0, plain_start),
                  [(step, f.pts - f.dts, f.sync, f.data) for step, f in zip(steps, frames)])
         if not stream.video:
-            first = frames[0].dts - shift + round(self._delay * rate)
-            return (stream, max(0, first), plain[2]), plain
+            return (stream, max(0, frames[0].dts - shift), plain[2]), plain
         # Decoding starts at the segment's start time and lasts exactly as long as the segment, so
         # neighbours made by different runs join without a gap; pictures keep their own times.
         low, high = round(self._starts[segment] * rate), round(self._starts[segment + 1] * rate)

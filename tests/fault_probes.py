@@ -122,6 +122,10 @@ PROBES: dict[str, Probe] = {
     "GET /api/search/stream": Probe("library_search_stream", path="/api/search/stream?q=film", cut_short=True),
     "POST /api/find/suggest": Probe("library_search", {"q": "film"}, still='"suggestions": []'),
     "POST /api/find/watch": Probe("find_watch.configured", {"q": "Metropolis", "kind": "film"}),
+    "POST /api/servers/films": Probe("media_servers:MediaServers.films"),
+    "POST /api/servers/players": Probe("media_servers:MediaServers.players", {"server": "a"}),
+    "POST /api/servers/play": Probe("media_servers:MediaServers.play", {"server": "a", "player": "b", "film": "c"}),
+    "POST /api/settings/servers": Probe("media_servers:MediaServers.for_host"),
     "GET /api/settings/tmdb": Probe("find_watch.configured", still='"configured": false'),
     "GET /api/external/artwork": Probe(
         path="/api/external/artwork?token=" + "0" * 32, attached={"external_candidates": _AnySession()}),

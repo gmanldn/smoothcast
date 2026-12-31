@@ -16,7 +16,7 @@ import portal_screens
 
 LOADED_BYTES = 5 * 1024 * 1024
 KINDS = {"srt": "subrip", "vtt": "webvtt", "ass": "ass", "ssa": "ssa"}
-_TRACK = re.compile(r"in\d{1,5}|by[0-9a-f]{16}")
+_TRACK = re.compile(r"in\d{1,5}|cc[12]|by[0-9a-f]{16}(?:-\d{1,3})?")
 
 
 def _wishes(handler) -> tuple[str, tuple[str, ...]]:
@@ -27,10 +27,17 @@ def _wishes(handler) -> tuple[str, tuple[str, ...]]:
     return chosen.mode, chosen.preferred_languages
 
 
+def _seconds(said: str) -> float | None:
+    """A moment in the film, or None for anything that is not one."""
+    return float(said) if re.fullmatch(r"\d{1,6}(?:\.\d{1,3})?", said) else None
+
+
 def serve(handler, path: str, query: dict[str, list[str]], *, head: bool) -> None:
     import film_subtitles  # first use: keep it off the start-up import path
     asked, encoding = query["subtitles"][0], (query.get("encoding") or [""])[0]
-    if (set(query) - {"subtitles", "encoding", "as"} or query.get("as", ["vtt"]) != ["vtt"]
+    form = (query.get("as") or [""])[0]
+    at = _seconds((query.get("at") or ["0"])[0])
+    if (set(query) - {"subtitles", "encoding", "as", "at"} or form not in ("", "vtt", "pictures") or at is None
             or any(len(values) != 1 for values in query.values()) or head
             or not (asked == "list" or _TRACK.fullmatch(asked)) or (encoding and encoding not in film_subtitles.ENCODINGS)):
         raise portal_media.MediaError(400, "Invalid subtitle request")
@@ -45,8 +52,13 @@ def serve(handler, path: str, query: dict[str, list[str]], *, head: bool) -> Non
         raise portal_media.MediaError(503, "The room is closing")
     try:
         if asked != "list":
-            cues = films.cues(film, asked, encoding)
-            if cues is not None and "as" in query:
+            if form == "pictures":
+                drawn = films.pictures(film, asked, encoding, at)
+                if drawn is not None:
+                    handler._send(200, b'{"ok":true,' + drawn[1:], content_type="application/json; charset=utf-8")
+                    return
+            cues = films.cues(film, asked, encoding) if form != "pictures" else None
+            if cues is not None and form == "vtt":
                 handler._send(200, {"ok": True, "text": film_subtitles.webvtt(json.loads(cues))})
                 return
             if cues is not None:

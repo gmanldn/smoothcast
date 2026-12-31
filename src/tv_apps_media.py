@@ -191,10 +191,20 @@ def _pictures(folder: Path, stem: str, loose: bool, *, nested: bool = True) -> l
     return found
 
 
+def vobsub_pictures(index: Path) -> Path | None:
+    """The .sub file a VobSub index speaks of, however either name is capitalised."""
+    try:
+        with os.scandir(index.parent) as entries:
+            return next((Path(e.path) for e in itertools.islice(entries, subtitle_search.MAX_ENTRIES)
+                         if e.name.casefold() == f"{index.stem}.sub".casefold() and e.is_file(follow_symlinks=False)), None)
+    except OSError:
+        return None
+
+
 def _vobsub_languages(path: Path) -> tuple[list[str], int]:
     """The languages in a VobSub index, in the order FFmpeg numbers them, and which one is on by default."""
     try:
-        if not path.with_suffix(".sub").is_file() and not path.with_suffix(".SUB").is_file():
+        if vobsub_pictures(path) is None:
             return [], 0                        # the index alone holds no pictures
         with open(path, "rb") as film:
             text = film.read(MAX_INDEX_FILE).decode("latin-1")

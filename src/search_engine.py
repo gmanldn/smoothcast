@@ -89,9 +89,11 @@ def _filter_sql(filters: dict[str, str]) -> tuple[str, list]:
     clauses: list[str] = []
     args: list = []
     kind = filters.get("kind")
-    if kind in ("music", "video", "photo"):
+    if kind in ("music", "video", "photo", "book", "audiobook"):
+        # Recognise explicit book formats even on indexes with no such rows.
+        # An unsupported local document index must not turn a filter into All.
         clauses.append("e.kind=?")
-        args.append("music" if kind == "music" else kind)
+        args.append(kind)
     elif kind == "film":
         clauses.append("e.kind='video' AND e.show IS NULL")
     elif kind == "show":

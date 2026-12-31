@@ -201,13 +201,16 @@ def ffmpeg_command(ffmpeg: str, path: str, kind: str, start: float) -> list[str]
         command += [
             "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-            "-vf", BROWSER_VIDEO_SCALE, "-profile:v", "main",
+            # Frames sent out of order would push the picture two frames behind the sound and the subtitles:
+            # this kind of file, begun before its length is known, has no place to say so.
+            "-vf", BROWSER_VIDEO_SCALE, "-profile:v", "main", "-bf", "0",
             "-c:a", "aac", "-ac", "2", "-b:a", "160k",
         ]
     else:
         command += ["-vn", "-sn", "-dn", "-map", "0:a:0",
                     "-c:a", "aac", "-ac", "2", "-b:a", "192k"]
-    command += ["-movflags", "frag_keyframe+empty_moov+default_base_moof",
+    # A piece each second: waiting for a whole group of frames kept a screen black for several seconds.
+    command += ["-frag_duration", "1000000", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
                 "-f", "mp4", "pipe:1"]
     return command
 
