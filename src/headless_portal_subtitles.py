@@ -9,6 +9,7 @@ import track_choices
 
 SUBTITLE_OPERATIONS = frozenset({"subtitle_track", "subtitle_delay"})
 RESTARTING = "The picture restarts at this point with the new subtitle setting."
+PREPARING = "The film is being prepared with these subtitles. It goes on meanwhile."
 UNAVAILABLE = "Subtitles cannot be changed on this stream right now."
 
 
@@ -35,7 +36,8 @@ class HeadlessSubtitlesMixin:
         if view is None:
             return None
         rows = [{"kind": "subtitle", "index": row["index"], "language": row["label"],
-                 "codec": row.get("codec", ""), "forced": row.get("forced", False)}
+                 "codec": row.get("codec", ""), "forced": row.get("forced", False),
+                 "reason": row.get("reason", "")}
                 for row in view["rows"]]
         return view, rows
 
@@ -61,6 +63,8 @@ class HeadlessSubtitlesMixin:
         status = {"subtitle_tracks": published, "selected_subtitle_track": selected,
                   "subtitle_explicit_off": True, "can_select_subtitle_track": True,
                   "can_delay_subtitles": showing and view["selected"] != GENERATED, "can_toggle_subtitles": len(rows) > 1}
+        if not view.get("changes_live", True):
+            status.update(can_delay_subtitles=False, can_toggle_subtitles=False, subtitle_note=view["note"])
         self._subtitle_shown = (item, status)
         return {**status, **locked} if loading else status
 
@@ -100,6 +104,8 @@ class HeadlessSubtitlesMixin:
             shown[1]["selected_subtitle_track"] = shown[1]["subtitle_tracks"][chosen]["id"]
             self._subtitle_shown = shown
         self._publish_portal_status()
+        if reply.get("kept"):
+            return "The film goes on as it is." if args["index"] == view["rows"][0]["index"] else PREPARING
         if not reply.get("accepted"):
             raise PortalRequestError(409, "The TV or speaker is still starting this. Try again in a moment."
                                      if reply.get("reason") == "loading" else UNAVAILABLE)

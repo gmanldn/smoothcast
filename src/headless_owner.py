@@ -577,8 +577,10 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
                 position = self._playhead(port, state["item"])
             # Never restart at 0: without a confirmed position nothing is changed.
             if (not mine or state["status"] == "idle" or choose is None or position is None
-                    or not choose(state["item"], **args)):
+                    or not (chosen := choose(state["item"], **args))):
                 return _refuse("subtitles_unavailable", command)
+            if chosen == "kept":  # dlna_subtitles.KEPT: the film goes on, at least until another is prepared
+                return {"accepted": True, "command": command, "kept": True}
             self._keep_paused(port, state)
             return {**self._restart_play(port, state["item"], position), "command": command}
         # Our finished item leaves the room core-owned but idle: that is not our playback.

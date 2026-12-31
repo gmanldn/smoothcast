@@ -37,7 +37,7 @@ PICTURES_REST = 120.0       # a player asks every ten seconds; after this it has
 MAX_BYTES = 48 * 1024 * 1024     # drawn pictures are far larger than words
 PROMPT_SECONDS = 1.5        # most answers are ready this soon; after that the page asks again
 MAX_KEPT = 16               # answers in memory; the words of a long film are about 200 KB
-MAX_WORKING = 2             # films read at the same time
+MAX_WORKING = 2             # films read at the same time, and beside them as many stretches drawn
 ENCODINGS = tuple(sorted(subtitle_charset.CODECS | {"utf-8", "utf-16"}))
 # People choose by the name of the writing, not by a code page.
 ENCODING_NAMES = {
@@ -298,7 +298,9 @@ class FilmSubtitles:
 
     def _answer(self, key: tuple, work: Callable[[], dict]) -> dict | None:
         with self._change:
-            if key not in self._answers and key not in self._working and len(self._working) < MAX_WORKING:
+            # Drawing for people who watch goes on without end; it must not keep the next film's list waiting.
+            alike = sum((one[0] == "pictures") == (key[0] == "pictures") for one in self._working)
+            if key not in self._answers and key not in self._working and alike < MAX_WORKING:
                 self._working.add(key)
                 if task_runtime.shared().spawn_daemon("film-subtitles", self._scope, lambda _scope: self._work(key, work)) is None:
                     self._working.discard(key)
