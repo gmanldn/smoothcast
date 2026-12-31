@@ -1,8 +1,9 @@
 """The Live card's subtitle line: what this film has, and the next step (GTK-free).
 
 The room status carries the facts; an unknown is never shown as "no subtitles".
-The one button opens the existing Smart Subtitles or Transcribe dialog, so every
-change keeps that dialog's own session fence and permissions.
+Its first button opens the existing Smart Subtitles or Transcribe dialog, so those
+changes keep that dialog's own session fence and permissions. The second opens a
+subtitle file for the film that was playing when it was pressed (#8528).
 """
 from __future__ import annotations
 
@@ -10,12 +11,14 @@ CSS = """
 #dashboard #playback #liveSubtitles{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0}
 #dashboard #playback #liveSubtitles[hidden]{display:none}
 #liveSubtitlesText{flex:1 1 12rem;min-width:0;margin:0;overflow-wrap:anywhere}
-#dashboard #playback #liveSubtitlesGo{flex:0 0 auto;min-height:44px;max-width:100%;white-space:normal}
+#liveSubtitlesNote{flex:1 1 100%;margin:0;overflow-wrap:anywhere}
+#dashboard #playback :is(#liveSubtitlesGo,#liveSubtitlesOpen){flex:0 0 auto;min-height:44px;max-width:100%;white-space:normal}
 """
 
 _SCRIPT = r"""(()=>{
 const get=id=>document.getElementById(id);
-let target="";
+const MAX_BYTES=5*1024*1024;
+let target="",current=null,picked="",sending=false;
 // {text,label,target} for a room status, or null when nothing true can be said.
 function line(s){
   if(!s||!s.active||s.external_view)return null;
@@ -52,7 +55,40 @@ get("liveSubtitlesGo").addEventListener("click",()=>{
   const pick=get("subtitleTrackJump");
   if(target==="subtitlesOpen"&&get("subtitlesDialog")?.open&&pick&&!pick.disabled&&!get("subtitleTrackRow").hidden)pick.focus();
 });
-window.scLiveSubtitles={line,update:s=>paint(line(s)),
+// Only the background room's own film publishes subtitle facts, and only it can take a file.
+function openers(s){
+  const can=Boolean(s&&s.active&&!s.external_view&&s.subtitle_info&&s.session_id);
+  get("liveSubtitlesOpen").hidden=!can||s.subtitle_info.state!=="none";
+  get("subtitleFileOpen").hidden=!can;
+  for(const id of ["liveSubtitlesOpen","subtitleFileOpen"])get(id).disabled=sending||!can||Boolean(s.starting);
+  if(!can)say("");
+}
+function say(text){
+  const note=get("liveSubtitlesNote");note.textContent=text;note.hidden=!text;
+  if(get("subtitlesDialog")?.open)get("subtitleFeedback").textContent=text;
+}
+// The dialog comes before this row in the page, so both buttons exist here.
+function wire(){
+  for(const id of ["liveSubtitlesOpen","subtitleFileOpen"])get(id).addEventListener("click",()=>{
+    if(sending||!current)return;
+    picked=current.session_id;get("subtitleFile").value="";get("subtitleFile").click();  // fenced to this film
+  });
+  get("subtitleFile").addEventListener("change",async()=>{
+    const file=get("subtitleFile").files[0];
+    if(!file||sending)return;
+    if(!/\.(srt|vtt)$/i.test(file.name))return say("Choose an .srt or .vtt subtitle file.");
+    if(!file.size||file.size>MAX_BYTES)return say("Choose a subtitle file up to 5 MB that is not empty.");
+    sending=true;openers(current);say("Opening "+file.name+"…");
+    try{
+      const url=await new Promise((done,failed)=>{const r=new FileReader();r.onload=()=>done(r.result);r.onerror=()=>failed(Error("The file could not be read."));r.readAsDataURL(file)});
+      const reply=await post("/api/subtitles/open",{name:file.name,data:url.slice(url.indexOf(",")+1),expected_session_id:picked});
+      say(reply.message||"Subtitle file opened.");
+    }catch(error){say(error.message||"The subtitle file could not be opened.")}
+    finally{sending=false;openers(current)}
+  });
+}
+wire();
+window.scLiveSubtitles={line,update:s=>{current=s;paint(line(s));openers(s)},
   stale:s=>paint(s.active&&s.subtitle_line&&s.subtitle_button?{text:s.subtitle_line,label:s.subtitle_button}:null,true)};
 })();"""
 
@@ -63,4 +99,8 @@ def line_html() -> str:
             '<p id="liveSubtitlesText" role="status"></p>'
             '<button id="liveSubtitlesGo" type="button" class="secondary" data-entry-action="true" '
             'aria-haspopup="dialog" title="Open the subtitle or transcript controls for this film"></button>'
+            '<button id="liveSubtitlesOpen" type="button" class="secondary" data-entry-action="true" '
+            'title="Show an .srt or .vtt file from this device on the TV" hidden>Open subtitle file…</button>'
+            '<input id="subtitleFile" type="file" accept=".srt,.vtt" aria-label="Subtitle file" hidden>'
+            '<p id="liveSubtitlesNote" class="field-hint" role="status" hidden></p>'
             '<script type="text/javascript">' + _SCRIPT + '</script></div>')

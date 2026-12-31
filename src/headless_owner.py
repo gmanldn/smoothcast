@@ -544,6 +544,11 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         offer = getattr(self._port, "offer_generated", None)
         return bool(offer is not None and self.own_playback() and offer(media, path))
 
+    def offer_opened_subtitles(self, media: str, path, name: str) -> bool:
+        """Offer a file opened from the room page to the loaded film; False when it cannot take one."""
+        offer = getattr(self._port, "offer_opened", None)
+        return bool(offer is not None and self.own_playback() and offer(media, path, name))
+
     cast_session = 0  # one per cast: kept by restarts of it, ended by a Stop or another cast
 
     def _new_cast_session(self) -> None:

@@ -187,6 +187,9 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
             return self.status()
         if operation == "transcript":
             return portal_transcript.apply(self, payload)
+        if operation == "subtitle_open":
+            import subtitle_open  # first use: not at daemon import (import budget)
+            return subtitle_open.apply(self, payload)
         if operation in SUBTITLE_OPERATIONS:
             return self._subtitle_command(operation, payload)
         if operation == "ab_repeat":
