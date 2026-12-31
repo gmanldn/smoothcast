@@ -39,6 +39,10 @@ def test_title_identity_rank_distinguishes_actual_title_from_mentions():
     assert fq.title_identity_rank("Open Film", "Film Open") == 0
     assert fq.title_identity_rank("Open Film 2026", "Open Film 2025") == 0
     assert fq.title_identity_rank("", "Open Film") == 0
+    assert fq.title_identity_rank("Open Film (2026)", "Open Film") == 1
+    assert fq.title_identity_rank("Open Film (2026)", "Open Film (2025)") == 0
+    assert fq.title_identity_rank("Blade Runner 2049", "Blade Runner") == 0   # a bare number may be the name
+    assert fq.title_identity_rank("1917", "1917 (2019)") == 1 and fq.title_identity_rank("1917", "2019") == 0
 
 
 def test_a_failed_fetch_names_its_cause():

@@ -751,3 +751,39 @@ def test_a_titles_addon_and_two_stream_addons_ask_for_torrents_once_the_title_is
     assert rows.addon_attempts == {"addons": 3, "title_lookups": 2, "title_answers": 2,
                                    "torrent_lookups": lists[0], "torrent_answers": lists[1]}
     assert sum("/stream/" in url for url in provider.asked) == lists[0]
+
+
+@pytest.mark.parametrize("query, work, rank", [
+    ("big buck bunny", "Big Buck Bunny (2008)", 1),
+    ("Big Buck Bunny (2008)", "Big Buck Bunny (2008)", 1),
+    ("big buck bunny 2008", "Big Buck Bunny (2008)", 1),
+    ("Big Buck Bunny (2008)", "Big Buck Bunny", 1),
+    ("tt1254207", "tt1254207", 1),
+    ("Blade Runner 2049", "Blade Runner 2049 (2017)", 1),
+    # The catalogue's first answer, followed though it names something else.
+    ("big buck bunny", "Bunny Hop (1999)", 0),
+    ("Blade Runner 2049", "Blade Runner (1982)", 0),
+    ("Blade Runner", "Blade Runner 2049 (2017)", 0),
+    ("big buck bunny", None, 0),
+])
+def test_an_addon_release_is_a_possible_match_when_its_work_is_the_title_searched(query, work, rank):
+    """#10463: a release name never equals the title, so right films were filed as a different title."""
+    row = {"id": A, "title": "Some.Release.2008.1080p.BluRay.x264-GRP.mkv", "kind": "film", "addon": True, "work": work}
+    assert la.magnet_search_response([row], query)["title_matches"] == {A: rank}
+    assert la.magnet_search_response([{**row, "addon": False}], query)["title_matches"] == {A: 0}
+
+
+@pytest.mark.parametrize("query, films", [
+    ("Big Buck Bunny (2008)", ["Big Buck Bunny"]), ("sintel 2010", ["Sintel"]),
+    ("the tears of steel", ["Tears of Steel"]), ("tears of steal", ["Tears of Steel"]),
+    ("bunny", ["Big Buck Bunny"]), ("cosmos laundromat", ["Cosmos Laundromat"]),
+    ("the", []), ("of", []), ("the of", []), ("2008", []), ("(2008)", []), ("the 2010", []), ("...", []),
+    ("steel 1997", []), ("steal", []), ("man of steel", []), ("sintel trailer", []),
+    ("Blade Runner 2049", []), ("1917", []),
+])
+def test_open_films_are_found_by_ordinary_queries_and_not_by_unrelated_ones(query, films):
+    found = la._publisher_matches(query)
+    assert [entry[0] for entry in found] == films
+    rows = [{"id": digest, "title": title, "kind": "film"} for title, _slug, digest in la._WEBTORRENT_FILMS]
+    ranks = la.magnet_search_response(rows, query)["title_matches"]   # found films must not be filed as another title
+    assert {row["title"] for row in rows if ranks[row["id"]]} == set(films)

@@ -129,9 +129,18 @@ _WEBTORRENT_FILMS = (
 
 
 def _publisher_matches(text):
-    terms = set(re.findall(r"[^\W_]+", text.casefold()))
+    """Reviewed films a search names: some of the title's words, or all of it with a year, an article or a typo."""
+    name, year = find_query.split_year(text)
+    terms = re.findall(r"[^\W_]+", name.casefold())
+    if not year and len(terms) > 1 and re.fullmatch(r"(?:19|20)\d\d", terms[-1]):
+        year = terms.pop()
+    if len(terms) > 1 and terms[0] in ("a", "an", "the"):
+        del terms[0]
+    if not set(terms) - find_query._FILLER:
+        return ()
     return tuple(entry for entry in _WEBTORRENT_FILMS
-                 if terms and terms.issubset(set(re.findall(r"[^\W_]+", entry[0].casefold()))))
+                 if not year and set(terms) <= set(re.findall(r"[^\W_]+", entry[0].casefold()))
+                 or find_query.title_identity_rank(" ".join(terms), entry[0]))
 
 # Live length resolution has its own bounded capacity; guest discovery cannot
 # starve the current playback metadata. All existing isolation gates still apply.
@@ -215,9 +224,14 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
                            lookup=None) -> dict:
     payload = {"results": results}
     if isinstance(query, str):
+        # An addon says which work it listed a release for, and a reviewed film is known by its hash.
+        # Neither proves what a file holds, so each is a possible match at most (#10463).
+        films = {entry[2] for entry in _publisher_matches(query)}
         payload["title_matches"] = {
             row["id"]: max(
                 find_query.title_identity_rank(query, row.get("title")),
+                int(row["id"] in films),
+                min(1, find_query.title_identity_rank(query, row.get("work") if row.get("addon") is True else None)),
                 int(row.get("kind") == "show"
                     and find_seasons.possible_series_release(query, row.get("title"))))
             for row in results if isinstance(row, dict) and isinstance(row.get("id"), str)

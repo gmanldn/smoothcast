@@ -100,6 +100,8 @@ def title_identity_rank(query: object, title: object) -> int:
         return 0
     if wanted == actual:
         return 2
+    if split_year(query)[1] and wanted[:-1] == actual:
+        return 1   # "Title (2008)": only a bracketed year is surely not part of the name
     if (len(actual) == len(wanted) + 1
             and re.fullmatch(r"(?:18|19|20)\d{2}", actual[-1])):
         actual = actual[:-1]
