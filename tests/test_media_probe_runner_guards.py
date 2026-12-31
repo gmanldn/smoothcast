@@ -87,6 +87,49 @@ def test_hang_hits_the_deadline_and_child_is_reaped():
     assert time.monotonic() - t < 8
 
 
+def test_windows_cleanup_ends_the_owned_process_tree(monkeypatch):
+    proc = subprocess.Popen([sys.executable, "-c", "import time;time.sleep(60)"])
+    calls = []
+
+    def taskkill(*args, **kwargs):
+        calls.append((args, kwargs))
+        return subprocess.CompletedProcess(args[0], 0)
+
+    try:
+        monkeypatch.setattr(mpr.sys, "platform", "win32")
+        monkeypatch.setattr(mpr.subprocess, "run", taskkill)
+        mpr._kill_tree(proc)
+        cmd = calls[0][0][0]
+        assert cmd[1:] == ["/PID", str(proc.pid), "/T", "/F"]
+        assert Path(cmd[0]).name == "taskkill.exe"
+        assert calls[0][1]["timeout"] == 4
+        assert proc.poll() is None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+
+
+def test_windows_cleanup_falls_back_to_killing_the_owned_leader(monkeypatch):
+    proc = subprocess.Popen([sys.executable, "-c", "import time;time.sleep(60)"])
+    calls = []
+
+    def failed_taskkill(*args, **kwargs):
+        calls.append((args, kwargs))
+        return subprocess.CompletedProcess(args[0], 1)
+
+    try:
+        monkeypatch.setattr(mpr.sys, "platform", "win32")
+        monkeypatch.setattr(mpr.subprocess, "run", failed_taskkill)
+        mpr._kill_tree(proc)
+        assert len(calls) == 1
+        assert proc.wait(timeout=5) is not None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+
+
 @pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX")
 def test_descendant_holding_the_pipe_cannot_stall_cleanup():
     code = ("import subprocess,sys,time;"

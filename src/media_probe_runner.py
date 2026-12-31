@@ -4,8 +4,10 @@ from __future__ import annotations
 import functools
 import json
 import os
+import pathlib
 import signal
 import subprocess
+import sys
 import threading
 import time
 from typing import Any
@@ -76,11 +78,25 @@ _LIMIT_MESSAGE = "ffprobe output exceeded the safe size limit for this file"
 def _kill_tree(proc) -> None:
     """Kill the owned child (and its own session group on POSIX); never others."""
     try:
+        pid = getattr(proc, "pid", None)
+        if (sys.platform == "win32" and type(pid) is int and pid > 1
+                and isinstance(proc, subprocess.Popen)):
+            taskkill = pathlib.Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
+            try:
+                result = subprocess.run(
+                    [str(taskkill), "/PID", str(pid), "/T", "/F"], timeout=4, check=False,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                if result.returncode == 0:
+                    return
+            except (OSError, subprocess.SubprocessError):
+                pass
         # getattr: killpg/SIGKILL do not exist on Windows (portability ratchet #265).
         killpg = getattr(os, "killpg", None)
         sigkill = getattr(signal, "SIGKILL", None)
-        if killpg and sigkill and getattr(proc, "pid", None) and getattr(proc, "_sc_group", False):
-            killpg(proc.pid, sigkill)
+        if killpg and sigkill and pid and getattr(proc, "_sc_group", False):
+            killpg(pid, sigkill)
         else:
             proc.kill()
     except (OSError, ProcessLookupError):
