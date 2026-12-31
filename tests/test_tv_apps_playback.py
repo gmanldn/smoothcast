@@ -184,7 +184,9 @@ def test_the_asked_track_wins_then_the_one_this_person_last_used(room):
 
 def test_an_app_that_cannot_play_it_is_told_so(room):
     answer = room.ask(DeviceProfile={"DirectPlayProfiles": [{"Type": "Video", "Container": "webm"}]})
-    assert answer["ErrorCode"] == "NoCompatibleStream" and not answer["MediaSources"][0]["SupportsDirectPlay"]
+    source = answer["MediaSources"][0]
+    assert answer["ErrorCode"] == "NoCompatibleStream"
+    assert not source["SupportsDirectPlay"] and not source["SupportsTranscoding"] and "TranscodingUrl" not in source
     assert room.ask(MediaSourceId="f" * 32)["ErrorCode"] == "NoCompatibleStream"
 
 
@@ -245,10 +247,16 @@ def test_a_download_keeps_its_name(room):
     assert re.fullmatch(r'attachment; filename="Bird _ _Bee_ _ \(2020\)\.mkv"; filename\*=UTF-8\'\'[\w%.-]+', named)
 
 
-@pytest.mark.parametrize("offer, plays", [("mkv", True), ("mp3,mkv|aac", True), ("mkv|mp3", False), ("mp4", False)])
-def test_music_plays_as_it_is_when_the_app_can(room, offer, plays):
-    status, _, _ = room.call("GET", f"/Audio/{room.film.id}/universal?container={urllib.parse.quote(offer)}")
-    assert status == (200 if plays else 415)
+@pytest.mark.parametrize("offer", ["mkv", "mp3,mkv|aac"])
+def test_music_plays_as_it_is_when_the_app_can(room, offer):
+    status, _, body = room.call("GET", f"/Audio/{room.film.id}/universal?container={urllib.parse.quote(offer)}")
+    assert (status, body) == (200, room.bytes)
+
+
+@pytest.mark.parametrize("offer", ["mkv|mp3", "mp4"])
+def test_music_is_converted_when_the_app_cannot_play_it(room, offer):
+    status, headers, body = room.call("GET", f"/Audio/{room.film.id}/universal?container={urllib.parse.quote(offer)}")
+    assert (status, headers["content-type"]) == (200, "audio/mpeg") and body and body != room.bytes
 
 
 def test_a_film_that_is_gone_is_a_404(room, tmp_path):
