@@ -25,7 +25,16 @@ class Renditions:
         self._factory = factory
         self._lock = threading.Lock()
         self._service = None
+        self._subtitles = None
         self._closed = False
+
+    def subtitles(self):
+        """What the films' own subtitles say; ``None`` once the room is closing."""
+        with self._lock:
+            if self._subtitles is None and not self._closed:
+                from film_subtitles import FilmSubtitles  # first use: keep it off the start-up import path
+                self._subtitles = FilmSubtitles()
+            return self._subtitles
 
     def get(self, *, create=False):
         with self._lock:
@@ -64,6 +73,9 @@ class Renditions:
         with self._lock:
             self._closed = True
             service, self._service = self._service, None
+            subtitles, self._subtitles = self._subtitles, None
+        if subtitles is not None:
+            subtitles.close()
         if service is not None:
             service.close()
 
