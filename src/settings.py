@@ -10,6 +10,7 @@ migrate; never read these keys by literal outside this module.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 import math
 
@@ -88,6 +89,7 @@ class PortalSettings:
     library_indexer: bool = True   # index the house libraries in the background
     port_custom: bool = False      # the user chose `port` (otherwise it is an automatic leftover)
     survey_scan: bool = True       # Room site survey may run its light LAN sweep (#710)
+    tv_apps: bool = False          # answer the Jellyfin apps on this house's TVs and phones (#435)
 
     @classmethod
     def from_config(cls, cfg: dict) -> "PortalSettings":
@@ -99,7 +101,14 @@ class PortalSettings:
                    house_pin=_flag(cfg, "house_pin_enabled", False),
                    library_indexer=_flag(cfg, "library_indexer", True),
                    port_custom=_flag(cfg, "portal_port_custom", False),
-                   survey_scan=_flag(cfg, "survey_scan", True))
+                   survey_scan=_flag(cfg, "survey_scan", True),
+                   tv_apps=_flag(cfg, "tv_apps", False))
+
+
+def tv_apps_wanted(cfg: dict, env: Mapping[str, str]) -> bool:
+    """Whether to answer Jellyfin apps: ``SMOOTHCAST_TV_APPS`` of 0 or 1 wins over the saved setting."""
+    forced = env.get("SMOOTHCAST_TV_APPS", "").strip()
+    return forced == "1" if forced in ("0", "1") else PortalSettings.from_config(cfg).tv_apps
 
 
 def _number(cfg: dict, key: str, default: float, lo: float, hi: float) -> float:
