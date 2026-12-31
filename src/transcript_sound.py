@@ -5,6 +5,7 @@ from typing import Any
 
 import portal_tracks
 import transcript_track
+import transcript_words
 
 UNKNOWN = "This film has no such soundtrack. Choose one from the list."
 
@@ -38,17 +39,19 @@ def ending(silent: bool, others: int) -> str:
 def start(w: Any, engine: Any, payload: dict[str, Any], item: str, position: float) -> str:
     """Read the soundtrack asked for, or the one the TV plays. What is already read stays."""
     media = casting(w.owner, item)
-    known, sound = rows(media), payload.get("sound")
+    known, sound, asked = rows(media), payload.get("sound"), transcript_words.language(payload)
     if sound is None:
         sound = engine.sound if engine.holds(item, engine.sound) else heard(media)
     elif sound not in [row["index"] for row in known]:
         return UNKNOWN
-    if engine.holds(item, sound):
+    if engine.holds(item, sound, asked):
         return ""
     read = transcript_track.find(item, sound)
-    if read is not None and read.finished:  # while the film was waiting in the queue
+    if read is not None and asked not in (None, read.asked):
+        transcript_track.drop(read)  # read again as another language
+    elif read is not None and read.finished:  # while the film was waiting in the queue
         engine.load(read)
         return ""
-    return engine.start(item, position, w.owner.playback_duration(item), w.speech_ffmpeg(), sound=sound,
+    return engine.start(item, position, w.owner.playback_duration(item), w.speech_ffmpeg(), sound=sound, asked=asked or "",
                         others=max(0, len(known) - 1),
                         label=next((row["label"] for row in known if row["index"] == sound), ""))

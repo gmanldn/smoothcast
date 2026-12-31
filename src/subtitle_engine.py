@@ -47,8 +47,21 @@ def _free_bytes() -> int:
     return int(psutil.virtual_memory().available)
 
 
-def cue_page(cues: list, serial: int, token: int, since: int) -> dict:
-    """The lines from ``since`` on for a page that holds that many of the text ``token``."""
+LOW, LOWEST = "10", "19"  # as ``nice`` counts; playback and its encoder come first
+
+
+def _priority(nobody_waits: bool) -> dict:
+    """Windows gives a program its place when it is started; elsewhere the child takes it itself."""
+    if not sys.platform.startswith("win"):
+        return {}
+    return {"creationflags": 0x40 if nobody_waits else 0x4000}  # idle, below normal
+
+
+def cue_page(session, serial: int, token: int, since: int, fixes: int = 0) -> dict:
+    """The lines from ``since`` on for a page that holds that many of the text ``token``, and the
+    corrections after the first ``fixes``. Lines are counted in arrival order, so both stay right."""
+    cues = [] if session is None else session.cues if session.log is None else session.log
+    fixed = [] if session is None else session.fixes
     first = min(since, len(cues)) if token == serial else 0
     rows = []
     for cue in cues[first:first + CUE_PAGE]:
@@ -63,7 +76,8 @@ def cue_page(cues: list, serial: int, token: int, since: int) -> dict:
         if words:
             row["word_timing"] = [dict(word) for word in words]
         rows.append(row)
-    return {"token": serial, "from": first, "cues": rows, "total": len(cues)}
+    return {"token": serial, "from": first, "cues": rows, "total": len(cues), "fixes": len(fixed),
+            "fixed": [list(fix) for fix in fixed[fixes:]] if token == serial else []}
 
 
 class SpeechEngine(speech_install.Installer):
@@ -85,6 +99,7 @@ class SpeechEngine(speech_install.Installer):
         self._silent = False  # finished, and there was nothing to hear
         self._sound = 0  # the soundtrack this transcript reads
         self._others = 0  # soundtracks the film has besides it
+        self._asked = ""  # the language somebody chose for it
         self._covered = 0.0  # film time the child has transcribed up to
         self._ended = False  # read to the end of the film; earlier parts may remain
         self._whole = False  # the TV needs more than the page's short look-ahead
@@ -112,8 +127,10 @@ class SpeechEngine(speech_install.Installer):
         self.stop(discard=True)
 
     def start(self, item: str, position: float, duration: float, ffmpeg: str, *,
-              sound: int = 0, others: int = 0, label: str = "") -> str:
-        """Transcribe soundtrack ``sound`` of ``item`` from ``position``; returns "" or why it cannot."""
+              sound: int = 0, others: int = 0, label: str = "", asked: str = "") -> str:
+        """Transcribe soundtrack ``sound`` of ``item`` from ``position``; returns "" or why it cannot.
+
+        ``asked``: the language somebody says is spoken, else it is recognised."""
         with self._lock:
             self.stop()
             if not self.ready():
@@ -128,9 +145,9 @@ class SpeechEngine(speech_install.Installer):
             temp = tempfile.mkdtemp(prefix="sc-asr-")
             try:
                 child = self._popen([sys.executable, CHILD, "--run", str(self._folder()), item,
-                                     f"{max(0.0, position):.3f}", ffmpeg, str(sound), *(["19"] if self._keep else [])],
+                                     f"{max(0.0, position):.3f}", ffmpeg, str(sound), *([LOWEST if self._keep else LOW, asked] if self._keep or asked else [])],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=errors, text=True,
+                                    stderr=errors, text=True, **_priority(self._keep),
                                     env={**os.environ, "TMPDIR": temp, "TEMP": temp, "TMP": temp})
             except OSError:
                 errors.close()
@@ -140,7 +157,7 @@ class SpeechEngine(speech_install.Installer):
             self._child, self._item, self._finished, self._error = child, item, False, ""
             self._covered, self._whole, self._full = max(0.0, position), False, False
             self._ended = self._silent = False
-            self._sound, self._others = sound, others
+            self._sound, self._others, self._asked = sound, others, asked
             self._began = self._position = self._covered
             self._names = (0, {})  # a new transcript numbers its voices afresh
             self._serial = secrets.randbelow(2**31) + 1
@@ -148,7 +165,7 @@ class SpeechEngine(speech_install.Installer):
             self._analysis = subtitle_asr.AnalysisProgress(duration)
             import transcript_track  # first use: not at daemon import (import budget)
             self._text = transcript_track.add(transcript_track.Text(
-                item, sound, self._cues, self._serial, others=others, label=label))
+                item, sound, self._cues, self._serial, others=others, label=label, asked=asked))
         cues = self._cues
         self._spawn("speech-cues", "sc-speech-cues", lambda: self._read(child, cues, errors, temp))
         return ""
@@ -256,7 +273,7 @@ class SpeechEngine(speech_install.Installer):
             self.stop()
             self._item, self._finished, self._error = text.film, True, ""
             self._cues, self._serial, self._silent = text.session, text.serial, text.silent
-            self._sound, self._others = text.sound, text.others
+            self._sound, self._others, self._asked = text.sound, text.others, text.asked
             self._began, self._covered = 0.0, text.session.cues[-1].end if text.session.cues else 0.0
             self._names = (0, {})
 
@@ -276,10 +293,10 @@ class SpeechEngine(speech_install.Installer):
             self._position = 0.0
         self.read_whole_film()
 
-    def holds(self, item: str, sound: int) -> bool:
+    def holds(self, item: str, sound: int, asked: str | None = None) -> bool:
         """This soundtrack is being read, or has been read to the end: starting again would lose it."""
         with self._lock:
-            return (self._item == item and self._sound == sound
+            return (self._item == item and self._sound == sound and asked in (None, self._asked)
                     and (self._child is not None or (self._cues is not None and self._finished)))
 
     @property
@@ -305,16 +322,21 @@ class SpeechEngine(speech_install.Installer):
         """Nothing is left to read ahead of where the transcript started."""
         return self._finished or self._ended
 
-    def page(self, token: int, since: int) -> dict:
+    def page(self, token: int, since: int, fixes: int = 0) -> dict:
         """One read of the full transcript: cues from ``since`` of the transcript ``token``.
 
         Another token means another transcript, so the read starts at its first cue."""
+        import transcript_track  # first use: not at daemon import (import budget)
         with self._lock:
-            session = self._cues  # arrival order, so that ``since`` stays right
-            cues = [] if session is None else session.cues if session.log is None else session.log
             serial = self._serial if self._cues is not None else 0
-            return {**cue_page(cues, serial, token, since), "begins": self._began, "covered": self._covered, "whole": self._full,
+            return {**cue_page(self._cues, serial, token, since, fixes), "asked": self._asked,
+                    "language": transcript_track.spoken(self._cues) if self._cues is not None and not self._label else "", "begins": self._began, "covered": self._covered, "whole": self._full,
                     "earlier": self._ended and not self._finished and self._began > 0}
+
+    def correct(self, token: int, line: int, words: str) -> bool:
+        import transcript_track  # first use: not at daemon import (import budget)
+        with self._lock:
+            return self._cues is not None and token == self._serial and transcript_track.correct(self._cues, line, words)
 
     def names(self, cast: int) -> dict:
         """The host's speaker names for this cast; another cast forgets them."""

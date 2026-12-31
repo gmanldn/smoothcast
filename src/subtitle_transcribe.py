@@ -273,12 +273,12 @@ def pick(unread: list, start: float, position: float) -> "tuple[float, float, bo
 
 
 def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[float | None]",
-        voices: "speaker_voices.Voices | None" = None, smaller=None, sound: int = 0) -> None:
-    """``smaller()`` loads a quicker model, used once ``model`` cannot keep ahead."""
-    position, language, ahead = start, None, AHEAD
+        voices: "speaker_voices.Voices | None" = None, smaller=None, sound: int = 0,
+        language: "str | None" = None) -> None:
+    """``smaller()`` loads a quicker model, used once ``model`` cannot keep ahead. ``language``: when somebody said it."""
+    position, ahead, silent = start, AHEAD, None  # silent: until some sound has been measured
     heard, slow, warm = time.monotonic(), 0, False
     read = functools.partial(extract, sound=sound) if sound else extract
-    silent = None  # until some sound has been measured
     with tempfile.TemporaryDirectory(prefix="sc-asr-") as folder:
         wav = str(pathlib.Path(folder) / "chunk.wav")
         unread = [[a, b] for a, b in ((0.0, start), (start, math.inf)) if b - a >= SLIVER]
@@ -389,7 +389,7 @@ def main(argv: list[str]) -> int:
         checking = argv[:1] == ["--check"]
         folder = argv[1]
         if hasattr(os, "nice"):
-            os.nice(int(argv[6]) if len(argv) > 6 else 10)  # a film nobody waits for: after everything else
+            os.nice(int((argv[6:] or ["10"])[0]))  # playback and its encoder come first
         from faster_whisper import WhisperModel
         positions: "queue.Queue[float | None]" = queue.Queue()
         if not checking:  # read while the model loads, so the first chunk starts at the playhead
@@ -405,7 +405,7 @@ def main(argv: list[str]) -> int:
         source, start, ffmpeg = argv[2:5]
         sound = int(argv[5]) if len(argv) > 5 else 0
         run(model, source, float(start), ffmpeg, positions, speaker_voices.open_voices(folder),
-            functools.partial(load_model, folder) if chosen != folder else None, sound)
+            functools.partial(load_model, folder) if chosen != folder else None, sound, argv[7] or None if len(argv) > 7 else None)
         return 0
     except Exception as exc:  # noqa: BLE001 - the parent reads an exit status and logs stderr
         traceback.print_exc()
