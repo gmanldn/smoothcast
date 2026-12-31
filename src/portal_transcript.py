@@ -7,12 +7,14 @@ import unicodedata
 import error_log
 import native_youtube
 from portal_errors import PortalRequestError
+import queue_metadata
 
 # Starting, stopping and TV captions reload the film: the host's alone. Guests read the text.
 OPS = {"status": "room:read", "cues": "room:read", "whole": "room:host", "rename": "room:host", "start": "room:host", "start_full": "room:host", "stop": "room:host", "install": "room:host",
        "tv_on": "room:host", "tv_off": "room:host"}
 READS = ("status", "cues")  # what a guest may ask
 HOST_ONLY = "Only the SmoothCast computer can control the live transcript"
+YOUTUBE_WAITS = "A YouTube video brings its own captions. Play it to read them here."
 NO_TV = "YouTube captions are shown on this page only."
 ELSEWHERE = "Live transcripts need SmoothCast's background room, which is not running here."
 
@@ -55,7 +57,9 @@ def _current_item(w, engine) -> str | None:
 
 def watch(w) -> None:
     """Every status publish: a Stop, another film or a new cast ends the work for the old one."""
-    engine = w._speech
+    engine, reader = w._speech, getattr(w, "_transcripts", None)
+    if reader is not None:  # the engine's own film too: a restart looks idle for a moment
+        reader.keep([*w.held_items(), *([engine.item] if engine is not None else [])])
     if engine is None:
         return
     engine.names(getattr(w.owner, "cast_session", 0))  # an ended cast forgets the speaker names
@@ -84,11 +88,41 @@ def _start(w, engine, payload: dict, item: str, position: float) -> str:
     if sound is None:
         sound = engine.sound if engine.holds(item, engine.sound) else transcript_sound.heard(media)
     elif sound not in [row["index"] for row in rows]:
-        return "This film has no such soundtrack. Choose one from the list."
+        return transcript_sound.UNKNOWN
     if engine.holds(item, sound):
         return ""
-    return engine.start(item, position, w.owner.playback_duration(item), w.speech_ffmpeg(),
-                        sound=sound, others=max(0, len(rows) - 1))
+    import transcript_track  # first use: not at daemon import (import budget)
+    read = transcript_track.find(item, sound)
+    if read is not None and read.finished:  # while the film was waiting in the queue
+        engine.load(read)
+        return ""
+    return engine.start(item, position, w.owner.playback_duration(item), w.speech_ffmpeg(), sound=sound,
+                        others=max(0, len(rows) - 1),
+                        label=next((row["label"] for row in rows if row["index"] == sound), ""))
+
+
+def _queued(w, payload: dict) -> dict:
+    """A film of the queue, by its opaque id. Looking into the file is left to the request's own thread."""
+    op, host = payload.get("op"), payload.get("_portal_host") is True
+    if op not in ("cues", "start_full", "stop"):
+        raise PortalRequestError(400, "Unknown transcript action.")
+    if op != "cues" and not host:
+        raise PortalRequestError(403, HOST_ONLY)
+    film = next((path for path in w.queue if queue_metadata.portal_queue_id(path) == payload["film"]), None)
+    if film is None:
+        raise PortalRequestError(404, "That queue item is no longer here")
+    if native_youtube.video_id(film) is not None:
+        raise PortalRequestError(409, YOUTUBE_WAITS)
+    reader = w.transcripts
+
+    def answer() -> dict:
+        if op == "stop":
+            reader.cancel(film)
+        elif op == "start_full" and (reason := reader.start(film, payload.get("sound"))):
+            raise PortalRequestError(409, reason)
+        return {**reader.view(film, payload.get("token", 0), payload.get("since", 0), sounds=host),
+                "can_control": host}
+    return {"_answer": answer}
 
 
 def apply(w, payload: dict) -> dict:
@@ -96,6 +130,8 @@ def apply(w, payload: dict) -> dict:
     engine = getattr(w, "speech", None)
     if engine is None:
         raise PortalRequestError(409, ELSEWHERE)
+    if "film" in payload:
+        return _queued(w, payload)
     op, host = payload.get("op"), payload.get("_portal_host") is True
     if op not in READS and not host:
         raise PortalRequestError(403, HOST_ONLY)
@@ -165,6 +201,8 @@ def _page(w, engine, payload: dict, position: float | None) -> dict:
 def follow(w, payload: dict) -> dict:
     """A guest's poll, answered on its own thread so it never queues ahead of the host's
     Pause or Stop. Takes no owner lock and never ends the running transcript."""
+    if "film" in payload:
+        return _queued(w, payload)
     engine = w.speech
     item = engine.item or None
     display = w.owner.playback_display(item) if item else None
@@ -203,9 +241,13 @@ def respond(handler, body: dict) -> None:
                 where["sound"] = body["sound"]
         if op == "rename":
             where = {"speaker": body.get("speaker"), "name": body.get("name")}
+        if isinstance(body.get("film"), str) and len(body["film"]) <= 64:
+            where["film"] = body["film"]
         result = server.dispatch("transcript", {
             "op": body["op"], **where, "_portal_auth_key": key,
             "_portal_host": bool(server.session_key_has_capability(key, "room:host"))})
+        if "_answer" in result:
+            result = result["_answer"]()
     except PortalRequestError as exc:
         handler._error(exc.status, str(exc))
         return

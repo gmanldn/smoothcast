@@ -61,6 +61,7 @@ const PAUSE=2,LONG_PAUSE=30;  // a section ends at a clear pause (speaker unknow
 const dialog=get("transcriptDialog"),list=get("transcriptList"),search=get("transcriptSearch");
 let token=0,cues=[],rows=[],sections=[],talk=new Map(),info={},title="",begins=0,covered=0,complete=false;
 let following=true,asking=false,again=false,refusal="",current=null,names={},editing="",starting=false;
+let film="",filmTitle="";  // a film of the queue instead of what is playing
 const clock=(s,ms)=>{const t=Math.max(0,Math.round(s*1000)),p=(n,w)=>String(n).padStart(w||2,"0");
   const base=p(Math.floor(t/3600000))+":"+p(Math.floor(t/60000)%60)+":"+p(Math.floor(t/1000)%60);
   return ms?base+","+p(t%1000,3):base};
@@ -154,6 +155,10 @@ function follow(){
 function statusText(){
   if(refusal||info.error)return refusal||info.error;
   if(token&&info.token!==token&&cues.length)return "Transcription has stopped. This is the copy kept on this page.";
+  if(info.state==="waiting")return "Waiting: "+(info.place===1?"one film is":info.place+" films are")+" read before this one.";
+  if(film&&info.state==="running"&&info.live)return "Being transcribed as it plays.";
+  if(film&&info.state==="running"&&info.why)return (cues.length?"Paused. ":"Waiting. ")+info.why;
+  if(film&&info.state==="ready"&&!info.can_control)return "No transcript yet. The host can start this.";
   if(info.state==="running"&&info.earlier)return "Transcribing the earlier part of the film.";
   if(info.state==="running")return info.whole?"Transcribing the full recording.":"Transcribing ahead of playback.";
   if(info.state==="finished")return info.ending||"Transcript complete.";
@@ -161,7 +166,7 @@ function statusText(){
   if(info.state==="installing")return "Installing the speech engine.";
   if(info.state==="missing")return "The speech engine is not installed."+(info.can_control
     ?" __SC_SPEECH_SIZE__"
-    :" Only the SmoothCast computer can install it.");
+    :" The host can install it.");
   if(info.state==="unavailable")return "Speech recognition is not available here.";
   if(token&&cues.length)return "Transcription has stopped.";
   return info.state==="ready"?"No transcript yet.":"";
@@ -173,6 +178,7 @@ function upgradeText(){
 function estimateText(){
   if(info.state==="fetching"||info.youtube)return "Online captions are retrieved rather than transcribed; timing varies.";
   const duration=info.source_duration,a=info.analysis;
+  if(info.state==="waiting"||(film&&info.state==="running"&&(info.why||info.live)))return "";
   if(info.state==="running"){
     const eta=a?.eta_seconds;
     const progress=Number.isFinite(a?.fraction)&&a.fraction>=0&&a.fraction<=1?Math.floor(a.fraction*100)+"% of audio analysed. ":"";
@@ -187,7 +193,7 @@ function estimateText(){
 // Choosing another soundtrack than the one read makes Start mean "read that one instead".
 let picked=null,offered="",told=false;
 const otherSound=()=>picked!==null&&picked!==info.sound;
-const startable=()=>info.state==="ready"||(info.state==="finished"&&(info.youtube||otherSound()))||(info.state==="running"&&(!info.whole||otherSound()));
+const startable=()=>info.state==="ready"||(info.state==="finished"&&(info.youtube||otherSound()))||(info.state==="running"&&!film&&(!info.whole||otherSound()));
 function drawSounds(host){
   const rows=Array.isArray(info.sounds)?info.sounds:[],select=get("transcriptSound"),now=JSON.stringify([title,rows]);
   get("transcriptSoundRow").hidden=!host||rows.length<2;
@@ -198,18 +204,20 @@ function drawSounds(host){
   if(picked===null&&rows.length)select.value=String(info.sound);
 }
 function draw(){
-  const host=Boolean(info.can_control),running=info.state==="running"||info.state==="fetching";
+  const host=Boolean(info.can_control),running=(info.state==="running"&&!(film&&info.live))||info.state==="fetching"||info.state==="waiting";
   const canStart=startable();
   drawSounds(host);get("transcriptViewAbout").hidden=!host||info.state==="unavailable"||Boolean(info.youtube);
   get("transcriptViewStart").hidden=!host||!canStart;
-  get("transcriptViewStart").disabled=starting||!casting()||!Number.isInteger(info.cast_session);
+  get("transcriptViewStart").disabled=starting||!film&&(!casting()||!Number.isInteger(info.cast_session));
   get("transcriptViewEstimate").textContent=estimateText();
   get("transcriptViewStop").hidden=!host||!running;
+  get("transcriptViewStop").textContent=info.state==="waiting"?"Cancel":"Stop transcription";
+  get("transcriptKept").textContent=film&&(info.state==="running"||info.state==="finished")?"Kept in memory until this film leaves Up Next or SmoothCast closes. Then it is gone.":"";
   get("transcriptViewInstall").hidden=!host||!(info.state==="missing"||info.upgrade);
   if(!told&&!get("transcriptViewInstall").hidden)told=get("transcriptViewAbout").open=true;  // read before the press, not after it
   get("transcriptViewInstall").textContent=info.upgrade?"Install better speech models":"Install speech engine";
   get("transcriptViewStatus").textContent=statusText()+upgradeText();
-  get("transcriptTitle").textContent=title||get("title").textContent;
+  get("transcriptTitle").textContent=film?filmTitle:title||get("title").textContent;
   get("transcriptBegins").textContent=cues.length&&begins>=1?"Transcription started at "+clock(begins)+(info.state==="running"?"; the earlier part is read after the rest.":"."):"";
   for(const id of ["transcriptCopy","transcriptText","transcriptSrt"])get(id).disabled=!cues.length;
   const q=search.value.trim();
@@ -219,7 +227,7 @@ function draw(){
 function take(r){
   info=r;
   if(r.token){
-    if(r.token!==token){reset();token=r.token;title=get("title").textContent;names={};editing=""}
+    if(r.token!==token){reset();token=r.token;title=film?filmTitle:get("title").textContent;names={};editing=""}
     rename(r.names||{});
     if(r.from===cues.length)append(r.cues);
     begins=r.begins;covered=r.covered;complete=r.state==="finished";
@@ -229,7 +237,7 @@ const casting=()=>{const s=typeof shortcutState==="undefined"?null:shortcutState
 // Rows are rebuilt only when the set of speakers changes, so a name being typed is left alone.
 function drawNames(){
   const keys=[...talk.keys()].filter(key=>key!==null).sort((a,b)=>a-b);
-  get("transcriptNames").hidden=!info.can_control||!token||info.token!==token||!keys.length;
+  get("transcriptNames").hidden=film||!info.can_control||!token||info.token!==token||!keys.length;
   if(editing===String(keys))return;
   editing=String(keys);
   get("transcriptNameRows").replaceChildren(...keys.map(key=>{
@@ -251,7 +259,8 @@ async function poll(){
   try{
     do{
       again=false;
-      take(await post("/api/transcript",{op:"cues",token,since:cues.length}));
+      const asked=film,answer=await post("/api/transcript",{op:"cues",token,since:cues.length,...(asked?{film:asked}:{})});
+      if(asked===film)take(answer);else again=true;  // the view was opened for another film meanwhile
     }while(dialog.open&&(again||info.token&&cues.length<info.total&&info.cues.length));
     draw();
   }catch(error){get("transcriptViewStatus").textContent=error.message||"The transcript request failed."}
@@ -259,7 +268,7 @@ async function poll(){
 }
 async function control(op,extra){
   refusal="";
-  try{await post("/api/transcript",{op,...extra})}
+  try{await post("/api/transcript",{op,...extra,...(film&&op!=="install"?{film}:{})})}
   catch(error){refusal=error.message||"The transcript request failed."}
   draw();await poll();
 }
@@ -268,13 +277,17 @@ function save(data,kind){
   link.href=url;link.download=(title.replace(/[^\p{L}\p{N} ._-]+/gu," ").trim().slice(0,80)||"transcript")+"."+kind;
   dialog.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
 }
-get("transcriptOpen").addEventListener("click",()=>{
+function open(id,name){
+  if(id!==film){film=id;filmTitle=name;reset();token=0;info={};title="";names={};begins=0;picked=null;search.value=""}
   refusal="";following=true;editing="";get("transcriptCopyStatus").textContent="";get("transcriptFull").hidden=true;
+  dialog.closest?.("#dashboard")?.after(dialog);  // the dashboard shows one panel at a time, and Up Next is another
   dialog.showModal();draw();return poll();
-});
+}
+get("transcriptOpen").addEventListener("click",()=>open("",""));
+globalThis.scTranscript=open;
 get("transcriptViewStart").addEventListener("click",async()=>{
-  if(starting||!info.can_control||!casting()||!Number.isInteger(info.cast_session)||!startable())return;
-  starting=true;draw();try{await control("start_full",{cast_session:info.cast_session,...(otherSound()?{sound:picked}:{})})}finally{starting=false;draw()}
+  if(starting||!info.can_control||!film&&(!casting()||!Number.isInteger(info.cast_session))||!startable())return;
+  starting=true;draw();try{await control("start_full",{...(film?{}:{cast_session:info.cast_session}),...(otherSound()?{sound:picked}:{})})}finally{starting=false;draw()}
 });
 get("transcriptSound").addEventListener("change",()=>{picked=Number(get("transcriptSound").value);draw()});
 get("transcriptViewStop").addEventListener("click",()=>control("stop"));
@@ -305,7 +318,7 @@ get("transcriptResume").addEventListener("click",()=>{
 });
 setInterval(()=>{
   // The last known picture keeps the button's place until the first status arrives (#9787).
-  if(!get("playback")?.dataset?.stale){const open=get("transcriptOpen");open.hidden=!casting()&&!cues.length;open.disabled=false}
+  if(!get("playback")?.dataset?.stale){const open=get("transcriptOpen");open.hidden=!casting()&&(film!==""||!cues.length);open.disabled=false}
   return poll();
 },1000);
 })();""".replace("__COLOURS__", str(len(SPEAKER_COLOURS))).replace("__SC_SPEECH_SIZE__", speech_models.SUMMARY).replace(
@@ -317,6 +330,7 @@ DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeadin
 <p id="transcriptViewStatus" role="status"></p>
 <p id="transcriptViewEstimate" class="field-hint"></p>
 <p id="transcriptBegins" class="field-hint"></p>
+<p id="transcriptKept" class="field-hint"></p>
 """ + speech_models.about_html("transcriptViewAbout") + """
 <label id="transcriptSoundRow" hidden>Soundtrack to read <select id="transcriptSound"></select></label>
 <div class="actions"><button type="button" data-entry-action="true" id="transcriptViewInstall" hidden>Install speech engine</button>
