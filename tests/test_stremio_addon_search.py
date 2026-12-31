@@ -760,6 +760,8 @@ def test_a_titles_addon_and_two_stream_addons_ask_for_torrents_once_the_title_is
     ("Big Buck Bunny (2008)", "Big Buck Bunny", 1),
     ("tt1254207", "tt1254207", 1),
     ("Blade Runner 2049", "Blade Runner 2049 (2017)", 1),
+    ("matrix", "The Matrix (1999)", 1),
+    ("matrix", "The Matrix Reloaded (2003)", 0),
     # The catalogue's first answer, followed though it names something else.
     ("big buck bunny", "Bunny Hop (1999)", 0),
     ("Blade Runner 2049", "Blade Runner (1982)", 0),

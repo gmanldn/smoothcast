@@ -107,14 +107,29 @@ def title_identity_rank(query: object, title: object) -> int:
         actual = actual[:-1]
         if wanted == actual:
             return 1
-    if len(wanted) != len(actual):
-        return 0
-    differences = [(a, b) for a, b in zip(wanted, actual) if a != b]
+    differences = [(a, b) for a, b in zip(wanted, actual) if a != b] if len(wanted) == len(actual) else []
     if len(differences) == 1:
         a, b = differences[0]
         if term_matches(a, {b}):
             return 1
-    return 0
+    # Never compare with both years removed: "Title (1999)" is not "The Title (2003)".
+    return int(_same_name(query, title) or _same_name(split_year(query)[0], title)
+               or _same_name(query, re.sub(r"\W+(?:18|19|20)\d{2}\W*$", "", title)))
+
+
+def _spellings(text: str) -> list[list[str]]:
+    """A title's words as typed, without apostrophes, and with hyphenated words joined; no leading article."""
+    plain = re.sub(r"(?<=\w)['\u2019](?=\w)", "", text.casefold())
+    joined = re.sub(r"(?<=[^\W\d_])[-\u2010\u2011](?=\w)", "", plain)
+    found = [re.findall(r"[^\W_]+", value) for value in (text.casefold(), plain, joined)]
+    return [words[1:] if words[:1] in (["a"], ["an"], ["the"]) and set(words[1:]) - _FILLER else words
+            for words in found]
+
+
+def _same_name(query: str, title: str) -> bool:
+    """The whole name in another spelling: article, apostrophe, hyphen or one joined word. Never part of a name."""
+    return any(a == b or "".join(a) == "".join(b) and (a in _joined_once(b) or b in _joined_once(a))
+               for a in _spellings(query) for b in _spellings(title) if a and b)
 
 
 def _phrase(needle: list[str], haystack: list[str]) -> bool:
