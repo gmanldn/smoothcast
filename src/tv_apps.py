@@ -51,7 +51,12 @@ class TvApps:
         self.playback = tv_apps_playback.Playback(self)
         self.sessions = tv_apps_sessions.Sessions(self)
         self.auth.on_revoke.append(self.sessions.close_all)
-        self.server = tv_apps_http.TvAppsServer(address, router(), self)
+        try:
+            self.server = tv_apps_http.TvAppsServer(address, router(), self)
+        except OSError:                          # the port is taken: give the database back
+            self.playback.close()
+            self.store.close()
+            raise
         self.port = int(self.server.server_address[1])
 
     def start(self) -> None:

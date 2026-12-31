@@ -48,7 +48,8 @@ def room(store, tmp_path):
     def lines(_service, _request):
         return web.Response(chunks=iter([b"one", b"", b"two"]))
 
-    service = SimpleNamespace(auth=Auth(store, lambda _client, pin: pin == PIN, lambda: True))
+    rules = SimpleNamespace(pin_required=True)
+    service = SimpleNamespace(auth=Auth(store, lambda _client, pin: pin == PIN, lambda: rules.pin_required))
     server = web.TvAppsServer(("127.0.0.1", 0), table, service)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -62,7 +63,7 @@ def room(store, tmp_path):
         finally:
             link.close()
 
-    yield SimpleNamespace(call=call, auth=service.auth, film=film)
+    yield SimpleNamespace(call=call, auth=service.auth, film=film, rules=rules)
     server.shutdown()
     server.server_close()
     thread.join(5)
@@ -124,6 +125,17 @@ def test_only_home_addresses_are_served(room, host, allowed):
     assert web.host_allowed(host) is allowed
     if not allowed and host:
         assert room.call("GET", "/Users/Me", headers={"Host": host})[0] == 403
+
+
+@pytest.mark.parametrize(("origin", "pin", "status"), [
+    (None, "", 200), ("http://192.168.1.20:8096", "", 200),          # a native app, our own page
+    ("https://evil.example.com", PIN, 403),                          # a website, even one that knows the PIN
+    ("null", "", 401), ("file://", "", 401), ("null", PIN, 200)])    # could be either: the PIN decides
+def test_a_website_cannot_walk_into_a_room_without_a_pin(room, origin, pin, status):
+    room.rules.pin_required = False
+    headers = app() | ({"Origin": origin} if origin else {})
+    assert room.call("POST", "/Users/AuthenticateByName", headers=headers,
+                     body={"Username": "Ana", "Pw": pin})[0] == status
 
 
 def test_signing_everyone_out_ends_every_app(room):
