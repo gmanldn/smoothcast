@@ -20,6 +20,7 @@ import portal_plex_move as page
 import task_runtime
 import tv_apps_client
 import tv_apps_library
+import tv_apps_lists
 from plex_library_fixture import PlexFixture, home, install
 from tv_apps_store import Play, Store, user_id
 
@@ -144,6 +145,8 @@ def test_apps_that_are_open_hear_of_the_move_and_of_the_undo(room, host, plex, r
     house.service.library = SimpleNamespace(snapshot=lambda: tree, item=lambda one: tree.items.get(one))
     room.server.tv_apps = house.service
     names = {item.id: item.name for item in tree.items.values()}
+    heat, = plex.db.execute("SELECT id FROM metadata_items WHERE title = 'Heat'").fetchone()
+    plex.playlist("Friday", heat, account=77)
     links = {name: house.app(name, name).connect() for name in ("Owner", "Kid", "Visitor")}
     try:
         for link in links.values():
@@ -154,10 +157,13 @@ def test_apps_that_are_open_hear_of_the_move_and_of_the_undo(room, host, plex, r
                 for name in ("Owner", "Kid")}
         assert told["Owner"]["Heat"]["Played"] and told["Owner"]["Heat"]["IsFavorite"]
         assert told["Kid"]["The Wire"]["UnplayedItemCount"] == 1      # the series an episode belongs to
+        added, = links["Kid"].hear("LibraryChanged")["Data"]["ItemsAdded"]
+        assert [one.id for one in tv_apps_lists.saved(house.service.store, user_id("Kid"))] == [added]
         assert host.settled()["step"] == "idle"
         host.ask("undo")
         back = links["Owner"].hear("UserDataChanged")["Data"]["UserDataList"]
         assert {names[row["ItemId"]]: row["Played"] for row in back}["Heat"] is False
+        assert links["Kid"].hear("LibraryChanged")["Data"]["ItemsRemoved"] == [added]
         house.service.sessions.library_changed(added=["a" * 32])
         assert json.loads(links["Visitor"].read()[1])["MessageType"] == "LibraryChanged"     # and nothing before it
     finally:

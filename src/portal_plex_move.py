@@ -288,7 +288,7 @@ class Mover:
                 self._drop(move, "")
                 self._outcome = {"kind": "applied", "changed": receipt.changed, "preview": seen}
         if receipt is not None:
-            self._tell_apps(receipt.items)
+            self._tell_apps(receipt.items, receipt.lists)
 
     # -- undoing ---------------------------------------------------------
     def undo(self) -> dict[str, Any]:
@@ -312,10 +312,10 @@ class Mover:
         self._look_for_undo()
         with self._lock:
             self._undoing, self._outcome = False, outcome
-        self._tell_apps(done.get("items", {}))
+        self._tell_apps(done.get("items", {}), done.get("lists", {}))
 
     # -- shared ----------------------------------------------------------
-    def _tell_apps(self, items: Mapping[str, list[str]]) -> None:
+    def _tell_apps(self, items: Mapping[str, list[str]], lists: Mapping[str, Mapping[str, list[str]]]) -> None:
         """Apps that are open show the change at once. The move itself is already finished and safe."""
         service = getattr(self._server, "tv_apps", None)
         if service is None:
@@ -323,6 +323,8 @@ class Mover:
         try:
             for uid, ids in items.items():
                 service.sessions.user_data_changed(uid, ids)
+            for uid, changed in lists.items():          # a playlist is only its owner's business
+                service.sessions.library_changed(**changed, uid=uid or None)
         except Exception:  # noqa: BLE001 - an app that missed it shows the change when it next asks
             error_log.log(error_log.site_tag("other") + "TV apps could not be told about a move from Plex",
                           exc_info=True, code="runtime.background_job_failed")
