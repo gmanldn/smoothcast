@@ -1,6 +1,134 @@
 {
 "https://api.tvmaze.com/search/shows?q=b.i.g+hypnotise": [],
 "https://api.tvmaze.com/search/shows?q=big+hypnotise": [],
+"https://api.tvmaze.com/search/shows?q=Carter": [
+{
+"score": 0.8986956,
+"show": {
+"id": 36119,
+"name": "Carter",
+"premiered": "2018-05-15",
+"url": "https://www.tvmaze.com/shows/36119/carter",
+"externals": {
+"imdb": "tt7083006"
+},
+"averageRuntime": 60,
+"summary": "<p>When Harley Carter was a teenager, he experienced 15 minutes of fame when he solved the mystery of a serial killer plaguing his small town. Now, years later, Harley has become a famous Hollywood actor playing a grown-up version of what he actually was as a kid. And it's wearing on him. After an embarrassing public meltdown in Hollywood, Harley returns to his hometown to take a break but finds that he can't leave solving mysteries behind. Carter taps into his acting experience to become a real-life detective, partnering with (and reconnecting to) his childhood friends, no-nonsense police veteran Sam Shaw and witty, street-wise coffee truck owner, Dave Leigh.</p>"
+}
+},
+{
+"score": 0.6870805,
+"show": {
+"id": 1780,
+"name": "Finding Carter",
+"premiered": "2014-07-08",
+"url": "https://www.tvmaze.com/shows/1780/finding-carter",
+"externals": {
+"imdb": "tt3186138"
+},
+"averageRuntime": 60,
+"summary": "<p><b>Finding Carter</b> is a family drama that centers on Carter, a teenage girl who thinks she has the perfect life until one night after a police bust at a high school party she is told that the woman who she believes to be her biological mother actually abducted her as a toddler.</p>"
+}
+},
+{
+"score": 0.65284973,
+"show": {
+"id": 17418,
+"name": "Carter Country",
+"premiered": "1977-09-15",
+"url": "https://www.tvmaze.com/shows/17418/carter-country",
+"externals": {
+"imdb": "tt0075489"
+},
+"summary": "<p>The comic exploits of a redneck sheriff and his educated black deputy in a small Georgia town.</p>"
+}
+},
+{
+"score": 0.6009964,
+"show": {
+"id": 336,
+"name": "Marvel's Agent Carter",
+"premiered": "2015-01-06",
+"url": "https://www.tvmaze.com/shows/336/marvels-agent-carter",
+"externals": {
+"imdb": "tt3475734"
+},
+"averageRuntime": 60,
+"summary": "<p><b>Marvel's Agent Carter</b>, starring <i>Captain America's</i> Hayley Atwell, follows the story of Peggy Carter. It's 1946, and peace has dealt Peggy Carter a serious blow as she finds herself marginalized when the men return home from fighting abroad. Working for the covert SSR (Strategic Scientific Reserve), Peggy must balance doing administrative work and going on secret missions for Howard Stark all while trying to navigate life as a single woman in America, in the wake of losing the love of her life—Steve Rogers. Inspired by the feature films <i>Captain America: The First Avenger</i> and <i>Captain America: The Winter Soldier</i>, along with the short <i>Marvel One-Shot: Agent Carter</i>.</p>"
+}
+},
+{
+"score": 0.5437448,
+"show": {
+"id": 60400,
+"name": "Who is Erin Carter?",
+"premiered": "2023-08-24",
+"url": "https://www.tvmaze.com/shows/60400/who-is-erin-carter",
+"externals": {
+"imdb": "tt18075020"
+},
+"averageRuntime": 48,
+"summary": "<p>A British woman's tranquil life in Barcelona spirals out of control when an armed robbery at a supermarket exposes her secret... and violent past.</p>"
+}
+},
+{
+"score": 0.52362525,
+"show": {
+"id": 82206,
+"name": "The Carters: Hurts To Love You",
+"premiered": "2025-04-15",
+"url": "https://www.tvmaze.com/shows/82206/the-carters-hurts-to-love-you",
+"summary": "<p><b>The Carters</b> follows bona fide American teen heartthrobs, Nick and Aaron, who seemed to have it all, but behind their remarkable gifts was a family dealing with mental health struggles, drug addiction, and heartbreaking neglect. Their story is told by Aaron's twin sister, Angel, who unpacks the complicated family dynamics that led to the untimely deaths of three of the original five Carter kids as well as their father. The often enchanting but ultimately painful story of these engaging siblings begins in childhood as home movies reveal Nick and Aaron's undeniable and precocious talent. But fame and fortune were accompanied by rivalries, jealousies, and exploitation from those they relied on most, their parents. It is a sad and eye-opening tale shared by Angel and close family friends who also live in the spotlight including Melissa Joan Hart and Scout Willis. The film features exclusive interviews with those closest to the family, some who have never spoken out before.</p>"
+}
+},
+{
+"score": 0.49919355,
+"show": {
+"id": 76356,
+"name": "Fallen Idols: Nick and Aaron Carter",
+"premiered": "2024-05-27",
+"url": "https://www.tvmaze.com/shows/76356/fallen-idols-nick-and-aaron-carter",
+"averageRuntime": 60,
+"summary": "<p><b>Fallen Idols: Nick and Aaron Carter </b>delves into the lives of Nick and Aaron Carter. From their outsized fame in the late 1990s and early 2000s to their headline-making struggles in recent years, the docuseries pulls back the curtain on the fraught dynamic of the Carter family and the dark side of such an abrupt rise to fame. At its core, Fallen Idols explores the accusations of sexual assault against Nick Carter by three women, while also diving into his brother, Aaron Carter's, struggles with mental health and substance abuse - and the rift that occurred after Aaron decided to support his brother's accusers.</p>"
+}
+},
+{
+"score": 0.45620567,
+"show": {
+"id": 13708,
+"name": "I Heart Nick Carter",
+"premiered": "2014-09-10",
+"url": "https://www.tvmaze.com/shows/13708/i-heart-nick-carter",
+"externals": {
+"imdb": "tt3994148"
+},
+"averageRuntime": 30,
+"summary": "<p>This series follows the lives of engaged couple Backstreet Boys member Nick Carter and fitness competitor Lauren Kitt on their journey to the big day. Along the way dealing with management, family issues, and figuring out married life.</p>"
+}
+},
+{
+"score": 0.43144888,
+"show": {
+"id": 11399,
+"name": "Home Grown Makeover with Frederique and Carter",
+"premiered": "2016-01-09",
+"url": "https://www.tvmaze.com/shows/11399/home-grown-makeover-with-frederique-and-carter",
+"averageRuntime": 30,
+"summary": "<p>FYI's new original series, <b>Home Grown Makeover with Frederique and Carter</b> takes people in greenery-deprived living spaces and provides flower and plant solutions to remedy various home issues by crafting creative, custom flower and plant designs and builds. Ten half-hour episodes begin premiering on Saturday, January 9 at 11am and 11:30am with back-to-back original episodes. In each episode, Frederique and Carter meet the dweller(s); learn of the desires for change and then brainstorm flower and plant solutions, including custom builds that will help solve a problem the home or apartment residents are facing. From new parents who need an updated living room and dining room for their expanding family, incorporating their favorite flower, the Lily, in honor of their soon-to-be-born daughter, to a couple in need of a kitchen make-over, complete with an herb garden, viewers will learn how to bring the outside inside and incorporate flowers and plants into their homes.</p><p>Frederique van der Wal, entrepreneur, supermodel and international beauty icon is founder of Frederique's Choice, (www.frederiqueschoice.com) a premium lifestyle ecommerce and content brand centered on flowers. She is passionate about healthy living, green living and the transformative power of flowers and plants in the living space. Frederique and TV personality, skilled craftsman and carpenter, Carter Oosterhouse, form a team with the skill and creativity to refresh any kind of living space they encounter.</p>"
+}
+},
+{
+"score": 0.42949122,
+"show": {
+"id": 11452,
+"name": "The Obsession of Carter Andrews",
+"premiered": "2013-12-30",
+"url": "https://www.tvmaze.com/shows/11452/the-obsession-of-carter-andrews",
+"averageRuntime": 30,
+"summary": "<p>Carter Andrews is not into fishing for recreation, money, fame or records. He is into fishing because he has no choice. He is the victim of an all-consuming obsession---one that has him on the water 300 days a year, from Panama to the Snake River; the Louisiana Gulf Coast to Russia. The power of his obsession is strong enough to reverberate through incredible television stories and even social media, where fans can participate with him. Watch <b>The Obsession of Carter Andrews</b>, and see for yourself how driven one man can be.</p>"
+}
+}
+],
 "https://api.tvmaze.com/search/shows?q=dogma": [
 {
 "score": 0.6532427,
