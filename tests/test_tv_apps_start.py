@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import paths
+import settings
 import task_runtime
 import tv_apps
 
@@ -31,18 +32,15 @@ def answers(port):
         return None
 
 
-@pytest.mark.parametrize(("cfg", "env"), [({}, {}), ({"tv_apps": "yes"}, {}),
-                                          ({"tv_apps": True}, {"SMOOTHCAST_TV_APPS": "0"})])
-def test_nothing_listens_and_nothing_is_saved_until_the_host_turns_it_on(hosted, tmp_path, cfg, env):
-    hosted.host.cfg.update(cfg)
-    assert tv_apps.attach(hosted, env) is None
-    assert list(tmp_path.iterdir()) == []
+@pytest.mark.parametrize(("cfg", "env", "wanted"), [
+    ({}, {}, False), ({"tv_apps": "yes"}, {}, False), ({"tv_apps": True}, {}, True),
+    ({"tv_apps": True}, {"SMOOTHCAST_TV_APPS": "0"}, False), ({}, {"SMOOTHCAST_TV_APPS": "1"}, True)])
+def test_off_until_the_host_turns_it_on(cfg, env, wanted):
+    assert settings.tv_apps_wanted(cfg, env) is wanted
 
 
-@pytest.mark.parametrize(("cfg", "env"), [({"tv_apps": True}, {}), ({}, {"SMOOTHCAST_TV_APPS": "1"})])
-def test_it_answers_when_on_and_stops_with_the_room(hosted, cfg, env):
-    hosted.host.cfg.update(cfg)
-    service = tv_apps.attach(hosted, env | {"SMOOTHCAST_TV_APPS_PORT": "0"})
+def test_it_answers_when_on_and_stops_with_the_room(hosted):
+    service = tv_apps.attach(hosted, {"SMOOTHCAST_TV_APPS_PORT": "0"})
     assert answers(service.port) == 404
     service.close()
     assert answers(service.port) is None
@@ -52,5 +50,5 @@ def test_a_busy_port_leaves_the_room_alone(hosted):
     with socket.socket() as taken:
         taken.bind(("127.0.0.1", 0))
         taken.listen()
-        env = {"SMOOTHCAST_TV_APPS": "1", "SMOOTHCAST_TV_APPS_PORT": str(taken.getsockname()[1])}
+        env = {"SMOOTHCAST_TV_APPS_PORT": str(taken.getsockname()[1])}
         assert tv_apps.attach(hosted, env) is None

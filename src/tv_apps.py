@@ -76,15 +76,10 @@ class TvApps:
 
 
 def attach(hosted: Any, env: Mapping[str, str]) -> TvApps | None:
-    """Start beside the room in *hosted* when the host (or the environment) asks; else None.
+    """Start beside the room in *hosted*, which has checked ``settings.tv_apps_wanted``.
 
-    A busy port or an unreadable database must never stop the room, so failures are logged.
+    A busy port or an unreadable database must never stop the room: it is logged, and None returned.
     """
-    wanted = env.get("SMOOTHCAST_TV_APPS", "").strip()
-    if wanted not in ("0", "1"):
-        wanted = "1" if settings.PortalSettings.from_config(hosted.host.cfg).tv_apps else "0"
-    if wanted != "1":
-        return None
     room = hosted.server
     port = env.get("SMOOTHCAST_TV_APPS_PORT", "").strip()
     try:
