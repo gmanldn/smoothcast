@@ -55,6 +55,16 @@ assert.equal(sing((t,want)=>want,{shift:3}).percent,0);       // the old melody,
 """)
 
 
+def test_a_line_without_its_own_time_is_not_judged_and_does_not_shorten_the_line_before():
+    _check_node(r"""
+const words=[{t:1,end:4,text:"one"},{t:2,end:9,text:"somewhere",loose:true},{t:6,end:9,text:"three"}],song={hop,hz:Array(500).fill(220)},found=singLines(words,0,song);
+assert.deepEqual(found.map(row=>row.text),["one","somewhere","three"]);
+assert.ok(found[0].to*hop>4);assert.equal(found[1].notes,0);
+const marks=new Int8Array(500).fill(100);
+assert.deepEqual(singScore(found,marks,song).lines.map(line=>line.percent),[100,null,100]);
+""")
+
+
 def test_vibrato_and_sliding_into_a_note_are_not_punished():
     _check_node(r"""
 assert.ok(sing((t,want)=>want*2**(80*Math.sin(2*Math.PI*5.5*t)/1200)).percent>=95);
