@@ -372,8 +372,8 @@ def keep_cache_beside(folder: str) -> None:
     Must run before ``faster_whisper`` is imported: the hub reads these then.
     """
     cache = pathlib.Path(folder).resolve().parent / "speech-hub"
-    os.environ.update(HF_HOME=str(cache), HF_HUB_CACHE=str(cache / "hub"),
-                      HF_XET_CACHE=str(cache / "xet"))
+    os.environ.update(HF_HOME=str(cache), HF_HUB_CACHE=str(cache / "hub"), HF_XET_CACHE=str(cache / "xet"),
+                      HF_HUB_DISABLE_XET="1")  # that path writes a file only at its end: no progress to show
 
 
 def main(argv: list[str]) -> int:
