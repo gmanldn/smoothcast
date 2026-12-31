@@ -109,6 +109,18 @@ const simultaneous=parseKaraokeLrc("[00:01.000]<00:01.000>One <00:01.000>two <00
 near(karaokeCadence(simultaneous,1.5,0).progress,.75);
 assert.equal(karaokeCadence([],1,0),null);
 assert.equal(karaokeCadence(cadence,NaN,0),null);
+// A word fills over the time the lyrics give it, and all at once when they do not say.
+near(karaokeWordLasts(cadence[0],0),.4);near(karaokeWordLasts(cadence[0],1),1);
+assert.equal(karaokeWordLasts(cadence[0],2),0);
+assert.equal(karaokeWordLasts(gap[0],0),0);                       // five seconds to the next word is not one word
+near(karaokeWordLasts({words:[{t:1,end:4,text:"held"}]},0),3);
+// Music is only said where it is known: before the first line and after a line whose end is given.
+assert.deepEqual(karaokeBreak(cadence,0),{quiet:true,wait:1});
+assert.deepEqual(karaokeBreak(cadence,6),{quiet:false,wait:0});
+const ended=[{t:1,end:2,text:"One",words:[]},{t:10,text:"",words:[]},{t:12,text:"Two",words:[]}];
+assert.deepEqual(karaokeBreak(ended,2.2),{quiet:false,wait:0});
+assert.deepEqual(karaokeBreak(ended,4),{quiet:true,wait:8});
+assert.deepEqual(karaokeBreak(ended,30),{quiet:false,wait:0});
 
 
 """

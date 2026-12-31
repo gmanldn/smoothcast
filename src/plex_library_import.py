@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import datetime
 import json
+import re
 import secrets
 import sqlite3
 import tempfile
@@ -33,6 +34,7 @@ import tv_apps_library
 import tv_apps_store
 from plex_library_db import PlexLibraryError, Seen
 from plex_library_match import House, Match, Place, twins
+from tv_apps_lists import HouseList
 from tv_apps_store import Play, Store
 
 FAVOURITE_RATING = 10.0                         # five stars, and Plex's own heart on a song
@@ -49,6 +51,7 @@ SCHEMA = (
     " name TEXT NOT NULL, entries TEXT NOT NULL, said TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS plex_imports (id TEXT PRIMARY KEY, at REAL NOT NULL, changes BLOB NOT NULL)",
 )
+_ITEM_ID = re.compile(r"[0-9a-f]{32}")
 SHOWN = ("plays", "lists")                      # what a person would call a change
 KEYS = {"users": ("id",), "plays": ("user_id", "item"), "plex_seen": ("user_id", "item"), "lists": ("id",)}
 
@@ -86,16 +89,6 @@ class Fact:
     match: Match
 
 
-@dataclass(frozen=True)
-class HouseList:
-    """A playlist or collection as this house keeps it."""
-    id: str                                     # 32 lower-case hex digits, as every item id
-    user_id: str                                # whose playlist; "" for a collection, which everybody sees
-    kind: str                                   # Playlist | BoxSet
-    name: str
-    entries: tuple[str, ...]                    # Item.saved_as: a file's content key, or a series' id
-
-
 @dataclass
 class Plan:
     report: dict[str, Any]
@@ -113,6 +106,8 @@ class Receipt:
     at: float
     changed: int
     store: Store = field(repr=False)
+    items: dict[str, list[str]] = field(default_factory=dict, repr=False)      # user id -> the apps' ids of what changed
+    lists: dict[str, dict[str, list[str]]] = field(default_factory=dict, repr=False)     # the same for lists
 
 
 # -- planning ------------------------------------------------------------
@@ -156,7 +151,7 @@ def plan(source: Path | str, library: Any, store: Store, *, people: Mapping[str,
     _plan_lists(result, found, finder, by_account)
     result.people = {uid: name for uid, name in chosen.items()
                      if incoming.get(uid) or any(one.user_id == uid for one in result.lists)}
-    codes = Counter(match.code or "matched" for item, match in finder.guids.values() if item.kind not in NO_FILE)
+    codes = Counter(match.lost or "matched" for item, match in finder.guids.values() if item.kind not in NO_FILE)
     report["items"] = {"exported": sum(codes.values()), "matched": codes["matched"], "ambiguous": codes["unclear"],
                        "unmatched": codes["absent"] + codes["different"]}
     if not found.seen:
@@ -165,8 +160,6 @@ def plan(source: Path | str, library: Any, store: Store, *, people: Mapping[str,
     if report["out"]["ratings"] > report["out"]["favourites"]:
         report["notes"].append("Ratings are saved, but the TV apps do not show them yet: 10 out of 10 shows as a "
                                "favourite, and those below 10 are only kept.")
-    if result.lists:
-        report["notes"].append("Playlists and collections are saved, but the TV apps do not show them yet.")
     for key in ("in", "out", "how"):
         report[key] = dict(report[key])
     return result
@@ -194,7 +187,7 @@ class _Finder:
         """A guid can be in several Plex libraries; its files are all of theirs."""
         items = self._found.by_guid.get(guid)
         if not items:
-            return plex.Item(0, guid, 0, gone=True), Match(code="absent", why="Plex no longer has it and kept only its id")
+            return plex.Item(0, guid, 0, gone=True), Match(lost="absent", why="Plex no longer has it and kept only its id")
         results = [self.item(item) for item in items]
         places = {place.key: place for result in results for place in result.places}
         best = next((r for r in results if r.places), results[0])
@@ -211,7 +204,7 @@ class _Finder:
         """The one series here that holds this series' episodes; never one that merely shares its name."""
         keys = {place.key for leaf in self._leaves(item) for place in self.item(leaf).places}
         if not keys:
-            return Match(code="absent", why="none of its episodes are here" if item.kind in (plex.SHOW, plex.SEASON)
+            return Match(lost="absent", why="none of its episodes are here" if item.kind in (plex.SHOW, plex.SEASON)
                          else "none of its songs are here")
         if self._shelves is None:
             self._shelves = _shelves(self._library)
@@ -222,7 +215,7 @@ class _Finder:
         else:
             ids = {getattr(one, _ABOVE[item.kind]) for one in here}
         if len(ids - {""}) != 1:
-            return Match(code="unclear" if here else "hidden", why=f"its files are in {len(ids)} different places here"
+            return Match(lost="unclear" if here else "hidden", why=f"its files are in {len(ids)} different places here"
                          if here else "its folder is not shared with the TV apps")
         return Match((Place(ids.pop()),), "episodes")
 
@@ -405,7 +398,7 @@ def _lost(fact: Fact, amounts: dict[str, int], incoming: dict[str, Incoming], af
         return amounts, "absent", "a rating of a playlist or collection has no place here"
     places = fact.match.places
     if not places:
-        return amounts, fact.match.code, fact.match.why
+        return amounts, fact.match.lost, fact.match.why
     plays = [after.get(place.key) or Play(place.key) for place in places]
     said = [incoming.get(place.key, Incoming()) for place in places]
     lost, reasons = {}, []
@@ -462,12 +455,12 @@ def _plan_list(made: Plan, found: plex.PlexLibrary, finder: _Finder, one: plex.I
     arrived = 0
     for number in one.members:
         item = found.items.get(number)
-        match = finder.item(item) if item else Match(code="absent", why="Plex no longer has it")
+        match = finder.item(item) if item else Match(lost="absent", why="Plex no longer has it")
         if match.places:
             entries += _first_version(match.places)
             arrived += 1
         else:
-            lose({f"{what}_items": 1}, item.name if item else "An item", match.code, match.why)
+            lose({f"{what}_items": 1}, item.name if item else "An item", match.lost, match.why)
     if not entries:
         return lose({f"{what}s": 1}, one.name, "absent", "nothing in it is here")
     uid = person.get("id", "")
@@ -506,15 +499,6 @@ def _kept_lists(db: sqlite3.Connection) -> dict[str, dict[str, str]]:
         return {}
     return {number: dict(zip(columns, row)) for number, *row in
             db.execute(f"SELECT id,{','.join(columns)} FROM lists")}
-
-
-def lists(store: Store, uid: str) -> list[HouseList]:
-    """This person's playlists and the house's collections, by name."""
-    with store.transaction(write=False) as db:
-        kept = _kept_lists(db)
-    return sorted((HouseList(number, row["user_id"], row["kind"], row["name"], tuple(json.loads(row["entries"])))
-                   for number, row in kept.items() if row["user_id"] in ("", uid)),
-                  key=lambda one: (one.kind, one.name.casefold(), one.id))
 
 
 def _date(at: float) -> str | None:
@@ -558,6 +542,7 @@ def apply(made: Plan) -> Receipt:
             if not changes:
                 raise _Nothing
             _write(db, changes)
+            receipt.items, receipt.lists = _app_ids(changes), _app_lists(changes)
             receipt.changed = sum(table in SHOWN for table, *_rest in changes)
             text = json.dumps({"changed": receipt.changed, "names": made.names, "people": made.people,
                                "changes": changes}, separators=(",", ":"))
@@ -605,6 +590,24 @@ def _changes(made: Plan, db: sqlite3.Connection, now: float) -> list[Change]:
     return changes
 
 
+def _app_ids(changes: Iterable[Any]) -> dict[str, list[str]]:
+    """Whose items changed, by the ids the TV apps use, so that apps already open can be told."""
+    found: dict[str, list[str]] = defaultdict(list)
+    for table, key, *_rest in changes:
+        if table == "plays":                    # a series is kept under its own id, a file under its content key
+            found[key[0]].append(key[1] if _ITEM_ID.fullmatch(key[1]) else tv_apps_library.file_id(key[1]))
+    return dict(found)
+
+
+def _app_lists(changes: Iterable[Any], *, undone: bool = False) -> dict[str, dict[str, list[str]]]:
+    """Whose lists came or went ("" is everybody), for the same reason."""
+    found: dict[str, dict[str, list[str]]] = defaultdict(lambda: {"added": [], "removed": []})
+    for table, key, before, after in changes:
+        if table == "lists":
+            found[after["user_id"]]["removed" if undone and before is None else "added"].append(key[0])
+    return dict(found)
+
+
 def _columns(play: Play) -> dict[str, Any]:
     return {"position": float(play.position), "played": int(play.played), "count": play.count,
             "favourite": int(play.favourite), "last": play.last, "audio": play.audio, "subtitle": play.subtitle}
@@ -639,23 +642,25 @@ def receipts(store: Store) -> list[Receipt]:
 def undo(receipt: Receipt) -> dict[str, Any]:
     """Put back what the import changed. Records changed again since are newer, so they stay and are named."""
     if not receipt.id:
-        return {"restored": 0, "kept": []}
+        return {"restored": 0, "kept": [], "items": {}, "lists": {}}
     with _transaction(receipt.store) as db:
         row = db.execute("SELECT changes FROM plex_imports WHERE id=?", (receipt.id,)).fetchone() \
             if _has_table(db, "plex_imports") else None
         if row is None:
             raise PlexLibraryError("That import was already undone, or is too old to undo")
         journal = json.loads(zlib.decompress(row[0]))
-        restored, kept = 0, []
+        restored, kept, back = 0, [], []
         for table, key, before, after in reversed(journal["changes"]):
             done = _restore(db, table, key, before, after)
             restored += done and table in SHOWN
+            if done:
+                back.append((table, key, before, after))
             if not done and table in SHOWN:
                 uid = key[0] if table == "plays" else after["user_id"]
                 kept.append({"person": journal["people"].get(uid, ""),
                              "name": journal["names"].get(key[-1]) or after.get("name", "")})
         db.execute("DELETE FROM plex_imports WHERE id=?", (receipt.id,))
-    return {"restored": restored, "kept": kept}
+    return {"restored": restored, "kept": kept, "items": _app_ids(back), "lists": _app_lists(back, undone=True)}
 
 
 def _restore(db: sqlite3.Connection, table: str, key: list, before: dict | None, after: dict) -> bool:

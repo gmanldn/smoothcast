@@ -85,7 +85,7 @@ def test_a_film_that_is_gone_says_so(films, tmp_path):
 
 
 def row(name, language="", **kind):
-    return {"id": name, "language": language, "default": False, "forced": False, "beside": False, "text": True, **kind}
+    return {"id": name, "language": language, "default": False, "forced": False, "beside": False, "kind": "text", **kind}
 
 
 @pytest.mark.parametrize("rows, mode, preferred, first", [
@@ -97,7 +97,9 @@ def row(name, language="", **kind):
     ([row("marked", "eng", default=True), row("file", "fra", beside=True)], "auto", ("en",), "marked"),
     ([row("marked", "eng", default=True), row("file", "fra", beside=True)], "embedded", (), "marked"),
     ([row("marked", "eng", default=True), row("file", "fra", beside=True)], "off", ("en",), ""),
-    ([row("picture", "eng", default=True, text=False)], "auto", (), ""),
+    ([row("unreadable", "eng", default=True, kind="")], "auto", (), ""),
+    ([row("picture", "eng", default=True, kind="picture")], "auto", (), "picture"),
+    ([row("picture", "eng", kind="picture"), row("words", "eng")], "auto", ("en",), "words"),
     ([], "auto", ("en",), ""),
 ])
 def test_what_shows_before_anyone_chooses(rows, mode, preferred, first):
@@ -114,3 +116,10 @@ def test_a_closed_room_reads_no_more_films():
     assert service.subtitles() is service.subtitles()
     service.close()
     assert service.subtitles() is None
+
+
+def test_webvtt_keeps_simple_marks_and_makes_everything_else_harmless():
+    rows = [[0.0, 1.5, "<i>Up</i> & <img src=x>", 1], [3661.25, 3662.0, "two\nlines", 0]]
+    assert film_subtitles.webvtt(rows) == (
+        "WEBVTT\n\n00:00:00.000 --> 00:00:01.500 line:0\n<i>Up</i> &amp; &lt;img src=x&gt;\n"
+        "\n01:01:01.250 --> 01:01:02.000\ntwo\nlines\n")

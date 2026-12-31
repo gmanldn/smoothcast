@@ -392,14 +392,16 @@ def test_a_song_is_prepared_from_the_page_and_its_lyrics_come_up_by_themselves(s
       csrf = "token"; screenId = "abcdef01"; current = {item: "one", seq: 4};
       globalThis.asked = [];
       globalThis.view = {state: "missing", download_mb: 600, licences: "MIT", can_control: true, waiting: 0};
-      const lyrics = {state: "candidate", item: "one", play_seq: 4, revision: "sha256:r", delay: null, document: {
+      globalThis.found = {state: "missing", item: "one", play_seq: 4};
+      globalThis.made = {state: "candidate", item: "one", play_seq: 4, revision: "sha256:r", delay: null, document: {
         recording: "sha256:x", source: "aligned", kind: "word", checked: true,
         lines: [{t: 0, end: 5, text: "Ho ho", words: [{t: 0, text: "Ho "}, {t: 1, text: "ho"}]}]}};
       api = async (method, path, body) => {
         asked.push([method, path, body && body.op].join(" "));
-        return path.includes("/lyrics") ? lyrics : view;
+        return path.includes("/lyrics") ? found : view;
       };
     }""")
+    page.click("#karaokeOpen")
     page.click("#karaokePrepare")
     text = page.locator("#karaokeWorkText")
     text.filter(has_text="one-time download of about 600 MB. MIT").wait_for()
@@ -417,10 +419,22 @@ def test_a_song_is_prepared_from_the_page_and_its_lyrics_come_up_by_themselves(s
     text.filter(has_text="Finding when each word is sung… 42 %").wait_for()
     assert page.locator("#karaokeWorkBar").evaluate("bar => bar.value") == 0.42
     assert page.locator("#karaokeWorkStop").is_visible()
-    page.evaluate("view = {...view, song: {state: 'done', result: {outcome: 'partly'}}}")
+    page.locator("#karaokeStatus", has_text="No lyrics beside this song").wait_for()  # it looked first
+    page.evaluate("found = made; view = {...view, song: {state: 'done', result: {outcome: 'partly'}}}")
     text.filter(has_text="not sure when every line is sung").wait_for()
+    page.locator("#karaokeLine", has_text="Ho ho").wait_for()
+    assert "POST /api/screens/preparation start" in page.evaluate("asked")
+    # Made earlier: opening the panel shows them, unless other lyrics are on show already.
+    page.evaluate("view = {...view, song: {state: 'done', result: {outcome: 'word', heard: true}}}; asked.length = 0")
+    page.click("#karaokePrepare")
+    page.click("#karaokePrepare")
+    text.filter(has_text="wrote the words down by ear").wait_for()
+    assert not [call for call in page.evaluate("asked") if "/lyrics" in call]
+    page.click("#karaokeClear")
+    page.evaluate("view = {...view, song: undefined}")  # and a restart has forgotten what it did
+    page.click("#karaokePrepare")
+    page.click("#karaokePrepare")
     page.locator("#karaokeLine", has_text="Ho ho").wait_for()
     asked = page.evaluate("asked")
     context.close()
-    assert "POST /api/screens/preparation start" in asked
     assert asked[-1].startswith("GET /api/screens/abcdef01/lyrics?item=one&play_seq=4")

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import threading
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
@@ -39,7 +40,7 @@ class DaemonLinks:
                  provider_factory: Callable | None = None,
                  prepare: Callable | None = None,
                  spawn: Callable[[str, Callable[[], None]], None] = _start_thread,
-                 log: Callable[[str], object] = print,
+                 log: Callable[[str], object] = partial(print, flush=True),  # a pipe would hold it until exit
                  playback: Callable[[], object] = lambda: None) -> None:
         self.server = server
         self.root = Path(uploads_root) / "link-acquisitions"
@@ -112,12 +113,17 @@ class DaemonLinks:
         if not provider.kinds and not metadata:
             return
         if prepare is None:
-            from functools import partial
             from link_setup import prepare_room
             prepare = partial(prepare_room, metadata=metadata)
 
         def work() -> None:
             try:
+                if "magnet" in provider.kinds:
+                    # Every automatic update restarts the room, so this repeats until repaired (#9905).
+                    import link_diagnostics
+                    notice = link_diagnostics.download_tools_notice()
+                    if notice:
+                        self._report("SmoothCast: " + notice)
                 _ok, message = prepare(provider)
                 self._report("SmoothCast external search: " + message)
                 self._publish()

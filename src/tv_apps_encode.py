@@ -6,6 +6,7 @@ computer forgot the play. Copying is always preferred; what must be made is made
 from __future__ import annotations
 
 import bisect
+import contextlib
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from types import SimpleNamespace
 import hdr_tonemap
 import media_tools
 import tv_apps_decide as decide
+import tv_apps_media
 from tv_apps_media import Media, Track
 
 COPY_SECONDS, ENCODE_SECONDS = 6.0, 3.0         # the reference server's segment lengths
@@ -61,6 +63,8 @@ def make_plan(media: Media, ask: Callable[[str], str], *, keyframes: Callable[[M
         or media.track(media.source.get("DefaultAudioStreamIndex"), "Audio")
     burn = media.track(_whole(ask("SubtitleStreamIndex"), -1), "Subtitle") \
         if ask("SubtitleMethod").lower() in ("encode", "") and video else None
+    if burn and burn.beside and not burn.beside.is_file():
+        burn = None                             # taken away while the film plays: go on without it
     keep_audio, sound = _sound(audio, ask, container)
     if unbroken and _rewinds(burn):
         keep_audio = False                      # copied sound cannot be cut where the picture starts
@@ -264,17 +268,20 @@ def _rewinds(burn: Track | None) -> bool:
     return burn is not None and not burn.text and burn.beside is None
 
 
-def _late(path: Path) -> list[str]:
-    """FFmpeg counts a .sup file from its first picture (``-start_at_zero``): put back what that takes away."""
-    with open(path, "rb") as film:
-        head = film.read(6)
-    return ["-itsoffset", f"{int.from_bytes(head[2:], 'big') / 90000:.6f}"] if head[:2] == b"PG" else []
+def _pictures(path: Path) -> list[str]:
+    """FFmpeg's words for opening a file of picture subtitles, its times counted as the film's are."""
+    late: list[str] = []
+    if path.suffix.lower() == ".idx":
+        late = ["-sub_name", str(tv_apps_media.vobsub_pictures(path) or path.with_suffix(".sub"))]
+    else:                                       # -start_at_zero counts it from its first picture: put that back
+        with contextlib.suppress(OSError), open(path, "rb") as film:
+            late = ["-itsoffset", f"{int.from_bytes(film.read(6)[2:], 'big') / 90000:.6f}"]
+    return [*late, "-protocol_whitelist", "file,pipe", "-i", "file:" + str(path)]
 
 
 def _open(media: Media, seek: float, threads: int, burn: Track | None = None) -> list[str]:
     # A file of pictures is read from its start: it is small, has no index, and one may be up for minutes.
-    beside = [*_late(burn.beside), "-protocol_whitelist", "file,pipe", "-i", "file:" + str(burn.beside)] \
-        if burn and burn.beside and not burn.text else []
+    beside = _pictures(burn.beside) if burn and burn.beside and not burn.text else []
     return [media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist",
             "file,pipe", *(["-ss", f"{seek + lead(media):.6f}"] if seek > 0 else []), "-copyts", "-start_at_zero", "-threads",
             str(threads), "-i", "file:" + str(media.path), *beside, "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn"]

@@ -133,6 +133,7 @@ SETTING_WHY: dict[str, str] = {
     "notifications": "you want a record of finished, failed or offline events to look back on.",
     "show_cover_art": "you want album art on the Live pane and the TV.",
     "portal_screens": "phones and TVs in the house should act as screens or speakers.",
+    "portal_https": "phones should sing into karaoke, or you want the room's traffic encrypted.",
     "tv_apps": "a TV has a Jellyfin app you would like to browse and play this library with.",
     "house_pin_enabled": "people you do not trust share your Wi-Fi.",
     "portal_link_youtube": "you want to add authorised YouTube links from the browser.",
@@ -557,6 +558,14 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "default": False,
         "apply_timing": "Applies after a room restart.",
     },
+    "portal_https": {
+        "group": "Shared room",
+        "title": "Also serve the room over HTTPS",
+        "description": "Lets phones use their microphone for karaoke. Needs a certificate your devices already trust; "
+                       "the plain address keeps working.",
+        "kind": "boolean", "default": False,
+        "apply_timing": "Applies after a room restart.",
+    },
     "house_pin_enabled": {
         "group": "Shared room",
         "title": "Require a house PIN to join",
@@ -712,7 +721,7 @@ WITHHELD_CONTROLS: dict[str, HostControl] = {
 # admission. Every other catalogue key is a shared media/appearance control that
 # a later guest-readable route may expose; tests keep this list exhaustive.
 HOST_ADMIN_KEYS: frozenset[str] = frozenset({
-    "portal_port", "hls_port", "house_pin_enabled", "portal_screens", "tv_apps",
+    "portal_port", "hls_port", "house_pin_enabled", "portal_screens", "tv_apps", "portal_https",
     "portal_link_youtube", "portal_link_magnet",
     "mesh_remote_acquisition", "mesh_accept_acquisition", "mesh_cache_gb", "mesh_backups",
     "cache_cap_mb", "auto_shutdown", "lower_ffmpeg_priority",
@@ -1018,6 +1027,7 @@ SETTINGS_JUMP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Room and receivers", ("roomAccessPanel", "roomLockPanel", "hostReceiversPanel")),
     ("Torrent sources and trackers", ("magnetSettingsPanel",)),
     ("Online film discovery", ("tmdbPanel",)),
+    ("Media servers in this home", ("mediaServersPanel",)),
     ("Maintenance and diagnostics", ("hostMaintenance", "hostTransfer")),
     ("Kept on the computer", ("hostLocalSettings",)),
 )

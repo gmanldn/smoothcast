@@ -213,6 +213,22 @@ def brightness(data):
     return {round(float(at), 2): float(value) for at, value in re.findall(r"pts_time:([\d.]+)\n.*?YMAX=([\d.]+)", told)}
 
 
+def drawn_at(data, width=160):
+    """Left, top, right and bottom of what is bright in the first picture."""
+    told = subprocess.run(["ffmpeg", "-v", "error", "-i", "-", "-frames:v", "1", "-vf", "format=gray", "-an", "-f", "rawvideo", "-"],
+                          input=data, capture_output=True, check=True, timeout=30).stdout
+    spots = [divmod(at, width) for at, light in enumerate(told) if light > 128]
+    return spots and (min(x for _, x in spots), spots[0][0], max(x for _, x in spots), spots[-1][0])
+
+
+@pytest.mark.parametrize("name, codec, place", [("inside", "pgssub", (40, 60, 99, 75)), ("disc", "dvdsub", (40, 60, 99, 75)),
+                                                ("disc", "dvbsub", (40, 60, 99, 75)), ("files", "pgssub fra", (40, 60, 99, 75)),
+                                                ("files", "dvdsub eng", (40, 60, 99, 75)), ("files", "pgssub ita", (50, 77, 94, 89))])
+def test_pictures_are_drawn_where_the_disc_puts_them(films, name, codec, place):  # noqa: F811
+    _, url = start(films, name, "ts", "http", SubtitleStreamIndex=number(films, name, *codec.split()), StartTimeTicks=90_000_000)
+    assert drawn_at(films.call("GET", url, token="")[2]) == pytest.approx(place, abs=2)
+
+
 @pytest.mark.parametrize("name, codec, shown", [("inside", "subrip", (8, 12.5)), ("inside", "ass", (8, 12)), ("inside", "pgssub", (8, 12)),
                                                 ("text", "mov_text", (8, 12.5)), ("beside", "webvtt", None), ("beside", "subrip", (8, 12.5)),
                                                 ("disc", "dvdsub", (8, 12)), ("disc", "dvbsub", (8, 12)), ("air", "dvbsub", (8, 12)),
@@ -263,6 +279,44 @@ def test_blu_ray_pictures_go_as_a_file_to_apps_that_draw_them(films):  # noqa: F
     assert ask(films, "files", number(films, "files", "dvdsub", "eng"), "0/Stream.vtt")[0] == 400
 
 
+@pytest.mark.parametrize("index, pictures", [("loud.idx", "loud.SUB"), ("loud.IDX", "loud.sub")])
+def test_a_vobsub_pair_is_read_however_its_names_are_capitalised(films, index, pictures):  # noqa: F811
+    made = [films.clips / "loud.mp4", films.clips / index, films.clips / pictures]
+    for path, source in zip(made, ("files.mp4", "files.idx", "files.sub")):
+        shutil.copy(films.clips / source, path)
+    try:
+        films.add(made[0])
+        _, url = start(films, "loud", "ts", "http", SubtitleStreamIndex=number(films, "loud", "dvdsub", "eng"), StartTimeTicks=90_000_000)
+        assert drawn_at(films.call("GET", url, token="")[2]) == (40, 60, 99, 75)
+    finally:
+        for path in made:
+            path.unlink()
+
+
+@pytest.mark.parametrize("listed", [False, True])
+@pytest.mark.parametrize("suffix", [".sup", ".srt"])
+def test_a_subtitle_file_taken_away_leaves_the_film_playing(films, monkeypatch, listed, suffix):  # noqa: F811
+    made = [films.clips / "short.mp4", films.clips / f"short{suffix}"]
+    for path, source in zip(made, ("files.mp4", "files.it.sup" if suffix == ".sup" else "styled.en.srt")):
+        shutil.copy(films.clips / source, path)
+    films.add(made[0])
+    try:
+        assert ask(films, "short", 0, f"0/Stream.{'pgssub' if suffix == '.sup' else 'vtt'}")[0] == 200
+        _, whole = start(films, "short", SubtitleStreamIndex=0)
+        _, single = start(films, "short", "ts", "http", SubtitleStreamIndex=0, StartTimeTicks=90_000_000)
+        if listed:                              # it goes between the listing of the folder and the reading
+            monkeypatch.setattr(tv_apps_media, "sidecars", lambda _film: [made[1]])
+        made[1].unlink()
+        assert ask(films, "short", 0, f"0/Stream.{'pgssub' if suffix == '.sup' else 'vtt'}")[0] == 404
+        head, links, _lengths = playlist(films, whole)
+        assert max(brightness(fetch(films, head) + fetch(films, links[3])).values()) < 40
+        status, _, data = films.call("GET", single, token="")
+        assert status == 200 and max(brightness(data).values()) < 40
+    finally:
+        for path in made:
+            path.unlink(missing_ok=True)
+
+
 def test_files_of_pictures_beside_the_film_are_listed(films, tmp_path):  # noqa: F811
     tracks = [t for t in tv_apps_media.media(films.service, films.items["files"]).tracks if t.kind == "Subtitle"]
     assert [(t.codec, t.info["Language"], t.info["IsForced"], t.info["IsDefault"]) for t in tracks] == [
@@ -293,3 +347,15 @@ def test_chapters_are_kept_from_the_probe(films, tmp_path):  # noqa: F811
     ffmpeg("-i", films.clips / "beside.mp4", "-i", words, "-map_metadata", 1, "-c", "copy", tmp_path / "marked.mkv")
     found = tv_apps_media._probe(tmp_path / "marked.mkv")["chapters"]
     assert [(float(c["start_time"]), c["tags"]["title"]) for c in found] == [(0.0, "One"), (5.0, "Two")]
+
+
+@pytest.mark.parametrize("when", [2, 8])
+def test_blu_ray_pictures_inside_a_transport_stream_keep_their_time(films, tmp_path, when):  # noqa: F811
+    pgs(tmp_path / "a.sup", when, when + 4)
+    disc = tmp_path / "Disc.m2ts"
+    ffmpeg("-f", "lavfi", "-i", "color=black:s=160x90:r=24:d=20", "-f", "lavfi", "-i", "sine=d=20:r=48000", "-itsoffset", when,
+           "-i", tmp_path / "a.sup", "-map", 0, "-map", 1, "-map", 2, "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "ac3",
+           "-c:s", "copy", "-f", "mpegts", "-mpegts_m2ts_mode", 1, disc)
+    films.add(disc)
+    status, _, data = ask(films, "Disc", number(films, "Disc", "pgssub"), "0/Stream.pgssub")
+    assert status == 200 and int.from_bytes(data[2:6], "big") / 90000 == pytest.approx(when, abs=0.05)

@@ -142,19 +142,20 @@ def listen(samples, folder: Path, report) -> list[str]:
 def _die_with_parent() -> None:
     while sys.stdin.read(1):
         pass
-    os._exit(0)
+    os._exit(1)
 
 
 def main(argv: list[str]) -> int:
     os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
     try:
+        runtime = task_runtime.shared()
         if argv[:1] == ["--download"]:
+            runtime.spawn_daemon("karaoke-parent", runtime.scope(), lambda _scope: _die_with_parent())
             subtitle_transcribe.keep_cache_beside(argv[1])
             download(Path(argv[1]))
             return 0
         order = json.loads(sys.stdin.readline())  # written by SmoothCast itself
-        runtime = task_runtime.shared()
         runtime.spawn_daemon("karaoke-parent", runtime.scope(), lambda _scope: _die_with_parent())
         if hasattr(os, "nice"):
             os.nice(10)  # playback and its encoder come first

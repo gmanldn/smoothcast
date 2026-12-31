@@ -63,7 +63,16 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
     """The standalone screen page. ``client_schema`` and ``client_build`` are the room's
     current page identity: joining is a browser write, and the room refuses browser
     writes that do not say which build they came from."""
+    import portal_screen_sing  # first use: keep these off the start-up import path
+    import portal_screen_song
     return (_SCREEN_HTML.replace("/*KARAOKE_JS*/\n", portal_screen_karaoke_js.KARAOKE_JS)
+            .replace("/*KARAOKE_CSS*/\n", portal_screen_karaoke_js.CSS + portal_screen_sing.CSS)
+            .replace("<!--KARAOKE_VIEW-->", portal_screen_karaoke_js.VIEW)
+            .replace("<!--KARAOKE_OPEN-->", portal_screen_karaoke_js.OPEN)
+            .replace("<!--KARAOKE_PANEL-->", portal_screen_karaoke_js.PANEL)
+            .replace("<!--SING_LANE-->", portal_screen_sing.LANE)
+            .replace("<!--SING_PANEL-->", portal_screen_sing.PANEL)
+            .replace("<!--SONG_PANEL-->", portal_screen_song.PANEL)
             .replace("<!--PREPARE_PANEL-->", portal_screen_prepare_js.PANEL)
             .replace("/*PREPARE_CSS*/\n", portal_screen_prepare_js.CSS)
             .replace("/*PREPARE_JS*/\n", portal_screen_prepare_js.PREPARE_JS)
@@ -79,7 +88,8 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
             .replace("__SC_SCREEN_START_BRAND__", smoothcast_assets.brand_svg("scScreenStart"))
             .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
             .replace("/*STANDALONE_BUTTONS*/", STANDALONE_BUTTON_CSS)
-            .replace("</body></html>", portal_screen_captions.PART + "</body></html>")).encode("utf-8")
+            .replace("<!--SING_CARD-->", portal_screen_sing.CARD)
+            .replace("</body></html>", portal_screen_song.SCRIPT + portal_screen_sing.SCRIPT + portal_screen_captions.PART + "</body></html>")).encode("utf-8")
 
 
 def panel_html() -> str:
@@ -148,23 +158,8 @@ video{width:100%;height:100%;object-fit:contain;background:rgb(0,0,0)}
 @keyframes eq{50%{height:100%}}
 @media(prefers-reduced-motion:reduce){.bars i,.dot{animation:none}}
 html[__SC_MOTION_ATTR__] .bars i,html[__SC_MOTION_ATTR__] .dot{animation:none}
-#karaokeView{position:absolute;inset:auto 5% 24%;display:grid;justify-items:center;gap:var(--sc-space-sm);pointer-events:none;text-align:center}
-#karaokeView p{margin:0;max-width:100%;overflow-wrap:anywhere;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-sm) var(--sc-space-lg)}
-#karaokeLine{font-size:clamp(1.4rem,5vw,3.6rem);font-weight:800;line-height:1.25}
-#karaokeNext{font-size:clamp(1rem,2.6vw,1.8rem);opacity:.85}
-#karaokeLine .sung{color:var(--accent);text-decoration:underline;text-underline-offset:.12em}
-#karaokeCadence{width:min(100%,42rem);box-sizing:border-box;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs) var(--sc-space-lg);text-align:center}
-#karaokeCadenceRail{height:34px;position:relative;margin:0 10px 2px;border-bottom:2px solid var(--media-text)}
-#karaokeBall{position:absolute;left:var(--cadence-x,0%);bottom:0;width:18px;height:18px;border:2px solid var(--media-text);border-radius:50%;background:var(--accent);transform:translate(-50%,var(--cadence-y,0px));box-shadow:0 0 9px var(--accent)}
-#karaokeCadenceLabel{font-size:.75rem;font-variant-numeric:tabular-nums}
-@media(prefers-reduced-motion:reduce){#karaokeBall{transform:translate(-50%,0)}}
-html[__SC_MOTION_ATTR__] #karaokeBall{transform:translate(-50%,0)}
-#karaokeControls{display:flex;align-items:center;gap:var(--sc-space-xs);flex-wrap:wrap;justify-content:flex-end}
-#karaokePitchView{position:absolute;inset:16% 5% auto;text-align:center;pointer-events:none}
-#karaokePitchView output{display:inline-block;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs) var(--sc-space-lg);font-size:clamp(1rem,3vw,1.8rem);font-variant-numeric:tabular-nums}
-#karaokePitchGuide{width:6rem;max-width:100%;font:inherit}
+/*KARAOKE_CSS*/
 /*PREPARE_CSS*/
-#karaokeStatus{font-size:.85rem;background:var(--media-surface);color:var(--media-text);padding:var(--sc-space-xs)}
 #hud{position:absolute;left:0;right:0;bottom:0;padding:var(--sc-space-lg) max(var(--sc-space-xl),env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(var(--sc-space-xl),env(safe-area-inset-left));background:var(--media-surface);color:var(--media-text);transition:opacity .3s}
 #hud.hide{opacity:0;pointer-events:none}
 #hud .title{font-size:1.15rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -220,10 +215,10 @@ a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 
 <div id="player" hidden><video id="video" playsinline preload="auto"></video>
 <div id="audioArt" hidden><div class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><p class="big" id="audioTitle"></p></div>
-<div id="karaokePitchView" hidden><output id="karaokePitchReadout" aria-label="Estimated live vocal pitch"></output></div><div id="karaokeView" hidden aria-label="Karaoke lyrics"><div id="karaokeCadence" hidden><div id="karaokeCadenceRail" aria-hidden="true"><i id="karaokeBall"></i></div><span id="karaokeCadenceLabel">Lyric timing guide</span></div><p id="karaokeLine"></p><p id="karaokeNext"></p></div>
+<!--KARAOKE_VIEW-->
 <div id="banner" role="status" aria-live="polite" hidden></div>
-<div id="tools"><button class="ghost" id="karaokeLoad" type="button" title="Load a timed LRC lyric file on this screen only">Karaoke…</button><button class="ghost" id="karaokeFind" type="button" title="Look beside this song and inside its file for lyrics; playback continues">Find lyrics</button><!--PREPARE_PANEL--><input type="file" id="karaokeFile" accept=".lrc,text/plain" hidden>
-<div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeAlign" type="button" title="Align the next displayed lyric to this exact playback position (within five seconds)">Align next line</button><button class="ghost" id="karaokeSave" type="button" title="Download a separate LRC copy with the corrected line and word timings">Save timing…</button><button class="ghost" id="karaokeCadenceToggle" type="button" aria-pressed="true" title="Show or hide the lyric timing ball; word timing is used only when supplied in the lyric file">Timing ball</button><button class="ghost" id="karaokeReset" type="button" title="Restore the timing from the lyric file">Reset timing</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="karaokePitchToggle" type="button" title="Use this browser’s microphone for local pitch analysis only; no recording or monitoring">Pitch tuner…</button><label id="karaokePitchReference" hidden>Guide Hz <input id="karaokePitchGuide" type="number" min="75" max="1000" step="0.1" placeholder="Auto note" title="Optional fixed reference frequency, not the song melody"></label><span id="karaokePitchStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
+<div id="tools"><!--KARAOKE_OPEN--><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
+<!--KARAOKE_PANEL--><!--SING_CARD-->
 <div id="hud"><div class="title" id="hudTitle"></div><div class="bar"><i id="hudBar"></i></div>
 <div class="meta"><span id="hudState"></span><span id="hudTime"></span></div></div></div>
 
@@ -305,6 +300,7 @@ async function loop(){
       if(failures){failures=0;banner("");if(!current)setSlate(READY,"ok")}
       if(d.resync){seq=d.resync.from;stopPlayback()}
       for(const o of d.orders){if(o.seq>seq){seq=o.seq;apply(o)}}
+      globalThis.scSongOrder?.(d.karaoke);
       slateLayout(d.queue_empty)
     }catch(err){
       if(err.status===401||err.status===403){polling=false;return relogin()}
@@ -375,6 +371,7 @@ function report(force,ack){
   slot.lastReport=now;slot.lastState=s;slot.ended=s==="ended";
   const body={state:s,position:position(),duration:(current&&current.duration)||(isFinite(video.duration)&&!transcoded?video.duration:0),volume:Math.round(video.volume*100),play_seq:playSeq};
   if(s==="error")body.error=errorText();
+  const song=globalThis.scSongReport?.();if(song)body.karaoke=song;
   if(s==="ended"||s==="error"){
     // A terminal transition supersedes progress but must reach the room
     // in order, even when a previous POST is still waiting for a reply.
@@ -529,6 +526,9 @@ _PANEL_HTML = r"""
 #screensList .state-error{color:var(--danger)}
 #screensList li[aria-busy="true"] button{cursor:wait}
 #screensList button[aria-disabled="true"]{opacity:.65}
+#screensList .screen-song{grid-column:1/-1;width:100%}
+#screensList .screen-song .queue-actions{align-items:center;margin-bottom:var(--sc-space-xs)}
+#screensList .screen-song output{flex:2 1 auto;text-align:center}
 #tvCodeForm{margin-top:var(--sc-space-lg)}
 #tvCodeForm .queue-actions{align-items:center;justify-content:flex-start}
 #tvCode{width:9em;min-height:44px;letter-spacing:.15em}
@@ -540,7 +540,7 @@ _PANEL_HTML = r"""
 <form id="tvCodeForm" hidden><h3>Sign in a Jellyfin app</h3>
 <p id="tvCodeHelp">On the TV, open the Jellyfin app, choose this room and then Quick Connect. Type the six digits it shows. The app signs in as you. It then appears in the list above and can play queue items that are in your shared library folders.</p>
 <p id="tvCodeWaiting" class="muted"></p>
-<label for="tvCode">Quick Connect code</label><div class="queue-actions"><input id="tvCode" inputmode="numeric" autocomplete="off" maxlength="11" required aria-describedby="tvCodeHelp"><button type="submit" class="secondary tiny">Sign in this TV</button></div>
+<label for="tvCode">Quick Connect code</label><div class="queue-actions"><input id="tvCode" inputmode="numeric" autocomplete="off" maxlength="11" required aria-describedby="tvCodeHelp"><button id="tvCodeSend" type="submit" class="secondary tiny">Sign in this TV</button></div>
 <p id="tvCodeMsg" role="status" aria-live="polite"></p></form>
 <details class="help"><summary>How to use and control browser screens</summary><div class="help-body"><p><strong>Set up a screen:</strong> open the screen page on the device that will play sound or video, join with a name and the House PIN if required, then choose Start screen on that device.</p><p><strong>Choose from queue</strong> selects an item already in Up Next. <strong>Play</strong> starts it on that individual screen, not the main room TV. Pause, Resume and Stop affect only the named screen.</p><p>If a screen is not responding, controls remain unavailable until it reconnects. Add new media using the room's Find or Add files sections first.</p></div></details>
 <p id="screensMsg" class="muted" role="status" aria-live="polite"></p></section>
@@ -575,7 +575,56 @@ _PANEL_HTML = r"""
       })()]);
       if(owns())msg.textContent=name+": command received; checking its state.";
     }catch(err){if(owns())msg.textContent=err.message||"No confirmation. Check the screen state before trying again."}
-    finally{clearTimeout(timer);if(pendingScreenCommands.get(key)===command){pendingScreenCommands.delete(key);refreshScreenPending(key)}}
+    finally{clearTimeout(timer);if(pendingScreenCommands.get(key)===command){pendingScreenCommands.delete(key);refreshScreenPending(key);sendSong(key)}}
+  }
+  // A remote for the song on a screen. The screen says what it can change (sc.karaoke.can).
+  const KARAOKE={
+    words:{least:-5,most:5,step:.25,usual:0,labels:["Words sooner","Words later"],say:v=>v?Math.abs(v)+" s "+(v>0?"later":"sooner"):"Words as written"},
+    speed:{least:.5,most:1.5,step:.05,usual:1,labels:["Slower","Faster"],say:v=>v===1?"Normal speed":Math.round(100*v)+" % speed"},
+    key:{least:-6,most:6,step:1,usual:0,labels:["Lower key","Higher key"],say:v=>v?Math.abs(v)+(Math.abs(v)===1?" semitone ":" semitones ")+(v>0?"higher":"lower"):"Own key"},
+    voice:{least:0,most:100,step:20,usual:100,labels:["Quieter singer","Louder singer"],say:v=>"Singer "+v+" %"}};
+  const wishes=new Map();      // presses not sent yet: the newest value of each setting counts
+  const sent=new Map();        // sent, but not yet in what the room says: a next press goes on from there
+  function sendSong(key){
+    const wish=wishes.get(key);
+    if(!wish||pendingScreenCommands.get(key)?.session===csrf)return;
+    wishes.delete(key);sent.set(key,{at:Date.now(),values:{...sent.get(key)?.values,...wish}});void send(key,{action:"karaoke",value:wish});
+  }
+  const songValue=(key,name)=>wishes.get(key)?.[name]??sent.get(key)?.values[name]??screenById.get(key)?.karaoke?.[name]??KARAOKE[name].usual;
+  function makeSong(key){
+    const box=el("details","help screen-song"),row=el("div","queue-actions"),again=el("button","secondary tiny","Start again"),next=el("button","secondary tiny","Next song");
+    again.type=next.type="button";
+    again.addEventListener("click",()=>void send(key,{action:"seek",value:0}));
+    next.addEventListener("click",()=>{const after=songAfter(key);if(after)void send(key,{action:"play",item:String(after.id),follow:true})});
+    row.append(again,next);box.append(el("summary","","Song controls"),row);
+    for(const [name,rule] of Object.entries(KARAOKE)){
+      const group=el("div","queue-actions"),shown=el("output");group.dataset.setting=name;group.setAttribute("role","group");
+      const press=(label,by)=>{
+        const button=el("button","secondary tiny",label);button.type="button";
+        button.addEventListener("click",()=>{
+          const value=Math.min(rule.most,Math.max(rule.least,Math.round(100*(songValue(key,name)+by))/100));
+          wishes.set(key,{...wishes.get(key),[name]:value});shown.textContent=rule.say(value);sendSong(key);
+        });
+        return button;
+      };
+      group.append(press(rule.labels[0],-rule.step),shown,press(rule.labels[1],rule.step));box.append(group);
+    }
+    return box;
+  }
+  function songAfter(key){const at=items.findIndex(q=>String(q.id)===screenById.get(key)?.item);return at<0?null:items[at+1]||null}
+  function updateSong(box,sc){
+    const key=String(sc.id),can=sc.karaoke?.can;
+    box.hidden=!sc.ready||!sc.item||!can;if(box.hidden)return;
+    const last=sent.get(key);
+    if(last&&(Date.now()-last.at>4000||Object.entries(last.values).every(([name,value])=>sc.karaoke[name]===value)))sent.delete(key);
+    const [,row,...groups]=box.children;
+    row.children[0].setAttribute("aria-label","Start again on "+sc.name);
+    row.children[1].disabled=!songAfter(key);row.children[1].setAttribute("aria-label","Play the next song on "+sc.name);
+    for(const group of groups){
+      const name=group.dataset.setting,rule=KARAOKE[name];group.hidden=!can.includes(name);
+      group.setAttribute("aria-label",rule.labels.join(" or ")+" on "+sc.name);
+      const text=rule.say(songValue(key,name));if(group.children[1].textContent!==text)group.children[1].textContent=text;
+    }
   }
   function updateScreenPlayButton(play,pick,ready){play.disabled=!ready||!pick.value}
   const label={idle:"Ready",loading:"Loading",playing:"Playing",paused:"Paused",buffering:"Buffering",ended:"Finished",error:"Problem"};
@@ -616,7 +665,7 @@ _PANEL_HTML = r"""
       const current=screenById.get(key);
       if(current?.ready&&current.item)void send(key,{action:"stop"});
     });
-    actions.append(pick,play,toggle,stop);li.append(box,actions);
+    actions.append(pick,play,toggle,stop);li.append(box,actions,makeSong(key));
     return li;
   }
   function updateScreenRow(li,sc){
@@ -647,6 +696,7 @@ _PANEL_HTML = r"""
     stop.setAttribute("aria-label","Stop playback on "+sc.name);
     stop.disabled=!sc.item||!sc.ready;
     markScreenPending(li,key);
+    if(li.children[2])updateSong(li.children[2],sc);
   }
   window.scRenderScreens=function(s){
     const screens=Array.isArray(s.screens)?s.screens:[];items=Array.isArray(s.queue)?s.queue:[];

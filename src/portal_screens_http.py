@@ -22,7 +22,6 @@ import portal_local_preview_http
 import portal_screen_page
 import portal_screens
 import portal_routing
-import task_runtime
 
 _SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command|lyrics|music))?$")
 _PREPARATION_ROUTE = "/api/screens/preparation"
@@ -72,14 +71,8 @@ def attach(server) -> None:
     server.local_renditions = portal_local_preview_http.Renditions()
     server.local_progressive = portal_local_preview_http.Progressive()
     if (paths.data_dir() / "karaoke" / "jobs.json").is_file():  # songs a restart interrupted
-        runtime = task_runtime.shared()
-        runtime.spawn_daemon("karaoke-resume", runtime.scope(), lambda _scope: _resume(server),
-                             thread_name="sc-karaoke-resume")
-
-
-def _resume(server) -> None:
-    import portal_screen_preparation
-    portal_screen_preparation.preparer(server, _songs(server))
+        import portal_screen_preparation
+        portal_screen_preparation.resume(server, _songs)
 
 
 def _room_url(server) -> str:
@@ -96,8 +89,23 @@ def _room_url(server) -> str:
     return f"http://{ip}:{port}/"
 
 
-def _invite_addresses(server) -> dict:
+def _secure_url(server) -> str | None:
+    """The room's HTTPS address (#340) while it is served, else None."""
+    secure = getattr(server, "secure", None)
+    return secure.state()["url"] if secure is not None else None
+
+
+def _invite_url(handler) -> str:
+    """What this page's QR encodes: a page opened over HTTPS invites others to HTTPS."""
+    server = handler.server
+    return (handler._secure() and _secure_url(server)) or _room_url(server)
+
+
+def _invite_addresses(server, *, over_https: bool = False) -> dict:
     """Current shareable addresses; a loopback-only room cannot invite LAN guests."""
+    secure = _secure_url(server)
+    if secure and over_https:
+        return {"url": secure, "direct_url": None, "secure_url": secure}
     ip, port = server.server_address[:2]
     direct = f"http://{ip}:{port}/"
     url = _room_url(server)
@@ -107,22 +115,23 @@ def _invite_addresses(server) -> dict:
         lan = False
     # A real named entry is only established by LAN presence, never by Host input.
     return {"url": url if lan or (url != direct and portal_join.is_join_url(url)) else None,
-            "direct_url": direct if lan else None}
+            "direct_url": direct if lan else None, **({"secure_url": secure} if secure else {}),
+            **({"local_url": server.local_url} if getattr(server, "local_url", None) else {})}
 
 
 def route(handler, method: str, path: str) -> bool:
     if path == "/join-info.json" and method == "GET":
-        handler._send(200, _invite_addresses(handler.server))
+        handler._send(200, _invite_addresses(handler.server, over_https=handler._secure()))
         return True
     if path == "/join-qr.png" and method == "GET":
         # The QR and copy link must use the same snapshot. Never encode client input.
-        url = _room_url(handler.server)
+        url = _invite_url(handler)
         expected = parse_qs(urlsplit(handler.path).query, keep_blank_values=True).get("url")
         if expected is not None and expected != [url]:
             handler._error(409, "Room address changed; refresh the invitation")
             return True
         try:
-            png = portal_join.qr_png(url)
+            png = (portal_join.draw_qr if url == _secure_url(handler.server) else portal_join.qr_png)(url)
         except (ValueError, ImportError):
             handler._error(503, "Room join QR unavailable on this network")
         else:
@@ -158,8 +167,12 @@ def route(handler, method: str, path: str) -> bool:
                  method=method, path=path, csrf=method == "POST")
         return True
     if path == _PREPARATION_ROUTE and method in {"GET", "POST"}:
-        _guarded(handler, lambda: _preparation(handler, method), method=method, path=path,
+        _guarded(handler, lambda: _singing(handler, method), method=method, path=path,
                  csrf=method == "POST")
+        return True
+    if path == "/api/subtitles/text" and method == "POST":
+        import portal_film_subtitles  # first use: keep it off the start-up import path
+        _guarded(handler, lambda: portal_film_subtitles.loaded(handler), method=method, path=path, csrf=True)
         return True
     match = _SCREEN_ROUTE.fullmatch(path)
     if match is not None:
@@ -167,7 +180,7 @@ def route(handler, method: str, path: str) -> bool:
         if verb == "poll" and method == "GET":
             _guarded(handler, lambda: _poll(handler, screen_id), method=method, path=path)
         elif verb == "music" and method == "GET":
-            _guarded(handler, lambda: _music(handler, screen_id), method=method, path=path)
+            _guarded(handler, lambda: _singing(handler, method, screen_id), method=method, path=path)
         elif verb == "lyrics" and method == "GET":
             _guarded(handler, lambda: _lyrics(handler, screen_id), method=method, path=path)
         elif verb == "lyrics" and method == "POST":
@@ -380,14 +393,6 @@ def _lyrics(handler, screen_id: str) -> None:
     handler._send(200, {"ok": True, "item": item, "play_seq": generation, **result})
 
 
-def _music(handler, screen_id: str) -> None:
-    """The loaded song without its voice, for a singer who wants the voice quieter."""
-    path = _songs(handler.server).music(_asked_song(handler, screen_id)[2])
-    _prepare_stream(handler)
-    with portal_media.stream_slot():
-        portal_media.serve_direct(handler, path, "audio/mp4", write_headers=_media_headers(handler))
-
-
 def _move_lyrics(handler, screen_id: str) -> None:
     """Keep the timing somebody corrected, for this exact recording and these exact lines."""
     body = handler._body()
@@ -400,9 +405,9 @@ def _move_lyrics(handler, screen_id: str) -> None:
     handler._send(200, {"ok": True})
 
 
-def _preparation(handler, method: str) -> None:
+def _singing(handler, method: str, screen_id: str = "") -> None:
     import portal_screen_preparation  # first use, like _songs
-    portal_screen_preparation.respond(handler, method, songs=_songs, key=_key, rows=_queue_rows, resolve=_resolve)
+    portal_screen_preparation.answer(handler, method, screen_id, sys.modules[__name__])
 
 
 def _advance(handler, screen_id: str, finished: str, expected_play_seq: int) -> None:

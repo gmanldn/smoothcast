@@ -1,4 +1,6 @@
-"""``/api/screens/preparation``: make a song ready for singing, started by the host only (#10196)."""
+"""``/api/screens/preparation``: make a song ready for singing, started by the host only (#10196).
+
+Also answers a screen's ``music``: its loaded song without the voice."""
 from __future__ import annotations
 
 import threading
@@ -6,11 +8,11 @@ from urllib.parse import parse_qs, urlsplit
 
 import portal_media
 import portal_screens
+import task_runtime
 
 HOST_ONLY = "Only the SmoothCast computer can prepare songs"
 MAX_SONGS = 100
 SOUND = (".mp3", ".flac", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".wma", ".aif", ".aiff", ".ape", ".wv")
-
 
 _making = threading.Lock()
 
@@ -22,6 +24,25 @@ def preparer(server, songs):
             import karaoke_prepare
             server.preparer = karaoke_prepare.Preparer(songs, closing=server.stopping)
         return server.preparer
+
+
+def resume(server, songs) -> None:
+    """Go on, in the background, with the songs a restart interrupted."""
+    runtime = task_runtime.shared()
+    runtime.spawn_daemon("karaoke-resume", runtime.scope(), lambda _scope: preparer(server, songs(server)),
+                         thread_name="sc-karaoke-resume")
+
+
+def answer(handler, method: str, screen_id: str, screens) -> None:
+    """``screens`` is ``portal_screens_http``, whose helpers know the room's screens and queue."""
+    if screen_id:
+        path = screens._songs(handler.server).music(screens._asked_song(handler, screen_id)[2])
+        screens._prepare_stream(handler)
+        with portal_media.stream_slot():
+            portal_media.serve_direct(handler, path, "audio/mp4", write_headers=screens._media_headers(handler))
+        return
+    respond(handler, method, songs=screens._songs, key=screens._key, rows=screens._queue_rows,
+            resolve=screens._resolve)
 
 
 def respond(handler, method: str, *, songs, key, rows, resolve) -> None:

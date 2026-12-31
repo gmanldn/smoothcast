@@ -2,17 +2,25 @@
 from __future__ import annotations
 
 import subprocess
+import time
 
 import pytest
 
 import media_tools
 from browser_journeys import OPT_IN, SKIP_REASON, chromium
 from test_portal_screens_http import PIN, Rig
+from test_subtitle_pictures import HEAD, line
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser, pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 
 ENGLISH = "1\n00:00:02,000 --> 00:00:04,000\n<i>First</i> <img src=x> 2 < 3\n\n2\n00:00:06,000 --> 00:00:08,000\nSecond\nline\n\n"
 HEBREW = "1\n00:00:02,000 --> 00:00:04,000\nשלום עולם!\n\n"
+STYLED = (HEAD + line(2, 4, r"{\an7\pos(5,5)\1c&H00FFFF&}SIGN") + line(6, 8, "low")).encode()
+# What drawn subtitles put on the picture: how many dots in the upper and the lower half, and whether the upper ones are yellow.
+DRAWN = """()=>{const c=document.querySelector('.caption-picture');if(c.hidden)return null;
+  const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data,half=d.length/2;let up=0,low=0,yellow=0;
+  for(let i=0;i<d.length;i+=4)if(d[i+3]>128){if(i<half){up++;if(d[i]>200&&d[i+1]>200&&d[i+2]<60)yellow++}else low++}
+  return [up>200,low>200,yellow>200]}"""
 SHOWN = "[...document.querySelectorAll('#captionView p')].map(p=>p.innerText)"
 
 
@@ -40,14 +48,15 @@ def screen(tmp_path, film):
             page.locator("#slate").wait_for()
             cookie, csrf = rig.login("Host")
 
-            def play(name, **beside):
+            def play(name, choices=2, **beside):
                 item = rig.add(name, film)
                 for tags, text in beside.items():
-                    (tmp_path / name).with_suffix(f".{tags}.srt").write_bytes(text)
+                    ending = "ass" if text is STYLED else "srt"
+                    (tmp_path / name).with_suffix(f".{tags}.{ending}").write_bytes(text)
                 _status, listed = rig.json("GET", "/api/screens", cookie=cookie)
                 rig.request("POST", f"/api/screens/{listed['screens'][0]['id']}/command", {"action": "play", "item": item},
                             cookie=cookie, csrf=csrf)
-                page.wait_for_function("name=>current?.title===name&&video.readyState>1&&captionTrack.options.length>1", arg=name)
+                page.wait_for_function("([name,n])=>current?.title===name&&video.readyState>1&&captionTrack.options.length>=n", arg=[name, choices])
                 page.evaluate("video.pause()")
 
             def at(seconds):
@@ -90,10 +99,27 @@ def test_a_choice_is_kept_for_the_next_film_and_off_stays_off(screen):
     assert screen.at(7) == []
 
 
+def test_nothing_of_the_last_film_can_be_picked_while_the_next_list_is_on_its_way(screen):
+    screen.play("One.webm", en=ENGLISH.encode(), fr=ENGLISH.encode())
+    held = []
+    screen.route("**/api/media/*subtitles=list*", lambda route: held.append(route))
+    screen.play("Two.webm", choices=1, en=ENGLISH.encode())
+    screen.wait_for_function("()=>captionTrack.disabled&&captionTrack.options.length===1")
+    deadline = time.monotonic() + 15
+    while not held and time.monotonic() < deadline:
+        screen.evaluate("() => new Promise(requestAnimationFrame)")
+    held.pop().continue_()
+    screen.unroute("**/api/media/*subtitles=list*")
+    screen.wait_for_function("()=>!captionTrack.disabled&&captionTrack.options.length===2")
+    assert screen.at(7) == ["Second\nline"]
+
+
 def test_wrong_letters_can_be_put_right_from_the_panel(screen):
     screen.play("One.webm", ru=HEBREW.encode("cp1255"))               # says Russian, is Hebrew
-    assert screen.at(3) != ["שלום עולם!"]
     screen.locator("#captionOpen").click()
+    screen.locator("#captionEncoding").select_option(label="Cyrillic (Windows)")
+    screen.wait_for_function("()=>captionStatus.textContent===''")
+    assert screen.at(3) not in ([], ["שלום עולם!"])
     screen.locator("#captionEncoding").select_option(label="Hebrew")
     screen.wait_for_function("()=>captionStatus.textContent===''&&document.querySelector('#captionView p')?.innerText==='שלום עולם!'")
     assert screen.evaluate("getComputedStyle(document.querySelector('#captionView p')).direction") == "rtl"
@@ -118,3 +144,20 @@ def test_words_never_lie_on_the_lyrics_or_the_controls(screen, width, height):
     top, bottom = sung["words"]
     assert 0 <= top < bottom <= sung["high"]
     assert bottom <= sung["lyrics"][0] or top >= sung["lyrics"][1]
+
+
+def test_styled_subtitles_keep_their_places_and_colours_or_become_plain_words(screen):
+    screen.play("One.webm", en=STYLED)
+    drawn = lambda want: screen.wait_for_function("want=>JSON.stringify((" + DRAWN + ")())===want", arg=want)  # noqa: E731
+    screen.at(3)
+    drawn("[true,false,true]")
+    assert screen.at(5) == [] and screen.evaluate(DRAWN) is None
+    screen.at(7)
+    drawn("[false,true,false]")
+    screen.evaluate("wake()")
+    screen.wait_for_function("""()=>document.querySelector('.caption-picture').getBoundingClientRect().bottom<innerHeight""")    # out of the way
+    screen.locator("#captionOpen").click()
+    assert not screen.locator("#captionSize").is_visible()
+    screen.locator("#captionDrawer").select_option("here")
+    screen.wait_for_function("()=>document.querySelector('#captionView p')?.innerText==='low'")
+    assert screen.evaluate(DRAWN) is None and screen.locator("#captionSize").is_visible()

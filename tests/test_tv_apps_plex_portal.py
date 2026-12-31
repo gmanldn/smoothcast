@@ -8,6 +8,7 @@ import stat
 import threading
 import time
 from collections import namedtuple
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,6 +18,9 @@ import plex_library_import as move
 import portal
 import portal_plex_move as page
 import task_runtime
+import tv_apps_client
+import tv_apps_library
+import tv_apps_lists
 from plex_library_fixture import PlexFixture, home, install
 from tv_apps_store import Play, Store, user_id
 
@@ -75,8 +79,13 @@ def plex(tmp_path):
 
 
 @pytest.fixture
-def room(tmp_path, monkeypatch, plex):
-    install(monkeypatch, tmp_path, home(plex))
+def rows(plex):
+    return home(plex)
+
+
+@pytest.fixture
+def room(tmp_path, monkeypatch, rows):
+    install(monkeypatch, tmp_path, rows)
     monkeypatch.setattr(page.shutil, "disk_usage", lambda _path: Disk(TB, 0, TB))
     runtime = task_runtime.Runtime()
     monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
@@ -128,6 +137,40 @@ def test_two_people_move_across_and_back(room, host, plex, tmp_path):
     assert host.ask("undo")[0] == 200
     back = host.settled()
     assert back["outcome"]["restored"] == 5 and back["undo"] is None and watched(tmp_path) == {}
+
+
+def test_apps_that_are_open_hear_of_the_move_and_of_the_undo(room, host, plex, rows, tmp_path):
+    tree = tv_apps_library.Snapshot(rows)
+    house = tv_apps_client.House(tmp_path / "state", {})
+    house.service.library = SimpleNamespace(snapshot=lambda: tree, item=lambda one: tree.items.get(one))
+    room.server.tv_apps = house.service
+    names = {item.id: item.name for item in tree.items.values()}
+    heat, = plex.db.execute("SELECT id FROM metadata_items WHERE title = 'Heat'").fetchone()
+    plex.playlist("Friday", heat, account=77)
+    links = {name: house.app(name, name).connect() for name in ("Owner", "Kid", "Visitor")}
+    try:
+        for link in links.values():
+            link.hear("ForceKeepAlive")
+        seen = host.upload(plex.save().read_bytes())
+        host.ask("apply", id=seen["id"])
+        told = {name: {names[row["ItemId"]]: row for row in links[name].hear("UserDataChanged")["Data"]["UserDataList"]}
+                for name in ("Owner", "Kid")}
+        assert told["Owner"]["Heat"]["Played"] and told["Owner"]["Heat"]["IsFavorite"]
+        assert told["Kid"]["The Wire"]["UnplayedItemCount"] == 1      # the series an episode belongs to
+        added, = links["Kid"].hear("LibraryChanged")["Data"]["ItemsAdded"]
+        assert [one.id for one in tv_apps_lists.saved(house.service.store, user_id("Kid"))] == [added]
+        assert host.settled()["step"] == "idle"
+        host.ask("undo")
+        back = links["Owner"].hear("UserDataChanged")["Data"]["UserDataList"]
+        assert {names[row["ItemId"]]: row["Played"] for row in back}["Heat"] is False
+        assert links["Kid"].hear("LibraryChanged")["Data"]["ItemsRemoved"] == [added]
+        house.service.sessions.library_changed(added=["a" * 32])
+        for name in ("Visitor", "Owner"):                       # the first they hear of any list is this
+            assert links[name].hear("LibraryChanged")["Data"]["ItemsAdded"] == ["a" * 32]
+    finally:
+        for link in links.values():
+            link.close()
+        house.close()
 
 
 def test_what_does_not_come_is_named_with_the_reason(host, plex):

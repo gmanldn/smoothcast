@@ -5,8 +5,11 @@ import errno
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
+import sys
 import threading
 import time
 
@@ -49,6 +52,7 @@ def test_words_only_the_speech_model_heard_are_not_shown():
     document, said = karaoke_check.settle(RECORDING, _placed(-5, -4.1, -6, -3.5, -4.2, -9), None, False)
     assert document is None and said["outcome"] == "nothing"
     document, said = karaoke_check.settle(RECORDING, _placed(-1, -1, -6, -1, -1), None, False)
+    assert said["heard"] is True
     assert document["source"] == "heard" and len(document["lines"]) == 4
 
 
@@ -287,3 +291,69 @@ def test_a_song_waits_while_another_long_model_job_runs(room, tmp_path, monkeypa
     room.let.set()
     _until(lambda: _state(owner, song) == "done")
     assert heavy_model.holder() == ""
+
+
+# A model download that never ends: it says who it is and waits. Runs the child's real start.
+ENDLESS = """import os, pathlib, sys, threading, karaoke_child as child
+def download(folder):
+    (folder / "pid.part").write_text(str(os.getpid()))
+    os.replace(folder / "pid.part", folder / "pid")
+    threading.Event().wait(60)
+child.download = download
+sys.exit(child.main(sys.argv[1:]))
+"""
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    stat = Path(f"/proc/{pid}/stat")  # a zombie that nobody waits for has ended as well
+    return not stat.is_file() or stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def test_the_download_is_killed_when_the_room_closes(tmp_path, monkeypatch):
+    child, models = tmp_path / "child.py", tmp_path / "models"
+    child.write_text(ENDLESS)
+    models.mkdir()
+    monkeypatch.setattr(karaoke_prepare, "CHILD", str(child))
+    monkeypatch.setenv("PYTHONPATH", str(Path(karaoke_prepare.__file__).parent))
+    closing = threading.Event()
+    owner = karaoke_prepare.Preparer(None, folder=lambda: tmp_path / "karaoke", models=lambda: models,
+                                     present=lambda: True, closing=closing)
+    owner._free_disk = lambda: 50 << 30
+    assert owner.install()
+    _until((models / "pid").is_file)
+    pid = int((models / "pid").read_text())
+    assert _alive(pid)
+    closing.set()
+    _until(lambda: not _alive(pid))
+    _until(lambda: owner.view()["state"] == "missing")
+    assert owner.view()["error"] == "" and not (models / "ready").exists()
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGKILL"), reason="needs a kill that cannot be caught")
+def test_the_download_ends_when_smoothcast_is_killed(tmp_path):
+    child, models = tmp_path / "child.py", tmp_path / "models"
+    child.write_text(ENDLESS)
+    models.mkdir()
+    owner = """import pathlib, sys, threading, karaoke_prepare as k
+k.CHILD, models = sys.argv[1], pathlib.Path(sys.argv[2])
+owner = k.Preparer(None, folder=lambda: models / "karaoke", models=lambda: models, present=lambda: True)
+owner._free_disk = lambda: 50 << 30
+owner.install()
+threading.Event().wait(60)
+"""
+    room = subprocess.Popen([sys.executable, "-c", owner, str(child), str(models)],
+                            env={**os.environ, "PYTHONPATH": str(Path(karaoke_prepare.__file__).parent)})
+    try:
+        _until((models / "pid").is_file)
+        pid = int((models / "pid").read_text())
+        assert _alive(pid)
+        room.kill()
+        room.wait()
+        _until(lambda: not _alive(pid))
+    finally:
+        room.kill()
+        room.wait()

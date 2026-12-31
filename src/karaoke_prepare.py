@@ -57,12 +57,12 @@ class Preparer:
     """Thread-safe; ``songs`` finds lyrics by recording (``portal_screen_lyrics.Songs``)."""
 
     def __init__(self, songs, *, folder: Callable[[], Path] = lambda: paths.data_dir() / "karaoke",
-                 models: Callable[[], Path] = model_dir, popen=subprocess.Popen, run=subprocess.run,
+                 models: Callable[[], Path] = model_dir, popen=subprocess.Popen, run=None,
                  present=subtitle_engine._package_present, can_install=subtitle_engine._can_install,
                  free_bytes=subtitle_engine._free_bytes, ffmpeg: Callable[[], str] | None = None,
                  closing: threading.Event | None = None) -> None:
         self._songs, self._folder, self._models = songs, folder, models
-        self._popen, self._run, self._free = popen, run, free_bytes
+        self._popen, self._run, self._free = popen, run or self._run_tracked, free_bytes
         self._present, self._can_install = present, can_install
         self._ffmpeg = ffmpeg or _ffmpeg
         self._lock = threading.RLock()
@@ -170,14 +170,22 @@ class Preparer:
 
     def _install(self) -> None:
         try:
-            if not self._present():
-                self._run([sys.executable, "-m", "pip", "install", "--only-binary=:all:", subtitle_engine.PACKAGE],
-                          check=True, capture_output=True, timeout=1800)
-                importlib.invalidate_caches()
+            while not subtitle_engine.PACKAGES.acquire(timeout=0.5):  # the speech engine's own install
+                if self._over():
+                    return
+            try:
+                if not self._present():
+                    self._run([sys.executable, "-m", "pip", "install", "--only-binary=:all:", subtitle_engine.PACKAGE],
+                              check=True, capture_output=True, timeout=3600)
+                    importlib.invalidate_caches()
+            finally:
+                subtitle_engine.PACKAGES.release()
             self._run([sys.executable, CHILD, "--download", str(self._models())],
-                      check=True, capture_output=True, timeout=3600)
+                      check=True, capture_output=True, timeout=4 * 3600)  # a slow line is no failure
             (self._models() / "ready").write_text("1\n", encoding="utf-8")
         except Exception as exc:  # noqa: BLE001 - offline, no wheel, full disk: all one honest state
+            if self._over():
+                return  # ended by us, not a failure
             detail = subtitle_engine._tail(getattr(exc, "stderr", None))
             error_log.log(f"Karaoke preparation install failed: {detail}", exc_info=True, code="cast.backend_failure")
             self._error = NO_ROOM if model_files.DISK_FULL in detail else INSTALL_FAILED
@@ -185,6 +193,29 @@ class Preparer:
             self._installing = False
         if self.ready():
             self._wake()
+
+    def _run_tracked(self, command, *, check: bool, capture_output: bool, timeout: float) -> None:
+        """``subprocess.run`` for a step of the install, but one that ends when the room closes.
+
+        Its input stays open while SmoothCast lives, so the child also sees an owner that was killed.
+        Only the last step's errors matter, and a file takes them: a chatty child can never block."""
+        with tempfile.TemporaryFile() as errors:
+            child = self._popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errors)
+            try:
+                until = time.monotonic() + timeout
+                while child.poll() is None:
+                    if self._closing.wait(0.5) or self._over():
+                        raise OSError("The install was ended")
+                    if time.monotonic() > until:
+                        raise subprocess.TimeoutExpired(command, timeout)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+                child.stdin.close()
+            if child.returncode:
+                errors.seek(max(0, errors.seek(0, 2) - subtitle_engine.LOG_TAIL))
+                raise subprocess.CalledProcessError(child.returncode, command, b"", errors.read())
 
     def _work(self, scope: task_runtime.Scope) -> None:
         while True:

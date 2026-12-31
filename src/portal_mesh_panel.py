@@ -38,6 +38,10 @@ _PANEL = r"""
 #meshPanel .mesh-note{font-size:.8rem;color:var(--muted);margin:8px 0}
 @media(min-width:820px){#meshPanel .mesh-columns{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
+#meshLanSurvey .mesh-survey-head{align-items:center;flex-wrap:wrap}
+#meshLanSurvey .mesh-survey-filter{display:flex;align-items:center;gap:var(--sc-space-xs);flex:1 1 15rem;min-width:0;max-width:26rem}
+#meshLanSurvey #meshSurveyFilter{flex:1;min-width:0;width:100%;min-height:44px;box-sizing:border-box;margin:0}
+#meshLanSurvey #meshSurveyClear{flex:none;min-width:44px;min-height:44px;margin:0}
 #meshPanel #meshLanSurvey{margin:8px 0 4px;padding-top:10px;border-top:1px solid var(--line)}
 #meshPanel .mesh-survey-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
 #meshPanel .mesh-survey-head h3{margin:0;font-size:.9rem;color:var(--text)}
@@ -73,7 +77,10 @@ _PANEL = r"""
 @keyframes meshin{from{opacity:0}to{opacity:1}}
 </style>
 <section id="meshLanSurvey" aria-labelledby="meshLanSurveyHeading">
-<div class="mesh-survey-head"><h3 id="meshLanSurveyHeading">LAN site survey</h3><span id="meshLanSurveyState" class="mesh-survey-state" role="status">Checking discovery…</span></div>
+<div class="mesh-survey-head"><h3 id="meshLanSurveyHeading">LAN site survey</h3>
+<div class="mesh-survey-filter"><input id="meshSurveyFilter" type="search" maxlength="96" autocomplete="off" aria-label="Filter LAN sightings by device or group" aria-controls="meshLanSurveyGroups netMap" placeholder="Find a device or group">
+<button id="meshSurveyClear" type="button" class="secondary" aria-label="Clear LAN device filter" disabled>Clear</button></div>
+<span id="meshLanSurveyState" class="mesh-survey-state" role="status">Checking discovery…</span></div>
 <p id="meshLanSurveySummary" class="mesh-survey-summary">Devices found by this computer's existing discovery. Groups show sightings, not device-to-device links; silent or isolated devices can be missed.</p>
 <div id="meshLanSurveyNotices"></div><div id="meshLanSurveyGroups" class="mesh-survey-groups" aria-label="Discovered LAN devices"></div>
 </section>

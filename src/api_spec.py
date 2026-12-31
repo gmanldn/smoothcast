@@ -73,6 +73,15 @@ PATHS: dict[str, dict] = {
         "get": _op("Read whether an optional TMDB key is configured (never the key)", tag="settings"),
         "post": _op("Set or clear the optional TMDB key (write-only, host only)", csrf=True,
                     method_body="TmdbKey", tag="settings")},
+    "/api/settings/servers": {
+        "post": _op("List, sign in to or remove the home's own media servers (host only; never returns a token)",
+                    csrf=True, method_body="ServerSettings", tag="settings")},
+    "/api/servers/films": {"post": _op("Search or list films on the home's own media servers",
+                                       csrf=True, method_body="ServerFilms", tag="search")},
+    "/api/servers/players": {"post": _op("Apps signed in to one media server that can be told to play",
+                                         csrf=True, method_body="ServerPlayers", tag="search")},
+    "/api/servers/play": {"post": _op("Start a server's film on one of its apps, or steer what the room started",
+                                      csrf=True, method_body="ServerPlay", tag="control")},
     "/api/find/links": {"get": _op("List-search switches and new release titles for anyone who may search",
                                   tag="search")},
     "/api/find/suggest": {"post": _op("Find search completion from local titles; online asks Wikidata if title lookup is on",
@@ -83,6 +92,8 @@ PATHS: dict[str, dict] = {
                                     csrf=True, method_body="FindWatch", tag="search")},
     "/api/import": {"post": _op("Dry-run or apply a Jellyfin, Plex or Kodi watched-state export (host only)",
                                  csrf=True, method_body="StateImport", tag="settings")},
+    "/api/subtitles/text": {"post": _op("Read a subtitle file loaded into a browser player; returns WebVTT and keeps nothing",
+                                        csrf=True, method_body="SubtitleFile")},
     "/api/status": {"get": _op("Playback, queue, room presence, receiver state and link acquisitions")},
     "/api/preview": {"post": {
         **_op("Request a lazy source-video still by opaque preview identifier", csrf=True,
@@ -320,6 +331,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/session", "get"): "room:read",
     ("/api/status", "get"): "room:read",
     ("/api/preview", "post"): "room:read",
+    ("/api/subtitles/text", "post"): "room:read",
     ("/api/cover", "post"): "room:read",
     ("/api/search", "get"): "room:read",
     ("/api/search/stream", "get"): "room:read",
@@ -359,6 +371,10 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/settings/magnets", "post"): "room:host",
     ("/api/settings/tmdb", "get"): "room:host",
     ("/api/settings/tmdb", "post"): "room:host",
+    ("/api/settings/servers", "post"): "room:host",
+    ("/api/servers/films", "post"): "room:read",
+    ("/api/servers/players", "post"): "room:read",
+    ("/api/servers/play", "post"): "room:write",
     ("/api/find/links", "get"): "link:search",
     ("/api/find/suggest", "post"): "link:search",
     ("/api/find/watch", "post"): "link:search",
@@ -486,12 +502,18 @@ SCHEMAS = {
         "address": {"type": "string", "maxLength": 64},
         "id": {"type": "string", "maxLength": 128}}},
     "Transcript": {"type": "object", "required": ["op"], "properties": {
-        "op": {"type": "string", "enum": ["status", "cues", "whole", "rename", "start", "start_full", "stop", "install",
+        "op": {"type": "string", "enum": ["status", "cues", "whole", "rename", "start", "start_full", "stop", "install", "install_cancel",
                                           "tv_on", "tv_off"]},
-        "cast_session": {"type": "integer", "description": "required by start_full: the cast the host reviewed"},
+        "film": {"type": "string", "maxLength": 64, "description": "cues, start_full and stop: a queue item's id, for its transcript instead of the one of what is playing"},
+        "cast_session": {"type": "integer", "description": "required by start_full of what is playing: the cast the host reviewed"},
+        "sound": {"type": "integer", "minimum": 0, "description": "start_full: the soundtrack to read; without it, the one the TV plays"},
         "speaker": {"type": "integer", "minimum": 0, "maximum": 99},
         "name": {"type": "string", "maxLength": 80},
         "token": {"type": "integer", "minimum": 0}, "since": {"type": "integer", "minimum": 0}}},
+    "SubtitleFile": {"type": "object", "additionalProperties": False, "required": ["kind", "data"], "properties": {
+        "kind": {"type": "string", "enum": ["srt", "vtt", "ass", "ssa"]},
+        "encoding": {"type": "string", "description": "a code from the list the reply carries; empty to detect it"},
+        "data": {"type": "string", "description": "the file, base64, up to 5 MB"}}},
     "SurveyPrefs": {"type": "object", "additionalProperties": False, "required": ["scan"],
                     "properties": {"scan": {"type": "boolean"}}},
     "RoomAccess": {"type": "object", "required": ["op"], "properties": {
@@ -535,6 +557,23 @@ SCHEMAS = {
                 "url": {"type": "string", "maxLength": 2048}, "on": {"type": "boolean"}}}}},
     "TmdbKey": {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {
         "key": {"type": "string", "maxLength": 64}}},
+    "ServerFilms": {"type": "object", "properties": {
+        "q": {"type": "string", "maxLength": 100}, "server": {"type": "string", "maxLength": 64},
+        "show": {"type": "string", "maxLength": 64}, "offset": {"type": "integer", "minimum": 0},
+        "list": {"type": "string", "enum": ["latest", "unfinished", "everything"]}}},
+    "ServerPlayers": {"type": "object", "required": ["server"], "properties": {
+        "server": {"type": "string", "maxLength": 64}}},
+    "ServerPlay": {"type": "object", "required": ["server", "player"], "properties": {
+        "server": {"type": "string", "maxLength": 64}, "player": {"type": "string", "maxLength": 64},
+        "film": {"type": "string", "maxLength": 64},
+        "action": {"type": "string", "enum": ["play", "pause", "resume", "seek", "stop", "next"]},
+        "value": {"type": "number", "minimum": 0, "maximum": 86400, "description": "Seconds, for play and seek"},
+        "replace": {"type": "boolean"}}},
+    "ServerSettings": {"type": "object", "properties": {
+        "op": {"type": "string", "enum": ["list", "add", "code", "check", "remove"]},
+        "address": {"type": "string", "maxLength": 200}, "name": {"type": "string", "maxLength": 200},
+        "password": {"type": "string", "maxLength": 500}, "ticket": {"type": "string", "maxLength": 64},
+        "server": {"type": "string", "maxLength": 64}}},
     "FindSuggest": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 100}, "online": {"type": "boolean"}}},
     "FindPlaylist": {"type": "object", "required": ["text"], "properties": {

@@ -64,6 +64,7 @@ def settle(recording: str, placed: list[dict], given: dict | None, known: bool) 
     """The document to keep (None: nothing new) and, for the page, what came of the song."""
     said: dict = {"lines": len(placed), "sure": 0, "outcome": "unsure" if known else "nothing"}
     if not known:
+        said["heard"] = True  # the page says that such words can be wrong
         placed = [line for line in placed if line["sure"] >= HEARD_SURE]
         if len(placed) < HEARD_LINES:
             return None, said

@@ -12,14 +12,15 @@ from typing import Any
 
 import chapters
 import tv_apps_images as pictures
+import tv_apps_lists
 import tv_apps_media
 import tv_apps_playback
-from tv_apps_library import FOLDERS, ROOT_ID, TICKS, Item, Snapshot, item_id, same, sort_name
+from tv_apps_library import FOLDERS, ROOT_ID, TICKS, VIEW_KINDS, Item, Snapshot, item_id, same, sort_name
 from tv_apps_store import Play
 
 HD = 720                                        # lines
 NEVER = "0001-01-01T00:00:00.0000000Z"
-_COLLECTION = {item_id("CollectionFolder", kind): kind for kind in ("movies", "tvshows", "music")}
+_COLLECTION = {item_id("CollectionFolder", kind): kind for kind in ("movies", "tvshows", "music", "boxsets")}
 _COUNTED = ("Trailer", "Movie", "Series", "Program", "Episode", "Song", "Album", "Artist", "MusicVideo")
 _COUNT_KIND = {"Audio": "Song", "MusicAlbum": "Album", "MusicArtist": "Artist"}
 
@@ -48,7 +49,7 @@ class Shelf:
 
     def __init__(self, service: Any, session: Any) -> None:
         self.service, self.session = service, session
-        self.tree = service.library.snapshot()
+        self.tree = tv_apps_lists.lay(service, session.user.id) if session else service.library.snapshot()
         self.plays: dict[str, Play] = service.store.plays(session.user.id) if session else {}
 
     def play(self, item: Item) -> Play:
@@ -60,7 +61,7 @@ class Shelf:
         return sum(1 for p in files if p is None or not p.played), len(files)
 
     def played(self, item: Item) -> bool:
-        if item.kind not in ("Series", "Season"):
+        if not _summed(item):
             return self.play(item).played
         left, total = self.unplayed(item)
         return total > 0 and left == 0
@@ -74,11 +75,16 @@ class Shelf:
             data["LastPlayedDate"] = iso(play.last)
         if play.position > 0 and item.ticks:
             data["PlayedPercentage"] = min(100.0, play.position * TICKS * 100 / item.ticks)
-        if item.kind in ("Series", "Season"):
+        if _summed(item):
             left, total = self.unplayed(item)
             data.update(UnplayedItemCount=left, PlayedPercentage=100 * (total - left) / total if total else 0,
                         Played=total > 0 and left == 0)
         return data
+
+
+def _summed(item: Item) -> bool:
+    """Whether it counts as watched when all its films are. The real server does not do this for songs."""
+    return item.kind in ("Series", "Season", "BoxSet") or (item.kind == "Playlist" and item.media != "Audio")
 
 
 def user_data(service: Any, session: Any, item: Item) -> dict:
@@ -110,7 +116,7 @@ class Dto:
         dto: dict[str, Any] = {
             "Name": item.name, "ServerId": self.service.server_id, "Id": item.id, "ChannelId": None,
             "IsFolder": folder, "Type": item.kind, "LocationType": "FileSystem",
-            "MediaType": "Unknown" if folder else "Audio" if item.kind == "Audio" else "Video"}
+            "MediaType": item.media or "Unknown" if folder else "Audio" if item.kind == "Audio" else "Video"}
         if item.kind in MUSIC:
             self._music(dto, item)
         if item.year:
@@ -123,8 +129,12 @@ class Dto:
             dto["IndexNumberEnd"] = item.index_end
         if item.group is not None:
             dto["ParentIndexNumber"] = item.group
-        if item.kind == "CollectionFolder":
-            dto["CollectionType"] = _COLLECTION[item.id]
+        if item.kind in VIEW_KINDS:
+            dto["CollectionType"] = _COLLECTION.get(item.id, "playlists")
+        if item.kind == "BoxSet":
+            dto["DisplayOrder"] = "PremiereDate"
+        if item.kind == "Playlist":
+            dto["RunTimeTicks"] = item.ticks
         if item.kind == "Series":
             dto["AirDays"] = []
         if item.kind in ("Episode", "Season"):
@@ -261,13 +271,14 @@ class Dto:
 
     def _folder(self, dto: dict, item: Item) -> None:
         children = self.tree.children.get(item.id, ())
-        if self.has("childcount") or (item.kind != "Series" and self.has("recursiveitemcount")):
+        if self.has("childcount") or item.kind == "Playlist" or (
+                item.kind != "Series" and self.has("recursiveitemcount")):
             dto["ChildCount"] = len(children)
-        if self.has("recursiveitemcount") and item.kind not in ("CollectionFolder", "UserRootFolder"):
+        if self.has("recursiveitemcount") and item.kind not in VIEW_KINDS and item.kind != "UserRootFolder":
             dto["RecursiveItemCount"] = sum(1 for _ in self.tree.files(item))
         if self.has("datelastmediaadded"):
             dto["DateLastMediaAdded"] = iso(item.added)
-        if item.kind in ("MusicArtist", "MusicAlbum") and self.has("cumulativeruntimeticks"):
+        if item.kind in ("MusicArtist", "MusicAlbum", "Playlist") and self.has("cumulativeruntimeticks"):
             dto["CumulativeRunTimeTicks"] = item.ticks
         if item.kind == "MusicArtist" and self.has("itemcounts"):
             dto.update(counts(self.tree.below(item)))
@@ -313,12 +324,12 @@ _SIMPLE: dict[str, Any] = {
     "CanDelete": lambda _i: False,
     "CanDownload": lambda i: bool(i.key),
     "DateCreated": lambda i: iso(i.added),
-    "DisplayPreferencesId": lambda i: i.id if i.kind in ("CollectionFolder", "UserRootFolder")
+    "DisplayPreferencesId": lambda i: i.id if i.kind in VIEW_KINDS or i.kind == "UserRootFolder"
     else item_id("DisplayPreferences", i.kind),
     "EnableMediaSourceDisplay": lambda _i: True,
     "Etag": lambda i: item_id("etag", f"{i.id}{i.name}{i.added}"),
     "ExternalUrls": lambda _i: [],
-    "ParentId": lambda i: None if i.id == ROOT_ID else i.parent,
+    "ParentId": lambda i: None if i.id == ROOT_ID or i.kind == "UserView" else i.parent,
     "People": lambda _i: [],
     "PlayAccess": lambda _i: "Full",
     "ProviderIds": lambda _i: {},
