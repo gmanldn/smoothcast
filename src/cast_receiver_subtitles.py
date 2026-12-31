@@ -23,7 +23,7 @@ import subtitle_style
 SIDECAR = 4096  # picker index of the sidecar file; embedded tracks keep their own index
 OFF = 8191      # picker index of "Subtitles off"
 GENERATED = 8190  # picker index of speech-recognised captions, offered only on request (#8530)
-OPENED = 8189  # picker index of a file opened from the room page (#8528)
+OPENED = subtitle_open.PICKER_INDEX  # picker index of a file opened from the room page (#8528)
 GENERATED_LABEL = "Generated (may be wrong)"  # the picker keeps 24 characters
 FAILED_LABEL = "Off: could not burn in"  # the OFF row after a cast lost its captions
 # A full or unreadable disk also surfaces as a staging or encoder error.

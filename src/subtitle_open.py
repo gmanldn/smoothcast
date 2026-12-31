@@ -20,6 +20,7 @@ import subtitle_upload
 
 MAX_BODY = subtitle_upload.MAX_UPLOAD_BYTES * 4 // 3 + 4096  # base64 and its JSON envelope
 NAME_CHARS = 80
+PICKER_INDEX = 8189  # beside the indexes in cast_receiver_subtitles, which imports this module
 WRONG_TYPE = "Choose an .srt or .vtt subtitle file."
 CHANGED = "Playback changed. Check what is playing, then open the file again."
 UNSUPPORTED = "This playback cannot show a subtitle file."
@@ -120,7 +121,6 @@ def apply(w, payload: dict) -> str:
     item = w.owner.room.snapshot()["playback"]["item"]
     if not item or not w.owner.offer_opened_subtitles(item, payload["path"], payload["name"]):
         raise PortalRequestError(409, UNSUPPORTED)
-    from cast_receiver_subtitles import OPENED as INDEX  # first use: it loads the whole streamer
-    accepted = w.owner.handle("subtitles", {"index": INDEX}, load_wait=2.5).get("accepted")
+    accepted = w.owner.handle("subtitles", {"index": PICKER_INDEX}, load_wait=2.5).get("accepted")
     w._publish_portal_status()
     return OPENED if accepted else LISTED
