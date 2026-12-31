@@ -2,8 +2,9 @@
 
 In order: artwork beside the film, the picture inside the file, artwork SmoothCast already fetched
 for this title (never fetched from here), then a frame of the film. Made pictures are kept in one
-size-capped cache. Apps fetch images without signing in, as from the real server, so nothing here
-reaches the network and at most two FFmpeg runs happen at once.
+size-capped cache. Many apps fetch pictures without their sign-in, so nothing here reaches the network
+and at most two FFmpeg runs happen at once. Ids of shows are guessable from their names, so in a house
+with a PIN a stranger's request must carry the picture's own tag, which only a signed-in app was told.
 """
 from __future__ import annotations
 
@@ -435,8 +436,8 @@ def image(service: Any, request: Request) -> Response:
     item = service.library.item(request.args["id"])
     first = clean_id(request.args.get("index", "0")) in ("0", "")
     found = source(service, item, _kind_asked(request)) if item and first else None
-    if found is None:
-        raise HttpError(404, "There is no such image")
+    if found is None or not (request.q("tag") == found.tag or service.auth.trusted_place(request)):
+        raise HttpError(404, "There is no such image")      # the same answer, so it does not tell which
     asked = [max(0, min(request.q_int(name) or 0, 8192)) for name in
              ("width", "height", "maxWidth", "maxHeight", "fillWidth", "fillHeight")]
     etag = '"' + hashlib.sha256(f"{found.tag}{asked}".encode()).hexdigest()[:32] + '"'
