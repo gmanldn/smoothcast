@@ -435,7 +435,8 @@ function recover(){
     recoveryFailed=true;video.pause();banner(RECOVERY_ERROR);report(true);
     return;
   }
-  recoverBudget--;recoverAt=Date.now();load(activeUrl,position(),true);
+  // A broken connection can set the browser's clock back to 0: go on from where the film really was.
+  recoverBudget--;recoverAt=Date.now();load(activeUrl,Math.max(position(),baseStart+progressMark),true);
 }
 function wake(){const hud=$("hud"),tools=$("tools"),home=$("homeLink"),ver=$("scVersion");hud.classList.remove("hide");tools.classList.remove("hide");home.classList.remove("hide");ver.classList.remove("hide");clearTimeout(hideTimer);
   hideTimer=setTimeout(()=>{if(!video.paused&&!$("player").hidden){hud.classList.add("hide");tools.classList.add("hide");home.classList.add("hide");ver.classList.add("hide")}},3500)}

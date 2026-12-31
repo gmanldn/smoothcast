@@ -6,16 +6,20 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from contextlib import contextmanager
+import select
+import socket
 import threading
 import time
 from typing import Callable, Iterator
 
 from flow_ring import FlowRing
+import task_runtime
 
 LINGER_SECONDS = 30.0           # a player that paused, sought or buffered ahead asks again soon
 LINGER_MIN_BYTES = 1024 * 1024  # a probe or thumbnail-sized read is not somebody watching
 VIEWER_WINDOW = 120.0           # one viewer's small reads add up, and are forgotten, over this long
 MAX_VIEWERS = 256               # the least recently active viewer is forgotten first
+GONE_EVERY = 0.5                # how often somebody asks whether a viewer hung up
 
 
 class Sent:
@@ -113,3 +117,28 @@ class StreamActivity:
 
 
 shared = StreamActivity()
+
+
+def _gone(connection: socket.socket) -> bool:
+    """Has the viewer hung up? A browser sends nothing more after its request (HTTPS: only a goodbye, ValueError)."""
+    try:
+        readable, _, _ = select.select([connection], [], [], 0)
+    except (OSError, ValueError):
+        return False                    # cannot be told here (a very high descriptor); writing to it will
+    try:
+        return bool(readable) and connection.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
+        return True
+
+
+def when_gone(connection: socket.socket | None, stop: Callable[[], None]) -> task_runtime.Scope:
+    """Call *stop* once the viewer has hung up, also while there is nothing to send them; cancel the scope when done."""
+    scope = task_runtime.shared().scope()
+
+    def watch(_scope: task_runtime.Scope) -> None:
+        while connection is not None and not scope.wait(GONE_EVERY):
+            if _gone(connection):
+                return stop()
+    if connection is not None:
+        task_runtime.shared().spawn_daemon("media-viewer", scope, watch)
+    return scope
