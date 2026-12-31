@@ -272,6 +272,14 @@ def test_public_ids_in_folder_names_match_newer_and_older_agents(plex, store):
     assert made.report["how"] == {"id": 2} and made.report["out"]["watched"] == 2
 
 
+def test_ratings_of_a_whole_series_are_kept_for_later_and_said_so(plex, store):
+    show = plex.show("The Wire")                # none of its episodes are here, so there is nothing to put it on
+    plex.seen(show, count=9, rating=10)
+    made = move.plan(plex.save(), [row("a.mkv", 1, 1)], store)
+    assert made.report["unmatched"][0]["name"] == "The Wire" and made.report["in"] == {"ratings": 1, "favourites": 1}
+    assert balanced(made.report)
+
+
 def test_a_rating_nothing_shows_yet_is_said_to_be_only_saved(plex, store):
     plex.seen(plex.item(1, "Heat", ("/m/Heat.mkv", 1, 100), year=1995), rating=8)
     made = move.plan(plex.save(), [row("Heat.mkv", 1, 100)], store)
