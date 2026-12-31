@@ -26,9 +26,13 @@ JS = r"""
   const action=(text,run,why)=>{const b=make("button","tiny",text);b.type="button";b.dataset.entryAction="true";if(why)b.title=why;b.addEventListener("click",()=>run(b));return b};
   const clock=s=>{s=Math.max(0,Math.round(Number(s)||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s%60).padStart(2,"0")};
   const API="/api/servers/",LISTS=[["latest","Recently added"],["unfinished","Carry on watching"],["everything","All films and shows"]];
-  const section=make("section");section.id="serverFilms";section.hidden=true;section.setAttribute("aria-label","Films on this home's media servers");
-  const live=make("div");live.id="serverNow";const parts=make("div");parts.id="serverFilmParts";
-  section.append(live,parts);out.after(section);
+  let section=null,live=null,parts=null;
+  function build(){                                  // with the first look at Find, not while the page loads
+    if(section)return;
+    section=make("section");section.id="serverFilms";section.hidden=true;section.setAttribute("aria-label","Films on this home's media servers");
+    live=make("div");live.id="serverNow";parts=make("div");parts.id="serverFilmParts";
+    section.append(live,parts);out.after(section);
+  }
   let generation=0,timer=null,known=null,loaded=false,which="latest",kind="",poll=null,names=new Map();
   const say=(at,text)=>{at.textContent=text};
 
@@ -159,7 +163,7 @@ JS = r"""
   async function load(body){
     const mine=++generation,session=csrf;
     if(!session)return;
-    let d;
+    build();let d;
     try{d=await post(API+"films",{...body,showName:undefined})}
     catch(err){if(mine===generation&&known)parts.replaceChildren(make("p","field-hint",err.message));return}
     if(mine!==generation||csrf!==session)return;
@@ -170,7 +174,7 @@ JS = r"""
     try{parts.replaceChildren(...(d.servers||[]).map(s=>part(s,body)));shown()}finally{restore()}
     nextPicture();                                   // only once the rows are on the page
   }
-  const shown=()=>{section.hidden=!known||kind==="music"||/[\w-]+:(?=\S)/.test(input.value)};
+  const shown=()=>{build();section.hidden=!known||kind==="music"||/[\w-]+:(?=\S)/.test(input.value)};
   const episodes=(server,film)=>load({server:server.id,show:film.id,showName:film.title});
   function run(){
     clearTimeout(timer);const q=input.value.trim();shown();
