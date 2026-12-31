@@ -21,8 +21,10 @@ JOURNAL = "acquisition-journal.json"
 class Provider:
     def __init__(self, ready=(), kinds=("youtube", "magnet")):
         self.ready, self.kinds, self.calls = set(ready), frozenset(kinds), []
+        self.asked = 0
 
     def capabilities(self):
+        self.asked += 1
         return {kind: kind in self.kinds and kind in self.ready for kind in ("youtube", "magnet")}
 
     def acquire(self, source, root, stage, progress, cancelled):
@@ -80,7 +82,8 @@ def test_no_worker_keeps_one_visible_durable_row_and_runs_nothing(room):
     (saved,) = json.loads((room.root / JOURNAL).read_text())["jobs"]
     # "pending" is a stage every released build can read; the flag is additive.
     assert saved["stage"] == "pending" and saved["blocked"] is True and "ann" not in json.dumps(saved)
-    time.sleep(0.1)
+    asked = provider.asked
+    _wait(lambda: provider.asked >= asked + 2)    # the waiter looked again, and still started nothing
     assert provider.calls == [] and room.delivered == []
 
 
@@ -118,8 +121,8 @@ def test_restart_keeps_the_row_and_one_retry_completes_it_once(room):
     row = room.row("ben")
     assert row["stage"] == "blocked" and "Retry" in row["error"]
     assert row["can_retry"] and row["can_remove"] and not row["can_cancel"]
-    time.sleep(0.1)
-    assert provider.calls == []    # a restart never acts alone (#590)
+    # A restart never acts alone (#590): no worker and no waiter exist to start anything.
+    assert jobs._worker is None and jobs._blocked_scope is None and provider.calls == []
     assert jobs.retry("ben", ident) == ident
     _wait(lambda: room.row("ben")["stage"] == "ready")
     assert len(provider.calls) == 1 and [d[0] for d in room.delivered] == ["ben"]
@@ -168,7 +171,7 @@ def test_cancel_and_lost_access_end_the_wait(room, how):
     else:
         jobs.revoke({"ann"})
     provider.ready.add("magnet")
-    time.sleep(0.1)
+    _wait(lambda: jobs._blocked_scope is None)    # the waiter has nothing left to wait for
     assert room.row()["stage"] == "cancelled" and provider.calls == []
 
 
