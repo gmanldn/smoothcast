@@ -44,6 +44,7 @@ class Job(NamedTuple):
     others: int
     label: str
     duration: float
+    asked: str = ""
 
 
 class Conversions:
@@ -92,7 +93,7 @@ class Reader:
 
     # -- what a page can ask ----------------------------------------------------
 
-    def start(self, film: str, sound: int | None = None) -> str:
+    def start(self, film: str, sound: int | None = None, asked: str | None = None) -> str:
         """Read this film after those already asked for; returns "" or why that is not possible."""
         if not Path(film).is_file():
             return NO_FILE
@@ -108,11 +109,16 @@ class Reader:
             return transcript_sound.UNKNOWN
         if not self._engine.ready():
             return "The speech engine is not installed."
-        job = Job(film, sound, len(rows) - 1, label, float(getattr(media, "duration", 0) or 0))
+        job = Job(film, sound, len(rows) - 1, label, float(getattr(media, "duration", 0) or 0), asked or "")
         with self._lock:
             text = transcript_track.find(film, sound)
+            if asked is not None and text is not None and text.asked != asked and text.finished:
+                transcript_track.drop(text)  # read again as another language
+                text = None
             if job in self._jobs or (text is not None and text.finished):
                 return ""
+            if asked is not None:
+                self._jobs = [old for old in self._jobs if old[:2] != job[:2]]
             if len(self._jobs) >= MAX_JOBS:
                 return FULL
             self._failed.pop(film, None)
@@ -139,7 +145,7 @@ class Reader:
                 del self._known[gone]
         transcript_track.keep_only(wanted)
 
-    def view(self, film: str, token: int = 0, since: int = 0, *, sounds: bool = False) -> dict:
+    def view(self, film: str, token: int = 0, since: int = 0, fixes: int = 0, *, sounds: bool = False) -> dict:
         """How far this film is and its lines from ``since`` on, in the words of the cast's transcript."""
         media = self._media(film) if sounds and Path(film).is_file() else None
         with self._lock:
@@ -150,13 +156,14 @@ class Reader:
         state = ("waiting" if ahead else "running" if ahead == 0 or live else "finished" if text
                  else self._installer.available())
         analysis = self._engine.view(film, None, discard=False)["analysis"] if ahead == 0 else None
-        cues = list(text.session.log or text.session.cues) if text else []
+        cues = list(text.session.cues) if text else []
         ending = transcript_sound.ending(text.silent, text.others) if text and text.finished and not cues else ""
         return {"state": state, "place": ahead, "why": why if ahead == 0 else "", "error": error or (self._installer.install_error if state == "missing" else ""), "ending": ending,
                 "line": "", "live": live, "follow": live or ahead is not None, "analysis": analysis, "whole": True, "queued": True,
                 "upgrade": not self._installer.install_view() and self._installer.upgradable(),
                 "installing": bool(self._installer.install_view()), "install": self._installer.install_view(),
-                **subtitle_engine.cue_page(cues, text.serial if text else 0, token, since),
+                **subtitle_engine.cue_page(text.session if text else None, text.serial if text else 0, token, since, fixes),
+                "asked": text.asked if text else job.asked if job else "", "language": text.language if text else "",
                 "begins": 0.0, "covered": cues[-1].end if cues else 0.0, "earlier": False,
                 "position": None, "names": {}, "stopped": False, "sounds": transcript_sound.rows(media),
                 "sound": text.sound if text else job.sound if job else transcript_sound.heard(media),
@@ -220,7 +227,7 @@ class Reader:
 
     def _one(self, job: Job, scope: task_runtime.Scope) -> str:
         """Read one film to its end; returns "" or what went wrong, in plain words."""
-        if transcript_track.same_recording(job.film, job.sound, scope) is not None:
+        if transcript_track.same_recording(job.film, job.sound, scope, job.asked) is not None:
             return ""
         quiet = QUIET_LOOKS  # nothing was heard to be at work before the first look
         started = standing = False
@@ -233,7 +240,7 @@ class Reader:
                     heavy_model.release(WHO)
                 else:
                     problem = self._engine.start(job.film, 0.0, job.duration, self._ffmpeg(), sound=job.sound,
-                                                 others=job.others, label=job.label)
+                                                 others=job.others, label=job.label, asked=job.asked)
                     if problem:
                         return problem
                     self._engine.keep_whole()
@@ -259,7 +266,7 @@ def asked(w, payload: dict) -> dict:
 
     Looking into the file is left to the request's own thread."""
     op, host = payload.get("op"), payload.get("_portal_host") is True
-    if op not in ("cues", "start_full", "stop"):
+    if op not in ("cues", "start_full", "stop", "correct"):
         raise PortalRequestError(400, "Unknown transcript action.")
     film = next((path for path in w.queue if queue_metadata.portal_queue_id(path) == payload["film"]), None)
     if film is None:
@@ -267,14 +274,22 @@ def asked(w, payload: dict) -> dict:
     if native_youtube.video_id(film) is not None:
         raise PortalRequestError(409, YOUTUBE_WAITS)
     reader = w.transcripts
+    import transcript_words  # with the first transcript, not at daemon start (import budget)
+    asked = transcript_words.language(payload)
 
     def answer() -> dict:
+        if op == "correct":
+            token, line, words = transcript_words.corrected(payload)
+            text = transcript_track.find(film)
+            if text is None or text.serial != token or not transcript_track.correct(text.session, line, words):
+                raise PortalRequestError(409, transcript_words.GONE)
         if op == "stop":
             reader.cancel(film)
-        elif op == "start_full" and (reason := reader.start(film, payload.get("sound"))):
+        elif op == "start_full" and (reason := reader.start(film, payload.get("sound"), asked)):
             raise PortalRequestError(409, reason)
-        return {**reader.view(film, payload.get("token", 0), payload.get("since", 0), sounds=host),
-                "can_control": host}
+        display = w.owner.playback_display(film)  # None unless this very film is on the TV
+        return {**reader.view(film, payload.get("token", 0), payload.get("since", 0), payload.get("fixes", 0), sounds=host),
+                "position": display[0] if display else None, "can_control": host}
     return {"_answer": answer}
 
 
