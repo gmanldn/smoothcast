@@ -900,14 +900,39 @@ assert.equal(realBands.events.length,0);
 """)
 
 
-def test_meter_distinguishes_unavailable_silent_and_live_states():
-    """#6226: no reading, true silence and live signal are three states, never conflated."""
-    script = audio.SCRIPT
-    assert 'meter.dataset.state=!metered?"unavailable":silent?"silent":"live"' in script
-    assert 'silent?"Silence":reading' in script
-    assert '"No level reading yet"' in script
-    # Silence needs a real metered reading with both channels at the floor.
-    assert "const silent=metered&&levelsPct.every(" in script
+def test_meter_distinguishes_floor_reading_from_unavailable_and_preserves_provenance():
+    meter = portal_page_js.JS.split("function meterPercent", 1)[1].split("// The status feed", 1)[0]
+    paint = portal_page_js.JS.split("function paintLevels", 1)[1].split("// App presence", 1)[0]
+    _node("function meterPercent" + meter + "function paintLevels" + paint + r"""
+const $=id=>nodes[id];
+const monitorText=(id,value)=>{nodes[id].textContent=value};
+const live=add("masterLevels");
+const left=add("levelsL"),right=add("levelsR");
+live.kids=[left,right];
+const reading=add("levelsText");
+add("levelsClip");
+const audioLeft=add("audioTrackL",{
+  setAttribute(k,v){(this.attrs??={})[k]=v},
+  removeAttribute(k){delete this.attrs?.[k]},
+});
+paintLevels({floor:-60,l:-60,r:-30,provenance:"sender_estimate"},true);
+window.scAudioTabSync();flush();
+assert.equal(reading.textContent,"Estimated source level · Left ≤ −60 dBFS, right -30 dB");
+assert.equal(nodes.audioLevels.textContent,reading.textContent);
+assert.equal(audioLeft.attrs["aria-valuetext"],"Left ≤ −60 dBFS");
+assert.equal(right.style.getPropertyValue("--level"),"50%");
+paintLevels({floor:-60,l:-90,r:-60,provenance:"output_sent",clip:true},true);
+window.scAudioTabSync();flush();
+assert.equal(nodes.audioLevels.textContent,"Output sent to the TV · Left ≤ −60 dBFS, right ≤ −60 dBFS · clipping");
+assert.equal(nodes.audioMeter.dataset.state,"live");
+assert.equal(nodes.audioClip.hidden,false);
+paintLevels(null,true,"This source cannot be metered");
+window.scAudioTabSync();flush();
+assert.equal(nodes.audioLevels.textContent,"This source cannot be metered");
+assert.equal(nodes.audioMeter.dataset.state,"unavailable");
+assert.equal(audioLeft.attrs["aria-valuetext"],"No level reading");
+assert.equal(nodes.audioClip.hidden,true);
+""")
 
 
 def test_meter_scale_is_calibrated_to_the_monitor_floor_with_no_positive_headroom():
