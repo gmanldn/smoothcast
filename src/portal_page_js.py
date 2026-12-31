@@ -2252,7 +2252,8 @@ function paintLevels(l,say,note){
   const side=name=>!!(l&&(typeof l[name]==="boolean"?l[name]:l.clip));
   $("levelsL")?.classList.toggle("clipping",side("clip_l"));$("levelsR")?.classList.toggle("clipping",side("clip_r"));
   box.classList.toggle("clipping",!!(l&&l.clip));
-  const db=v=>typeof v==="number"&&Number.isFinite(v)?(v<=floor?"silent":v.toFixed(0)+" dB"):"unavailable";
+  const low=typeof floor==="number"&&Number.isFinite(floor)?floor:-60;
+  const db=v=>typeof v==="number"&&Number.isFinite(v)?(v<=low?"≤ "+low.toFixed(0).replace("-", "−")+" dBFS":v.toFixed(0)+" dB"):"unavailable";
   if(say)monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":l.provenance==="output_sent"?"Output sent to the TV · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):why||"Metering unavailable");
 }
 
