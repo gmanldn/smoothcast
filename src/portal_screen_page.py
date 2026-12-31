@@ -539,7 +539,7 @@ _PANEL_HTML = r"""
 <form id="tvCodeForm" hidden><h3>Sign in a Jellyfin app</h3>
 <p id="tvCodeHelp">On the TV, open the Jellyfin app, choose this room and then Quick Connect. Type the six digits it shows. The app signs in as you. It then appears in the list above and can play queue items that are in your shared library folders.</p>
 <p id="tvCodeWaiting" class="muted"></p>
-<label for="tvCode">Quick Connect code</label><div class="queue-actions"><input id="tvCode" inputmode="numeric" autocomplete="off" maxlength="11" required aria-describedby="tvCodeHelp"><button type="submit" class="secondary tiny">Sign in this TV</button></div>
+<label for="tvCode">Quick Connect code</label><div class="queue-actions"><input id="tvCode" inputmode="numeric" autocomplete="off" maxlength="11" required aria-describedby="tvCodeHelp"><button id="tvCodeSend" type="submit" class="secondary tiny">Sign in this TV</button></div>
 <p id="tvCodeMsg" role="status" aria-live="polite"></p></form>
 <details class="help"><summary>How to use and control browser screens</summary><div class="help-body"><p><strong>Set up a screen:</strong> open the screen page on the device that will play sound or video, join with a name and the House PIN if required, then choose Start screen on that device.</p><p><strong>Choose from queue</strong> selects an item already in Up Next. <strong>Play</strong> starts it on that individual screen, not the main room TV. Pause, Resume and Stop affect only the named screen.</p><p>If a screen is not responding, controls remain unavailable until it reconnects. Add new media using the room's Find or Add files sections first.</p></div></details>
 <p id="screensMsg" class="muted" role="status" aria-live="polite"></p></section>

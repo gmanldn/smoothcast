@@ -276,20 +276,24 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
             stderr=subprocess.DEVNULL, close_fds=True,
             **process_priority.launch_kwargs())
         process_priority.lower(proc)
+        import conversion_lead  # first use: not at daemon import (import budget)
         try:
             assert proc.stdout is not None
-            first = proc.stdout.read(CHUNK)
-            if not first:
-                raise MediaError(502, "The host could not convert that media")
-            write_headers(200, headers)
-            chunk = first
-            while chunk:
-                try:
-                    handler.wfile.write(chunk)
-                except OSError:
-                    return
-                sent.add(len(chunk))
-                chunk = proc.stdout.read(CHUNK)
+            with conversion_lead.follow(proc) as progress:
+                first = proc.stdout.read(CHUNK)
+                if not first:
+                    raise MediaError(502, "The host could not convert that media")
+                write_headers(200, headers)
+                chunk = first
+                while chunk:
+                    progress.took(chunk)
+                    try:
+                        with progress.handing_over():
+                            handler.wfile.write(chunk)
+                    except OSError:
+                        return
+                    sent.add(len(chunk))
+                    chunk = proc.stdout.read(CHUNK)
         finally:
             _reap(proc)
 

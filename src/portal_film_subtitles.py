@@ -71,7 +71,7 @@ def serve(handler, path: str, query: dict[str, list[str]], *, head: bool) -> Non
                                     "encodings": film_subtitles.ENCODING_NAMES, "unread": film_subtitles.unread(rows)})
                 return
     except film_subtitles.SubtitlesUnavailable as exc:
-        raise portal_media.MediaError(404, str(exc)) from None
+        raise portal_media.MediaError(404, exc.message) from None
     handler._send(202, {"ok": True, "state": "working"})
 
 
@@ -82,7 +82,7 @@ def loaded(handler) -> None:
         body = handler._body(max_bytes=LOADED_BYTES * 4 // 3 + 1024)
         rows = _rows(body)
     except film_subtitles.SubtitlesUnavailable as exc:
-        handler._error(422, str(exc), code="subtitle.unreadable")
+        handler._error(422, exc.message, code="subtitle.unreadable")
     except ValueError:
         handler._error(400, "That subtitle file could not be read. Choose it again.", code="subtitle.unreadable")
     except Exception as exc:  # noqa: BLE001 - only the page server's own refusals; anything else goes on up

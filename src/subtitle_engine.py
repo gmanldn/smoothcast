@@ -128,7 +128,7 @@ class SpeechEngine(speech_install.Installer):
             temp = tempfile.mkdtemp(prefix="sc-asr-")
             try:
                 child = self._popen([sys.executable, CHILD, "--run", str(self._folder()), item,
-                                     f"{max(0.0, position):.3f}", ffmpeg, str(sound)],
+                                     f"{max(0.0, position):.3f}", ffmpeg, str(sound), *(["19"] if self._keep else [])],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=errors, text=True,
                                     env={**os.environ, "TMPDIR": temp, "TEMP": temp, "TMP": temp})
