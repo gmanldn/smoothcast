@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import secrets
 import stat
 import subprocess
 import threading
@@ -25,12 +26,15 @@ import media_tools
 import paths
 import screenshot
 import store
+import task_runtime
+import tv_apps_lists
 from tv_apps_http import HttpError, Request, Response, Router
-from tv_apps_library import FOLDERS, Item, clean_id
+from tv_apps_library import FOLDERS, LISTS, VIEW_KINDS, Item, clean_id
 
 MAX_FILE = 20 * 1024 * 1024
 CACHE_BYTES = 256 * 1024 * 1024
 CACHE_FILES = 6000
+SURVEY_WAIT = 1.0                               # seconds a request waits for the walk below
 LOOK_SECONDS = 600.0                            # how long a folder's listing and a failure are believed
 FFMPEG_SECONDS = 20
 MIMES = {"jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
@@ -77,6 +81,11 @@ class _Remembered:
         self.put(key, value)
         return value
 
+    def holds(self, key: Any) -> bool:
+        with self._lock:
+            found = self._kept.get(key)
+        return found is not None and time.monotonic() - found[0] < LOOK_SECONDS
+
     def put(self, key: Any, value: Any) -> None:
         with self._lock:
             self._kept[key] = (time.monotonic(), value)
@@ -101,12 +110,31 @@ def source(service: Any, item: Item, kind: str = "Primary") -> Source | None:
     found = _beside(service, item, kind) or (_inside(service, item) if kind == "Primary" else None)
     if found is None and kind == "Primary" and item.kind in FOLDERS:
         found = _borrowed(service, item)
-    return None if found is None or _failed.get(found.tag, lambda: False) else found
+    return None if found is None or _failed.holds(found.tag) else found
+
+
+def _source(service: Any, kind: str, path: Path, stamp: object, detail: float = 0.0) -> Source:
+    """Content keys and artwork names can be worked out from a film or its title, so every tag also
+    holds a secret of this server: knowing a tag then means having been told it."""
+    return Source(kind, path, f"{_secret(service)}\0{stamp}", detail)
+
+
+def _secret(service: Any) -> str:
+    return _folders.get(("secret", service.server_id),
+                        lambda: service.store.meta("picture_secret", lambda: secrets.token_hex(16)))
 
 
 def tag(service: Any, item: Item, kind: str = "Primary") -> str:
     found = source(service, item, kind)
-    return found.tag if found else ""
+    return _told(service, item, found) if found else ""
+
+
+def _told(service: Any, item: Item, found: Source) -> str:
+    """The tag apps are given. A list shows a film's picture under a tag of its own: whoever was told the
+    film's must not find out with it whose list the film is in."""
+    if not item.covers:
+        return found.tag
+    return hashlib.sha256(f"{_secret(service)}\0{item.id}\0{found.tag}".encode()).hexdigest()[:32]
 
 
 def aspect(service: Any, item: Item) -> float | None:
@@ -125,23 +153,23 @@ def aspect(service: Any, item: Item) -> float | None:
         art: dict = next((s for s in streams if s.get("index") == found.detail), {})
         if art.get("width") and art.get("height"):
             return art["width"] / art["height"]
-    return 1.0 if item.kind in ("Audio", "MusicAlbum", "MusicArtist") else 16 / 9
+    return 1.0 if item.kind in ("Audio", "MusicAlbum", "MusicArtist") or item.media == "Audio" else 16 / 9
 
 
 def _borrowed(service: Any, item: Item) -> Source | None:
-    """A series, album or view with no picture of its own shows one from inside it."""
+    """A series, album, list or view with no picture of its own shows one from inside it."""
     tree = service.library.snapshot()
     if item.kind == "Season":
         series = tree.items.get(item.series)
         if series and _beside(service, series, "Primary"):
             return None                          # apps already fall back to the series poster
-    children = tree.children.get(item.id, ())
+    children = [tree.items[one] for one in item.covers if one in tree.items] or tree.children.get(item.id, ())
     return next((found for child in children[:3] if (found := source(service, child))), None)
 
 
 def _beside(service: Any, item: Item, kind: str) -> Source | None:
-    if item.kind in ("CollectionFolder", "UserRootFolder"):
-        return None
+    if item.kind == "UserRootFolder" or item.kind in VIEW_KINDS or item.kind in LISTS:
+        return None                              # no directory of their own
     tree = service.library.snapshot()
     names, endings = _BESIDE[kind]
     if item.kind in ("MusicAlbum", "MusicArtist") and kind == "Primary":
@@ -180,6 +208,48 @@ def subtitle_beside(service: Any, item: Item) -> bool:
     return "\0" + stem in _listing(service, service.library.snapshot(), item, item.where)
 
 
+def subtitled(service: Any, item: Item) -> bool:
+    if not item.key or item.kind == "Audio":
+        return False
+    streams = service.library.facts(item).get("streams") or ()
+    return any(s.get("codec_type") == "subtitle" for s in streams) or subtitle_beside(service, item)
+
+
+class _Survey:
+    """Which items have which picture or subtitles, for filters. Only the disk knows, folder by folder,
+    so one walk per tree runs beside the requests; until it ends they answer with what it has found."""
+
+    def __init__(self) -> None:
+        self.found: dict[str, list[str]] = {kind: [] for kind in (*TYPES, "Subtitles")}
+        self.done = threading.Event()
+
+    def walk(self, service: Any, tree: Any, scope: task_runtime.Scope) -> None:
+        try:
+            for item in tree.listed:
+                scope.check()
+                for kind in TYPES:
+                    if source(service, item, kind):
+                        self.found[kind].append(item.id)
+                if subtitled(service, item):
+                    self.found["Subtitles"].append(item.id)
+        finally:
+            self.done.set()
+
+
+def having(service: Any, kind: str) -> frozenset[str]:
+    """Ids of the items with a picture of this kind, or with "Subtitles"."""
+    tree = service.library.snapshot()
+    mine = _Survey()
+    survey = tree.notes.setdefault(("survey",), mine)
+    if survey is mine:
+        runtime = task_runtime.shared()
+        if runtime.spawn_daemon("tv-apps-survey", runtime.scope(), lambda scope: mine.walk(service, tree, scope),
+                                thread_name="sc-tv-apps-survey") is None:
+            mine.done.set()
+    survey.done.wait(SURVEY_WAIT)
+    return frozenset(survey.found.get(kind, ()))
+
+
 def _pick(listing: dict[str, Source], names: list[str]) -> Source | None:
     return next((listing[name + ext] for name in names for ext in _EXTS if name + ext in listing), None)
 
@@ -208,8 +278,8 @@ def _look(service: Any, tree: Any, item: Item, where: tuple[str, str]) -> dict[s
                 elif name.endswith(_EXTS) and entry.is_file(follow_symlinks=False):
                     info = entry.stat(follow_symlinks=False)
                     if 0 < info.st_size <= MAX_FILE:
-                        found[name] = Source(
-                            "file", Path(entry.path), f"{entry.path}\0{info.st_mtime_ns}\0{info.st_size}")
+                        found[name] = _source(service, "file", Path(entry.path),
+                                              f"{entry.path}\0{info.st_mtime_ns}\0{info.st_size}")
     except OSError:
         return {}
     return found
@@ -226,18 +296,18 @@ def _inside(service: Any, item: Item) -> Source | None:
     facts = service.library.facts(item)
     embedded = art_source.embedded_art_index(facts)
     if embedded is not None:
-        return Source("embedded", path, item.key, embedded)
+        return _source(service, "embedded", path, item.key, embedded)
     if item.kind == "Audio":
         return None
-    fetched = _fetched(path.name)
+    fetched = _fetched(service, path.name)
     if fetched:
         return fetched
     if row.get("height") or art_source.motion_video_index(facts) is not None:
-        return Source("frame", path, item.key, art_source.frame_position(row.get("duration")))
+        return _source(service, "frame", path, item.key, art_source.frame_position(row.get("duration")))
     return None
 
 
-def _fetched(name: str) -> Source | None:
+def _fetched(service: Any, name: str) -> Source | None:
     """Catalogue artwork the room looked up earlier for this exact film or episode."""
     root = paths.cache_dir() / "catalogue-art"
     kept = _folders.get(root, lambda: _cached_names(root))
@@ -250,8 +320,8 @@ def _fetched(name: str) -> Source | None:
     file = hashlib.sha256(repr((1, query)).encode()).hexdigest() + ".art"
     if file not in kept:
         return None
-    try:                                         # the name alone could be worked out from the title; the time cannot
-        return Source("file", root / file, f"{file}\0{(root / file).lstat().st_mtime_ns}")
+    try:
+        return _source(service, "file", root / file, f"{file}\0{(root / file).lstat().st_mtime_ns}")
     except OSError:
         return None
 
@@ -437,11 +507,21 @@ def _kind_asked(request: Request) -> str:
     return next((kind for kind in TYPES if kind.lower() == asked), "")
 
 
+def _shown(service: Any, request: Request) -> Item | None:
+    """The item a picture is asked for: in the library, or a list this person has. Without a sign-in it
+    may be anybody's list, which only its own tag then opens."""
+    ident = clean_id(request.args["id"])
+    if (item := service.library.item(ident)) is not None:
+        return item
+    return tv_apps_lists.lay(service, request.session.user.id if request.session else None).items.get(ident)
+
+
 def image(service: Any, request: Request) -> Response:
-    item = service.library.item(request.args["id"])
+    item = _shown(service, request)
     first = clean_id(request.args.get("index", "0")) in ("0", "")
     found = source(service, item, _kind_asked(request)) if item and first else None
-    if found is None or not (request.q("tag") == found.tag or service.auth.trusted_place(request)):
+    if item is None or found is None or not (
+            request.q("tag") == _told(service, item, found) or _open(service, request, item)):
         raise HttpError(404, "There is no such image")      # the same answer, so it does not tell which
     asked = [max(0, min(request.q_int(name) or 0, 8192)) for name in
              ("width", "height", "maxWidth", "maxHeight", "fillWidth", "fillHeight")]
@@ -453,9 +533,16 @@ def image(service: Any, request: Request) -> Response:
     return Response(content_type=mime, headers=headers, file=path)
 
 
+def _open(service: Any, request: Request, item: Item) -> bool:
+    """Whether the picture may go out without its tag. Of one person's list, only to that person."""
+    if item.kind in ("Playlist", "UserView"):
+        return request.session is not None
+    return service.auth.trusted_place(request)
+
+
 def images(service: Any, request: Request) -> Response:
     from tv_apps_http import reply
-    item = service.library.item(request.args["id"])
+    item = _shown(service, request)
     if item is None:
         raise HttpError(404)
     found = []
@@ -463,6 +550,6 @@ def images(service: Any, request: Request) -> Response:
         one = source(service, item, kind)
         if one:
             size = _measure(one.path) if one.kind == "file" else None
-            found.append({"ImageType": kind, "ImageTag": one.tag, **({"ImageIndex": 0} if kind == "Backdrop" else {}),
+            found.append({"ImageType": kind, "ImageTag": _told(service, item, one), **({"ImageIndex": 0} if kind == "Backdrop" else {}),
                           **({"Width": size[0], "Height": size[1]} if size else {})})
     return reply(found)

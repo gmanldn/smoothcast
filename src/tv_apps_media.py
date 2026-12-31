@@ -7,6 +7,9 @@ beside the film first, then the file's own streams, as the reference server does
 from __future__ import annotations
 
 import collections
+import re
+import itertools
+import contextlib
 import hashlib
 import json
 import os
@@ -16,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import font_attachments
 import language_prefs
 import library_index_v2
 import media_probe_facts
@@ -26,18 +30,21 @@ import subtitle_search
 from tv_apps_library import Item
 
 TICKS = 10_000_000
+MAX_CHAPTERS = 1000
 MAX_PROBES = 512                                # remembered deep probes
 PROBE_SECONDS = 20
 MAX_SIDECARS = 64
 TEXT_SUBTITLES = frozenset({"subrip", "srt", "ass", "ssa", "webvtt", "vtt", "mov_text", "text", "ttml", "subviewer",
                             "microdvd", "sami", "realtext", "jacosub", "mpl2", "pjs", "stl", "vplayer"})
-SIDECAR_CODECS = {".srt": "subrip", ".vtt": "webvtt", ".ass": "ass", ".ssa": "ssa", ".ttml": "ttml"}
+SIDECAR_CODECS = {".srt": "subrip", ".vtt": "webvtt", ".ass": "ass", ".ssa": "ssa", ".sup": "PGSSUB", ".idx": "DVDSUB"}
+PICTURE_FILES = frozenset({".sup", ".idx"})      # the room's own scan of a Subs folder leaves these out
+MAX_INDEX_FILE = 4 * 1024 * 1024
 # What ffprobe calls it, then the name the apps know.
 CODEC_NAMES = {"hdmv_pgs_subtitle": "PGSSUB", "dvd_subtitle": "DVDSUB", "dvb_subtitle": "DVBSUB"}
 AUDIO_TITLES = {"ac3": "Dolby Digital", "eac3": "Dolby Digital+", "truehd": "Dolby TrueHD"}
 MADE_UP_TITLES = frozenset({"soundhandler", "videohandler", "subtitlehandler"})
 CONTAINERS = {"matroska": "mkv", "mpegts": "ts", "asf": "wmv"}
-PICTURE_SIZES = ((426, 240, "240p"), (640, 360, "360p"), (854, 480, "480p"), (960, 544, "540p"),
+PICTURE_SIZES = ((256, 144, "144p"), (426, 240, "240p"), (640, 360, "360p"), (854, 480, "480p"), (960, 544, "540p"),
                  (1024, 576, "576p"), (1280, 962, "720p"), (1920, 1440, "1080p"), (4096, 3072, "4K"),
                  (8192, 6144, "8K"))
 SHAPES = ((4 / 3, "4:3"), (16 / 9, "16:9"), (1.85, "1.85:1"), (2.35, "2.35:1"), (2.4, "2.40:1"))
@@ -106,7 +113,7 @@ _PROBES = _Probes()
 
 def _probe(path: Path) -> dict | None:
     args = [media_tools.resolve_media_tool("ffprobe"), "-v", "error", "-print_format", "json",
-            "-show_format", "-show_streams", str(path)]
+            "-show_format", "-show_streams", "-show_chapters", str(path)]
     try:
         result = media_probe_runner._ffprobe_cancellable(args, threading.Event(), timeout=PROBE_SECONDS)
         data = json.loads(result.stdout) if result.returncode == 0 else None
@@ -116,10 +123,11 @@ def _probe(path: Path) -> dict | None:
         media_probe_runner.check_index(data)
     except (OSError, media_probe_runner.StreamError, subprocess.SubprocessError, ValueError, TypeError, RecursionError):
         return None
-    layout, streams = data.get("format"), data.get("streams")
+    layout, streams, marks = data.get("format"), data.get("streams"), data.get("chapters")
     return {**(layout if isinstance(layout, dict) else {}),
             "streams": [s for s in streams if isinstance(s, dict)][:media_probe_facts.MAX_TRACKS]
-            if isinstance(streams, list) else []}
+            if isinstance(streams, list) else [],
+            "chapters": marks[:MAX_CHAPTERS] if isinstance(marks, list) else []}
 
 
 def _number(value: object) -> float:
@@ -164,8 +172,46 @@ def sidecars(film: Path) -> list[Path]:
     except OSError:
         return []
     for folder in folders:
-        found += sidecar_subtitles.folder_sidecars(folder, stem, films <= 1)
+        found += sidecar_subtitles.folder_sidecars(folder, stem, films <= 1) + _pictures(folder, stem, films <= 1)
     return sorted(found, key=lambda p: (p.parent != film.parent, p.name.casefold(), str(p)))[:MAX_SIDECARS]
+
+
+def _pictures(folder: Path, stem: str, loose: bool, *, nested: bool = True) -> list[Path]:
+    """Picture subtitles in a Subs folder, found by the rules of ``sidecar_subtitles.folder_sidecars``."""
+    found: list[Path] = []
+    with contextlib.suppress(OSError), os.scandir(folder) as entries:
+        for entry in itertools.islice(entries, subtitle_search.MAX_ENTRIES):
+            name, suffix = os.path.splitext(entry.name)
+            if entry.is_dir(follow_symlinks=False):
+                if nested and entry.name.casefold() == stem:
+                    found += _pictures(Path(entry.path), stem, True, nested=False)
+            elif suffix.lower() in PICTURE_FILES and entry.is_file(follow_symlinks=False) \
+                    and (loose or subtitle_search._matches(name.casefold(), stem)):
+                found.append(Path(entry.path))
+    return found
+
+
+def vobsub_pictures(index: Path) -> Path | None:
+    """The .sub file a VobSub index speaks of, however either name is capitalised."""
+    try:
+        with os.scandir(index.parent) as entries:
+            return next((Path(e.path) for e in itertools.islice(entries, subtitle_search.MAX_ENTRIES)
+                         if e.name.casefold() == f"{index.stem}.sub".casefold() and e.is_file(follow_symlinks=False)), None)
+    except OSError:
+        return None
+
+
+def _vobsub_languages(path: Path) -> tuple[list[str], int]:
+    """The languages in a VobSub index, in the order FFmpeg numbers them, and which one is on by default."""
+    try:
+        if vobsub_pictures(path) is None:
+            return [], 0                        # the index alone holds no pictures
+        with open(path, "rb") as film:
+            text = film.read(MAX_INDEX_FILE).decode("latin-1")
+    except OSError:
+        return [], 0
+    on = re.search(r"^langidx:\s*(\d+)", text, re.MULTILINE)
+    return re.findall(r"^id:\s*([a-zA-Z-]*)", text, re.MULTILINE)[:MAX_SIDECARS], int(on[1][:4]) if on else 0
 
 
 def _container(names: str, path: Path | None) -> str:
@@ -186,7 +232,7 @@ def _subtitle_info(index: int, codec: str, language: str, title: str, *, default
             "LocalizedUndefined": "Undefined", "LocalizedForced": "Forced",
             "LocalizedHearingImpaired": "Hearing Impaired", **_words(language, "Default", "External"),
             "DisplayTitle": _title(words), "IsExternal": external, "IsTextSubtitleStream": text,
-            "SupportsExternalStream": text}
+            "SupportsExternalStream": text or codec in ("PGSSUB", "DVDSUB")}
 
 
 def _common(index: int, kind: str, codec: str, language: str, title: str, default: bool, forced: bool) -> dict[str, Any]:
@@ -322,15 +368,34 @@ def _track(index: int, stream: dict, spare: int) -> Track | None:
     return Track(index, kind, codec, info, inside=inside)
 
 
-def _sidecar(index: int, film: Path, path: Path) -> Track:
+def _sidecar(index: int, film: Path, path: Path) -> list[Track]:
+    """The tracks of one file beside the film; a VobSub index can hold one for each language."""
     codec = SIDECAR_CODECS[path.suffix.lower()]
     stem = film.stem.casefold()
     tags = set(subtitle_search._tags(path, stem, True))
     language = language_prefs.normalize(subtitle_search.language_of(path, stem, loose=True))
     impaired = bool(tags & {"sdh", "cc"}) or ("hi" in tags and language != "hin")
-    info = _subtitle_info(index, codec, language, "", default="default" in tags,
-                          forced=bool(tags & {"forced", "foreign"}), impaired=impaired, external=True)
-    return Track(index, "Subtitle", codec, {**info, "TimeBase": "1/1000", "Path": path.name}, beside=path)
+    spoken, on = _vobsub_languages(path) if path.suffix.lower() == ".idx" else ([""], -1)
+    tracks = []
+    for n, said in enumerate(spoken):
+        info = _subtitle_info(index + n, codec, language_prefs.normalize(said) or language, "", default="default" in tags or n == on,
+                              forced=bool(tags & {"forced", "foreign"}), impaired=impaired, external=True)
+        tracks.append(Track(index + n, "Subtitle", codec, {**info, "TimeBase": "1/1000", "Path": path.name}, inside=n, beside=path))
+    return tracks
+
+
+def _fonts(streams: list[dict], beside: int) -> list[dict[str, Any]]:
+    """Fonts stored in the film, for apps that draw styled subtitles themselves."""
+    found = []
+    for stream in streams:
+        said = stream.get("tags")
+        tags: dict = said if isinstance(said, dict) else {}
+        name, kind = str(tags.get("filename") or "")[:200], str(tags.get("mimetype") or "")[:100]
+        suffix = font_attachments._suffix_for(name, kind) if stream.get("codec_type") == "attachment" else None
+        if suffix and isinstance(stream.get("index"), int):
+            found.append({"Codec": str(stream.get("codec_name") or suffix[1:]), "Index": beside + stream["index"],
+                          "FileName": name, "MimeType": kind or "font/" + suffix[1:]})
+    return found[:font_attachments.MAX_FONTS]
 
 
 def media(service: Any, item: Item, *, deep: bool = True) -> Media:
@@ -338,13 +403,16 @@ def media(service: Any, item: Item, *, deep: bool = True) -> Media:
     path = service.library.path(item)
     facts = (_PROBES.get(path, run=deep) if path else None) or service.library.facts(item) or {}
     streams = [s for s in facts.get("streams") or () if isinstance(s, dict)]
-    beside = sidecars(path) if path and any(s.get("codec_type") == "video" for s in streams) else []
-    tracks = [_sidecar(n, path, found) for n, found in enumerate(beside)] if path else []
+    tracks: list[Track] = []
+    if path and any(s.get("codec_type") == "video" for s in streams):
+        for found in sidecars(path):
+            tracks += _sidecar(len(tracks), path, found)
+    beside = len(tracks)
     total = int(_number(facts.get("bit_rate")))
     others = sum(int(_number(s.get("bit_rate"))) for s in streams if s.get("codec_type") == "audio")
     for order, stream in enumerate(streams):
         number = stream.get("index")
-        track = _track(len(beside) + (number if isinstance(number, int) else order), stream, max(0, total - others))
+        track = _track(beside + (number if isinstance(number, int) else order), stream, max(0, total - others))
         if track:
             tracks.append(track)
     duration = _number(facts.get("duration"))
@@ -365,7 +433,7 @@ def media(service: Any, item: Item, *, deep: bool = True) -> Media:
         "IgnoreIndex": False, "GenPtsInput": False, "SupportsTranscoding": True, "SupportsDirectStream": True,
         "SupportsDirectPlay": True, "IsInfiniteStream": False, "UseMostCompatibleTranscodingProfile": False,
         "RequiresOpening": False, "RequiresClosing": False, "RequiresLooping": False, "SupportsProbing": True,
-        "MediaStreams": [t.info for t in tracks], "MediaAttachments": [], "Formats": [], "Bitrate": total,
+        "MediaStreams": [t.info for t in tracks], "MediaAttachments": _fonts(streams, beside), "Formats": [], "Bitrate": total,
         "RequiredHttpHeaders": {}, "TranscodingSubProtocol": "http", "HasSegments": False}
     if any(t.kind == "Video" for t in tracks):
         source["VideoType"] = "VideoFile"

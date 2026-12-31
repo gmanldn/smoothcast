@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import paths
+import portal_screens
 import settings
 import task_runtime
 import tv_apps
@@ -17,7 +18,8 @@ def hosted(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "state_dir", lambda: tmp_path)
     runtime = task_runtime.Runtime()
     monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
-    room = SimpleNamespace(server_address=("127.0.0.1", 0), pin_required=True, pin_allowed=lambda _c, pin: pin == "1")
+    room = SimpleNamespace(server_address=("127.0.0.1", 0), pin_required=True, pin_allowed=lambda _c, pin: pin == "1",
+                           screens=portal_screens.ScreenRegistry())
     yield SimpleNamespace(host=SimpleNamespace(cfg={}, _library_indexer=None), server=room)
     runtime.shutdown()
 
@@ -41,7 +43,7 @@ def test_off_until_the_host_turns_it_on(cfg, env, wanted):
 
 def test_it_answers_when_on_and_stops_with_the_room(hosted):
     service = tv_apps.attach(hosted, {"SMOOTHCAST_TV_APPS_PORT": "0"})
-    assert answers(service.port) == 404
+    assert answers(service.port) == 404 and hosted.server.tv_apps is service
     service.close()
     assert answers(service.port) is None
 

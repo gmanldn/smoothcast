@@ -1,0 +1,122 @@
+"""Subtitles on ``/screen`` in a real browser: the right words, at the right time, clear of everything else."""
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+import media_tools
+from browser_journeys import OPT_IN, SKIP_REASON, chromium
+from test_portal_screens_http import PIN, Rig
+
+pytestmark = [pytest.mark.e2e, pytest.mark.major_browser, pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
+
+ENGLISH = "1\n00:00:02,000 --> 00:00:04,000\n<i>First</i> <img src=x> 2 < 3\n\n2\n00:00:06,000 --> 00:00:08,000\nSecond\nline\n\n"
+HEBREW = "1\n00:00:02,000 --> 00:00:04,000\nשלום עולם!\n\n"
+SHOWN = "[...document.querySelectorAll('#captionView p')].map(p=>p.innerText)"
+
+
+@pytest.fixture(scope="module")
+def film(tmp_path_factory):
+    path = tmp_path_factory.mktemp("film") / "Film.webm"
+    subprocess.run([media_tools.resolve_media_tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "color=navy:s=320x180:r=10:d=12",
+                    "-c:v", "libvpx", "-b:v", "200k", "-g", "10", str(path)], check=True, timeout=60)
+    return path.read_bytes()
+
+
+@pytest.fixture
+def screen(tmp_path, film):
+    rig = Rig(tmp_path)
+    try:
+        with chromium() as browser:
+            page = browser.new_page(viewport={"width": 1280, "height": 720})
+            errors: list[str] = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(f"http://{rig.host}/screen")
+            page.locator("#name").fill("Den")
+            page.locator("#pin").fill(PIN)
+            page.locator("#loginSubmit").click()
+            page.locator("#startButton").click()
+            page.locator("#slate").wait_for()
+            cookie, csrf = rig.login("Host")
+
+            def play(name, **beside):
+                item = rig.add(name, film)
+                for tags, text in beside.items():
+                    (tmp_path / name).with_suffix(f".{tags}.srt").write_bytes(text)
+                _status, listed = rig.json("GET", "/api/screens", cookie=cookie)
+                rig.request("POST", f"/api/screens/{listed['screens'][0]['id']}/command", {"action": "play", "item": item},
+                            cookie=cookie, csrf=csrf)
+                page.wait_for_function("name=>current?.title===name&&video.readyState>1&&captionTrack.options.length>1", arg=name)
+                page.evaluate("video.pause()")
+
+            def at(seconds):
+                page.evaluate("t=>new Promise(done=>{video.onseeked=done;video.currentTime=t})", seconds)
+                page.evaluate("new Promise(done=>setTimeout(()=>requestAnimationFrame(done),250))")
+                return page.evaluate(SHOWN)
+
+            page.play, page.at = play, at
+            yield page
+            assert errors == []
+    finally:
+        rig.close()
+
+
+def test_words_follow_the_film_and_the_timing_buttons(screen):
+    screen.play("One.webm", en=ENGLISH.encode())
+    assert screen.at(1) == []
+    assert screen.at(3) == ["First 2 < 3"]                         # text, never markup
+    assert screen.evaluate("document.querySelector('#captionView i').textContent") == "First"
+    assert screen.at(7) == ["Second\nline"]
+    screen.locator("#captionOpen").click()
+    for _ in range(4):
+        screen.locator("#captionLater").click()
+    assert screen.locator("#captionDelay").inner_text() == "1.00 s later"
+    assert screen.at(6.5) == [] and screen.at(8.5) == ["Second\nline"]
+
+
+def test_a_choice_is_kept_for_the_next_film_and_off_stays_off(screen):
+    screen.play("One.webm", en=ENGLISH.encode(), fr=ENGLISH.replace("Second", "Autre").encode())
+    screen.locator("#captionOpen").click()
+    screen.locator("#captionTrack").select_option(label="French · file beside the film")
+    screen.wait_for_function("()=>captionStatus.textContent===''")
+    assert screen.at(7) == ["Autre\nline"]
+    screen.play("Two.webm", en=ENGLISH.encode(), fr=ENGLISH.replace("Second", "Suite").encode())
+    screen.wait_for_function("()=>captionStatus.textContent===''")
+    assert screen.at(7) == ["Suite\nline"]
+    screen.locator("#captionOpen").click()
+    screen.locator("#captionTrack").select_option("")
+    screen.play("Three.webm", en=ENGLISH.encode())
+    assert screen.at(7) == []
+
+
+def test_wrong_letters_can_be_put_right_from_the_panel(screen):
+    screen.play("One.webm", ru=HEBREW.encode("cp1255"))               # says Russian, is Hebrew
+    screen.locator("#captionOpen").click()
+    screen.locator("#captionEncoding").select_option(label="Cyrillic (Windows)")
+    screen.wait_for_function("()=>captionStatus.textContent===''")
+    assert screen.at(3) not in ([], ["שלום עולם!"])
+    screen.locator("#captionEncoding").select_option(label="Hebrew")
+    screen.wait_for_function("()=>captionStatus.textContent===''&&document.querySelector('#captionView p')?.innerText==='שלום עולם!'")
+    assert screen.evaluate("getComputedStyle(document.querySelector('#captionView p')).direction") == "rtl"
+
+
+@pytest.mark.parametrize("width, height", [(1280, 720), (390, 844), (844, 390)])
+def test_words_never_lie_on_the_lyrics_or_the_controls(screen, width, height):
+    screen.play("One.webm", en=ENGLISH.encode())
+    screen.set_viewport_size({"width": width, "height": height})
+
+    def boxes():
+        screen.at(6.9)
+        screen.evaluate("wake()")
+        screen.at(7)
+        return screen.evaluate("""()=>{const box=id=>{const r=document.getElementById(id).getBoundingClientRect();return [r.top,r.bottom]};
+            return {words:box("captionView"),hud:box("hud"),lyrics:box("karaokeView"),high:innerHeight,wide:document.documentElement.scrollWidth}}""")
+
+    plain = boxes()
+    assert plain["words"][1] <= plain["hud"][0] and plain["wide"] <= width
+    screen.evaluate("karaokeLine.textContent='A sung line';karaokeNext.textContent='and the next';karaokeView.hidden=false")
+    sung = boxes()
+    top, bottom = sung["words"]
+    assert 0 <= top < bottom <= sung["high"]
+    assert bottom <= sung["lyrics"][0] or top >= sung["lyrics"][1]

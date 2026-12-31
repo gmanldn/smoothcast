@@ -271,6 +271,7 @@
               "subs",
               "subtitle_boost_db",
               "subtitle_style",
+              "tv_apps",
               "update_channel"
             ],
             "type": "string"
@@ -1027,6 +1028,19 @@
         },
         "required": [
           "op"
+        ],
+        "type": "object"
+      },
+      "TvCode": {
+        "properties": {
+          "code": {
+            "description": "The six digits; spaces are ignored",
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
         ],
         "type": "object"
       },
@@ -3151,6 +3165,79 @@
           }
         ],
         "summary": "Register this browser as a screen or speaker",
+        "tags": [
+          "screens"
+        ]
+      }
+    },
+    "/api/screens/quick-connect": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Whether Jellyfin apps can sign in, and which TVs show a code",
+        "tags": [
+          "screens"
+        ]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TvCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Sign in the TV showing this code, as the person who typed it",
         "tags": [
           "screens"
         ]

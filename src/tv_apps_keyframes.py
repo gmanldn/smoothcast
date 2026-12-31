@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import array
 import collections
+import io
 import struct
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -21,10 +23,12 @@ from tv_apps_media import Media
 
 SCAN_SECONDS = 25.0                             # an app waits about this long for a playlist
 MAX_SCAN_BYTES = 32 * 1024 * 1024
-MAX_INDEX = 64 * 1024 * 1024                    # largest index table read into memory
+MAX_ELEMENTS = 200_000
+MAX_INDEX = 8 * 1024 * 1024                     # largest index table read; ten hours of film need less
+RETRY_SECONDS = 600.0                           # after a scan that did not finish, before the next
 MAX_KEPT = 64
 _lock = threading.Lock()
-_kept: collections.OrderedDict[tuple, list[float] | None] = collections.OrderedDict()
+_kept: collections.OrderedDict[tuple, tuple[list[float] | None, float]] = collections.OrderedDict()    # (times, good until)
 
 
 def keyframes(media: Media) -> list[float] | None:
@@ -41,9 +45,9 @@ def keyframes(media: Media) -> list[float] | None:
         return None
     key = (str(media.path), seen.st_size, seen.st_mtime_ns)
     with _lock:
-        if key in _kept:
+        if key in _kept and time.monotonic() < _kept[key][1]:
             _kept.move_to_end(key)
-            return _kept[key]
+            return _kept[key][0]
     start = max(0.0, _seconds(media.facts.get("start_time")))
     stream: dict[str, Any] = next((s for s in media.facts.get("streams") or () if s.get("index") == video.inside), {})
     times: list[float] | None = None
@@ -57,11 +61,14 @@ def keyframes(media: Media) -> list[float] | None:
                 times = _matroska(film, seen.st_size, videos.index(video.inside) if video.inside in videos else 0)
     except (OSError, ValueError, struct.error, IndexError, OverflowError):
         times = None                            # an odd index: read the film instead
+    good_until = float("inf")
     if not times:
         times = _scan(media.path, video.inside)
+        if times is None:                       # a busy machine, perhaps: not a fact about the film
+            good_until = time.monotonic() + RETRY_SECONDS
     found = sorted({round(t - start, 6) for t in times if t - start > -0.005}) if times else None
     with _lock:
-        _kept[key] = found
+        _kept[key] = (found, good_until)
         while len(_kept) > MAX_KEPT:
             _kept.popitem(last=False)
     return found
@@ -87,7 +94,7 @@ def _scan(path: Path, stream: int) -> list[float] | None:
         when, _, flags = line.partition(",")
         if flags.startswith("K") and when not in ("", "N/A"):
             times.append(_seconds(when))
-    return times if result.returncode == 0 else None
+    return times if result.returncode == 0 or times else None
 
 
 # -- MP4 and MOV ---------------------------------------------------------
@@ -212,7 +219,7 @@ def _number(film: BinaryIO, *, keep: bool) -> int:
     return value
 
 
-def _elements(film: BinaryIO, start: int, end: int, most: int = 1_000_000) -> list[tuple[int, int, int]]:
+def _elements(film: BinaryIO, start: int, end: int, most: int = MAX_ELEMENTS) -> list[tuple[int, int, int]]:
     found: list[tuple[int, int, int]] = []
     while start < end and len(found) < most:
         film.seek(start)
@@ -268,7 +275,13 @@ def _matroska(film: BinaryIO, size: int, which: int) -> list[float] | None:
     if which >= len(videos):
         return None
     times = []
-    for kind, low, high in _elements(film, *places[0x1C53BB6B]):
+    low, high = places[0x1C53BB6B]
+    film.seek(low)
+    film = io.BytesIO(film.read(high - low))    # thousands of small reads follow
+    marks = _elements(film, 0, high - low)
+    if len(marks) >= MAX_ELEMENTS:
+        return None                             # half an index would be worse than none
+    for kind, low, high in marks:
         if kind != 0xBB:
             continue
         when, mine = None, False

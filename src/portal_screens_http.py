@@ -18,12 +18,12 @@ from urllib.parse import parse_qs, urlsplit
 import portal_join
 import portal_media
 import portal_local_preview_http
-import portal_screen_lyrics
 import portal_screen_page
 import portal_screens
 import portal_routing
 
 _SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command|lyrics))?$")
+_TV_CODE_ROUTE = "/api/screens/quick-connect"
 _MEDIA_ROUTE = re.compile(r"^/api/media/([A-Za-z0-9_-]{1,64})$")
 _PATH_TTL = 3.0
 _PATH_CAPACITY = 64
@@ -62,6 +62,8 @@ def attach(server) -> None:
     """Give a portal server its screen registry and media-path cache."""
     server.screens = portal_screens.ScreenRegistry(
         clock=server.clock, can_transcode=portal_media.can_transcode)
+    server.tv_apps = None       # set by tv_apps.attach, which only runs when the host switched it on
+    server.songs = None         # made by _songs on first use
     server.media_paths = _PathCache(clock=server.clock)
     server.local_renditions = portal_local_preview_http.Renditions()
     server.local_progressive = portal_local_preview_http.Progressive()
@@ -81,8 +83,23 @@ def _room_url(server) -> str:
     return f"http://{ip}:{port}/"
 
 
-def _invite_addresses(server) -> dict:
+def _secure_url(server) -> str | None:
+    """The room's HTTPS address (#340) while it is served, else None."""
+    secure = getattr(server, "secure", None)
+    return secure.state()["url"] if secure is not None else None
+
+
+def _invite_url(handler) -> str:
+    """What this page's QR encodes: a page opened over HTTPS invites others to HTTPS."""
+    server = handler.server
+    return (handler._secure() and _secure_url(server)) or _room_url(server)
+
+
+def _invite_addresses(server, *, over_https: bool = False) -> dict:
     """Current shareable addresses; a loopback-only room cannot invite LAN guests."""
+    secure = _secure_url(server)
+    if secure and over_https:
+        return {"url": secure, "direct_url": None, "secure_url": secure}
     ip, port = server.server_address[:2]
     direct = f"http://{ip}:{port}/"
     url = _room_url(server)
@@ -92,22 +109,22 @@ def _invite_addresses(server) -> dict:
         lan = False
     # A real named entry is only established by LAN presence, never by Host input.
     return {"url": url if lan or (url != direct and portal_join.is_join_url(url)) else None,
-            "direct_url": direct if lan else None}
+            "direct_url": direct if lan else None, **({"secure_url": secure} if secure else {})}
 
 
 def route(handler, method: str, path: str) -> bool:
     if path == "/join-info.json" and method == "GET":
-        handler._send(200, _invite_addresses(handler.server))
+        handler._send(200, _invite_addresses(handler.server, over_https=handler._secure()))
         return True
     if path == "/join-qr.png" and method == "GET":
         # The QR and copy link must use the same snapshot. Never encode client input.
-        url = _room_url(handler.server)
+        url = _invite_url(handler)
         expected = parse_qs(urlsplit(handler.path).query, keep_blank_values=True).get("url")
         if expected is not None and expected != [url]:
             handler._error(409, "Room address changed; refresh the invitation")
             return True
         try:
-            png = portal_join.qr_png(url)
+            png = (portal_join.draw_qr if url == _secure_url(handler.server) else portal_join.qr_png)(url)
         except (ValueError, ImportError):
             handler._error(503, "Room join QR unavailable on this network")
         else:
@@ -138,6 +155,14 @@ def route(handler, method: str, path: str) -> bool:
                  else _register(handler), method=method, path=path,
                  csrf=method == "POST")
         return True
+    if path == _TV_CODE_ROUTE and method in {"GET", "POST"}:
+        _guarded(handler, lambda: _tv_codes(handler) if method == "GET" else _tv_code(handler),
+                 method=method, path=path, csrf=method == "POST")
+        return True
+    if path == "/api/subtitles/text" and method == "POST":
+        import portal_film_subtitles  # first use: keep it off the start-up import path
+        _guarded(handler, lambda: portal_film_subtitles.loaded(handler), method=method, path=path, csrf=True)
+        return True
     match = _SCREEN_ROUTE.fullmatch(path)
     if match is not None:
         screen_id, verb = match.groups()
@@ -145,6 +170,9 @@ def route(handler, method: str, path: str) -> bool:
             _guarded(handler, lambda: _poll(handler, screen_id), method=method, path=path)
         elif verb == "lyrics" and method == "GET":
             _guarded(handler, lambda: _lyrics(handler, screen_id), method=method, path=path)
+        elif verb == "lyrics" and method == "POST":
+            _guarded(handler, lambda: _move_lyrics(handler, screen_id), method=method,
+                     path=path, csrf=True)
         elif verb == "report" and method == "POST":
             _guarded(handler, lambda: _report(handler, screen_id), method=method,
                      path=path, csrf=True)
@@ -205,6 +233,23 @@ def _participant(handler) -> str:
 
 def _list(handler) -> None:
     handler._send(200, {"ok": True, "screens": handler.server.screens.snapshot()})
+
+
+def _tv_codes(handler) -> None:
+    """Whether Jellyfin apps can sign in here, and which TVs show a code. Never the codes."""
+    apps = handler.server.tv_apps
+    handler._send(200, {"ok": True, "on": apps is not None,
+                        "waiting": apps.sessions.quick_connect.pending() if apps is not None else []})
+
+
+def _tv_code(handler) -> None:
+    """Sign in the TV that shows this code, as the person who typed it."""
+    apps = handler.server.tv_apps
+    if apps is None:
+        raise portal_screens.ScreenError(404, "Jellyfin apps are switched off in this room")
+    person = handler.server.room.touch(_participant(handler)).name
+    done = apps.sessions.quick_connect.approve(handler._body().get("code"), person)
+    handler._send(200, {"ok": True, **done})
 
 
 def _register(handler) -> None:
@@ -284,8 +329,9 @@ def _resolve(handler, item: str, *, allow_cached: bool = True, cache_result: boo
         cached = handler.server.media_paths.get(item)
         if cached is not None:
             return cached
-    info = handler.server.dispatch("media_path", {
-        "id": item, "_portal_auth_key": _key(handler)})
+    # Nobody asked when the queue moves on by itself: the room reads its own queue, under no session.
+    asked = {} if isinstance(handler, _Room) else {"_portal_auth_key": _key(handler)}
+    info = handler.server.dispatch("media_path", {"id": item, **asked})
     if (not isinstance(info, dict) or not isinstance(info.get("path"), str)
             or not info["path"]):
         raise portal_media.MediaError(404, "That item is no longer in the queue")
@@ -294,27 +340,51 @@ def _resolve(handler, item: str, *, allow_cached: bool = True, cache_result: boo
     return info
 
 
+def _songs(server):
+    if server.songs is None:
+        import portal_screen_lyrics  # first use: keep it off the start-up import path
+        server.songs = portal_screen_lyrics.Songs()
+    return server.songs
+
+
+def _loaded_song(handler, screen_id: str, item: object, generation: int):
+    """The path of the song this session's own screen has loaded, and a check that it still has."""
+    owner = _key(handler)
+
+    def check() -> None:
+        screen = handler.server.screens.get(screen_id)
+        if screen is None or screen.owner_key != owner:
+            raise portal_screens.ScreenError(404, "This screen is no longer registered")
+        if not screen.item or screen.item != item or screen.play_seq != generation:
+            raise portal_screens.ScreenError(409, "Playback changed; find lyrics again")
+
+    check()
+    return _resolve(handler, str(item), allow_cached=False, cache_result=False)["path"], check
+
+
 def _lyrics(handler, screen_id: str) -> None:
     """Only the owning screen can ask for lyrics of its exact loaded item."""
-    owner = _key(handler)
     args = _query(handler)
     item, seq = args.get("item"), args.get("play_seq")
     if not item or not seq or not re.fullmatch(r"[0-9]{1,16}", seq[0]):
         raise portal_screens.ScreenError(400, "Current item and playback generation required")
     generation = int(seq[0])
-
-    def check():
-        screen = handler.server.screens.get(screen_id)
-        if screen is None or screen.owner_key != owner:
-            raise portal_screens.ScreenError(404, "This screen is no longer registered")
-        if not screen.item or screen.item != item[0] or screen.play_seq != generation:
-            raise portal_screens.ScreenError(409, "Playback changed; find lyrics again")
-
-    check()
-    info = _resolve(handler, item[0], allow_cached=False, cache_result=False)
-    result = portal_screen_lyrics.local_lyrics(info["path"])
+    media, check = _loaded_song(handler, screen_id, item[0], generation)
+    result = _songs(handler.server).lyrics(media)
     check()
     handler._send(200, {"ok": True, "item": item[0], "play_seq": generation, **result})
+
+
+def _move_lyrics(handler, screen_id: str) -> None:
+    """Keep the timing somebody corrected, for this exact recording and these exact lines."""
+    body = handler._body()
+    generation = body.get("play_seq")
+    if type(generation) is not int:
+        raise portal_screens.ScreenError(400, "Current item and playback generation required")
+    media, _check = _loaded_song(handler, screen_id, body.get("item"), generation)
+    if not _songs(handler.server).move(media, body.get("revision"), body.get("delay")):
+        raise portal_screens.ScreenError(409, "This timing could not be kept on the SmoothCast computer")
+    handler._send(200, {"ok": True})
 
 
 def _advance(handler, screen_id: str, finished: str, expected_play_seq: int) -> None:
@@ -341,6 +411,27 @@ def _advance(handler, screen_id: str, finished: str, expected_play_seq: int) -> 
             return
 
 
+class _Room:
+    """Stands in for a request when the queue moves on by itself."""
+
+    def __init__(self, server) -> None:
+        self.server = server
+
+
+def advance(server, screen_id: str, finished: str, expected_play_seq: int) -> None:
+    """The same for an app, whose reports do not come through this server."""
+    _advance(_Room(server), screen_id, finished, expected_play_seq)
+
+
+def _order(handler, screen_id: str, action: str, **given) -> dict:
+    """Accept one order; a browser screen polls for it, an app is handed it now."""
+    screens = handler.server.screens
+    receipt = screens.command(screen_id, action, **given)
+    if screens.apps is not None:
+        screens.apps.deliver(screen_id)
+    return receipt
+
+
 def _queue_item(rows: list, item: str) -> dict:
     return next((row for row in rows if isinstance(row, dict) and row.get("id") == item), {})
 
@@ -351,6 +442,9 @@ def _play(handler, screen_id: str, item: str, *, follow: bool, start: float = 0.
     # A new order must revalidate membership and access. The short path
     # cache is for repeat HTTP range reads of an already requested resource.
     info = _resolve(handler, item, allow_cached=False)
+    screens = handler.server.screens
+    screen = screens.get(screen_id) if screens.apps is not None else None
+    media = screens.apps.find(info["path"], screen) if screen is not None and screen.app is not None else ""
     title = info.get("title")
     duration = info.get("duration")
     if not isinstance(title, str) or not title.strip():
@@ -364,11 +458,11 @@ def _play(handler, screen_id: str, item: str, *, follow: bool, start: float = 0.
             row = _queue_item(_queue_rows(handler), item) or row
     title = title or row.get("title") or "Untitled"
     duration = row.get("duration") or duration
-    return handler.server.screens.command(
-        screen_id, "play", command_id=command_id, item=item, title=title,
+    return _order(
+        handler, screen_id, "play", command_id=command_id, item=item, title=title,
         duration=duration if isinstance(duration, (int, float)) else 0.0,
         suffix=portal_media.safe_suffix(info["path"]), follow=follow, start=start,
-        expected_play_seq=expected_play_seq)
+        expected_play_seq=expected_play_seq, media=media)
 
 
 def _command(handler, screen_id: str) -> None:
@@ -382,8 +476,8 @@ def _command(handler, screen_id: str) -> None:
         receipt = _play(handler, screen_id, item, follow=bool(body.get("follow")),
                         start=body.get("start") or 0.0, command_id=command_id)
     else:
-        receipt = handler.server.screens.command(
-            screen_id, action if isinstance(action, str) else "",
+        receipt = _order(
+            handler, screen_id, action if isinstance(action, str) else "",
             command_id=command_id, value=body.get("value"),
             guest=not handler.server.session_is_host(handler._cookie_token()))
     handler.server.room.record(_participant(handler), "screen",
@@ -415,6 +509,9 @@ def _media(handler, item: str, head: bool) -> None:
     if not local and set(query) & {"prepare", "rendition", "generation", "retry"}:
         raise portal_media.MediaError(400, "Local preview flag required")
     info = _resolve(handler, item, allow_cached=not local, cache_result=not local)
+    if "subtitles" in query:
+        import portal_film_subtitles  # first use: keep it off the start-up import path
+        return portal_film_subtitles.serve(handler, info["path"], query, head=head)
     import guest_upload_tidy  # first use: keep it off the start-up import path
     with guest_upload_tidy.serving(getattr(handler.server, "uploads", None), info["path"]):
         _send_media(handler, info, query, local, head)

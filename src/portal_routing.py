@@ -124,6 +124,8 @@ ROUTES: tuple[Route, ...] = (
     _get("/api/screens/", "screen", prefix=True, throttle="read"),
     _post("/api/screens/", "screen_command", prefix=True, throttle="mutation", body_schema="debt"),
     _delete("/api/screens/", "screen_delete", prefix=True, throttle="mutation", body_schema="none"),
+    # Answered beside the screens' own requests, hence the shared handler name.
+    _post("/api/subtitles/text", "screen_command", throttle="read", body_schema="SubtitleFile"),
     _get("/api/media/", "media", prefix=True),
     _get("/api/pool", "pool", throttle="read"),
     _post("/api/pool", "pool_action", throttle="mutation", body_schema="PoolAction"),
@@ -174,7 +176,7 @@ def body_throttle(handler: str, body: dict) -> str:
         read = op in ("list", "get")
     else:
         read = ((isinstance(action, str) and action in _UPDATE_READS)
-                or (action in ("playback", "folders") and op == "state"))
+                or (action in ("playback", "folders", "plex_move") and op == "state"))
     return "view" if read else "mutation"
 
 

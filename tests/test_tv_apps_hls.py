@@ -1,5 +1,6 @@
 """TV apps: whole-film playlists and the segments behind them, with real FFmpeg on small clips."""
 import json
+import shutil
 import subprocess
 import threading
 import time
@@ -46,7 +47,7 @@ def films(clips, tmp_path, monkeypatch):
     for name in ("CONFIG", "CACHE"):
         monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
     known = {f"{n:032x}": (Item(f"{n:032x}", "Movie", path.stem, key=path.name), path)
-             for n, path in enumerate(sorted(clips.iterdir()), 1)}
+             for n, path in enumerate(sorted(p for p in clips.iterdir() if p.suffix not in (".idx", ".sub")), 1)}
     library = SimpleNamespace(item=lambda value: known.get(clean_id(value), (None,))[0], facts=lambda _item: {},
                               path=lambda item: known[item.id][1])
     store = Store(tmp_path / "tv.sqlite3")
@@ -60,9 +61,15 @@ def films(clips, tmp_path, monkeypatch):
     blank = web.Request("POST", "/", {}, {}, b"", "127.0.0.1")
     token, _session = service.auth.grant(blank, "Ana", {"client": "t", "device": "tv", "deviceid": "tv1", "version": "1"})
     call = SimpleNamespace(service=SimpleNamespace(port=server.server_address[1]), token=token, user="")
+    items = {item.name: item for item, _path in known.values()}
+
+    def add(path):
+        item = Item(f"{len(known) + 1:032x}", "Movie", path.stem, key=path.name)
+        known[item.id], items[item.name] = (item, path), item
+
     yield SimpleNamespace(
-        call=lambda method, path, body=None, token=token: House.call(call, method, path, body, token=token),
-        items={item.name: item for item, _path in known.values()}, service=service, cache=tmp_path / "cache",
+        add=add, call=lambda method, path, body=None, token=token: House.call(call, method, path, body, token=token),
+        items=items, service=service, cache=tmp_path / "cache",
         clips=clips, origin=f"http://127.0.0.1:{server.server_address[1]}", conversions=service.playback.conversions)
     service.playback.close()
     server.shutdown()
@@ -135,6 +142,25 @@ def test_every_segment_starts_where_the_playlist_says_wherever_the_app_jumps(fil
     assert sum(len(seen["video"]) for seen in whole.values()) == int(source.split()[0].strip(","))
 
 
+@pytest.mark.parametrize("name, container, copy", [("ac3", "mp4", True), ("plain", "mp4", False), ("mp3", "mp4", True), ("ac3", "ts", True)])
+def test_no_sound_is_lost_at_the_beginning(films, name, container, copy):
+    """Players built on FFmpeg can read an edit list as sound to skip."""
+    _, url = start(films, name, container, AllowVideoStreamCopy=copy)
+    head, links, _lengths = playlist(films, url)
+    data = (fetch(films, head) if head else b"") + fetch(films, links[0])
+
+    def loud(args, given=None):
+        sound = subprocess.run(["ffmpeg", "-v", "error", *args, "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], input=given,
+                               capture_output=True, check=True, timeout=30).stdout
+        samples = memoryview(sound).cast("h")
+        return next(at for at, value in enumerate(samples) if abs(value) > 500) / 8000, len(samples) / 8000
+
+    begins, _length = loud(["-i", str(next(films.clips.glob(name + ".*")))])
+    heard, length = loud(["-i", "-"], data)
+    seen = packets(data)["audio"]
+    assert heard == pytest.approx(begins, abs=0.03) and length == pytest.approx(seen[-1][0] - seen[0][0], abs=0.08)
+
+
 def test_transport_stream_segments_join_into_the_whole_film(films):
     _, url = start(films, "ac3", container="ts")
     head, links, lengths = playlist(films, url)
@@ -204,6 +230,31 @@ def test_stopping_ends_ffmpeg_and_removes_the_pieces(films, end):
     assert not list(films.cache.rglob("run-*"))
 
 
+def test_two_far_apart_requests_of_one_play_are_both_answered(films, monkeypatch):
+    monkeypatch.setattr(tv_apps_convert, "AHEAD_SECONDS", 0.0)
+    monkeypatch.setattr(tv_apps_convert, "NEAR_ENCODE", 1.0)
+    monkeypatch.setattr(tv_apps_convert, "PAUSE_SECONDS", 0.3)
+    _, url = start(films, "ac3", AllowVideoStreamCopy=False)
+    _head, links, _lengths = playlist(films, url)
+    held, real = threading.Event(), films.conversions._launch
+    monkeypatch.setattr(films.conversions, "_launch", lambda *args: (held.wait(10), real(*args))[1])
+    order = []
+
+    def ask(number):
+        fetch(films, links[number])             # asserts a 200
+        order.append(number)
+
+    askers = []
+    for count, number in enumerate((0, 5, 3), 1):
+        askers.append(threading.Thread(target=ask, args=(number,)))
+        askers[-1].start()
+        wait_until(lambda: len(films.conversions._waiting) == count)     # noqa: B023 - read before the next turn
+    held.set()
+    for asker in askers:
+        asker.join(20)
+    assert order[0] == 3 and sorted(order) == [0, 3, 5]                  # the viewer's newest place first
+
+
 def wait_until(check, seconds=10):
     end = time.monotonic() + seconds
     while not check():
@@ -253,21 +304,115 @@ def test_pieces_longest_unused_go_when_the_disk_allowance_is_used_up(films, monk
     job, = films.conversions._jobs.values()
     wait_until(lambda: job.run.ended)
     size = max(job.ready.values())
-    monkeypatch.setattr(tv_apps_convert, "DISK_BYTES", 2 * size)
+    monkeypatch.setattr(tv_apps_convert, "DISK_BYTES", 3 * size)
     other = playlist(films, start(films, "mp3")[1])[1]
     fetch(films, other[0])
     assert 0 not in job.ready and not job.file(0).exists()
     assert fetch(films, links[0])               # gone, so made again
 
 
+def test_a_nearly_full_disk_stops_the_reading_ahead_and_then_refuses(films, monkeypatch):
+    real, free = shutil.disk_usage, [tv_apps_convert.FREE_BYTES + 10_000_000]
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: real(path)._replace(free=free[0]))
+    _, url = start(films, "ac3", AllowVideoStreamCopy=False)
+    _head, links, _lengths = playlist(films, url)
+    fetch(films, links[0])
+    job, = films.conversions._jobs.values()
+    wait_until(lambda: job.run.ended)
+    free[0] = tv_apps_convert.FREE_BYTES - sum(job.ready.values())     # room only if everything else goes
+    other = playlist(films, start(films, "mp3", AllowVideoStreamCopy=False)[1])[1]
+    status, _, words = films.call("GET", other[0], token="")
+    assert (status, words) == (503, b"The disk of this computer is full")
+    assert not list(films.cache.rglob("*.mp4"))                         # and what could be given back was
+    free[0] = tv_apps_convert.FREE_BYTES + 10_000_000
+    assert fetch(films, other[0])
+
+
+def test_a_slow_disk_under_one_play_does_not_hold_up_another(films, monkeypatch):
+    first = playlist(films, start(films, "ac3")[1])[1]
+    fetch(films, first[0])
+    job, = films.conversions._jobs.values()
+    wait_until(lambda: job.run.ended)
+    second = playlist(films, start(films, "mp3")[1])[1]
+    stuck, go_on, real = threading.Event(), threading.Event(), tv_apps_convert.store.replace_bytes
+
+    def slow(*args, **more):
+        stuck.set()
+        go_on.wait(20)
+        return real(*args, **more)
+
+    monkeypatch.setattr(tv_apps_convert.store, "replace_bytes", slow)
+    asked = threading.Thread(target=fetch, args=(films, second[0]))
+    asked.start()
+    try:
+        assert stuck.wait(10)
+        begun = time.monotonic()
+        for link in first:
+            fetch(films, link)
+        assert time.monotonic() - begun < 5
+    finally:
+        go_on.set()
+        asked.join(20)
+
+
+def test_one_person_cannot_stop_what_another_plays(films):
+    answer, url = start(films, "ac3", AllowVideoStreamCopy=False)
+    _head, links, _lengths = playlist(films, url)
+    fetch(films, links[0])
+    blank = web.Request("POST", "/", {}, {}, b"", "127.0.0.1")
+    other, _session = films.service.auth.grant(blank, "Ben", {"client": "t", "device": "tv", "deviceid": "tv1", "version": "1"})
+    stop = f"/Videos/ActiveEncodings?deviceId=tv1&playSessionId={answer['PlaySessionId']}"
+    job, = films.conversions._jobs.values()
+    assert films.call("DELETE", stop, token=other)[0] == 204 and not job.gone
+    # The same address with Ben's sign-in is Ben's own play, and stopping that leaves Ana's alone too.
+    mine = parse_qs(urlsplit(links[0]).query)["apikey"][0]
+    assert films.call("GET", links[0].replace(mine, other), token="")[0] == 200
+    assert films.call("DELETE", stop, token=other)[0] == 204 and not job.gone
+    assert films.call("DELETE", stop)[0] == 204 and job.gone
+
+
+def test_a_scan_that_was_too_slow_is_tried_again_later(films, monkeypatch):
+    film = tv_apps_media.media(films.service, films.items["plain"])
+    now, answers = [0.0], [None, [0.0, 5.0]]
+    monkeypatch.setattr(tv_apps_keyframes, "_kept", type(tv_apps_keyframes._kept)())
+    monkeypatch.setattr(tv_apps_keyframes.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(tv_apps_keyframes, "_scan", lambda *_: answers.pop(0))
+    assert tv_apps_keyframes.keyframes(film) is None and tv_apps_keyframes.keyframes(film) is None
+    now[0] = tv_apps_keyframes.RETRY_SECONDS + 1
+    assert tv_apps_keyframes.keyframes(film) == pytest.approx([5.0 - float(film.facts["start_time"])])
+
+
+def test_a_play_that_began_encoding_is_not_cut_anew_when_the_scan_succeeds_later(films, monkeypatch):
+    with monkeypatch.context() as busy:
+        busy.setattr(tv_apps_keyframes, "_kept", type(tv_apps_keyframes._kept)())
+        busy.setattr(tv_apps_keyframes, "_scan", lambda *_: None)
+        _, url = start(films, "plain")
+        head, links, lengths = playlist(films, url)
+    seen = packets(fetch(films, head) + fetch(films, links[1]))
+    assert seen["video"][0] == (pytest.approx(lengths[0], abs=0.001), True)
+
+
+def test_a_conversion_that_cannot_start_is_refused_with_a_status(films, monkeypatch):
+    _, url = start(films, "ac3", "mkv", "http", AllowVideoStreamCopy=False)
+    monkeypatch.setattr(tv_apps_convert, "MAX_ENCODES", 0)
+    assert films.call("GET", url, token="")[0] == 503
+    monkeypatch.undo()
+
+    def broken(*_args, **_more):
+        raise web.HttpError(404, "no such subtitle")
+
+    monkeypatch.setattr(films.conversions, "_drawn", broken)
+    assert films.call("GET", url, token="")[0] == 404
+    assert not films.conversions._pipes and not list(films.cache.rglob("run-*/*/"))
+
+
 def test_what_a_crash_left_is_removed_but_not_what_is_in_use(tmp_path):
     root = tmp_path / "tv"
-    dead, live = tv_apps_convert.Conversions(root=root), tv_apps_convert.Conversions(root=root)
+    dead, live, after = (tv_apps_convert.Conversions(lambda *_: "", root=root) for _ in range(3))
     left = dead._home()
     (left / "0.mp4").write_bytes(b"x")
     dead._lease.close()                         # what the system does when a process dies
     used = live._home()
-    after = tv_apps_convert.Conversions(root=root)
     after._home()
     assert not left.exists() and used.exists()
     live.close()

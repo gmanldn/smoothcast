@@ -71,6 +71,26 @@ def test_a_nonsense_place_never_overwrites_a_real_one(house, place):
     app.call("POST", "/Sessions/Playing/Progress", {"ItemId": "0" * 32, "PositionTicks": 1})
 
 
+@pytest.mark.parametrize("place", [None, -5_000_000])
+def test_a_film_that_starts_without_a_place_starts_at_the_beginning(house, place):
+    app, film = house.app(), house.films.named("Film")
+
+    def shown():
+        return app.call("GET", "/Sessions")[1][0]["PlayState"]["PositionTicks"]
+    app.play("start", film, None, PositionTicks=place, IsPaused=True)
+    assert shown() == 0
+    app.play("progress", film, 100, IsPaused=True)
+    app.play("start", film, None, PositionTicks=place, IsPaused=True)       # the same film, from the top
+    assert shown() == 0
+
+
+def test_a_stop_before_the_beginning_is_not_a_film_watched(house):
+    app, film = house.app(), house.films.named("Film")
+    app.play("start", film, None)
+    app.play("stop", film, None, PositionTicks=-5_000_000)
+    assert (app.saved(film).played, app.saved(film).position) == (False, 0)
+
+
 def test_many_reports_a_second_are_few_writes_and_a_power_cut_loses_seconds(tmp_path):
     clock, store = [100.0], Store(tmp_path / "db")
     writes = []
@@ -147,6 +167,24 @@ def test_the_list_can_be_narrowed_and_an_app_that_left_is_gone(house):
     again.hear("ForceKeepAlive")
     assert ids(f"?controllableByUserId={phone.session.user.id}") == [tv.id]
     again.close()
+
+
+def test_a_large_change_reads_the_history_once_and_comes_in_several_messages(tmp_path, monkeypatch):
+    house = tv_apps_client.House(tmp_path, {f"Film {n}": 600 for n in range(1200)})
+    try:
+        app = house.app()
+        link = app.connect()
+        link.hear("ForceKeepAlive")
+        read, reads = house.service.store.plays, []
+        monkeypatch.setattr(house.service.store, "plays", lambda uid: reads.append(uid) or read(uid))
+        house.service.sessions.user_data_changed(app.session.user.id, [item.id for item in house.films.items()])
+        assert reads == [app.session.user.id]
+        parts = [link.hear("UserDataChanged")["Data"]["UserDataList"] for _ in range(3)]
+        assert [len(part) for part in parts] == [500, 500, 201]             # and the view they are in, once
+        assert len({row["ItemId"] for part in parts for row in part}) == 1201
+        link.close()
+    finally:
+        house.close()
 
 
 def test_the_same_persons_apps_hear_about_a_change_and_others_do_not(house):

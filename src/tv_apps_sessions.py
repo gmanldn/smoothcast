@@ -17,6 +17,7 @@ from typing import Any
 
 import error_log
 import task_runtime
+import tv_apps_dto
 import tv_apps_http
 import tv_apps_library
 import tv_apps_progress
@@ -34,6 +35,7 @@ KEEP_LISTED = 16 * 60.0                         # an app that says nothing leave
 LOST_AFTER = 5 * 60.0                           # playing, but neither connected nor reporting
 GUESS_AHEAD = 30.0                              # how far a place is carried on between reports
 TICK = 1.0
+TOLD = 500                                      # changed items in one message; a move from Plex changes thousands
 _STATE = ("VolumeLevel", "AudioStreamIndex", "SubtitleStreamIndex", "MediaSourceId", "PlayMethod", "LiveStreamId")
 
 
@@ -174,10 +176,14 @@ class Sessions:
         live = self.note(session)
         with self._lock:
             known = live.playing if live.playing and live.playing.item.id == item.id else None
-        playing = known or Playing(item, _duration(self.service, item), _shown(self.service, session, item))
+        playing = known or Playing(item, _duration(self.service, item), tv_apps_dto.item_dto(self.service, session, item),
+                                   at=self._clock())
         with self._lock:
             changed = playing.paused != (told.get("IsPaused") is True)
-            at = self.position(playing) if place is None else place
+            if place is None:                   # a start may say nothing, or half a second before the beginning
+                at = 0.0 if kind == "start" else self.position(playing)
+            else:
+                at = place
             playing.position = min(at, playing.duration) if playing.duration else at
             playing.at, playing.paused = self._clock(), told.get("IsPaused") is True
             playing.report = {**playing.report, **_kept(told)}
@@ -204,7 +210,7 @@ class Sessions:
                   if type(told.get(field)) is int and -1 <= told[field] < 1000}
         if kind == "start":
             self._places.started(uid, key)
-        elif kind == "stop" and place is None and told.get("Failed") is not True:
+        elif kind == "stop" and told.get("PositionTicks") is None and told.get("Failed") is not True:
             self._places.finished(uid, key)
         elif place is not None and told.get("Failed") is not True:
             self._places.moved(uid, key, {**tv_apps_progress.settle(playing.position, playing.duration), **tracks},
@@ -217,9 +223,8 @@ class Sessions:
     def _ended(self, live: Live, playing: Playing | None) -> None:
         """This film is over on this app, whether it said so or vanished: free what fed it."""
         if playing is not None:
-            stopped = getattr(self.service.playback, "stopped", None)       # the playback part, once it lands
-            if stopped is not None and playing.report.get("PlaySessionId"):
-                stopped(playing.report["PlaySessionId"])
+            if playing.report.get("PlaySessionId"):
+                self.service.playback.stopped(playing.report["PlaySessionId"])
             self._tell(live.session.id, "stop", playing)
 
     # -- live connections --------------------------------------------------
@@ -291,20 +296,24 @@ class Sessions:
                             if live.session.user.id == user_id and live.sockets), None)
         if session is None:
             return
+        shelf = tv_apps_dto.Shelf(self.service, session)            # the library and the history, read once for all
         changed: dict[str, dict] = {}
         for item_id in item_ids:
-            item = self.service.library.item(item_id)
-            while item is not None and item.id not in changed:      # and the season, series or view above it
-                changed[item.id] = _user_data(self.service, session, item)
-                item = self.service.library.item(item.parent) if item.parent else None
-        if changed:
-            self._send_all("UserDataChanged", {"UserId": user_id, "UserDataList": list(changed.values())}, uid=user_id)
+            item = shelf.tree.items.get(tv_apps_library.clean_id(item_id))
+            # And the season, series or view above it, up to but without the root, as the reference server does.
+            while item is not None and item.id not in changed and item.id != tv_apps_library.ROOT_ID:
+                changed[item.id] = shelf.user_data(item)
+                item = shelf.tree.items.get(item.parent)
+        rows = list(changed.values())
+        for start in range(0, len(rows), TOLD):
+            self._send_all("UserDataChanged", {"UserId": user_id, "UserDataList": rows[start:start + TOLD]},
+                           uid=user_id)
 
     def library_changed(self, *, added: list[str] | None = None, updated: list[str] | None = None,
-                        removed: list[str] | None = None) -> None:
+                        removed: list[str] | None = None, uid: str | None = None) -> None:
         self._send_all("LibraryChanged", {
             "FoldersAddedTo": [], "FoldersRemovedFrom": [], "ItemsAdded": added or [], "ItemsRemoved": removed or [],
-            "ItemsUpdated": updated or [], "CollectionFolders": [], "IsEmpty": not (added or updated or removed)})
+            "ItemsUpdated": updated or [], "CollectionFolders": [], "IsEmpty": not (added or updated or removed)}, uid=uid)
 
     def end(self, session_id: str) -> None:
         """This app signed out: close its connections and forget it."""
@@ -427,7 +436,7 @@ def _kept(told: dict) -> dict:
                 "PlaybackOrder"):
         if isinstance(told.get(key), str) and len(told[key]) <= 128:
             kept[key] = told[key]
-    for key in ("CanSeek", "IsMuted"):
+    for key in ("CanSeek", "IsMuted", "Failed"):
         if isinstance(told.get(key), bool):
             kept[key] = told[key]
     queue = told.get("NowPlayingQueue")
@@ -440,32 +449,6 @@ def _kept(told: dict) -> dict:
 def _duration(service: Any, item: tv_apps_library.Item) -> float:
     value = service.library.facts(item).get("duration")
     return float(value) if isinstance(value, (int, float)) and 0 < value < 1e6 else 0.0
-
-
-def _dto() -> Any:
-    try:
-        import tv_apps_dto                      # the browsing part; until it lands, the bare facts below
-    except ImportError:
-        return None
-    return tv_apps_dto
-
-
-def _shown(service: Any, session: Session, item: tv_apps_library.Item) -> dict:
-    dto = _dto()
-    if dto is not None:
-        return dto.item_dto(service, session, item)
-    return {"Name": item.name, "ServerId": service.server_id, "Id": item.id, "Type": item.kind, "MediaType": "Video",
-            "IsFolder": False, "RunTimeTicks": round(_duration(service, item) * TICKS)}
-
-
-def _user_data(service: Any, session: Session, item: tv_apps_library.Item) -> dict:
-    dto = _dto()
-    if dto is not None:
-        return dto.user_data(service, session, item)
-    play = service.store.play(session.user.id, item.saved_as)
-    found = {"PlaybackPositionTicks": round(play.position * TICKS), "PlayCount": play.count,
-             "IsFavorite": play.favourite, "Played": play.played, "Key": item.id, "ItemId": item.id}
-    return found if play.last is None else {**found, "LastPlayedDate": iso(play.last)}
 
 
 # -- routes ------------------------------------------------------------------
@@ -506,7 +489,7 @@ def _viewing(service: Any, request: Request) -> Response:
     item = service.library.item(request.q("itemId"))
     if item is None:
         raise HttpError(400)
-    service.sessions.note(request.session).viewing = _shown(service, request.session, item)
+    service.sessions.note(request.session).viewing = tv_apps_dto.item_dto(service, request.session, item)
     return empty()
 
 

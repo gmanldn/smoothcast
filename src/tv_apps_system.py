@@ -260,6 +260,10 @@ def register(router: Router) -> None:
     get("/DisplayPreferences/{id}", display_preferences)
     router.add("POST", "/DisplayPreferences/{id}", set_display_preferences)
 
+    # Kodi asks before every film, and plays nothing without an answer. What conversion here does and does not do.
+    get("/System/Configuration/encoding", fixed({
+        "EnableSubtitleExtraction": True, "HardwareAccelerationType": "none", "EnableHardwareEncoding": False,
+        "EnableTonemapping": False, "AllowHevcEncoding": False, "AllowAv1Encoding": False}))
     get("/Localization/Cultures", cultures)
     get("/Localization/Options", fixed([{"Name": "English", "Value": "en-US"}]))
     get("/Localization/Countries", fixed([]))

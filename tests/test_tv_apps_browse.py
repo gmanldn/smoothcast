@@ -127,6 +127,8 @@ def test_music_by_artist_album_and_genre(house):
     genres = house.get("/MusicGenres")["Items"]
     assert [g["Name"] for g in genres] == ["Jazz", "Rock"]
     assert house.names(f"/Items?recursive=true&includeItemTypes=MusicAlbum&genreIds={genres[1]['Id']}") == ["Red"]
+    assert house.get(f"/Items/{genres[0]['Id']}")["Type"] == "MusicGenre"
+    assert house.get(f"/Items/{genres[0]['Id']}/Ancestors") == []
     assert house.get("/MusicGenres/Jazz")["Id"] == genres[0]["Id"] == song["GenreItems"][0]["Id"]
     assert house.names(f"/Items/{house.find('Sky').id}/InstantMix")[0] == "Sky"
 
@@ -136,6 +138,20 @@ def test_filter_choices_are_those_the_library_has(house):
     assert house.get(f"/Items/Filters?parentId={films}&includeItemTypes=Movie")["Years"] == [1979, 1995, 1999, 2001, 2016]
     assert [g["Name"] for g in house.get("/Items/Filters2?includeItemTypes=Audio")["Genres"]] == ["Jazz", "Rock"]
     assert house.names("/Genres") == ["Jazz", "Rock"] and "1999" in house.names("/Years")
+
+
+def test_an_items_page_names_the_tracks_this_person_would_get(house):
+    """The web app starts with what this page says, not with what the answer about playing says."""
+    film = house.find("Toy Story")              # its subtitle is a file beside it
+
+    def shown():
+        source, = house.get(f"/Items/{film.id}")["MediaSources"]
+        return source.get("DefaultSubtitleStreamIndex")
+    assert shown() is None                      # neither the film nor the person asks for one
+    house.json("POST", "/Users/Configuration", {"SubtitleMode": "Always"}, expect=204)
+    assert shown() == 0
+    house.service.store.update_play(house.user, film.saved_as, subtitle=-1)
+    assert shown() == -1                        # turned off for this very film
 
 
 def test_a_list_is_brief_and_an_items_own_page_is_not(house):
@@ -149,15 +165,40 @@ def test_a_list_is_brief_and_an_items_own_page_is_not(house):
     assert "UserData" not in house.get(MOVIES + "&limit=1&enableUserData=false")["Items"][0]
 
 
+def test_kodi_learns_that_subtitles_can_be_taken_out_of_a_film(house):
+    """It asks before every film, and plays nothing without an answer."""
+    assert house.get("/System/Configuration/encoding")["EnableSubtitleExtraction"] is True
+
+
 def test_unknown_items_are_not_found_and_absent_extras_are_empty(house):
     alien = house.find("Alien")
-    for path in ("/Items/" + "0" * 32, "/Items/nothing", f"/Shows/{alien.id}/Seasons", "/Genres/None",
+    for path in ("/Items/" + "0" * 32, f"/Shows/{alien.id}/Seasons", "/Genres/None",
                  f"/Items/{'0' * 32}/Similar", "/Artists/Nobody"):
         assert house.call("GET", path)[0] == 404, path
     assert house.call("GET", "/Shows/NextUp?nextUpDateCutoff=soon")[0] == 400
+    assert house.call("GET", "/Items/nothing")[0] == 400
     for path in (f"/Items/{alien.id}/Intros", f"/Items/{alien.id}/Similar", "/Persons", "/Studios", "/Shows/Upcoming"):
         assert house.get(path)["Items"] == [], path
     assert house.get(f"/Items/{alien.id}/ThemeMedia")["ThemeSongsResult"]["TotalRecordCount"] == 0
+
+
+def test_filters_that_need_the_disk_do_not_hold_a_request_up(house, monkeypatch):
+    import threading
+
+    import tv_apps_images
+    house.service.library.snapshot().notes.clear()
+    assert house.names("/Items?recursive=true&imageTypes=Primary&includeItemTypes=Series&sortBy=SortName") == ["Alpha", "Beta"]
+    assert house.names("/Items?recursive=true&imageTypes=Backdrop") == []
+    house.service.library.snapshot().notes.clear()
+    slow, look = threading.Event(), tv_apps_images.source
+    monkeypatch.setattr(tv_apps_images, "SURVEY_WAIT", 0.05)
+    monkeypatch.setattr(tv_apps_images, "source", lambda *asked: slow.wait(10) and look(*asked))
+    try:                                         # answers while the disk is stuck, and in full once it is not
+        assert house.names("/Items?recursive=true&hasSubtitles=true&enableImages=false") == []
+    finally:
+        slow.set()
+    assert house.service.library.snapshot().notes[("survey",)].done.wait(10)
+    assert house.names("/Items?recursive=true&hasSubtitles=true") == ["Toy Story"]
 
 
 def test_two_people_keep_separate_marks(house):
