@@ -71,7 +71,7 @@ PREPARE_JS = r"""// #10196: lyrics from the SmoothCast computer, by exact record
   const open=$("karaokePrepare"),panel=$("karaokeWork"),work=$("karaokeWorkText"),bar=$("karaokeWorkBar"),
     go=$("karaokeWorkGo"),queue=$("karaokeWorkQueue"),stop=$("karaokeWorkStop"),place="/api/screens/preparation";
   let asking=null,followed="",going="",turn=0;
-  const steps={identify:"Reading the song file",memory:"Waiting until the computer has enough free memory",
+  const steps={identify:"Reading the song file",memory:"Waiting until the computer has enough free memory",turn:"Waiting for other listening work on this computer",
     voice:"Taking the voice out of the music",melody:"Following the melody",words:"Listening for the words",
     timing:"Finding when each word is sung"};
   const results={word:"Done. Every word has its own time.",partly:"Done, but not sure when every line is sung. Those lines are on show early and are not followed word by word.",

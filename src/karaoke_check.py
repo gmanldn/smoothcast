@@ -14,7 +14,7 @@ import lyrics_sync
 
 SONG_SURE = -3.8  # the median line of the right words is above this
 LINE_SURE = -4.5  # given words: a line below this keeps line timing only
-HEARD_SURE = -3.0  # words a speech model heard must be found by the second model as well
+HEARD_SURE = -4.0  # words a speech model heard must be found by the second model as well
 HEARD_LINES = 4  # fewer than this is not a song's lyrics but a stray noise
 SAME = 0.6  # seconds between given and heard line starts that still agree
 AGREE = 0.7  # share of the lines

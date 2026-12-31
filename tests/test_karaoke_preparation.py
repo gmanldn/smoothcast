@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -11,10 +12,11 @@ import time
 
 import pytest
 
+import heavy_model
 import karaoke_check
-import karaoke_child
 import karaoke_prepare
 import karaoke_profiles
+import model_files
 import portal_screen_lyrics
 
 RECORDING = "sha256:" + "a" * 64
@@ -44,7 +46,7 @@ def test_a_line_that_was_not_heard_gets_no_time_of_its_own():
 
 
 def test_words_only_the_speech_model_heard_are_not_shown():
-    document, said = karaoke_check.settle(RECORDING, _placed(-5, -4, -6, -3.5, -4, -9), None, False)
+    document, said = karaoke_check.settle(RECORDING, _placed(-5, -4.1, -6, -3.5, -4.2, -9), None, False)
     assert document is None and said["outcome"] == "nothing"
     document, said = karaoke_check.settle(RECORDING, _placed(-1, -1, -6, -1, -1), None, False)
     assert document["source"] == "heard" and len(document["lines"]) == 4
@@ -225,7 +227,7 @@ def test_a_download_that_breaks_off_or_fills_the_disk_says_so_and_can_be_tried_a
     started, owner = _install(room, fail(b"ConnectionError"))
     assert started and owner.view()["state"] == "missing"
     assert "internet connection" in owner.view()["error"] and not owner.ready()
-    _started, owner = _install(room, fail(karaoke_child.DISK_FULL.encode()))
+    _started, owner = _install(room, fail(model_files.DISK_FULL.encode()))
     assert "not enough free disk space" in owner.view()["error"]
     ran = []
     started, owner = _install(room, lambda command, **_given: ran.append(command), disk=100 << 20)
@@ -243,12 +245,42 @@ def test_a_full_disk_is_told_apart_and_the_unfinished_part_is_removed(tmp_path, 
     part.parent.mkdir()
     part.write_bytes(b"part")
     whole.write_bytes(b"whole")
+    asked = []
 
-    def fetch(_folder):
+    def one(file, _place):
+        asked.append(file.name)
         raise problem
 
-    monkeypatch.setattr(karaoke_child, "_fetch", fetch)
+    monkeypatch.setattr(model_files, "_one", one)
+    files = [model_files.Pinned("a/b", "1", "vocals.onnx", hashlib.sha256(b"whole").hexdigest()),
+             model_files.Pinned("a/b", "1", "model.bin", "0" * 64)]
     with pytest.raises(type(problem)):
-        karaoke_child.download(tmp_path)
-    assert (karaoke_child.DISK_FULL in capsys.readouterr().err) is full
+        model_files.fetch(tmp_path, files)
+    assert asked == ["model.bin"]  # what arrived whole is not fetched again
+    assert (model_files.DISK_FULL in capsys.readouterr().err) is full
     assert part.exists() is not full and whole.exists()
+
+
+def test_a_file_that_is_not_the_pinned_one_is_not_kept(tmp_path, monkeypatch):
+    def one(file, place):
+        (place / file.name).write_bytes(b"something else")
+        return place / file.name
+
+    monkeypatch.setattr(model_files, "_one", one)
+    with pytest.raises(ValueError, match="pinned"):
+        model_files.fetch(tmp_path, [model_files.Pinned("a/b", "1", "model.bin", "0" * 64)])
+    assert not (tmp_path / "model.bin").exists()
+
+
+def test_a_song_waits_while_another_long_model_job_runs(room, tmp_path, monkeypatch):
+    monkeypatch.setattr(karaoke_prepare, "WAIT_FOR_TURN", 0.02)
+    song = _song(tmp_path)
+    assert heavy_model.take("speech") and not heavy_model.take("karaoke")
+    owner = room.start()
+    owner.start([song])
+    _until(lambda: owner.view(song)["song"].get("step") == "turn")
+    assert not room.children
+    heavy_model.release("speech")
+    room.let.set()
+    _until(lambda: _state(owner, song) == "done")
+    assert heavy_model.holder() == ""

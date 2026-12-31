@@ -20,24 +20,26 @@ import time
 
 import error_log
 import fingerprint
+import heavy_model
 import karaoke_check
-import karaoke_child
+import model_files
 import paths
 import store
 import subtitle_engine
 import task_runtime
 
-CHILD = str(Path(__file__).with_name("karaoke_child.py"))
-DOWNLOAD_MB = 600  # the four models; the speech engine's own package adds a few hundred when absent
+CHILD = str(Path(__file__).with_name("karaoke_child")) + ".py"
+DOWNLOAD_MB = 1270  # the models; the speech engine's own package adds a few hundred when absent
 LICENCES = ("Spleeter (Deezer) and Whisper (OpenAI), MIT licence; "
             "Omnilingual speech recognition (Meta), Apache licence 2.0")
 SPARE_MB = 500  # left free after the download, for playback and for the room's own files
 MAX_JOBS = 100
-MIN_FREE_BYTES = 2200 * 1024 * 1024  # listening peaks at about 1.6 GB
+MIN_FREE_BYTES = 2500 * 1024 * 1024  # the word model needs the most
 LOW_FREE_BYTES = 400 * 1024 * 1024
-WAIT_FOR_MEMORY = 20.0
+WAIT_FOR_TURN = 5.0
+WHO = "karaoke"
 QUIET = 600.0  # a child that says nothing for this long hangs
-STEPS = {"identify": 0.0, "voice": 0.02, "melody": 0.10, "words": 0.12, "timing": 0.45}
+STEPS = {"identify": 0.0, "voice": 0.02, "melody": 0.08, "words": 0.09, "timing": 0.6}
 
 NO_AUDIO = "This song's sound could not be read."
 TOO_LONG = "This is longer than 20 minutes, too long to prepare as one song."
@@ -172,7 +174,7 @@ class Preparer:
         except Exception as exc:  # noqa: BLE001 - offline, no wheel, full disk: all one honest state
             detail = subtitle_engine._tail(getattr(exc, "stderr", None))
             error_log.log(f"Karaoke preparation install failed: {detail}", exc_info=True, code="cast.backend_failure")
-            self._error = NO_ROOM if karaoke_child.DISK_FULL in detail else INSTALL_FAILED
+            self._error = NO_ROOM if model_files.DISK_FULL in detail else INSTALL_FAILED
         finally:
             self._installing = False
         if self.ready():
@@ -202,15 +204,18 @@ class Preparer:
                     if outcome is not None:
                         self._last[media] = outcome
 
-    def _wait_for_memory(self, media: str, scope: task_runtime.Scope) -> bool:
-        while self._free() < MIN_FREE_BYTES:
+    def _wait_for_turn(self, media: str, scope: task_runtime.Scope) -> bool:
+        """Until no other long model job runs and there is memory; False when the song is taken out."""
+        while (busy := not heavy_model.take(WHO)) or self._free() < MIN_FREE_BYTES:
+            if not busy:
+                heavy_model.release(WHO)
             with self._lock:
                 if media not in self._jobs:
                     return False
-                self._now = {"step": "memory", "part": 0.0}
-            if scope.wait(WAIT_FOR_MEMORY) or self._over():
+                self._now = {"step": "turn" if busy else "memory", "part": 0.0}
+            if scope.wait(WAIT_FOR_TURN) or self._over():
                 return False
-        return not self._over()
+        return True
 
     def _one(self, media: str, scope: task_runtime.Scope) -> dict | None:
         if not Path(media).is_file():
@@ -223,9 +228,12 @@ class Preparer:
                  "rows": karaoke_check.singable(rows), "length": _length(media)}
         result = store.Store(work / "result.json", None).read()
         if not result:
-            if not self._wait_for_memory(media, scope):
+            if not self._wait_for_turn(media, scope):
                 return None
-            problem = self._follow(media, order)
+            try:
+                problem = self._follow(media, order)
+            finally:
+                heavy_model.release(WHO)
             if self._over():
                 return None
             with self._lock:
