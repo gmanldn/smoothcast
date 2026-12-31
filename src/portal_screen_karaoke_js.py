@@ -362,7 +362,7 @@ function karaokeCadence(lines,pos,delay){
   // Show a timed-lyrics document (karaoke_document.py), moved by this many seconds.
   globalThis.scKaraokeLoad=(doc,seconds,text)=>{
     sync();revision++;
-    lines=doc.lines.map(row=>({t:row.t,end:row.end,text:row.text,words:row.words}));
+    lines=doc.lines.map(row=>({t:row.t,end:row.end,text:row.text,words:row.words,loose:row.loose===true}));
     if(doc.reference?.hop>0&&Array.isArray(doc.reference.hz))melody=doc.reference;
     delay=Math.max(-5,Math.min(5,seconds||0));painted="";controls.hidden=false;message(text||"");sync();
   };
