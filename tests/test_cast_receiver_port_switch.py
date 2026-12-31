@@ -247,7 +247,8 @@ def test_live_preset_reaches_the_decoded_headless_filter_chain(monkeypatch):
         # The default 6 dB make-up gain is prepended by design; the preset's chain follows it.
         chains[preset] = chain[1:] if chain[0].startswith("volume=") else chain
     assert chains["legacy"][0].startswith("mcompand")
-    assert chains["bogus"] == chains["legacy"]
+    assert chains["bogus"] == streamer.dialogue_compressor.filter_args(
+        streamer.dialogue_compressor.settings_for(streamer.dialogue_compressor.DEFAULT_PRESET))
     for name in ("broadcast", "warm"):
         assert chains[name][0].startswith("acompressor=") and chains[name][-1] == streamer.audio_chain.LIMITER
     assert chains["broadcast"] != chains["warm"]

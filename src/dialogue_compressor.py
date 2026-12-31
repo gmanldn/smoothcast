@@ -1,7 +1,7 @@
 """Fully adjustable dialogue compressor model and FFmpeg filter builder (#6225). Pure: no I/O.
 
 Every value is validated and clamped to a range FFmpeg's ``acompressor`` accepts, so a bad
-setting can never produce an invalid filter graph. Defaults are neutral: a default or
+setting can never produce an invalid filter graph. Missing values are neutral, and the
 "original" profile emits no filter, leaving the audio chain byte-identical. Output gain is a
 separate ``volume`` stage after the compressor and an optional safety limiter follows it.
 """
@@ -22,6 +22,9 @@ RANGES: dict[str, tuple[float, float, float]] = {
     "output_gain_db": (-24.0, 12.0, 0.0),
 }
 PRESETS: dict[str, tuple[str, dict[str, float]]] = {
+    # The shipped default (#10598): adverts and shoot-outs stay near the dialogue level.
+    "dialogue_spikes": ("Dialogue and spikes", dict(threshold_db=-28, ratio=5, attack_ms=5, release_ms=300,
+                                                    knee_db=6, mix=1.0, makeup_db=7)),
     "broadcast": ("Broadcast", dict(threshold_db=-24, ratio=3.5, attack_ms=10, release_ms=180,
                                     knee_db=3, mix=1.0, makeup_db=4)),
     "warm": ("Warm", dict(threshold_db=-20, ratio=2.0, attack_ms=30, release_ms=300,
@@ -36,12 +39,14 @@ PRESETS: dict[str, tuple[str, dict[str, float]]] = {
                                           knee_db=4, mix=0.6, makeup_db=1)),
 }
 CUSTOM = "custom"
+DEFAULT_PRESET = "dialogue_spikes"
 # Config key and display unit for each adjustable value (the saved Custom preset, #6225).
 UNITS = {"threshold_db": "dB", "ratio": ":1", "attack_ms": "ms", "release_ms": "ms",
          "knee_db": "dB", "mix": "", "makeup_db": "dB", "output_gain_db": "dB"}
 PROFILES = ("original", "dialogue", "night")
-PROFILE_PRESET = {"dialogue": "broadcast", "night": "custom"}
-NIGHT = dict(threshold_db=-32, ratio=5, attack_ms=10, release_ms=200, makeup_db=6)
+PROFILE_PRESET = {"dialogue": DEFAULT_PRESET, "night": "custom"}
+# One stereo-linked step firmer than the default, for low-volume viewing (#10598).
+NIGHT = dict(threshold_db=-30, ratio=8, attack_ms=3, release_ms=350, knee_db=6, makeup_db=7)
 
 
 def clamp(settings) -> dict[str, float]:
@@ -119,7 +124,7 @@ def filter_args(settings=None, limiter: bool = True) -> list[str]:
 def profile_args(profile, custom=None, limiter: bool = True) -> list[str]:
     """Filters for Original / Dialogue / Night; anything unknown is Original."""
     if profile == "dialogue":
-        return filter_args(settings_for("broadcast"), limiter)
+        return filter_args(settings_for(DEFAULT_PRESET), limiter)
     if profile == "night":
         return filter_args(NIGHT, limiter)
     return filter_args(custom, limiter) if profile == "custom" else []

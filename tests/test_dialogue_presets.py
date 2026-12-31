@@ -34,13 +34,13 @@ def test_save_load_delete_and_reserved_names():
 def test_previous_next_wraps_over_builtin_then_user_and_recovers_unknown_active():
     book = dp.save_preset(dp.save_preset(dp.empty_book(), "zed", {}), "Alpha", {})
     assert dp.keys(book) == [
-        "broadcast", "warm", "cinema", "late_night", "spoken_word", "music_gentle",
+        "dialogue_spikes", "broadcast", "warm", "cinema", "late_night", "spoken_word", "music_gentle",
         "Alpha", "zed",
     ]
-    book = {**book, "active": "broadcast"}
+    book = {**book, "active": "dialogue_spikes"}
     assert dp.step(book, -1)["active"] == "zed"
-    assert dp.step({**book, "active": "zed"}, 1)["active"] == "broadcast"
-    assert dp.step({**book, "active": "gone"}, 1)["active"] == "broadcast"
+    assert dp.step({**book, "active": "zed"}, 1)["active"] == "dialogue_spikes"
+    assert dp.step({**book, "active": "gone"}, 1)["active"] == "dialogue_spikes"
 
 
 def test_ab_slots_are_honest_when_empty_and_clamped_when_filled():

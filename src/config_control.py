@@ -26,6 +26,7 @@ import audio_delay
 import bookmarks
 import cache_policy
 import config_read
+import dialogue_compressor
 import subtitle_delay
 import subtitle_search
 import accent
@@ -68,6 +69,24 @@ def _number(value: object) -> bool:
         return False
 
 
+def _retired_compressor_keys(raw: dict, defaults: dict) -> set[str]:
+    """Saved compressor keys that still hold the pre-#10598 defaults; replaced once.
+
+    Every save wrote the old "legacy" preset and neutral Custom values, chosen or not.
+    Named presets and edited Custom values are the user's own and are kept.
+    """
+    if "compressor_defaults_applied" not in defaults or raw.get("compressor_defaults_applied") is True:
+        return set()
+    retired = {"compressor_defaults_applied"}
+    if raw.get("compressor_preset") == "legacy":
+        retired.add("compressor_preset")
+    neutral = {dialogue_compressor.config_key(name): bounds[2]
+               for name, bounds in dialogue_compressor.RANGES.items()}
+    if all(raw.get(key, value) == value for key, value in neutral.items()):
+        retired.update(neutral)
+    return retired
+
+
 def sanitise_config(raw: object, defaults: dict) -> dict:
     """Return an independent validated settings map.
 
@@ -87,7 +106,10 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
     # standard once, then retain deliberate administrator overrides on later saves.
     legacy_acquisition = ("acquisition_defaults_applied" in defaults
                           and raw.get("acquisition_defaults_applied") is not True)
+    retired_compressor = _retired_compressor_keys(raw, defaults)
     for key, value in raw.items():
+        if key in retired_compressor:
+            continue
         if legacy_acquisition and key in {"acquisition_defaults_applied",
                                           "portal_link_youtube", "portal_link_magnet",
                                           "mesh_remote_acquisition", "mesh_accept_acquisition"}:

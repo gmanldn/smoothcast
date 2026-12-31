@@ -95,7 +95,7 @@ SmoothCast is a GTK4/libadwaita Chromecast companion app.
 ## Architecture
 - GTK4 + libadwaita UI runs on the main thread via `Adw.Application`.
 - All blocking I/O (castctl, ffmpeg, network) runs in background threads via `Async.run()` and is marshalled back to the main thread with `GLib.idle_add()`. The main thread never blocks — the UI stays responsive at all times.
-- The compressor (`acompressor` + `alimiter`) lives in `streamer.py:AUDIO_FILTERS` and is applied **only** in the ffmpeg transcode chain that produces the HLS stream sent to the Chromecast. It does **not** affect local machine audio, the original file, or any other application.
+- The default Dialogue compressor is `dialogue_compressor.DEFAULT_PRESET`; Night and the "legacy" multiband chain live in `streamer.py:AUDIO_FILTERS`. All are applied **only** in the ffmpeg transcode chain that produces the HLS stream sent to the Chromecast. They do **not** affect local machine audio, the original file, or any other application.
 - The audio monitor (`audio_monitor.py`) runs a separate read-only ffmpeg pass for metering; it never touches playback.
 - Audio track identity is relative to audio streams: `0:a:N`. `MediaInfo.audio_streams` records languages, titles, codecs, layouts; `SessionState.audio_track_index` carries an explicit per-file selection through HLS restart and VAAPI fallback. When explicitly chosen, do not use direct Cast passthrough; select the same track for the read-only audio meter.
 - UI responsiveness: The `_tick` method runs every 500ms and does only lightweight UI updates (seekbar, labels, details). The `_meter_tick` runs every 100ms and does only lightweight meter drawing. No blocking work runs on the main thread.

@@ -194,7 +194,8 @@ class CastPathMixin:
                              if typed.audio.strip_mode == "manual" else []))
         master_active = streamer.master_audio_active(typed.audio)  # EQ, manual strip or compressor (#7033)
         use_direct = (
-            not master_active and bool(cfg["direct"]) and cfg["audio"] == "original"
+            # Original ignores the compressor, so a preset never costs it direct play (#10598).
+            not master_filters and bool(cfg["direct"]) and cfg["audio"] == "original"
             and speed == 1.0 and rotation == 0 and audio_track < 0 and not adelay
             and picture_adjustments.direct_play_allowed(cfg, path)
             and not getattr(self, "_portal_early", False)

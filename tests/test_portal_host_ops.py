@@ -188,7 +188,7 @@ def test_compressor_snapshot_is_validated_twice_and_saved_as_one_complete_state(
     assert all(result[dc.config_key(k)] == v for k, v in dc.settings_for("broadcast").items())
     assert cfg["quality"] == "auto"
     assert len(fx.calls) == 10 and fx.calls[-1] == ("saved",)
-    assert settings_catalog.host_setting_values({"compressor_preset": value})["compressor_preset"] == "legacy"
+    assert settings_catalog.host_setting_values({"compressor_preset": value})["compressor_preset"] == dc.DEFAULT_PRESET
 
 
 @pytest.mark.parametrize("fault", ["missing", "extra", "bool", "infinite", "range", "expected", "nested"])

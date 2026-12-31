@@ -14,11 +14,12 @@ DEFAULTS: dict = {
     "quality_auto": True,  # benchmark-derived software tier; explicit quality wins (#515)
     "audio": "dialogue",
     "audio_gain": 6.0,
-    "compressor_preset": "legacy",  # legacy | named preset | custom (#6225)
-    # Custom compressor values, read only when compressor_preset is "custom".
-    "compressor_threshold_db": 0.0, "compressor_ratio": 1.0, "compressor_attack_ms": 20.0,
-    "compressor_release_ms": 250.0, "compressor_knee_db": 0.0, "compressor_mix": 1.0,
-    "compressor_makeup_db": 0.0, "compressor_output_gain_db": 0.0,
+    "compressor_preset": "dialogue_spikes",  # == dialogue_compressor.DEFAULT_PRESET (tested); legacy | named | custom
+    "compressor_defaults_applied": True,  # Saved profiles without it move to these defaults once (#10598).
+    # Custom compressor values, read only when compressor_preset is "custom"; they start as the default preset.
+    "compressor_threshold_db": -28.0, "compressor_ratio": 5.0, "compressor_attack_ms": 5.0,
+    "compressor_release_ms": 300.0, "compressor_knee_db": 6.0, "compressor_mix": 1.0,
+    "compressor_makeup_db": 7.0, "compressor_output_gain_db": 0.0,
     "audio_loudness": "off",  # EBU R128 programme/album (#139)
     "music_autogain": False,
     "subtitle_boost_db": 0.0,  # saved only; encoder wiring pending (#6227)

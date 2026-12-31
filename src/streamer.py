@@ -258,7 +258,8 @@ _LIMITER = "alimiter=limit=0.89:level=disabled:attack=5:release=200:asc=1"
 
 AUDIO_FILTERS = {
     "original": [],
-    # Dialogue: a compressor does the real work — it pulls loud passages *down*
+    # Dialogue, "Original multiband" choice (the shipped default is
+    # dialogue_compressor.DEFAULT_PRESET): a compressor does the real work — it pulls loud passages *down*
     # while leaving quiet speech untouched (so it can be lifted), which is what
     # stops action scenes from overwhelming dialogue. The limiter is a
     # transparent safety net. A loudness boost (audio_gain) is prepended so it
@@ -271,11 +272,8 @@ AUDIO_FILTERS = {
         _LIMITER,
     ],
     # Night: stronger compression for late-night, low-volume viewing.
-    "night": [
-        _multiband(((250, 0.050, 0.70, -32, 3.0, 1.0), (4000, 0.030, 0.40, -32, 3.0, 2.5),
-                    (20000, 0.025, 0.30, -32, 3.0, 0.5))),
-        _LIMITER,
-    ],
+    # One stereo-linked band, so a loud side never shifts the image (#10598).
+    "night": [*dialogue_compressor.filter_args(dialogue_compressor.NIGHT, limiter=False), _LIMITER],
 }
 
 AUDIO_LABELS = {
@@ -405,7 +403,8 @@ def schedule_music_analysis(path, media, audio_track, owner, cfg) -> bool:
     selected = preferred_audio_track(media, audio_track)
     track = selected.index if selected is not None else 0
     profile = cfg["audio"]
-    filters = tuple(AUDIO_FILTERS.get(profile) or ())
+    # The encoder looks its measurement up by this exact chain.
+    filters = tuple(audio_filters(profile, compressor=dialogue_preset(audio)))
     downmix = (audio_downmix.downmix_filter(selected.channels, selected.layout, profile)
                if selected is not None else None)
     loudness.schedule_analysis(path, track, profile, downmix=downmix, pre_filters=filters)
@@ -2661,7 +2660,8 @@ class Session:
                        for item in picture_enhancement_filters)):
             raise StreamPreparationError("The selected picture enhancement plan is invalid",
                                          code="ffmpeg.enhancement_unavailable")
-        strip = master_strip or settings.AudioSettings()
+        # Callers omit the settings when nothing they hold reaches the encoder: keep multiband then.
+        strip = master_strip or settings.AudioSettings(compressor_preset="legacy")
         master_filters = eq_filters(strip) + master_strip_filters(strip)  # EQ before the strip limiter
         if not device.strip():
             raise StreamError(castctl.NO_DEVICE_MESSAGE)
