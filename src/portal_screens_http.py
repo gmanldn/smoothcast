@@ -18,7 +18,6 @@ from urllib.parse import parse_qs, urlsplit
 import portal_join
 import portal_media
 import portal_local_preview_http
-import portal_screen_lyrics
 import portal_screen_page
 import portal_screens
 import portal_routing
@@ -64,7 +63,7 @@ def attach(server) -> None:
     server.screens = portal_screens.ScreenRegistry(
         clock=server.clock, can_transcode=portal_media.can_transcode)
     server.tv_apps = None       # set by tv_apps.attach, which only runs when the host switched it on
-    server.songs = portal_screen_lyrics.Songs()
+    server.songs = None         # made by _songs on first use
     server.media_paths = _PathCache(clock=server.clock)
     server.local_renditions = portal_local_preview_http.Renditions()
     server.local_progressive = portal_local_preview_http.Progressive()
@@ -322,6 +321,13 @@ def _resolve(handler, item: str, *, allow_cached: bool = True, cache_result: boo
     return info
 
 
+def _songs(server):
+    if server.songs is None:
+        import portal_screen_lyrics  # first use: keep it off the start-up import path
+        server.songs = portal_screen_lyrics.Songs()
+    return server.songs
+
+
 def _loaded_song(handler, screen_id: str, item: object, generation: int):
     """The path of the song this session's own screen has loaded, and a check that it still has."""
     owner = _key(handler)
@@ -345,7 +351,7 @@ def _lyrics(handler, screen_id: str) -> None:
         raise portal_screens.ScreenError(400, "Current item and playback generation required")
     generation = int(seq[0])
     media, check = _loaded_song(handler, screen_id, item[0], generation)
-    result = handler.server.songs.lyrics(media)
+    result = _songs(handler.server).lyrics(media)
     check()
     handler._send(200, {"ok": True, "item": item[0], "play_seq": generation, **result})
 
@@ -357,7 +363,7 @@ def _move_lyrics(handler, screen_id: str) -> None:
     if type(generation) is not int:
         raise portal_screens.ScreenError(400, "Current item and playback generation required")
     media, _check = _loaded_song(handler, screen_id, body.get("item"), generation)
-    if not handler.server.songs.move(media, body.get("revision"), body.get("delay")):
+    if not _songs(handler.server).move(media, body.get("revision"), body.get("delay")):
         raise portal_screens.ScreenError(409, "This timing could not be kept on the SmoothCast computer")
     handler._send(200, {"ok": True})
 
@@ -484,6 +490,9 @@ def _media(handler, item: str, head: bool) -> None:
     if not local and set(query) & {"prepare", "rendition", "generation", "retry"}:
         raise portal_media.MediaError(400, "Local preview flag required")
     info = _resolve(handler, item, allow_cached=not local, cache_result=not local)
+    if "subtitles" in query:
+        import portal_film_subtitles  # first use: keep it off the start-up import path
+        return portal_film_subtitles.serve(handler, info["path"], query, head=head)
     import guest_upload_tidy  # first use: keep it off the start-up import path
     with guest_upload_tidy.serving(getattr(handler.server, "uploads", None), info["path"]):
         _send_media(handler, info, query, local, head)

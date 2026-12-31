@@ -182,7 +182,41 @@ def test_the_asked_track_wins_then_the_one_this_person_last_used(room):
     assert asked["DefaultSubtitleStreamIndex"] == -1 and asked["DefaultAudioStreamIndex"] == 4
 
 
-def test_an_app_that_takes_nothing_this_server_makes_is_told_so(room):
+CHOICES = json.loads((Path(__file__).parent / "data" / "tv_apps_track_choice.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", CHOICES["cases"], ids=lambda c: "-".join(str(v) for v in list(c.values())[:4]))
+def test_tracks_nobody_chose_are_the_reference_servers(case):
+    config = {"SubtitleMode": case["mode"], "SubtitleLanguagePreference": case["subtitles"],
+              "AudioLanguagePreference": case["audio"], "PlayDefaultAudioTrack": case["play_default"]}
+    found = {}
+    for name in case["chosen"]:
+        tracks = [tv_apps_media.Track(index, kind, "x", {"Language": language, "IsDefault": default, "IsForced": forced})
+                  for index, kind, language, default, forced in CHOICES["films"][name]]
+        audio = tv_apps_decide.usual_audio([t for t in tracks if t.kind == "Audio"], config)
+        subtitle = tv_apps_decide.usual_subtitle([t for t in tracks if t.kind == "Subtitle"], audio, config)
+        found[name] = [audio and audio.index, subtitle and subtitle.index]
+    assert found == case["chosen"]
+
+
+def test_what_a_person_set_in_the_app_wins_over_the_files_own_flags(room):
+    files = {**DIRECT, "SubtitleProfiles": [{"Format": "srt", "Method": "External"}, {"Format": "srt", "Method": "Embed"}]}
+
+    def shown(**settings):
+        room.service.store.set_pref(room.user.id, "configuration", settings)
+        return room.ask(DeviceProfile=files)["MediaSources"][0].get("DefaultSubtitleStreamIndex")
+
+    assert shown() == 1
+    assert shown(SubtitleMode="None") is None
+    assert shown(SubtitleMode="Always", SubtitleLanguagePreference="ger") == 0
+    room.service.store.update_play(room.user.id, room.film.saved_as, subtitle=2)
+    assert shown(SubtitleMode="None") == 2                                  # chosen for this very film
+    assert shown(SubtitleMode="None", RememberSubtitleSelections=False) is None
+    found = tv_apps_media.media(room.service, room.film)
+    assert tv_apps_playback.chosen(room.service, room.user.id, room.film, found) == {"DefaultAudioStreamIndex": 4}
+
+
+def test_an_app_that_cannot_play_it_is_told_so(room):
     answer = room.ask(DeviceProfile={"DirectPlayProfiles": [{"Type": "Video", "Container": "webm"}]})
     source = answer["MediaSources"][0]
     assert answer["ErrorCode"] == "NoCompatibleStream"
@@ -212,6 +246,19 @@ def test_without_a_sign_in_only_the_play_id_of_that_film_opens_it(room):
     for path in (f"/Items/{room.film.id}/Download", f"/Items/{room.film.id}/File", f"/Audio/{room.film.id}/universal",
                  f"/Items/{room.film.id}/PlaybackInfo"):
         assert room.call("GET", f"{path}?playSessionId={play}", sign="")[0] == 401
+
+
+def test_android_tv_shows_only_the_tag_it_was_told_when_it_was_signed_in(room):
+    """Its request, as recorded: no sign-in, no play id, only the tag from the answer about playing."""
+    def fetch(tag, item=room.film):
+        return room.call("GET", f"/Videos/{item.id}/stream?container=mkv&static=true&tag={tag}&mediaSourceId={item.id}"
+                                "&streamOptions=%7B%7D&enableAudioVbrEncoding=true", sign="", headers={"Range": "bytes=0-99"})
+    tag = room.ask(DeviceProfile=DIRECT)["MediaSources"][0]["ETag"]
+    assert fetch(tag)[::2] == (206, room.bytes[:100])
+    listed = tv_apps_media.media_source(room.service, room.film)["ETag"]        # what a list of films says
+    assert [fetch(listed)[0], fetch("")[0], fetch(tag, room.other)[0]] == [401, 401, 401]
+    room.service.auth.revoke_all()
+    assert fetch(tag)[0] == 401
 
 
 @pytest.mark.parametrize("end", ["sign out", "stop"])
@@ -247,11 +294,16 @@ def test_a_download_keeps_its_name(room):
     assert re.fullmatch(r'attachment; filename="Bird _ _Bee_ _ \(2020\)\.mkv"; filename\*=UTF-8\'\'[\w%.-]+', named)
 
 
-@pytest.mark.parametrize("offer, as_is", [("mkv", True), ("mp3,mkv|aac", True), ("mkv|mp3", False), ("mp4", False)])
-def test_music_plays_as_it_is_when_the_app_can_and_is_converted_when_not(room, offer, as_is):
+@pytest.mark.parametrize("offer", ["mkv", "mp3,mkv|aac"])
+def test_music_plays_as_it_is_when_the_app_can(room, offer):
+    status, _, body = room.call("GET", f"/Audio/{room.film.id}/universal?container={urllib.parse.quote(offer)}")
+    assert (status, body) == (200, room.bytes)
+
+
+@pytest.mark.parametrize("offer", ["mkv|mp3", "mp4"])
+def test_music_is_converted_when_the_app_cannot_play_it(room, offer):
     status, headers, body = room.call("GET", f"/Audio/{room.film.id}/universal?container={urllib.parse.quote(offer)}")
-    assert status == 200 and (body == room.bytes) == as_is
-    assert headers["content-type"] == ("audio/x-matroska" if as_is else "audio/mpeg") or as_is
+    assert (status, headers["content-type"]) == (200, "audio/mpeg") and body and body != room.bytes
 
 
 def test_a_film_that_is_gone_is_a_404(room, tmp_path):

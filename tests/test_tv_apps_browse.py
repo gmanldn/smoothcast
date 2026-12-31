@@ -140,6 +140,20 @@ def test_filter_choices_are_those_the_library_has(house):
     assert house.names("/Genres") == ["Jazz", "Rock"] and "1999" in house.names("/Years")
 
 
+def test_an_items_page_names_the_tracks_this_person_would_get(house):
+    """The web app starts with what this page says, not with what the answer about playing says."""
+    film = house.find("Toy Story")              # its subtitle is a file beside it
+
+    def shown():
+        source, = house.get(f"/Items/{film.id}")["MediaSources"]
+        return source.get("DefaultSubtitleStreamIndex")
+    assert shown() is None                      # neither the film nor the person asks for one
+    house.json("POST", "/Users/Configuration", {"SubtitleMode": "Always"}, expect=204)
+    assert shown() == 0
+    house.service.store.update_play(house.user, film.saved_as, subtitle=-1)
+    assert shown() == -1                        # turned off for this very film
+
+
 def test_a_list_is_brief_and_an_items_own_page_is_not(house):
     row = house.get(MOVIES + "&limit=1")["Items"][0]
     assert not {"MediaSources", "Path", "SortName", "DateCreated"} & set(row)
@@ -149,6 +163,11 @@ def test_a_list_is_brief_and_an_items_own_page_is_not(house):
     assert page["MediaSources"][0]["Id"] == row["Id"] and page["MediaStreams"]
     assert "ImageTags" not in house.get(MOVIES + "&limit=1&enableImages=false")["Items"][0]
     assert "UserData" not in house.get(MOVIES + "&limit=1&enableUserData=false")["Items"][0]
+
+
+def test_kodi_learns_that_subtitles_can_be_taken_out_of_a_film(house):
+    """It asks before every film, and plays nothing without an answer."""
+    assert house.get("/System/Configuration/encoding")["EnableSubtitleExtraction"] is True
 
 
 def test_unknown_items_are_not_found_and_absent_extras_are_empty(house):

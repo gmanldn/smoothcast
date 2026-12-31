@@ -61,6 +61,7 @@ HOST_ONLY_ACTIONS = {
     "threads": "process internals",
     "failures": "the host's error notices",
     "store_notice": "the host's set-aside files",
+    "plex_move": "changes what everybody in the house has watched",
 }
 # Shared: sorts the names the browser sends and reads nothing on the host.
 SHARED_ACTIONS = {"playback", "music_order"}

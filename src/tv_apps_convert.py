@@ -1,5 +1,8 @@
 """The FFmpeg processes that make a film playable, and the pieces they leave on disk.
 
+One lock guards the tables here. Starting programs and touching the disk happen outside it, so a
+slow disk under one play never holds up another.
+
 One process at a time serves a play. It runs a little ahead of the app and then waits on its full
 pipe; a jump elsewhere stops it and starts another at the asked segment. Pieces stay until the app
 stops or the disk allowance is used up, so jumping back costs nothing.
@@ -33,7 +36,7 @@ import tv_apps_encode as encode
 import tv_apps_keyframes
 from tv_apps_fmp4 import BadStream, Cutter
 from tv_apps_http import HttpError
-from tv_apps_media import Media
+from tv_apps_media import Media, Track
 
 AHEAD_SECONDS = 90.0                            # made in advance, then the process waits
 NEAR_ENCODE, NEAR_COPY = 6.0, 12.0              # a jump this close is reached sooner by carrying on
@@ -41,12 +44,17 @@ IDLE_SECONDS = 60.0                             # nobody asked for this long: th
 WAIT_SECONDS = 45.0                             # a request gives up, and with it the process
 MAX_ENCODES, MAX_COPIES = 2, 6                  # processes at the same time
 SPARE_SECONDS = 15.0                            # an unused process this old makes room for a new play
+PAUSE_SECONDS = 2.0                             # without a newer request before an older one is served
 MAX_JOBS = 24
 DISK_BYTES = 6 * 1024 ** 3
 FREE_BYTES = 1024 ** 3                          # always left on the disk
 TS_OFFSET = 10.0                                # transport streams start here, as subtitles are told
 TS_SECONDS = 60
 CLOSE_SECONDS = 3.0
+
+
+class DiskFull(OSError):
+    """Not even the piece an app waits for fits."""
 
 
 @dataclass
@@ -70,10 +78,12 @@ class Job:
     folder: Path
     used: float
     wanted: int = 0
+    ticket: int = 0                                            # of its newest request
     head: bytes = b""
     ready: dict[int, int] = field(default_factory=dict)        # segment -> bytes on disk
     run: Run | None = None
     broken: int = 0                                            # runs in a row that made nothing
+    tight: bool = False                                        # the disk is nearly full: nothing is made in advance
     gone: bool = False
 
     @property
@@ -89,20 +99,27 @@ class Job:
 
 
 class Conversions:
-    def __init__(self, *, clock: Callable[[], float] = time.monotonic, root: Path | None = None) -> None:
-        self._clock, self._root = clock, root
+    def __init__(self, stage: Callable[[Media, Track, Path], str], *, clock: Callable[[], float] = time.monotonic,
+                 root: Path | None = None) -> None:
+        """``stage(film, track, folder)`` writes a text subtitle to be drawn and names it for FFmpeg."""
+        self._stage, self._clock, self._root = stage, clock, root
         self._change = threading.Condition()
         self._jobs: collections.OrderedDict[tuple, Job] = collections.OrderedDict()
         self._pipes: dict[object, tuple[str, bool, subprocess.Popen]] = {}     # straight-through conversions
+        self._making = threading.Lock()         # held only while our folder is made
         self._folder: Path | None = None
         self._lease: IO[bytes] | None = None
         self._closed, self._running = False, 0
+        self._ticket = 0                        # of the newest request
+        self._waiting: dict[int, str] = {}      # ticket -> play
         self._oldest: collections.OrderedDict[tuple[tuple, int], int] = collections.OrderedDict()
 
     # -- disk --------------------------------------------------------------
     def _home(self) -> Path:
         """This process's own folder, made on first use; what a crashed one left is removed then."""
-        if self._folder is None:
+        with self._making:
+            if self._folder is not None:
+                return self._folder
             root = paths.ensure_private(self._root or paths.cache_dir() / "tv-apps")
             for old in root.glob("run-*"):
                 claim = cache_policy.claim_abandoned_scratch(old)      # None while its owner, or its FFmpeg, lives
@@ -115,44 +132,71 @@ class Conversions:
         return self._folder
 
     def _allowance(self) -> int:
+        """Bytes all pieces together may take now. Asks the disk, so never called under the lock."""
         cap = cache_policy.configured_cap_mb() * cache_policy.MB
-        used = sum(self._oldest.values())
-        free = shutil.disk_usage(self._folder or paths.cache_dir()).free
+        free = shutil.disk_usage(self._home()).free
+        with self._change:
+            used = sum(self._oldest.values())
         return max(0, min(cap or DISK_BYTES, DISK_BYTES, used + free - FREE_BYTES))
 
-    def _keep(self, job: Job, segment: int, size: int) -> None:
-        """Count a new piece and drop the ones longest unused. Caller holds the lock."""
-        job.ready[segment] = size
-        self._oldest[job.key, segment] = size
+    def _store(self, job: Job, run: Run, segment: int, payload: bytes) -> bool:
+        """Put a new piece on disk, first dropping those longest unused; False when nobody wants it any more."""
         limit = self._allowance()
-        total = sum(self._oldest.values())
-        for old_key, number in list(self._oldest):
-            if total <= limit:
-                break
-            old = self._jobs[old_key]
-            if old.run is not None and not old.run.ended and old.wanted - 1 <= number:
-                continue                        # about to be played
-            total -= self._oldest.pop((old_key, number))
-            old.ready.pop(number, None)
+        gone: list[Path] = []
+        with self._change:
+            if job.gone or run.stopped:
+                return False
+            # A piece an app waits for matters more than what another will need in a minute.
+            spared = encode.MAX_SEGMENTS if segment > job.wanted else 1
+            total = sum(self._oldest.values()) + len(payload)
+            for key, number in list(self._oldest):
+                old = self._jobs[key]
+                if total <= limit:
+                    break
+                if old.run is not None and not old.run.ended and old.wanted - 1 <= number <= old.wanted + spared:
+                    continue                    # about to be played
+                total -= self._oldest.pop((key, number))
+                old.ready.pop(number, None)
+                gone.append(old.file(number))
+            job.tight = total > limit
+            if not job.tight:
+                self._oldest[job.key, segment] = len(payload)   # counted before it is written
+            waited_for = segment <= job.wanted
+        for path in gone:
             with contextlib.suppress(OSError):  # Windows: still being sent; goes with the folder
-                old.file(number).unlink(missing_ok=True)
+                path.unlink(missing_ok=True)
+        if job.tight and waited_for:
+            raise DiskFull
+        if job.tight:
+            return True                         # made again when it is asked for
+        try:
+            store.replace_bytes(job.file(segment), payload, durable=False)
+        except OSError:
+            with self._change:
+                self._oldest.pop((job.key, segment), None)
+            raise
+        with self._change:
+            if not job.gone:
+                job.ready[segment] = len(payload)
+        return True
 
     # -- plays ---------------------------------------------------------------
     def job(self, play_id: str, item: str, media: Media, plan: encode.Plan) -> Job:
         key = (play_id, item, plan)
         starts, cuts = encode.timeline(media, plan, tv_apps_keyframes.keyframes)
+        home, dropped = self._home(), []
         with self._change:
             if self._closed:
                 raise HttpError(503)
             job = self._jobs.get(key)
             if job is None:
-                folder = self._home() / secrets.token_hex(8)
-                folder.mkdir(mode=0o700)
+                folder = home / secrets.token_hex(8)
                 job = self._jobs[key] = Job(key, media, plan, starts, cuts, folder, self._clock())
                 while len(self._jobs) > MAX_JOBS:
-                    self._drop(next(iter(self._jobs)))
+                    dropped.append(self._drop(next(iter(self._jobs))))
             self._jobs.move_to_end(key)
-            return job
+        _remove(dropped)
+        return job
 
     def segment(self, job: Job, number: int) -> Path:
         """The file of a segment, made now if need be."""
@@ -174,22 +218,42 @@ class Conversions:
         return job.head
 
     def _await(self, job: Job, number: int, done: Callable[[], bool]) -> None:
+        """Until *done*, starting FFmpeg at *number* when it is this request's turn. Caller holds the lock."""
         deadline = self._clock() + WAIT_SECONDS
-        mine: Run | None = None
-        while not done():
-            if self._closed or job.gone:
-                raise HttpError(404)
-            run = job.run
-            if run is None or run.ended or not self._reaches(job, run, number):
-                if mine is not None:            # tried once: it failed, or a newer request went elsewhere
+        self._ticket += 1
+        ticket, mine = self._ticket, None
+        job.ticket = ticket
+        self._waiting[ticket] = job.play_id
+        try:
+            while not done():
+                if self._closed or job.gone:    # not a 404: some players take that for the end of the film
+                    raise HttpError(503, "This play was stopped")
+                run, turn = job.run, True
+                if run is not None and run is mine and run.ended and not run.stopped:
+                    if job.tight:
+                        raise HttpError(503, "The disk of this computer is full")
                     raise HttpError(500 if job.broken else 404, "This part of the film could not be read")
-                self._stop(run)
-                mine = self._start(job, number)
-            left = deadline - self._clock()
-            if left <= 0:
-                self._stop(job.run)             # stuck, perhaps on a disk that went away
-                raise HttpError(503, "This computer is too busy to convert the film")
-            self._change.wait(min(left, 5.0))
+                if run is None or run.ended or not self._reaches(job, run, number):
+                    turn = self._my_turn(job, ticket)
+                    if turn:
+                        self._stop(run)
+                        mine, job.wanted = self._start(job, number), number
+                left = deadline - self._clock()
+                if left <= 0:
+                    self._stop(job.run)         # stuck, perhaps on a disk that went away
+                    raise HttpError(503, "This computer is too busy to convert the film")
+                self._change.wait(min(left, 5.0 if turn else 0.25))
+        finally:
+            del self._waiting[ticket]
+
+    def _my_turn(self, job: Job, ticket: int) -> bool:
+        """The newest request of a play goes first: that is where its viewer is. An older one, most likely
+        given up by an app that jumped on, is still answered, once the newer ones leave a pause."""
+        if any(other > ticket for other, play in self._waiting.items() if play == job.play_id):
+            return False
+        jobs = [other for other in self._jobs.values() if other.play_id == job.play_id]
+        return all(other.ticket <= ticket for other in jobs) \
+            or self._clock() - max(other.used for other in jobs) >= PAUSE_SECONDS
 
     def _reaches(self, job: Job, run: Run, number: int) -> bool:
         at = run.cutter.next if run.cutter else run.first
@@ -251,16 +315,11 @@ class Conversions:
 
         def ready(number: int, exact: bytes, plain: bytes) -> None:
             nonlocal made
-            if number in job.ready or run.stopped:
-                return
-            payload = exact if job.plan.container == "mp4" else self._transport(job, cutter.plain_head + plain)
-            store.replace_bytes(job.file(number), payload, durable=False)
+            if number not in job.ready and not run.stopped:
+                payload = exact if job.plan.container == "mp4" else self._transport(job, cutter.plain_head + plain)
+                made = self._store(job, run, number, payload) or made
             with self._change:
-                if job.gone:
-                    return
-                made = True
                 job.head = job.head or cutter.head
-                self._keep(job, number, len(payload))
                 self._change.notify_all()
 
         media, plan = job.media, job.plan
@@ -269,17 +328,23 @@ class Conversions:
                         audio_shift=0.0 if plan.audio_codec else encode.lead(media), delay=encode.delay(media),
                         ts_offset=TS_OFFSET, patience=encode.PATIENCE[run.encodes])
         try:
-            args = encode.command(media, plan, job.cuts, run.first, _threads(), every_frame=_every_frame(),
+            job.folder.mkdir(mode=0o700, exist_ok=True)
+            args = encode.command(media, plan, job.cuts, run.first, _threads(), self._drawn(media, plan, job.folder), every_frame=_every_frame(),
                                   keyframes=tv_apps_keyframes.keyframes(media) if plan.video_codec else None)
             with self._change:
+                run.cutter = cutter
                 if run.stopped:
                     return
-                run.cutter, run.proc = cutter, self._launch(args, job.folder)
-            pipe = run.proc.stdout
+            proc = self._launch(args, job.folder)
+            with self._change:
+                run.proc = proc
+                if run.stopped:                 # while it was being started
+                    return
+            pipe = proc.stdout
             assert pipe is not None
             cutter.read(pipe.read, functools.partial(self._may_go_on, job, run))
-        except (OSError, BadStream, subprocess.SubprocessError, ValueError):
-            if not run.stopped:                 # no file names in the log
+        except (OSError, BadStream, HttpError, subprocess.SubprocessError, ValueError):
+            if not run.stopped and not job.tight:       # no file names in the log
                 error_log.log_throttled("tv_apps.convert", error_log.site_tag("other") + "TV app conversion failed",
                                         code="runtime.background_job_failed")
         finally:
@@ -289,7 +354,14 @@ class Conversions:
                 run.ended = True
                 self._running -= 1
                 job.broken = 0 if made else job.broken + 1
+                gone = job.gone
                 self._change.notify_all()
+            if gone:                            # what was written after the play ended
+                _remove([job.folder])
+
+    def _drawn(self, media: Media, plan: encode.Plan, folder: Path) -> str:
+        burn = media.track(plan.burn, "Subtitle")
+        return self._stage(media, burn, folder) if burn and burn.text else ""
 
     def _may_go_on(self, job: Job, run: Run, number: int) -> bool:
         """Called before each read: holding the pipe back is what keeps FFmpeg from racing ahead."""
@@ -297,7 +369,8 @@ class Conversions:
             while not run.stopped and number <= job.last:
                 if self._clock() - job.used > IDLE_SECONDS:
                     return False
-                if job.starts[number] - job.starts[min(job.wanted, job.last)] <= AHEAD_SECONDS:
+                ahead = 0.0 if job.tight else AHEAD_SECONDS
+                if job.starts[number] - job.starts[min(job.wanted, job.last)] <= ahead:
                     return True
                 self._change.wait(5.0)
         return False
@@ -316,47 +389,61 @@ class Conversions:
         return made
 
     # -- straight through ------------------------------------------------------
-    def admit(self, play_id: str, encodes: bool) -> None:
+    def pipe(self, play_id: str, media: Media, plan: encode.Plan, container: str, start: float, *,
+             keep_times: bool) -> Iterator[bytes]:
+        """The film from *start* as one unbroken file, sent as it is made; it ends when the app hangs up.
+
+        All that can be refused is refused here, before the answer has begun. FFmpeg starts with the
+        first read, because an answer nobody reads is never closed either.
+        """
         with self._change:
             if self._closed:
                 raise HttpError(503)
-            self._room(play_id, encodes)
+            self._room(play_id, bool(plan.video_codec))
+        folder = self._home() / secrets.token_hex(8)
+        folder.mkdir(mode=0o700)
+        try:
+            args = encode.straight(media, plan, container, start, _threads(), every_frame=_every_frame(),
+                                   subtitle_file=self._drawn(media, plan, folder), keep_times=keep_times)
+        except BaseException:  # noqa: BLE001 - remove the folder, then re-raise unchanged
+            _remove([folder])
+            raise
+        return self._sent(play_id, args, folder, encodes=bool(plan.video_codec))
 
-    def pipe(self, play_id: str, args: Callable[[], list[str]], *, encodes: bool) -> Iterator[bytes]:
-        """One conversion sent as it is made; it ends when the app hangs up."""
+    def _sent(self, play_id: str, args: list[str], folder: Path, *, encodes: bool) -> Iterator[bytes]:
         mark = object()
+        proc = self._launch(args, folder)
         with self._change:
-            if self._closed:
-                return
-            self._room(play_id, encodes)
-            proc = self._launch(args(), self._home())
+            closed = self._closed
             self._pipes[mark] = (play_id, encodes, proc)
         try:
-            assert proc.stdout is not None
+            assert proc.stdout is not None and not closed
             while block := proc.stdout.read1(256 * 1024):           # type: ignore[attr-defined]
                 yield block
         finally:
             _end(proc)
             with self._change:
                 self._pipes.pop(mark, None)
+            _remove([folder])
 
     # -- the end -----------------------------------------------------------------
     def stop(self, play_id: str) -> None:
         with self._change:
-            for key in [key for key, job in self._jobs.items() if job.play_id == play_id]:
-                self._drop(key)
+            dropped = [self._drop(key) for key in [key for key, job in self._jobs.items() if job.play_id == play_id]]
             for owner, _encodes, proc in self._pipes.values():
                 if owner == play_id:
                     proc.kill()
+        _remove(dropped)
 
-    def _drop(self, key: tuple) -> None:
+    def _drop(self, key: tuple) -> Path:
+        """Forget a job; the caller removes the folder this returns once it has let go of the lock."""
         job = self._jobs.pop(key)
         job.gone = True
         self._stop(job.run)
         for number in job.ready:
             self._oldest.pop((key, number), None)
-        shutil.rmtree(job.folder, ignore_errors=True)
         self._change.notify_all()
+        return job.folder
 
     def close(self) -> None:
         with self._change:
@@ -367,11 +454,16 @@ class Conversions:
                 proc.kill()
             # The runs still hold files here; each ends as soon as its killed process closes the pipe.
             self._change.wait_for(lambda: not self._running, CLOSE_SECONDS)
+        with self._making:
             if self._lease is not None:
                 self._lease.close()
             if self._folder is not None:
-                shutil.rmtree(self._folder, ignore_errors=True)
-            self._change.notify_all()
+                _remove([self._folder])
+
+
+def _remove(folders: list[Path]) -> None:
+    for folder in folders:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _threads() -> int:
@@ -393,6 +485,3 @@ def _end(proc: subprocess.Popen) -> None:
     with contextlib.suppress(subprocess.TimeoutExpired):
         proc.wait(5)
 
-
-def straight(media: Media, plan: encode.Plan, container: str, start: float, *, keep_times: bool = False) -> list[str]:
-    return encode.straight(media, plan, container, start, _threads(), every_frame=_every_frame(), keep_times=keep_times)

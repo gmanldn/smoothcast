@@ -9,12 +9,12 @@ import math
 import urllib.parse
 from typing import Any
 
-import tv_apps_convert
 import tv_apps_decide as decide
 import tv_apps_encode as encode
 import tv_apps_http as web
 import tv_apps_keyframes
 import tv_apps_media
+import tv_apps_subtitles
 from tv_apps_media import TICKS, Media
 
 PLAYLIST = "application/vnd.apple.mpegurl"
@@ -34,6 +34,11 @@ def dashed(item_id: str) -> str:
     return "-".join((item_id[:8], item_id[8:12], item_id[12:16], item_id[16:20], item_id[20:]))
 
 
+def _play(request: web.Request, item: str) -> str:
+    """Whose play this is: the sign-in is part of the name, so nobody can touch another's."""
+    return f"{request.session.id}:{request.q('playsessionid') or item}"
+
+
 def _film(service: Any, request: web.Request, *, unbroken: bool = False, sound: str = "") -> tuple[str, Media, encode.Plan]:
     item = service.library.item(request.args.get("id"))
     if item is None or service.library.path(item) is None:
@@ -48,19 +53,21 @@ def _film(service: Any, request: web.Request, *, unbroken: bool = False, sound: 
 
 def query(request: web.Request, **more: object) -> str:
     """The app's own query again, with the sign-in added when it came in a header."""
-    pairs = [(key, value) for key, values in request.query.items() for value in values
-             if key not in ("runtimeticks", "actualsegmentlengthticks")]
+    left_out = {"runtimeticks", "actualsegmentlengthticks", *(key.lower() for key in more)}
+    pairs = [(key, value) for key, values in request.query.items() for value in values if key not in left_out]
     if not (request.q("apikey") or request.q("api_key")):
         pairs.append(("ApiKey", request.app()["token"]))
     return urllib.parse.urlencode(pairs + [(key, str(value)) for key, value in more.items()])
 
 
 def master(service: Any, request: web.Request) -> web.Response:
-    _item, media, plan = _film(service, request)
-    return web.Response(content_type=PLAYLIST, body=master_text(media, plan, query(request)).encode())
+    item, media, plan = _film(service, request)
+    texts = tv_apps_subtitles.manifest(media, item, request.q_int("subtitlestreamindex", -1) or 0, plan.container,
+                                       request.app()["token"]) if request.q("subtitlemethod").lower() == "hls" else []
+    return web.Response(content_type=PLAYLIST, body=master_text(media, plan, query(request), texts).encode())
 
 
-def master_text(media: Media, plan: encode.Plan, words_after: str) -> str:
+def master_text(media: Media, plan: encode.Plan, words_after: str, texts: list[str]) -> str:
     video, audio = media.first("Video"), media.track(plan.audio, "Audio")
     rate = plan.audio_bitrate if plan.audio_codec else (audio.info.get("BitRate") or 0) if audio else 0
     if video:
@@ -80,13 +87,17 @@ def master_text(media: Media, plan: encode.Plan, words_after: str) -> str:
         fps = plan.fps or video.info.get("ReferenceFrameRate")
         if fps:
             words.append(f"FRAME-RATE={round(float(fps), 3):g}")
-    return f"#EXTM3U\n#EXT-X-STREAM-INF:{','.join(words)}\nmain.m3u8?{words_after}\n"
+    if texts:
+        words.append('SUBTITLES="subs"')
+    return "\n".join(["#EXTM3U", *texts, ""]) + f"#EXT-X-STREAM-INF:{','.join(words)}\nmain.m3u8?{words_after}\n"
 
 
 def main(service: Any, request: web.Request) -> web.Response:
     _item, media, plan = _film(service, request)
     starts, _cuts = encode.timeline(media, plan, tv_apps_keyframes.keyframes)
-    return web.Response(content_type=PLAYLIST, body=main_text(starts, plan.container, query(request)).encode())
+    # Said outright, so that a segment asked for much later is cut as this playlist was.
+    kept = {"AllowVideoStreamCopy": "false"} if plan.video_codec else {}
+    return web.Response(content_type=PLAYLIST, body=main_text(starts, plan.container, query(request, **kept)).encode())
 
 
 def main_text(starts: list[float], container: str, words_after: str) -> str:
@@ -112,7 +123,7 @@ def segment(service: Any, request: web.Request) -> web.Response:
     if not request.path.lower().endswith("." + plan.container):
         raise web.HttpError(404)
     conversions = service.playback.conversions
-    play_id = request.q("playsessionid") or f"{request.app()['deviceid']}:{item}"
+    play_id = _play(request, item)
     job = conversions.job(play_id, item, media, plan)
     kind = SEGMENT[plan.container]
     if int(number) == -1 and plan.container == "mp4":
@@ -146,6 +157,8 @@ def address(media: Media, item_id: str, choice: decide.Decision, body: dict[str,
                    ("h264-level", choice.limits.get("VideoLevel", "") if video.codec == "h264" else "")]
     if choice.subtitle and choice.delivery.get(choice.subtitle.index, ("",))[0] == "Encode":
         fields += [("SubtitleStreamIndex", choice.subtitle.index), ("SubtitleMethod", "Encode")]
+    elif hls and any(way == "Hls" for way, _kind in choice.delivery.values()):
+        fields += [("SubtitleStreamIndex", choice.subtitle.index if choice.subtitle else -1), ("SubtitleMethod", "Hls")]
     fields.append(("TranscodeReasons", ",".join(choice.reasons)))
     words = urllib.parse.urlencode([(name, value) for name, value in fields if value != ""], safe=",")
     kind = "videos" if video else "audio"
@@ -158,11 +171,8 @@ def straight(service: Any, request: web.Request, container: str, content_type: s
     start = max(0, request.q_int("starttimeticks") or 0) / TICKS
     if start >= media.duration:
         raise web.HttpError(416)
-    play_id = request.q("playsessionid") or f"{request.app()['deviceid']}:{item}"
+    play_id = _play(request, item)
     keep = bool(request.q_bool("copytimestamps"))
-    conversions, encodes = service.playback.conversions, bool(plan.video_codec)
-    if request.method != "HEAD":
-        conversions.admit(play_id, encodes)     # refuse while a status can still say so
-    chunks = conversions.pipe(play_id, lambda: tv_apps_convert.straight(media, plan, container, start, keep_times=keep),
-                              encodes=encodes)
+    chunks = () if request.method == "HEAD" else \
+        service.playback.conversions.pipe(play_id, media, plan, container, start, keep_times=keep)
     return web.Response(content_type=content_type, chunks=chunks, headers={"Accept-Ranges": "none"})

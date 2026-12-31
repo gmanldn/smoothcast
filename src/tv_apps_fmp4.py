@@ -283,9 +283,9 @@ class Cutter:
                 rows = self._rows(mine, stream, segment)
                 exact.append(rows[0])
                 plain.append(rows[1])
-        self.next = segment + 1
         if exact:
             self._ready(segment, build(segment + 1, exact), build(segment + 1, plain))
+        self.next = segment + 1                 # only now: others read this as "made up to here"
 
     def _trim(self, frames: list[Frame], stream: Stream, segment: int) -> list[Frame]:
         """A run starts early to be exact at its first segment: drop what came before that."""

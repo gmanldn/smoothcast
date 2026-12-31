@@ -129,18 +129,19 @@ def test_the_end_of_a_film_starts_the_next_shared_one(room, tv):
     assert tv.link.hear("Play")["Data"]["ItemIds"] == [room.films["three.mp4"].id]
 
 
-def waits(room, tv):
-    """The queue stayed as it was, and nothing was sent: the next thing heard is what is asked for now."""
-    assert [row["id"] for row in room.queue] == ["one-mp4", "upload-mp4", "two-mp4", "three-mp4", "song-mp3"]
+WAITING = (["one-mp4", "upload-mp4", "two-mp4", "three-mp4", "song-mp3"], "", False, "idle")
+
+
+def left(room):
     row = room.rows()[0]
-    assert (row["item"], row["follow"], row["state"]) == ("", False, "idle")
-    begin(room, tv, room.login("Cy"), "three.mp4")
+    return [queued["id"] for queued in room.queue], row["item"], row["follow"], row["state"]
 
 
 def test_a_film_stopped_on_the_tv_leaves_the_queue_waiting(room, tv):
     begin(room, tv, room.login("Bo"), "one.mp4", follow=True)
     tv.play("stop", room.films["one.mp4"], 580)
-    waits(room, tv)
+    assert left(room) == WAITING
+    begin(room, tv, room.login("Cy"), "three.mp4")          # and nothing was sent before this
 
 
 def test_another_film_chosen_on_the_tv_ends_the_rooms_hold(room, tv):
@@ -149,7 +150,8 @@ def test_another_film_chosen_on_the_tv_ends_the_rooms_hold(room, tv):
     row = room.rows()[0]
     assert (row["item"], row["title"], row["state"]) == ("", "", "playing")
     tv.play("stop", room.films["two.mp4"], 600)
-    waits(room, tv)
+    assert left(room) == WAITING
+    begin(room, tv, room.login("Cy"), "three.mp4")          # and nothing was sent before this
 
 
 def test_a_late_goodbye_from_the_earlier_film_changes_nothing(room, tv):

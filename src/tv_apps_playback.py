@@ -2,7 +2,8 @@
 
 A stream address must work in players that send no header, so the apps put their sign-in in the
 address. The reference server lets plain files out with no sign-in at all; here such a request
-must at least carry the play session id a signed-in app was given for that same film.
+must at least carry the play session id a signed-in app was given for that same film. Android TV
+sends no such id, but does send the film's tag: so the tag in an answer about playing is that id.
 """
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ import tv_apps_decide
 import tv_apps_hls
 import tv_apps_http as web
 import tv_apps_media
+import tv_apps_store
+import tv_apps_subtitles
 from tv_apps_library import Item, clean_id
 
 MAX_PLAYS = 256
@@ -45,6 +48,11 @@ class _Speech:
     forced: bool = False
 
 
+def _speech(track: tv_apps_media.Track) -> _Speech:
+    return _Speech(track.index, track.info.get("Language", ""), track.info["IsDefault"], track.info.get("Title", ""),
+                   track.info["IsForced"])
+
+
 @dataclass
 class Play:
     item: str
@@ -59,7 +67,8 @@ class Playback:
         self.service, self._clock = service, clock
         self._lock = threading.Lock()
         self._plays: collections.OrderedDict[str, Play] = collections.OrderedDict()
-        self.conversions = tv_apps_convert.Conversions()
+        self.texts = tv_apps_subtitles.Texts()
+        self.conversions = tv_apps_convert.Conversions(self.texts.stage)
 
     def begin(self, item: str, token: str) -> str:
         play_id = secrets.token_hex(16)
@@ -73,7 +82,7 @@ class Playback:
         """Signed in, or holding the id of a play a still signed-in app began for this item."""
         if request.session is not None:
             return True
-        play_id = request.q("playsessionid")
+        play_id = request.q("playsessionid") or request.q("tag")
         with self._lock:
             play = self._plays.get(play_id)
             if play is None or play.item != item or self._clock() - play.used > PLAY_SECONDS:
@@ -87,16 +96,21 @@ class Playback:
                 self._plays.move_to_end(play_id)
         return True
 
-    def stopped(self, play_id: str) -> None:
-        """The app is done with this play."""
+    def stopped(self, play_id: str, session_id: str | None = None) -> None:
+        """The app is done with this play; with a session id, only if that sign-in began it."""
         with self._lock:
+            play = self._plays.get(play_id)
+            owner = tv_apps_store.digest(play.token)[:32] if play else session_id
+            if owner is None or session_id not in (None, owner):
+                return
             self._plays.pop(play_id, None)
-        self.conversions.stop(play_id)
+        self.conversions.stop(f"{owner}:{play_id}")
 
     def close(self) -> None:
         with self._lock:
             self._plays.clear()
         self.conversions.close()
+        self.texts.close()
 
 
 def register(router: web.Router) -> None:
@@ -111,6 +125,7 @@ def register(router: web.Router) -> None:
     router.add("DELETE", "/Videos/ActiveEncodings", stop_encoding)
     router.add("POST", "/Videos/ActiveEncodings/Delete", stop_encoding)
     tv_apps_hls.register(router)
+    tv_apps_subtitles.register(router)
 
 
 def find(service: Any, request: web.Request) -> tuple[Item, Path]:
@@ -143,25 +158,37 @@ def _wanted(request: web.Request) -> dict[str, Any]:
 
 def choose_tracks(service: Any, user_id: str, item: Item, found: tv_apps_media.Media,
                   body: dict[str, Any]) -> tuple[int | None, int | None]:
-    """What the app asked for, else what this person last used here, else the house's languages, else the file's."""
+    """What the app asked for, else what this person last used here, else the languages set in the app, else
+    the house's, else the file's own. -1 is a person's choice of no subtitles, None is nothing to choose."""
+    config = service.store.pref(user_id, "configuration")
     kept = service.store.play(user_id, item.saved_as)
     prefs = language_prefs.load(str(found.path) if found.path else None)
-    sound = [_Speech(t.index, t.info.get("Language", ""), t.info["IsDefault"], t.info.get("Title", ""))
-             for t in found.tracks if t.kind == "Audio"]
-    audio = next((n for n in (_index(body.get("AudioStreamIndex")), kept.audio)
-                  if n is not None and found.track(n, "Audio")), None)
-    if audio is None and sound:
-        liked = language_prefs.choose_audio(sound, prefs)
-        audio = liked.index if liked else found.source.get("DefaultAudioStreamIndex")
-    for asked in (_index(body.get("SubtitleStreamIndex")), kept.subtitle):
-        if asked is not None and (asked == -1 or found.track(asked, "Subtitle")):
-            return audio, asked
-    texts = [_Speech(t.index, t.info.get("Language", ""), t.info["IsDefault"], forced=t.info["IsForced"])
-             for t in found.tracks if t.kind == "Subtitle"]
-    choice = language_prefs.choose_subtitle(texts, prefs, next((s for s in sound if s.index == audio), None))
-    if choice.decided:
-        return audio, choice.track.index if choice.track else -1
-    return audio, next((t.index for t in texts if t.default or t.forced), -1 if texts else None)
+    sound = [t for t in found.tracks if t.kind == "Audio"]
+    texts = [t for t in found.tracks if t.kind == "Subtitle"]
+    asked = (_index(body.get("AudioStreamIndex")), kept.audio if config.get("RememberAudioSelections", True) else None)
+    audio = next((found.track(n, "Audio") for n in asked if n is not None and found.track(n, "Audio")), None)
+    if audio is None and not config.get("AudioLanguagePreference") and config.get("PlayDefaultAudioTrack", True):
+        liked = language_prefs.choose_audio([_speech(t) for t in sound], prefs)
+        audio = found.track(liked.index, "Audio") if liked else None
+    audio = audio or tv_apps_decide.usual_audio(sound, config)
+    heard = audio.index if audio else None
+    for number in (_index(body.get("SubtitleStreamIndex")),
+                   kept.subtitle if config.get("RememberSubtitleSelections", True) else None):
+        if number is not None and (number == -1 or found.track(number, "Subtitle")):
+            return heard, number
+    if config.get("SubtitleMode", "Default") == "Default" and not config.get("SubtitleLanguagePreference"):
+        choice = language_prefs.choose_subtitle([_speech(t) for t in texts], prefs, _speech(audio) if audio else None)
+        if choice.decided:
+            return heard, choice.track.index if choice.track else -1
+    usual = tv_apps_decide.usual_subtitle(texts, audio, config)
+    return heard, usual.index if usual else None
+
+
+def chosen(service: Any, user_id: str, item: Item, found: tv_apps_media.Media) -> dict[str, int]:
+    """The tracks an app's item page shows as chosen, for the item's MediaSourceInfo."""
+    audio, subtitle = choose_tracks(service, user_id, item, found, {})
+    return {name: value for name, value in (("DefaultAudioStreamIndex", audio), ("DefaultSubtitleStreamIndex", subtitle))
+            if value is not None}
 
 
 def playback_info(service: Any, request: web.Request) -> web.Response:
@@ -174,14 +201,12 @@ def playback_info(service: Any, request: web.Request) -> web.Response:
     found = tv_apps_media.media(service, item)
     audio, subtitle = choose_tracks(service, request.session.user.id, item, found, body)
     choice = tv_apps_decide.decide(found, body, audio, subtitle)
-    if choice.reasons == ["SubtitleCodecNotSupported"] and _index(body.get("SubtitleStreamIndex")) != subtitle:
-        # Nobody asked this app for that track: better the untouched film without it than none, or a worse copy.
-        subtitle = -1
+    if choice.reasons == ["SubtitleCodecNotSupported"] and choice.target is None \
+            and _index(body.get("SubtitleStreamIndex")) != subtitle:
+        subtitle = -1                           # nobody asked for it, and the film without it is better than nothing
         choice = tv_apps_decide.decide(found, body, audio, subtitle)
-    source = dict(found.source)
+    source = {**found.source, "ETag": play_id}  # see the top: Android TV shows nothing else when it asks for the file
     source["SupportsDirectPlay"] = source["SupportsDirectStream"] = choice.direct
-    if choice.subtitle and choice.subtitle.text and choice.delivery.get(choice.subtitle.index, ("",))[0] == "Encode":
-        choice.target = None                    # until this server draws text into the picture
     target = choice.target or {}
     source["SupportsTranscoding"] = choice.target is not None
     if choice.target is not None:
@@ -192,14 +217,25 @@ def playback_info(service: Any, request: web.Request) -> web.Response:
     for name, value in (("DefaultAudioStreamIndex", audio), ("DefaultSubtitleStreamIndex", subtitle)):
         if value is not None:
             source[name] = value
-    # Only what can be fetched now: subtitles kept inside a file the app plays as it is.
-    source["MediaStreams"] = [{**t.info, "DeliveryMethod": "Embed"}
-                              if choice.direct and choice.delivery.get(t.index, ("",))[0] == "Embed" else t.info
-                              for t in found.tracks]
+    if choice.direct or choice.target is not None:
+        source["MediaStreams"] = [{**t.info, **_delivery(item.id, t, choice, request.app()["token"])} for t in found.tracks]
+    source["MediaAttachments"] = [{**font, "DeliveryUrl": tv_apps_subtitles.font_address(
+        item.id, tv_apps_hls.dashed(item.id), font["Index"], request.app()["token"])} for font in source["MediaAttachments"]]
     answer: dict[str, Any] = {"MediaSources": [source], "PlaySessionId": play_id}
     if not (source["SupportsDirectPlay"] or source["SupportsTranscoding"]):
         answer["ErrorCode"] = "NoCompatibleStream"
     return web.reply(answer)
+
+
+def _delivery(item_id: str, track: tv_apps_media.Track, choice: tv_apps_decide.Decision, token: str) -> dict[str, Any]:
+    """How the app gets a subtitle: from its own copy of the film, from an address, or in the picture."""
+    way, kind = choice.delivery.get(track.index, ("", ""))
+    if not way:
+        return {}
+    if way != "External":
+        return {"DeliveryMethod": way}
+    return {"DeliveryMethod": way, "IsExternalUrl": False,
+            "DeliveryUrl": tv_apps_subtitles.address(item_id, tv_apps_hls.dashed(item_id), track.index, kind, token)}
 
 
 def send_file(found: tv_apps_media.Media, headers: dict[str, str] | None = None) -> web.Response:
@@ -265,5 +301,5 @@ def download(service: Any, request: web.Request) -> web.Response:
 
 
 def stop_encoding(service: Any, request: web.Request) -> web.Response:
-    service.playback.stopped(request.q("playsessionid"))
+    service.playback.stopped(request.q("playsessionid"), request.session.id)
     return web.empty()
