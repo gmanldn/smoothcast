@@ -118,7 +118,8 @@ class CastReceiverSubtitlesMixin:
                 delay = subtitle_delay.get(cfg, media)
             mode = SubtitleSettings.from_config(cfg).mode
             sidecar = _find_sidecar(info.path, cfg)
-            tracks = [t for t in getattr(info, "subtitle_tracks", ()) if t.is_supported]
+            every = list(getattr(info, "subtitle_tracks", ()))
+            tracks = [t for t in every if t.is_supported]
             if index is None:  # no request from the room: the saved subtitle setting
                 if mode in ("auto", "pick") and sidecar is not None:
                     index = SIDECAR
@@ -135,7 +136,8 @@ class CastReceiverSubtitlesMixin:
             selected = OFF if index is None else index
             self._subtitle_loaded = {"media": media, "selected": selected, "delay": delay,
                                      "sidecar": sidecar, "tracks": tracks,
-                                     "generated": generated}
+                                     "generated": generated,
+                                     "unsupported": len(every) - len(tracks)}
             if selected == OFF:
                 return plain
             # Recognised captions are already in film time: the film's delay stays for its own tracks.
@@ -193,6 +195,20 @@ class CastReceiverSubtitlesMixin:
         if len(rows) == 1:
             return None
         return {"rows": rows, "selected": loaded["selected"], "delay_ms": loaded["delay"]}
+
+    def subtitle_summary(self, media: str) -> dict | None:
+        """What the loaded film has, for the Live card. None means unknown, never "none". No I/O."""
+        loaded = self._subtitle_loaded
+        if loaded is None or loaded["media"] != media or self.preview_media(media) is None:
+            return None
+        view = self.subtitle_view(media)
+        if view is None:
+            return {"state": "none", "count": 0, "unsupported": loaded["unsupported"]}
+        rows = [row for row in view["rows"] if row["index"] != OFF]
+        showing = next((row["label"] for row in rows if row["index"] == view["selected"]), "")
+        return {"state": "on" if showing else "available", "count": len(rows),
+                "unsupported": loaded["unsupported"], "showing": showing,
+                "failed": self._captions_blamed == media and not showing}
 
     def choose_subtitle(self, media: str, *, index: int | None = None,
                         delay_ms: int | None = None, toggle: bool = False) -> bool:
