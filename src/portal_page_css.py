@@ -115,7 +115,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #findChips button{min-height:44px;padding:var(--sc-space-sm) 13px}
 #findPanel #findChips button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
 #findPanel .find-results-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sc-space-sm);margin-top:18px}
-#findPanel #findOnlineStatus{margin:14px 0 0;font-weight:600}
+#findPanel #findOnlineStatus{margin:var(--sc-space-md) 0 0;font-weight:600}
 #findPanel .find-results-head h3{margin:0;font-size:1.1rem}
 #findPanel #findStatus{margin:6px 0 var(--sc-space-md);overflow-wrap:anywhere}
 #findPanel .find-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0 18px}
