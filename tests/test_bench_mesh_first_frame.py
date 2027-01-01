@@ -21,10 +21,11 @@ def test_the_stages_follow_each_other_and_add_up_to_the_total():
 
 def test_p95_is_a_measured_value_and_the_first_play_is_kept_apart():
     assert bench.percentile([float(n) for n in range(20, 0, -1)], 0.95) == 19.0
-    plays = [{"arm": "mesh", "stages": {"total": value}} for value in (9.0, 1.0, 2.0, 3.0)]
+    plays = [{"arm": "mesh", "first_bytes": value / 10, "stages": {"total": value}} for value in (9.0, 1.0, 2.0, 3.0)]
     summary = bench.summarise(plays)["mesh"]
     assert summary["first_play_s"] == 9.0
     assert summary["stages_s"]["total"] == {"n": 3, "min": 1.0, "median": 2.0, "p95": 3.0, "max": 3.0}
+    assert summary["first_bytes_s"]["median"] == 0.2
 
 
 def test_the_hooks_fit_the_cluster_driver_and_the_product_still_has_every_step():

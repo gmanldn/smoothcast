@@ -124,6 +124,10 @@ def summarise(rows: list[dict]) -> dict:
         later = mine[1:] or mine
         out[arm] = {"first_play_s": round(mine[0]["total"], 2),
                     "stages_s": {name: spread([row[name] for row in later]) for name in mine[0]}}
+        # Inside the probe stage, so beside the stages and not one of them.
+        arrived = [row["first_bytes"] for row in rows if row["arm"] == arm and row.get("first_bytes") is not None]
+        if arrived:
+            out[arm]["first_bytes_s"] = spread(arrived[1:] or arrived)
     return out
 
 
@@ -136,6 +140,8 @@ def table(summary: dict) -> str:
                   "| Stage | n | min | median | p95 | max |", "|---|---|---|---|---|---|"]
         lines += [f"| {name} | {s['n']} | {s['min']} | {s['median']} | {s['p95']} | {s['max']} |"
                   for name, s in data["stages_s"].items()]
+        if "first_bytes_s" in data:
+            lines += ["", f"First bytes of the film from the other computer, from Play: {data['first_bytes_s']}"]
         lines.append("")
     return "\n".join(lines)
 
@@ -170,14 +176,12 @@ def marks_since(path: Path, asked: float) -> dict:
     return marks
 
 
-def play(cluster, wait_for, film: Path, arm: str, cold: bool = False) -> dict:
+def play(cluster, wait_for, film: Path, arm: str) -> dict:
     node = cluster.nodes[0]
     receiver, room = node.receiver, node.client
     target = room.device_target(wait=30)
     revision = room.state()["queue_revision"]
     before = len(receiver.segments_played)
-    if cold:
-        subprocess.run(["sudo", "-n", "sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"], check=True)
     if arm == "local":
         asked = time.monotonic()
         cluster.cast(0, node.share / film.name)
@@ -203,10 +207,11 @@ def play(cluster, wait_for, film: Path, arm: str, cold: bool = False) -> dict:
         cluster.proxy.release((0, 1))
         wait_for(lambda: not list(node.sandbox.root.glob("cache/*/house/*.part*")), "a copy never finished", 60)
     return {"arm": arm, "film": film.name, "acknowledged": acknowledged - asked,
+            "first_bytes": marks["block"] - asked if "block" in marks else None,
             "blocks": marks["blocks"], "stages": split(marks)}
 
 
-def measure(runs: int, arms: list[str], suffix: str, *, cold: bool = False, delay_ms: float = 0) -> list[dict]:
+def measure(runs: int, arms: list[str], suffix: str, *, delay_ms: float = 0) -> list[dict]:
     sys.path[:0] = [str(ROOT / "tests")]
     import mesh_cluster
 
@@ -229,7 +234,7 @@ def measure(runs: int, arms: list[str], suffix: str, *, cold: bool = False, dela
                                   "A never listed every film on B", 120)
             cluster.proxy.delay(delay_ms)
             for arm, film in plan:
-                rows.append(play(cluster, mesh_cluster.wait_for, film, arm, cold))
+                rows.append(play(cluster, mesh_cluster.wait_for, film, arm))
                 print(arm, film.name, {k: round(v, 2) for k, v in rows[-1]["stages"].items()},
                       "blocks", rows[-1]["blocks"], flush=True)
     return rows
@@ -240,7 +245,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--runs", type=int, default=20, help="plays per arm")
     parser.add_argument("--container", choices=("mp4", "mkv"), default="mp4")
     parser.add_argument("--busy", type=int, default=0, help="processes that keep a core busy meanwhile")
-    parser.add_argument("--cold", action="store_true", help="empty the disk cache before each play (needs sudo)")
     parser.add_argument("--delay-ms", type=float, default=0, help="delay added to each message on the link")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
@@ -249,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
     burners = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(args.busy)]
     try:
         rows = measure(args.runs, ["mesh", "local"], f".{args.container}",
-                       cold=args.cold, delay_ms=args.delay_ms)
+                       delay_ms=args.delay_ms)
     finally:
         for burner in burners:
             burner.kill()
@@ -258,7 +262,7 @@ def main(argv: list[str] | None = None) -> int:
     version = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, check=True).stdout.split("\n")[0]
     report = {"host": {"cpus": os.cpu_count(), "platform": platform.platform(), "ffmpeg": version,
                        "busy": args.busy, "container": args.container,
-                       "cold": args.cold, "delay_ms": args.delay_ms},
+                       "delay_ms": args.delay_ms},
               "budget_s": BUDGET_S, "summary": summary, "plays": rows}
     if args.output:
         args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
