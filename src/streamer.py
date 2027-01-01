@@ -1926,6 +1926,7 @@ class Session:
         self.used_software_fallback = False
         self._vaapi_stalled = False  # set only while retrying on software
         self._vaapi_refused_film = False  # likewise: the encoder stopped by itself
+        self._software_decode = False  # only during the retry that decodes in software
         self.audio_chain: list = []
         # Progress and segment counts are read by background sampling so GTK
         # callbacks (seekbar/details) never touch the filesystem. The snapshot
@@ -2153,7 +2154,7 @@ class Session:
     def _begin_attempt(self, args: list[str], software: bool) -> str:
         """Open an attempt folder (argv, plan reason); returns the plan reason. Never raises."""
         fallback_reason = getattr(self, "_hardware_fallback_reason", "")
-        plan = (fallback_reason if software and fallback_reason else
+        plan = (fallback_reason if fallback_reason else
                 "software encode" if software else
                 "hardware encode (VAAPI), software fallback on stall")
         self._attempt = None
@@ -2513,7 +2514,7 @@ class Session:
                 .replace(",", "\\,").replace(";", "\\;")
                 .replace("[", "\\[").replace("]", "\\]"))
 
-    def _filter_args(self, burn_subs: bool, staged: pathlib.Path | None, software: bool, speed: float, rotation: int = 0, *, aspect_mode: str = "original", embedded_subtitle_index: int | None = None, embedded_source: pathlib.Path | None = None, embedded_bitmap: bool = False, video_stream_index: int = 0, video_size: tuple[int, int] | None = None, subtitle_offset: float = 0.0, subtitle_delay_ms: int = 0, video_plan: video_policy.Plan | None = None, subtitle_force_style: str = "", fonts_dir: pathlib.Path | None = None, hdr_filter: str | None = None, quality: str = "balanced", source_fps: float = 0.0, picture_config: dict | None = None, picture_enhancement_filters: tuple[str, ...] = (), ten_bit: bool = False) -> list[str]:
+    def _filter_args(self, burn_subs: bool, staged: pathlib.Path | None, software: bool, speed: float, rotation: int = 0, *, aspect_mode: str = "original", embedded_subtitle_index: int | None = None, embedded_source: pathlib.Path | None = None, embedded_bitmap: bool = False, video_stream_index: int = 0, video_size: tuple[int, int] | None = None, subtitle_offset: float = 0.0, subtitle_delay_ms: int = 0, video_plan: video_policy.Plan | None = None, subtitle_force_style: str = "", fonts_dir: pathlib.Path | None = None, hdr_filter: str | None = None, quality: str = "balanced", source_fps: float = 0.0, picture_config: dict | None = None, picture_enhancement_filters: tuple[str, ...] = (), ten_bit: bool = False, software_decode: bool = False) -> list[str]:
         chain: list[str] = []
         # H.264 High@4.1 is the conservative 1080p30 Cast baseline. Scale
         # alone does not make 1080p60/4K60 compatible with older receivers.
@@ -2593,7 +2594,8 @@ class Session:
         # becomes 1080x1920; looking at input bounds alone missed this.
         # Both x264/yuv420p and h264_vaapi need even output dimensions.
         if video_size and ((quality == "saver" and software)
-                           or (not aspect_filters and (software or rotation in (90, 270, 180)))):
+                           or (not aspect_filters and (software or software_decode
+                                                       or rotation in (90, 270, 180)))):
             out_w, out_h = _rotated_dimensions(*video_size, rotation)
             if quality == "saver" and software and (out_w > 1280 or out_h > 720):
                 chain.append(
@@ -2607,6 +2609,8 @@ class Session:
                 )
             elif out_w % 2 or out_h % 2:
                 chain.append("scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2")
+        if software_decode:  # frames are in memory already: upload them for the encoder
+            return ["-vf", ",".join([*chain, "format=nv12", "hwupload"])]
         # VAAPI keeps frames on GPU unless burning subtitles, so a rotation
         # filter (which runs in software) forces a download/upload round trip.
         need_subtitle_filter = ((burn_subs and staged is not None)
@@ -2764,6 +2768,7 @@ class Session:
             self.used_software_fallback = True
         hardware = None
         fallback_reason = ""
+        software_decode = False
         if not audio_only and not self.used_software_fallback:
             selection = self._select_hardware()
             hardware = selection.chosen
@@ -2779,6 +2784,8 @@ class Session:
                 self.used_software_fallback = True
                 hardware = None
                 fallback_reason = "software encode (vaapi: cannot convert this film)"
+            elif isinstance(hardware, hw_port.Vaapi):
+                software_decode = self._software_decode or hw_encoder_state.decoder_refused(media.path)
         software = True if audio_only else self.used_software_fallback
         # Opt-in (SMOOTHCAST_HLS_COPY=1) until qualified on real receivers (#2363): carry plain
         # H.264 unchanged instead of re-encoding it.
@@ -2793,6 +2800,9 @@ class Session:
                                   or bool(picture_enhancement_filters)),
                 hdr=bool(hdr_tonemap.filter_for(media)), aspect_changed=aspect_mode != "original"))
         self.video_copied = copy_video
+        software_decode = software_decode and not copy_video
+        if software_decode:
+            fallback_reason = "software decode, hardware encode (VAAPI)"
         args = [
             media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "warning",
             "-progress", str(PROGRESS_FILE), "-nostats",
@@ -2804,7 +2814,8 @@ class Session:
             # The first two segments no longer take 8 s of wall clock.
             args += ffmpeg_compat.initial_burst_args()
         if not audio_only and not copy_video:
-            args += self._hwaccel_args(software, hardware)
+            args += (hardware.encode_only_args() if software_decode and isinstance(hardware, hw_port.Vaapi)
+                     else self._hwaccel_args(software, hardware))
         if browser_input is not None:
             args += browser_input
         else:
@@ -2840,6 +2851,7 @@ class Session:
             video_size=(media.width, media.height),
             source_fps=media.fps,
             ten_bit=media.pix_fmt in VAAPI_TEN_BIT,
+            software_decode=software_decode,
             quality=quality,
             subtitle_offset=max(0.0, offset),
             subtitle_delay_ms=subtitle_delay_ms,
@@ -2956,38 +2968,49 @@ class Session:
             exit_code = self.ffmpeg.poll() if self.ffmpeg is not None else None
             problem = (f"no media segments within {timeout}s" if exit_code is None else
                        f"the encoder stopped with code {exit_code}")
-            self._end_attempt("stalled-retry-software" if not software else "failed",
+            own_file = browser_input is None and self._growing_input_path is None and not copy_video
+            # The chip may still encode a film that it cannot read. Try that once, and
+            # only after an exit: a hang has already cost the whole startup window.
+            retry_decode = (own_file and exit_code is not None and not software_decode
+                            and isinstance(hardware, hw_port.Vaapi))
+            self._end_attempt("failed" if software else
+                              "failed-retry-software-decode" if retry_decode else "stalled-retry-software",
                               f"{problem} ({plan_reason})")
             if not software:
                 _terminate(self.ffmpeg)
                 self.ffmpeg = None
-                self.used_software_fallback = True
+                self._software_decode = retry_decode
+                self.used_software_fallback = not retry_decode
                 # Persist only if the software retry then succeeds: a broken
                 # source must not get hardware encoding disabled. A network-backed
                 # input (arriving upload, browser ranges) may simply have starved
                 # the encoder, which says nothing about the GPU (#2347).
-                own_file = browser_input is None and self._growing_input_path is None and not copy_video
                 # Only a hang speaks against the chip. An encoder that stops by itself
                 # could not convert this film; the next one may be fine (#10715).
                 self._vaapi_stalled = own_file and exit_code is None
-                self._vaapi_refused_film = own_file and exit_code is not None
-                self.start_transcode(
-                    media, offset, device=device, quality=quality,
-                    audio_profile=audio_profile, subs_file=subs_file,
-                    burn_subs=burn_subs, title=title,
-                    audio_gain_db=audio_gain_db,
-                    audio_loudness=audio_loudness, device_ip=device_ip,
-                    speed=speed, rotation=rotation,
-                    aspect_mode=aspect_mode,
-                    embedded_subtitle_index=embedded_subtitle_index,
-                    audio_track_index=audio_track_index,
-                    subtitle_delay_ms=subtitle_delay_ms,
-                    audio_delay_ms=audio_delay_ms,
-                    music_autogain=music_autogain,
-                    master_strip=master_strip,
-                    picture_enhancement_filters=picture_enhancement_filters,
-                    cancel=cancel,
-                )
+                # A chip that reads nothing and then hangs is no use for this film either.
+                self._vaapi_refused_film = (own_file and not retry_decode
+                                            and (exit_code is not None or software_decode))
+                try:
+                    self.start_transcode(
+                        media, offset, device=device, quality=quality,
+                        audio_profile=audio_profile, subs_file=subs_file,
+                        burn_subs=burn_subs, title=title,
+                        audio_gain_db=audio_gain_db,
+                        audio_loudness=audio_loudness, device_ip=device_ip,
+                        speed=speed, rotation=rotation,
+                        aspect_mode=aspect_mode,
+                        embedded_subtitle_index=embedded_subtitle_index,
+                        audio_track_index=audio_track_index,
+                        subtitle_delay_ms=subtitle_delay_ms,
+                        audio_delay_ms=audio_delay_ms,
+                        music_autogain=music_autogain,
+                        master_strip=master_strip,
+                        picture_enhancement_filters=picture_enhancement_filters,
+                        cancel=cancel,
+                    )
+                finally:
+                    self._software_decode = False
                 return
             raise errors.coded(StreamError(
                 "the encoder failed to produce a stream within "
@@ -2997,11 +3020,13 @@ class Session:
             self._vaapi_stalled = False
             hw_encoder_state.record_failure(
                 self._hw_state_path(), hw_encoder_state.current_key(self._vaapi_port().node or render_nodes.FALLBACK))
-        elif self._vaapi_refused_film:
+        if self._vaapi_refused_film:
             self._vaapi_refused_film = False
             hw_encoder_state.refuse_film(media.path)
         elif not software and not copy_video:
             hw_encoder_state.clear(self._hw_state_path())  # it works: earlier failures no longer count
+            if software_decode:
+                hw_encoder_state.refuse_film(media.path, decoder_only=True)
         url = f"http://{local_ip}:{self.port}/{self._playlist_name}"
         cast_args = ["-d", device, "cast", "--stream-type", "live", "-l", title, url]
         if not burn_subs and receiver_subs is not None and receiver_subs.suffix.lower() in CAST_SUBTITLE_EXTS:

@@ -363,7 +363,7 @@ class StartupBehaviourTests(unittest.TestCase):
         rotated = chain(video_size=(1280, 720), rotation=90)[1]
         self.assertTrue(rotated.startswith("transpose=") and rotated.endswith("," + upload))
         captions = chain(video_size=(640, 480), burn_subs=True, staged=Path("captions.srt"))[1]
-        self.assertTrue(captions.startswith("subtitles=filename=captions.srt") or "subtitles=filename=captions.srt" in captions)
+        self.assertIn("subtitles=filename=captions.srt", captions)
         self.assertTrue(captions.endswith("," + upload))
 
     def test_a_film_no_encoder_can_read_is_not_held_against_the_chip(self):

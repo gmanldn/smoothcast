@@ -9,7 +9,7 @@ A record also expires. A busy computer looks here exactly like a broken chip
 retry waits longer (``RETRY_AFTER``), up to ``MAX_AGE_SECONDS``. A chip that never works soon costs one failed start
 a day. A hardware start that works clears the record, and so does
 ``smoothcast --reprobe-encoder``. A film the chip cannot decode makes the encoder
-stop by itself: that is remembered for the film (``film_refused``), not the chip.
+stop by itself: that is remembered for the film (``refuse_film``), not the chip.
 
 Pure and GTK-free. Every read is defensive: a missing, corrupt or foreign
 record means "not known bad", never an error.
@@ -30,10 +30,11 @@ MAX_AGE_SECONDS = 24 * 3600
 # How long hardware is skipped after the 1st, 2nd and every later failure in a row.
 RETRY_AFTER = (10 * 60, 3600, MAX_AGE_SECONDS)
 _SCHEMA = 1
-# Films whose encoder stopped by itself on hardware and then worked in software. In memory
-# only: every seek is a new session, and each would otherwise try the chip again first.
+# Films whose encoder stopped by itself on hardware and then worked another way. In memory
+# only: every seek is a new session, and each would otherwise repeat the failed starts.
+# The value is True when the chip could still encode the film and only its decoder failed.
 MAX_REFUSED_FILMS = 64
-_refused: OrderedDict[tuple, None] = OrderedDict()
+_refused: OrderedDict[tuple, bool] = OrderedDict()
 _refused_lock = threading.Lock()
 
 
@@ -45,23 +46,32 @@ def _film_identity(path) -> tuple | None:
     return str(path), info.st_size, info.st_mtime_ns
 
 
-def refuse_film(path) -> None:
-    """Remember until SmoothCast restarts that the chip cannot convert this exact file."""
+def refuse_film(path, *, decoder_only: bool = False) -> None:
+    """Remember until SmoothCast restarts that the chip cannot convert (or only not read) this file."""
     film = _film_identity(path)
     if film is None:
         return
     with _refused_lock:
-        _refused[film] = None
+        _refused[film] = decoder_only
         _refused.move_to_end(film)
         while len(_refused) > MAX_REFUSED_FILMS:
             _refused.popitem(last=False)
 
 
 def film_refused(path) -> bool:
-    """True when this exact file already stopped a hardware start."""
+    """True when the chip can do nothing for this exact file."""
+    return _refusal(path) is False
+
+
+def decoder_refused(path) -> bool:
+    """True when the chip cannot read this exact file, but did encode it."""
+    return _refusal(path) is True
+
+
+def _refusal(path) -> bool | None:
     film = _film_identity(path)
     with _refused_lock:
-        return film is not None and film in _refused
+        return None if film is None else _refused.get(film)
 
 
 def ffmpeg_identity(find=None) -> str:
