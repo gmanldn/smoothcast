@@ -63,10 +63,18 @@ APP = "/usr/bin/smoothcast"
 SANDBOX = Path("/usr/lib/smoothcast/_internal/sandbox")
 HELPER = "/usr/lib/smoothcast/link-namespace"
 # Hosted images may already have these; a user's computer may not.
-DOWNLOAD_ONLY = ("aria2", "bubblewrap", "slirp4netns")
-PEER_ENGINES = ("aria2c", "curl", "ffprobe")
+DOWNLOAD_ONLY = ("aria2", "bubblewrap", "quickjs", "slirp4netns")
+ENGINES = {"--setup-http": ("curl", "ffprobe", "yt-dlp"), "--setup-peer": ("aria2c", "curl", "ffprobe", "yt-dlp")}
+# Ubuntu's helper starts these launchers there, and it does not start yt-dlp.
+HELPED = {"ubuntu-26.04": ("--setup-peer",), "ubuntu-24.04": ("--setup-http", "--setup-peer")}
+PACKAGED = {"yt-dlp": "/usr/lib/smoothcast/yt-dlp"}  # the package's own; the rest are the system's (#10696)
 KERNEL_FACTS = ("kernel/osrelease", "kernel/apparmor_restrict_unprivileged_userns",
                 "kernel/unprivileged_userns_clone", "user/max_user_namespaces")
+
+
+def engines_for(target: str, mode: str) -> tuple[str, ...]:
+    """The tools this launcher must run on *target*."""
+    return tuple(name for name in ENGINES[mode] if name != "yt-dlp" or mode not in HELPED.get(target, ()))
 
 
 def package_names(field: str) -> list[str]:
@@ -105,21 +113,10 @@ def local_calls(folder: Path) -> list[list[str]]:
              "-show_entries", "stream=codec_type,nb_frames,start_time", "-of", "json", f"{folder}/tone.wav"]]
 
 
-def only_ytdlp_missing(mode: str, report: dict) -> bool:
-    """The packages leave yt-dlp out, and ``--setup-http`` exits 1 for any missing engine (#10659).
-
-    True only when that is the sole reason: the qualification was saved and every other engine is there.
-    """
-    tools = report.get("tools")
-    return (mode == "--setup-http" and report.get("qualification_saved") is True and isinstance(tools, dict)
-            and {name: state for name, state in tools.items() if state != "executable"} == {"yt-dlp": "missing"}
-            and {"aria2c", "curl", "ffprobe"} <= tools.keys())
-
-
 class LinkWorker:
     def __init__(self, package: Path, work: Path, *, target: str = "debian-13", run: Run = run_command):
         self.package, self.run, self.work = package, run, work
-        self.steps = TARGET_STEPS[target]
+        self.target, self.steps = target, TARGET_STEPS[target]
         self.search_expected = target != "ubuntu-24.04"  # without the helper
         # The account's own home, as in real use: the launchers mask that folder.
         self.env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LC_ALL": "C.UTF-8",  # no sbin, as on a desktop
@@ -189,8 +186,7 @@ class LinkWorker:
 
     def qualified(self, mode: str, engines: tuple[str, ...]) -> None:
         code, report = self.link_check(mode)
-        setup_ok = code == 0 or (code == 1 and only_ytdlp_missing(mode, report))
-        if not setup_ok or not report.get("setup_launcher"):
+        if code or not report.get("setup_launcher"):
             raise LifecycleError(f"{mode} setup exit {code} or missing launcher")
         checks = report.get("isolation_checks", {})
         failed = {name: value for name, value in checks.items() if value != "pass"}
@@ -198,7 +194,7 @@ class LinkWorker:
         if "setup_launcher" in report:
             self.launcher = str(report["setup_launcher"])
             for name in engines:
-                done = self.staged([f"/usr/bin/{name}", "-version" if name == "ffprobe" else "--version"])
+                done = self.staged([PACKAGED.get(name, f"/usr/bin/{name}"), "-version" if name == "ffprobe" else "--version"])
                 if done.returncode:
                     self.refusals[f"{mode} {name}"] = f"exit {done.returncode}: {done.stderr[-400:]}"
         refused = [name for name in engines if through.get(name) != "executable"]
@@ -308,10 +304,10 @@ class LinkWorker:
                          str(staging), self.launcher, *args], env=self.env)
 
     def http_worker_qualified(self) -> None:
-        self.qualified("--setup-http", ("curl", "ffprobe"))
+        self.qualified("--setup-http", engines_for(self.target, "--setup-http"))
 
     def peer_worker_qualified(self) -> None:
-        self.qualified("--setup-peer", PEER_ENGINES)
+        self.qualified("--setup-peer", engines_for(self.target, "--setup-peer"))
 
     def local_files_through_peer_worker(self) -> None:
         if self.reports.get("--setup-peer", {}).get("isolation_verified") is not True:  # type: ignore[attr-defined]

@@ -1638,7 +1638,7 @@ function classifyLink(text){
 // Search and downloads are both impossible here: nothing the host installs can help.
 function linkSystemGap(kind){
   const system=typeof linkWorkerUnsupported==="undefined"?"":linkWorkerUnsupported;
-  const name=(kind==="magnet"?"Magnet":"YouTube")+" search and downloads are not available",rest=" You can still add files or use shared libraries.";
+  const name=(kind==="magnet"?"Magnet":"YouTube")+" search and downloads are not available",rest=(kind==="youtube"?" Choose a Cast TV and a pasted YouTube link plays in the TV's own YouTube app.":"")+" You can still add files or use shared libraries.";
   if(system)return name+" in SmoothCast for "+system+" yet."+rest;
   return linkBlocked()==="all"?name+(kind==="magnet"?" here. On Ubuntu they work only in SmoothCast's .deb package with its own helper":" on this Ubuntu version yet")+", because Ubuntu limits the isolation they need."+rest:"";
 }

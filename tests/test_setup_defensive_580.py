@@ -49,14 +49,16 @@ class Msys2MalformedPayloadTests(unittest.TestCase):
 
     def test_malformed_release_data_is_a_setup_error_not_a_traceback(self):
         name = "msys2-x86_64-20261118.exe"
-        good = {"assets": [
+        good = [{"tag_name": "2026-11-18", "assets": [
             {"name": name, "browser_download_url": "https://x/i"},
-            {"name": name + ".sha256", "browser_download_url": "https://x/c"}]}
+            {"name": name + ".sha256", "browser_download_url": "https://x/c"}]}]
         cases = {
             "empty checksum": (json.dumps(good).encode(), b"   \n"),
-            "assets not a list of objects": (json.dumps({"assets": [1, 2]}).encode(), b""),
-            "assets null": (json.dumps({"assets": None}).encode(), b""),
+            "assets not a list of objects": (json.dumps([{"tag_name": "2026-11-18", "assets": [1, 2]}]).encode(), b""),
+            "assets null": (json.dumps([{"tag_name": "2026-11-18", "assets": None}]).encode(), b""),
             "top level list": (b"[]", b""),
+            "top level object": (b'{"message": "rate limited"}', b""),
+            "releases not objects": (b"[1, 2]", b""),
             "non ascii checksum": (json.dumps(good).encode(), "é".encode()),
         }
         for label, (assets, checksum) in cases.items():

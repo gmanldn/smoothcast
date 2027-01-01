@@ -16,6 +16,7 @@ import find_query
 import find_schema
 import find_classify
 import find_seasons
+import frozen_runtime
 import guest_messages
 import youtube_captions
 import hashlib
@@ -741,6 +742,23 @@ def _youtube_rows(raw: bytes, limit: int = SEARCH_OUTPUT_LIMIT) -> list[tuple[in
     return results
 
 
+# Most videos no longer come as one ready-made file, so the last two choices join picture and sound
+# with FFmpeg inside the sandbox: first what every Cast device plays, then anything up to 1080p.
+YOUTUBE_FORMAT = ("best[ext=mp4]/best/bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]"
+                  "/bestvideo[height<=1080]+bestaudio")
+_QUICKJS = Path("/usr/bin/qjs")
+
+
+def _js_runtime(tool: object) -> list[str]:
+    """YouTube's own script needs a JavaScript runtime; yt-dlp looks only for Deno by itself (#10696).
+
+    Only for the yt-dlp we install beside ourselves: an older one refuses the option. Like FFmpeg,
+    the system's QuickJS runs as yt-dlp's child, so inside the same sandbox.
+    """
+    ours = Path(str(tool)).parent == Path(sys.executable).parent
+    return ["--js-runtimes", f"quickjs:{_QUICKJS}"] if ours and _QUICKJS.is_file() else []
+
+
 def _youtube_search_command(launcher: str, executable: str, text: str, cancelled, *,
                             exact_video: bool = False, depth: int = SEARCH_LIMIT + SEARCH_SURPLUS,
                             record=None) -> list[dict]:
@@ -761,6 +779,7 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
                            "--no-playlist" if exact_video else "--flat-playlist",
                            "--skip-download", "--dump-json", "--no-warnings",
                            "--socket-timeout", "8", "--retries", "0", "--extractor-retries", "0",
+                           *(_js_runtime(executable) if exact_video else ()),
                            "--", (f"https://www.youtube.com/watch?v={text}" if exact_video
                                   else f"ytsearch{depth}:{text}")]
                 kwargs = {"start_new_session": True} if os.name == "posix" else {}
@@ -1131,11 +1150,15 @@ class CommandProvider:
                          and Path(raw).is_file() and os.access(raw, os.X_OK) else "")
         # The service starts an installed interpreter directly, not via venv
         # activation. Its PATH need not contain the installed console scripts.
-        youtube = None
-        if (sys.platform.startswith("linux") and sys.prefix != sys.base_prefix
-                and not os.environ.get("SMOOTHCAST_LINK_SANDBOX")):
-            youtube = shutil.which(str(Path(sys.executable).parent / "yt-dlp"))
-        self.tools = {"youtube": youtube or shutil.which("yt-dlp"),
+        if frozen_runtime.is_frozen() and sys.platform.startswith("linux"):
+            youtube = frozen_runtime.bundled_ytdlp()  # never another copy from PATH (#10696)
+        else:
+            youtube = None
+            if (sys.platform.startswith("linux") and sys.prefix != sys.base_prefix
+                    and not os.environ.get("SMOOTHCAST_LINK_SANDBOX")):
+                youtube = shutil.which(str(Path(sys.executable).parent / "yt-dlp"))
+            youtube = youtube or shutil.which("yt-dlp")
+        self.tools = {"youtube": youtube,
                       "magnet": shutil.which("aria2c")}
         self.probe = media_tools.find_media_tool("ffprobe")
         self.search_curl = shutil.which("curl")
@@ -1886,7 +1909,7 @@ class CommandProvider:
                 "--ignore-config", "--no-cache-dir", "--no-playlist", "--no-cookies",
                 "--no-cookies-from-browser", "--match-filter", "!is_live",
                 "--max-filesize", str(limit), "--socket-timeout", "20",
-                "--retries", "2", "--format", "best[ext=mp4]/best",
+                "--retries", "2", *_js_runtime(tool), "--format", YOUTUBE_FORMAT,
                 "--restrict-filenames", "--output", "%(title).100B.%(ext)s",
                 "--newline", "--progress", "--progress-template",
                 "download:SC_PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s",

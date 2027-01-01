@@ -293,13 +293,16 @@ def preview_frame(source: Path, position: float, *, timeout: int = 12,
         raise CaptureError("Invalid video stream index")
     command = [
         media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error",
-        # fast: nearest earlier keyframe, no decode run-up. Used while dragging;
-        # the exact frame is decoded once the playhead settles.
-        *(["-noaccurate_seek"] if fast else []),
+        # fast: nearest earlier keyframe, no decode run-up. Used while dragging and for
+        # the scrub index; the exact frame is decoded once the playhead settles.
+        *(["-noaccurate_seek", "-threads", "1"] if fast else []),
         "-ss", str(max(0.0, position)), "-i", str(source),
         "-map", f"0:{video_stream_index}",
         "-an", "-sn", "-dn", "-frames:v", "1",
-        "-vf", ",".join(picture_adjustments.filters(picture_config) +
+        # Without this reset FFmpeg discards every picture dated before the seek point,
+        # and so decodes the whole run-up after all (#10725).
+        "-vf", ",".join((["setpts=PTS-STARTPTS"] if fast else []) +
+                         picture_adjustments.filters(picture_config) +
                          (aspect_override.filters(aspect_mode, width=640, height=360)
                           or ["scale=640:360:force_original_aspect_ratio=decrease"])),
         "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",

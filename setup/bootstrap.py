@@ -361,9 +361,26 @@ def msys2_root() -> Path:
     return Path(os.environ.get("SystemDrive", "C:") + "\\msys64")
 
 
+def newest_msys2_assets(releases: list[dict]) -> tuple[dict, dict]:
+    """The installer and its checksum file from the newest dated MSYS2 release.
+
+    GitHub's "latest" can be the rolling nightly build, which has no fixed version and no
+    checksum file. Dated releases name their installer after their own date.
+    """
+    dated = sorted((r for r in releases if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(r.get("tag_name", "")))
+                    and not r.get("draft") and not r.get("prerelease")),
+                   key=lambda r: r["tag_name"], reverse=True)
+    for release in dated:
+        name = f"msys2-x86_64-{release['tag_name'].replace('-', '')}.exe"
+        named = {a.get("name"): a for a in release["assets"]}
+        if name in named and name + ".sha256" in named:  # a release still being uploaded lacks one
+            return named[name], named[name + ".sha256"]
+    raise SetupError("Could not identify the official MSYS2 installer.")
+
+
 def download_verified_msys2() -> Path:
-    """Fetch the official latest installer and sidecar checksum from GitHub."""
-    api = "https://api.github.com/repos/msys2/msys2-installer/releases/latest"
+    """Fetch the newest dated official installer and its checksum file from GitHub."""
+    api = "https://api.github.com/repos/msys2/msys2-installer/releases?per_page=30"
     request = urllib.request.Request(
         api, headers={"Accept": "application/vnd.github+json",
                       "User-Agent": "SmoothCast-bootstrap"},
@@ -371,15 +388,7 @@ def download_verified_msys2() -> Path:
     try:
         with urllib.request.urlopen(request, timeout=45) as response:
             data = json.load(response)
-        assets = data["assets"]
-        installers = [a for a in assets if re.fullmatch(
-            r"msys2-x86_64-\d+\.exe", a.get("name", "")
-        )]
-        if len(installers) != 1:
-            raise SetupError("Could not identify the official MSYS2 installer.")
-        binary = installers[0]
-        checksum_name = binary["name"] + ".sha256"
-        checksum = next(a for a in assets if a.get("name") == checksum_name)
+        binary, checksum = newest_msys2_assets(data)
         with urllib.request.urlopen(checksum["browser_download_url"], timeout=45) as r:
             checksum_data = r.read(4096).decode("ascii").strip()
         expected = checksum_data.split()[0].lower()
@@ -630,6 +639,52 @@ def initialize_install_state(python: Path | str, env: dict[str, str] | None = No
     return True
 
 
+# Importable is not enough: a copy cut off half-way, or one outside the accepted range, sends pip to the compiler.
+PSUTIL_CHECK = (
+    "import importlib.metadata as m,sys; import psutil; "
+    "sys.exit(0 if (5,9) <= tuple(map(int,m.version('psutil').split('.')[:2])) < (8,0) else 1)"
+)
+# Which build of Python this is, and where its packages live. A compiled package fits only the same build.
+PYTHON_BUILD = (
+    "import json,sys,sysconfig; print(json.dumps([[sysconfig.get_platform(), *sys.version_info[:2]], "
+    "sysconfig.get_path('platlib')]))"
+)
+
+
+def copy_native_psutil(python: Path, installed: Path, env: dict[str, str]) -> bool:
+    """Give the Windows venv MSYS2's ready-built psutil, so that pip does not compile it.
+
+    The venv cannot see system packages, and psutil's source does not build against every
+    release of the MSYS2 headers. A copy that does not work is removed again: pip then tries.
+    """
+    if works(installed, PSUTIL_CHECK, env=env):
+        return False
+
+    def folders(site: Path) -> list[Path]:
+        return [path for path in (site / "psutil", *sorted(site.glob("psutil-*.dist-info"))) if path.is_dir()]
+
+    try:
+        (build, source), (wanted, target) = (json.loads(subprocess.run(
+            [str(exe), "-c", PYTHON_BUILD], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=60, check=True).stdout) for exe in (python, installed))
+        packaged = folders(Path(source))
+        if build != wanted or not str(build[0]).startswith("mingw") or len(packaged) != 2:
+            return False
+        for old in folders(Path(target)):
+            shutil.rmtree(old)
+        for folder in packaged:
+            shutil.copytree(folder, Path(target) / folder.name)
+        if works(installed, PSUTIL_CHECK, env=env):
+            say("Using MSYS2's ready-built psutil.")
+            return True
+        for copied in folders(Path(target)):
+            shutil.rmtree(copied)
+        say("MSYS2's psutil does not work in this environment; pip will install it instead.")
+    except (OSError, ValueError, TypeError, LookupError, subprocess.SubprocessError) as exc:
+        say(f"MSYS2's psutil could not be copied; pip will install it instead: {exc}")
+    return False
+
+
 def ensure_venv(python: Path, env: dict[str, str], *,
                 check: bool = False) -> Path:
     installed = venv_python()
@@ -676,6 +731,8 @@ def ensure_venv(python: Path, env: dict[str, str], *,
                 # The project declares its dependencies in pyproject.toml. Install
                 # missing runtime packages and the project in editable mode into
                 # the *selected venv* so every launcher resolves the same runtime.
+                if os.name == "nt":
+                    copy_native_psutil(python, installed, env)
                 checked_run([str(installed), "-m", "pip", "install",
                              "--disable-pip-version-check", *PIP_PACKAGES,
                              "-e", str(ROOT)], env=env)

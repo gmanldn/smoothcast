@@ -108,12 +108,16 @@ class PaceWatch:
             return {"rate": pace.rate() if pace.slow() else None, "lighter": lighter,
                     "can_step_down": can_step and not lighter}
 
-    def step_down(self, media: str) -> bool:
-        """Remember that ``media`` needs the lighter picture; its next LOAD uses it.
-        False when it already does."""
+    def step_down(self, media: str, *, require_slow: bool = False) -> bool:
+        """Remember the lighter picture, once; automatic requests need current evidence."""
         with self._lock:
             if media in self._lighter:
                 return False
+            current = self._current
+            if require_slow and (current is None or current[1] != media
+                                 or not current[3] or current[4].cancelled
+                                 or not current[2].slow()):
+                return False  # the queued request may outlive the slow sample or LOAD
             while len(self._lighter) >= MEMORY:
                 del self._lighter[next(iter(self._lighter))]
             self._lighter[media] = None
