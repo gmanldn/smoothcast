@@ -11,11 +11,6 @@ let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
   if(stalePage)return;
   stalePage=true;
-  // The native chooser occupies the top layer; recovery controls outside it
-  // cannot be focused until it closes. Preserve all file/link drafts.
-  const queueChooser=document.getElementById("queueAddDialog");
-  const chooserWasOpen=!!queueChooser?.open;
-  if(chooserWasOpen)queueChooser.close();
   const queueEntry=document.getElementById("openUploadEntry");
   if(queueEntry)queueEntry.disabled=true;
   // #5600: a guest watching on this device keeps their film; the page moves on when it ends.
@@ -32,7 +27,6 @@ function showUpdateNotice(){
   // Keep the old page available for copying input and explicit recovery.
   if(flipForward())return;
   showReloadPrompt();
-  if(chooserWasOpen)document.getElementById("updateBtn")?.focus?.({preventScroll:true});
   if(window.scBootReady)window.scBootReady();
   // #5512: flip forward unprompted as soon as nothing unsaved is in the way.
   const watch=setInterval(()=>{if(flipForward())clearInterval(watch)},1000);
@@ -44,7 +38,7 @@ function retainedLocalFile(){
   return !!(root&&!root.hidden&&video?.getAttribute?.("src")?.startsWith("blob:"));
 }
 function localWatching(){return !!window.scLocalPreview?.active?.()||retainedLocalFile()}
-function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("queueAddDialog")?.open||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
+function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
 function reloadWithGrace(){
   window.scSaveDrafts?.(true);
   // Keep the current document visible until navigation actually starts.
@@ -453,7 +447,6 @@ async function rejoinForSearch(session){
   return false;
 }
 function expireSession(){
-  closeQueueAddDialog();
   if(typeof clearQueueWatchLinks==="function")clearQueueWatchLinks();
   stopPlayhead();playhead=null;transportRollback=null;
   csrf="";window.scProjectSessionEnded?.();resetSmartUpload();forgetLiveSnapshot();renderRecoveryStrip(true);
@@ -1439,43 +1432,14 @@ function showJoinedRoom(){
 }
 const linkForm=$("linkForm");
 let linkCapabilities={},linkWorkerUnsupported="",linkWorkerBlocked="",linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
-const linkShortcut=$("openLinkAcquisition");
-function closeQueueAddDialog(){
-  const dialog=$("queueAddDialog");
-  if(dialog?.open)dialog.close();
-}
-function openLinkAcquisition(){
-  const panel=$("linkAcquisition");if(panel)panel.hidden=false;
-  if(linkShortcut)linkShortcut.setAttribute("aria-expanded","true");
-}
-function dismissLinkAcquisition(){
-  const panel=$("linkAcquisition");
-  if(!panel||panel.hidden||linkPosting)return;
-  panel.hidden=true;
-  if(linkShortcut)linkShortcut.setAttribute("aria-expanded","false");
-  // Replace only the link deep-link; preserve the draft and retry ID.
-  if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")
-    history.replaceState(history.state,"","#queuePanel");
-  $("openUploadEntry")?.focus({preventScroll:true});
-}
-$("linkDismiss")?.addEventListener("click",dismissLinkAcquisition);
-if(linkShortcut)linkShortcut.addEventListener("click",()=>{closeQueueAddDialog();openLinkAcquisition();$("linkInput").focus()});
 function focusContributionControl(id){
   const control=$(id);
   if(control&&!control.disabled)control.focus({preventScroll:true});
 }
-$("openUploadEntry").addEventListener("click",()=>{
-  if(stalePage)return;
-  const dialog=$("queueAddDialog");
-  if(!dialog.open)dialog.showModal();
-});
-$("queueAddCancel").addEventListener("click",closeQueueAddDialog);
 document.querySelectorAll("[data-home-link]").forEach(link=>link.addEventListener("click",()=>{
-  openLinkAcquisition();
   const input=$("linkInput");
   if(input)setTimeout(()=>input.focus({preventScroll:true}),0);
 }));
-if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")openLinkAcquisition();
 (function(){
   const toggle=$("homeAddToggle"),group=$("homeActions");
   if(!toggle||!group)return;
@@ -1487,10 +1451,9 @@ if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")openLinkAcqu
   toggle.addEventListener("click",()=>setOpen(group.hidden,group.hidden));
   group.addEventListener("click",event=>{if(event.target.closest(".home-action"))setOpen(false,false)});
   document.addEventListener("keydown",event=>{
-    if(event.key==="Escape"&&!group.hidden&&!$("queueAddDialog")?.open){event.preventDefault();setOpen(false,true)}
+    if(event.key==="Escape"&&!group.hidden){event.preventDefault();setOpen(false,true)}
   });
 })();
-window.addEventListener("hashchange",()=>{if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")openLinkAcquisition()});
 let externalAcquire=null,externalAcquireAttempt=null,externalAcquireBusy=false;
 function externalAcquireIdentity(state){
   const x=state?.state==="EXTERNAL"?state.external:null;
@@ -1609,9 +1572,8 @@ function updateLinkControls(){
   const sources=[linkCapabilities.youtube||linkCapabilities.youtube_playback?"YouTube":null,linkCapabilities.magnet?"BitTorrent magnets":null].filter(Boolean);
   const allowed=!!kind&&!refusal;
   input.disabled=linkPosting;
-  const dismiss=$("linkDismiss");if(dismiss)dismiss.disabled=linkPosting;
   button.disabled=!allowed||linkPosting;
-  button.textContent=linkPosting?"Submitting…":kind==="youtube"?"Add YouTube video to Up Next":kind==="magnet"?"Add torrent media to Up Next":"Download and add to Up Next";
+  button.textContent=linkPosting?"Adding…":"Add";
   if(native){
     label.textContent="Ready to queue for the TV's YouTube player (adverts may play); no download needed.";
   }else if(linkStorageAvailable===false){
@@ -4344,13 +4306,11 @@ function linkFromPaste(text){
 }
 // Panes switch on the hash, so act only once the box's pane is on screen.
 function revealLinkBox(then){
-  openLinkAcquisition();
   if(location.hash==="#linkAcquisition"){then();return}
   addEventListener("hashchange",()=>setTimeout(then,0),{once:true});
   location.hash="#linkAcquisition";
 }
 function stageMagnet(url,message){
-  openLinkAcquisition();
   const input=$("linkInput"),button=$("linkSubmit");
   input.value=url;input.dispatchEvent(new Event("input"));
   showError("linkFeedback",message);
@@ -4359,8 +4319,31 @@ function stageMagnet(url,message){
     if(!button.disabled)button.focus({preventScroll:true});
   });
 }
+// Owner, 1 January 2027 (#10652): a paste outside Queue leaves the viewer where they are.
+let pasteNoticeTimer=null;
+function pasteNotice(text,bad=false){
+  const box=$("pasteNotice");
+  clearTimeout(pasteNoticeTimer);
+  $("pasteNoticeText").textContent=text;box.dataset.tone=bad?"error":"";box.hidden=!text;
+  if(text&&!bad)pasteNoticeTimer=setTimeout(()=>{box.hidden=true},8000);  // a problem stays until the next move
+}
+window.addEventListener("hashchange",()=>pasteNotice(""));
+async function addLinkInPlace(url){
+  const session=csrf,input=$("linkInput");
+  const keep=reason=>{input.value=url;updateLinkControls();pasteNotice(reason+" The link is kept in Queue.",true)};
+  const refusal=linkRefusal(classifyLink(url).kind);
+  if(refusal){keep(refusal);return}
+  pasteNotice("Adding link…");
+  try{const message=await sendLink(url);if(csrf===session)pasteNotice(message)}
+  catch(error){if(csrf===session)keep(error.message)}
+}
 // Uses the link form's own checks. Where it cannot submit, the link stays in the box with the reason.
 function addPageLink(url){
+  if($("dashboard").getAttribute("data-room-blade")!=="queuePanel"){
+    if(linkPosting)pasteNotice("Still sending the last link. Paste this one again in a moment.",true);
+    else void addLinkInPlace(url);
+    return;
+  }
   if(linkPosting){  // never replace the link being sent: its reply clears the box
     revealLinkBox(()=>{});showError("linkFeedback","Still sending the last link. Paste or drop this one again in a moment.");
     return;
@@ -6149,7 +6132,6 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const owner=target&&dash.contains(target)&&target.closest("#homePanel,#projectsPanel,#queuePanel,#findPanel,#mediaPanel,#audioPanel,#videoPanel,#peoplePanel,#meshPanel,#advancedPanel");
     const blade=owner&&owner.parentElement===dash?owner:null;
     const selected=blade?blade.id:"";
-    if(selected!=="queuePanel"&&$("queueAddDialog")?.open)$("queueAddDialog").close();
     const previous=dash.getAttribute("data-room-blade")||"";
     if(selected!==previous){
       if(selected)dash.setAttribute("data-room-blade",selected);
