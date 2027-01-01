@@ -106,6 +106,21 @@ def test_typing_a_title_and_waiting_brings_online_results(width):
         assert page.locator("#magnetResults .queue-item").count() == 3
 
 
+def test_smartfind_takes_over_a_search_that_just_started_by_itself():
+    with _find() as (page, searches):
+        searches.held.add("Sintel")
+        _type(page, "Sintel")
+        wait_until(lambda: len(searches.asked) == 2, "the words to be searched after the pause", timeout=15, pump=page)
+        page.locator("#findSubmit").click()
+        page.wait_for_timeout(1500)  # negative hold: a fresh search would have cancelled the first by now
+        assert sorted(searches.asked) == [("magnet", "Sintel"), ("youtube", "Sintel")]
+        assert searches.dropped == []
+        searches.held.clear()
+        page.locator("#findOnlineStatus").filter(
+            has_text="Found 3 magnet results and 1 YouTube result.").wait_for(timeout=20000)
+        assert sorted(searches.asked) == [("magnet", "Sintel"), ("youtube", "Sintel")]
+
+
 def test_changing_the_words_stops_the_old_search_and_answers_the_new_one():
     with _find() as (page, searches):
         searches.held.add("Sin")
