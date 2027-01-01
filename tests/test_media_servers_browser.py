@@ -224,6 +224,28 @@ def test_a_guest_adds_a_film_and_it_plays_on_a_room_screen(own):
         until(lambda: not room.servers.here._outbox)
 
 
+def test_the_answer_to_a_press_survives_new_results(own):
+    """People press Add while the list is still following what they type: the row they pressed is then replaced."""
+    room, _fake = own
+    with chromium() as browser:
+        joined = Guest(browser, SimpleNamespace(origin=f"http://127.0.0.1:{room.served.port}"), "Bo", (390, 844))
+        joined.open("findPanel")
+        guest = joined.page
+        add = guest.get_by_role("button", name="Add to Up Next: Tears of Steel")
+        add.wait_for()
+        guest.evaluate("document.querySelector('#serverFilms li').dataset.old='yes'")
+        held = []
+        guest.route("**/api/servers/queue", lambda route: held.append(route))
+        add.click()
+        says(guest, "#serverFilms li", "Adding…")
+        guest.locator("#findInput").fill("tears")
+        guest.wait_for_function("()=>{const li=document.querySelector('#serverFilms li');return li&&!li.dataset.old}")
+        says(guest, "#serverFilms li", "Adding…")
+        held[0].continue_()
+        says(guest, "#serverFilms li", "Added to Up Next")
+        assert len(room.queue()) == 1 and joined.errors == []
+
+
 @pytest.mark.parametrize("comes_back", [True, False])
 def test_a_converted_film_whose_server_drops_out_goes_on_or_says_why(own, tmp_path, monkeypatch, comes_back):
     room, fake = own

@@ -53,9 +53,10 @@ JS = r"""
   const name=film=>(film.show&&!film.title.startsWith(film.show)?film.show+" · ":"")+number(film)+film.title;
   function row(server,film){
     const li=make("li","queue-item server-film"),text=make("div"),title=make("strong","",name(film));
-    li.dataset.findAnchor="server:"+server.id+":"+film.id;
+    const key=li.dataset.findAnchor="server:"+server.id+":"+film.id;
     const bits=[film.kind==="show"?"Show":"",film.year,film.duration?clock(film.duration):"",film.position>0?"stopped at "+clock(film.position):film.played?"watched":""].filter(Boolean);
     const note=make("p","field-hint");note.setAttribute("role","status");
+    notes.set(key,note);if(answers.has(key))note.textContent=answers.get(key);
     if(film.poster){
       const image=make("img","server-poster");image.alt="";image.width=60;image.height=90;text.append(image);
       pictures.push([image,"/api/libraries/servers/poster?server="+encodeURIComponent(server.id)+"&film="+encodeURIComponent(film.id)]);
@@ -64,7 +65,7 @@ JS = r"""
     const actions=make("div","queue-actions");li.append(text,actions);
     if(film.kind==="show")actions.append(action("Episodes",()=>episodes(server,film)));
     else{
-      const add=(text,from)=>{const b=action(text,()=>queue(server,film,note,from,b),from===0?"Why use it: watch it again from the first minute.":"Why use it: play this on a room screen or on this device"+(film.position>0?", from where "+server.name+" saw it stop.":"."));b.setAttribute("aria-label",text+": "+film.title);return b};
+      const add=(text,from)=>{const b=action(text,()=>queue(server,film,from,b),from===0?"Why use it: watch it again from the first minute.":"Why use it: play this on a room screen or on this device"+(film.position>0?", from where "+server.name+" saw it stop.":"."));b.setAttribute("aria-label",text+": "+film.title);return b};
       actions.append(add("Add to Up Next"));
       if(film.position>0)actions.append(add("Add from the start",0));
       if(server.kind==="plex")return li;              // its own apps take orders only through Plex's cloud
@@ -74,10 +75,16 @@ JS = r"""
     return li;
   }
 
-  async function queue(server,film,note,from,button){
-    const session=csrf;button.disabled=true;say(note,"Adding…");
-    try{const d=await post(API+"queue",{server:server.id,film:film.id,...(from===0?{start:0}:{})});if(csrf===session)say(note,d.message==="Added to Up Next."?"Added to Up Next. Open it there to choose a screen or this device.":d.message)}
-    catch(err){if(csrf===session)say(note,err.message)}
+  // New results may take the place of the pressed row while the room answers: the answer goes to the film's new row.
+  const notes=new Map(),answers=new Map();
+  function answer(server,film,words){
+    const key="server:"+server.id+":"+film.id;
+    answers.set(key,words);if(notes.has(key))say(notes.get(key),words);setTimeout(()=>{if(answers.get(key)===words)answers.delete(key)},15000);
+  }
+  async function queue(server,film,from,button){
+    const session=csrf;button.disabled=true;answer(server,film,"Adding…");
+    try{const d=await post(API+"queue",{server:server.id,film:film.id,...(from===0?{start:0}:{})});if(csrf===session)answer(server,film,d.message==="Added to Up Next."?"Added to Up Next. Open it there to choose a screen or this device.":d.message)}
+    catch(err){if(csrf===session)answer(server,film,err.message)}
     finally{button.disabled=false}
   }
   async function choose(server,film,actions,note){
@@ -90,22 +97,22 @@ JS = r"""
     say(note,"Choose where to play:");
     const label=p=>p.name+(p.app?" ("+p.app+")":"");
     actions.replaceChildren(...found.map(p=>{
-      const b=action(label(p),()=>start(server,film,p,note,null));
+      const b=action(label(p),()=>start(server,film,p,null));
       if(p.busy&&!p.playing)b.title="It is playing something now.";
       return b;
     }));
-    if(film.position>0)actions.append(...found.map(p=>{const b=action("From the start: "+p.name,()=>start(server,film,p,note,0));b.classList.add("secondary");return b}));
+    if(film.position>0)actions.append(...found.map(p=>{const b=action("From the start: "+p.name,()=>start(server,film,p,0));b.classList.add("secondary");return b}));
     actions.firstChild.focus();
   }
-  async function start(server,film,player,note,from){
+  async function start(server,film,player,from){
     const session=csrf,taken=player.busy&&!player.playing;
     if(taken&&!window.confirm(player.name+" is already playing something. Replace it with "+film.title+"?"))return;
-    say(note,"Starting on "+player.name+"…");
+    answer(server,film,"Starting on "+player.name+"…");
     try{
       const d=await post(API+"play",{server:server.id,film:film.id,player:player.id,...(from===null?{}:{value:from}),...(taken?{replace:true}:{})});
       if(csrf!==session)return;
-      say(note,d.message||"Sent.");watch();
-    }catch(err){if(csrf===session)say(note,err.message)}
+      answer(server,film,d.message||"Sent.");watch();
+    }catch(err){if(csrf===session)answer(server,film,err.message)}
   }
 
   // What the room started, with its controls, for everyone who has Find open.
@@ -183,7 +190,7 @@ JS = r"""
     if(mine!==generation||csrf!==session)return;
     known=(d.servers||[]).length>0||(known===true&&body.server);loaded=true;
     if(!body.server)names=new Map((d.servers||[]).map(s=>[s.id,s]));
-    pictures.length=0;
+    pictures.length=0;notes.clear();
     const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
     try{parts.replaceChildren(...(d.servers||[]).map(s=>part(s,body)));shown()}finally{restore()}
     nextPicture();                                   // only once the rows are on the page
