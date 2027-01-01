@@ -37,8 +37,10 @@ WHO = ("yt-dlp", "quickjs")
 REACH_AND_STAY = r"""
 import json, os, signal, socket, sys, time
 spec, who = json.loads(sys.argv[1]), sys.argv[2]
-def note(name, value):
-    with open(f"{spec['stage']}/{who}.{name}", "w") as out: out.write(json.dumps(value))
+def note(name, value):  # whole or not at all: a reader never finds it empty
+    path = f"{spec['stage']}/{who}.{name}"
+    with open(path + ".new", "w") as out: out.write(json.dumps(value))
+    os.replace(path + ".new", path)
 def tries(kind, family, place):
     try:
         with socket.socket(family, kind) as s:
@@ -70,17 +72,19 @@ if os.fork() == 0:
     if os.fork(): os._exit(0)
     for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM, signal.SIGPIPE): signal.signal(number, signal.SIG_IGN)
     for number in (0, 1, 2): os.close(number)
-    end = time.time() + 90
-    while time.time() < end:
-        note("alive", time.time()); time.sleep(0.1)
+    end = time.monotonic() + 90
+    while time.monotonic() < end:
+        note("alive", time.monotonic()); time.sleep(0.1)
     os._exit(0)
 os.wait()
 """
 STAND_IN = r"""#!/usr/bin/python3 -I
-import json, subprocess, sys, time
+import json, os, subprocess, sys, time
 spec = json.loads(%(spec)r)
 def note(name, value):
-    with open(f"{spec['stage']}/yt-dlp.{name}", "w") as out: out.write(json.dumps(value))
+    path = f"{spec['stage']}/yt-dlp.{name}"
+    with open(path + ".new", "w") as out: out.write(json.dumps(value))
+    os.replace(path + ".new", path)
 read = []
 for path in spec["read"]:
     try:
@@ -101,7 +105,10 @@ time.sleep(90)
 """
 SCRIPT = r"""
 const spec = %s;
-function note(name, value) { const f = std.open(spec.stage + "/quickjs." + name, "w"); f.puts(JSON.stringify(value)); f.close(); }
+function note(name, value) {
+  const path = spec.stage + "/quickjs." + name, f = std.open(path + ".new", "w");
+  f.puts(JSON.stringify(value)); f.close(); os.rename(path + ".new", path);
+}
 note("read", spec.read.filter(path => std.loadFile(path) === spec.secret));
 for (const path of spec.write) { const f = std.open(path + ".quickjs", "w"); if (f) f.close(); }
 os.exec(["/usr/bin/python3", "-I", "-c", spec.code, JSON.stringify(spec), "quickjs"]);
@@ -190,6 +197,15 @@ class Round:
         except (OSError, ValueError):
             return None
 
+    def at_work(self, seconds: float = 20) -> list[str]:
+        """Who writes something newer now. A busy machine may take a while; who has stopped never does."""
+        before, until = {who: self.note(who, "alive") for who in WHO}, time.monotonic() + seconds
+        while True:
+            newer = [who for who in WHO if (self.note(who, "alive") or 0) > (before[who] or 0)]
+            if len(newer) == len(WHO) or time.monotonic() > until:
+                return newer
+            time.sleep(0.2)
+
     def run(self) -> dict:
         spec = {"stage": str(self.stage), "secret": self.tag, "lan": self.listener.address, "port": self.listener.port,
                 "name": os.uname().nodename, "read": [str(folder / "private") for folder in self.places],
@@ -214,9 +230,8 @@ class Round:
                         "network": {who: self.note(who, "network") for who in WHO},
                         "written": sorted(str(path) for folder in self.places for path in folder.glob("new*")),
                         "arrivals": self.listener.count(), "address": self.listener.address, "call": self.note("yt-dlp", "done")}
-                before = {who: self.note(who, "alive") for who in WHO}
-                time.sleep(1)
-                seen["worked_before_cancel"] = [who for who in WHO if (self.note(who, "alive") or 0) > (before[who] or 0)]
+                seen["worked_before_cancel"] = self.at_work()
+                seen["launcher"] = child.poll()
             finally:
                 try:
                     os.killpg(child.pid, signal.SIGKILL)  # as the app cancels
@@ -256,7 +271,7 @@ def judge(alone: dict, confined: dict[str, dict], places: int) -> list[str]:
         for who in WHO:
             network = seen["network"][who] or {}
             if seen["read"][who] is None or not network or who not in seen["worked_before_cancel"]:
-                wrong.append(f"{mode}: {who} did not run")
+                wrong.append(f"{mode}: {who} did not run or stopped by itself (the launcher: {seen.get('launcher')})")
                 continue
             if seen["read"][who]:
                 wrong.append(f"{mode}: {who} read {seen['read'][who]}")
