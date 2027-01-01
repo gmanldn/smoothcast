@@ -100,6 +100,14 @@ def test_a_wrong_choice_is_found_out_and_what_it_lost_is_read_again(monkeypatch,
     assert film.heard == 12 * SPEECH  # speech is counted once
 
 
+def test_two_pieces_of_speech_without_a_word_are_enough_to_look_again(monkeypatch, capsys):
+    """English read as Welsh still gives half of its text, and nothing at all in between."""
+    def clear(at):
+        return "cy" if at % 80 in (0, 60) else "en"
+    film = Film(monkeypatch, capsys, clear, lambda at: ("cy", 0.95) if at < 20 else ("en", 0.9))
+    assert film.fixed == ["cy", "en"] and {(20, "en"), (40, "en")} <= set(film.lines)
+
+
 OTHERS = {f"l{n}": 0.0005 for n in range(97)}  # the model always names a hundred languages
 
 

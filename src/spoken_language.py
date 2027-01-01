@@ -49,9 +49,9 @@ class Ear:
 
     def _forget(self, empty: int) -> None:
         """Judge anew; the last ``empty`` pieces may be the beginning of a scene in another language."""
-        self._all_speech = self._all_said = 0.0  # of the pieces judged together
         self._empty = self._empty[len(self._empty) - empty:]
         self._last_empty = empty
+        self._all_speech, self._all_said = sum((row[3] for row in self._empty), 0.0), 0  # of the pieces judged together
 
     def piece(self, info: Any, full: bool) -> str:
         """The language to read this piece in; only a ``full`` one holds enough speech to go by."""
