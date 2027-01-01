@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import datetime
 import json
+import re
 import secrets
 import sqlite3
 import tempfile
@@ -16,7 +17,7 @@ import time
 import zipfile
 import zlib
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -49,8 +50,16 @@ SCHEMA = (
     " name TEXT NOT NULL, entries TEXT NOT NULL, said TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS plex_imports (id TEXT PRIMARY KEY, at REAL NOT NULL, changes BLOB NOT NULL)",
 )
+_ITEM_ID = re.compile(r"[0-9a-f]{32}")
 SHOWN = ("plays", "lists")                      # what a person would call a change
 KEYS = {"users": ("id",), "plays": ("user_id", "item"), "plex_seen": ("user_id", "item"), "lists": ("id",)}
+
+
+Tell = Callable[[str, "float | None"], None]    # what is happening now, and how far along it is from 0 to 1
+
+
+def _quiet(_stage: str, _share: float | None) -> None:
+    pass
 
 
 @dataclass(frozen=True)
@@ -106,13 +115,18 @@ class Receipt:
     at: float
     changed: int
     store: Store = field(repr=False)
+    items: dict[str, list[str]] = field(default_factory=dict, repr=False)      # user id -> the apps' ids of what changed
 
 
 # -- planning ------------------------------------------------------------
-def plan(source: Path | str, library: Any, store: Store, *, people: Mapping[str, str] | None = None) -> Plan:
+def plan(source: Path | str, library: Any, store: Store, *, people: Mapping[str, str] | None = None,
+         scratch: Path | None = None, tell: Tell = _quiet) -> Plan:
     """``library`` is the live indexer, the index file's path, or its rows. ``people`` names a Plex person
-    (by name or account number) as somebody in this house; an empty name leaves them out."""
-    found = plex.read(Path(source))
+    (by name or account number) as somebody in this house; an empty name leaves them out. ``tell`` hears
+    about progress, and stops the work by raising."""
+    tell("reading", None)
+    found = plex.read(Path(source), scratch)
+    tell("matching", 0.0)
     house = House(_house_rows(library), twins(found.items.values(), plex.SHOW))
     if not house.count:
         raise PlexLibraryError("This house has no films or series yet. Add the folders in SmoothCast and let it "
@@ -122,10 +136,12 @@ def plan(source: Path | str, library: Any, store: Store, *, people: Mapping[str,
     by_account = {row["account"]: row for row in rows}
     report: dict[str, Any] = {
         "file": found.file, "newest": _date(max((s.last or 0 for s in found.seen), default=0)),
-        "people": rows, "in": Counter(), "out": Counter(), "how": Counter(), "unmatched": [], "kept": [],
+        "people": rows, "house": [user.name for user in store.users()], "in": Counter(), "out": Counter(), "how": Counter(), "unmatched": [], "kept": [],
         "items": {}, "derived": 0, "changes": 0, "notes": []}
     facts: dict[str, list[Fact]] = defaultdict(list)
-    for seen in found.seen:
+    for number, seen in enumerate(found.seen):
+        if number % 1000 == 0:
+            tell("matching", number / len(found.seen))
         item, match = finder.by_guid(seen.guid)
         if item.kind in NO_FILE:                # Plex works these marks out from the episodes, which move
             if seen.rating is None:
@@ -545,6 +561,7 @@ def apply(made: Plan) -> Receipt:
             if not changes:
                 raise _Nothing
             _write(db, changes)
+            receipt.items = _app_ids(changes)
             receipt.changed = sum(table in SHOWN for table, *_rest in changes)
             text = json.dumps({"changed": receipt.changed, "names": made.names, "people": made.people,
                                "changes": changes}, separators=(",", ":"))
@@ -592,6 +609,15 @@ def _changes(made: Plan, db: sqlite3.Connection, now: float) -> list[Change]:
     return changes
 
 
+def _app_ids(changes: Iterable[Any]) -> dict[str, list[str]]:
+    """Whose items changed, by the ids the TV apps use, so that apps already open can be told."""
+    found: dict[str, list[str]] = defaultdict(list)
+    for table, key, *_rest in changes:
+        if table == "plays":                    # a series is kept under its own id, a file under its content key
+            found[key[0]].append(key[1] if _ITEM_ID.fullmatch(key[1]) else tv_apps_library.file_id(key[1]))
+    return dict(found)
+
+
 def _columns(play: Play) -> dict[str, Any]:
     return {"position": float(play.position), "played": int(play.played), "count": play.count,
             "favourite": int(play.favourite), "last": play.last, "audio": play.audio, "subtitle": play.subtitle}
@@ -626,23 +652,25 @@ def receipts(store: Store) -> list[Receipt]:
 def undo(receipt: Receipt) -> dict[str, Any]:
     """Put back what the import changed. Records changed again since are newer, so they stay and are named."""
     if not receipt.id:
-        return {"restored": 0, "kept": []}
+        return {"restored": 0, "kept": [], "items": {}}
     with _transaction(receipt.store) as db:
         row = db.execute("SELECT changes FROM plex_imports WHERE id=?", (receipt.id,)).fetchone() \
             if _has_table(db, "plex_imports") else None
         if row is None:
             raise PlexLibraryError("That import was already undone, or is too old to undo")
         journal = json.loads(zlib.decompress(row[0]))
-        restored, kept = 0, []
+        restored, kept, back = 0, [], []
         for table, key, before, after in reversed(journal["changes"]):
             done = _restore(db, table, key, before, after)
             restored += done and table in SHOWN
+            if done:
+                back.append((table, key))
             if not done and table in SHOWN:
                 uid = key[0] if table == "plays" else after["user_id"]
                 kept.append({"person": journal["people"].get(uid, ""),
                              "name": journal["names"].get(key[-1]) or after.get("name", "")})
         db.execute("DELETE FROM plex_imports WHERE id=?", (receipt.id,))
-    return {"restored": restored, "kept": kept}
+    return {"restored": restored, "kept": kept, "items": _app_ids(back)}
 
 
 def _restore(db: sqlite3.Connection, table: str, key: list, before: dict | None, after: dict) -> bool:
@@ -682,12 +710,23 @@ def _open_store(*, writing: bool) -> Iterator[Store]:
             store.close()
 
 
-def run(source: Path, *, apply_changes: bool = False, people: Mapping[str, str] | None = None
-        ) -> tuple[dict[str, Any], Receipt | None]:
+def run(source: Path, *, apply_changes: bool = False, people: Mapping[str, str] | None = None,
+        scratch: Path | None = None, tell: Tell = _quiet) -> tuple[dict[str, Any], Receipt | None]:
     """Plan, and on request apply, against this computer's own library and records."""
     with _open_store(writing=apply_changes) as store:
-        made = plan(source, library_index_v2.DEFAULT_DB, store, people=people)
-        return made.report, apply(made) if apply_changes else None
+        made = plan(source, library_index_v2.DEFAULT_DB, store, people=people, scratch=scratch, tell=tell)
+        if not apply_changes:
+            return made.report, None
+        tell("writing", None)
+        return made.report, apply(made)
+
+
+def last() -> Receipt | None:
+    """The import that ``undo_last`` would take back."""
+    if not (paths.state_dir() / "tv-apps.sqlite3").exists():
+        return None
+    with _open_store(writing=False) as store:
+        return next(iter(receipts(store)), None)
 
 
 def undo_last() -> dict[str, Any]:

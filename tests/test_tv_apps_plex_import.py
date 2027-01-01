@@ -10,10 +10,9 @@ import importers
 import plex_library_db
 import plex_library_import as move
 from plex_library_db import PlexLibraryError
-from plex_library_fixture import AT, DB_NAME, PlexFixture, row
+from plex_library_fixture import AT, DB_NAME, PlexFixture, home, install, row
 from tv_apps_store import MAX_USERS, Play, Store, user_id
 
-GB = 10 ** 9
 OWNER = user_id("Owner")
 
 
@@ -56,25 +55,6 @@ def balanced(report):
 
 
 # -- the whole move ------------------------------------------------------
-def home(plex):
-    """A family's Plex on Windows, and this house's files, reorganised since."""
-    plex.account(77, "Kid")                     # a managed user: an account with no plex.tv sign-in
-    heat = plex.item(1, "Heat", (r"D:\Films\Heat (1995)\Heat.1995.mkv", 9 * GB, 10200), year=1995)
-    alien = plex.item(1, "Alien", (r"D:\Films\Alien (1979)\Alien.mkv", 8 * GB, 7000), year=1979)
-    show = plex.show("The Wire", year=2002)
-    one = plex.episode(show, 1, 1, (r"\\nas\tv\The Wire\Season 1\The.Wire.S01E01.mkv", 2 * GB, 3700), title="The Target")
-    two = plex.episode(show, 1, 2, (r"\\nas\tv\The Wire\Season 1\The.Wire.S01E02.mkv", 2 * GB + 1, 3500))
-    plex.item(1, "Never Seen", (r"D:\Films\Never.mkv", 5, 100), year=2000)
-    plex.seen(heat, count=3, rating=10)
-    plex.seen(alien, at=1234.5)
-    plex.seen(one, 77, count=1)
-    plex.seen(two, 77, at=600)
-    plex.seen(heat, 77, count=1)
-    house = [row("Heat (1995)/Heat.1995.mkv", 9 * GB, 10200.2), row("sci-fi/a.mkv", 8 * GB, 7000),
-             row("The Wire/S1/The Wire - 1x01.mkv", GB, 3700.4), row("The Wire/Season 1/The.Wire.S01E02.mkv", GB, 3500)]
-    return house
-
-
 def test_a_family_moves_with_its_marks_places_counts_and_favourites(plex, store):
     house = home(plex)
     made = move.plan(plex.save(), house, store)
@@ -108,7 +88,7 @@ def test_importing_twice_changes_nothing_and_undo_puts_everything_back(plex, sto
     assert move.apply(again).id == "" and records(store) == after
 
     assert [r.id for r in move.receipts(store)] == [receipt.id]     # found again after a restart
-    assert move.undo(move.receipts(store)[0]) == {"restored": 5, "kept": []}
+    assert {"restored": 5, "kept": []}.items() <= move.undo(move.receipts(store)[0]).items()
     assert records(store) == before and move.receipts(store) == []
     with pytest.raises(PlexLibraryError, match="already undone"):
         move.undo(receipt)
@@ -131,7 +111,7 @@ def test_undo_leaves_what_was_watched_since(plex, store):
     receipt = move.apply(move.plan(plex.save(), house, store))
     alien = house[1]["content_key"]
     store.update_play(OWNER, alien, position=5000.0, last=AT + 500)
-    assert move.undo(receipt) == {"restored": 4, "kept": [{"person": "Owner", "name": "Alien (1979)"}]}
+    assert {"restored": 4, "kept": [{"person": "Owner", "name": "Alien (1979)"}]}.items() <= move.undo(receipt).items()
     assert store.plays(OWNER) == {alien: Play(alien, 5000.0, last=AT + 500)}
     assert [u.name for u in store.users()] == ["Owner"]     # Kid held nothing else and is gone again
 
@@ -335,7 +315,7 @@ def test_playlists_and_collections_keep_their_order_and_name_what_is_missing(ple
     assert [(x.kind, x.name, x.entries) for x in move.lists(store, OWNER)] == [*shared, ("Playlist", "Friday", (c, a, c))]
     assert [(x.kind, x.name, x.entries) for x in move.lists(store, user_id("Kid"))] == [*shared, ("Playlist", "Kid's", (b,))]
     assert move.apply(move.plan(source, house, store)).id == ""
-    assert move.undo(receipt) == {"restored": 4, "kept": []}
+    assert {"restored": 4, "kept": []}.items() <= move.undo(receipt).items()
     assert records(store) == before
 
 
@@ -475,17 +455,7 @@ def test_times_written_by_older_versions_are_understood():
 @pytest.fixture
 def computer(tmp_path, monkeypatch, plex):
     """This computer's own library index and state folder."""
-    import library_index_v2
-    house = home(plex)
-    index = tmp_path / "library.sqlite3"
-    db = library_index_v2._open(index)
-    columns = library_index_v2.ENTRY_COLUMNS
-    db.executemany(f"INSERT INTO entries({','.join(columns)},updated_seq) VALUES ({','.join('?' * len(columns))},1)",
-                   [tuple(r[c] for c in columns) for r in ({**r, "ino": "1"} for r in house)])
-    db.commit()
-    db.close()
-    monkeypatch.setattr(library_index_v2, "DEFAULT_DB", index)
-    monkeypatch.setattr(move.paths, "state_dir", lambda: tmp_path / "state")
+    install(monkeypatch, tmp_path, home(plex))
     return plex.save()
 
 
