@@ -72,28 +72,35 @@ def test_a_busy_port_is_said_in_the_room(hosted):
 
 
 def test_the_switch_in_settings_works_without_a_restart(tmp_path, monkeypatch):
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
     monkeypatch.setattr(paths, "state_dir", lambda: tmp_path)
-    monkeypatch.setenv("SMOOTHCAST_TV_APPS_PORT", str(port))
+    monkeypatch.setenv("SMOOTHCAST_TV_APPS_PORT", "0")
     monkeypatch.delenv("SMOOTHCAST_TV_APPS", raising=False)
     host = headless_portal.HeadlessPortalHost(headless_owner.HeadlessOwner(), cfg={}, save=lambda cfg: None)
     room = headless_portal.HostedPortal(host, ("127.0.0.1", 0), "246810")
     monkeypatch.setattr(room.server, "session_key_is_host", lambda _key: True)
     monkeypatch.setattr(room.server, "session_key_active", lambda _key: True)
 
-    def switch(on, status):
+    def switch(on):
         host._portal_handle("settings_update", {"key": "tv_apps", "value": on, "_portal_auth_key": "host"})
-        until(lambda: answers(port) == status)
+
+    def started():
+        switch(True)
+        return until(lambda: room.server.tv_apps).port
 
     try:
-        assert answers(port) is None
-        switch(True, 404)
-        until(lambda: room.server.tv_apps is not None)
-        switch(False, None)
         assert room.server.tv_apps is None
-        switch(True, 404)
+        port = started()
+        assert answers(port) == 404 and room.server.tv_apps_trouble == ""
+        switch(False)
+        until(lambda: room.server.tv_apps is None and answers(port) is None)
+        with monkeypatch.context() as busy:             # other work holds the lane: the room says it is coming
+            waiting = []
+            busy.setattr(host, "_follow_tv_apps", lambda: waiting.append(1))
+            switch(True)
+            assert "starting" in room.server.tv_apps_trouble
+            until(lambda: waiting)
+        port = started()
+        assert answers(port) == 404
     finally:
         room.close()
     assert answers(port) is None, "the apps stop with the room"

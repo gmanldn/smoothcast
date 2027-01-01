@@ -764,7 +764,7 @@ _PANEL_HTML = r"""
   const tvForm=document.getElementById("tvCodeForm");
   if(tvForm){
     const tvCode=document.getElementById("tvCode"),tvMsg=document.getElementById("tvCodeMsg"),tvWaiting=document.getElementById("tvCodeWaiting");
-    const TV_EVERY=5000,TV_STAYS=400;let tvShown=false,tvTimer=0,tvAsking=false,tvSending=false;
+    const TV_EVERY=5000,TV_STAYS=400,tvTrouble=document.getElementById("tvAppsTrouble");let tvShown=false,tvTimer=0,tvAsking=false,tvSending=false;
     const askTvCodes=async()=>{
       clearTimeout(tvTimer);
       if(!tvShown||tvAsking)return;
@@ -774,7 +774,7 @@ _PANEL_HTML = r"""
           const r=await fetch("/api/screens/quick-connect",{credentials:"same-origin",signal:AbortSignal.timeout(COMMAND_TIMEOUT)});
           const d=r.ok?await r.json():{};
           tvForm.hidden=!d.on;
-          const tvTrouble=document.getElementById("tvAppsTrouble");tvTrouble.hidden=!d.trouble;tvTrouble.textContent=d.trouble||"";
+          tvTrouble.hidden=!d.trouble;tvTrouble.textContent=d.trouble||"";
           document.getElementById("tvCodeEmpty").hidden=!d.empty;
           const tvAddress=document.getElementById("tvCodeAddress");
           tvAddress.hidden=!d.address;tvAddress.lastElementChild.textContent=d.address||"";
@@ -783,7 +783,7 @@ _PANEL_HTML = r"""
         }
       }catch(_){}
       finally{tvAsking=false}
-      if(tvShown&&!tvForm.hidden)tvTimer=setTimeout(askTvCodes,TV_EVERY);
+      if(tvShown&&!(tvForm.hidden&&tvTrouble.hidden))tvTimer=setTimeout(askTvCodes,TV_EVERY);
     };
     new IntersectionObserver(seen=>{tvShown=seen[seen.length-1].isIntersecting;clearTimeout(tvTimer);if(tvShown)tvTimer=setTimeout(askTvCodes,TV_STAYS)}).observe(document.getElementById("screensPanel"));
     tvForm.addEventListener("submit",async event=>{

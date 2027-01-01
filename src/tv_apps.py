@@ -24,7 +24,8 @@ import tv_apps_store
 DEFAULT_PORT = 8096                             # what every Jellyfin app tries first
 IN_USE = ("Jellyfin apps cannot use this room: another program on the SmoothCast computer, often a Jellyfin "
           "server, already uses port {}. Stop that program, then switch Answer Jellyfin apps on TVs off and "
-          "on again in Settings.")
+          "on again in Settings. To keep both, start SmoothCast with SMOOTHCAST_TV_APPS_PORT set to another "
+          "port, for example 8097.")
 NOT_STARTED = ("Jellyfin apps cannot use this room: it could not start answering them. Switch Answer Jellyfin "
                "apps on TVs off and on again in Settings.")
 
@@ -117,7 +118,7 @@ def attach(hosted: Any, env: Mapping[str, str]) -> TvApps | None:
         service.start()
         import tv_apps_room
         service.room = tv_apps_room.RoomApps(service, room)
-        room.tv_apps, room.tv_apps_trouble = service, ""        # where the room's own pages find it; None while off
+        room.tv_apps_trouble, room.tv_apps = "", service        # where the room's own pages find it; None while off
         return service
     except (OSError, RuntimeError, sqlite3.Error) as exc:
         room.tv_apps_trouble = IN_USE.format(port) if getattr(exc, "errno", None) == errno.EADDRINUSE else NOT_STARTED

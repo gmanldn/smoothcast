@@ -631,6 +631,7 @@ def test_a_guest_signs_a_tv_in_with_the_code_it_shows_and_sees_no_form_while_tv_
 
 
 def test_the_screens_pane_says_why_jellyfin_apps_cannot_come_in():
+    import tv_apps_quickconnect
     room = Room(TRACKS[:2])
     room.server.tv_apps_trouble = "Another program already uses port 8096."
     try:
@@ -640,6 +641,11 @@ def test_the_screens_pane_says_why_jellyfin_apps_cannot_come_in():
             ann.page.locator("#screensPanelHeading").scroll_into_view_if_needed()
             ann.page.locator("#tvAppsTrouble").filter(has_text="already uses port 8096").wait_for(timeout=8000)
             assert ann.page.locator("#tvCodeForm").is_hidden()
+            room.server.tv_apps = SimpleNamespace(
+                sessions=SimpleNamespace(quick_connect=tv_apps_quickconnect.QuickConnect()),
+                address_for=lambda _peer: None, empty=lambda: False)
+            ann.page.locator("#tvCodeForm").wait_for(timeout=12000)     # mended: the open pane finds out by itself
+            assert ann.page.locator("#tvAppsTrouble").is_hidden()
             ann.assert_clean()
     finally:
         room.close()
