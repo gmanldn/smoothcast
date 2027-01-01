@@ -27,7 +27,7 @@ jobs:
           stat -f 'source bytes %z' ffmpeg-9.1.tar.xz; tar xf ffmpeg-9.1.tar.xz; cd ffmpeg-9.1
           PKG_CONFIG_PATH="$out/lib/pkgconfig" ./configure --prefix="$out" --disable-autodetect --enable-gpl --enable-libx264 \
             --enable-videotoolbox --enable-audiotoolbox --enable-securetransport --enable-zlib --enable-bzlib --enable-iconv \
-            --enable-static --disable-shared --disable-doc --disable-debug --disable-ffplay || { tail -30 ffbuild/config.log; exit 1; }
+            --enable-static --disable-shared --disable-doc --disable-debug --disable-ffplay --extra-libs=-liconv || { tail -30 ffbuild/config.log; exit 1; }
           make -j4 > ../ff.log 2>&1 || { tail -40 ../ff.log; exit 1; }
           make install > /dev/null; strip "$out/bin/ffmpeg" "$out/bin/ffprobe"
           echo "seconds $(( $(date +%s) - began ))"; stat -f '%N %z' "$out"/bin/*; (cd "$out/bin" && zip -q9 ../z.zip ffmpeg ffprobe); stat -f 'zipped %z' "$out/z.zip"
