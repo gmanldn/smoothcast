@@ -183,6 +183,10 @@ def test_micro_selection(args, n, micro):
 def _isolated(tmp_path, monkeypatch, micro_slots):
     monkeypatch.setenv("SMOOTHCAST_PROCESS_BUDGET_DIR", str(tmp_path))
     monkeypatch.delenv(plugin.HELD, raising=False)
+    # The suite's own lane settings would send the small session to the full heavy pool, where
+    # pytest.exit() ends the whole run (or this xdist worker) instead of failing one test.
+    monkeypatch.delenv("SMOOTHCAST_BROWSER_SMOKE", raising=False)
+    monkeypatch.delenv(plugin.LANE, raising=False)
     monkeypatch.setattr(plugin, "skip_reason", lambda *a, **k: None)
     monkeypatch.setattr(process_budget, "default_slots", lambda *a, **k: 1)
     monkeypatch.setattr(process_budget, "micro_slots", lambda *a, **k: micro_slots)
