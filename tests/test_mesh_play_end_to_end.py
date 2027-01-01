@@ -32,6 +32,7 @@ SECONDS = 120
 LOSS_WITHIN_S = 10.0            # data/mesh_basics.yml: loss, after a crash
 SEGMENT_S = 2.0                 # streamer.HLS_SEGMENT_SECONDS
 NS_MEDIA = "urn:x-cast:com.google.cast.media"
+SILENT_LOSS_WITHIN_S = 22.0     # an only holder that may yet answer: three full reads and a reconnect
 STALL_AT = 1024 * 1024          # above a playback block (256 KiB), so only the whole copy is held
 
 
@@ -143,14 +144,14 @@ def stop(cluster, reading: tuple[int, str]) -> None:
     released(cluster, reading)
 
 
-def lost(cluster, since: float) -> dict:
+def lost(cluster, since: float, within: float = LOSS_WITHIN_S) -> dict:
     """Within the budget: idle, in words that name B, with the TV idle too."""
     said = "smoothcast-computer-b stopped answering, so playback ended. " \
            "Check that it is on and connected, then try again."
     room = mesh_cluster.wait_for(lambda: (now := state(cluster))["last_error"] and now,
-                                 "the loss was never reported", LOSS_WITHIN_S)
+                                 "the loss was never reported", within)
     took = time.monotonic() - since
-    assert room["last_error"] == said and took <= LOSS_WITHIN_S, (room["last_error"], took)
+    assert room["last_error"] == said and took <= within, (room["last_error"], took)
     assert room["state"] == "IDLE" and room["active"] is False
     mesh_cluster.wait_for(lambda: cluster.nodes[0].receiver._media_state == "IDLE", "the TV kept playing", 10)
     for _ in range(8):          # and it stays so while the house copy keeps retrying
@@ -182,3 +183,86 @@ def test_losing_the_only_holder_stops_with_a_plain_message(film):
         lost(cluster, time.monotonic())
         released(cluster, reading)
         assert loads(cluster) == 1
+
+
+def silence(cluster, holder: int, how: str) -> float:
+    """Connections to *holder* still open, but no film byte ever comes back."""
+    if how == "frozen":
+        cluster.freeze(holder)                    # beacons stop too: a computer that hung or slept
+    else:
+        cluster.proxy.stall((0, holder), 0)       # still listed as present, so only reads can notice
+    return time.monotonic()
+
+
+@pytest.mark.parametrize("how", ["frozen", "listed"])
+def test_a_silent_only_holder_stops_with_a_plain_message(film, how):
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        playing(cluster, cast(cluster))
+        reading = decoder(cluster)
+        lost(cluster, silence(cluster, 1, how), SILENT_LOSS_WITHIN_S)
+        released(cluster, reading)
+        assert loads(cluster) == 1
+
+
+@pytest.mark.parametrize("how", ["frozen", "listed"])
+def test_an_only_holder_that_answers_after_ten_seconds_keeps_the_film(film, how):
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        playing(cluster, cast(cluster))
+        reading = decoder(cluster)
+        gone, count, back = silence(cluster, 1, how), len(segments(cluster)), None
+        while time.monotonic() < gone + 30:
+            if back is None and time.monotonic() >= gone + 10:
+                if how == "frozen":
+                    cluster.thaw(1)
+                else:
+                    cluster.proxy.stall((0, 1), STALL_AT)
+                back, carried = time.monotonic(), served(cluster, 1)
+            now = state(cluster)
+            assert now["last_error"] == "" and now["active"], (time.monotonic() - gone, now, why(cluster))
+        after = [when for when, _played in segments(cluster)[count:] if when > back]
+        assert len(after) >= 5, after
+        print(f"{how}: silent for {back - gone:.2f} s, film moving again {after[0] - back:.2f} s later")
+        assert served(cluster, 1) > carried
+        assert loads(cluster) == 1 and decoder(cluster) == reading, "playback was started again"
+        stop(cluster, reading)
+
+
+@pytest.mark.parametrize("how", ["killed", "frozen", "listed"])
+def test_another_copy_takes_over_from_a_lost_or_silent_holder(film, how):
+    with mesh_cluster.Cluster(3, seed=SEED) as cluster:
+        start(cluster, film, holders=(1, 2))
+        playing(cluster, cast(cluster))
+        reading = decoder(cluster)
+        before = {holder: served(cluster, holder) for holder in (1, 2)}
+        mesh_cluster.wait_for(lambda: any(served(cluster, h) > before[h] + STALL_AT for h in (1, 2)),
+                              "neither holder serves the film", 30)
+        serving = max((1, 2), key=lambda h: served(cluster, h) - before[h])
+        spare = 3 - serving
+        if how == "killed":
+            cluster.kill(serving)
+            gone = time.monotonic()
+        else:
+            gone = silence(cluster, serving, how)
+        carried, count = served(cluster, spare), len(segments(cluster))
+        positions, shown = [], []
+        while time.monotonic() < gone + LOSS_WITHIN_S + 5:
+            now = state(cluster)
+            assert now["last_error"] == "" and now["active"], now
+            positions.append(now["position"])
+            shown.append((round(time.monotonic() - gone, 1), round(now["position"], 1), now["state"]))
+        times = [when for when, _played in segments(cluster)[count - 1:]] + [time.monotonic()]
+        gap = max(b - a for a, b in zip(times, times[1:]))
+        print(f"{how}: longest wait for a segment {gap:.2f} s")
+        assert gap <= LOSS_WITHIN_S and len(times) >= 5, times
+        print(f"{how}: positions shown {shown}")
+        print(f"{how}: positions played {[(round(w - gone, 1), p) for w, p in segments(cluster)[count - 1:]]}")
+        assert positions[-1] > positions[0]
+        # Silence outlasts the TV's buffer. This fake TV then keeps saying Playing at one place, where a
+        # real one says Buffering, so the room's clock runs on and is put back; the film itself is not.
+        if how == "killed":
+            assert all(b >= a - SEGMENT_S for a, b in zip(positions, positions[1:])), positions
+        assert served(cluster, spare) > carried + STALL_AT, "the other copy never served the film"
+        assert loads(cluster) == 1 and decoder(cluster) == reading, "playback was started again"
+        stop(cluster, reading)
