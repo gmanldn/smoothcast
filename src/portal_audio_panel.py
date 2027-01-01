@@ -94,7 +94,7 @@ STYLE = r"""<style>
 /* One console, using room tokens and existing live telemetry. */
 #audioPanel .audio-workspace{display:grid;grid-template-columns:minmax(0,1203fr) minmax(12rem,289fr);grid-template-areas:"tone master" "voice master" "settings master" "scope master";gap:var(--sc-space-md);align-items:stretch;margin:var(--sc-space-md) 0 0}
 #audioPanel #audioShaping:not([hidden]),#audioPanel #audioShapingRest:not([hidden]){display:contents}
-#audioPanel .audio-settings{grid-area:settings;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:var(--sc-space-md);align-items:stretch;min-width:0}
+#audioPanel .audio-settings{grid-area:settings;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:var(--sc-space-sm);align-items:stretch;min-width:0}
 #audioPanel .audio-console,#audioPanel .audio-card{margin:0;min-width:0;border:1px solid var(--entry-outline);border-radius:var(--sc-radius-md);box-shadow:0 0 .6rem color-mix(in srgb,var(--entry-outline) 18%,transparent);background:linear-gradient(145deg,color-mix(in srgb,var(--entry-outline) 7%,var(--card)),var(--card) 60%)}
 #dashboard #audioPanel .audio-console,#dashboard #audioPanel .audio-card{border-color:var(--entry-outline)}
 #audioPanel .audio-console{grid-area:master;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:var(--sc-space-md);align-self:start}
@@ -181,14 +181,14 @@ STYLE = r"""<style>
 #audioPanel .audio-fader.audio-rotary{grid-template-columns:minmax(0,1fr) minmax(3.5rem,5rem)}
 #audioPanel .audio-rotary .audio-knob{grid-column:1/-1}
 @media(forced-colors:active){#audioPanel .audio-knob-pointer{stroke:Highlight}#audioPanel .audio-knob-face{stroke:CanvasText}}
-#audioPanel .audio-preset-nav{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center;margin-bottom:var(--sc-space-sm)}
-#audioPanel .audio-preset-nav button{min-height:44px}
+#audioPanel .audio-preset-nav{display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);align-items:center;margin:0}
+#audioPanel .audio-preset-nav button{min-height:44px;margin:0}
 #audioPanel .audio-preset-summary{padding:var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--input);font-size:.8rem}
 #audioPanel .audio-preset-summary dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(5rem,1fr));gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0 0}
 #audioPanel .audio-preset-summary dt{color:var(--muted);font-size:.72rem}
 #audioPanel .audio-preset-summary dd{margin:0;font-weight:650;font-variant-numeric:tabular-nums}
 #audioPanel .audio-eq-editor{display:grid;gap:var(--sc-space-sm);min-width:0}
-#audioPanel .audio-eq-nav{display:flex;gap:var(--sc-space-sm);flex-wrap:wrap}
+#audioPanel .audio-eq-nav{display:flex;gap:var(--sc-space-xs);flex-wrap:wrap}
 #audioPanel .audio-eq-band{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center}
 #audioPanel .audio-eq-band label{display:inline-flex;gap:var(--sc-space-sm);align-items:center}
 #audioPanel .audio-eq-band input[type=number]{width:5.5em;min-height:44px}
@@ -205,7 +205,7 @@ STYLE = r"""<style>
 #audioPanel .audio-sr,#audioPanel .audio-row>small[id$="-help"]{position:absolute;width:1px;height:1px;margin:0;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #audioPanel .audio-workspace{margin-top:var(--sc-space-sm);gap:var(--sc-space-sm)}
 #audioPanel .audio-card,#audioPanel .audio-console{padding:var(--sc-space-sm)}
-#audioPanel .audio-card{gap:var(--sc-space-xs) var(--sc-space-md)}
+#audioPanel .audio-card{gap:var(--sc-space-xs) var(--sc-space-sm)}
 #audioPanel .audio-card h3,#audioPanel .audio-console h3{margin:0;font-size:.95rem}
 #audioPanel .audio-console{gap:var(--sc-space-sm)}
 #audioPanel .audio-meter{--meter-height:clamp(5rem,16vh,8rem)}
@@ -219,8 +219,8 @@ STYLE = r"""<style>
 #audioPanel .audio-advanced-header h3{margin:0;font-size:1rem}
 #audioPanel .audio-advanced-tools{display:flex;flex-wrap:wrap;gap:var(--sc-space-xs)}
 #audioPanel .audio-advanced-header button{min-height:44px;margin:0}
-#audioPanel .audio-advanced #audioShapingAdvanced:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));gap:var(--sc-space-sm);align-items:start;margin-bottom:var(--sc-space-sm)}
-#audioPanel .audio-advanced .audio-card{margin:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:var(--sc-space-xs) var(--sc-space-sm)}
+#audioPanel .audio-advanced #audioShapingAdvanced:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:var(--sc-space-sm);align-items:start;margin-bottom:var(--sc-space-sm)}
+#audioPanel .audio-advanced .audio-card{margin:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:var(--sc-space-xs) var(--sc-space-sm)}
 #audioPanel .audio-advanced .audio-card[aria-labelledby=audioAdvToneHeading]{grid-column:1/-1}
 #audioPanel .audio-advanced .audio-card{padding:var(--sc-space-sm)}
 #audioPanel .audio-advanced .audio-legacy-tone .audio-custom-grid{margin:var(--sc-space-xs) 0 0}
@@ -825,11 +825,9 @@ SCRIPT = r"""<script>
       else{bar.removeAttribute("aria-valuenow");bar.setAttribute("aria-valuetext","No level reading")}
     }
     mark(meter,"unmeasurable",!!live?.classList?.contains("unmeasurable"));mark(meter,"live",metered);mark(meter,"clipping",metered&&!!live.classList?.contains("clipping"));
-    const levelsPct=["L","R"].map(side=>parseInt(get("audioMeter"+side)?.style.getPropertyValue("--level")||"",10));
-    const silent=metered&&levelsPct.every(v=>Number.isFinite(v)&&v<=0);
-    meter.dataset.state=!metered?"unavailable":silent?"silent":"live";
+    meter.dataset.state=metered?"live":"unavailable";
     flag(clip,"hidden",!(metered&&get("levelsClip")&&!get("levelsClip").hidden));
-    text(levels,live&&!live.hidden&&reading?(silent?"Silence":reading):"No level reading yet");
+    text(levels,live&&!live.hidden&&reading?reading:"No level reading yet");
     const host=get("hostSettingsControls"),open=audioOpen(host);
     flag(shaping,"hidden",!open);flag(get("audioShapingRest"),"hidden",!open);flag(get("audioShapingAdvanced"),"hidden",!open);flag(get("audioAdvancedTools"),"hidden",!open);flag(guest,"hidden",open);
     if(open){

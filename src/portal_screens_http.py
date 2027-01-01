@@ -307,8 +307,9 @@ def _resolve(handler, item: str, *, allow_cached: bool = True, cache_result: boo
         cached = handler.server.media_paths.get(item)
         if cached is not None:
             return cached
-    info = handler.server.dispatch("media_path", {
-        "id": item, "_portal_auth_key": _key(handler)})
+    # Nobody asked when the queue moves on by itself: the room reads its own queue, under no session.
+    asked = {} if isinstance(handler, _Room) else {"_portal_auth_key": _key(handler)}
+    info = handler.server.dispatch("media_path", {"id": item, **asked})
     if (not isinstance(info, dict) or not isinstance(info.get("path"), str)
             or not info["path"]):
         raise portal_media.MediaError(404, "That item is no longer in the queue")
@@ -364,6 +365,27 @@ def _advance(handler, screen_id: str, finished: str, expected_play_seq: int) -> 
             return
 
 
+class _Room:
+    """Stands in for a request when the queue moves on by itself."""
+
+    def __init__(self, server) -> None:
+        self.server = server
+
+
+def advance(server, screen_id: str, finished: str, expected_play_seq: int) -> None:
+    """The same for an app, whose reports do not come through this server."""
+    _advance(_Room(server), screen_id, finished, expected_play_seq)
+
+
+def _order(handler, screen_id: str, action: str, **given) -> dict:
+    """Accept one order; a browser screen polls for it, an app is handed it now."""
+    screens = handler.server.screens
+    receipt = screens.command(screen_id, action, **given)
+    if screens.apps is not None:
+        screens.apps.deliver(screen_id)
+    return receipt
+
+
 def _queue_item(rows: list, item: str) -> dict:
     return next((row for row in rows if isinstance(row, dict) and row.get("id") == item), {})
 
@@ -374,6 +396,9 @@ def _play(handler, screen_id: str, item: str, *, follow: bool, start: float = 0.
     # A new order must revalidate membership and access. The short path
     # cache is for repeat HTTP range reads of an already requested resource.
     info = _resolve(handler, item, allow_cached=False)
+    screens = handler.server.screens
+    screen = screens.get(screen_id) if screens.apps is not None else None
+    media = screens.apps.find(info["path"], screen) if screen is not None and screen.app is not None else ""
     title = info.get("title")
     duration = info.get("duration")
     if not isinstance(title, str) or not title.strip():
@@ -387,11 +412,11 @@ def _play(handler, screen_id: str, item: str, *, follow: bool, start: float = 0.
             row = _queue_item(_queue_rows(handler), item) or row
     title = title or row.get("title") or "Untitled"
     duration = row.get("duration") or duration
-    return handler.server.screens.command(
-        screen_id, "play", command_id=command_id, item=item, title=title,
+    return _order(
+        handler, screen_id, "play", command_id=command_id, item=item, title=title,
         duration=duration if isinstance(duration, (int, float)) else 0.0,
         suffix=portal_media.safe_suffix(info["path"]), follow=follow, start=start,
-        expected_play_seq=expected_play_seq)
+        expected_play_seq=expected_play_seq, media=media)
 
 
 def _command(handler, screen_id: str) -> None:
@@ -405,8 +430,8 @@ def _command(handler, screen_id: str) -> None:
         receipt = _play(handler, screen_id, item, follow=bool(body.get("follow")),
                         start=body.get("start") or 0.0, command_id=command_id)
     else:
-        receipt = handler.server.screens.command(
-            screen_id, action if isinstance(action, str) else "",
+        receipt = _order(
+            handler, screen_id, action if isinstance(action, str) else "",
             command_id=command_id, value=body.get("value"),
             guest=not handler.server.session_is_host(handler._cookie_token()))
     handler.server.room.record(_participant(handler), "screen",

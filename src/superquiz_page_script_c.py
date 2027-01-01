@@ -154,7 +154,7 @@ function enterRoom(seat) {
       if (loading || sending || !list.isConnected || stopped) return;
       loading = true;
       try {
-        const screens = (await roomFetch("GET", "/api/screens")).screens || [];
+        const screens = ((await roomFetch("GET", "/api/screens")).screens || []).filter((s) => !s.app);  // an app cannot show the board
         if (!list.isConnected || sending) return;
         const key = JSON.stringify(screens.map((s) => [s.id, s.name, s.ready, s.state, s.item]));
         if (previous === key) return;

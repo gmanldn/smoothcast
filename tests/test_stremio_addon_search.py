@@ -723,3 +723,99 @@ def test_only_the_host_is_told_how_many_addon_requests_were_answered(provider, m
     assert reply(host=True)["addon_attempts"] == {
         "addons": 3, "title_lookups": titles[0], "title_answers": titles[1],
         "torrent_lookups": lists[0], "torrent_answers": lists[1]}
+
+
+@pytest.mark.parametrize("query, known, lists, state", [
+    ("fixture title", False, (0, 0), "not_applicable"),
+    ("big buck bunny", True, (2, 2), "searched"),
+    # How Find itself writes a film it identified on the TV: the year is not part of the name.
+    ("Big Buck Bunny (2008)", True, (2, 2), "searched"),
+], ids=["unknown-title", "plain-title", "title-with-year"])
+def test_a_titles_addon_and_two_stream_addons_ask_for_torrents_once_the_title_is_known(
+        provider, monkeypatch, query, known, lists, state):
+    """#10463: 3 addons on, titles 2/2, lists 0/0 means the catalogue named nothing, not that the addons clash."""
+    _policy(monkeypatch)
+    for url, types in ((STREAMS, ["movie", "series", "anime"]), (DOWN, ["movie", "series"])):
+        sa.Registry().install(url, sa.parse_manifest(json.dumps(
+            _streams_for(types=types, idPrefixes=["tt", "kitsu"])).encode()))
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        provider.asked.append(url)
+        if "/catalog/" in url and not url.lower().endswith("/search=big%20buck%20bunny.json"):
+            return b'{"metas": []}'
+        return _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    rows = provider.search_magnets(query, lambda: False)
+    assert bool(rows) is known and rows.complete is True and rows.coverage["addons"] == state
+    assert rows.addon_attempts == {"addons": 3, "title_lookups": 2, "title_answers": 2,
+                                   "torrent_lookups": lists[0], "torrent_answers": lists[1]}
+    assert sum("/stream/" in url for url in provider.asked) == lists[0]
+
+
+@pytest.mark.parametrize("query, work, rank", [
+    ("big buck bunny", "Big Buck Bunny (2008)", 1),
+    ("Big Buck Bunny (2008)", "Big Buck Bunny (2008)", 1),
+    ("big buck bunny 2008", "Big Buck Bunny (2008)", 1),
+    ("Big Buck Bunny (2008)", "Big Buck Bunny", 1),
+    ("tt1254207", "tt1254207", 1),
+    ("Blade Runner 2049", "Blade Runner 2049 (2017)", 1),
+    ("matrix", "The Matrix (1999)", 1),
+    ("matrix", "The Matrix Reloaded (2003)", 0),
+    # The catalogue's first answer, followed though it names something else.
+    ("big buck bunny", "Bunny Hop (1999)", 0),
+    ("Blade Runner 2049", "Blade Runner (1982)", 0),
+    ("Blade Runner", "Blade Runner 2049 (2017)", 0),
+    ("big buck bunny", None, 0),
+])
+def test_an_addon_release_is_a_possible_match_when_its_work_is_the_title_searched(query, work, rank):
+    """#10463: a release name never equals the title, so right films were filed as a different title."""
+    row = {"id": A, "title": "Some.Release.2008.1080p.BluRay.x264-GRP.mkv", "kind": "film", "addon": True, "work": work}
+    assert la.magnet_search_response([row], query)["title_matches"] == {A: rank}
+    assert la.magnet_search_response([{**row, "addon": False}], query)["title_matches"] == {A: 0}
+
+
+@pytest.mark.parametrize("query, films", [
+    ("Big Buck Bunny (2008)", ["Big Buck Bunny"]), ("sintel 2010", ["Sintel"]),
+    ("the tears of steel", ["Tears of Steel"]), ("tears of steal", ["Tears of Steel"]),
+    ("bunny", ["Big Buck Bunny"]), ("cosmos laundromat", ["Cosmos Laundromat"]),
+    ("the", []), ("of", []), ("the of", []), ("2008", []), ("(2008)", []), ("the 2010", []), ("...", []),
+    ("steel 1997", []), ("steal", []), ("man of steel", []), ("sintel trailer", []),
+    ("Blade Runner 2049", []), ("1917", []),
+])
+def test_open_films_are_found_by_ordinary_queries_and_not_by_unrelated_ones(query, films):
+    found = la._publisher_matches(query)
+    assert [entry[0] for entry in found] == films
+    rows = [{"id": digest, "title": title, "kind": "film"} for title, _slug, digest in la._WEBTORRENT_FILMS]
+    ranks = la.magnet_search_response(rows, query)["title_matches"]   # found films must not be filed as another title
+    assert {row["title"] for row in rows if ranks[row["id"]]} == set(films)
+
+
+@pytest.mark.parametrize("edition_first", [True, False])
+def test_release_year_and_literal_title_digits_have_separate_cache_entries(provider, monkeypatch, edition_first):
+    """#10620: an edition selector changes the catalogue request even with identical tokens."""
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        provider.asked.append(url)
+        if "/catalog/movie/" in url and url.endswith("%202008.json"):
+            return b'{"metas":[{"id":"tt7654321","name":"Big Buck Bunny 2008"}]}'
+        if "/stream/movie/tt7654321.json" in url:
+            return json.dumps({"streams": [{"infoHash": B, "title": "Literal title"}]}).encode()
+        return _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    queries = [("Big Buck Bunny (2008)", A), ("Big Buck Bunny 2008", B)]
+    if not edition_first:
+        queries.reverse()
+    for text, expected in queries:
+        rows = provider.search_magnets(text, lambda: False)
+        assert [row["id"] for row in rows] == [expected]
+        assert rows.coverage["addons"] == "searched"
+    calls = len(provider.asked)
+    for text, expected in queries:
+        rows = provider.search_magnets(text.upper().replace(" ", "  "), lambda: False)
+        assert [row["id"] for row in rows] == [expected]
+        assert rows.coverage["addons"] == "cached"
+    assert len(provider.asked) == calls
