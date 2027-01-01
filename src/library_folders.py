@@ -6,6 +6,7 @@ docs/MESH_SEARCH.md section 1.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import os
 from pathlib import Path
 import secrets
@@ -69,7 +70,8 @@ def load(cfg: dict) -> list[LibraryFolder]:
         if not isinstance(path, str) or not os.path.isabs(path) or not label:
             continue
         if not isinstance(ident, str) or not ident or ident in seen_ids:
-            ident = "f_" + secrets.token_hex(6)
+            # The same at every read: the library index keeps its rows under this id.
+            ident = "f_" + hashlib.sha256(label.casefold().encode("utf-8", "replace")).hexdigest()[:12]
         if label.casefold() in seen_labels:
             continue
         seen_ids.add(ident)

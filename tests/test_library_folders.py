@@ -35,6 +35,14 @@ def test_round_trip_and_malformed_rows_dropped(tmp_path):
     assert lf.load({"library_folders": "nope"}) == []
 
 
+def test_a_row_without_a_usable_id_gets_the_same_one_at_every_read(tmp_path):
+    rows = [{"path": str(tmp_path), "label": "Media"}, {"path": str(tmp_path), "label": "Music", "id": ""},
+            {"path": str(tmp_path), "label": "Kept", "id": "mine"}, {"path": str(tmp_path), "label": "Twin", "id": "mine"}]
+    first, again = (lf.load({"library_folders": rows}) for _ in range(2))
+    assert first == again                       # the library index finds its rows by this id after a restart
+    assert len({folder.id for folder in first}) == 4 and first[2].id == "mine"
+
+
 def test_update_remove_and_label_uniqueness(tmp_path):
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()

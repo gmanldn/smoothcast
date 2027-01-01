@@ -204,6 +204,9 @@ def checks(bench: Bench, expected: int) -> list[tuple[str, Callable[[], object]]
         assert "Checked room" in room.ask("GET", "/api/status")[1].decode(), "the room name was lost"
         assert index.strip().isdigit() and bench.inside("stat", "-c", "%i", INDEX) == index, "the library index was replaced"
         until(lambda: room.count() >= expected, "the library did not come back", 60)     # it checks every file again
+        owners = bench.inside("python", "-c", "import sqlite3; print(sqlite3.connect('file:%s?mode=ro', uri=True)"
+                              ".execute('select count(distinct folder_id) from folder_state').fetchone()[0])" % INDEX).strip()
+        assert owners == "1", f"the one media folder is indexed as {owners}: films vanish after a restart"
         return "room name and library kept in a new container"
 
     def tv_ready() -> None:
