@@ -116,6 +116,24 @@ def test_another_choice_meanwhile_is_not_undone_and_a_failure_is_told(cast, monk
     assert cast.ready == [] and cast.subtitle_view(cast.film)["selected"] == subs.OFF
 
 
+def test_choosing_off_and_captions_again_does_not_read_the_film_twice_at_once(cast, monkeypatch):
+    assert until(lambda: cast.subtitle_view(cast.film) is not None)
+    go, begun = [], []
+
+    def slow(_run, _film, _codec, folder, **_pace):
+        begun.append(folder)
+        assert until(lambda: go)
+        (folder / "1.ass").write_text("words", encoding="utf-8")
+
+    monkeypatch.setattr(closed_captions, "write", slow)
+    for index in (WANTED, subs.OFF, WANTED):
+        cast.choose_subtitle(cast.film, index=index)
+        assert until(lambda: begun)
+    assert not until(lambda: len(begun) > 1, timeout=0.5)
+    go.append(True)
+    assert until(lambda: cast.ready == [(cast.film, WANTED)])
+
+
 def test_a_share_too_slow_to_halve_is_read_as_fast_as_it_goes_and_the_wait_is_told(cast, monkeypatch):
     assert until(lambda: cast.subtitle_view(cast.film) is not None)
     size, asked, go = cast._hidden.film.stat().st_size, [], []

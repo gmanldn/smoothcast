@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 import tempfile
+import threading
 import time
 
 import closed_captions
@@ -49,6 +50,7 @@ class HiddenCaptions:
         self.wait = 0.0                     # seconds that taking them out needs in all; 0 when nobody can say
         self._folder = tempfile.TemporaryDirectory(prefix="sc-captions-", ignore_cleanup_errors=True)
         self._programs = subtitle_pictures.Programs()
+        self._change, self._going = threading.Lock(), False     # one read of the film at a time, whatever is asked for
         self._scope = task_runtime.shared().scope()
         task_runtime.shared().spawn_daemon("cast-captions-look", self._scope, lambda _scope: self._look())
 
@@ -58,10 +60,11 @@ class HiddenCaptions:
 
     def take_out(self, service: int, done: Callable[[], None]) -> None:
         """Call *done* when the file is there, unless something else was asked for meanwhile."""
-        going, self.wanted, self.failed = bool(self.wanted), service, False
-        self._done = done
-        if not going:
-            task_runtime.shared().spawn_daemon("cast-captions", self._scope, lambda _scope: self._take_out())
+        with self._change:
+            self.wanted, self.failed, self._done = service, False, done
+            if not self._going:
+                self._going = task_runtime.shared().spawn_daemon(
+                    "cast-captions", self._scope, lambda _scope: self._take_out()) is not None
 
     def close(self) -> None:
         self.wanted = 0
@@ -96,7 +99,8 @@ class HiddenCaptions:
         except (subtitle_pictures.CannotDraw, OSError, ValueError):
             if not self._scope.cancelled:
                 error_log.log("Closed captions could not be taken out of a film", exc_info=True, code="subtitle.unreadable")
-        service, self.wanted = self.wanted, 0
+        with self._change:
+            service, self.wanted, self._going = self.wanted, 0, False
         if service and not self._scope.cancelled:
             self.failed = self.file(service) is None
             if not self.failed:
