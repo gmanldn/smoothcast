@@ -118,7 +118,7 @@ user-writable location. Noninteractive options:
 - `--no-shortcuts` — install runtime without menu registration.
 - `--link-tools` — optionally install yt-dlp and aria2c from native package
   repositories. With `--check`, probe these engines without installing them.
-  This does not enable guest acquisition or configure a sandbox.
+  This does not change the guest switches, which are on by default, or configure a sandbox.
 - `--in-place` — explicitly install the existing checkout (developer mode);
   this is intentionally not the end-user default.
 
@@ -227,9 +227,9 @@ downloads a file or verifies isolation policy. Current YouTube extraction
 may additionally require a compatible JavaScript runtime and a local EJS
 package; consult the [upstream EJS requirements](https://github.com/yt-dlp/yt-dlp/wiki/EJS).
 
-**Installation is not authorisation.** Both guest permissions remain off
-unless the owner enables them. A qualified isolation launcher configured
-through `SMOOTHCAST_LINK_SANDBOX` is required before enabling downloads.
+**Installation is not qualification.** Both guest switches are on by default, but
+nothing downloads until an isolation launcher has passed its test. On Linux the
+app sets up and tests its own; `SMOOTHCAST_LINK_SANDBOX` names another.
 Do not use a pass-through launcher. Native sandbox provisioning and actual
 authorised provider qualification remain open on #588.
 
