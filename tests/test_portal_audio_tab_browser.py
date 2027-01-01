@@ -749,3 +749,54 @@ def test_shared_trim_is_synchronised_across_live_master_and_precision_editor(tab
     expect(live).to_have_value("0")
     assert page.evaluate("window.audioSaved")[-1] == ["strip_trim", "0"]
     assert page.evaluate("window.audioSaved.length") == 4
+
+
+@pytest.mark.parametrize("width,scheme,max_height", [
+    (1180, "dark", 140), (1440, "light", 96), (1672, "dark", 96),
+])
+def test_live_master_eq_has_one_compact_desktop_control_row(tab, width, scheme, max_height):
+    from playwright.sync_api import expect
+
+    page = tab(width, 900, scheme)
+    page.locator('nav a[href="#homePanel"]').click()
+    strip = page.locator("#liveToneStrip")
+    expect(strip).to_be_visible()
+    page.evaluate("""() => {
+        for (const key of ['strip_bass','strip_mid','strip_top','strip_trim']) {
+            document.getElementById('hostSetting-' + key).value = '-12';
+        }
+        window.scAudioTabSync();
+    }""")
+    expect(strip.locator('[data-tone-value="strip_bass"]')).to_have_text("-12.0 dB")
+    page.evaluate(SETTLED)
+    geometry = strip.evaluate("""el => {
+        const box=el.getBoundingClientRect();
+        const targets=[...el.querySelectorAll('svg.live-tone-knob, select, button')];
+        const controls=targets.map(n=>n.getBoundingClientRect());
+        const all=[...el.querySelectorAll('.live-tone-head, label, output, select, button, svg.live-tone-knob, #liveToneStatus')];
+        return {
+            height:box.height,
+            spread:Math.max(...controls.map(r=>r.top))-Math.min(...controls.map(r=>r.top)),
+            targets:controls.every(r=>r.width>=43.5&&r.height>=43.5),
+            contained:all.every(n=>{
+                const r=n.getBoundingClientRect();
+                return r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1;
+            }),
+            count:controls.length,
+            separate:[...el.querySelectorAll('.live-tone-band')].every(b=>{
+                const k=b.querySelector('svg').getBoundingClientRect();
+                const o=b.querySelector('output').getBoundingClientRect();
+                return o.left>=k.right-1||o.top>=k.bottom-1;
+            }),
+        };
+    }""")
+    assert geometry["height"] <= max_height, geometry
+    assert geometry["targets"] and geometry["contained"] and geometry["separate"], geometry
+    assert geometry["count"] == 6
+    if width >= 1440:
+        assert geometry["spread"] <= 4, geometry
+    expect(strip.locator("#liveToneHeading")).to_be_visible()
+    expect(strip.locator(".live-tone-timing")).to_have_text("Next cast / restart")
+    expect(strip.locator("#liveToneStatus")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    assert page.evaluate("window.audioSaved") == []
