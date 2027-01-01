@@ -132,7 +132,7 @@ const elements={linkInput:{value:"",dispatchEvent(){},scrollIntoView(){}},linkSu
   liveLinkInput:{value:"",dispatchEvent(){}},liveLinkForm:{requestSubmit(){live++}},findInput:{value:"open film"}};
 const $=id=>elements[id];
 let csrf="s",stalePage=false,linkPosting=false;const on={};
-const showError=(id,text)=>{feedback[id]=text},openLinkAcquisition=()=>{};
+const showError=(id,text)=>{feedback[id]=text},linkRefusal=()=>"",updateLinkControls=()=>{};
 const location={hash:"#linkAcquisition"},addEventListener=()=>{};
 const post=()=>assert.fail("no torrent file here"),sendLink=()=>assert.fail("no torrent file here"),fileUnits=()=>"",endQuickCastFlow=()=>{};
 const document={addEventListener:(n,f)=>{on[n]=f}},window={addEventListener:(n,f)=>{on[n]=f}};

@@ -1186,8 +1186,8 @@ def test_live_button_palette_refreshes_across_two_css_only_generations(external_
     identify = page.locator("#identifyExternal")
     expect(identify).to_be_disabled()
     # The shared greyed-out colour; "ID Stream" has its own quiet look since #10652.
-    play = page.locator('#playback [data-action="play_pause"]')
-    expect(play).to_be_disabled()
+    greyed = page.locator("#seekBackTen")
+    expect(greyed).to_be_disabled()
     page.evaluate("location.hash = '#homePanel'")
     template = portal._page_template()
     original_build = portal.page_build()
@@ -1223,10 +1223,10 @@ def test_live_button_palette_refreshes_across_two_css_only_generations(external_
         expect(page.locator("#updateNotice")).to_be_hidden()
         assert page.url.endswith("#homePanel")
         assert page.evaluate("PAGE_PANES") == initial_panes
-        assert play.evaluate("el => getComputedStyle(el).backgroundColor") == colour
-        assert _resting_glow(play.evaluate("el => getComputedStyle(el).boxShadow"))
+        assert greyed.evaluate("el => getComputedStyle(el).backgroundColor") == colour
+        assert _resting_glow(greyed.evaluate("el => getComputedStyle(el).boxShadow"))
 
-    assert play.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(40, 93, 140)"
+    assert greyed.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(40, 93, 140)"
     try:
         with monkeypatch.context() as patch:
             patch.setattr(portal, "_HTML_BUILT", altered)
