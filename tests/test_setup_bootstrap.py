@@ -595,7 +595,7 @@ class SetupContractTests(unittest.TestCase):
             {"name": "msys2-x86_64-20261118.exe.sha256",
              "browser_download_url": "https://github.com/msys2/checksum"},
         ]
-        api = json.dumps({"assets": fake_assets}).encode("utf-8")
+        api = json.dumps([{"tag_name": "2026-11-18", "assets": fake_assets}]).encode("utf-8")
         def fake_open(request, timeout=None):
             url = getattr(request, "full_url", request)
             data = (api if "api.github.com" in url else
