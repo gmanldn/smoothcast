@@ -1,7 +1,8 @@
 """Which language a film is read in: fixed once it is sure, and looked at again when next to nothing comes of it (#8530).
 
 One piece of 20 s can be taken for another language, most of all accented or distant speech. Of 372 such pieces of
-recorded speech in seven languages the standard model named none wrong, and ``small`` five, none of them surer than 0.71.
+recorded speech in seven languages ``small`` named five wrong, up to 0.7 sure. Fixing the first one of 0.5, from
+whatever piece a film begins, fixed a wrong one four times; adding the chances up never did.
 """
 from __future__ import annotations
 
@@ -9,8 +10,8 @@ from typing import Any
 
 import subtitle_asr
 
-SURE = 0.9     # one piece is enough from here on
-LIKELY = 0.5   # two pieces in a row that agree
+PLENTY = 10.0  # seconds of speech that say as much about the language as a whole piece
+LEAD = 0.8     # the chances of the pieces heard so far are added up; the first language this far ahead is fixed
 HARDLY = 3.0   # characters for each second of speech; fewer and it is hardly the right language (see transcript_track)
 ENOUGH = 30.0  # seconds of speech before that is asked
 LOOKS = 3      # pieces to look at again before the old choice stays
@@ -26,7 +27,8 @@ class Ear:
 
     def __init__(self, chosen: str | None) -> None:
         self.language, self._chosen = chosen, chosen is not None
-        self._last = self._before = ""
+        self._chances: dict[str, float] = {}
+        self._before = ""  # what it was read as until it was looked at again
         self._gone: set[str] = set()  # given up, and never taken again: so a film does not change to and fro
         self._looks, self._enough = 0, ENOUGH
         self.speech, self._said = 0.0, 0  # of the piece being read
@@ -36,17 +38,24 @@ class Ear:
         self._all_speech = self._all_said = 0.0  # of the pieces judged together
         self._empty: list[tuple[float, float, float]] = []  # (from, to, speech) of those that gave no line
 
-    def piece(self, info: Any, full: bool) -> None:
-        """A piece was read; only a ``full`` one holds enough speech to fix the language by."""
+    def piece(self, info: Any, full: bool) -> str:
+        """The language to read this piece in; only a ``full`` one holds enough speech to go by."""
         self.speech, self._said = float(getattr(info, "duration_after_vad", 0.0)), 0
         if self.language is not None or not full:
-            return
-        found, sure = info.language, info.language_probability
-        agreed = found not in self._gone and (sure >= SURE or sure >= LIKELY and found == self._last)
-        self._last = found if sure >= LIKELY else ""
+            return self.language or info.language
+        weight = min(1.0, self.speech / PLENTY) if hasattr(info, "duration_after_vad") else 1.0  # music has a guess too
+        for language, chance in getattr(info, "all_language_probs", None) or [(info.language, info.language_probability)]:
+            if language not in self._gone:
+                self._chances[language] = self._chances.get(language, 0.0) + weight * chance
+        best, *others = sorted(self._chances, key=lambda language: -self._chances[language]) or [info.language]
         self._looks -= 1
-        if agreed or self._before and not self._looks:
-            self.language, self._last = found if agreed else self._before, ""
+        if self._chances.get(best, 0.0) - (self._chances[others[0]] if others else 0.0) >= LEAD:
+            self.language = best
+        elif self._before and not self._looks:
+            self.language = best = self._before
+        if self.language:
+            self._chances = {}
+        return best
 
     def line(self, cue: dict[str, Any]) -> None:
         if cue["confidence"] >= subtitle_asr.MIN_CONFIDENCE:  # others are not shown

@@ -20,9 +20,9 @@ SPEECH = 15.0  # seconds of it in each piece of 20
 
 class Film:
     """Read by the real loop. ``spoken(at)``: the true language; ``taken(at)``: what one piece is taken for and how
-    surely. ``nonsense``: characters that come of a piece read in a wrong language, ``unsure``: how sure of them."""
+    surely, or the chances of several. ``nonsense``: characters that come of a piece read in a wrong language, ``unsure``: how sure of them."""
 
-    def __init__(self, monkeypatch, capsys, spoken, taken, *, pieces=12, nonsense=0, unsure=0.8, chosen=None, short=20.0):
+    def __init__(self, monkeypatch, capsys, spoken, taken, *, pieces=12, nonsense=0, unsure=0.8, chosen=None, short=20.0, music=0.0):
         self.read = []  # (where, the language told to the model)
         at, asked = [0.0], [0.0]
 
@@ -32,10 +32,13 @@ class Film:
 
         def transcribe(_samples, language, **_how):
             self.read.append((round(at[0]), language))
-            found, sure = (language, 1.0) if language else taken(at[0])
+            chances = {language: 1.0} if language else dict([found] if isinstance((found := taken(at[0])), tuple) else found)
+            found = max(chances, key=chances.get)
             text = ("word " * 40).strip() if found == spoken(at[0]) else "x" * nonsense
             line = SimpleNamespace(start=0.5, end=6.0, text=text, avg_logprob=math.log(0.8 if "word" in text else unsure), no_speech_prob=0.0, words=None)
-            return iter([line] if text else []), SimpleNamespace(language=found, language_probability=sure, duration_after_vad=SPEECH)
+            return iter([line] if text else []), SimpleNamespace(
+                language=found, language_probability=chances[found], duration_after_vad=0.0 if at[0] < music else SPEECH,
+                all_language_probs=None if language else list(chances.items()))
 
         monkeypatch.setattr(subtitle_transcribe, "extract", extract)
         monkeypatch.setattr(subtitle_transcribe, "load", lambda _path: bytes(int(asked[0]) * 16000))
@@ -49,7 +52,8 @@ class Film:
                       if "cue" in row and row["cue"]["confidence"] >= subtitle_asr.MIN_CONFIDENCE]
         self.heard = sum(row.get("heard", 0.0) for row in rows)
         assert rows[-1].get("finished") is True
-        told = [language for _at, language in self.read if language]
+        # An undecided piece is read a second time, in the language that leads so far; that fixes nothing.
+        told = [now[1] for before, now in zip([None, *self.read], self.read) if now[1] and before != (now[0], None)]
         self.fixed = [language for n, language in enumerate(told) if n == 0 or language != told[n - 1]]
 
 
@@ -57,6 +61,19 @@ def test_one_unsure_piece_does_not_decide_for_the_film(monkeypatch, capsys):
     film = Film(monkeypatch, capsys, lambda _at: "en", lambda at: ("tl", 0.7) if at < 20 else ("en", 0.8))
     assert film.fixed == ["en"] and [language for _at, language in film.read[:4]] == [None, None, None, "en"]
     assert all(language == "en" for at, language in film.lines if at >= 20)
+
+
+def test_a_reader_taken_now_for_one_and_now_for_another_language_is_read_as_the_likeliest_so_far(monkeypatch, capsys):
+    """What the small model makes of a real English reader. The first piece alone would have fixed Tagalog."""
+    heard = [{"tl": 0.55, "en": 0.43}, {"en": 0.55, "tl": 0.44}, {"en": 0.76, "tl": 0.22}, {"tl": 0.68, "en": 0.31}]
+    film = Film(monkeypatch, capsys, lambda _at: "en", lambda at: heard[int(at // 20)], pieces=4)
+    assert sorted(set(film.lines)) == [(40, "en"), (60, "en")]
+    assert film.read == [(0, None), (20, None), (20, "tl"), (40, None), (60, None), (60, "en")]
+
+
+def test_music_before_the_first_word_does_not_decide(monkeypatch, capsys):
+    film = Film(monkeypatch, capsys, lambda _at: "de", lambda at: ("en", 0.95) if at < 100 else ("de", 0.95), music=100.0)
+    assert film.fixed == ["de"]
 
 
 def test_a_sure_piece_decides_at_once(monkeypatch, capsys):
@@ -93,7 +110,8 @@ def test_a_film_of_which_little_is_clear_is_looked_at_again_ever_more_rarely(mon
     film = Film(monkeypatch, capsys, lambda _at: "xx", lambda at: ("en", 0.95) if at < 20 else (f"l{at:.0f}", 0.4), pieces=180)
     assert film.fixed == ["en"]  # and nothing better was found
     looked = [at for at, language in film.read if language is None]
-    assert len(film.read) == 180 and 6 <= len(looked) <= 20
+    assert len({at for at, _language in film.read}) == 180 and 6 <= len(looked) <= 20
+    assert len(film.read) - 180 <= len(looked)  # at most one more reading for each piece looked at
 
 
 def test_what_somebody_chose_stays(monkeypatch, capsys):

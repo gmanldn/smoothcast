@@ -320,25 +320,25 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
                 end = silence_cut(samples, window)
                 samples, length = samples[:end], end / RATE
             began = time.monotonic()  # word times keep a line where it is spoken, not stretched over the pauses
-            segments, info = model.transcribe(samples, language=ear.language, vad_filter=True, beam_size=1,
-                                              condition_on_previous_text=False, word_timestamps=True)
-            ear.piece(info, full=wanted >= CHUNK)
+            hear = functools.partial(model.transcribe, samples, vad_filter=True, beam_size=1,
+                                     condition_on_previous_text=False, word_timestamps=True)
+            segments, info = hear(language=ear.language)
+            if (spoken := ear.piece(info, full=wanted >= CHUNK)) != info.language:
+                segments, info = hear(language=spoken)  # so far its language was guessed and no word was read
             for cue in cues(segments, at, info.language, functools.partial(voice_of, voices, samples)):
                 if cue["confidence"] >= surest:
                     emit(cue=cue)
                     ear.line(cue)
             cut(unread, at, at + length)
             unread[:] = sorted(unread + ear.read(at, at + length))
-            # Report actual decoded sample coverage, never the requested chunk length.
-            actual = min(length, len(samples) / RATE)
+            actual = min(length, len(samples) / RATE)  # what was decoded, never the length asked for
             if actual > 0:
                 emit(analysis={"start": at, "end": at + actual,
                                "elapsed": time.monotonic() - chunk_began})
             emit(done=at + length, **({"heard": ear.speech} if ear.speech else {}))
-            # The first chunk also warms the model up, so it says nothing about speed.
             if whole:  # a sliver between two read parts says nothing about speed
                 slow = slow + 1 if warm and length < SLOWEST * (time.monotonic() - began) else 0
-            warm = True
+            warm = True  # the first chunk also warms the model up, so it says nothing about speed
             if slow >= 2 and smaller is not None:
                 print("speech model too slow here; using the smaller one", file=sys.stderr)
                 model, smaller, surest = smaller(), None, 0.0
