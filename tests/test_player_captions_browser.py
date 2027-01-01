@@ -159,6 +159,26 @@ def test_drawn_subtitles_lie_over_the_queued_film_also_in_full_screen(room, film
     assert room.at("localPreviewVideo", 7) == ["low"] and room.locator(".caption-full").is_hidden()
 
 
+def test_drawn_subtitles_come_back_after_a_jump_that_opens_the_film_again(room, film, tmp_path):  # noqa: F811
+    (tmp_path / "One.en.ass").write_bytes(STYLED)
+    item = room.rig.add("One.webm", film)
+    room.rig.queue[-1]["media_kind"] = "video"
+    play(room, item)
+    room.at("localPreviewVideo", 3)
+    shows = "()=>JSON.stringify((" + DRAWN + ")())==='[true,false,true]'"
+    room.wait_for_function(shows)
+    room.evaluate("""async()=>{const video=localPreviewVideo,from=video.src;
+        video.removeAttribute("src");video.load();await new Promise(done=>setTimeout(done,300));
+        video.src=from;await new Promise(done=>video.addEventListener("loadeddata",done,{once:true}))}""")
+    room.at("localPreviewVideo", 3)
+    room.wait_for_function(shows, timeout=5000)
+    room.at("localPreviewVideo", 5)
+    room.wait_for_function("()=>document.querySelector('.caption-picture').hidden")     # and go again when they should
+    room.at("localPreviewVideo", 7)
+    room.wait_for_function("()=>(" + DRAWN + ")()?.[1]")
+    assert room.evaluate("(" + DRAWN + ")()") == [False, True, False]
+
+
 def test_words_heard_by_speech_recognition_join_the_choices_and_grow(room, film, tmp_path):  # noqa: F811
     item = room.rig.add("Heard.webm", film)
     room.rig.queue[-1]["media_kind"] = "video"

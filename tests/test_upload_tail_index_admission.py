@@ -23,6 +23,7 @@ def test_valid_tail_map_admits_before_the_index_arrives(tmp_path):
     result = uploads.append("owner", uid, "bytes 36-39/44", 4, BytesIO(INDEXED_MP4[36:40]))
     assert result["ready_to_cast"] is True and result["tail_index"] is True
     assert result["early_cast_reason"] == "tail_index_admitted"
+    assert uploads._uploads[uid].early_source.index_bounds == (36, 44)
 
 
 def test_missing_or_invalid_map_keeps_waiting_for_the_whole_file(tmp_path):

@@ -304,3 +304,16 @@ def test_a_superseded_load_is_logged_as_a_cancel_not_a_backend_failure(rig, monk
                 ("Headless receiver load failed",
                  {"exc_info": True, "code": "cast.backend_failure"}))
     assert logged == [expected]
+
+
+def test_a_film_that_ended_before_the_room_looked_is_not_another_apps(rig):
+    """The room looks at the TV every 1.5 s: it may never have seen this stream while it was its own (#10711)."""
+    import headless_external
+    model = headless_external.ExternalPlayback()
+    watch = headless_external.ExternalWatch(model, lambda: rig.port, lambda: False, lambda: None)
+    rig.port.external_info = lambda: dict(rig.tv)
+    watch.tick()
+    assert model.snapshot() is None and not watch.devices.snapshot(lambda key: key)
+    rig.tv.update(content_id="http://elsewhere/film.mp4")       # and now somebody else's
+    watch.tick()
+    assert model.snapshot()["app"] is None and model.active(rig.port.name)
