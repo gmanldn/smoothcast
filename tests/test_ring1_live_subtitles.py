@@ -142,6 +142,13 @@ const film=(session,more)=>({active:true,session_id:session,subtitle_info:{state
 const choose=async file=>{$("subtitleFile").files=file?[file]:[];await $("subtitleFile").handlers.change()};
 const srt={name:"Mine.SRT",size:4,data:"QUJD"};
 (async()=>{
+  for(const state of ["none","available","on"]){
+    live.update(film("one",{subtitle_info:{state,count:2,showing:"English"}}));
+    assert.equal($("liveSubtitlesOpen").hidden,false);assert.equal($("subtitleFileOpen").disabled,false);
+  }
+  live.stale({active:true,subtitle_line:"Subtitles on: English",subtitle_button:"Change"});
+  for(const id of ["liveSubtitlesOpen","subtitleFileOpen"]){assert.equal($(id).hidden,true);assert.equal($(id).disabled,true)}
+  $("liveSubtitlesOpen").handlers.click();assert.equal($("subtitleFile").clicks,0);
   live.update(film("one"));assert.equal($("liveSubtitlesOpen").hidden,false);assert.equal($("subtitleFileOpen").disabled,false);
   $("liveSubtitlesOpen").handlers.click();assert.equal($("subtitleFile").clicks,1);
   live.update(film("two"));   // the film changed while the person was choosing: the room must be able to refuse
@@ -152,8 +159,8 @@ const srt={name:"Mine.SRT",size:4,data:"QUJD"};
   assert.equal(sent.length,1);assert.match($("liveSubtitlesNote").textContent,/up to 5 MB/);
   answer=()=>{throw Error("Playback changed.")};await choose(srt);
   assert.equal($("liveSubtitlesNote").textContent,"Playback changed.");assert.equal($("subtitleFileOpen").disabled,false);
-  for(const s of [film("",{}),film("x",{external_view:true}),{active:false}]){live.update(s);assert.equal($("subtitleFileOpen").hidden,true)}
-  live.update(film("x",{starting:true}));assert.equal($("subtitleFileOpen").disabled,true);
+  for(const s of [film("",{}),film("x",{external_view:true}),film("x",{subtitle_info:{state:"odd"}}),{active:false}]){live.update(s);assert.equal($("subtitleFileOpen").hidden,true)}
+  live.update(film("x",{starting:true}));assert.equal($("subtitleFileOpen").disabled,true);assert.equal($("liveSubtitlesOpen").disabled,true);
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
 
@@ -161,6 +168,26 @@ const srt={name:"Mine.SRT",size:4,data:"QUJD"};
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_a_subtitle_file_goes_to_the_film_that_was_playing_when_it_was_asked_for():
     script = DOM.replace("__SCRIPT__", portal_live_subtitles._SCRIPT) + FILE_CASES
+    done = subprocess.run(["node", "-"], input=script, text=True, capture_output=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+
+
+KEEP_CASES = r"""
+const live=window.scLiveSubtitles,$=id=>document.getElementById(id);
+const other={active:true,external_view:true,session_id:"y",can_set_captions:true};
+$("subtitlesDialog").open=true;live.update(other);
+$("subtitleFeedback").textContent="Captions value True requested.";
+live.update(other);   // the next status must not wipe the answer the person is reading
+assert.equal($("subtitleFeedback").textContent,"Captions value True requested.");
+// This row's own message still goes when its film does.
+$("liveSubtitlesNote").textContent=$("subtitleFeedback").textContent="Opened.";live.update(other);
+assert.equal($("liveSubtitlesNote").textContent,"");assert.equal($("subtitleFeedback").textContent,"");
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
+def test_a_status_update_keeps_the_captions_answer_on_screen():
+    script = DOM.replace("__SCRIPT__", portal_live_subtitles._SCRIPT) + KEEP_CASES
     done = subprocess.run(["node", "-"], input=script, text=True, capture_output=True, timeout=30)
     assert done.returncode == 0, done.stderr
 

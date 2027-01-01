@@ -222,3 +222,39 @@ def test_two_live_rooms_cannot_bind_the_same_port():
             pass
     finally:
         first.server_close()
+
+
+def _refused_port_waits(monkeypatch, refusal, helper):
+    """How often the start-up slept for the preferred port when its bind raises *refusal*."""
+    def server(address, *args, **kwargs):
+        if address[1] < 1024:
+            raise refusal
+        return SimpleNamespace(server_address=address, server_close=lambda: None)
+
+    clock, naps = [0.0], []
+
+    def sleep(seconds):
+        naps.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr(portal, "_PortalHTTPServer", server)
+    monkeypatch.setattr(portal, "PREFERRED_PORT_WAIT_S", 3.0)
+    monkeypatch.setattr(portal, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
+    monkeypatch.setattr(lan80_provider, "node_helper_available", lambda _address: helper)
+    monkeypatch.setattr(lan80_provider, "bind_private_port", lambda *_a, **_k: None)
+    room, fallback = portal.bind_room_server(("192.168.0.200", 666), "123456", None)
+    assert fallback and room.server_address[1] == portal.FALLBACK_ROOM_PORT
+    return len(naps)
+
+
+def test_a_port_this_user_may_never_open_is_not_waited_for(monkeypatch):
+    """Every start was 3 s longer on a computer without the port helper (#10798)."""
+    assert _refused_port_waits(monkeypatch, PermissionError(errno.EACCES, "privileged"), helper=False) == 0
+
+
+@pytest.mark.parametrize("kind", ["in use", "in use on Windows", "helper not ready"])
+def test_a_port_that_may_still_come_free_is_waited_for(monkeypatch, kind):
+    refusal = OSError(errno.EADDRINUSE, "in use") if kind == "in use" else PermissionError(errno.EACCES, "denied")
+    if kind == "in use on Windows":
+        refusal.winerror = 10013
+    assert _refused_port_waits(monkeypatch, refusal, helper=kind == "helper not ready") >= 10
