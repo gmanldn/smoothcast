@@ -14,7 +14,7 @@ JS = r"""
   const FILTER=/[\w-]+:(?=\S)/;
   const LINK=/(?:^|\s)(?:www\.\S|[^\s\/]+\.[a-z]{2,}[\/?#])|^\S+@\S+\.\S+$|^(?:[\/\\]|~\/)|^(?:[a-f0-9]{40}|[a-z2-7]{32})$/i;
   const sources=new Map(),requests=new Map();  // what each source is doing for the words in the box
-  let timer=null,composing=false,said="";
+  let timer=null,composing=false,bySelf=false,said="";
   const words=()=>input.value.trim();
   const online=q=>q.length>=3&&!FILTER.test(q)&&!LINK.test(q);
   const wanted=()=>NAMES.filter(name=>!window.findSourceOff?.(name));
@@ -66,20 +66,24 @@ JS = r"""
     const q=words();
     // Only words typed here: a restored or suggested title changes the box without the cursor in it.
     if(!event?.isComposing&&document.activeElement===input&&canStart(q)&&!wanted().some(asked))
-      timer=setTimeout(()=>{timer=null;if(words()===q&&canStart(q))input.dispatchEvent(new Event("sc-find-external"));paint()},PAUSE_MS);
+      timer=setTimeout(()=>{timer=null;bySelf=true;try{if(words()===q&&canStart(q))input.dispatchEvent(new Event("sc-find-external"))}finally{bySelf=false}paint()},PAUSE_MS);
     paint();
   }
   window.scFindNotInLibrary=()=>said=notInLibrary();
   window.scFindPaint=paint;
-  // A space at the end changes no words, and SmartFind joins a search already running for these words.
+  // A space at the end changes no words. SmartFind takes over a search that had just started by itself
+  // for these words; pressing it again after that starts afresh.
   window.scFindKeep=(name,event)=>{
     const source=asked(name);
-    return !!source&&source.q===words()&&(event?.type==="input"||
-      source.state==="searching"&&["sc-find-submit","sc-find-external"].includes(event?.type));
+    if(!source||source.q!==words())return false;
+    if(event?.type==="input")return true;
+    if(!source.bySelf||source.state!=="searching"||!["sc-find-submit","sc-find-external"].includes(event?.type))return false;
+    if(event.type==="sc-find-external")source.bySelf=false;
+    return true;
   };
   window.scFindSource=(name,state,count=0)=>{
     if(state==="idle"){sources.delete(name);requests.get(name)?.abort();requests.delete(name)}
-    else{wait();sources.set(name,{state,count,q:words(),session:csrf})}
+    else{wait();sources.set(name,{state,count,q:words(),session:csrf,bySelf})}
     paint();
   };
   // A request made with this signal ends when its words no longer count, which frees the host's one slot.

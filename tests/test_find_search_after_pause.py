@@ -79,15 +79,22 @@ type("the matrix 2");pass(1100);see(sent);
 
 
 @NODE
-def test_smartfind_is_immediate_and_joins_a_search_already_running():
+def test_smartfind_is_immediate_and_takes_over_a_search_that_started_by_itself():
     at_once, pressed_again, refreshed = _node("""
 type("the matrix");smartFind();see(sent);
 pass(5000);smartFind();see(sent);
 scFindSource("magnet","done",3);scFindSource("youtube","done",0);smartFind();see(sent);
 """)
     assert at_once == _both("the matrix")
-    assert pressed_again == _both("the matrix"), "a running search is not thrown away"
-    assert refreshed == _both("the matrix") * 2, "a finished one is refreshed"
+    assert pressed_again == _both("the matrix") * 2, "a second press starts afresh, as it always has"
+    assert refreshed == _both("the matrix") * 3, "a finished one is refreshed"
+
+    by_itself, taken_over, afresh = _node("""
+type("the matrix");pass(1100);see(sent);smartFind();see(sent);smartFind();see(sent);
+""")
+    assert by_itself == _both("the matrix")
+    assert taken_over == _both("the matrix"), "the search that had just started is not thrown away"
+    assert afresh == _both("the matrix") * 2
 
 
 @NODE
