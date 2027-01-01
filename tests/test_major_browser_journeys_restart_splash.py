@@ -34,7 +34,8 @@ WATCH = """(() => {
   const sample = () => {
     const now = {splash: visible("scBoot"), login: visible("login"), room: visible("dashboard"),
                  notice: visible("updateNotice"), strip: visible("recoveryStrip"),
-                 header: visible("appBar"), load};
+                 header: visible("appBar"), load,
+                 restarting: !!document.getElementById("updateBtn")?.textContent.startsWith("Restarting")};
     const key = JSON.stringify(now);
     if (key !== last) {
       last = key;
@@ -47,6 +48,11 @@ WATCH = """(() => {
   window.forgetFrames = () => { last = ""; sessionStorage.setItem(KEY, "[]"); };
   requestAnimationFrame(sample);
 })()"""
+
+
+# When each request of the new page started and ended, in ms after the reload began.
+TIMINGS = """() => [...performance.getEntriesByType("navigation"), ...performance.getEntriesByType("resource")].map(
+  e => [e.name.replace(location.origin, "").slice(0, 40), Math.round(e.startTime), Math.round(e.responseStart), Math.round(e.responseEnd)])"""
 
 
 class Visit:
@@ -141,6 +147,7 @@ def test_an_identical_page_is_left_alone(tmp_path, host, crash):
         assert visit.page.url.endswith("#findPanel") and visit.page.evaluate("window.scrollY") == scroll
         # The update button alone says the service is restarting; only a real fault raises the strip.
         assert any(f["strip"] for f in frames) is crash, frames
+        assert any(f["restarting"] for f in frames) is not crash, frames
 
 
 @pytest.mark.parametrize("slow", [False, True], ids=["fast", "phone"])
@@ -152,6 +159,7 @@ def test_a_change_to_another_pane_shows_no_splash(tmp_path, slow):
         frames = visit.frames()
         _nothing_covered(frames)
         print("blank for ms:", _blank_ms(frames), "scroll before:", scroll)
+        print("requests:", visit.page.evaluate(TIMINGS))
         assert len({f["load"] for f in frames}) <= 2, ("more than one reload", frames)
         assert visit.page.locator("#findInput").input_value() == WORDS
         assert visit.page.url.endswith("#findPanel") and visit.page.evaluate("window.scrollY") == scroll

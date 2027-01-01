@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        part: [restart]
+        part: [restart, existing]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,7 +36,7 @@ jobs:
           SMOOTHCAST_BROWSER_SMOKE: "1"
         run: >-
           python -m pytest -q -rs -p no:cacheprovider --junitxml=out.xml
-          tests/test_portal_silent_roll.py tests/test_portal_refresh_browser.py tests/test_portal_refresh_splash.py
+          tests/test_portal_silent_roll.py tests/test_room_events_client.py tests/test_portal.py tests/test_portal_refresh_browser.py tests/test_portal_refresh_splash.py
           tests/test_portal_restart_recovery_8948.py tests/test_find_update_recovery.py
           tests/test_major_browser_journeys_update.py tests/test_major_browser_journeys_update_reload.py
           tests/test_major_browser_journeys_update_search.py tests/test_major_browser_journeys_find_refresh.py

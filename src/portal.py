@@ -1612,7 +1612,8 @@ class _Handler(BaseHTTPRequestHandler):
         session_token = self._cookie_token()
         participant_id = self.server.session_participant(session_token)
         if participant_id is None:
-            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
+            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
+                               pane_builds=portal_pane_builds.pane_builds())
         if not self.server.acquire_event_stream(participant_id):
             return self._send(429, {"ok": False, "error": "Too many room streams are open. Close one and retry.",
                                     "code": "room.rate_limited"}, extra_headers={"Retry-After": "5"})
@@ -1683,9 +1684,9 @@ class _Handler(BaseHTTPRequestHandler):
                     # A new published revision wakes this stream at once (#4000).
                     wait(version, EVENT_POLL_SECONDS)
                     if server.stopping.is_set():
-                        return
+                        return self._say_restarting()
                 elif server.stopping.wait(EVENT_POLL_SECONDS):
-                    return
+                    return self._say_restarting()
                 if server.session_participant(self._cookie_token()) is None or self._client_gone():
                     return
                 now = clock()
@@ -1699,7 +1700,7 @@ class _Handler(BaseHTTPRequestHandler):
                     gap = EVENT_MIN_FRAME_SECONDS - (now - last_state)
                     if gap > 0:
                         if server.stopping.wait(gap):
-                            return
+                            return self._say_restarting()
                         version = self._status_version()
                         current = self._event_key()
                     try:
@@ -1713,6 +1714,16 @@ class _Handler(BaseHTTPRequestHandler):
                     last_write = now
         except (OSError, ValueError):
             pass
+
+    def _say_restarting(self) -> None:
+        """Last words of a room stream when an update restarts the service (#8352).
+
+        The page polls the update state every 5 s and the service is gone within one, so
+        without this it cannot tell an update from a fault. A plain stop says nothing."""
+        runner = self.server.update_runner
+        if runner is not None and runner.snapshot().get("state") == "restarting":
+            self.wfile.write(b'event: restarting\ndata: {"state":"restarting"}\n\n')
+            self.wfile.flush()
 
     def _search_stream(self) -> None:
         """Server-sent events: cached results at once, late origins as they answer."""
@@ -1906,7 +1917,8 @@ class _Handler(BaseHTTPRequestHandler):
         if csrf:
             self._error(403, guest_messages.SESSION_ENDED)
         else:
-            self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
+            self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
+                        pane_builds=portal_pane_builds.pane_builds())
 
     def _throttle(self, route_class: str, *, body_read: bool = False) -> bool:
         """Bound authenticated traffic; internal desktop callbacks bypass HTTP."""
@@ -1982,6 +1994,7 @@ class _Handler(BaseHTTPRequestHandler):
         if resumed is None:
             # The stream epoch is new per server run, so a tab can tell a restart from an expiry (#2279).
             return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
+                               pane_builds=portal_pane_builds.pane_builds(),  # first answer after a restart (#8352)
                                stream_epoch=self.server.room_events.epoch,
                                revoked=self.server.was_revoked(self._cookie_token()))
         if self._throttle("read"):
@@ -1994,6 +2007,7 @@ class _Handler(BaseHTTPRequestHandler):
                      "can_rename": self.server.session_is_host(self._cookie_token())},
             "local_host": self.server.is_host_client(self.client_address[0]),
             "build": page_build(), "client_schema": CLIENT_SCHEMA,
+            "pane_builds": portal_pane_builds.pane_builds(),
             "stream_epoch": self.server.room_events.epoch,
         })
 
@@ -2005,7 +2019,8 @@ class _Handler(BaseHTTPRequestHandler):
         session_token = self._cookie_token()
         participant_id = self.server.session_participant(session_token)
         if participant_id is None:
-            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
+            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
+                               pane_builds=portal_pane_builds.pane_builds())
         self.server.note_page()
         try:
             payload = self._room_payload(
@@ -3351,10 +3366,14 @@ __SC_PAGE_CSS__
   // so the splash, meters and playhead are calm even when the OS does not ask.
   // Guarded: storage can throw (private mode) and the attribute is optional.
   try{if(root.setAttribute&&localStorage.getItem("sc_reduce_motion")==="1")root.setAttribute("data-sc-reduce-motion","1")}catch(_){}
-  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,revealTimer=null,updateAt=0,routed=false,quiet=false;
-  const UPDATE_SPLASH_GRACE_MS=350;
+  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,revealTimer=null,updateAt=0,routed=false,quiet=false,samePane=false;
+  const UPDATE_SPLASH_GRACE_MS=350,SAME_PANE_GRACE_MS=10000;
   // #6927: a silent build roll keeps the splash hidden; a slow load still shows it.
-  try{quiet=sessionStorage.getItem("sc_silent_roll")==="1";sessionStorage.removeItem("sc_silent_roll")}catch(_){}
+  try{quiet=sessionStorage.getItem("sc_silent_roll")==="1";sessionStorage.removeItem("sc_silent_roll");
+    // #8352: the pane on screen did not change, so its header stays and nothing covers the room.
+    samePane=quiet&&sessionStorage.getItem("sc_same_pane")==="yes";sessionStorage.removeItem("sc_same_pane")}catch(_){}
+  if(samePane)root.classList.add("sc-same-pane");
+  const endQuiet=()=>{quiet=false;root.classList.remove("sc-same-pane")};
   const node=id=>document.getElementById(id);
   const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer);clearTimeout(tickTimer);clearTimeout(revealTimer);tickTimer=null;updateAt=0};
   function paint(){
@@ -3377,9 +3396,9 @@ __SC_PAGE_CSS__
     pending=true;clear();root.classList.add("sc-boot");paint();
     if(quiet)revealTimer=setTimeout(()=>{
       if(!pending)return;
-      quiet=false;
+      endQuiet();
       const splash=node("scBoot");if(splash)splash.hidden=false;
-    },UPDATE_SPLASH_GRACE_MS);
+    },samePane?SAME_PANE_GRACE_MS:UPDATE_SPLASH_GRACE_MS);
     noticeTimer=setTimeout(()=>{
       if(!pending||tickTimer)return;
       const hint=node("scBootHint");
@@ -3387,7 +3406,7 @@ __SC_PAGE_CSS__
     },3000);
     recoveryTimer=setTimeout(()=>{
       if(!pending)return;
-      quiet=false;
+      endQuiet();
       const hint=node("scBootHint"),retry=node("scBootRetry"),state=node("scBootState"),splash=node("scBoot");
       if(splash){splash.hidden=false;splash.classList.add("sc-boot-late")}
       if(!tickTimer){
@@ -3414,7 +3433,7 @@ __SC_PAGE_CSS__
   };
   window.scBootReady=()=>{
     if(!pending)return;
-    pending=false;quiet=false;clear();
+    pending=false;endQuiet();clear();
     // Select the correct pane and restore its scroll before revealing the room.
     if(!routed){
       routed=true;

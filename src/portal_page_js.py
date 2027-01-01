@@ -45,11 +45,11 @@ function retainedLocalFile(){
 }
 function localWatching(){return !!window.scLocalPreview?.active?.()||retainedLocalFile()}
 function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("queueAddDialog")?.open||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
-function reloadWithGrace(){
+function reloadWithGrace(samePane=false){
   window.scSaveDrafts?.(true);
   // Keep the current document visible until navigation actually starts.
   // The new document masks only a genuinely slow readiness wait.
-  try{sessionStorage.setItem("sc_silent_roll","1")}catch(_){}
+  try{if(samePane===true)sessionStorage.setItem("sc_same_pane","yes");sessionStorage.setItem("sc_silent_roll","1")}catch(_){}
   location.reload();
 }
 function flipForward(){
@@ -73,7 +73,7 @@ function rollSilently(){
     if(stalePage)return true;
     if(reloadBlocked())return false;
     rolled=true;
-    reloadWithGrace();return true;
+    reloadWithGrace(true);return true;
   };
   if(!tryRoll()){
     const watch=setInterval(()=>{if(tryRoll())clearInterval(watch)},1000);
@@ -1337,6 +1337,8 @@ function makeRoomEvents(env){
       if(source!==es)return;
       last=env.now();healthy=true;failures=0;
     });
+    // Said once, as an update closes the room: an expected gap, not a fault (#8352).
+    es.addEventListener("restarting",()=>{if(source===es)env.restarting?.()});
     es.onerror=()=>fail(es);
     watch=env.setInterval(()=>{if(source===es&&env.now()-last>30000)fail(es)},5000);
   }
@@ -1346,7 +1348,7 @@ const roomEvents=makeRoomEvents({
   EventSource:typeof EventSource==="function"?EventSource:null,
   apply:d=>applyStatus(d),
   canRun:()=>!!csrf&&!stalePage&&!document.hidden,
-  fallback:()=>scheduleRefresh(),
+  fallback:()=>scheduleRefresh(),restarting:()=>window.scHostRestarting?.(),
   setTimeout:(f,ms)=>setTimeout(f,ms),clearTimeout:id=>clearTimeout(id),
   setInterval:(f,ms)=>setInterval(f,ms),clearInterval:id=>clearInterval(id),
   now:()=>Date.now()

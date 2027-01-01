@@ -2,13 +2,15 @@
 import json
 import shutil
 import subprocess
+from http.client import HTTPConnection
+from types import SimpleNamespace
 
 import pytest
 
 import portal
 import portal_pane_builds
 import portal_page_js
-from test_portal import PortalRig
+from test_portal import PortalRig, login
 
 
 def test_pane_builds_are_stable_complete_and_ignore_script_and_style(monkeypatch):
@@ -49,6 +51,40 @@ def test_config_and_page_publish_the_same_fingerprints():
         rig.close()
 
 
+def test_every_answer_a_page_gets_first_after_a_restart_names_the_changed_panes():
+    """A restart ends every session, so a 401 is what tells an open page about the update (#8352)."""
+    rig = PortalRig()
+    try:
+        for path in ("/api/session", "/api/status", "/api/events", "/api/update"):
+            status, body, _ = rig.request("GET", path)
+            assert status == 401, (path, status)
+            assert json.loads(body)["pane_builds"] == portal_pane_builds.pane_builds(), path
+        _, _, cookie = login(rig)
+        status, body, _ = rig.request("GET", "/api/session", cookie=cookie)
+        assert status == 200 and json.loads(body)["pane_builds"] == portal_pane_builds.pane_builds()
+    finally:
+        rig.close()
+
+
+@pytest.mark.parametrize("state, told", [("restarting", True), ("current", False), (None, False)])
+def test_an_open_page_hears_that_an_update_closes_the_room_and_a_plain_stop_says_nothing(state, told):
+    rig = PortalRig()
+    connection = HTTPConnection("127.0.0.1", rig.port, timeout=10)
+    try:
+        _, _, cookie = login(rig)
+        rig.server.update_runner = SimpleNamespace(snapshot=lambda: {"state": state}) if state else None
+        connection.request("GET", "/api/events", headers={"Host": rig.host, "Cookie": cookie})
+        response = connection.getresponse()
+        assert response.status == 200
+        rig.server.stopping.set()
+        text = response.read().decode()
+        assert "event: state" in text
+        assert ("event: restarting" in text) is told
+    finally:
+        connection.close()
+        rig.close()
+
+
 HARNESS = r"""
 const assert = require("node:assert/strict");
 const PAGE_BUILD="old",CLIENT_SCHEMA=1;
@@ -66,7 +102,8 @@ const document={getElementById(id){
   return elements.get(id);
 }};
 const location={reload(){reloads++}};
-const sessionStorage={setItem:(k,v)=>{flag=k+"="+v},getItem:()=>null};
+const stored=new Map();
+const sessionStorage={setItem:(k,v)=>{flag=k+"="+v;stored.set(k,v)},getItem:()=>null};
 const window={scBootReady(){},scBootShow(){splashes++},scSaveDrafts(){saves++},scHasDrafts:()=>false};
 const roomEvents={stop(){}};
 function stopPlayhead(){}
@@ -91,6 +128,7 @@ assert.equal(reloads,1);assert.equal(saves,1);assert.equal(flag,"sc_silent_roll=
 assert.equal(splashes,0);assert.equal(stalePage,false);
 assert.equal(document.getElementById("updateNotice").hidden,true);
 assert.equal(reloadForChangedBuild(data),true);assert.equal(reloads,1); // once
+assert.equal(stored.get("sc_same_pane"),"yes"); // #8352: the next document does not cover the room
 """)
 
 
@@ -99,6 +137,7 @@ def test_changed_viewed_pane_or_core_keeps_the_notice():
 blade="audioPanel";
 assert.equal(reloadForChangedBuild({build:"new",client_schema:1,pane_builds:{"*":"c1",audioPanel:"CHANGED",videoPanel:"v1"}}),true);
 assert.equal(stalePage,true);assert.equal(flag,"sc_silent_roll=1");
+assert.equal(stored.has("sc_same_pane"),false); // a changed pane may still need the splash
 assert.equal(document.getElementById("updateNotice").hidden,true);
 """)
     _run_checked(r"""

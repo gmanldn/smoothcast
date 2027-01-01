@@ -915,6 +915,7 @@ input[type="file"]:disabled::file-selector-button{background:var(--button-disabl
 #scBoot strong{font-size:clamp(2rem,7vw,4rem);letter-spacing:-.045em}
 #scBoot span{color:var(--boot-text);font-size:clamp(1rem,3vw,1.45rem);max-width:min(90vw,42rem);margin-inline:auto;text-wrap:balance}
 html.sc-boot body>:not(#scBoot):not(script){visibility:hidden}
+html.sc-boot.sc-same-pane body>.app-bar{visibility:visible;pointer-events:none}
 html.sc-boot #scBoot{visibility:visible}
 #scBoot.sc-boot-fade{opacity:0;pointer-events:none;transition:opacity 150ms ease-out}
 #scBootHint{color:var(--boot-text);max-width:min(85vw,30rem);margin:var(--sc-space-lg) auto 0}
