@@ -453,6 +453,50 @@ def test_do_not_use_it_during_the_first_look_holds(app, home, held):   # noqa: F
     assert find()["state"] == "removed" and ix.Registry().read() == []
 
 
+def test_do_not_use_it_on_a_page_that_is_behind_takes_the_new_connection_away(app, home):   # noqa: F811
+    """The page still says "not answering" while the quick check has just connected it."""
+    write(home, 9)
+    assert find()["state"] == "stopped"
+    write(home, app.server_port)
+    pl.tick(False)
+    assert len(ix.Registry().read()) == 1
+    pl.change({"action": "ignore"})
+    assert ix.Registry().read() == []
+    pl.tick()
+    assert find()["state"] == "removed" and ix.Registry().read() == []
+
+
+@pytest.mark.parametrize("pressed", [False, True])
+def test_do_not_use_it_never_takes_away_one_the_host_typed(app, home, pressed):   # noqa: F811
+    done = pl.change({"action": "save", "kind": "prowlarr", "address": app.url, "key": KEY})
+    write(home, app.server_port)
+    if pressed:   # Connect on a changed address does not make it ours
+        rename(done["id"], "http://localhost:9")
+        find()
+        pl.change({"action": "connect"})
+    find()
+    pl.change({"action": "ignore"})
+    assert [one.id for one in ix.Registry().read()] == [done["id"]]
+
+
+def test_a_decision_just_before_a_typed_key_is_tried_holds(app, home, monkeypatch):   # noqa: F811
+    open_login(app, monkeypatch)
+    assert find()["state"] == "key"
+    plain = pl._lock
+
+    class Gate:   # the host sends it away after Connect was noted and before the key is tried
+        def __enter__(self):
+            plain.acquire()
+            pl.change({"action": "ignore"})
+
+        def __exit__(self, *_):
+            plain.release()
+    monkeypatch.setattr(pl, "_lock", Gate())
+    pl.change({"action": "connect", "key": KEY})
+    monkeypatch.setattr(pl, "_lock", plain)
+    assert ix.Registry().read() == [] and pl.snapshot()["local"]["state"] == "removed"
+
+
 # ---------------------------------------------------------------- the host's own address is theirs
 
 def test_an_address_the_host_changed_is_not_written_back(app, home, monkeypatch):   # noqa: F811
@@ -470,7 +514,16 @@ def test_an_address_the_host_changed_is_not_written_back(app, home, monkeypatch)
     assert (entry.name, entry.address.text, entry.key) == ("Mine", typed, KEY)
 
 
-def test_a_typed_address_that_stops_working_is_only_changed_on_a_press(app, home):   # noqa: F811
+def test_a_stopped_one_typed_at_another_address_here_is_not_called_moved(app, home):   # noqa: F811
+    done = connect(app.url)
+    rename(done["id"], "http://127.0.0.1:9/other")
+    write(home, 9)
+    local = find()
+    assert (local["state"], local["step"]) == ("stopped", "Start Prowlarr. Then press Check again.")
+
+
+def test_a_typed_address_that_stops_working_is_only_changed_on_a_press(app, home, monkeypatch):   # noqa: F811
+    open_login(app, monkeypatch)
     done = pl.change({"action": "save", "kind": "prowlarr", "address": app.url, "key": KEY})
     rename(done["id"], "http://localhost:9")
     write(home, app.server_port)
@@ -680,7 +733,7 @@ def test_no_key_address_or_site_reaches_a_guest_a_log_or_an_export(app, home, ri
     write(home, app.server_port)
     find()
     token, csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
-    for action in ("find", "connect"):
+    for action in ("find", "connect", "ignore"):
         assert rig.request("POST", "/api/settings/magnets", {"indexer": {"action": action}}, cookie=f"sc_portal_session={token}",
                            csrf=csrf, origin=f"http://{rig.host}")[0] == 403
     told = [json.dumps(decode(rig.request("GET", route, cookie=f"sc_portal_session={token}")[1]))

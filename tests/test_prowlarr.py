@@ -68,6 +68,20 @@ def connect(address, key=KEY, **extra):
     return ix.change({"action": "save", "kind": "prowlarr", "address": address, "key": key, **extra})
 
 
+def test_one_site_saved_on_its_own_is_not_asked_a_second_time(app):
+    """The same site, as "another app" and through its Prowlarr, known by the key, port and path."""
+    connect(app.url)
+    [whole] = ix.Registry().read()
+    first = whole.sites[0]
+    alone = ix.replace(whole, id="a" * len(whole.id), kind="other", sites=(ix.replace(first, id=0),),
+                       address=torznab.parse_address(f"http://127.0.0.1:{app.server_port}/{first.id}"))
+    asked = lambda *entries: [(one.entry.kind, one.site.name) for one in ix.targets(list(entries))]   # noqa: E731
+    assert asked(alone, whole) == asked(whole)
+    unticked = ix.replace(whole, sites=(ix.replace(first, on=False), *whole.sites[1:]))
+    assert asked(alone, unticked)[0] == ("other", first.name)          # not ticked there, so still asked here
+    assert asked(ix.replace(alone, key="another"), whole)[0][0] == "other"
+
+
 # ---------------------------------------------------------------- the link a person has
 
 @pytest.mark.parametrize("typed,base,only", [
