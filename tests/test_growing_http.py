@@ -656,3 +656,55 @@ def test_verified_sparse_http_simultaneous_readers_wake_independently():
         assert results == {"a": data[4:8], "b": data[8:12]}
     finally:
         srv.close()
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_admitted_near_tail_index_fetches_without_waiting_for_sequential_upload(tmp_path, changed):
+    from growing_http import PartialFile
+    from growing_file import Stalled
+
+    path = tmp_path / "near.partial"
+    path.write_bytes(b"head")
+    condition = threading.Condition() if changed else None
+    source = PartialFile(path, 100, lambda: (4, time.time()), changed=condition)
+    source.index_bounds = (80, 92)
+    calls = []
+
+    class Index:
+        live = True
+
+        def is_serving(self):
+            return self.live
+
+        def serving(self):
+            return self.live
+
+        def read(self, pos, n, **kwargs):
+            calls.append((pos, n))
+            return b"i" * n
+
+    source.index = Index()
+    assert source.read(80, 100, wait=0) == b"i" * 12
+    assert source.read(0, 4, wait=0) == b"head"
+    for pos in (4, 79, 92):
+        with pytest.raises(Stalled):
+            source.read(pos, 1, wait=0)
+    source.index.live = False
+    with pytest.raises(Stalled):
+        source.read(80, 1, wait=0)
+    assert calls == [(80, 12)]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_cancelled_near_tail_source_never_requests_browser_bytes(tmp_path, changed):
+    from growing_http import PartialFile
+    from growing_file import Cancelled
+
+    path = tmp_path / "cancelled.partial"
+    path.write_bytes(b"head")
+    condition = threading.Condition() if changed else None
+    source = PartialFile(path, 100, lambda: (4, time.time()), lambda: True, changed=condition)
+    source.index_bounds = (80, 92)
+    source.index = object()
+    with pytest.raises(Cancelled):
+        source.read(80, 8, wait=0)
