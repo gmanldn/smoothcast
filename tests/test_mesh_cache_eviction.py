@@ -30,9 +30,11 @@ SIZE = 1000
 
 @pytest.fixture(autouse=True)
 def no_claims():
-    house_evict._claims.clear()
+    for state in (house_evict._claims, house_evict._unreadable, house_evict._replaced):
+        state.clear()
     yield
-    house_evict._claims.clear()
+    for state in (house_evict._claims, house_evict._unreadable, house_evict._replaced):
+        state.clear()
 
 
 @pytest.fixture
@@ -266,3 +268,105 @@ def test_a_copy_whose_contents_differ_is_still_removed(tmp_path):
     path.write_bytes(b"x")
     assert hf.cached(tmp_path, "qh:" + "a" * 32, ".mkv") is None
     assert not path.exists()
+
+
+@pytest.fixture
+def broken_copy(tmp_path, monkeypatch):
+    """A saved copy the disk refuses to read, a peer that has the film, and a clock."""
+    key = "qh:" + "a" * 32
+    mesh = object.__new__(mesh_library.MeshLibrary)
+    mesh._budget, mesh._cache_over = None, False
+    source = {"origin": "peer", "url": "http://127.0.0.1:9/", "name": "Study PC", "suffix": ".mkv"}
+    mesh.remote_sources = lambda _key: [source, {**source, "origin": "other", "name": "Attic PC"}]
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setattr(mesh_library.cache_policy, "configured_mesh_cache_bytes", lambda: 10 * SIZE)
+    mesh.cache_dir.mkdir(parents=True)
+    path = hf.cache_path(mesh.cache_dir, key, ".mkv")
+    path.write_bytes(b"old")
+    state = SimpleNamespace(path=path, now=100.0, held=set(), bad={b"old"}, copies=0)
+    monkeypatch.setattr(house_evict.time, "monotonic", lambda: state.now)
+
+    def quick_hash(target):
+        if Path(target).read_bytes() in state.bad:
+            raise OSError(5, "Input/output error")
+        return key
+    monkeypatch.setattr(hf.fingerprint, "quick_hash", quick_hash)
+
+    def fetch(url, key, dest_dir, **kw):
+        found = hf.cached(dest_dir, key, kw["suffix"])  # the real check; only the network part is faked
+        if found is None:
+            state.copies += 1
+            path.write_bytes(b"new")
+            found = path
+        return found
+    monkeypatch.setattr(hf, "fetch", fetch)
+
+    def ask(wait=60.0):
+        state.now += wait
+        return mesh.fetch_remote(key, source, keep=lambda: state.held)
+    state.ask = ask
+    return state
+
+
+def _refused(state, words, **kw):
+    with pytest.raises(hf.FetchError, match=words) as failure:
+        state.ask(**kw)
+    assert not isinstance(failure.value, hf.Interrupted)  # the room must not retry it by itself
+
+
+def test_a_copy_that_stays_unreadable_is_replaced_on_the_third_request(broken_copy):
+    for _ in range(2):
+        _refused(broken_copy, "Try again in a moment")
+        assert broken_copy.path.read_bytes() == b"old"
+    assert broken_copy.ask().read_bytes() == b"new"
+    assert broken_copy.copies == 1
+
+
+def test_quick_presses_or_a_good_read_do_not_replace_a_copy(broken_copy):
+    for _ in range(5):
+        _refused(broken_copy, "Try again in a moment", wait=0.1)
+    _refused(broken_copy, "Try again in a moment")
+    broken_copy.bad.clear()
+    assert broken_copy.ask().read_bytes() == b"old"  # it reads again: earlier trouble is forgotten
+    broken_copy.bad.add(b"old")
+    _refused(broken_copy, "Try again in a moment")
+    assert broken_copy.copies == 0
+
+
+@pytest.mark.parametrize("held,words", [("path", "still playing or in Up Next"), (None, "can't tell yet")])
+def test_an_unreadable_copy_in_use_or_perhaps_in_use_is_never_removed(broken_copy, held, words):
+    broken_copy.held = {str(broken_copy.path)} if held else None
+    for _ in range(2):
+        _refused(broken_copy, "Try again in a moment")
+    for _ in range(3):
+        _refused(broken_copy, words)
+    assert broken_copy.path.read_bytes() == b"old" and broken_copy.copies == 0
+    broken_copy.held = set()
+    assert broken_copy.ask().read_bytes() == b"new"
+
+
+def test_a_failing_disk_is_named_and_the_film_is_not_copied_over_and_over(broken_copy):
+    for _ in range(2):
+        _refused(broken_copy, "Try again in a moment")
+    broken_copy.ask()
+    broken_copy.bad.add(b"new")
+    for _ in range(4):
+        _refused(broken_copy, "disk that keeps these copies may be failing")
+    assert broken_copy.copies == 1 and broken_copy.path.exists()
+
+
+def test_a_disk_that_refuses_the_copy_is_named_and_not_waited_for(tmp_path, monkeypatch):
+    class Conn:
+        def __init__(self, *a, **k): pass
+        def request(self, *a, **k): pass
+        def close(self): pass
+        def getresponse(self):
+            return SimpleNamespace(status=200, read=lambda n: b"x" * n,
+                                   getheader=lambda name, default=None: "10" if name == "Content-Length" else default)
+
+    def disk_usage(_directory):
+        raise OSError(5, "Input/output error")
+    monkeypatch.setattr(hf.shutil, "disk_usage", disk_usage)
+    with pytest.raises(hf.FetchError, match="disk that keeps copies") as failure:
+        hf.fetch("http://127.0.0.1:9/", "qh:" + "a" * 32, tmp_path, suffix=".mkv", connect=Conn)
+    assert not isinstance(failure.value, hf.Interrupted)
