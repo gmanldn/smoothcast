@@ -108,8 +108,6 @@ CSS += r"""
 # Source URL is revealed on demand inside the existing row inspector, not in the compact row.
 CSS += r"""
 #queuePanel #queue .queue-watch-links{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-xs);min-width:0;overflow:hidden}
-/* Beside the facts, not below: a row that opens much taller moves its own middle off the bar that is dragged. */
-@media(min-width:900px){#queuePanel #queue>.queue-item>.queue-row-inspect.with-tools{grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:var(--sc-space-sm)}}
 #queuePanel #queue .queue-watch-link{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 """
 
