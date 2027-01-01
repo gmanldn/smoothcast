@@ -256,8 +256,11 @@ def test_a_refused_probe_names_ubuntus_namespace_limit_only_when_it_is_on(monkey
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux") or os.geteuid() == 0, reason="unprivileged Linux launcher")
-def test_a_killed_peer_launcher_leaves_no_folder_and_no_process(peer, tmp_path):
-    """The real launcher and firewall; only the network helper is a stand-in, so no traffic (#10331)."""
+@pytest.mark.parametrize("killed", ["launcher", "app"])
+def test_a_killed_peer_launcher_leaves_no_folder_and_no_process(peer, tmp_path, killed):
+    """The real launcher and firewall; only the network helper is a stand-in, so no traffic (#10331).
+
+    A killed app stops nothing itself: the launcher must see that nobody reads its output (#10498)."""
     search = os.pathsep.join((os.environ.get("PATH") or os.defpath, *peer.ADMIN_DIRS))
     needed = [name for name in peer.REQUIRED if name != "slirp4netns"]
     if not all(shutil.which(name, path=search) for name in needed):
@@ -286,9 +289,13 @@ def test_a_killed_peer_launcher_leaves_no_folder_and_no_process(peer, tmp_path):
         assert (stage / "started").exists(), launcher.poll()
         assert (stage / "started").read_text() == f"nameserver {peer.DNS}\noptions timeout:2 attempts:2\n"
         assert list(temporary.iterdir()) == [], "nothing to remove exists while the tool runs"
+        if killed == "app":
+            launcher.stdout.close()
+            assert launcher.wait(timeout=10) != 0
     finally:
-        os.killpg(launcher.pid, signal.SIGKILL)
-        output = launcher.communicate(timeout=10)[0]
+        if launcher.poll() is None:
+            os.killpg(launcher.pid, signal.SIGKILL)
+        output = None if launcher.stdout.closed else launcher.communicate(timeout=10)[0]
     assert list(temporary.iterdir()) == [], output
     limit = time.monotonic() + 5
     while (probe._tagged(tag) or probe._tagged(str(helper))) and time.monotonic() < limit:

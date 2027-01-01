@@ -217,8 +217,13 @@ def run(argv, tools, staging, resolver, networks):
         close(net_r)
         os.write(gate_w, b"1")
         close(gate_w)
+        # An app that is killed cannot stop its download. The reader of our output goes with it, so look at that.
+        reader = select.poll()
+        reader.register(1, 0)
         # A vanished network helper is a failure, not a successful worker run.
         while child.poll() is None:
+            if reader.poll(0):
+                raise RuntimeError("the app that started this worker is gone")
             if network.poll() is not None:
                 raise RuntimeError("peer network helper exited")
             try:

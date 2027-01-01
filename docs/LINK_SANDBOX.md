@@ -326,7 +326,9 @@ CVE-2026-41163.
 ### Proof required on every change
 
 On hosted 24.04 and 26.04 with the setting at 1: both launchers qualified, the
-local-file step, and a controlled swarm download through the queue. Refusals to show:
+local-file step, and a controlled swarm download through the queue. The same download is also
+cancelled, cut off by a normal stop and by a killed app, and left by its only seeder: no process
+or helper slot may stay, and Retry or a new request must finish it. Refusals to show:
 unlisted mode and tool, every call that is not the app's (a hook, a settings file, a shortened
 option, an option hidden in a value), Python start-up files, hostile environment, extra descriptors, replaced, linked or writable
 files, unsuitable start folders, a traced start, `no_new_privs`, a root caller, a caller in another
