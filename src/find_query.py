@@ -188,7 +188,8 @@ def work_order(rows, query: str = ""):
     """Sort key for recognised works (#9016): unreleased last, then title match,
     then the better-known film (Wikidata sitelinks, where the reply carried them).
     Music lists declared copies last and earlier releases first (#9188): a cover
-    never predates its original. Other kinds list newest first."""
+    never predates its original. Books come before audiobooks that have no book
+    here (#10604). Other kinds list newest first."""
     known: dict[tuple[str, object], int] = {}
     for row in rows:
         if isinstance(row, dict) and type(row.get("sitelinks")) is int and isinstance(row.get("title"), str):
@@ -201,8 +202,8 @@ def work_order(rows, query: str = ""):
         music = work["kind"] == "music"
         copy = music and copy_of_another(query, work["title"], work.get("artist") or "")
         released = work.get("year", 9999) if music else -work.get("year", 0)
-        return (work.get("unreleased", False), copy, -work["match_rank"], -links, released,
-                title, _normal(work.get("artist") or work.get("author")), work.get("identity_id", ""))
+        return (work.get("unreleased", False), copy or work.get("format") == "audiobook", -work["match_rank"],
+                -links, released, title, _normal(work.get("artist") or work.get("author")), work.get("identity_id", ""))
 
     return key
 

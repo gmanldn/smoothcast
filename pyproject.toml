@@ -247,6 +247,7 @@ py-modules = [
     "find_availability",
     "find_availability_tmdb",
     "find_classify",
+    "find_editions",
     "find_extras",
     "find_extras_view",
     "find_film_tmdb",
