@@ -68,8 +68,8 @@ def screen(tmp_path, song):
                 status, answer = rig.json("POST", f"/api/screens/{here}/command", order, cookie=cookie, csrf=csrf)
                 assert status in (200, 202), answer
 
-            def play(name="One.mp3", words=False):
-                item = rig.add(name, song)
+            def play(name="One.mp3", words=False, data=song):
+                item = rig.add(name, data)
                 (tmp_path / name).with_suffix(".lrc").write_text(WORDS)
                 command(action="play", item=item)
                 page.wait_for_function("name=>current?.title===name&&video.currentTime>0", arg=name)
@@ -144,6 +144,69 @@ def test_words_and_sound_agree_after_a_jump_in_an_mp3(screen):
     assert screen.locator("#songKey").text_content() == "Own key"
     in_place(screen)
     screen.evaluate("video.currentTime=9")
+    in_place(screen)
+
+
+SINGER = """()=>{     // how loud the steps and the singer's one high note are, in dB
+  const context=new AudioContext(),meter=context.createAnalyser(),bins=new Float32Array(4096);meter.fftSize=8192;meter.smoothingTimeConstant=0;
+  context.createMediaStreamSource(scSound.element().captureStream()).connect(meter);
+  return new Promise(done=>setTimeout(()=>{
+    meter.getFloatFrequencyData(bins);const step=context.sampleRate/8192,most=(from,to)=>Math.max(...bins.slice(Math.round(from/step),Math.round(to/step)));
+    done({steps:most(100,1000),singer:most(1900,2100)});context.close()},700));
+}"""
+
+
+@pytest.fixture(scope="module")
+def sung(tmp_path_factory):
+    """A song with a singer, its music alone that starts 20 ms later, and music of another song."""
+    folder = tmp_path_factory.mktemp("sung")
+    steps = ".25*sin(2*PI*(110+20*floor(t))*t)+if(lt(mod(t\\,5)\\,.5)\\,.2*(random(0)-.5))"
+    made = {}
+    for name, sound, more in (("song.mp3", steps + "+.15*sin(2*PI*2000*t)", ()), ("music.m4a", steps, ("-af", "adelay=20:all=1")),
+                              ("other.m4a", ".3*(random(1)-.5)", ())):
+        subprocess.run([media_tools.resolve_media_tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", f"aevalsrc={sound}:s=48000:d=40", *more,
+                        "-ac", "2", str(folder / name)], check=True, timeout=60)
+        made[name] = (folder / name).read_bytes()
+    return made
+
+
+def with_music(page, sung, name):
+    def lyrics(route):
+        answer = route.fetch()
+        route.fulfill(response=answer, json={**answer.json(), "music": True})
+
+    page.route("**/lyrics?*", lyrics)
+    page.route("**/music?*", lambda route: route.fulfill(status=200, body=sung[name], content_type="audio/mp4", headers={"Content-Length": str(len(sung[name]))}))
+    page.play("Sung.mp3", words=True, data=sung["song.mp3"])
+
+
+def test_the_recorded_singer_gets_quieter_and_the_music_stays(screen, sung):
+    with_music(screen, sung, "music.m4a")
+    screen.evaluate("video.currentTime=20.2")
+    screen.wait_for_function("()=>scSound.element()!==video")
+    before = screen.evaluate(SINGER)
+    for left in (60, 0):
+        screen.command(action="karaoke", value={"voice": left})
+        screen.wait_for_function("left=>scSound.element().voice===left", arg=left)
+        assert screen.locator("#songVoice").text_content() == f"Singer {left} %"
+        screen.evaluate("video.currentTime=20.2")
+        now = screen.evaluate(SINGER)
+        assert abs(now["steps"] - before["steps"]) < 3, (before, now)       # both recordings fit: nothing cancels
+        assert -7 < now["singer"] - before["singer"] < -2 if left else now["singer"] - before["singer"] < -25, (before, now)
+    screen.locator("#songHigher").click()       # together with another key
+    screen.wait_for_function("()=>scSound.element().voice===0&&globalThis.scSongKey===1")
+    in_place(screen)
+    screen.play("Next.mp3")
+    assert screen.evaluate("[scSound.voice(),scSound.singer()]") == [100, False]
+
+
+def test_music_that_does_not_fit_leaves_the_singer_and_the_key_still_works(screen, sung):
+    with_music(screen, sung, "other.m4a")
+    screen.locator("#songQuieter").click()
+    screen.locator("#songNote", has_text="so the singer stays").wait_for()
+    assert not screen.locator("#songSinger").is_visible()
+    screen.locator("#songHigher").click()
+    screen.in_key(1)
     in_place(screen)
 
 

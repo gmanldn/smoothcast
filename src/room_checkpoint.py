@@ -13,6 +13,7 @@ from typing import Iterable, Mapping
 
 import cache_privacy
 import native_youtube
+import server_films
 
 
 SCHEMA_VERSION = 1
@@ -162,6 +163,13 @@ def load_checkpoint(path: Path, journal=None) -> LoadResult:
                 or len(value) > MAX_PATH_CHARS or "\x00" in value
                 or not Path(value).is_absolute()):
             unavailable += 1
+            continue
+        if server_films.parts(value) is not None:      # no file here by design; the server is asked when it plays
+            if value not in seen:
+                seen.add(value)
+                restored.append(value)
+                if value in names:
+                    restored_names[value] = names[value]
             continue
         try:
             media = Path(value)

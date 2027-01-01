@@ -195,8 +195,11 @@ def _save_playlist(w, folder: object, name: object) -> str:
     """Write the queue as an .m3u under an allowed folder; never replaces an existing file."""
     import playlist_control
     import portal_host_folders
-    if not w.queue:
-        raise PlaybackChoiceError("The queue is empty.")
+    import server_films
+    items = [item for item in w.queue if server_films.parts(item) is None]
+    if not items:
+        raise PlaybackChoiceError("A playlist cannot hold films from the home's media server." if w.queue
+                                  else "The queue is empty.")
     if (not isinstance(name, str) or not name or len(name) > 120 or "/" in name or "\\" in name
             or "\0" in name or name.startswith(".")):
         raise PlaybackChoiceError("Use a plain file name such as smoothcast_playlist.m3u.")
@@ -210,7 +213,7 @@ def _save_playlist(w, folder: object, name: object) -> str:
     if target.exists():
         raise PlaybackChoiceError(f"{name} already exists there; choose another name.")
     try:
-        playlist_control.save_playlist(target, list(w.queue))
+        playlist_control.save_playlist(target, items)
     except playlist_control.PlaylistError as exc:
         raise PlaybackChoiceError(str(exc)) from exc
     except OSError as exc:

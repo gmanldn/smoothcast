@@ -382,6 +382,7 @@ def test_a_page_is_told_when_a_conversion_leaves_nothing_to_read_with(desk, monk
     assert why() == ""  # a slow computer, but nothing is being converted
     monkeypatch.setattr(portal_media, "converting", {1})
     settle(lambda: why() == transcript_queue.BUSY)
+    assert desk.reader.view(desk.films[0])["slow"] is True
     say(desk.children[0], 1.0, "on it goes")
     settle(lambda: why() == "")
     assert "pos -1000" not in desk.children[0].stdin.getvalue()  # it was never told to stand still

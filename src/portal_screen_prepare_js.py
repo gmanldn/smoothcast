@@ -44,7 +44,7 @@ PREPARE_JS = r"""// #10196: lyrics from the SmoothCast computer, by exact record
     reading:"This file could not be read in time. Try again.",
     unusable:"The lyric file beside this song is unusable. Choose another LRC file."};
   function show(result){
-    const doc=result.document;
+    const doc=result.document;globalThis.scSound?.setMusic(result.music===true);
     if(result.state!=="candidate"||!doc){say(nothing[result.state]||nothing.missing);return}
     globalThis.scKaraokeLoad(doc,result.delay||0,described(doc,result.delay));
     kept=result.revision||"";

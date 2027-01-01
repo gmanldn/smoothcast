@@ -12,6 +12,7 @@ import error_log
 import headless_discovery
 from headless_portal_metadata import HeadlessMetadataMixin
 import portal_cover
+import server_films
 import task_runtime
 import native_youtube
 from web_scrub_preview import Source
@@ -222,7 +223,8 @@ class HeadlessPreviewMixin(HeadlessMetadataMixin):
         if crawler is None or self._closing:
             return
         try:
-            seen = (tuple(item for item in self.queue if native_youtube.video_id(item) is None),
+            seen = (tuple(item for item in self.queue
+                          if native_youtube.video_id(item) is None and server_films.parts(item) is None),
                     None if native_youtube.video_id(self.now_playing) else self.now_playing)
             if seen != self._crawl_last:
                 self._crawl_last = seen

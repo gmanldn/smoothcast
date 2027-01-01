@@ -128,6 +128,7 @@ def test_everybody_is_told_why_the_key_stays_but_never_in_a_guests_own_words():
     assert told("long", can=("speed", "key")) is None       # it can after all
     for strange in ("Send me money", "", None, 7, ["long"], {"long": 1}):
         assert told(strange) is None
+    assert told("singer") is None and screen.public(0)["karaoke"]["voice_note"].startswith("The music without the singer")
     told("sound")
     registry.command(screen.id, "stop")
     assert screen.karaoke.why == ""

@@ -1,4 +1,4 @@
-"""Films from a Jellyfin or Emby server the home already runs, through a real room (#493)."""
+"""Films from a Jellyfin, Emby or Plex server the home already runs, through a real room (#493)."""
 import json
 import logging
 import os
@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import media_servers
 import media_servers_http as web
 import task_runtime
-from media_servers_fake import JPEG, PASSWORD, FakeServer, until
+from media_servers_fake import JPEG, PASSWORD, FakePlex, FakeServer, until
 from test_portal import PortalRig, login
 
 TOKEN = "recorded-token-1"
@@ -397,3 +397,104 @@ def test_a_changed_password_asks_the_host_to_sign_in_again(room, jellyfin):
     assert room.connect(jellyfin)[1]["servers"][0]["id"] == server   # the same server, not a second one
     until(lambda: jellyfin.signed_out)                               # and the first sign-in is not left behind
     assert room.films(list="latest")[0]["films"]
+
+
+# -- Plex --------------------------------------------------------------------------------------------
+@pytest.fixture
+def plex():
+    made = FakePlex()
+    yield made
+    made.close()
+
+
+def join(room, plex, **more):
+    return room.ask("/api/settings/servers", {"op": "add", "address": plex.address, **plex.signing_in, **more}, room.host)
+
+
+@pytest.mark.parametrize("lets_in", [False, True])
+def test_a_plex_server_is_connected_with_a_token_or_lets_the_room_in(room, plex, lets_in):
+    plex.lets_in = lets_in
+    status, answer = join(room, plex)
+    (row,) = answer["servers"]
+    assert status == 200 and (row["name"], row["kind"], row["address"]) == ("Home films", "plex", "http://" + plex.address)
+    assert all(headers.get("X-Plex-Token", "") == ("" if lets_in or path == "/identity" else plex.TOKEN)
+               and plex.TOKEN not in str(query) for _m, path, query, headers, _b in plex.asked)
+    assert plex.TOKEN not in str(answer)
+
+
+def test_a_plex_token_that_is_wrong_missing_or_no_token_connects_nothing(room, plex):
+    for token, said in (("another", "did not accept"), ("", "wants a token"), ("a\nb", "not a Plex token"), (7, "Paste")):
+        status, answer = join(room, plex, password=token)
+        assert status == 400 and said in answer["error"]
+    assert room.fresh().servers() == []
+
+
+@pytest.mark.parametrize("asked", ["plex as jellyfin", "jellyfin as plex"])
+def test_the_wrong_kind_of_server_connects_nothing(room, plex, jellyfin, asked):
+    if asked == "plex as jellyfin":
+        status, answer = room.ask("/api/settings/servers", {"op": "add", "address": plex.address, "name": "host",
+                                                            "password": PASSWORD}, room.host)
+    else:
+        status, answer = join(room, plex, address=jellyfin.address)
+    assert status == 502 and "Plex" in answer["error"] and room.fresh().servers() == []
+
+
+def test_a_guest_finds_and_lists_what_plex_has(room, plex):
+    server = join(room, plex)[1]["servers"][0]["id"]
+    (part,) = room.films(list="latest")
+    assert [film["title"] for film in part["films"]][:4] == ["Amélie Près", "Sample Film", "Sample Film", "Tears of Steel"]
+    (part,) = room.films(list="unfinished")
+    assert [(film["title"], film["position"], film["show"]) for film in part["films"]] == [
+        ("Episode 1", 70, "Test Show"), ("Amélie Près", 300, "")]
+    (part,) = room.films(list="everything")
+    show = part["films"][-1]
+    assert (show["kind"], show["title"], part["more"]) == ("show", "Test Show", False)
+    (part,) = room.films(server=server, show=show["id"])
+    assert [(film["show"], film["season"], film["episode"]) for film in part["films"]] == [
+        ("Test Show", 1, number) for number in (1, 2, 3)]
+    (part,) = room.films(q="steel")
+    assert [(film["title"], film["year"], round(film["duration"])) for film in part["films"]] == [("Tears of Steel", 2012, 734)]
+    assert room.films(q="steel", offset=12)[0]["films"] == []
+
+
+def test_a_long_plex_list_comes_in_pages(room, plex, monkeypatch):
+    join(room, plex)
+    monkeypatch.setattr(media_servers, "PAGE", 4)
+    pages = [room.films(list="everything", offset=offset)[0] for offset in (0, 4, 8)]
+    assert [(len(page["films"]), page["more"]) for page in pages] == [(4, True), (4, True), (1, False)]
+
+
+def test_a_plex_picture_comes_through_the_room(room, plex):
+    server = join(room, plex)[1]["servers"][0]["id"]
+    status, raw, headers = room.poster(server, plex.film)
+    assert (status, raw, headers["Content-Type"]) == (200, JPEG, "image/jpeg")
+    assert room.poster(server, "onDeck")[0] == 400
+    assert plex.TOKEN not in json.dumps([query for _m, _p, query, _h, _b in plex.asked])
+
+
+def test_plex_has_no_apps_to_send_a_film_to(room, plex):
+    server = join(room, plex)[1]["servers"][0]["id"]
+    assert room.ask("/api/servers/players", {"server": server}) == (200, {"ok": True, "players": []})
+    status, answer = room.ask("/api/servers/play", {"server": server, "film": plex.film, "player": "tv"})
+    assert status == 409 and not plex.heard()
+
+
+def test_a_plex_film_in_two_files_or_of_an_unknown_kind_is_refused(room, plex, monkeypatch):
+    server = join(room, plex)[1]["servers"][0]["id"]
+    first = plex.row["Media"][0]
+    odd = [{**first, "Part": first["Part"] * 2}, {**first, "Part": [{**first["Part"][0], "container": "iso"}]},
+           {**first, "Part": [{**first["Part"][0], "key": "/library/sections"}]}, {"Part": None}, None]
+    monkeypatch.setitem(plex.row, "Media", odd)
+    status, answer = room.ask("/api/servers/queue", {"server": server, "film": plex.film})
+    assert status == 415 and "Plex app" in answer["error"]
+    monkeypatch.setitem(plex.row, "Media", [*odd, first])     # another version of it is one good file
+    copy = room.service.copy(server, plex.film)
+    assert copy.part == plex.film_path and copy.suffix == ".mov"
+
+
+def test_removing_a_plex_server_leaves_the_hosts_own_sign_in_alone(room, plex):
+    server = join(room, plex)[1]["servers"][0]["id"]
+    before = len(plex.asked)
+    assert room.ask("/api/settings/servers", {"op": "remove", "server": server}, room.host)[1]["servers"] == []
+    room.runtime.shutdown()
+    assert len(plex.asked) == before and plex.TOKEN not in room.path.read_text()
