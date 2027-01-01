@@ -71,14 +71,15 @@ def _serve(port: int, change: str, host: bool) -> None:
     import config_persistence
     import portal
     import portal_audio_panel
-    import portal_survey_panel
+    import portal_network_panel
     import portal_video_panel
     from browser_journeys import Room
 
     config_persistence.load_config = lambda: {}
-    panel = {"audio": portal_audio_panel, "video": portal_video_panel, "shared": portal_survey_panel}.get(change)
+    panel = {"audio": portal_audio_panel, "video": portal_video_panel, "shared": portal_network_panel}.get(change)
     if panel is not None:
         markup = panel.panel_html()
+        assert "</section>" in markup, f"{change} would not change"
         panel.panel_html = lambda: markup.replace("</section>", "<p>New in this version</p></section>", 1)
     server = portal._PortalHTTPServer
     portal._PortalHTTPServer = lambda address, *rest, **kw: server((address[0], port), *rest, **kw)

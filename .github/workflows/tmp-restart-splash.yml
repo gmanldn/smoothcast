@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [develop, branch, with-10784]
+        side: [branch, with-10784]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -32,18 +32,5 @@ jobs:
           python -m pip install -e . 'pytest>=8,<10' 'hypothesis>=6,<7' playwright pillow 'ruff==0.16.9'
           python -m playwright install --with-deps chromium
           python scripts/ci/ensure_ffmpeg.py || sudo apt-get install -y -q ffmpeg
-      - name: The layout test five times
-        if: always()
-        run: |
-          set +e
-          T=tests/test_portal_live_first_paint.py::test_browser_live_renders_snapshot_then_reconciles_without_layout_shift
-          for round in 1 2 3 4 5; do python -m pytest -q -rA -p no:cacheprovider $T 2>&1 | grep -E "^(PASSED|FAILED|SKIPPED)"; done
-          true
-      - name: Restarts
-        if: always() && matrix.side != 'develop'
-        run: python -m pytest -v -rA -p no:cacheprovider tests/test_major_browser_journeys_restart_splash.py
-      - name: Updates and page script
-        if: always() && matrix.side != 'develop'
-        run: |
-          ruff check src tests
-          python -m pytest -q -rs -p no:cacheprovider tests/test_portal_silent_roll.py tests/test_room_events_client.py tests/test_major_browser_journeys_update.py tests/test_major_browser_journeys_update_reload.py tests/test_major_browser_journeys_update_search.py tests/test_major_browser_journeys_find_refresh.py
+      - name: The pane on screen changes
+        run: python -m pytest -v -rA -p no:cacheprovider tests/test_major_browser_journeys_restart_splash.py -k pane_on_screen
