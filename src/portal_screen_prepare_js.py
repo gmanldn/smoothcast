@@ -67,7 +67,7 @@ PREPARE_JS = r"""// #10196: lyrics from the SmoothCast computer, by exact record
   // Making the lyrics: the panel follows one song; asking is cheap and stops when nothing happens.
   const open=$("karaokePrepare"),panel=$("karaokeWork"),work=$("karaokeWorkText"),bar=$("karaokeWorkBar"),
     go=$("karaokeWorkGo"),queue=$("karaokeWorkQueue"),stop=$("karaokeWorkStop"),place="/api/screens/preparation";
-  let asking=null,followed="",going="",turn=0;
+  let asking=null,followed="",going="",turn=0,begun=null;
   const steps={identify:"Reading the song file",memory:"Waiting until the computer has enough free memory",turn:"Waiting for other listening work on this computer",
     voice:"Taking the voice out of the music",melody:"Following the melody",words:"Listening for the words",
     timing:"Finding when each word is sung"};
@@ -124,6 +124,8 @@ PREPARE_JS = r"""// #10196: lyrics from the SmoothCast computer, by exact record
     if(!panel.hidden){work.textContent="Asking the SmoothCast computer…";ask()}
   });
   for(const el of [go,queue,stop])el.addEventListener("click",event=>{event.stopPropagation();const op=el.dataset.op;el.hidden=true;ask({op})});
-  video.addEventListener("loadedmetadata",()=>{const item=current?current.item:"";if(item!==followed){followed=item;going="";if(!panel.hidden)ask()}});
+  video.addEventListener("loadedmetadata",()=>{const item=current?current.item:"";if(item!==followed){followed=item;going="";if(!panel.hidden)ask()}
+    // The order says that this song was made ready: its words come unasked, once each time it is played.
+    if(current!==begun){begun=current;if(current?.sung&&!finding&&$("karaokeControls").hidden)find.click()}});
 })();
 """
