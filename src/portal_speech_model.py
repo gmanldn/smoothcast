@@ -9,7 +9,7 @@ import speech_models
 NO_ENGINE = "Install the speech engine first, in the transcript of a film."
 
 _PANEL = """<div id="speechModel" style="grid-column:1/-1"><p id="speechModelStatus" class="field-hint" role="status"></p>
-<div class="actions"><button type="button" data-entry-action="true" id="speechModelGet" class="secondary" hidden></button></div>
+<div class="actions"><button type="button" data-entry-action="true" id="speechModelGet" class="secondary" hidden>Download</button></div>
 <script type="text/javascript">
 (()=>{
 const get=id=>document.getElementById(id),box=get("speechModel"),status=get("speechModelStatus"),button=get("speechModelGet");

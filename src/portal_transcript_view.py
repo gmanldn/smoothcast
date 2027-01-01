@@ -362,7 +362,7 @@ DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeadin
 <p id="transcriptFixHint" class="field-hint" hidden>Everyone in the room sees a corrected line, and so do downloads. Leave a line empty to remove it. Corrections go when the transcript goes, so download it to keep them.</p>
 <p id="transcriptSpoken" class="field-hint"></p>
 <p id="transcriptAdvice" class="field-hint"></p>
-<button type="button" data-entry-action="true" id="transcriptBetter" class="secondary" hidden></button>
+<button type="button" data-entry-action="true" id="transcriptBetter" class="secondary" hidden>Transcribe again</button>
 <p id="transcriptOneLanguage" class="field-hint" hidden>Only one language is read; anything spoken in another comes out wrong.</p>
 <p id="transcriptCopyStatus" role="status"></p>
 </details>

@@ -121,7 +121,7 @@ def test_every_package_carries_the_licence_of_the_tables(tmp_path):
     text = LICENCE.read_text(encoding="utf-8")
     assert "BYVoid/OpenCC" in text and "Version 2.0, January 2004" in text and "9. Accepting Warranty" in text
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert LICENCE.name in project["tool"]["setuptools"]["package-data"]["smoothcast_assets"]  # container, Flatpak, pip
+    assert LICENCE.relative_to(ROOT).as_posix() in project["project"]["license-files"]  # container, Flatpak, pip
     spec = importlib.util.spec_from_file_location("verify_frozen_artifact", ROOT / "scripts" / "ci" / "verify_frozen_artifact.py")
     verifier = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(verifier)
