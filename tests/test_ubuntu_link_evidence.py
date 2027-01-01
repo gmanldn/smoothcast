@@ -21,8 +21,8 @@ def receipt(target):
     return {"schema": "smoothcast-deb-link-worker/1", "target": target, "commit": SHA,
             "sha256": DIGEST, "ok": True, "kernel": {gate.LIMIT: "1"},
             "steps": dict.fromkeys(gate.REQUIRED_STEPS, "pass"),
-            "link_check": {"--setup-http": setup(("curl", "ffprobe")),
-                           "--setup-peer": setup(("aria2c", "curl", "ffprobe"))},
+            "link_check": {mode: setup(gate.engines_for(target if target in gate.TARGETS else gate.TARGETS[0], mode))
+                           for mode in ("--setup-http", "--setup-peer")},
             "swarm": {"expected_sha256": DIGEST, "actual_sha256": DIGEST,
                       "queue_ready": True, "peer_payload_bytes": 4096},
             "swarm_cases": {case: proved(case) for case in gate.CASES}}
@@ -31,6 +31,16 @@ def receipt(target):
 @pytest.mark.parametrize("target", gate.TARGETS)
 def test_positive_qualification_bound_to_package(target):
     assert gate.require_target(receipt(target), target, SHA, DIGEST) is None
+
+
+def test_the_packages_ytdlp_is_required_wherever_its_launcher_needs_no_helper():
+    needs = {(target, mode) for target in ("debian-13", *gate.TARGETS) for mode in ("--setup-http", "--setup-peer")
+             if "yt-dlp" in gate.engines_for(target, mode)}
+    assert needs == {("debian-13", "--setup-http"), ("debian-13", "--setup-peer"), ("ubuntu-26.04", "--setup-http")}
+    report = receipt("ubuntu-26.04")
+    del report["link_check"]["--setup-http"]["engines_via_launcher"]["yt-dlp"]
+    with pytest.raises(Refused, match="engine missing"):
+        gate.require_target(report, "ubuntu-26.04", SHA, DIGEST)
 
 
 @pytest.mark.parametrize("target", gate.TARGETS)
@@ -128,9 +138,12 @@ YTDLP_ONLY = {"tools": {"aria2c": "executable", "curl": "executable", "ffprobe":
 
 @pytest.mark.parametrize("target", gate.TARGETS)
 def test_candidate_gate_accepts_search_setup_missing_only_ytdlp(target):
+    """That was accepted while the packages left yt-dlp out (#10659). They carry it now (#10696)."""
     report = receipt(target)
     report["link_check"]["--setup-http"].update(YTDLP_ONLY, exit=1)
-    assert gate.require_target(report, target, SHA, DIGEST) is None
+    with pytest.raises(Refused):
+        gate.require_target(report, target, SHA, DIGEST)
+    report["link_check"]["--setup-http"].update(exit=0)
     report["link_check"]["--setup-peer"].update(YTDLP_ONLY, exit=1)
     with pytest.raises(Refused):
         gate.require_target(report, target, SHA, DIGEST)
