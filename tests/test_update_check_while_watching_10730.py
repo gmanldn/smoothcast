@@ -81,7 +81,7 @@ def test_everything_is_proved_again_before_a_restart(room):
     assert room.quits == [TIP] and status["state"] == "restarting"
 
 
-@pytest.mark.parametrize("change", [{"tip": NEWER}, {"running": "d" * 40}])
+@pytest.mark.parametrize("change", [{"tip": NEWER}, {"running": "d" * 40, "baseline": "d" * 40}])
 def test_a_changed_build_is_proved_in_full_even_while_watching(room, change):
     room.check()
     for name, value in change.items():
@@ -104,12 +104,14 @@ def test_an_unreadable_room_counts_as_watching_and_never_restarts(room):
     assert steps == [] and status["casting"] is True and not room.quits
 
 
-def test_a_failed_lookup_is_followed_by_a_full_proof(room):
+def test_a_failed_lookup_is_followed_by_a_full_check_of_the_build(room):
     room.check()
     room.tip = OSError("offline")
     assert room.check()[1] == []
     room.tip = TIP
-    assert room.check()[1] == ALL
+    status, steps = room.check()
+    assert steps == ["stage", "preflight", "classify"] and status["restart_scope"] == "core"
+    assert room.check()[1] == []
 
 
 def test_a_build_that_failed_its_check_is_tried_again_while_watching(room):
