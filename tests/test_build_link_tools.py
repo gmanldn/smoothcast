@@ -44,6 +44,27 @@ def test_any_other_archive_is_refused(tmp_path, data):
     assert link_tools.fetch(source, tmp_path, read=lambda _url, _limit: b"wanted").name == "x-1.tar.gz"
 
 
+@pytest.mark.parametrize("theirs", [b"packed anew", OSError("gone")])
+def test_an_archive_its_authors_no_longer_serve_comes_from_our_own_copy(tmp_path, theirs):
+    source = {"name": "x", "version": "1", "url": "https://example.test/x.tar.gz", "size": 6,
+              "sha256": hashlib.sha256(b"wanted").hexdigest()}
+    asked, ours = [], b"wanted"
+
+    def read(url, _limit):
+        asked.append(url)
+        if url != source["url"]:
+            return ours
+        if isinstance(theirs, OSError):
+            raise theirs
+        return theirs
+    assert link_tools.fetch(source, tmp_path, read=read).read_bytes() == b"wanted"
+    commit = json.loads(link_tools.MANIFEST.read_text(encoding="utf-8"))["commit"]
+    assert asked == [source["url"], f"https://raw.githubusercontent.com/gmanldn/smoothcast/{commit}/sources/x-1.tar.gz"]
+    ours = b"forged"  # our own copy has to match as well
+    with pytest.raises(link_tools.ToolError, match="not the pinned archive"):
+        link_tools.fetch(source, tmp_path, read=read)
+
+
 @pytest.fixture
 def builds(tmp_path, monkeypatch):
     sources = [{"name": name, "version": "1", "license": "GPL", "url": f"https://example.test/{name}.tar.gz",
