@@ -33,7 +33,7 @@ CSS = """
 #localPreviewChooser .local-choice-actions button[hidden]{display:none}
 #localPreviewChooser #localPreviewChooserCancel{flex:0 1 auto}
 
-#localPreviewControls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;border:1px solid var(--border);border-radius:var(--sc-radius-sm)}
+#localPreviewControls{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);padding:8px;border:1px solid var(--border);border-radius:var(--sc-radius-sm)}
 #localPreviewControls[hidden]{display:none}
 #localPreviewSmartSubs{margin-inline-start:auto}
 #localPreviewVideo::cue{font-size:clamp(1rem,2.6vw,1.6rem);background:rgba(0,0,0,.72);color:white}
@@ -41,7 +41,7 @@ CSS = """
 #localPreviewVideo[data-sub-size="large"]::cue{font-size:clamp(1.2rem,3.5vw,2.2rem)}
 #localPreviewVideo[data-sub-background="transparent"]::cue{background:transparent;text-shadow:0 1px 3px black,0 0 2px black}
 #localPreviewSubtitleDialog .subtitle-style-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:var(--sc-space-sm)}
-#localPreviewSubtitleDialog .subtitle-style-grid label{display:grid;gap:4px}
+#localPreviewSubtitleDialog .subtitle-style-grid label{display:grid;gap:var(--sc-space-xs)}
 #localPreviewAudioRow[hidden]{display:none}
 #localPreviewAudio{max-width:min(100%,20rem);min-width:0}
 #localPreviewControls button,#localPreviewControls select,#localPreviewControls input{min-height:44px}

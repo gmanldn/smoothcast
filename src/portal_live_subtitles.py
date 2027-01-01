@@ -8,7 +8,7 @@ subtitle file for the film that was playing when it was pressed (#8528).
 from __future__ import annotations
 
 CSS = """
-#dashboard #playback #liveSubtitles{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0}
+#dashboard #playback #liveSubtitles{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:0}
 #dashboard #playback #liveSubtitles[hidden]{display:none}
 #liveSubtitlesText{flex:1 1 12rem;min-width:0;margin:0;overflow-wrap:anywhere}
 #liveSubtitlesNote{flex:1 1 100%;margin:0;overflow-wrap:anywhere}

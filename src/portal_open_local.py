@@ -47,7 +47,7 @@ CSS = """
 #openLocalVideo[data-sub-background="transparent"]::cue{background:transparent;text-shadow:0 1px 3px black,0 0 2px black}
 #openLocalSmartSubs{margin-inline-start:auto}
 #openLocalSubtitleDialog .subtitle-style-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:var(--sc-space-sm)}
-#openLocalSubtitleDialog .subtitle-style-grid label{display:grid;gap:4px}
+#openLocalSubtitleDialog .subtitle-style-grid label{display:grid;gap:var(--sc-space-xs)}
 #openLocalStage:fullscreen{background:#000;padding:0;gap:0;justify-content:center}
 #openLocalStage:fullscreen #openLocalVideo{flex:1 1 auto;min-height:0;max-height:none;aspect-ratio:auto;border-radius:0}
 #openLocalStage:fullscreen #openLocalControls{flex:0 0 auto;background:rgba(12,16,22,.92);color:#fff;border:0;border-radius:0}
