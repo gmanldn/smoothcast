@@ -363,6 +363,7 @@ class PortalQueueController:
         try:
             server = getattr(getattr(w, "_portal", None), "server", None)
             if server is None or not server.session_key_active(intent["owner"]) or path not in w.queue:
+                error_log.log("Cast now held: the person who asked has left, or the download left Up Next.")
                 return
             ranks = w.__dict__.setdefault("_portal_link_top", {})
             ranks[path] = (intent["batch"], intent["rank"])
@@ -386,6 +387,7 @@ class PortalQueueController:
                 return
             delivery = getattr(w, "on_queue_delivery", None)
             if delivery is not None and not delivery(path):
+                error_log.log("Cast now held: the queue is not saved yet; the download will be delivered again.")
                 return
             if w.busy:  # a command in flight, not an occupied TV
                 raise PortalRequestError(409, "SmoothCast is finishing another command")
@@ -398,9 +400,11 @@ class PortalQueueController:
             self._portal_link_notice(path, intent["owner"], "accepted")
         except PortalRequestError as exc:
             w.toast(f"Downloaded and queued, not cast: {exc.message}", error=True)
+            error_log.log(f"Cast now refused ({exc.status}): {exc.message}")
             self._portal_link_notice(path, intent["owner"], "rejected", room_activity.reason_for_status(exc.status))
         except Exception:  # noqa: BLE001 - the delivery already succeeded; never report it as uncertain
             w.toast("Downloaded and queued; SmoothCast could not start it.", error=True)
+            error_log.log("Cast now failed after the download", exc_info=True)
             self._portal_link_notice(path, intent["owner"], "uncertain", "error")
 
     def _portal_cast_fetched_now(self, path, receipt: dict) -> None:
@@ -412,10 +416,12 @@ class PortalQueueController:
                 "queue_revision": w._portal_observe_queue()})
         if w.busy:
             w.toast("Copied and queued first; SmoothCast was busy, so press Play to cast it.")
+            error_log.log("Cast now held after a copy: SmoothCast was busy.")
             return
         reason = w._cast_path(pathlib.Path(str(path)), 0.0)
         if reason is not None:
             receipt["note"] = reason
+            error_log.log(f"Cast now refused after a copy: {reason}")
 
     def _portal_fetch_remote(self, key: object, contributor: str | None = None,
                              session_key: object = None, *, placement: str = "append",
@@ -558,6 +564,7 @@ class PortalQueueController:
                         self._portal_cast_fetched_now(path, receipt)
                     else:
                         receipt["note"] = "Copied and queued; playback request was superseded. Press Play to start."
+                        error_log.log("Cast now held after a copy: something newer was cast, or the device changed.")
                 receipt.update(stage="ready", queue_id=portal_queue_id(str(path)))
             except Exception:  # noqa: BLE001 - queue acceptance unconfirmed is reported as uncertain
                 receipt["stage"] = "uncertain"
