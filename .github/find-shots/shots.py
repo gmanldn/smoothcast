@@ -23,3 +23,14 @@ for name, width in (("narrow", 360), ("phone", 390), ("desktop", 1280)):
                 page.screenshot(path=str(out / f"{name}-{scheme}-full.png"), full_page=True)
         except Exception as exc:  # a picture run reports and goes on
             print("SHOT FAILED", name, scheme, repr(exc)[:400])
+
+import test_portal_find_phone_browser as h
+from playwright.sync_api import sync_playwright
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(); room = h.ExternalRoom()
+    context, page = h._open(browser, room, 360)
+    print("HEADER", page.evaluate("[document.documentElement.scrollWidth, innerWidth]"), page.evaluate("""() => {
+      const clipped = e => { for (let p = e.parentElement; p; p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible') return p.id || p.className || p.tagName; return ''; };
+      return [...document.querySelectorAll('body *')].filter(e => e.getClientRects().length && e.getBoundingClientRect().right > innerWidth + 1)
+        .map(e => `${e.tagName}#${e.id}.${e.getAttribute('class')} ${Math.round(e.getBoundingClientRect().left)}-${Math.round(e.getBoundingClientRect().right)} clip=${clipped(e)}`); }"""))
+    page.screenshot(path=str(out / "header-360.png")); context.close(); room.close(); browser.close()

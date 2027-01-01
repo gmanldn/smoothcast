@@ -205,6 +205,7 @@ def test_find_kind_chips_filter_loaded_torrent_groups_without_a_new_query():
             status = page.locator("#magnetSearchStatus")
             status.filter(has_text="3 of 6 open torrents match this filter").wait_for(timeout=8000)
 
+            page.get_by_role("button", name="More filters").click()
             page.locator("#findChips button[data-kind='video']").click()
             assert _visible_heads(page) == []
             status.filter(has_text="No open torrents match this filter").wait_for(timeout=8000)

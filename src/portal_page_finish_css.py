@@ -478,6 +478,8 @@ CSS += r"""
 @media(max-width:340px){#dashboard #findPanel .find-field{flex-wrap:wrap;padding-inline:var(--sc-space-xs)}#dashboard #findPanel #findSubmit{flex:1 1 100%}}
 #dashboard #findPanel #findEmpty{padding:0;border:0;background:transparent;box-shadow:none}
 /* One order of results, each with a short first set (#10772). */
+#dashboard #findPanel #findMoreKinds{display:none;min-height:44px;background:transparent;color:var(--text);border:0;box-shadow:none;text-decoration:underline}
+@media(max-width:520px){#dashboard #findPanel #findMoreKinds{display:inline-flex;align-items:center}#dashboard #findPanel #findChips:not([data-all]) :is([data-kind=book],[data-kind=audiobook],[data-kind=video],[data-available]):not([aria-pressed="true"]){display:none}}
 #dashboard #findPanel .find-later,#dashboard #findPanel .find-list .find-later{display:none}
 #dashboard #findPanel .find-more{margin:var(--sc-space-xs) 0 var(--sc-space-md)}
 #dashboard #findPanel .find-more[hidden],#dashboard #findPanel #findDownloadNote[hidden]{display:none}

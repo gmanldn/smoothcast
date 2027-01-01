@@ -291,6 +291,8 @@ def test_books_and_audiobooks_filter_and_say_what_they_hold(find, width):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
     books, audiobooks = (page.locator(f"#findChips button[data-kind={kind}]") for kind in ("book", "audiobook"))
+    if width < 521:
+        page.get_by_role("button", name="More filters").click()
     books.click()
     expect(books).to_have_attribute("aria-pressed", "true")
     assert _groups(page) == ["book"]

@@ -252,3 +252,54 @@ def test_a_recognised_title_settles_its_place_before_its_rows_appear():
         expect(titles).to_contain_text("Alien Nation")
         expect(page.locator(FILMS)).to_have_count(1)
         assert titles.evaluate(after), "the titles moved after they were on screen"
+
+
+def test_a_phone_shows_two_lines_of_pills_and_the_other_filters_one_press_away():
+    with _find(390, MIXED) as (page, _):
+        pills = "#findPanel .find-pills button"
+        lines = """css => new Set([...document.querySelectorAll(css)].filter(b => b.getClientRects().length)
+            .map(b => Math.round(b.getBoundingClientRect().top))).size"""
+        _search(page)
+        assert page.evaluate(lines, pills) <= 2
+        books, more = page.locator("#findChips [data-kind=book]"), page.locator("#findMoreKinds")
+        expect(books).to_be_hidden()
+        expect(more).to_have_attribute("aria-expanded", "false")
+        more.focus()
+        page.keyboard.press("Enter")
+        expect(more).to_be_focused()
+        expect(more).to_have_attribute("aria-expanded", "true")
+        books.focus()
+        page.keyboard.press("Enter")
+        expect(books).to_have_attribute("aria-pressed", "true")
+        more.click()
+        expect(books).to_be_visible()  # a filter that is on is never out of sight
+        books.focus()
+        page.keyboard.press("Enter")
+        expect(books).to_have_attribute("aria-pressed", "false")
+        expect(books).to_be_focused()
+
+
+def test_the_count_is_said_once_besides_the_pill():
+    with _find(390, _rows(1, 3, "film")) as (page, _):
+        _search(page)
+        expect(page.locator("#findOnlineStatus")).to_have_text("Found 3 magnet results and 10 YouTube results.")
+        for line in ("#magnetLiveSummary", "#youtubeSearchStatus"):
+            box = page.locator(line).bounding_box()
+            assert box["width"] <= 1 and box["height"] <= 1, line  # still there for a screen reader
+
+
+def test_what_the_words_were_taken_for_sits_behind_the_information_button():
+    with _find(390) as (page, _):
+        final = {"results": _rows(1, 1, "film"), "works": [], "metadata_coverage": ASKED,
+                 "classification": {"kind": "unknown", "reason": "No clear match"}}
+        page.route("**/api/search/magnets/stream", lambda route: route.fulfill(
+            content_type="text/event-stream",
+            body=f"event: final\ndata: {json.dumps(final)}\n\nevent: done\ndata: {{}}\n\n"))
+        _search(page)
+        chip = page.locator(".find-kind-chip")
+        expect(chip).to_have_text("Not sure")
+        expect(chip).to_be_hidden()
+        page.locator("#findInfo").click()
+        expect(chip).to_be_visible()
+        explained = page.locator(".find-kind").evaluate("el => getComputedStyle(el, '::before').content")
+        assert explained == '"Searched as"'

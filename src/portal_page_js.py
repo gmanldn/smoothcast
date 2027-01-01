@@ -5303,7 +5303,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   // #8622: multiselect over the shown rows; the bar drives each row's own Add to queue button.
   const pickedRows=()=>[...(globalThis.scFindAll?.(".find-pick:checked")??out.querySelectorAll(".find-pick:checked"))].filter(c=>!c.closest(".find-group")?.hidden);
   // Select all means the rows on screen: nobody asks for a download still behind Show more.
-  const onScreen=list=>[...list.querySelectorAll(".find-pick")].filter(c=>!c.closest(".find-later"));
+  const onScreen=list=>[...list.querySelectorAll(".find-pick")].filter(c=>!c.closest?.(".find-later"));
   function syncPicks(){
     for(const g of groupItems.values()){
       const all=onScreen(g.list),on=all.filter(c=>c.checked).length;

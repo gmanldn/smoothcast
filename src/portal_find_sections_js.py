@@ -9,7 +9,7 @@ JS = r"""
 (()=>{
   const input=$("findInput"),pane=$("findPanel"),magnets=$("magnetResults"),music=$("findMusicResults"),books=$("findBooksResults"),library=$("findResults");
   if(!input||!pane||!magnets||!music||!books||!library||typeof MutationObserver!=="function")return;
-  const FIRST=10,STEP=20,MOST=50;
+  const FIRST=10,STEP=20,MOST=50,EXTRA="[data-kind=book],[data-kind=audiobook],[data-kind=video],[data-available]";
   const lists=[magnets,music,books],titles=[$("findMusicTitles"),$("findBooksTitles")];
   window.scFindHome=kind=>kind==="music"?music:kind==="book"?books:magnets;
   window.scFindWorkHome=kind=>kind==="music"?titles[0]:kind==="book"||kind==="audiobook"?titles[1]:null;
@@ -81,6 +81,14 @@ JS = r"""
   window.scFindShort=()=>["magnet","music","book"].some(name=>units.get(name)?.hidden?.length);
   // The chosen rows' bar follows the last list, so it stays in reach below every one of them.
   window.scFindBarHome=()=>$("findBooksPanel");
+  // On a phone the less used filters wait behind More; one that is on stays in sight.
+  const chips=$("findChips"),more=$("findMoreKinds");
+  if(chips&&more){
+    const open=on=>{chips.toggleAttribute("data-all",on);more.setAttribute("aria-expanded",String(on));more.textContent=on?"Fewer filters":"More filters"};
+    more.addEventListener("click",()=>open(more.getAttribute("aria-expanded")!=="true"));
+    // Switching one off must not hide the button that was just pressed.
+    chips.addEventListener("click",event=>{if(event.target.closest?.(EXTRA))open(true)});
+  }
   // What the words were taken for, and how to change it, sits behind the information button.
   const pop=$("findInfoPop"),kind=pane.querySelector(".find-kind"),hint=$("smartFindHint");
   if(pop&&kind&&hint)pop.insertBefore(kind,hint);
