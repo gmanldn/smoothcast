@@ -170,7 +170,8 @@ def _message(service: Any, request: Request) -> Response:
 
 
 def _show(service: Any, request: Request) -> Response:
-    target, item = _target(service, request), service.library.item(request.q("itemId"))
+    target = _target(service, request)          # a list of this person's own is theirs to show, another's is not
+    item = tv_apps_lists.lay(service, request.session.user.id).items.get(tv_apps_library.clean_id(request.q("itemId")))
     if item is None:
         raise HttpError(400)
     tell(service.sessions, target, "DisplayContent", {

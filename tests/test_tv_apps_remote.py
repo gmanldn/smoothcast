@@ -144,6 +144,9 @@ def test_pause_seek_and_commands_reach_the_app(house, pair):
             ("/Message", {"Header": "Hi", "Text": "There", "TimeoutMs": 4000}, "DisplayMessage",
              {"Header": "Hi", "Text": "There", "TimeoutMs": "4000"}, NOBODY),
             ("/Message", {"Text": "There"}, "DisplayMessage", {"Header": "Message from Server", "Text": "There"}, NOBODY),
+            (f"/Viewing?itemType=Playlist&itemId={keep(house, 'Playlist', 'Mine', ben, 'Film')}&itemName=Mine", None,
+             "DisplayContent", {"ItemId": tv_apps_library.item_id("Playlist", ben + "Mine"), "ItemName": "Mine",
+                                "ItemType": "Playlist"}, NOBODY),
             (f"/Viewing?itemType=Movie&itemId={ids(house, 'Film')[0]}&itemName=Abc", None, "DisplayContent",
              {"ItemId": ids(house, "Film")[0], "ItemName": "Abc", "ItemType": "Movie"}, NOBODY)):
         assert phone.call("POST", base + path, body)[0] == 204
@@ -158,6 +161,8 @@ def test_what_cannot_be_done_is_refused_like_the_reference_server(house, pair):
             (f"{base}/Playing?playCommand=Bogus&itemIds={film}", None, 400), (f"{base}/Playing/Bogus", None, 400),
             (f"{base}/Playing/Seek", None, 400), (f"{base}/Command", {"Name": "Bogus"}, 400),
             (f"{base}/Command", {"Name": "SetVolume"}, 400), (f"{base}/Message", {"Header": "x"}, 400),
+            (f"{base}/Viewing?itemType=Playlist&itemId={keep(house, 'Playlist', 'Hers', tv.session.user.id, 'Film')}"
+             "&itemName=Hers", None, 400),
             (f"/Sessions/{NOBODY}/Playing/Pause", None, 404), (f"/Sessions/{phone.id}/Playing/Pause", None, 204)):
         phone.call("GET", "/Sessions")
         assert phone.call("POST", path, body)[0] == status, path
