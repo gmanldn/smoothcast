@@ -208,9 +208,11 @@ class _MediaStatusListener:
             else:
                 self.backend._awaiting_media_status.discard(self.identifier)
         # Keep the running app id on media-status publishes too (#420).
-        self.backend._publish(
-            self.identifier, self.backend._status_dict(None if ended else status, cast_status),
-            connection=self.cast)
+        snapshot = self.backend._status_dict(None if ended else status, cast_status)
+        if ended:
+            snapshot["media_absent"] = True
+            snapshot["status_stamp"] = time.time()
+        self.backend._publish(self.identifier, snapshot, connection=self.cast)
 
     def load_media_failed(self, _queue_item_id: int, error_code: int) -> None:
         self.backend._publish(
@@ -778,6 +780,7 @@ class PyChromecastBackend:
             # Receiver app status alone cannot distinguish an idle receiver
             # from an active media app whose media snapshot has not arrived.
             status["player_state"] = "UNKNOWN"
+            status["media_absent"] = False  # receiver-only update, not an empty MEDIA_STATUS
         if cast_status is not None:
             # Receiver-level facts let callers prove the TV is on its backdrop
             # before showing anything unprompted (#420); absent means unknown.
