@@ -21,7 +21,7 @@ SPEECH = 15.0  # seconds of it in each piece of 20
 
 class Film:
     """Read by the real loop. ``spoken(at)``: the true language; ``taken(at)``: what one piece is taken for and how
-    surely, or the chances of several. ``nonsense``: characters that come of a piece read in a wrong language, ``unsure``: how sure of them."""
+    surely, or the chances of several. ``nonsense``: characters that come of a piece read in a wrong language, also for each language, ``unsure``: how sure of them."""
 
     def __init__(self, monkeypatch, capsys, spoken, taken, *, pieces=12, nonsense=0, unsure=0.8, chosen=None, short=20.0, music=0.0):
         self.read = []  # (where, the language told to the model)
@@ -35,7 +35,7 @@ class Film:
             self.read.append((round(at[0]), language))
             chances = {language: 1.0} if language else dict([found] if isinstance((found := taken(at[0])), tuple) else found)
             found = max(chances, key=chances.get)
-            text = ("word " * 40).strip() if found == spoken(at[0]) else "x" * nonsense
+            text = ("word " * 40).strip() if found == spoken(at[0]) else "x" * (nonsense.get(found, 0) if isinstance(nonsense, dict) else nonsense)
             line = SimpleNamespace(start=0.5, end=6.0, text=text, avg_logprob=math.log(0.8 if "word" in text else unsure), no_speech_prob=0.0, words=None)
             return iter([line] if text else []), SimpleNamespace(
                 language=found, language_probability=chances[found], duration_after_vad=0.0 if at[0] < music else SPEECH,
@@ -86,7 +86,7 @@ def test_a_sure_piece_decides_at_once(monkeypatch, capsys):
 
 def test_the_short_piece_read_first_does_not_decide(monkeypatch, capsys):
     film = Film(monkeypatch, capsys, lambda _at: "en", lambda at: ("tl", 0.97) if at < 10 else ("en", 0.97), short=10.0)
-    assert film.read[:4] == [(0, None), (10, None), (0, "en"), (30, "en")] and film.fixed == ["en"]
+    assert film.read[:3] == [(0, None), (10, None), (0, "en")] and film.fixed == ["en"]
 
 
 @pytest.mark.parametrize("nonsense", [0, 200])  # nothing at all, or lines too unsure to be shown
@@ -111,9 +111,10 @@ def test_two_pieces_of_speech_without_a_word_are_enough_to_look_again(monkeypatc
 OTHERS = {f"l{n}": 0.0005 for n in range(97)}  # the model always names a hundred languages
 
 
-def test_a_scene_in_another_language_is_read_and_the_rest_of_the_film_is_not_lost(monkeypatch, capsys):
+@pytest.mark.parametrize("begins", range(180, 340, 20))
+def test_a_scene_in_another_language_is_read_and_the_rest_of_the_film_is_not_lost(monkeypatch, capsys, begins):
     def spoken(at):
-        return "fr" if 180 <= at < 280 else "en"
+        return "fr" if begins <= at < begins + 100 else "en"
     film = Film(monkeypatch, capsys, spoken, lambda at: {spoken(at): 0.95, **OTHERS}, pieces=40)
     assert film.fixed == ["en", "fr", "en"]
     assert sorted(set(film.lines)) == [(at, spoken(at)) for at in range(0, 800, 20)]
@@ -125,8 +126,25 @@ def test_a_film_of_two_languages_changes_ever_more_rarely(monkeypatch, capsys):
         return "en" if at // 80 % 2 == 0 else "de"
     film = Film(monkeypatch, capsys, turns, lambda at: {turns(at): 0.95, **OTHERS}, pieces=360)  # two hours
     assert set(film.fixed) == {"en", "de"} and len(film.fixed) <= 8 and film.heard == 360 * SPEECH
-    film = Film(monkeypatch, capsys, turns, lambda at: {turns(at): 0.95, **OTHERS}, pieces=40, nonsense=200)
-    assert film.fixed == ["en"] and len(film.read) == 40  # something comes of it: left alone
+    film = Film(monkeypatch, capsys, turns, lambda at: {turns(at): 0.95, **OTHERS}, pieces=360, nonsense=200)
+    assert len(film.fixed) <= 8 and len(film.read) <= 360 * 1.05
+
+
+def test_nonsense_as_long_as_sense_is_found_out_too(monkeypatch, capsys):
+    """A real meeting was read as Dutch to its end, in lines enough; and German after a scene in English."""
+    film = Film(monkeypatch, capsys, lambda _at: "en", lambda at: ("nl", 0.95) if at < 20 else ("en", 0.95), nonsense=200)
+    assert film.fixed == ["nl", "en"] and [at for at, language in film.lines if language == "nl"][-1] <= 20
+
+    def spoken(at):
+        return "en" if 3000 <= at < 3100 else "de"
+    film = Film(monkeypatch, capsys, spoken, lambda at: {spoken(at): 0.95, **OTHERS}, pieces=240,
+                nonsense={"en": 200})  # as measured with small: English gives nothing in German, German a lot in English
+    assert film.fixed == ["de", "en", "de"] and {(at, "de") for at in range(3260, 4800, 20)} <= set(film.lines)
+
+
+def test_an_ordinary_film_is_looked_at_a_few_times_and_never_read_twice(monkeypatch, capsys):
+    film = Film(monkeypatch, capsys, lambda _at: "en", lambda _at: {"en": 0.95, **OTHERS}, pieces=360)
+    assert film.fixed == ["en"] and len(film.read) == 360 and sum(language is None for _at, language in film.read) <= 9
 
 
 def test_a_piece_that_gave_nothing_while_undecided_is_read_again_once_it_is_decided(monkeypatch, capsys):

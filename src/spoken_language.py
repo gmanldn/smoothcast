@@ -16,7 +16,7 @@ LEAD = 0.8     # the chances of the pieces heard so far are added up; the first 
 # right language, with the three models, had 4.2 or more for each second of the whole recording. Of fourteen in a
 # wrong one, with the standard model, twelve had fewer than 3.
 HARDLY = 3.0
-ENOUGH = 30.0  # seconds of speech before that is asked
+ENOUGH = 30.0  # seconds of speech before that is asked, and before the first look for its own sake
 HEARD = "?"    # before a language that was recognised, when a reading goes on after a restart
 LOOKS = 3      # pieces to look at again before the old choice stays
 
@@ -42,6 +42,9 @@ class Ear:
         self._chances: dict[str, float] = {}
         self._before = ""  # what it was read as until it was looked at again
         self._looks, self._enough = 0, ENOUGH
+        # Nonsense can be as long as sense, so it is looked at now and then whatever comes of it: after 30 s of speech
+        # and each time twice as long, but steadily once a film has changed its language.
+        self._since, self._due, self._few, self._changed = 0.0, ENOUGH, False, False
         self.speech, self._said, self._tongue = 0.0, 0, ""  # of the piece being read
         self._empty: list[tuple[str, float, float, float]] = []  # (read as, from, to, speech) of pieces without a line
         self._twice = 0.0  # speech of pieces to be read again
@@ -92,10 +95,13 @@ class Ear:
         elif self.speech:  # not music or silence
             self._empty.append((self._tongue, start, end, self.speech))
             self._last_empty += 1
-        if self.language and self._all_speech >= self._enough:
-            if self._all_said < HARDLY * self._all_speech:
+        if self.language:
+            self._since += self.speech
+            judged = self._all_speech >= self._enough
+            self._few = judged and self._all_said < HARDLY * self._all_speech
+            if self._few or self._since >= self._due:
                 self._before, self.language, self._open, self._looks = self.language, None, True, LOOKS
-            else:
+            elif judged:
                 self._forget(self._last_empty)
         self.speech, self._twice = self.speech - self._twice, 0.0
         return again
@@ -115,7 +121,11 @@ class Ear:
         self._last_empty = min(self._last_empty, len(self._empty))
         self._twice = sum(row[3] for row in again)
         self._all_speech -= self._twice
-        if self._before:  # twice as much speech before the next look, so a film of two languages does not flicker
-            self._before, self._enough = "", 2 * self._enough
-            self._forget(0)
+        if self._before:
+            changed, self._before, self._since = self.language != self._before, "", 0.0
+            self._changed |= changed
+            if changed or self._few:  # twice as much speech before the next time, so a film of two languages does not flicker
+                self._enough *= 2
+                self._forget(0)
+            self._due = self._enough if self._changed else 2 * self._due
         return [[row[1], row[2]] for row in again]
