@@ -91,6 +91,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         self._save = save
         self._room_service = owner.room
         self._closing = False
+        self._follow_tv_apps: Callable[[], None] | None = None  # set while the room serves
         self._casting = threading.local()  # the caster of the portal operation on this thread
         self._portal: object | None = None
         self._preview_scope = None
@@ -539,8 +540,9 @@ class HostedPortal:
 
     def _pin_rotated(self, pin: str) -> None:
         self.pin = pin
-        if self.tv_apps is not None:            # signing everyone out includes the TV apps
-            self.tv_apps.auth.revoke_all()
+        apps = self.tv_apps                     # read once: the host may be switching it off
+        if apps is not None:                    # signing everyone out includes the TV apps
+            apps.auth.revoke_all()
         listener = self.on_pin_rotated
         if listener is None:
             return
@@ -591,8 +593,7 @@ class HostedPortal:
         self.host.external_watch.close()
         self.host.receivers.close()
         self.sweeper.close()
-        if self.tv_apps is not None:
-            self.tv_apps.close()
+        headless_portal_room.follow_tv_apps(self, {})
         self.mesh.close()  # before the entry name it may reuse, as the desktop stops the mesh first
         self.presence.close()
         self.host._entry_name = None

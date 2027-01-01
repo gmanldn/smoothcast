@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Opt-in Linux peer worker: rootless network namespace, deny-by-default nftables.
 
-No host firewall changes, host port mappings or privileged helper. The trusted
+No host firewall changes or host port mappings. Only Ubuntu's packages start it
+through a privileged helper (packaging/ubuntu/link_namespace.c). The trusted
 namespace bootstrap is the only code with network-admin capability. The worker
 starts only after the kernel installs the filter, in a nested user namespace
 with no capabilities or ability to create further user namespaces.
@@ -18,7 +19,8 @@ import signal
 import subprocess
 import sys
 
-from link_sandbox_bwrap import _venv_tool_mounts
+from link_sandbox_bwrap import (SYSTEM_FOLDERS, _venv_tool_mounts, foreign_call, in_one_user_namespace,
+                                staging_folder)
 
 # Conservative IPv4-only public unicast policy. IPv6 is entirely disabled here.
 # Include transition, documentation, benchmarking, multicast and reserved ranges.
@@ -33,8 +35,9 @@ REQUIRED = ("bwrap", "unshare", "slirp4netns", "nft", "ip")
 ADMIN_DIRS = ("/usr/sbin", "/sbin")
 ALTERNATIVES = Path("/etc/alternatives")
 START_SECONDS = 10
+BOOTSTRAP_ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}  # under Ubuntu's helper; the worker has its own
 DNS = "10.0.2.3"
-RUNTIME = ("/usr", "/bin", "/lib", "/lib64", "/sbin")
+RUNTIME = SYSTEM_FOLDERS
 ETC = ("/etc/ld.so.cache", "/etc/ssl/certs", "/etc/nsswitch.conf", "/etc/localtime")
 BOOTSTRAP = r"""
 import ctypes, os, resource, signal, subprocess, sys
@@ -196,7 +199,8 @@ def run(argv, tools, staging, resolver, networks):
             [tools["unshare"], "--user", "--map-root-user", "--net", "--",
              str(Path(sys.executable).resolve()), "-I", "-S", "-c", BOOTSTRAP,  # standard library only
              str(os.getpid()), str(ready_w), str(gate_r), tools["nft"], rules, *command],
-            pass_fds=(ready_w, gate_r, resolver), start_new_session=True, stdin=subprocess.DEVNULL)
+            pass_fds=(ready_w, gate_r, resolver), start_new_session=True, stdin=subprocess.DEVNULL,
+            env=BOOTSTRAP_ENV if in_one_user_namespace() else None)
         close(ready_w)
         close(gate_r)
         _ready(ready_r)
@@ -213,8 +217,13 @@ def run(argv, tools, staging, resolver, networks):
         close(net_r)
         os.write(gate_w, b"1")
         close(gate_w)
+        # An app that is killed cannot stop its download. The reader of our output goes with it, so look at that.
+        reader = select.poll()
+        reader.register(1, 0)
         # A vanished network helper is a failure, not a successful worker run.
         while child.poll() is None:
+            if reader.poll(0):
+                raise RuntimeError("the app that started this worker is gone")
             if network.poll() is not None:
                 raise RuntimeError("peer network helper exited")
             try:
@@ -234,8 +243,17 @@ def run(argv, tools, staging, resolver, networks):
 
 
 def main(argv):
-    if not argv or not sys.platform.startswith("linux") or os.geteuid() == 0:
+    if (not argv or not sys.platform.startswith("linux")
+            or (os.geteuid() == 0 and not in_one_user_namespace())):
         print("Peer isolation needs Linux and an unprivileged owner account.", file=sys.stderr)
+        return 2
+    try:
+        staging, argv = staging_folder(argv, Path.home().resolve())
+    except (OSError, ValueError, RuntimeError):
+        print("Peer isolation refused: start it in a private folder of your own", file=sys.stderr)
+        return 2
+    if foreign_call(argv):
+        print("Peer isolation refused: not a call SmoothCast makes", file=sys.stderr)
         return 2
     search = os.pathsep.join((os.environ.get("PATH") or os.defpath, *ADMIN_DIRS))
     tools = {name: shutil.which(name, path=search) for name in REQUIRED}
@@ -250,7 +268,7 @@ def main(argv):
         resolver, filled = os.pipe()
         os.write(filled, ("nameserver " + DNS + "\noptions timeout:2 attempts:2\n").encode("ascii"))
         os.close(filled)
-        return run(argv, tools, Path.cwd().resolve(), resolver, networks)
+        return run(argv, tools, staging, resolver, networks)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
         print("Peer isolation refused: " + type(exc).__name__, file=sys.stderr)
         return 2

@@ -256,14 +256,17 @@ def test_a_refused_probe_names_ubuntus_namespace_limit_only_when_it_is_on(monkey
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux") or os.geteuid() == 0, reason="unprivileged Linux launcher")
-def test_a_killed_peer_launcher_leaves_no_folder_and_no_process(peer, tmp_path):
-    """The real launcher and firewall; only the network helper is a stand-in, so no traffic (#10331)."""
+@pytest.mark.parametrize("killed", ["launcher", "app"])
+def test_a_killed_peer_launcher_leaves_no_folder_and_no_process(peer, tmp_path, killed):
+    """The real launcher and firewall; only the network helper is a stand-in, so no traffic (#10331).
+
+    A killed app stops nothing itself: the launcher must see that nobody reads its output (#10498)."""
     search = os.pathsep.join((os.environ.get("PATH") or os.defpath, *peer.ADMIN_DIRS))
     needed = [name for name in peer.REQUIRED if name != "slirp4netns"]
     if not all(shutil.which(name, path=search) for name in needed):
         pytest.skip("peer isolation tools are not installed")
     if subprocess.run(["unshare", "--user", "--map-root-user", "--net", "true"], capture_output=True).returncode:
-        pytest.skip("namespaces are not allowed here")
+        pytest.skip("this Linux system allows no user namespace")
     tools, temporary, stage = tmp_path / "bin", tmp_path / "t", tmp_path / "stage"
     for folder in (tools, temporary, stage):
         folder.mkdir()
@@ -286,11 +289,109 @@ def test_a_killed_peer_launcher_leaves_no_folder_and_no_process(peer, tmp_path):
         assert (stage / "started").exists(), launcher.poll()
         assert (stage / "started").read_text() == f"nameserver {peer.DNS}\noptions timeout:2 attempts:2\n"
         assert list(temporary.iterdir()) == [], "nothing to remove exists while the tool runs"
+        if killed == "app":
+            launcher.stdout.close()
+            assert launcher.wait(timeout=10) != 0
     finally:
-        os.killpg(launcher.pid, signal.SIGKILL)
-        output = launcher.communicate(timeout=10)[0]
+        if launcher.poll() is None:
+            os.killpg(launcher.pid, signal.SIGKILL)
+        output = None if launcher.stdout.closed else launcher.communicate(timeout=10)[0]
     assert list(temporary.iterdir()) == [], output
     limit = time.monotonic() + 5
     while (probe._tagged(tag) or probe._tagged(str(helper))) and time.monotonic() < limit:
         time.sleep(0.05)
     assert not probe._tagged(tag) and not probe._tagged(str(helper))
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux user namespaces")
+@pytest.mark.parametrize("mapping,accepted", [
+    ("         0       1000          1\n", True),
+    ("         0          0 4294967295\n", False),   # real root
+    ("         0     100000      65536\n", False),   # a container's root
+    ("         0          0          1\n", False),
+    ("      1000       1000          1\n", False),
+    ("0 1000 1\n1 100000 65536\n", False), ("", False),
+])
+def test_root_is_accepted_only_as_one_callers_own_namespace(peer, monkeypatch, capsys, mapping, accepted):
+    bwrap = importlib.import_module("link_sandbox_bwrap")
+    real = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda path, *a, **k:
+                        mapping if str(path) == "/proc/self/uid_map" else real(path, *a, **k))
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(peer.shutil, "which", lambda *a, **k: None)
+    monkeypatch.setattr(peer, "staging_folder", lambda argv, home: (Path("/unused"), argv))
+    assert bwrap.in_one_user_namespace() is accepted
+    assert peer.main(["/usr/bin/aria2c", "--version"]) == 2
+    assert ("Peer isolation missing" in capsys.readouterr().err) is accepted
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux user namespaces")
+@pytest.mark.parametrize("euid,nested", [(1000, False), (0, False), (0, True)])
+def test_the_https_tool_loses_every_capability_inside_the_helpers_namespace(peer, monkeypatch, tmp_path, euid, nested):
+    bwrap, ran = importlib.import_module("link_sandbox_bwrap"), []
+
+    def popen(command, **kwargs):
+        ran.extend(command)
+        return SimpleNamespace(pid=2 ** 22 + 1, wait=lambda: 0)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(os, "geteuid", lambda: euid)
+    monkeypatch.setattr(bwrap, "in_one_user_namespace", lambda: nested)
+    monkeypatch.setattr(bwrap.shutil, "which", lambda name: "/usr/bin/bwrap")
+    monkeypatch.setattr(bwrap.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(bwrap.os, "killpg", lambda *a: None)
+    monkeypatch.setattr(bwrap.subprocess, "Popen", popen)
+    monkeypatch.setattr(bwrap, "staging_folder", lambda argv, home: (tmp_path, argv))
+    assert bwrap.main(["/usr/bin/curl", "--version"]) == 0
+    options = ran[:ran.index("--")]
+    dropped = ["--unshare-user", "--disable-userns", "--cap-drop", "ALL"]
+    found = any(options[i:i + 4] == dropped for i in range(len(options)))
+    assert found is nested and ("--cap-drop" in options) is nested
+
+
+@pytest.fixture
+def launchers(peer, monkeypatch, tmp_path):
+    """Both launchers, with nothing allowed to start."""
+    bwrap = importlib.import_module("link_sandbox_bwrap")
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("a program was started"))
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **k: pytest.fail("a program was started"))
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    return bwrap, peer, home
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux launchers")
+@pytest.mark.parametrize("folder", ["/", "/tmp", "/var/tmp", "/dev/shm", "/proc/self", "/sys", "/usr", "/usr/lib",
+                                    "home", "above home"])
+def test_neither_launcher_starts_from_a_shared_or_revealing_folder(launchers, monkeypatch, capsys, folder):
+    bwrap, peer, home = launchers
+    monkeypatch.chdir({"home": home, "above home": home.parent}.get(folder, folder))
+    assert bwrap.main(["/usr/bin/curl", "--version"]) == 2 == peer.main(["/usr/bin/curl", "--version"])
+    assert capsys.readouterr().err.count("private folder of your own") == 2
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux launchers")
+def test_the_helper_names_the_folder_and_only_the_helper_may(launchers, monkeypatch, tmp_path):
+    bwrap, _, home = launchers
+    stage, link = tmp_path / "-odd\nname", tmp_path / "link"
+    stage.mkdir()
+    link.symlink_to(stage)
+    here = tmp_path / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    named = ["--staging", str(stage), "/usr/bin/curl", "-V"]
+    assert bwrap.staging_folder(named, home) == (here, named)  # an ordinary caller's is never an option
+    real = os.geteuid()
+    monkeypatch.setattr(bwrap, "in_one_user_namespace", lambda: True)
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    with pytest.raises(ValueError):  # not the caller's own folder
+        bwrap.staging_folder(named, home)
+    real_stat = Path.stat
+    monkeypatch.setattr(Path, "stat", lambda path, **k: SimpleNamespace(
+        st_uid=0 if real_stat(path, **k).st_uid == real else 1, st_mode=real_stat(path, **k).st_mode))
+    assert bwrap.staging_folder(named, home) == (stage, ["/usr/bin/curl", "-V"])
+    for wrong in (["/usr/bin/curl", "-V", "x"], ["--staging", str(stage)], ["--staging", str(link), "/usr/bin/curl"],
+                  ["--staging", "relative", "/usr/bin/curl"], ["--staging", str(stage / "gone"), "/usr/bin/curl"],
+                  ["--staging", "/", "/usr/bin/curl"], ["--staging", str(home), "/usr/bin/curl"]):
+        with pytest.raises((ValueError, OSError)):
+            bwrap.staging_folder(wrong, home)

@@ -14,9 +14,11 @@ import shutil
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+import headless_links
 import link_acquisition as acquisition
 
 YOUTUBE = "https://www.youtube.com/watch?v=abcdefghijk"
@@ -307,6 +309,75 @@ def test_shutdown_cancel_is_recorded_and_restored_as_interrupted(tmp_path):
         assert row["error"] == acquisition.INTERRUPTED_MESSAGE
     finally:
         jobs.close()
+
+
+@pytest.mark.parametrize("by_user", [False, True])
+def test_a_running_download_stopped_by_a_second_close_stays_interrupted(tmp_path, by_user):
+    """The daemon closes the room's links and then its server, and each closes the same jobs (#10498)."""
+    asked, go = threading.Event(), threading.Event()
+
+    class Busy(Provider):
+        def acquire(self, source, root, stage, progress, cancelled):
+            stage("downloading")
+            _wait(cancelled)
+            asked.set()
+            assert go.wait(5)  # still ending when the second close arrives
+            raise acquisition.LinkError(409, "stopped")
+
+    first = acquisition.LinkJobs(tmp_path, Busy(), lambda *_: None, lambda _o: True)
+    job_id = first.submit("owner", YOUTUBE, "request-1")
+    _wait(lambda: first.snapshot()[0]["stage"] == "downloading")
+    if by_user:
+        first.cancel("owner", job_id)
+    first.close()
+    assert asked.wait(5)
+    first.close()
+    go.set()
+    _wait(lambda: first._worker is None)
+    jobs = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, lambda _o: True)
+    try:
+        row = jobs.snapshot("a-new-guest")[0]
+        assert row["stage"] == "cancelled"
+        assert (row["interrupted"], row["can_retry"]) == (not by_user, not by_user)
+        assert row["error"] == ("" if by_user else acquisition.INTERRUPTED_MESSAGE)
+    finally:
+        jobs.close()
+
+
+def test_the_daemon_exits_only_after_a_running_download_has_cleared_up(tmp_path):
+    """Its thread ends with the process: cut short, a normal stop came back as a crash with a part-file (#10498)."""
+    stopping, ended = threading.Event(), threading.Event()
+
+    class Slow(Provider):
+        kinds, probe, launcher = frozenset({"youtube"}), "", ""
+        search_available = magnet_search_available = lambda self: False
+
+        def acquire(self, source, root, stage, progress, cancelled):
+            (root / "sample.mp4.part").write_bytes(b"test")
+            stage("downloading")
+            _wait(cancelled)
+            stopping.set()
+            assert ended.wait(3)  # the tool and its sandbox take a moment to end
+            raise acquisition.LinkError(409, "stopped")
+
+    server = SimpleNamespace(link_jobs=None, link_readiness_provider=None, stopping=threading.Event(),
+                             session_key_active=lambda _key: True)
+    links = headless_links.DaemonLinks(server, tmp_path, {"portal_link_youtube": True},
+                                       provider_factory=lambda _kinds: Slow())
+    links.attach()
+    server.link_jobs.submit("owner", YOUTUBE, "request-1")
+    _wait(lambda: server.link_jobs.snapshot()[0]["stage"] == "downloading")
+    closing = threading.Thread(target=links.close)
+    closing.start()
+    assert stopping.wait(3)
+    closing.join(0.1)
+    assert closing.is_alive(), "the process would end here, before its download has"
+    ended.set()
+    closing.join(5)
+    root = server.link_jobs.root  # as the process would leave it, this instant
+    saved = json.loads((root / JOURNAL).read_text())["jobs"][0]
+    assert (saved["stage"], saved["interrupted"]) == ("cancelled", True)
+    assert not list(root.rglob("*.part"))
 
 
 def test_user_cancel_is_not_marked_interrupted(tmp_path):

@@ -1602,11 +1602,11 @@ function linkSystemGap(kind){
   const system=typeof linkWorkerUnsupported==="undefined"?"":linkWorkerUnsupported;
   const name=(kind==="magnet"?"Magnet":"YouTube")+" search and downloads are not available",rest=" You can still add files or use shared libraries.";
   if(system)return name+" in SmoothCast for "+system+" yet."+rest;
-  return linkBlocked()==="all"?name+" on this Ubuntu version yet, because Ubuntu limits the isolation they need."+rest:"";
+  return linkBlocked()==="all"?name+(kind==="magnet"?" here. On Ubuntu they work only in SmoothCast's .deb package with its own helper":" on this Ubuntu version yet")+", because Ubuntu limits the isolation they need."+rest:"";
 }
 function linkBlocked(){return typeof linkWorkerBlocked==="undefined"?"":linkWorkerBlocked}
 function linkPlatformGap(kind){
-  return linkSystemGap(kind)||(kind==="magnet"&&linkBlocked()==="downloads"?"Magnet downloads are not available on Ubuntu yet, because Ubuntu limits the isolation they need. You can still add files or use shared libraries.":"");
+  return linkSystemGap(kind)||(kind==="magnet"&&linkBlocked()==="downloads"?"Magnet downloads are not available here. On Ubuntu they work only in SmoothCast's .deb package with its own helper, because Ubuntu limits the isolation they need. You can still add files or use shared libraries.":"");
 }
 function linkWorkerExplanation(kind){
   const gap=linkPlatformGap(kind);if(gap)return gap;
@@ -1637,8 +1637,8 @@ function hostLinkReadiness(state){
   const describe=kind=>{
     if(state.link_worker_unsupported)return "Not available on "+state.link_worker_unsupported+" yet";
     const blocked=state.link_worker_blocked;
-    if(blocked==="all")return "Not available on this Ubuntu version yet";
-    if(blocked&&kind==="magnet")return (state.magnet_search_available?"Search only; d":"D")+"ownloads not available on Ubuntu yet";
+    if(blocked==="all")return kind==="magnet"?"On Ubuntu this needs the .deb package":"Not available on this Ubuntu version yet";
+    if(blocked&&kind==="magnet")return (state.magnet_search_available?"Search only; d":"D")+"ownloads on Ubuntu need the .deb package";
     if(state.link_owner_enabled?.[kind]===false)return "Off";
     if(state.link_storage_available===false)return "Storage unavailable";
     if(state.link_capabilities?.[kind]===true)return "Ready";
@@ -3538,6 +3538,7 @@ function renderSmartSubtitles(state){
   button.hidden=!view.active;button.disabled=false;
   const restarting=view.active&&Boolean(state.starting);
   hint.textContent=restarting?"Playback is restarting. Caption controls come back when it is ready.":
+    state?.subtitle_info?.state==="elsewhere"?state.subtitle_info.text:
     state?.subtitle_info?.state==="none"?"No usable subtitles found for this film. Transcribe can make a transcript from its speech.":
     view.available?"Caption controls for the current cast. Some changes may restart the stream.":
     "This playback does not currently expose editable captions. Local subtitle controls are independent.";

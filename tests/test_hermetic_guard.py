@@ -1,5 +1,8 @@
 """The hermetic guard refuses real network and display sockets, allows loopback (#699)."""
+import contextlib
+import errno
 import socket
+from types import SimpleNamespace
 
 import pytest
 
@@ -48,9 +51,15 @@ def test_real_io_marker_cannot_disable_receiver_fence():
 def test_receiver_connect_audit_refuses_every_nonloopback_target(host, port):
     import sys
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    with socket.socket(family, socket.SOCK_STREAM) as s:
-        with pytest.raises(PermissionError, match="real receiver/network TCP"):
-            sys.audit("socket.connect", s, (host, port))
+    try:
+        s = socket.socket(family, socket.SOCK_STREAM)
+    except OSError as error:
+        if error.errno != errno.EAFNOSUPPORT:
+            raise
+        # A kernel without IPv6 makes no such socket; the fence reads only these two facts of it.
+        s = contextlib.nullcontext(SimpleNamespace(family=family, type=socket.SOCK_STREAM))
+    with s as s, pytest.raises(PermissionError, match="real receiver/network TCP"):
+        sys.audit("socket.connect", s, (host, port))
 
 
 @pytest.mark.parametrize("exe,argv", [

@@ -67,7 +67,7 @@ def test_live_ready_and_closed():
         def capabilities(self):
             return {"youtube": True, "magnet": False}
 
-        def close(self):
+        def close(self, *, wait=0.0):
             pass
     d, server = _links({"youtube"}, True, True, jobs=Jobs())
     assert d.refresh_readiness() == "ready"

@@ -462,19 +462,20 @@ function warmQuickCastIdentity(file,session){
 }
 // Top-level MP4 box headers only (#7784): at most 64 small reads, never the media payload.
 async function walkMp4Boxes(file){
-  if(!/\.(mp4|m4v|mov)$/i.test(file.name)||file.size<=8)return null;
+  if(!/\.(mp4|m4v|mov)$/i.test(file.name)||!Number.isSafeInteger(file.size)||file.size<=8)return null;
   const boxes=[];let offset=0;
   while(offset<file.size&&boxes.length<64){
     const head=new DataView(await file.slice(offset,offset+16).arrayBuffer());
     if(head.byteLength<8)return null;
-    let size=head.getUint32(0);
+    let size=head.getUint32(0),headerSize=8;
     const kind=String.fromCharCode(head.getUint8(4),head.getUint8(5),head.getUint8(6),head.getUint8(7));
     if(size===0)size=file.size-offset;
     else if(size===1){
-      if(head.byteLength<16||head.getUint32(8)!==0)return null;
-      size=head.getUint32(12);
+      if(head.byteLength<16||head.getUint32(8)>0x1fffff)return null;
+      size=head.getUint32(8)*0x100000000+head.getUint32(12);headerSize=16;
     }
-    if(size<8||offset+size>file.size)return null;
+    if(kind==="uuid")headerSize+=16;
+    if(size<headerSize||size>file.size-offset)return null;
     boxes.push([kind,offset,size]);offset+=size;
   }
   return offset===file.size?boxes:null;
@@ -1075,12 +1076,20 @@ $("uploadButton").addEventListener("click",async()=>{
       // Early cast: serve the decoder's far-ahead reads (container index near EOF)
       // straight from this File while the sequential upload continues (#2303).
       let indexSource=null;
+      let indexRetries=0;
       const serveIndex=receipt=>{
         if(indexSource||cancelUpload||!session||csrf!==session||receipt.queue_only===true||
            receipt.received>=file.size||typeof receipt.index_source!=="string"||
            !/^[A-Za-z0-9_-]{32}$/.test(receipt.index_source))return;
-        indexSource=new AbortController();
-        runBrowserRangeSource(file,receipt.index_source,indexSource.signal).catch(()=>{});
+        const controller=indexSource=new AbortController();
+        runBrowserRangeSource(file,receipt.index_source,controller.signal).catch(()=>{
+          // Only an acknowledged receipt may restart a failed range worker.
+          // A normal terminal reply (including revoked access) is not retried.
+          if(indexSource===controller&&!controller.signal.aborted&&!cancelUpload&&csrf===session&&indexRetries<2){
+            indexRetries++;indexSource=null;
+            transferEvent("Decoder range interrupted; retrying on the next upload acknowledgement");
+          }
+        });
         transferEvent("Serving the file index to the decoder while uploading");
       };
       try{

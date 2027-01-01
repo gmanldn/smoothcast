@@ -323,3 +323,24 @@ def test_launcher_emitting_invalid_utf8_never_crashes_or_qualifies(tmp_path):
 printf '%s\n' 'QUALIFY {"ran":true}'""")
     result = probe.qualify(launcher, lan_ip=None)
     assert not result.verified and set(result.checks.values()) == {"not_run"}
+
+
+def test_the_isolation_test_runs_fixed_code_with_plain_data(monkeypatch, tmp_path):
+    """Through the Ubuntu helper only data is passed; other launchers also get the file's own text."""
+    import json
+    import subprocess
+    import sys
+    import link_ubuntu_limit
+    wrapper = tmp_path / "launcher"
+    wrapper.write_text(f'#!/bin/sh\nexec {link_ubuntu_limit.HELPER} peer "$@"\n', encoding="utf-8")
+    spec = {"test": "peer", "targets": []}
+    assert probe._test_command(str(wrapper), "/py", spec) == [str(wrapper), "isolation-test", json.dumps(spec)]
+    wrapper.write_text('#!/bin/sh\nexec /py script "$@"\n', encoding="utf-8")
+    command = probe._test_command(str(wrapper), "/py", spec)
+    source = Path(__file__).resolve().parents[1] / "scripts" / "link_isolation_test.py"
+    assert command == [str(wrapper), "/py", "-I", "-c", source.read_text(encoding="utf-8"), json.dumps(spec)]
+    hostile = {"test": "isolation", "loopback": 1, "metadata": "127.0.0.1", "canary": "/nonexistent",
+               "tag": "smoothcast-qualify-0\nprint('RAN')"}
+    for data in (json.dumps(hostile), json.dumps({"test": "__import__"}), "print('RAN')"):
+        done = subprocess.run([sys.executable, "-I", str(source), data], capture_output=True, text=True, timeout=30)
+        assert done.returncode != 0 and "QUALIFY" not in done.stdout and "RAN" not in done.stdout

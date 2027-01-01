@@ -1352,6 +1352,62 @@ console.log("ok");
     assert result.stdout.strip() == "ok"
 
 
+
+def test_browser_range_failure_restarts_only_on_ack_and_is_bounded():
+    from portal_page_upload_js import JS as upload
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; range source recovery unverified")
+    start = upload.index("let indexSource=null;")
+    block = upload[start:upload.index("      try{", start)]
+    harness = r"""
+const assert=require("node:assert/strict"),file={size:9},token="a".repeat(32);
+let csrf="session",session=csrf,cancelUpload=false,started=[],events=[];
+function runBrowserRangeSource(f,id,signal){
+  return new Promise((resolve,reject)=>started.push({f,id,signal,resolve,reject}));
+}
+function transferEvent(text){events.push(text)}
+const receipt={received:3,index_source:token};
+const turn=()=>new Promise(resolve=>setImmediate(resolve));
+async function scenario(){
+""" + block + r"""
+  serveIndex(receipt);serveIndex(receipt);
+  assert.equal(started.length,1);
+  started[0].reject(Error("interrupted"));await turn();
+  assert.equal(started.length,1,"no retry without a receipt");
+  serveIndex({...receipt,queue_only:true});assert.equal(started.length,1);
+  serveIndex(receipt);serveIndex(receipt);assert.equal(started.length,2);
+  assert.equal(started[1].f,file);assert.equal(started[1].id,token);
+  started[1].reject(Error("interrupted"));await turn();
+  serveIndex(receipt);assert.equal(started.length,3);
+  started[2].reject(Error("interrupted"));await turn();
+  serveIndex(receipt);assert.equal(started.length,3,"bounded retries");
+}
+async function terminal(){
+""" + block + r"""
+  serveIndex(receipt);
+  const worker=started.at(-1),count=started.length;
+  worker.resolve("source-ended");await turn();
+  serveIndex(receipt);assert.equal(started.length,count,"terminal reply is not retried");
+}
+async function aborted(){
+""" + block + r"""
+  serveIndex(receipt);
+  const worker=started.at(-1),count=started.length;
+  worker.signal.addEventListener("abort",()=>worker.reject(Error("aborted")));
+  indexSource.abort();await turn();
+  serveIndex(receipt);assert.equal(started.length,count,"cancelled worker is not retried");
+}
+(async()=>{await scenario();await terminal();await aborted();console.log("ok")})()
+.catch(error=>{console.error(error);process.exitCode=1});
+"""
+    result = subprocess.run([node, "-"], input=harness, text=True, capture_output=True,
+                            check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
+
+
 def test_smartfind_starts_both_provider_requests_without_waiting_for_local_or_other_provider():
     """Use actual submit/listener/drain prefixes with unresolved network promises."""
     node = shutil.which("node")
