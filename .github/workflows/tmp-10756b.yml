@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        part: [tests]
+        part: [tests, daemons]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -23,12 +23,16 @@ jobs:
       - run: |
           python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' -e '.[dev]'
           python scripts/ci/ensure_ffmpeg.py
-      - if: matrix.part == 'tests'
-        env:
+      - env:
           SMOOTHCAST_TEST_CONTEXT: "1"
+          PART: ${{ matrix.part }}
         run: |
           unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
           rc=0
-          python -m pytest -q -rs tests/test_mesh_receiver_lifetime.py || rc=1
-          python -m pytest -q -rs -s tests/test_mesh_subtitles_end_to_end.py || rc=1
+          if [ "$PART" = tests ]; then
+            python -m pytest -q -rs tests/test_initial_burst.py tests/test_peer_picture_subtitles.py tests/test_hw_encoder_state.py tests/test_mesh_receiver_lifetime.py tests/test_mesh_cast_routing.py tests/test_cast_agent_closure.py $(git grep -lE "cast_receiver_subtitles|cast_subtitle_view" -- 'tests/test_*.py' | grep -vE "end_to_end|peer_picture|receiver_lifetime|agent_closure") || rc=1
+            python -m pytest -q -rs -s tests/test_mesh_subtitles_end_to_end.py || rc=1
+          else
+            python -m pytest -q -rs -s --durations=0 tests/test_mesh_play_end_to_end.py || rc=1
+          fi
           exit $rc
