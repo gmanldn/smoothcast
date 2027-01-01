@@ -483,9 +483,9 @@ CSS += r"""
 #dashboard #findPanel .find-later,#dashboard #findPanel .find-list .find-later{display:none}
 #dashboard #findPanel .find-more{margin:var(--sc-space-xs) 0 var(--sc-space-md)}
 #dashboard #findPanel .find-more[hidden],#dashboard #findPanel #findDownloadNote[hidden]{display:none}
-#dashboard #findPanel .find-more button{width:100%;min-height:44px}
+#dashboard #findPanel .find-more button,#dashboard #findPanel #youtubeMore{width:100%;min-height:44px;background:transparent;color:var(--text);border:1px solid var(--line);box-shadow:none}
 #dashboard #findPanel .find-more p{margin:0}
-#dashboard #findPanel #findDownloadNote{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:var(--sc-space-xs) 0 0}
+#dashboard #findPanel #findDownloadNote{display:flex;align-items:center;gap:var(--sc-space-sm);margin:var(--sc-space-xs) 0 0}
 #dashboard #findPanel #findDownloadWhy{min-height:44px;min-width:44px;padding:0 var(--sc-space-sm);border:0;background:transparent;box-shadow:none;color:var(--text);text-decoration:underline}
 #dashboard #findPanel #findInfoPop>.field-hint{margin:var(--sc-space-sm) 0 0;font-size:.8rem}
 #dashboard #findPanel .find-kind{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:var(--sc-space-xs) 0;color:var(--text)}
@@ -506,7 +506,16 @@ CSS += r"""
 #dashboard #findPanel .find-rows .queue-actions{flex:0 0 auto;max-width:100%}
 #dashboard #findPanel .find-rows .queue-actions button{width:auto;min-height:44px}
 #dashboard #findPanel .find-rows .find-group-head,#dashboard #findPanel .find-titles .find-group-head{min-height:44px;margin:0;padding:var(--sc-space-xs) var(--sc-space-sm);color:var(--text)}
-@media(max-width:520px){#dashboard #findPanel .find-rows .queue-item>div:first-child{flex-basis:100%}#dashboard #findPanel .find-rows .queue-actions{width:100%;flex-wrap:wrap}}
+/* A phone row is a title beside its tick box, one line of details and one line of buttons. */
+@media(max-width:520px){#dashboard #findPanel .find-group .queue-item,#dashboard #findPanel .find-progress-results .queue-item{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:var(--sc-space-xs) var(--sc-space-xs);padding:var(--sc-space-xs)}#dashboard #findPanel .find-group .queue-item>.find-pick{grid-area:1/1;margin:0}#dashboard #findPanel .find-group .queue-item>div:first-child{grid-area:1/2}#dashboard #findPanel .find-group .queue-item:not(:has(>.find-pick))>div:first-child,#dashboard #findPanel .find-progress-results .queue-item>div:first-child,#dashboard #findPanel .find-group .queue-actions,#dashboard #findPanel .find-progress-results .queue-actions{grid-column:1/-1}#dashboard #findPanel .find-group .queue-actions{width:100%;flex-wrap:wrap;gap:var(--sc-space-xs)}#dashboard #findPanel .find-group .queue-actions button{flex:1 1 auto;padding:var(--sc-space-xs) 6px;font-size:.75rem}}
+/* What the home already holds is one compact line for each title. */
+#dashboard #findPanel #findResults .find-list{grid-template-columns:minmax(0,1fr);gap:0;border:1px solid var(--line);border-radius:var(--sc-radius-sm);overflow:hidden;margin:var(--sc-space-xs) 0 var(--sc-space-sm);padding:0}
+#dashboard #findPanel #findResults .queue-item{flex-direction:row;align-items:center;gap:var(--sc-space-sm);border:0;border-top:1px solid var(--line);border-radius:0;padding:var(--sc-space-xs) var(--sc-space-sm)}
+#dashboard #findPanel #findResults .queue-item:first-child{border-top:0}
+#dashboard #findPanel #findResults .queue-item>div:first-child{flex:1 1 0;min-width:0}
+#dashboard #findPanel #findResults .queue-actions{flex:0 0 auto;flex-wrap:nowrap;gap:var(--sc-space-xs)}
+#dashboard #findPanel #findResults .queue-actions button{width:auto;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm)}
+@media(max-width:520px){#dashboard #findPanel #findResults .queue-actions button{max-width:6.5em;white-space:normal;font-size:.75rem;line-height:1.15}}
 """
 
 

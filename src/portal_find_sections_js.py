@@ -27,7 +27,7 @@ JS = r"""
       unit={box,button,end,words:null};units.set(name,unit);
       button.addEventListener("click",()=>{
         const next=unit.hidden[0];
-        unit.size=unit.rows-unit.hidden.length+STEP;sections();
+        unit.size=unit.rows-unit.hidden.length+STEP;sections();input.dispatchEvent(new Event("sc-find-shown"));
         // The button goes when nothing is left: move on to the first new row instead of losing the place.
         if(button.hidden&&next)next.querySelector("button:not([disabled]),input:not([hidden]),summary,a[href]")?.focus({preventScroll:true});
       });

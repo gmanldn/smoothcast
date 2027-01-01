@@ -105,8 +105,14 @@ def test_results_come_as_magnet_videos_then_youtube_then_music_then_books(width)
             .filter(el => el.getClientRects().length).map(el => el.dataset.findAnchor.split(':')[0]
               + (el.closest('.find-group') ? '-' + el.closest('.find-group').dataset.kind : ''))
             .filter((name, at, all) => name !== all[at - 1])""") == [
-                "library", "magnet-film", "magnet-show", "youtube", "magnet-music", "magnet-book"]
+                "library", "magnet-film", "magnet-show", "youtube", "magnet-music", "work", "magnet-book", "work"]
+        expect(page.locator("#magnetSearch")).to_have_attribute("data-note", str(len(MIXED)))  # music and books too
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if width < 521:
+            tall = [row.bounding_box()["height"] for row in page.locator("#magnetResults .queue-item").all()]
+            assert max(tall) <= 110, tall
+            own = page.locator("#findResults .queue-item").first.bounding_box()
+            assert own["height"] <= 90, own
 
 
 @pytest.mark.parametrize("width", WIDTHS)
@@ -126,7 +132,7 @@ def test_show_more_reveals_fetched_rows_says_when_there_are_no_more_and_keeps_th
         page.keyboard.press("Enter")
         expect(rows).to_have_count(34)
         expect(more).to_have_count(0)
-        expect(page.locator("#magnetResultsPanel .find-more")).to_have_text("End of results.")
+        expect(page.locator("#magnetResultsPanel .find-more p")).to_have_text("End of results.")
         assert page.evaluate("document.activeElement.closest('.queue-item')?.dataset.findAnchor") == f"magnet:{31:040x}"
         assert asked == [0], "revealing fetched rows asks no source again"
 
@@ -283,6 +289,7 @@ def test_the_count_is_said_once_besides_the_pill():
     with _find(390, _rows(1, 3, "film")) as (page, _):
         _search(page)
         expect(page.locator("#findOnlineStatus")).to_have_text("Found 3 magnet results and 10 YouTube results.")
+        expect(page.locator("#magnetSearch")).to_have_attribute("data-note", "3")
         for line in ("#magnetLiveSummary", "#youtubeSearchStatus"):
             box = page.locator(line).bounding_box()
             assert box["width"] <= 1 and box["height"] <= 1, line  # still there for a screen reader
