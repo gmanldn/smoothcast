@@ -2,11 +2,12 @@
 """Container entry point for the windowless SmoothCast room (#9942). Standard library only.
 
 Chooses where the room listens, seeds the media folder on first run, prints how to reach the
-room, then replaces itself with ``smoothcast --core``. ``--healthcheck`` asks the running room
-for its page and exits 0 when it answers.
+room and what to type into the Jellyfin app on a TV, then replaces itself with ``smoothcast
+--core``. ``--healthcheck`` asks the running room for its page and exits 0 when it answers.
 """
 from __future__ import annotations
 
+import errno
 import ipaddress
 import json
 import os
@@ -17,6 +18,7 @@ import urllib.request
 from pathlib import Path
 
 DEFAULT_PORT = 8666
+TV_APPS_PORT = 8096               # what every Jellyfin app tries first
 PIN_LENGTH = 6                    # the room's sign-in takes six digits
 MEDIA = Path("/media")
 FOLDERS = ("XDG_CONFIG_HOME", "XDG_CACHE_HOME")
@@ -46,10 +48,71 @@ def choose_bind(env: dict, detect=lan_address) -> tuple[str, int]:
         raise SystemExit(
             f"Refusing to serve the room on {address}: SmoothCast listens only on a home-network address. "
             "Run the container with host networking, or set SMOOTHCAST_PORTAL_BIND to this machine's LAN address.")
-    raw = (env.get("SMOOTHCAST_PORTAL_PORT") or "").strip() or str(DEFAULT_PORT)
+    return str(address), port_setting(env, "SMOOTHCAST_PORTAL_PORT", DEFAULT_PORT)
+
+
+def port_setting(env: dict, name: str, default: int) -> int:
+    raw = (env.get(name) or "").strip() or str(default)
     if not raw.isdigit() or not 1024 <= int(raw) <= 65535:
-        raise SystemExit(f"SMOOTHCAST_PORTAL_PORT must be a port from 1024 to 65535, not {raw!r}.")
-    return str(address), int(raw)
+        raise SystemExit(f"{name} must be a port from 1024 to 65535, not {raw!r}.")
+    return int(raw)
+
+
+def own_network(interfaces: Path = Path("/sys/class/net")) -> bool:
+    """Whether this container has a private network of its own, where no TV can reach it.
+
+    Such a container sees only virtual interfaces. With host networking it sees the real card, or
+    Docker's bridges; a container with its own address at home (macvlan) has an interface of a named kind.
+    """
+    try:
+        cards = [card for card in interfaces.iterdir() if card.name != "lo"]
+        return bool(cards) and not any(
+            (card / "device").exists() or (card / "bridge").is_dir() or "DEVTYPE=" in (card / "uevent").read_text()
+            for card in cards)
+    except OSError:
+        return False                    # cannot tell: say nothing rather than something wrong
+
+
+def tv_apps_wanted(env: dict) -> bool:
+    """As the room decides (``settings.tv_apps_wanted``): the variable first, then the saved switch."""
+    forced = (env.get("SMOOTHCAST_TV_APPS") or "").strip()
+    if forced:
+        if forced not in ("0", "1"):
+            raise SystemExit(f"SMOOTHCAST_TV_APPS must be 1 (on) or 0 (off), not {forced!r}.")
+        return forced == "1"
+    try:
+        saved = json.loads(config_file(env).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(saved, dict) and saved.get("tv_apps") is True
+
+
+def port_taken(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)      # as the server itself binds
+        try:
+            probe.bind((host, port))
+        except OSError as error:
+            return error.errno == errno.EADDRINUSE
+    return False
+
+
+def tv_apps_lines(env: dict, host: str, room_port: int, private: bool) -> list[str]:
+    """What to type into a Jellyfin app on a TV in this house, or why that cannot work."""
+    if not tv_apps_wanted(env):
+        return ["TV apps: off. Set SMOOTHCAST_TV_APPS=1 to play these films from the Jellyfin app on your TV."]
+    port = port_setting(env, "SMOOTHCAST_TV_APPS_PORT", TV_APPS_PORT)
+    if port == room_port:
+        raise SystemExit("SMOOTHCAST_TV_APPS_PORT and SMOOTHCAST_PORTAL_PORT must be different.")
+    if port_taken(host, port):
+        return [f"TV apps: NOT STARTED. Port {port} is already used on this computer, perhaps by a real Jellyfin. "
+                f"Set SMOOTHCAST_TV_APPS_PORT to a free port, for example {port + 1}, and start again."]
+    password = ("no password" if env.get("SMOOTHCAST_PORTAL_PIN_REQUIRED") == "0" else "the room PIN as the password")
+    sign_in = f"Sign in there with any name and {password}."
+    if private:
+        return [f"TV apps: on, port {port}, but not with host networking: TVs cannot find this room by themselves. If "
+                f"you published the port, enter http://<this computer's address>:{port} in the Jellyfin app.", sign_in]
+    return [f"TV apps: in the Jellyfin app on your TV, enter http://{host}:{port} as the server.", sign_in]
 
 
 def check_folders(env: dict) -> None:
@@ -108,6 +171,10 @@ def plan(env: dict, detect=lan_address, media: Path = MEDIA) -> dict:
     if ipaddress.IPv4Address(host).is_loopback:
         lines.append("Only this computer can open that address. For the whole house, use host networking or set "
                      "SMOOTHCAST_PORTAL_BIND to this computer's own network address.")
+    private = own_network()
+    if private:
+        lines.append("This container has a network of its own, so other devices cannot open that address and no TV or "
+                     "speaker will be found. Start it with host networking (--network host, or network_mode: host).")
     pin = (env.get("SMOOTHCAST_PIN") or "").strip()
     if pin and not (pin.isascii() and pin.isdigit() and len(pin) == PIN_LENGTH):
         raise SystemExit(f"SMOOTHCAST_PIN must be exactly {PIN_LENGTH} digits, as the room's sign-in expects.")
@@ -119,6 +186,7 @@ def plan(env: dict, detect=lan_address, media: Path = MEDIA) -> dict:
     problem = media_problem(media)
     if problem:
         lines.append(problem)
+    lines += tv_apps_lines(env, host, port, private)
     return {"env": out, "argv": ["smoothcast", "--core"], "lines": lines}
 
 
