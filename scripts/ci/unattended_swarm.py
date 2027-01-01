@@ -121,13 +121,14 @@ class Source(Unattended):
         config = self.sandbox.root / "config" / self.folder / "config.json"
         config.write_text(json.dumps({**json.loads(config.read_text(encoding="utf-8")),
                                       "auto_update_installed": True}), encoding="utf-8")
-        # The one thing that is ours: develop's newest commit. Every other question goes to real Git.
+        # The one thing that is ours: a repository in which develop already ends with this commit. The updater
+        # ignores Git's own settings, so a stand-in for git answers for that address. All the rest is real.
+        official, ours = "https://github.com/gmanldn/smoothcast.git", work / "develop.git"
+        self.run("/usr/bin/git", "clone", "-q", "--bare", "--no-tags", str(ROOT), str(ours))
+        self.run("/usr/bin/git", "-C", str(ours), "update-ref", "refs/heads/develop", commit)
         shim = work / "bin" / "git"
         shim.parent.mkdir(parents=True)
-        shim.write_text(f"""#!/bin/sh
-case " $* " in *" ls-remote "*) printf '{commit}\\trefs/heads/develop\\n'; exit 0;; esac
-exec /usr/bin/git "$@"
-""", encoding="utf-8")
+        shim.write_text(f'#!/bin/sh\nexec /usr/bin/git -c url.file://{ours}.insteadOf={official} "$@"\n', encoding="utf-8")
         shim.chmod(0o755)
         self.env.pop("PYTHONPATH")  # the tests' own import hooks
         self.env.update(PATH=f"{shim.parent}:{self.env['PATH']}", SMOOTHCAST_NO_BROWSER="1")
