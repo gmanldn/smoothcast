@@ -12,8 +12,9 @@ import pathlib
 from collections.abc import Callable
 
 from cast_closed_captions import HiddenCaptions
-from cast_subtitle_beside import file_label, find_sidecar, other_files, stageable
-import closed_captions
+from cast_subtitle_beside import find_sidecar, other_files, stageable
+from cast_subtitle_view import FAILED_LABEL as FAILED_LABEL, GENERATED_LABEL as GENERATED_LABEL, NOT_TAKEN_OUT as NOT_TAKEN_OUT
+from cast_subtitle_view import GENERATED, HIDDEN, KEPT, OFF, SIDECAR, CastSubtitleViewMixin
 import error_log
 from settings import SubtitleSettings, TrackSettings
 import streamer
@@ -21,17 +22,6 @@ import subtitle_delay
 import subtitle_encoding
 import subtitle_style
 
-SIDECAR = 4096  # picker index of the sidecar file; embedded tracks keep their own index
-OFF = 8191      # picker index of "Subtitles off"
-GENERATED = 8190  # picker index of speech-recognised captions, offered only on request (#8530)
-HIDDEN = 7000         # and up: closed captions inside the picture, by service
-KEPT = "kept"         # the film goes on as it is, for now or for good
-PICTURE_FILE = "a file of subtitle pictures can be shown in the browser, not on this TV"
-UNREADABLE = "SmoothCast cannot read this kind of captions"
-TAKING_OUT = "Getting the captions out of the film. {} It goes on without them until then."
-NOT_TAKEN_OUT = "The captions could not be taken out of this film. It goes on without them."
-GENERATED_LABEL = "Generated (may be wrong)"  # the picker keeps 24 characters
-FAILED_LABEL = "Off: could not burn in"  # the OFF row after a cast lost its captions
 # A full or unreadable disk also surfaces as a staging or encoder error.
 _DISK_FAULTS = ("no space left", "disk quota", "read-only file system", "permission denied",
                 "input/output error")
@@ -47,14 +37,7 @@ def captions_suspected(exc: BaseException) -> bool:
             or isinstance(exc.__cause__, subtitle_encoding.SubtitleEncodingError))
 
 
-def _wait_words(seconds: float) -> str:
-    if not seconds:
-        return "This can take several minutes."
-    minutes = round(seconds / 60)
-    return "This takes less than a minute." if minutes < 1 else f"This takes about {minutes} minute{'s' if minutes > 1 else ''}."
-
-
-class CastReceiverSubtitlesMixin:
+class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
     """``self._subtitle_choice`` is what the room asked for; ``self._subtitle_loaded``
     is what the latest encoder was actually given."""
 
@@ -196,58 +179,6 @@ class CastReceiverSubtitlesMixin:
         elif self._subtitle_choice == dropped:
             self._subtitle_choice = choice
         return accepted
-
-    def takes_subtitles(self, media: str) -> bool:
-        """Whether *media* is the film on the receiver, ready for a change."""
-        return self.preview_media(media) is not None
-
-    def subtitle_view(self, media: str) -> dict | None:
-        """Cached picker facts for the loaded film; None when it cannot take subtitles. No I/O."""
-        loaded = self._subtitle_loaded
-        if loaded is None or loaded["media"] != media or not self.takes_subtitles(media):
-            return None
-        blamed = self._captions_blamed == media and loaded["selected"] == OFF
-        rows = [{"index": OFF, "label": FAILED_LABEL if blamed else "Subtitles off"}]
-        if loaded["sidecar"] is not None:
-            rows.append({"index": SIDECAR, "label": file_label(media, loaded["sidecar"])})
-        rows += [{"index": index, "label": file_label(media, path),
-                  **({} if path.suffix.lower() in streamer.SUBTITLE_EXTS else {"reason": PICTURE_FILE})}
-                 for index, path in loaded.get("files", {}).items()]
-        rows += [{"index": t.index, "label": t.label, "codec": t.codec, "forced": t.forced}
-                 for t in loaded["tracks"][:32]]
-        hidden = loaded.get("hidden")
-        for service in hidden.services if hidden is not None else ():
-            rows.append({"index": HIDDEN + service, "label": closed_captions.SERVICES.get(service, "Digital closed captions"),
-                         **({} if service else {"reason": UNREADABLE})})
-        if loaded.get("generated") is not None:
-            rows.append({"index": GENERATED, "label": GENERATED_LABEL})
-        if len(rows) == 1:
-            return None
-        view = {"rows": rows, "selected": loaded["selected"], "delay_ms": loaded["delay"]}
-        if hidden is not None and hidden.wanted:
-            view.update(selected=HIDDEN + hidden.wanted, note=TAKING_OUT.format(_wait_words(hidden.wait)))
-        elif hidden is not None and hidden.failed:
-            view["note"] = NOT_TAKEN_OUT
-        return view
-
-    def subtitle_summary(self, media: str) -> dict | None:
-        """What the loaded film has, for the Live card. None means unknown, never "none". No I/O."""
-        loaded = self._subtitle_loaded
-        if loaded is None or loaded["media"] != media or self.preview_media(media) is None:
-            return None
-        found = [row for row in (self.subtitle_view(media) or {"rows": []})["rows"] if row["index"] != OFF]
-        rows = [row for row in found if not row.get("reason")]
-        unsupported = loaded["unsupported"] + len(found) - len(rows)
-        hidden = loaded.get("hidden")
-        if not rows and hidden is not None and hidden.looking:
-            return None
-        if not rows:
-            return {"state": "none", "count": 0, "unsupported": unsupported}
-        # What the picture has now: captions still on their way out of the film are not on yet.
-        showing = next((row["label"] for row in rows if row["index"] == loaded["selected"]), "")
-        return {"state": "on" if showing else "available", "count": len(rows),
-                "unsupported": unsupported, "showing": showing,
-                "failed": self._captions_blamed == media and not showing}
 
     def choose_subtitle(self, media: str, *, index: int | None = None,
                         delay_ms: int | None = None, toggle: bool = False) -> bool | str:
