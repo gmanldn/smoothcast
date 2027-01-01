@@ -271,3 +271,52 @@ def test_guarded_youtube_never_launches_native_app(rig):
     assert not rig.port.load_recovery(
         native_youtube.item("dQw4w9WgXcQ"), 0, recovery_fixture().guard)
     assert not rig.local_probes and not rig.sessions
+
+
+def test_a_peer_films_own_subtitles_are_offered_once_its_copy_is_complete(rig, monkeypatch, tmp_path):
+    """Drawing them needs the whole film, so until then nothing is offered and nothing is refused late (#10756)."""
+    from cast_receiver_subtitles import OFF
+
+    media = tmp_path / "film.mkv"
+    track = SimpleNamespace(index=0, codec="subrip", label="EN", forced=False, default=True, language="en",
+                            is_supported=True, is_bitmap=False, is_text=True)
+    real_probe, loads = streamer.ffprobe_mesh, []
+
+    def probe(source, name, **kwargs):
+        info = real_probe(source, name, **kwargs)
+        info.subtitle_tracks = [track]
+        return info
+
+    def local(path, **kwargs):
+        return streamer.MediaInfo(path=path, duration=120, subtitle_tracks=[track])
+
+    session_start = rig.port._session_factory
+
+    def create():
+        session = session_start()
+        start = session.start_transcode
+        session.start_transcode = lambda info, at, **kw: (loads.append(kw), start(info, at, **kw))[1]
+        return session
+
+    monkeypatch.setattr(rig.port, "_session_factory", create)
+    monkeypatch.setattr(streamer, "ffprobe_mesh", probe)
+    monkeypatch.setattr(streamer, "ffprobe", local)
+    rig.sources[str(media)] = make_source()
+    assert rig.port.load(str(media))
+    caption = tmp_path / "words.srt"
+    caption.write_text("1\n00:00:01,000 --> 00:00:02,000\nHello\n")
+    assert rig.port.subtitle_view(str(media)) is None and rig.port.subtitle_summary(str(media)) is None
+    assert not rig.port.choose_subtitle(str(media), index=0)
+    assert not rig.port.offer_generated(str(media), None)
+    assert not rig.port.offer_opened(str(media), caption, "words.srt")
+
+    media.write_bytes(b"whole film")
+    view = rig.port.subtitle_view(str(media))
+    assert [row["index"] for row in view["rows"]] == [OFF, 0] and view["selected"] == OFF
+    assert rig.port.subtitle_view(str(tmp_path / "another.mkv")) is None
+    assert rig.port.choose_subtitle(str(media), index=0)
+    assert rig.port.load(str(media), 30.0)          # the resolver finds the copy: no peer source this time
+    assert loads[0]["burn_subs"] is False
+    assert loads[1]["burn_subs"] is True and loads[1]["embedded_subtitle_index"] == 0
+    assert rig.port.stop()
+    assert rig.port.subtitle_view(str(media)) is None
