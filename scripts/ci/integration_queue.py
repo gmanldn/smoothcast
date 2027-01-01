@@ -21,6 +21,7 @@ import uuid
 
 import conflict_resolver
 import dependabot_adopt
+import stuck_comment
 import stuck_prs
 import promotion_boundary
 import visual_approval
@@ -1644,7 +1645,7 @@ RUNTIME_HELPERS = tuple("scripts/ci/" + name for name in (
     "ship_patch.py", "tmp_clean.py", "temp_base.py",
     "review_handoff.py", "review_tripwires.py", "test_impact_gate.py",
     "promotion_boundary.py", "promotion_mailbox.py", "promotion_handoff.py", "visual_approval.py",
-    "dependabot_adopt.py", "stuck_prs.py"))
+    "dependabot_adopt.py", "stuck_prs.py", "stuck_comment.py")) + ("scripts/queue_explain.py",)
 
 
 def require_current_runtime(base):
@@ -1737,7 +1738,26 @@ def adopt_dependabot(holder, *, clock=time.monotonic):
 
 
 STUCK_INTERVAL = 600.0
+STUCK_COMMENT_BUDGET = 10.0  # seconds of the merge loop that comments may use per pass; the rest wait
 _stuck_due = float("-inf")
+
+
+def comment_stuck(state):
+    """Say on each stuck PR what it needs (#10763). Never raises and never outlives its budget."""
+    path = state.with_name("sc-integration-stuck-comments.json")
+    deadline = time.monotonic() + STUCK_COMMENT_BUDGET
+    token = _advisory_deadline.set(deadline)
+    try:
+        stuck_comment.update(
+            gh=lambda *args: run("gh", *args), repo=REPO, label=LABEL, conflicts=conflicts_load(),
+            approvals=conflicts_load(state.with_name("sc-integration-visual-approval-notices.json")),
+            holds=hold_ledger.load(_holds_path()), memo=conflicts_load(path),
+            save=lambda memo: conflicts_store(memo, path), now=time.time(),
+            spent=lambda: time.monotonic() >= deadline)
+    except Exception as exc:  # noqa: BLE001 - a comment never decides or delays an integration
+        print(f"stuck PR comments deferred: {type(exc).__name__}", flush=True)
+    finally:
+        _advisory_deadline.reset(token)
 
 
 def watch_stuck(holder, *, clock=time.monotonic):
@@ -1755,6 +1775,8 @@ def watch_stuck(holder, *, clock=time.monotonic):
             approvals=conflicts_load(state.with_name("sc-integration-visual-approval-notices.json")),
             holds=hold_ledger.load(_holds_path()))
         conflicts_store(seen, memo_path)
+        if seen:
+            comment_stuck(state)
     except (Refused, ValueError, KeyError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print(f"stuck PR check deferred: {exc}", flush=True)
     return True
