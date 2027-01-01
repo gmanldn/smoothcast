@@ -30,6 +30,27 @@ def test_p95_more_than_30_percent_over_the_baseline_fails_on_the_same_runner_onl
     assert qjb.evaluate(report(one=14, eight=24, runner="local"), base) == []
 
 
+def gated(*reports, **options):
+    """The gate's verdict on these reports in turn, and how many it asked for."""
+    left = list(reports)
+    _last, problems = qjb.gate("hosted", report(one=4.0, eight=5.0), measure=lambda _runner: left.pop(0), **options)
+    return bool(problems), len(reports) - len(left)
+
+
+def test_one_slow_run_is_measured_again_but_slower_code_still_fails():
+    good, slow = report(one=4.0, eight=5.0), report(one=11.1, eight=5.0)
+    assert gated(good, slow) == (False, 1)
+    assert gated(slow, slow, good) == (False, 3)
+    assert gated(slow, slow, slow, good) == (True, 3)
+
+
+def test_a_missed_budget_is_never_measured_again():
+    good = report(one=4.0, eight=5.0)
+    assert gated(report(one=15.1, eight=5.0), good) == (True, 1)
+    assert gated(report(one=4.0, eight=5.0, per_commit=3.9), good) == (True, 1)
+    assert gated(report(one=45.1, eight=5.0), good, slack=3.0) == (True, 1)
+
+
 def test_the_committed_baseline_is_complete():
     baseline = json.loads(qjb.BASELINE.read_text(encoding="utf-8"))
     assert baseline["schema"] == qjb.SCHEMA and set(baseline["writers"]) == set(qjb.BUDGET_P95_MS)
