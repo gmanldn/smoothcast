@@ -9,8 +9,9 @@ const PAGE_BUILD="__SC_BUILD__",PAGE_PANES=__SC_PANES__,CLIENT_SCHEMA=Number("__
 const SHORTCUTS=typeof __SC_SHORTCUTS__==="undefined"?[]:__SC_SHORTCUTS__,shortcutMap=new Map(SHORTCUTS.map(entry=>[entry.key,entry]));
 let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
-  const refusal=arguments[0];
+  const refusal=arguments[0],path=arguments[1];
   if(stalePage)return;
+  if(path)noteLostPress(path);
   // #8352: a refused request can be the first news of an update. It names the changed panes too.
   // Something unsent holds the refresh back, and then the person is told so below.
   if(refusal&&typeof paneUnchanged==="function"&&paneUnchanged(refusal)&&!reloadBlocked()){rollSilently();return}
@@ -43,12 +44,25 @@ function retainedLocalFile(){
 }
 function localWatching(){return !!window.scLocalPreview?.active?.()||retainedLocalFile()}
 function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
+// #8352: the refresh can come before anyone reads that their press was refused, so the next
+// document says it once. Only a change that someone just pressed counts: never a search, a
+// lookup or the page's own work. When something unsent holds the refresh, the error stays.
+function noteLostPress(path){
+  const changes=/^\/api\/(?:action|profile|import|receivers|subtitles\/open|room\/(?:rename|access)|settings(?:\/[a-z]+)?|link-jobs(?:\/(?:playback|cancel|retry|remove))?)$/;
+  const pressed=typeof navigator==="undefined"||navigator.userActivation?.isActive!==false;
+  if(!pressed||!changes.test(path)||reloadBlocked())return;
+  try{sessionStorage.setItem("sc_press_lost","at:"+Date.now())}catch(_){}
+}
 function reloadWithGrace(){
   const samePane=arguments[0]===true;
   window.scSaveDrafts?.(true);
   // Keep the current document visible until navigation actually starts.
   // The new document masks only a genuinely slow readiness wait.
-  try{if(samePane)sessionStorage.setItem("sc_same_pane","yes");sessionStorage.setItem("sc_silent_roll","1")}catch(_){}
+  // A refresh that was held up must not lend its "same pane" to a later one: it is dated, and removed here.
+  try{
+    if(samePane)sessionStorage.setItem("sc_same_pane","at:"+Date.now());else sessionStorage.removeItem?.("sc_same_pane");
+    sessionStorage.setItem("sc_silent_roll","1");
+  }catch(_){}
   location.reload();
 }
 function flipForward(){
@@ -147,7 +161,7 @@ async function post(path,body,repeat=false){
     const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
     const d=await r.json();
     if(updating&&(updateSession!==csrf||stalePage))throw Error("Update response belongs to an earlier room session. Check current update status.");
-    if(d.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice(d);throw Error(d.error||STALE_PAGE_COPY)}
+    if(d.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice(d,path);throw Error(d.error||STALE_PAGE_COPY)}
     if(r.status===429){const retryAfter=retryAfterSeconds(r);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error((path==="/api/action"?"Too many controls at once. ":"Too many requests at once. ")+waitCopy(retryAfter)),{status:429,retryAfter})}
     // Never replay an action here: recover the room and let the person decide to repeat it.
     // A dead session refuses a change with 403 (and some routes with 401).
@@ -1435,6 +1449,7 @@ function showJoinedRoom(){
   if(entering&&!(restored&&$("openLocal")?.contains?.(document.activeElement))&&!location.hash)$("homeHeading").focus({preventScroll:true});
   window.scRestoreDrafts?.();
   window.scResumeFind?.();
+  window.scSayLostPress?.();
   if(window.scBootReady)window.scBootReady();
 }
 const linkForm=$("linkForm");

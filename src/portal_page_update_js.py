@@ -370,6 +370,16 @@ JS = r"""(function(){
         if(Array.isArray(value.again?.from))resume={q:find.value.trim(),at:value.again.at,from:SOURCES.filter(name=>value.again.from.includes(name))}}
     }catch(_){}
   };
+  // #8352: left by a press that the host refused just before this refresh. Read and removed once.
+  let lostPress=false;
+  try{
+    const at=/^at:(\d+)$/.exec(sessionStorage.getItem("sc_press_lost")||"");sessionStorage.removeItem("sc_press_lost");
+    lostPress=!!at&&Math.abs(Date.now()-at[1])<30000;
+  }catch(_){}
+  window.scSayLostPress=()=>{
+    if(!lostPress)return;
+    lostPress=false;showError("errorDash","The page was refreshed. Your last press was not sent.");
+  };
   window.scRestoreScroll=()=>{
     const top=restored&&Number.isFinite(restored.scroll)?Math.max(0,restored.scroll):-1;
     restored=null;if(top<0)return;

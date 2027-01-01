@@ -3374,7 +3374,8 @@ __SC_PAGE_CSS__
   // #6927: a silent build roll keeps the splash hidden; a slow load still shows it.
   try{quiet=sessionStorage.getItem("sc_silent_roll")==="1";sessionStorage.removeItem("sc_silent_roll");
     // #8352: the pane on screen did not change, so its header stays and nothing covers the room.
-    samePane=quiet&&sessionStorage.getItem("sc_same_pane")==="yes";sessionStorage.removeItem("sc_same_pane")}catch(_){}
+    const at=/^at:(\d+)$/.exec(sessionStorage.getItem("sc_same_pane")||"");sessionStorage.removeItem("sc_same_pane");
+    samePane=quiet&&!!at&&Math.abs(Date.now()-at[1])<30000}catch(_){}
   if(samePane)root.classList.add("sc-same-pane");
   const endQuiet=()=>{quiet=false;root.classList.remove("sc-same-pane")};
   const node=id=>document.getElementById(id);

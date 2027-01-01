@@ -7,6 +7,7 @@ is checked. Run through ``scripts/ci/major_browser_smoke.py``; it fails closed o
 from __future__ import annotations
 
 import contextlib
+import re
 import time
 
 import pytest
@@ -161,6 +162,7 @@ def test_a_change_to_another_pane_shows_no_splash(tmp_path, slow):
         print("blank for ms:", _blank_ms(frames), "scroll before:", scroll)
         print("requests:", visit.page.evaluate(TIMINGS))
         assert len({f["load"] for f in frames}) <= 2, ("more than one reload", frames)
+        assert visit.page.locator("#errorDash").inner_text() == "", "a refresh nobody's press met says nothing"
         assert visit.page.locator("#findInput").input_value() == WORDS
         assert visit.page.url.endswith("#findPanel") and visit.page.evaluate("window.scrollY") == scroll
 
@@ -176,6 +178,33 @@ def test_a_change_to_the_pane_on_screen_arrives_by_itself(tmp_path):
         assert not [f for f in frames if f["login"]], frames
         assert visit.page.url.endswith("#videoPanel")
         assert visit.page.locator("#videoPanel").get_by_text("New in this version").count() == 1
+
+
+LOST_PRESS = "The page was refreshed. Your last press was not sent."
+
+
+@pytest.mark.parametrize("change", ["audio", "shared"], ids=["another pane", "this pane"])
+def test_a_press_refused_just_before_the_refresh_is_owned_up_to_once(tmp_path, change):
+    with _visit(tmp_path, "homePanel") as visit:
+        page, holding, refused = visit.page, [True], []
+        play = page.locator('[data-action="play_pause"]').first
+        play.wait_for(timeout=10000)
+        # The press comes before any other answer tells this page about the update.
+        page.route(re.compile(r"/api/(status|events|session|update)"),
+                   lambda route: None if holding[0] else route.continue_())
+        page.on("request", lambda request: holding.__setitem__(0, False) if request.is_navigation_request() else None)
+        page.on("response", lambda response: refused.append(response.url) if response.status == 409 else None)
+        visit.room.kill()
+        visit.room.start(change)
+        play.click(timeout=3000)
+        visit.live_again(new_build=True)
+        assert [url.rsplit("/", 1)[1] for url in refused] == ["action"], refused
+        assert page.locator("#errorDash").inner_text() == LOST_PRESS and page.locator("#errorDash").is_visible()
+        visit.hold(5)
+        assert visit.room.actions() == [], "the refused press was sent after the refresh"
+        page.reload()
+        visit.live_again(new_build=True)
+        assert LOST_PRESS not in page.locator("body").inner_text(), "said again after an ordinary reload"
 
 
 def test_a_change_to_the_pane_on_screen_waits_for_a_link_that_was_not_sent(tmp_path):
