@@ -31,7 +31,7 @@ _PANEL = """
 <div class="tracker-heading"><h6>Built in</h6></div>
 <div class="host-setting-grid">
 <label class="host-setting" for="magnetSettingOpenFilms"><strong>Search reviewed open films</strong><input id="magnetSettingOpenFilms" form="magnetSettingsForm" type="checkbox" aria-describedby="magnetOpenFilmsHelp"><span id="magnetOpenFilmsHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: finds four Creative Commons films from the Blender Foundation with nothing else set up: Big Buck Bunny, Cosmos Laundromat, Sintel and Tears of Steel. webtorrent.io is asked only when a search matches one of these titles. Default on.</span></label>
-<label class="host-setting" for="magnetSettingLimit"><strong>Maximum search results</strong><input id="magnetSettingLimit" form="magnetSettingsForm" type="number" min="1" max="50" step="1" required aria-describedby="magnetLimitHelp"><span id="magnetLimitHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: keep Find short on a phone, or raise it to see more of what your torrent sites and add-ons list (1 to 50).</span></label>
+<label class="host-setting" for="magnetSettingLimit"><strong>Maximum search results</strong><input id="magnetSettingLimit" type="number" min="1" max="50" step="1" form="magnetSettingsForm" required aria-describedby="magnetLimitHelp"><span id="magnetLimitHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: keep Find short on a phone, or raise it to see more of what your torrent sites and add-ons list (1 to 50).</span></label>
 </div></div>
 </section>
 <form id="magnetSettingsForm">
