@@ -34,7 +34,7 @@ A file held only on computer B starts on a TV chosen from computer A.
 - Budget: First frame within 2 s (direct play) or 4 s (transcode) at p95.
 - Source: docs/VISION.md, Engineering bar
 - Test: `tests/test_mesh_cast_routing.py::test_cast_now_loads_eligible_peer_before_copy_worker_runs`
-- Still to prove: The budget. tests/test_mesh_play_end_to_end.py plays B's film on A's fake receiver with real daemons on Linux loopback (it skips elsewhere, so it is not listed as proof), but the first segment is over the 4 s transcode budget (#9319). On hosted 4-core Linux runners, 20 plays each: p95 4.8 s idle and 5.1 to 5.3 s with every core busy, against 1.5 to 2.0 s and 2.6 to 3.3 s for the same film held on computer A. The encoder reads another computer's film at playback speed from its first frame, so two 2 s segments cost over 4 s. Direct play is never used for a film on another computer, so the 2 s budget does not arise. A real TV adds its own time.
+- Still to prove: The budget. tests/test_mesh_play_end_to_end.py plays B's film on A's fake receiver with real daemons on Linux loopback (it skips elsewhere, so it is not listed as proof), but the first segment is over the 4 s transcode budget (#9319). On hosted 4-core Linux runners, 20 plays each: p95 4.7 to 4.8 s idle and 5.1 to 5.3 s with every core busy, against 1.3 to 2.0 s and 2.6 to 3.3 s for the same film held on computer A. The encoder reads another computer's film at playback speed from its first frame, so two 2 s segments cost over 4 s. Direct play is never used for a film on another computer, so the 2 s budget does not arise. A real TV adds its own time.
 
 ## 4. Copies are exact (partial)
 
