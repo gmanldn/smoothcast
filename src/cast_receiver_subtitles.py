@@ -16,6 +16,7 @@ from cast_subtitle_beside import find_sidecar, other_files, stageable
 from cast_subtitle_view import FAILED_LABEL as FAILED_LABEL, GENERATED_LABEL as GENERATED_LABEL, NOT_TAKEN_OUT as NOT_TAKEN_OUT
 from cast_subtitle_view import GENERATED, HIDDEN, KEPT, OFF, OPENED as OPENED, SIDECAR, CastSubtitleViewMixin
 import error_log
+import server_films
 from settings import SubtitleSettings, TrackSettings
 import streamer
 import subtitle_delay
@@ -103,8 +104,9 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
         """``start_transcode`` keywords for this LOAD; remembers what was applied."""
         self._subtitle_loaded = None
         plain: dict = {"subs_file": None, "burn_subs": False}
-        if getattr(getattr(info, "browser_source", None), "is_mesh_source", False) is True:
-            self._offer_from_copy(media, info, cfg)
+        if (getattr(getattr(info, "browser_source", None), "is_mesh_source", False) is True
+                and server_films.parts(media) is None):     # those say where theirs are: server_films.NO_SUBTITLES
+            return self._args_from_elsewhere(media, info, cfg, plain)
         if (getattr(info, "is_audio_only", False) is not False
                 or getattr(info, "browser_source", None) is not None
                 or not isinstance(getattr(info, "path", None), pathlib.Path)):
@@ -168,15 +170,30 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
             error_log.log("Headless subtitle selection failed", exc_info=True, code="cast.backend_failure")
             return plain
 
-    def _offer_from_copy(self, media: str, info, cfg: dict) -> None:
-        """A film read from another computer (#10756). Drawing its text subtitles needs all of it, so it
-        starts without them; ``takes_subtitles`` offers them once this computer's own copy is complete."""
+    def _args_from_elsewhere(self, media: str, info, cfg: dict, plain: dict) -> dict:
+        """For a film read from another computer (#10756). Its picture subtitles come with the stream being
+        read. Drawing text needs all of the film first, so that waits for this computer's own copy."""
         every = list(getattr(info, "subtitle_tracks", ()))
         tracks = [t for t in every if t.is_supported]
-        if tracks:
-            self._subtitle_loaded = {"media": media, "selected": OFF, "delay": subtitle_delay.get(cfg, media),
-                                     "sidecar": None, "tracks": tracks, "unsupported": len(every) - len(tracks),
-                                     "awaits_copy": info}
+        if not tracks or getattr(info, "is_audio_only", False) is not False:
+            return plain
+        key, index, delay = self._subtitle_choice
+        if key != media:
+            index, delay = None, None
+        if index is None:
+            index = TrackSettings.from_config(cfg).subtitle_by_file.get(media)
+            if index not in [t.index for t in tracks]:
+                wanted = streamer.preferred_embedded_subtitle(info) if SubtitleSettings.from_config(cfg).mode == "embedded" else None
+                index = None if wanted is None else wanted.index
+        if delay is None:
+            delay = subtitle_delay.get(cfg, media)
+        selected = index if index in [t.index for t in tracks if t.is_bitmap] else OFF
+        self._subtitle_loaded = {"media": media, "selected": selected, "delay": delay, "sidecar": None,
+                                 "tracks": tracks, "unsupported": len(every) - len(tracks), "awaits_copy": info}
+        if selected == OFF:
+            return plain
+        return {**plain, "burn_subs": True, "embedded_subtitle_index": selected, "subtitle_delay_ms": delay,
+                "subtitle_preset": subtitle_style.from_config(cfg)}
 
     def _hidden_in(self, info) -> HiddenCaptions | None:
         """The captions in the picture of this film, looked for once while it plays."""

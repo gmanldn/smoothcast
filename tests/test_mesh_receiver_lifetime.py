@@ -320,3 +320,37 @@ def test_a_peer_films_own_subtitles_are_offered_once_its_copy_is_complete(rig, m
     assert loads[1]["burn_subs"] is True and loads[1]["embedded_subtitle_index"] == 0
     assert rig.port.stop()
     assert rig.port.subtitle_view(str(media)) is None
+
+
+def test_a_peer_film_whose_pictures_cannot_be_drawn_plays_without_them_from_the_same_source(rig, monkeypatch):
+    """One more try, on the same admitted source and at the same place (#10756)."""
+    media, item, tries = "/house/film.mkv", make_source(), []
+    track = streamer.SubtitleTrack(0, "dvd_subtitle", "eng")
+
+    def probe(source, name, **kwargs):
+        source.input_url()
+        return streamer.MediaInfo(path=Path(name), duration=120, browser_source=source, subtitle_tracks=[track])
+
+    create = rig.port._session_factory
+
+    def failing():
+        session = create()
+        start = session.start_transcode
+
+        def begin(info, at, **kw):
+            tries.append((info.browser_source, at, kw["burn_subs"]))
+            if kw["burn_subs"]:
+                raise streamer.errors.coded(streamer.StreamError("no segments"), "ffmpeg.encoder_stalled")
+            start(info, at, **kw)
+        session.start_transcode = begin
+        return session
+
+    monkeypatch.setattr(rig.port, "_session_factory", failing)
+    monkeypatch.setattr(streamer, "ffprobe_mesh", probe)
+    rig.port._cfg = {**rig.port._cfg, "subs": "embedded"}
+    rig.sources[media] = item
+    assert rig.port.load(media, 30.0)
+    assert tries == [(item, 30.0, True), (item, 30.0, False)]
+    assert item.input_url() and rig.port._mesh_source is item
+    assert rig.port.stop()
+    closed(item)
