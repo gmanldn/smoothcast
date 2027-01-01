@@ -299,3 +299,22 @@ def test_a_jump_and_another_film_start_at_full_speed_and_leave_nothing_behind(fi
             assert relay_status(url) == 404, "the relay still serves the film"
         cluster.nodes[0].client.action("stop")
         mesh_cluster.wait_for(lambda: state(cluster)["state"] == "IDLE", "Stop left the room playing", 15)
+
+
+def test_a_link_slower_than_the_film_still_starts_it(film):
+    """The encoder asks for the first seconds at full speed; a slow link must not turn that into a failure (#10756)."""
+    needs = film.stat().st_size / SECONDS                       # bytes a second
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        cluster.proxy.delay(65536 / (0.7 * needs) * 1000, 0, 1)  # the proxy carries at most 64 KiB, then waits
+        before, asked = served(cluster, 1), cast(cluster)
+        playing(cluster, asked)
+        reading = decoder(cluster)
+        count = len(segments(cluster))
+        mesh_cluster.wait_for(lambda: len(segments(cluster)) >= count + 3, "the film stopped", 40)
+        got = (served(cluster, 1) - before) / (time.monotonic() - asked)
+        print(f"the link gave {got / needs:.2f} of the film's own rate")
+        assert got < needs, "the link was not slow"
+        assert state(cluster)["last_error"] == "" and loads(cluster) == 1 and decoder(cluster) == reading
+        cluster.proxy.delay(0, 0, 1)
+        stop(cluster, reading)
