@@ -147,6 +147,8 @@ _FLIGHT_WAIT = 2.0
 _FLIGHT_POLL = 0.05
 _flight_lock = threading.Lock()
 _flights: dict[tuple[str, str], threading.Event] = {}
+_SPARSE_RECHECK = 900.0  # seconds; no per-status-poll catalogue retry
+_sparse_retry: dict[tuple[str, str], float] = {}  # bounded under _flight_lock
 
 
 def _wait_for_catalogue_flight(event, cancelled):
@@ -161,6 +163,39 @@ def _wait_for_catalogue_flight(event, cancelled):
     return False
 
 
+def _sparse_film_due(record, cache):
+    return (isinstance(cache, MetadataCache) and record is not None
+            and record.get("kind") == "film"
+            and (not record.get("description") or not record.get("genres"))
+            and cache.clock() - record["observed_at"] >= _SPARSE_RECHECK)
+
+
+def _supplement_film(previous, rich):
+    """Only supplement missing work facts across corroborated Apple/Wikidata IDs."""
+    if (previous is None or previous["identity_id"] == rich["identity_id"]
+            or previous["kind"] != "film" or rich["kind"] != "film"
+            or {previous["provider"], rich["provider"]} != {"Apple", "Wikidata"}
+            or not previous["imdb_id"] or previous["imdb_id"] != rich["imdb_id"]
+            or not previous["year"] or previous["year"] != rich["year"]
+            or merge.search_text(previous["title"]) != merge.search_text(rich["title"])
+            or rich["match_basis"] == "direct_provider_record"):
+        return rich
+    # Retain the alias and its exact provider identity. A catalogue runtime
+    # may describe another cut, so never transfer it across provider IDs.
+    record = dict(rich)
+    for key in ("identity_id", "provider", "provider_id", "title", "match_basis"):
+        record[key] = previous[key]
+    record["confidence"] = min(previous["confidence"], rich["confidence"])
+    record["provenance"] = {key: value for key, value in previous["provenance"].items()
+                            if key in {"title", "year", "imdb_id"}}
+    for key in merge.TIMED_FIELDS:
+        if key not in {"description", "genres", "artwork"} or previous[key]:
+            record[key] = [] if key == "genres" else None
+        elif record[key]:
+            record["provenance"][key] = rich["provenance"].get(key, rich["provider"])
+    return clean_record(record)
+
+
 def _read_or_lookup_catalogue(query, cache, lookup, cancelled, previous):
     if cancelled():
         return None
@@ -170,10 +205,15 @@ def _read_or_lookup_catalogue(query, cache, lookup, cancelled, previous):
         rich = None
     if cancelled():
         return None
+    incoming = rich
+    if rich is not None:
+        rich = _supplement_film(previous, rich)
     if rich is not None:
         if cache is not None and cache.put(query, rich):
             # An ambiguous alias is intentionally unresolved; do not bypass it.
             rich = cache.get(query)
+        elif rich is not incoming:
+            rich = previous  # failed supplemental write must not discard verified facts
         return None if cancelled() else rich
     if previous is not None:
         return {key: value for key, value in previous.items() if key != "refresh_required"}
@@ -192,7 +232,8 @@ def resolve_public_catalogue(query, *, cache, lookup, cancelled, network):
     previous = cache.get(query) if cache is not None else None
     if cancelled():
         return None
-    if previous is not None and not previous.get("refresh_required"):
+    sparse = _sparse_film_due(previous, cache)
+    if previous is not None and not previous.get("refresh_required") and not sparse:
         return previous
     if not network:
         return ({key: value for key, value in previous.items() if key != "refresh_required"}
@@ -209,8 +250,10 @@ def resolve_public_catalogue(query, *, cache, lookup, cancelled, network):
     with _flight_lock:
         event = _flights.get(flight_key)
         if event is None:
+            if sparse and _sparse_retry.get(flight_key, 0) > time.monotonic():
+                return previous
             if len(_flights) >= _FLIGHT_LIMIT:
-                return None
+                return previous if sparse else None
             event = threading.Event()
             _flights[flight_key] = event
             leader = True
@@ -218,7 +261,7 @@ def resolve_public_catalogue(query, *, cache, lookup, cancelled, network):
             leader = False
     if not leader:
         if not _wait_for_catalogue_flight(event, cancelled):
-            return None
+            return previous if sparse and not cancelled() else None
         rich = cache.get(query)
         return None if cancelled() else rich
     try:
@@ -226,11 +269,16 @@ def resolve_public_catalogue(query, *, cache, lookup, cancelled, network):
         previous = cache.get(query)
         if cancelled():
             return None
-        if previous is not None and not previous.get("refresh_required"):
+        sparse = _sparse_film_due(previous, cache)
+        if previous is not None and not previous.get("refresh_required") and not sparse:
             return previous
         return _read_or_lookup_catalogue(query, cache, lookup, cancelled, previous)
     finally:
         with _flight_lock:
+            if sparse and not cancelled():
+                if flight_key not in _sparse_retry and len(_sparse_retry) >= _FLIGHT_LIMIT:
+                    del _sparse_retry[min(_sparse_retry, key=_sparse_retry.get)]
+                _sparse_retry[flight_key] = time.monotonic() + _SPARSE_RECHECK
             _flights.pop(flight_key, None)
             event.set()
 

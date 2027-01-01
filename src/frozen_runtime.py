@@ -84,6 +84,12 @@ def install_root() -> Path:
     return Path(sys.executable).parent
 
 
+def bundled_ytdlp() -> str | None:
+    """The package's own yt-dlp beside the app (#10696); only Linux packages carry one."""
+    program = install_root() / "yt-dlp"
+    return str(program) if program.is_file() and os.access(program, os.X_OK) else None
+
+
 def companion_executable() -> Path:
     """Return the shipped console-enabled executable; required for CATT JSON.
 
