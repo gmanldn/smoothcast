@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -71,6 +72,108 @@ sys.exit(subprocess.call(sys.argv[1:], env=env, preexec_fn=limits))
 """ % {"port": PROXY_PORT}
 
 
+def in_one_user_namespace() -> bool:
+    """Started by the Ubuntu packages' helper: "root" here is only the caller's own account.
+
+    Real root, and a container's root with a range of users, are both something else.
+    """
+    try:
+        fields = Path("/proc/self/uid_map").read_text(encoding="ascii").split()
+    except (OSError, UnicodeError):
+        return False
+    return len(fields) == 3 and fields[0] == "0" and fields[1] != "0" and fields[2] == "1"
+
+
+# Any local user can call the Ubuntu packages' helper, so under it only the app's own calls are
+# accepted (#10498): every option by its exact name, at most once, with a value of this form.
+# Values count as much as names: aria2c reads a line break in one as the start of a new option.
+# The first option listed comes first and the last one last: curl obeys --disable, which keeps its
+# configuration file out, only there. tests/test_link_app_calls.py runs the app's calls through this.
+ISOLATION_TEST = Path(__file__).with_name("link_isolation_test.py")
+VERSION_CALLS = (["/usr/bin/aria2c", "--version"], ["/usr/bin/curl", "--version"], ["/usr/bin/ffprobe", "-version"])
+NUMBER, RATE, PLACE = "[0-9]+", "[0-9]+[KM]?", "/.+"
+APP_CALLS = {  # tool: ({option: form of its value, "" for none}, form of the one thing it reads)
+    "/usr/bin/aria2c": ({
+        "--no-conf=": "true", "--enable-rpc=": "false", "--seed-time=": "0", "--enable-dht=": "true|false",
+        "--bt-tracker=": "(https?|udp)://.+", "--bt-tracker-connect-timeout=": NUMBER, "--bt-tracker-timeout=": NUMBER,
+        "--enable-dht6=": "false", "--bt-enable-lpd=": "false", "--enable-peer-exchange=": "false",
+        "--file-allocation=": "none", "--bt-max-peers=": NUMBER, "--max-overall-download-limit=": RATE,
+        "--max-overall-upload-limit=": RATE, "--summary-interval=": NUMBER, "--human-readable=": "false",
+        "--bt-stop-timeout=": NUMBER, "--dht-file-path=": PLACE, "--dir=": PLACE, "--allow-overwrite=": "false",
+        "--auto-file-renaming=": "false", "--bt-metadata-only=": "true", "--bt-save-metadata=": "true",
+        "--bt-prioritize-piece=": "head=[0-9]+M,tail=[0-9]+M", "--auto-save-interval=": NUMBER,
+        "--select-file=": NUMBER, "--check-integrity=": "true|false", "--": "",
+    }, r"magnet:\?xt=urn:btih:[0-9a-f]{40}|/.+\.torrent"),
+    "/usr/bin/curl": ({
+        "--disable": "", "--write-out": r"\n%\{http_code\} %header\{etag\}", "--header": "If-None-Match: .+",
+        "--user-agent": "SmoothCast/.+", "--silent": "", "--show-error": "", "--fail": "", "--location": "",
+        "--max-redirs": NUMBER, "--proto": "=https", "--proto-redir": "=https", "--max-time": NUMBER,
+        "--max-filesize": NUMBER, "--": "",
+    }, "https://.+"),
+    "/usr/bin/ffprobe": ({
+        "-max_alloc": NUMBER, "-v": "error", "-protocol_whitelist": "file,pipe",
+        "-show_entries": "stream=codec_type,nb_frames,start_time", "-of": "json",
+    }, "(?s:/.+)"),
+}
+# The app always sends every other one, so a call without it is not the app's.
+SOMETIMES = {"--bt-tracker=", "--bt-tracker-connect-timeout=", "--bt-tracker-timeout=", "--bt-metadata-only=",
+             "--bt-save-metadata=", "--bt-prioritize-piece=", "--auto-save-interval=", "--select-file=",
+             "--check-integrity=", "--write-out", "--header", "--user-agent"}
+
+
+def app_call(argv: list[str]) -> bool:
+    """Whether the app itself makes this call, its isolation test included."""
+    if argv in VERSION_CALLS or (argv[:3] == [sys.executable, "-I", str(ISOLATION_TEST)] and len(argv) == 4):
+        return True
+    options, target = APP_CALLS.get(argv[0], ({}, ""))
+    if len(argv) < 3 or not re.fullmatch(target, argv[-1]):
+        return False
+    given, words = [], iter(argv[1:-1])
+    for word in words:
+        name, equals, value = word.partition("=")
+        form = options.get(name + equals)
+        if form and not equals:
+            value = next(words, "")
+        if form is None or not re.fullmatch(form, value):
+            return False
+        given.append(name + equals)
+    listed = list(options)
+    return ([given[0], given[-1]] == [listed[0], listed[-1]] and len(set(given)) == len(given)
+            and set(listed) - set(given) <= SOMETIMES)
+
+
+def foreign_call(argv: list[str]) -> bool:
+    """Started by the helper with something the app never asks for. Everyone else may run any tool."""
+    return os.geteuid() == 0 and in_one_user_namespace() and not app_call(argv)
+
+
+SHARED_FOLDERS = (Path("/tmp"), Path("/var/tmp"), Path("/dev/shm"))
+SYSTEM_FOLDERS = ("/usr", "/bin", "/lib", "/lib64", "/sbin")
+
+
+def staging_folder(argv: list[str], home: Path) -> tuple[Path, list[str]]:
+    """The one folder the tool may write to, and the command without the helper's own option.
+
+    The helper starts the launcher in ``/`` and names the caller's folder, so that nothing
+    before the sandbox runs there. Everyone else's folder is the current one.
+    """
+    helped = os.geteuid() == 0 and in_one_user_namespace()
+    if helped:
+        if len(argv) < 3 or argv[0] != "--staging":
+            raise ValueError("no staging directory")
+        named, argv = Path(argv[1]), argv[2:]
+        staging = named.resolve(strict=True)
+        if staging != named or not staging.is_dir() or staging.stat().st_uid != os.geteuid():
+            raise ValueError("a private staging directory is required")
+    else:
+        staging = Path.cwd().resolve()
+    if staging == home or staging in home.parents or staging in SHARED_FOLDERS:
+        raise ValueError("a private staging directory is required")
+    if any(staging == Path(root) or staging.is_relative_to(root) for root in (*SYSTEM_FOLDERS, "/proc", "/sys")):
+        raise ValueError("staging overlaps system runtime")
+    return staging, argv
+
+
 def _venv_tool_mounts(exe: Path, home: Path) -> list[str]:
     """Only restore the bundled yt-dlp interpreter's dependency roots, read-only.
 
@@ -100,8 +203,18 @@ def _venv_tool_mounts(exe: Path, home: Path) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
+    home = Path.home().resolve()
+    if argv:
+        try:
+            staging, argv = staging_folder(argv, home)
+        except (OSError, ValueError, RuntimeError):
+            print("link_sandbox_bwrap: start it in a private folder of your own", file=sys.stderr)
+            return 2
     if not argv:
         print("usage: link_sandbox_bwrap.py EXECUTABLE ARGV...", file=sys.stderr)
+        return 2
+    if foreign_call(argv):
+        print("link_sandbox_bwrap: refused: not a call SmoothCast makes", file=sys.stderr)
         return 2
     exe = Path(argv[0])
     if exe.name.startswith("aria2"):
@@ -112,8 +225,6 @@ def main(argv: list[str]) -> int:
     if bwrap is None or not exe.is_absolute():
         print("link_sandbox_bwrap: bubblewrap missing or executable path not absolute", file=sys.stderr)
         return 2
-    staging = Path.cwd().resolve()
-    home = Path.home().resolve()
     # Cancel kills this process outright, so nothing it must remove later may exist while the tool
     # runs. The open descriptor keeps the socket reachable after its private folder is removed.
     with tempfile.TemporaryDirectory(prefix="smoothcast-egress-") as run:
@@ -122,6 +233,9 @@ def main(argv: list[str]) -> int:
     command = [bwrap, "--ro-bind", "/", "/", "--tmpfs", str(home), "--tmpfs", "/tmp", "--tmpfs", "/run",
                "--dev", "/dev", "--proc", "/proc", "--unshare-net", "--unshare-pid", "--unshare-ipc",
                "--die-with-parent", "--new-session", "--bind", str(staging), str(staging), "--chdir", str(staging)]
+    if os.geteuid() == 0 and in_one_user_namespace():
+        # bwrap lets a root caller's tool keep every capability; here that is the helper's namespace.
+        command += ["--unshare-user", "--disable-userns", "--cap-drop", "ALL"]
     for folder in {exe.parent.resolve(), *(Path(a).parent.resolve() for a in argv[1:]
                                            if a.startswith("/") and Path(a).is_file())}:
         if folder != staging and str(folder).startswith(str(home) + os.sep):
