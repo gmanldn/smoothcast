@@ -161,14 +161,13 @@ def test_a_tool_that_fills_the_disk_is_stopped(monkeypatch, tmp_path):
     monkeypatch.setattr(links, "MAX_BYTES", 8 << 20)
     provider = links.CommandProvider(("youtube",), launcher=str(passes))
     # Bounded, so a broken limit cannot fill the machine that runs this.
-    code = "import time\nwith open('fill', 'wb', 0) as f:\n  for _ in range(300): f.write(bytes(1 << 20)); time.sleep(0.01)"
+    code = "import os, time\nopen('pid', 'w').write(str(os.getpid()))\nwith open('fill', 'wb', 0) as f:\n  for _ in range(300): f.write(bytes(1 << 20)); time.sleep(0.01)"
     with pytest.raises(links.LinkError) as stopped:
         provider._run(sys.executable, ["-c", code], staging, lambda: False, lambda *_: None, time.monotonic() + 30)
     assert stopped.value.status == 507
-    size = (staging / "fill").stat().st_size
-    assert 8 << 20 < size < 300 << 20
-    time.sleep(0.3)
-    assert (staging / "fill").stat().st_size == size
+    assert 8 << 20 < (staging / "fill").stat().st_size < 300 << 20
+    with pytest.raises(ProcessLookupError):  # it ended with the refusal, not at its own last write
+        os.kill(int((staging / "pid").read_text()), 0)
 
 
 def test_the_windows_qualification_uses_the_launchers_own_test(package):

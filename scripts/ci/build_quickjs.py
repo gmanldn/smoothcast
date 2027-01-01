@@ -21,7 +21,7 @@ LOCK = Path(__file__).resolve().parents[2] / "packaging" / "quickjs.lock.json"
 
 
 def source(lock: dict) -> bytes:
-    with urllib.request.urlopen(lock["url"], timeout=60) as reply:  # noqa: S310 - https, and pinned below
+    with urllib.request.urlopen(lock["url"], timeout=60) as reply:
         data = reply.read(lock["size"] + 1)
     if len(data) != lock["size"] or hashlib.sha256(data).hexdigest() != lock["sha256"]:
         raise ValueError(f"{lock['url']} is not the pinned archive")
