@@ -327,10 +327,30 @@ def connect(key: object, registry: indexers.Registry) -> dict | None:
     return None
 
 
-def removing(entry: indexers.Indexer) -> None:
-    """Called before an entry goes, so that a failure to remember it also keeps the entry."""
-    if is_here(entry):
-        Choice().save(removed=True)
+def change(body: object, registry: indexers.Registry | None = None) -> dict | None:
+    """Every action of the Settings page on indexers; the ones about this computer are answered here."""
+    registry = registry or indexers.Registry()
+    action = body.get("action") if isinstance(body, dict) else None
+    if isinstance(body, dict) and action in ("find", "connect") and set(body) <= ({"action", "key"} if action == "connect" else {"action"}):
+        if action == "connect":
+            return connect(body.get("key"), registry)
+        look(registry)
+        return None
+    if isinstance(body, dict) and action == "remove" and any(
+            is_here(one) for one in registry.read() if one.id == body.get("id")):
+        Choice().save(removed=True)   # first, so that a failure to remember it also keeps the entry
+    return indexers.change(body, registry)
+
+
+def snapshot() -> dict:
+    """The host's view of every connection, with the line about this computer. Never a key, never for a guest."""
+    shown = indexers.snapshot()
+    if "problem" in shown:
+        return shown
+    try:
+        return {**shown, "local": view(indexers.Registry().read(), shown["indexers"])}
+    except OSError:
+        return shown
 
 
 def view(entries: list[indexers.Indexer], rows: list[dict]) -> dict:
@@ -344,7 +364,7 @@ def view(entries: list[indexers.Indexer], rows: list[dict]) -> dict:
         last = replace(last, text="Prowlarr is on this computer, but you removed it here.", step="Press Connect to use it again.")
     tone = {"connected": "good", "": "idle", "removed": "idle", "missing": "idle", "trouble": "bad"}.get(last.word, "todo")
     if entry is not None:
-        row = next(one for one in rows if one["id"] == entry.id)
+        row = next((one for one in rows if one["id"] == entry.id), {"tone": "idle", "state": ""})
         last, tone = _connected(entry, row), row["tone"]
     name, part = _SYSTEMS.get(sys.platform, ("Linux", "linux"))
     return {"state": last.word, "tone": tone, "text": last.text, "step": last.step, "id": entry.id if entry else "",

@@ -40,8 +40,8 @@ def home(tmp_path, registry, monkeypatch):   # noqa: F811
 
 
 def find():
-    assert ix.change({"action": "find"}) is None
-    return ix.snapshot()["local"]
+    assert pl.change({"action": "find"}) is None
+    return pl.snapshot()["local"]
 
 
 def serve_login(fake):
@@ -180,7 +180,7 @@ def test_two_looks_at_once_connect_it_once(app, home):   # noqa: F811
 def test_a_changed_key_and_a_changed_port_are_followed_and_choices_kept(app, home, monkeypatch):   # noqa: F811
     write(home, app.server_port)
     ident = find()["id"]
-    ix.change({"action": "sites", "id": ident, "sites": [2]})
+    pl.change({"action": "sites", "id": ident, "sites": [2]})
     monkeypatch.setattr("test_prowlarr.KEY", OTHER_KEY)   # Prowlarr was given a new key
     write(home, app.server_port, OTHER_KEY)
     pl.tick()
@@ -210,43 +210,43 @@ def test_the_slow_check_asks_nothing_while_all_is_well(app, home):   # noqa: F81
 
 def test_removing_it_sticks_until_the_host_presses_connect(app, home):   # noqa: F811
     write(home, app.server_port)
-    ix.change({"action": "remove", "id": find()["id"]})
-    gone = ix.snapshot()["local"]
+    pl.change({"action": "remove", "id": find()["id"]})
+    gone = pl.snapshot()["local"]
     assert gone["state"] == "removed" and "you removed it here" in gone["text"]
     asked = len(app.seen)
     write(home, app.server_port, OTHER_KEY)   # not even when its key changes
     pl.tick()
     assert find()["state"] == "removed" and ix.Registry().read() == [] and len(app.seen) == asked
     write(home, app.server_port)
-    assert ix.change({"action": "connect"}) is None
-    assert ix.snapshot()["local"]["state"] == "connected"
+    assert pl.change({"action": "connect"}) is None
+    assert pl.snapshot()["local"]["state"] == "connected"
 
 
 def test_removing_one_that_was_typed_sticks_too(app, home):   # noqa: F811
     done = connect(app.url)
     write(home, app.server_port)
-    ix.change({"action": "remove", "id": done["id"]})
+    pl.change({"action": "remove", "id": done["id"]})
     assert find()["state"] == "removed" and ix.Registry().read() == []
 
 
 def test_removing_one_on_another_computer_does_not_stop_this_one(app, home):   # noqa: F811
     connect(app.url)
     ix.Registry().edit(lambda now: [ix.replace(now[0], address=torznab.parse_address("http://192.168.1.20:9696"))])
-    ix.change({"action": "remove", "id": ix.Registry().read()[0].id})
+    pl.change({"action": "remove", "id": ix.Registry().read()[0].id})
     write(home, app.server_port)
     assert find()["state"] == "connected"
 
 
 def test_turned_off_it_is_left_alone_until_it_is_turned_on(app, home):   # noqa: F811
     write(home, app.server_port)
-    ix.change({"action": "switch", "id": find()["id"], "on": False})
+    pl.change({"action": "switch", "id": find()["id"], "on": False})
     asked = len(app.seen)
     pl.tick()
     off = find()
     assert (off["state"], off["text"]) == ("off", "Prowlarr on this computer is turned off here.")
     assert len(app.seen) == asked and not ix.Registry().read()[0].on
-    ix.change({"action": "connect"})
-    assert ix.snapshot()["local"]["state"] == "connected" and ix.Registry().read()[0].on
+    pl.change({"action": "connect"})
+    assert pl.snapshot()["local"]["state"] == "connected" and ix.Registry().read()[0].on
 
 
 def test_it_is_not_removed_if_that_cannot_be_remembered(app, home, monkeypatch):   # noqa: F811
@@ -257,7 +257,7 @@ def test_it_is_not_removed_if_that_cannot_be_remembered(app, home, monkeypatch):
         raise OSError("disk full")
     monkeypatch.setattr(pl, "write_private_json_atomic", full)
     with pytest.raises(OSError, match="nothing was changed"):
-        ix.change({"action": "remove", "id": ident})
+        pl.change({"action": "remove", "id": ident})
     assert len(ix.Registry().read()) == 1
 
 
@@ -294,7 +294,7 @@ def test_one_without_torrent_sites_says_where_to_add_one_and_then_connects(app, 
     assert local["open"] == f"http://localhost:{app.server_port}" and ix.Registry().read() == []
     app.sites = [site(1)]
     pl.tick()
-    assert ix.snapshot()["local"]["text"].endswith("1 torrent site.")
+    assert pl.snapshot()["local"]["text"].endswith("1 torrent site.")
 
 
 def test_one_that_is_not_running_says_to_start_it(home):
@@ -312,10 +312,10 @@ def test_one_whose_file_cannot_be_read_needs_only_the_key(app, home, monkeypatch
     local = find()
     assert local["state"] == "key" and "copy the API Key" in local["step"]
     assert all(key is None for _path, _query, key in app.seen)          # recognised without sending a key
-    refused = ix.change({"action": "connect", "key": OTHER_KEY})
+    refused = pl.change({"action": "connect", "key": OTHER_KEY})
     assert not refused["ok"] and "did not accept" in refused["message"] and OTHER_KEY not in json.dumps(refused)
-    assert ix.change({"action": "connect", "key": KEY}) is None
-    assert ix.snapshot()["local"]["state"] == "connected"
+    assert pl.change({"action": "connect", "key": KEY}) is None
+    assert pl.snapshot()["local"]["state"] == "connected"
     assert ix.Registry().read()[0].address.text == f"http://localhost:{app.server_port}{base}"
 
 
@@ -329,12 +329,12 @@ def test_something_else_at_the_usual_address_is_not_prowlarr(app, home, monkeypa
 
 def test_a_key_is_only_taken_when_one_was_asked_for(app, home):   # noqa: F811
     with pytest.raises(ValueError, match="Press Check again first"):
-        ix.change({"action": "connect", "key": KEY})
+        pl.change({"action": "connect", "key": KEY})
     with pytest.raises(ValueError, match="looks like an address"):
-        ix.change({"action": "connect", "key": "http://localhost:9696"})
+        pl.change({"action": "connect", "key": "http://localhost:9696"})
     for extra in ({"address": app.url}, {"id": "x"}):   # the page never chooses where a key goes
         with pytest.raises(ValueError):
-            ix.change({"action": "connect", "key": KEY, **extra})
+            pl.change({"action": "connect", "key": KEY, **extra})
     assert app.seen == []
 
 
@@ -360,7 +360,7 @@ def test_no_key_address_or_site_reaches_a_guest_a_log_or_an_export(app, home, ri
     told += [caplog.text, printed.out, printed.err]
     for text in told:
         assert not any(secret in text for secret in (KEY, SITE_SECRET, "Site 1", f"localhost:{app.server_port}"))
-    assert KEY not in repr(pl._last) + json.dumps(ix.snapshot())        # the host's own page is never given the key
+    assert KEY not in repr(pl._last) + json.dumps(pl.snapshot())        # the host's own page is never given the key
 
 
 # ---------------------------------------------------------------- the slow interval
