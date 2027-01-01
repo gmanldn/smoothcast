@@ -13,6 +13,7 @@ on:
       - 'scripts/link_sandbox_peer.py'
       - 'scripts/link_isolation_test.py'
       - 'scripts/ci/deb_link_worker.py'
+      - 'scripts/ci/deb_lifecycle.py'
       - 'scripts/ci/controlled_swarm.py'
       - 'scripts/ci/ubuntu_link_evidence.py'
       - 'src/link_egress.py'
@@ -122,7 +123,7 @@ jobs:
       matrix:
         target: [ubuntu-26.04, ubuntu-24.04]
     runs-on: ${{ matrix.target }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       TARGET: ${{ matrix.target }}
     steps:
@@ -142,11 +143,19 @@ jobs:
           /usr/bin/python3 -m venv .cast-venv
           .cast-venv/bin/python -m pip install -e .
           .cast-venv/bin/python scripts/ci/deb_link_worker.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report deb-link-worker.json
+      # As the release lanes do, so the helper's owner and mode are seen after each of these steps.
+      - name: Upgrade, rollback, repair and an administrator's own file mode
+        run: |
+          set -euo pipefail
+          sudo apt-get purge -y smoothcast
+          .cast-venv/bin/python scripts/ci/deb_lifecycle.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report deb-lifecycle.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: link-worker-${{ matrix.target }}-${{ github.event.pull_request.head.sha }}
-          path: deb-link-worker.json
+          path: |
+            deb-link-worker.json
+            deb-lifecycle.json
           if-no-files-found: warn
           retention-days: 30
   gate:
