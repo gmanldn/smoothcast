@@ -251,6 +251,7 @@
               "picture_enhancement",
               "picture_hue",
               "picture_saturation",
+              "portal_https",
               "portal_link_magnet",
               "portal_link_youtube",
               "portal_port",
