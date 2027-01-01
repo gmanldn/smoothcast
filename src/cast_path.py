@@ -96,6 +96,11 @@ def _ladder_fields(host: object, media: object) -> dict:
     return {}
 
 
+def not_for_receivers(path: pathlib.Path) -> str:
+    """Why this film is not sent to a receiver, or ""."""
+    return server_films.refusal(path)
+
+
 class CastPathMixin:
     @command_trace.traced("desktop", "cast")
     def _cast_path(self, path: pathlib.Path, offset: float | None = None) -> str | None:
@@ -106,7 +111,7 @@ class CastPathMixin:
         """
         from command_trace import stage as trace_stage
 
-        if reason := server_films.refusal(path):
+        if reason := not_for_receivers(path):
             trace_stage("rejected", code=415)
             self.toast(reason, error=True)
             return reason
