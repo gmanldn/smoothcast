@@ -9,6 +9,7 @@ import pytest
 
 import karaoke_align
 import karaoke_audio
+import karaoke_melody
 
 np = pytest.importorskip("numpy")  # comes with the optional speech engine, not with SmoothCast
 LETTERS = {letter: index for index, letter in enumerate(" abcdefghijklmnopqrstuvwxyz", start=1)}
@@ -74,16 +75,52 @@ def test_scripts_without_spaces_are_timed_letter_by_letter():
     assert karaoke_align.split_words("君の声、 go on") == ["君", "の", "声、 ", "go ", "on"]
 
 
-def test_the_melody_follows_the_note_and_rests_when_nobody_sings():
+def test_plain_arithmetic_follows_the_note_and_rests_when_nobody_sings():
     at = np.arange(3 * 16000) / 16000
     note = np.where(at < 1, 220.0, 330.0)
     sung = np.where((at < 1) | (at >= 2), 0.3, 0.0) * np.sin(2 * np.pi * np.cumsum(note) / 16000)
-    melody = karaoke_audio.melody((sung + 1e-3 * _sound(3)).astype(np.float32))
-    hz = np.array(melody["hz"])
-    assert melody["hop"] == 0.02
+    hz = karaoke_melody.plain((sung + 1e-3 * _sound(3)).astype(np.float32))
     assert abs(np.median(hz[5:45]) - 220) < 2 and abs(np.median(hz[105:140]) - 330) < 3
     assert (hz[55:95] == 0).all()
-    assert karaoke_audio.melody(np.zeros(16000, np.float32))["hz"] == []
+    assert len(karaoke_melody.plain(np.zeros(16000, np.float32))) == 0
+
+
+class _Notes:
+    """A pitch model that names the bin each sample stands for: 0 is nobody singing."""
+
+    def run(self, _names, feed):
+        bins = feed["audio"][0, ::160]
+        bins = np.append(bins, bins[-1:])[:feed["audio"].shape[1] // 160 + 1]
+        heard = np.zeros((1, len(bins), 360), np.float32)
+        heard[0, np.arange(len(bins)), bins.astype(int)] = np.where(bins > 0, 0.9, 0.2)
+        return [heard]
+
+
+def test_a_long_song_is_heard_in_parts_without_a_seam():
+    seconds = np.arange(95 * 16000) // 16000  # every second its own note
+    hz, sure = karaoke_melody.notes(_Notes(), (100 + seconds).astype(np.float32))
+    at = np.arange(95 * 50) * 0.02
+    assert len(hz) == len(at) + 1
+    assert np.allclose(hz[:-1], 31.7 * 2 ** ((100 + np.floor(at + 1e-6)) / 60), rtol=1e-4)
+    assert (sure > 0.5).all()
+    assert len(karaoke_melody.notes(_Notes(), np.zeros(4000, np.float32))[0]) == 13
+
+
+def test_the_melody_says_where_both_ways_of_listening_agree():
+    at = np.arange(3 * 16000) / 16000
+    low = 31.7 * 2 ** (150 / 60)
+    sung = np.where(at < 1, low / 2, 1.3 * low)  # first an octave below what the model says, then another note
+
+    class Model(_Notes):
+        def run(self, names, feed):
+            return super().run(names, {"audio": np.where(np.arange(feed["audio"].shape[1]) < 32000, 150, 0)[None]})
+
+    voice = 0.3 * np.sin(2 * np.pi * np.cumsum(sung) / 16000) + 1e-3 * _sound(3)
+    melody = karaoke_melody.melody(Model(), voice.astype(np.float32))
+    hz, same = np.array(melody["hz"]), np.array(melody["same"])
+    assert (melody["by"], melody["hop"]) == ("rmvpe", 0.02)
+    assert np.allclose(hz[5:95], low, atol=0.1) and (hz[105:] == 0).all()
+    assert same[5:45].all() and not same[55:].any()
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg unavailable")
@@ -108,7 +145,7 @@ def test_voice_and_music_keep_the_songs_own_clock_and_length(tmp_path, monkeypat
     assert len(heard) / 16000 == pytest.approx(13.7, abs=0.01)
     begins = np.flatnonzero(np.abs(heard) > 0.05)[0] / 16000
     assert begins == pytest.approx(5.0, abs=0.03)
-    hz = karaoke_audio.melody(heard)["hz"]
+    hz = karaoke_melody.plain(heard)
     assert abs(hz[int(8 / 0.02)] - 220) < 2 and hz[int(3 / 0.02)] == 0
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(music), "-f", "f32le", "-"],
                          capture_output=True, check=True, timeout=60).stdout

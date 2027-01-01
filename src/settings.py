@@ -149,14 +149,16 @@ LOUDNESS_MODES = ("off", "programme", "album", "streaming")
 
 @dataclass(frozen=True)
 class TranscriptSettings:
-    """The host's choice to keep transcripts on this computer's disk."""
+    """The host's choices: keep transcripts on this computer's disk, and read films without a press."""
 
     keep: bool
+    unasked: bool
 
     @classmethod
     def from_config(cls, cfg: dict) -> "TranscriptSettings":
         from config_defaults import DEFAULTS
-        return cls(keep=cfg.get("keep_transcripts", DEFAULTS["keep_transcripts"]) is True)
+        return cls(keep=cfg.get("keep_transcripts", DEFAULTS["keep_transcripts"]) is True,
+                   unasked=cfg.get("transcribe_unasked", DEFAULTS["transcribe_unasked"]) is True)
 
 
 @dataclass(frozen=True)

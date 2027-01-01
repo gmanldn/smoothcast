@@ -386,3 +386,42 @@ def test_a_page_is_told_when_a_conversion_leaves_nothing_to_read_with(desk, monk
     say(desk.children[0], 1.0, "on it goes")
     settle(lambda: why() == "")
     assert "pos -1000" not in desk.children[0].stdin.getvalue()  # it was never told to stand still
+
+
+def test_films_are_read_without_a_press_only_when_the_host_wants_that(desk, monkeypatch):
+    a, b, c = desk.films
+    wanted = []
+    desk.reader._unasked = lambda: bool(wanted)
+    desk.reader.keep([a, b])
+    assert desk.reader._jobs == [] and not desk.children
+    wanted.append(True)
+    video = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    desk.reader.keep([a, video, b])
+    settle(lambda: [job.film for job in desk.reader._jobs] == [a, b] and desk.children)
+    desk.reader.cancel(a)
+    settle(lambda: len(desk.children) == 2)  # b
+    desk.reader.keep([a, b, c])
+    settle(lambda: [job.film for job in desk.reader._jobs] == [b, c])  # what was cancelled stays so
+    desk.reader.keep([b])
+    desk.reader.keep([b, a])  # a left the room and is new again
+    settle(lambda: [job.film for job in desk.reader._jobs] == [b, a])
+
+
+def test_films_beyond_the_limit_are_read_when_there_is_room_again(desk, monkeypatch):
+    monkeypatch.setattr(transcript_queue, "MAX_JOBS", 2)
+    desk.reader._unasked = lambda: True
+    desk.reader.keep(desk.films)
+    settle(lambda: desk.children and desk.films[2] not in desk.reader._offered)
+    assert len(desk.reader._jobs) == 2
+    end(desk.children[0])
+    settle(lambda: desk.reader.keep(desk.films) or [job.film for job in desk.reader._jobs] == desk.films[1:])
+
+
+def test_nothing_is_read_by_itself_without_the_engine(desk):
+    desk.reader._unasked = lambda: True
+    desk.reader._engine.ready = lambda: False
+    desk.reader.keep(desk.films)
+    assert desk.reader._offered == set() and desk.reader._jobs == []
+    desk.reader._engine.ready = lambda: True  # installed since
+    desk.reader.keep(desk.films)
+    settle(lambda: desk.reader._jobs)

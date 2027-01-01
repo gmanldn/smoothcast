@@ -42,6 +42,7 @@ MEMORY = "It goes on when this computer has more free memory."
 NO_FILE = "This film is not a file on the SmoothCast computer, so it cannot be transcribed."
 NOT_READ = "This film's soundtracks could not be read."
 STOPPED = "Speech recognition stopped before the end of the film. Start it again."
+NOT_DELETED = "This transcript could not be deleted from the disk. Try again, or delete all kept transcripts in Settings."
 YOUTUBE_WAITS = "A YouTube video brings its own captions. Play it to read them here."
 SERVER_FILM = "A transcript needs the film's file on this computer. The media server's own subtitles are in the player."
 FULL = f"At most {MAX_JOBS} films can wait for a transcript."
@@ -84,8 +85,9 @@ class Reader:
 
     def __init__(self, first: Callable[[], str], ffmpeg: Callable[[], str], *, engine=None, installer=None,
                  probe: Callable[[Path], Any] | None = None, converting: Callable[[], bool] | None = None,
-                 kept: transcript_kept.Kept | None = None, waiting: Path | None = None) -> None:
-        """``waiting``: where the films still to be read are noted, if the queue is saved. ``installer`` is the engine that owns the install; both read the same folder."""
+                 kept: transcript_kept.Kept | None = None, waiting: Path | None = None,
+                 unasked: Callable[[], bool] = lambda: False) -> None:
+        """``unasked``: whether films are read without a press. ``waiting``: where the films still to be read are noted, if the queue is saved. ``installer`` is the engine that owns the install; both read the same folder."""
         self._first, self._ffmpeg = first, ffmpeg
         self._engine = engine or subtitle_engine.SpeechEngine(keep=True)
         self._installer = installer or self._engine  # whose install the page shows
@@ -93,6 +95,7 @@ class Reader:
         self._lock = threading.RLock()
         self.kept, self._waiting = kept or transcript_kept.Kept(), waiting
         self._here: set[str] = set()  # the films in the room
+        self._unasked, self._offered = unasked, set[str]()  # films begun without a press: once, so a cancelled one stays so
         self._jobs: list[Job] = []
         self._failed: dict[str, str] = {}
         self._known: dict[str, tuple[tuple | None, Any]] = {}
@@ -162,19 +165,24 @@ class Reader:
 
     def forget(self, film: str) -> None:
         """Delete a film's transcript everywhere, one under way included."""
+        self._drop(film)
+        if not self.kept.forget(film):
+            raise PortalRequestError(500, NOT_DELETED)
+
+    def _drop(self, film: str) -> None:
         self.cancel(film)
         for text in transcript_track.texts():
             if text.film == film:
                 transcript_track.drop(text)
-        self.kept.forget(film)
 
     def forget_all(self) -> None:
         for film in {*(job.film for job in list(self._jobs)), *(text.film for text in transcript_track.texts())}:
-            self.forget(film)
+            self._drop(film)
         self.kept.purge()
 
     def keep(self, films: Iterable[str]) -> None:
         """Only these films are still in the room: work and texts of any other end."""
+        films = list(films)
         wanted = set(films)
         with self._lock:
             if any(job.film not in wanted for job in self._jobs):
@@ -190,6 +198,22 @@ class Reader:
             task_runtime.shared().spawn_daemon("transcript-left", self._scope, lambda _scope: self.kept.left(left),
                                                thread_name="sc-transcript-left")
         self.kept.look(wanted)
+        self._begin(films)
+
+    def _begin(self, films: list[str]) -> None:
+        """Read films new to the room without a press, in the order of the queue, if the host wants that."""
+        with self._lock:
+            self._offered &= set(films)
+            new = [film for film in dict.fromkeys(films) if film not in self._offered] if self._unasked() else []
+            if not new or not self._engine.ready():
+                return
+            self._offered.update(new)
+
+        def begin(_scope: task_runtime.Scope) -> None:
+            for film in new:  # a file is looked into, so not on the room's thread
+                if native_youtube.video_id(film) is None and self.start(film) == FULL:
+                    self._offered.discard(film)  # when there is room again
+        task_runtime.shared().spawn_daemon("transcript-unasked", self._scope, begin, thread_name="sc-transcript-unasked")
 
     def view(self, film: str, token: int = 0, since: int = 0, fixes: int = 0, *, sounds: bool = False) -> dict:
         """How far this film is and its lines from ``since`` on, in the words of the cast's transcript."""

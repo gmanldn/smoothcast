@@ -4,12 +4,14 @@
 Times are seconds on the source file's clock. The word texts of a line, joined, are the line.
 A ``loose`` line has no time of its own: it is sung somewhere between its ``t`` and ``end``.
 ``kind`` is "word" only when words really have their own times; "line" promises no more than lines.
+``reference`` is the sung melody: ``{by, hop, hz, unsure, unfit?}``, see ``karaoke_check.judge_by``.
 """
 from __future__ import annotations
 
 import lyrics_sync
 
 MAX_SECONDS = 7 * 86400
+MELODY = "rmvpe"  # how a ``reference`` was made; one made in an older way is not used
 
 
 def _joined(line: dict) -> list[dict]:
