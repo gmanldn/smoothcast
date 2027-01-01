@@ -3576,6 +3576,7 @@ function renderSmartSubtitles(state){
   button.hidden=!view.active;button.disabled=false;
   const restarting=view.active&&Boolean(state.starting);
   hint.textContent=restarting?"Playback is restarting. Caption controls come back when it is ready.":
+    state?.subtitle_info?.state==="elsewhere"?state.subtitle_info.text:
     state?.subtitle_info?.state==="none"?"No usable subtitles found for this film. Transcribe can make a transcript from its speech.":
     view.available?"Caption controls for the current cast. Some changes may restart the stream.":
     "This playback does not currently expose editable captions. Local subtitle controls are independent.";

@@ -88,6 +88,16 @@ def cast_source(host, media: str) -> Any:
         raise StreamPreparationError(exc.message, code="media.probe_failed") from None
 
 
+def cast_subtitles(host, media: str) -> dict | None:
+    """The Live card's facts for such a film on a TV, which is sent none of its subtitles."""
+    if server_films.parts(media) is None:
+        return None
+    found = getattr(getattr(host._portal, "server", None), "media_servers", None)
+    if found is None or not found.here.has_words(media):
+        return None
+    return {"state": "elsewhere", "text": server_films.NO_SUBTITLES}
+
+
 @contextmanager
 def ffmpeg_source(handler, path) -> Iterator[tuple[list[str], Callable[[], bool]]]:
     """FFmpeg's input for such a film, and whether its server was lost.

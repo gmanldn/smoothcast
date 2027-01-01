@@ -99,6 +99,9 @@ const at=(info,more)=>({active:true,subtitle_info:info,...more});
 // Unknown, idle and another app's playback say nothing at all.
 for(const s of [null,{active:false,subtitle_info:{state:"none"}},{active:true},{...at({state:"none"}),external_view:true},at({state:"odd"})])
   assert.equal(live.line(s),null);
+const away=at({state:"elsewhere",text:"Play it on a room screen."},{session_id:"f"});
+$("liveSubtitlesGo").hidden=false;live.update(away);assert.equal($("liveSubtitlesText").textContent,"Play it on a room screen.");
+assert.ok(!$("liveSubtitles").hidden&&$("liveSubtitlesGo").hidden&&$("liveSubtitlesOpen").hidden&&$("subtitleFileOpen").hidden);
 let view=live.line(at({state:"none",unsupported:0}));
 assert.equal(view.target,"transcriptOpen");assert.match(view.text,/No usable subtitles/);
 assert.match(live.line(at({state:"none",unsupported:2})).text,/format SmoothCast cannot show/);
