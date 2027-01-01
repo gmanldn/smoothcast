@@ -9,9 +9,6 @@ import re
 
 import design_tokens
 import portal_reduce_motion
-import portal_screen_captions
-import portal_screen_karaoke_js
-import portal_screen_prepare_js
 import smoothcast_assets
 import ui_tokens
 import version
@@ -63,7 +60,10 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
     """The standalone screen page. ``client_schema`` and ``client_build`` are the room's
     current page identity: joining is a browser write, and the room refuses browser
     writes that do not say which build they came from."""
-    import portal_screen_sing  # first use: keep these off the start-up import path
+    import portal_screen_captions  # first use: keep these off the start-up import path
+    import portal_screen_karaoke_js
+    import portal_screen_prepare_js
+    import portal_screen_sing
     import portal_screen_song
     import portal_screen_sound
     return (_SCREEN_HTML.replace("/*KARAOKE_JS*/\n", portal_screen_karaoke_js.KARAOKE_JS)

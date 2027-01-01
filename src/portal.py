@@ -90,7 +90,6 @@ import portal_network_panel
 import portal_pool
 import portal_share_http
 import portal_flows
-import portal_survey
 import portal_survey_panel
 import portal_audio_panel
 import portal_audio_scope
@@ -112,7 +111,6 @@ import find_classify
 from portal_external_memory import ConfirmedMatches
 import portal_identify_panel
 import portal_sender_http
-import sender_companion_files
 import portal_uploads
 import shortcut_map
 import version
@@ -292,6 +290,7 @@ def new_pin(*, choice=secrets.choice) -> str:
 @lru_cache(maxsize=1)
 def page_build() -> str:
     """Version plus the served page's hash, never a duplicated release constant."""
+    import sender_companion_files  # first use: keep it off the start-up import path
     return version.__version__ + "-" + hashlib.sha256(
         (_page_template() + portal_screen_page.panel_html() + portal_mesh_panel.panel_html()
          + portal_network_panel.panel_html() + portal_pool_panel.panel_html()
@@ -337,8 +336,10 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
                             + dashboard_close, 1)
     markup = markup.replace("</head><body>", portal_pwa.REGISTER_HEAD + "</head><body>", 1)
     # With a House PIN the owner's page stays byte-identical to a guest's (#3421), so no offer there.
-    if host_client and not pin_required and sender_companion_files.offer_pending():
-        markup = markup.replace("</head><body>", sender_companion_files.OFFER_SCRIPT + "</head><body>", 1)
+    if host_client and not pin_required:
+        import sender_companion_files  # first use: keep it off the start-up import path
+        if sender_companion_files.offer_pending():
+            markup = markup.replace("</head><body>", sender_companion_files.OFFER_SCRIPT + "</head><body>", 1)
     markup = (markup.replace("__SC_BUILD__", page_build())
             .replace("__SC_PANES__", json.dumps(portal_pane_builds.pane_builds()))
             .replace("__SC_VERSION__", _build_label())
@@ -964,6 +965,12 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 return self.room.touch(session.participant_id, now=now).name
             except portal_room.RoomError:
                 return None
+
+    def session_key_participant(self, key: object) -> str | None:
+        """The room identity behind a live internal session key."""
+        with self._lock:
+            session = self._sessions.get(key) if self.session_key_active(key) else None
+            return None if session is None else session.participant_id
 
     def session_csrf(self, token: str | None) -> str | None:
         if not token:
@@ -2210,6 +2217,7 @@ class _Handler(BaseHTTPRequestHandler):
         """Passive site survey, redacted by role (#710)."""
         if not self._authorized(path, "GET") or self._throttle("read"):
             return
+        import portal_survey  # first use: keep it off the start-up import path
         portal_survey.get(self, path)
 
     def _flows_read(self, path: str) -> None:
@@ -2659,6 +2667,7 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "room_access":
             return portal_room_access.respond(self, body)
         if handler_name == "survey_prefs":
+            import portal_survey  # first use: keep it off the start-up import path
             return portal_survey.post(self, body)
         if handler_name == "magnet_settings_update":
             if isinstance(body, dict) and set(body) == {"addon"}:   # one addon action, saved at once (#9462)
@@ -3481,7 +3490,7 @@ __SC_TRANSCRIPT_PANEL__
 <div id="quickCastCard" role="group" aria-label="Cast and add media">
 <div class="actions"><button id="uploadCastNow" data-entry-action="true" class="primary-action" type="button" aria-describedby="quickCastStatus" title="Choose a local media file, then confirm the destination before requesting immediate playback.">Choose a file to cast</button>__SC_OPEN_LOCAL_BUTTON__<button id="homeAddToggle" data-entry-action="true" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Add files, links or media from the library to Up Next">Add to Up Next</button><a href="#screensPanel" id="homeChooseScreen" data-entry-action="true" title="Open Screens in Mesh to inspect and select the room's playback destination.">Choose a TV or speaker</a><button id="identifyExternal" data-entry-action="true" aria-label="ID External Stream &amp; Download Automatically" class="secondary" type="button" aria-describedby="externalAcquireStatus" disabled title="Identify the media playing from another app and find an exact available copy or authorised download; choose a match if more than one is possible.">ID Stream &amp; Download</button></div>
 <p id="externalAcquireStatus" class="field-hint" role="status" aria-live="polite" hidden title="Result of identifying media from another app or requesting a download; this does not confirm the download is complete."></p>
-<form id="liveLinkForm" novalidate><input id="liveLinkInput" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Paste a YouTube or magnet link" aria-describedby="liveLinkStatus" placeholder="Paste a YouTube or magnet link" title="Paste a YouTube video or magnet link, then press Enter."><button id="liveLinkGo" data-entry-action="true" type="submit" class="secondary" aria-label="Add this link to Up Next" title="Add this link to Up Next">Go</button><div id="liveLinkFeedback" hidden><p id="liveLinkStatus" class="field-hint" role="status" aria-live="polite" hidden></p><details id="liveLinkDetails" hidden><summary>Setup details</summary><p id="liveLinkExplanation"></p></details></div></form>
+<form id="liveLinkForm" novalidate><input id="liveLinkInput" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Paste a YouTube or magnet link" aria-describedby="liveLinkStatus" placeholder="Paste a YouTube or magnet link" title="Paste a YouTube or magnet link and it is added at once. If you type one, press Enter."><button id="liveLinkGo" data-entry-action="true" type="submit" class="secondary" aria-label="Add this link to Up Next" title="Add this link to Up Next">Go</button><div id="liveLinkFeedback" hidden><p id="liveLinkStatus" class="field-hint" role="status" aria-live="polite" hidden></p><details id="liveLinkDetails" hidden><summary>Setup details</summary><p id="liveLinkExplanation"></p></details></div></form>
 <p id="quickCastStatus" class="field-hint" role="status" aria-live="polite" title="The selected destination is checked before a file is sent.">Choose a file or add media. Casting confirms the destination before sending.</p>
 </div>
 <div class="home-actions" id="homeActions" role="group" aria-label="Add to Up Next options" hidden>
@@ -3596,7 +3605,7 @@ __SC_ROOM_GLANCE__
 <p id="linkAvailability" class="field-hint" role="status" aria-live="polite">Checking whether downloads are available…</p>
 <form id="linkForm">
 <label for="linkInput">YouTube video or magnet link</label>
-<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/… or magnet:…" aria-describedby="linkAvailability" required title="Paste an authorised magnet to add it immediately when downloads are ready, or enter a YouTube URL and submit.">
+<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/… or magnet:…" aria-describedby="linkAvailability" required title="Paste a YouTube or magnet link and it is added at once. If you type one, press Enter.">
 
 <button id="linkSubmit" type="submit" disabled title="Resolve the link, check the downloaded media and request addition to Up Next.">Download and add to Up Next</button>
 </form>

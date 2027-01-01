@@ -56,6 +56,8 @@ class ReceiverPort(Protocol):
 
 
 def _refuse(reason: str, command: str) -> dict:
+    if command == "play":  # every refused cast leaves its reason in the log (#10650)
+        error_log.log(f"Cast refused: {reason}.")
     return {"accepted": False, "reason": reason, "command": command}
 
 
