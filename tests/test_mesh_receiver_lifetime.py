@@ -5,9 +5,8 @@ from types import SimpleNamespace
 import pytest
 
 import cast_receiver_port
-import mesh_playback_source
 from mesh_playback_source import MeshPlaybackSource
-from growing_file import Cancelled
+from growing_file import Cancelled, Stalled, Superseded
 import streamer
 
 
@@ -383,7 +382,7 @@ def test_a_holder_that_goes_away_during_the_start_is_not_blamed_on_the_picture_s
                 return start(info, at, **kw)            # it is back: this start would work
             here[0] = False
             for _ in range(3):
-                with pytest.raises((mesh_playback_source.Stalled, mesh_playback_source.Superseded)):
+                with pytest.raises((Stalled, Superseded)):
                     item.read(0, 16)
             here[0] = True
             raise streamer.errors.coded(streamer.StreamError("no segments"), "ffmpeg.encoder_stalled")
