@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import error_log
 import hashlib
 import ipaddress
+from pathlib import Path
 import re
 import secrets
 import socket
@@ -33,6 +34,7 @@ def _ensure_zeroconf() -> None:
 SERVICE_TYPE = "_smoothcast._tcp.local."
 PROTOCOL_VERSION = 1
 PEER_TTL_SECONDS = 45
+_NETWORK_CARDS = Path("/sys/class/net")  # Linux only; absent elsewhere
 MAX_PEERS = 64
 _PRIVATE_NETWORKS = tuple(ipaddress.ip_network(network) for network in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
@@ -69,13 +71,35 @@ class Peer:
         }
 
 
+def _hardware_address() -> int:
+    """This computer's network address as a number, the same in every process.
+
+    Newer Python on Linux asks only tools such as ``ip`` and ``ifconfig``; without one it
+    makes a number up per process, marked by the multicast bit. Then ask the kernel.
+    """
+    node = uuid.getnode()
+    if not node >> 40 & 1:
+        return node
+    found = []
+    for nic in _NETWORK_CARDS.glob("*"):
+        try:
+            kind, index, address = (
+                int((nic / name).read_text("ascii").strip().replace(":", ""), base)
+                for name, base in (("addr_assign_type", 10), ("ifindex", 10), ("address", 16)))
+        except (OSError, ValueError):  # gone again, or not a card with an address
+            continue
+        if 0 < address < 1 << 48:
+            found.append((kind, index, address))
+    return min(found)[2] if found else node  # kind 0, burnt in, before one set by software
+
+
 def stable_instance_id() -> str:
     """The same id after every restart, so peers see one computer and not a second (#9317).
 
     Derived rather than stored: a copied configuration on another computer (or
     another user's profile) still announces its own id.
     """
-    seed = f"{uuid.getnode()}|{socket.gethostname()}|{paths.config_dir()}"
+    seed = f"{_hardware_address()}|{socket.gethostname()}|{paths.config_dir()}"
     return hashlib.sha256(seed.encode("utf-8", "surrogateescape")).hexdigest()[:32]
 
 
