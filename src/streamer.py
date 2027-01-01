@@ -2795,7 +2795,7 @@ class Session:
             # setpts/atempo stream needs 2× input, otherwise the TV starves.
             "-ss", str(max(0.0, offset)), "-readrate", f"{speed:g}",
         ]
-        if browser_input is None and not _may_still_be_arriving(media.path):
+        if mesh_input or (browser_input is None and not _may_still_be_arriving(media.path)):
             # The first two segments no longer take 8 s of wall clock.
             args += ffmpeg_compat.initial_burst_args()
         if not audio_only and not copy_video:
