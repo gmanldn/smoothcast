@@ -3,6 +3,7 @@ import ast
 import copy
 import json
 import sys
+import threading
 
 import pytest
 
@@ -62,3 +63,45 @@ def test_the_stand_in_is_valid_and_started_with_the_apps_own_call(monkeypatch):
     monkeypatch.setattr(hostile.Path, "is_file", lambda path: str(path) == "/usr/bin/qjs")
     words = hostile.call()
     assert hostile.link_sandbox_bwrap.app_call(words) and "quickjs:/usr/bin/qjs" in words
+
+
+@pytest.fixture
+def turn(tmp_path):
+    found = hostile.Round.__new__(hostile.Round)
+    found.stage = tmp_path
+    for who in hostile.WHO:
+        (tmp_path / f"{who}.alive").write_text("5.0", encoding="ascii")
+    return found
+
+
+def test_a_program_that_stopped_is_not_at_work(turn):
+    timer = threading.Timer(0.3, (turn.stage / "quickjs.alive").write_text, ("6.0",))
+    timer.start()
+    assert turn.at_work(1) == ["quickjs"]
+    timer.join()
+
+
+def test_a_slow_machine_gets_more_time_but_not_for_ever(turn, monkeypatch):
+    """A newer note in the fourth second still counts. Without one the wait ends by itself."""
+    now = [100.0]
+    monkeypatch.setattr(hostile.time, "monotonic", lambda: now[0])
+
+    def sleep(seconds):
+        now[0] += seconds
+        if late and now[0] > 103:
+            for who in hostile.WHO:
+                (turn.stage / f"{who}.alive").write_text("6.0", encoding="ascii")
+    monkeypatch.setattr(hostile.time, "sleep", sleep)
+    late = False
+    assert turn.at_work() == [] and 119 < now[0] < 121
+    late, now[0] = True, 100.0
+    assert turn.at_work() == list(hostile.WHO) and now[0] < 104
+
+
+def test_a_note_is_never_seen_half_written():
+    """On a busy disk a file emptied first stayed empty long enough to be read: that failed a good run."""
+    spec = json.dumps({"stage": "/x"})
+    for code in (hostile.REACH_AND_STAY, hostile.STAND_IN % {"spec": spec, "script": ""}):
+        note = next(node for node in ast.parse(code).body if isinstance(node, ast.FunctionDef) and node.name == "note")
+        assert "os.replace(path + '.new', path)" in ast.unparse(note)
+    assert 'os.rename(path + ".new", path)' in hostile.SCRIPT
