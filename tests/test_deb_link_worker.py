@@ -277,6 +277,7 @@ def test_the_check_looks_for_the_files_the_app_really_writes(monkeypatch):
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)  # as in the check's own environment
     names = {link_provision.wrapper_path().name, link_sandbox_probe.cache_path().name}
     assert names == set(worker.LAUNCHER_FILES)
+    monkeypatch.setattr(paths.sys, "platform", "linux")  # the check runs on Ubuntu and Debian only
     assert paths.config_dir(Path("/home/x")).is_relative_to("/home/x/.config")
 
 

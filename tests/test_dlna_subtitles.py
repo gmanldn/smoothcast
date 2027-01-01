@@ -18,6 +18,7 @@ import config_defaults
 import dlna
 import dlna_receiver_port
 import dlna_subtitles
+import encoder_ladder
 import headless_e2e as e2e
 import headless_portal
 import media_tools
@@ -177,6 +178,13 @@ def light(url: str) -> int:
     return max(picture)
 
 
+def draws_subtitles() -> bool:
+    """Homebrew's ordinary FFmpeg has no libass, and with it no ``subtitles`` filter."""
+    listed = subprocess.run([media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-filters"], stdin=subprocess.DEVNULL,
+                            capture_output=True, text=True, timeout=30, check=True).stdout
+    return "subtitles" in encoder_ladder.parse_filters(listed)
+
+
 def test_the_words_chosen_in_the_room_are_in_the_film_the_tv_is_sent(room, tv, black):
     owner, client, publish = room
     tv.duration = 8.0
@@ -192,6 +200,13 @@ def test_the_words_chosen_in_the_room_are_in_the_film_the_tv_is_sent(room, tv, b
     assert "whole film is prepared first" in state["subtitle_note"] and not state["can_delay_subtitles"]
     code, reply, _ = client.request("POST", "/api/action", {"action": "subtitle_track", "track_id": english["id"]})
     assert code == 202 and "goes on meanwhile" in reply["message"]
+    if sys.platform == "darwin" and not draws_subtitles():
+        def told():
+            publish()
+            return client.state()["subtitle_note"] == dlna_subtitles.FAILED
+        assert until(told)                                                  # the room is told, and the film goes on
+        assert len(tv.calls_of("SetAVTransportURI")) == 1 and tv.state == "PLAYING" and light(tv.uri) < 40
+        return
     assert until(lambda: len(tv.calls_of("SetAVTransportURI")) == 2 and not owner.loading())
     assert light(tv.uri) > 150 and tv.position == 5.0
 

@@ -130,5 +130,5 @@ def test_every_package_carries_the_licence_of_the_tables(tmp_path):
         verifier.check_third_party_legal(program)
     legal = program.parent / "_internal" / "legal"
     legal.mkdir(parents=True)
-    (legal / LICENCE.name).write_bytes(LICENCE.read_bytes().replace(b"\n", b"\r\n"))
+    (legal / LICENCE.name).write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
     verifier.check_third_party_legal(program)
