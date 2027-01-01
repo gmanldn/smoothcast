@@ -140,9 +140,9 @@ def test_a_conflict_github_is_still_working_out_changes_nothing():
 
 def test_unknown_is_asked_again_and_the_answer_is_used():
     hub = GitHub(labels=[])
-    hub.answers = ["UNKNOWN", "UNKNOWN", "CONFLICTING"]
+    hub.answers = ["UNKNOWN", "CONFLICTING"]
     assert "resolve the conflict" in hub.look()
-    assert hub.pauses == [stuck_comment.ASK_AGAIN] * 2 and hub.logged == []
+    assert hub.pauses == [stuck_comment.ASK_AGAIN] and hub.logged == []
 
 
 def test_a_pr_that_stays_unknown_is_said_and_asked_about_in_the_next_pass():

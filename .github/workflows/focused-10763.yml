@@ -1,0 +1,29 @@
+name: Focused 10763 (temporary)
+on:
+  push:
+    branches: ['sc/issue-10763-*']
+permissions:
+  contents: read
+env:
+  SMOOTHCAST_TEST_CONTEXT: '1'
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.10'
+      - run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' -e '.[dev]'
+      - name: The new tests fail without the change
+        run: |
+          git checkout -q a3ac528fe -- scripts/ci/stuck_comment.py
+          ! python -m pytest -q -p no:cacheprovider --tb=line -n 0 tests/test_stuck_comment.py
+          git checkout -q HEAD -- scripts/ci/stuck_comment.py
+      - run: python -m pytest -q -rs -p no:cacheprovider --tb=short -n 0 tests/test_stuck_comment.py
+      - run: python -m ruff check scripts tests && python -m mypy && python scripts/ci/complexity_report.py --check
+      - run: python -m pytest -q -rs -p no:cacheprovider --tb=short -n 2 $(grep -lE "integration_queue|queue_explain|queue_health|stuck_prs|hold_ledger" tests/test_*.py) tests/test_no_silent_swallow.py tests/test_broad_except_ratchet.py tests/test_json_recursion_guard.py tests/test_ruff_baselines.py
