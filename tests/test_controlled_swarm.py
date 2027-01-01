@@ -100,3 +100,31 @@ def test_the_seeders_address_leads_nowhere_once_the_link_is_gone(monkeypatch, tm
         pass
     assert list(calls[0]) == ["sudo", *f"ip route replace unreachable {swarm.SEEDER}/32 metric 4000".split()]
     assert not any("route" in args and "del" in args for args in calls)
+
+
+def test_the_seeder_must_confirm_its_speed_and_its_end(monkeypatch, tmp_path):
+    film, asked = tmp_path / "film.mkv", []
+    film.write_bytes(b"x")
+    seeder, state = swarm.Swarm(tmp_path, film), {"rate": "0", "answers": 2}
+
+    def rpc(method, *params):
+        asked.append(method)
+        if method == "aria2.getGlobalOption":
+            return {"max-overall-upload-limit": state["rate"]}
+        if method == "aria2.getVersion":
+            state["answers"] -= 1
+            if not state["answers"]:
+                raise swarm.LifecycleError("connection refused")
+        return "OK"
+    monkeypatch.setattr(seeder, "rpc", rpc)
+    monkeypatch.setattr(swarm.time, "sleep", lambda _seconds: None)
+    seeder.limit("0")
+    with pytest.raises(swarm.LifecycleError, match="kept its speed"):
+        seeder.limit("8192")
+    seeder.seeder_leaves()
+    assert asked[-3:] == ["aria2.forceShutdown", "aria2.getVersion", "aria2.getVersion"]
+    state["answers"] = -1
+    clock = iter(range(0, 100, 10))
+    monkeypatch.setattr(swarm.time, "monotonic", lambda: next(clock))
+    with pytest.raises(swarm.LifecycleError, match="did not leave"):
+        seeder.seeder_leaves()

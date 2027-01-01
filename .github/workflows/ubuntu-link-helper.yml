@@ -14,6 +14,7 @@ on:
       - 'scripts/link_isolation_test.py'
       - 'scripts/ci/deb_link_worker.py'
       - 'scripts/ci/controlled_swarm.py'
+      - 'scripts/ci/swarm_cases.py'
       - 'scripts/ci/ubuntu_link_evidence.py'
       - 'src/link_egress.py'
       - 'src/link_provision.py'
@@ -122,7 +123,7 @@ jobs:
       matrix:
         target: [ubuntu-26.04, ubuntu-24.04]
     runs-on: ${{ matrix.target }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       TARGET: ${{ matrix.target }}
     steps:
