@@ -25,10 +25,11 @@ astring under the MIT License) and the libraries yt-dlp uses: Brotli (MIT),
 certifi (MPL-2.0), mutagen (GPL-2.0-or-later), PyCryptodome (BSD-2-Clause and
 public domain), Requests (Apache-2.0), urllib3 (MIT) and websockets
 (BSD-3-Clause). Source: https://github.com/yt-dlp
-The Windows and Flatpak packages include QuickJS, by Fabrice Bellard and Charlie
-Gordon, under the MIT License. Its text is in QuickJS-LICENSE.txt, in the Flatpak in
-/app/share/licenses/io.github.gmanldn.SmoothCast/quickjs/LICENSE. Source:
-https://bellard.org/quickjs/
+The Ubuntu 24.04, Windows and Flatpak packages include QuickJS, by Fabrice Bellard
+and Charlie Gordon, under the MIT License. Its text is in QuickJS-LICENSE.txt, on Ubuntu
+in /usr/share/doc/smoothcast/QuickJS-LICENSE, in the Flatpak in
+/app/share/licenses/io.github.gmanldn.SmoothCast/quickjs/LICENSE.
+Source: https://bellard.org/quickjs/
 The Windows packages include FFmpeg under the GNU General Public License,
 version 3 or later. Its licence, notices and source details are in the ffmpeg
 folder.

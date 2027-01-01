@@ -52,7 +52,9 @@ def test_the_flatpak_has_its_own_launcher_and_only_youtube(flatpak, monkeypatch,
     assert probe._test_command(program, "/py", {"test": "isolation"}) == [program, "isolation-test", '{"test": "isolation"}']
     monkeypatch.setattr(sys, "executable", str(tmp_path / "python3"))
     (tmp_path / "qjs").write_text("", encoding="ascii")
+    (tmp_path / "qjs").chmod(0o755)
     assert links._js_runtime(tmp_path / "yt-dlp") == ["--js-runtimes", f"quickjs:{tmp_path / 'qjs'}"]
+    assert links._youtube_start(tmp_path / "yt-dlp")[1:4] == ["--no-plugin-dirs", "--no-remote-components", "--no-js-runtimes"]
 
 
 def test_ubuntus_own_limit_does_not_concern_the_flatpak(flatpak, monkeypatch):

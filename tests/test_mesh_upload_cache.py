@@ -351,3 +351,63 @@ def test_pending_deletes_are_bounded(tmp_path):
     for n in range(mcf.PENDING_LIMIT + 10):
         mcf.remember(server, f"k{n}")
     assert len(server.mesh_cache_pending) == mcf.PENDING_LIMIT
+
+
+def test_an_upload_and_an_incoming_copy_of_one_film_do_not_share_a_file(tmp_path):
+    """A guest uploads the film another computer is sending: both arrive whole (#10740)."""
+    from test_house_fetch_framing import Connection, Reply
+
+    data = b"film" * 1000
+    source, cache = _upload(tmp_path, data), tmp_path / "house"
+    key = fingerprint.quick_hash(source)
+    film = Connection(Reply(200, {"Content-Length": str(len(data))}, [data[:1500], data[1500:]]))
+    stored = []
+
+    def progress(_have, _total):
+        if not stored:
+            stored.append(muc.store(source, cache, GB))
+
+    copy = house_fetch.fetch("http://127.0.0.1:80/", key, cache, suffix=".mkv", min_free=0,
+                             progress=progress, connect=lambda *a, **k: film)
+    assert stored == ["cached"]
+    assert copy.read_bytes() == data and source.read_bytes() == data
+    assert [path.name for path in cache.iterdir()] == [copy.name]
+
+
+def _leftovers(cache, key):
+    """What a crash leaves: an upload being cached, and a copy from another computer."""
+    cache.mkdir(exist_ok=True)
+    upload, incoming = (cache / f"{key[3:]}.mkv{end}" for end in (".upload.part", ".part"))
+    upload.write_bytes(b"half")
+    incoming.write_bytes(b"half")
+    return upload, incoming
+
+
+def test_an_upload_left_half_cached_by_a_crash_is_removed_but_a_copy_to_resume_is_kept(tmp_path):
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    key = fingerprint.quick_hash(source)
+    upload, incoming = _leftovers(cache, key)
+    assert house_fetch.evict(cache, GB) == []            # plenty of room: only the leftover goes
+    assert not upload.exists() and incoming.read_bytes() == b"half"
+    upload, incoming = _leftovers(cache, key)
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache))
+    assert muc.forget(server, "qh:" + "0" * 32) == 0 and upload.exists()     # another film's
+    assert muc.forget(server, key) == 0
+    assert not upload.exists() and incoming.read_bytes() == b"half"
+    _leftovers(cache, "qh:" + "0" * 32)                  # no longer fills the cache either
+    assert muc.store(source, cache, source.stat().st_size + 2 * len(b"half")) == "cached"
+
+
+def test_clean_up_never_takes_an_upload_that_is_still_being_cached(tmp_path, monkeypatch):
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache))
+    real, during = muc.promote_file, []
+
+    def promote(part, dest, **options):
+        house_fetch.evict(cache, 0)
+        mcf.forget(server, fingerprint.quick_hash(source))
+        during.append(part.is_file())
+        return real(part, dest, **options)
+
+    monkeypatch.setattr(muc, "promote_file", promote)
+    assert muc.store(source, cache, GB) == "cached" and during == [True]

@@ -47,9 +47,11 @@ def package(monkeypatch, tmp_path):
 def test_a_plain_install_has_everything_and_only_youtube(package):
     provider = links.CommandProvider(("youtube", "magnet"))
     assert provider.launcher == str(package / "link-sandbox.exe") == link_provision.default_launcher()
-    assert provider.tools["youtube"] == str(package / "yt-dlp.exe") == frozen_runtime.bundled_ytdlp()
+    assert provider.tools["youtube"] == str(package / "yt-dlp.exe") == frozen_runtime.bundled_program("yt-dlp")
     assert links._js_runtime(provider.tools["youtube"]) == ["--js-runtimes", f"quickjs:{package / 'qjs.exe'}"]
     assert links._js_runtime("/elsewhere/yt-dlp.exe") == []
+    assert links._youtube_start(provider.tools["youtube"])[:4] == [
+        "--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--no-js-runtimes"]
     assert link_provision.unsupported_platform() == "" == link_provision.unsupported_reason()
     assert link_provision.magnets_unsupported() == "Windows"
     assert "not available in SmoothCast for Windows" in link_provision.unsupported_reason(peer=True)

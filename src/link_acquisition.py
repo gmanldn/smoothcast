@@ -749,17 +749,30 @@ YOUTUBE_FORMAT = ("best[ext=mp4]/best/bestvideo[height<=1080][vcodec^=avc1]+best
 _QUICKJS = Path("/usr/bin/qjs")
 
 
+def _packaged() -> bool:
+    return frozen_runtime.is_frozen() or frozen_runtime.in_flatpak()
+
+
 def _js_runtime(tool: object) -> list[str]:
     """YouTube's own script needs a JavaScript runtime; yt-dlp looks only for Deno by itself (#10696).
 
     Only for the yt-dlp we install beside ourselves: an older one refuses the option. Like FFmpeg,
-    the system's QuickJS runs as yt-dlp's child, so inside the same sandbox. Windows and Flatpak have
-    none of their own, so their packages carry one.
+    QuickJS runs as yt-dlp's child, so inside the same sandbox.
     """
-    folder = Path(sys.executable).parent
-    engine = (folder / "qjs.exe" if sys.platform == "win32"
-              else folder / "qjs" if frozen_runtime.in_flatpak() else _QUICKJS)
-    return ["--js-runtimes", f"quickjs:{engine}"] if Path(str(tool)).parent == folder and engine.is_file() else []
+    ours = Path(str(tool)).parent == Path(sys.executable).parent
+    bundled = frozen_runtime.bundled_program("qjs") if _packaged() else None
+    program = bundled or (_QUICKJS if _QUICKJS.is_file() else None)
+    return ["--js-runtimes", f"quickjs:{program}"] if ours and program else []
+
+
+def _youtube_start(tool: object) -> list[str]:
+    """How every yt-dlp call begins: nothing from outside the program is loaded.
+
+    A package's own yt-dlp knows all of these; a source install's may be older. Ubuntu's helper
+    takes each call only word for word (``YTDLP_CALLS`` in scripts/link_sandbox_bwrap.py).
+    """
+    packaged = ("--no-plugin-dirs", "--no-remote-components", "--no-js-runtimes") if _packaged() else ()
+    return ["--ignore-config", *packaged, *_js_runtime(tool)]
 
 
 def _youtube_search_command(launcher: str, executable: str, text: str, cancelled, *,
@@ -777,12 +790,11 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
     try:
         with tempfile.TemporaryDirectory(prefix="smoothcast-search-") as directory:
             with tempfile.TemporaryFile(dir=directory) as output:
-                command = [launcher, executable, "--ignore-config", "--no-cache-dir",
+                command = [launcher, executable, *_youtube_start(executable), "--no-cache-dir",
                            "--no-cookies", "--no-cookies-from-browser",
                            "--no-playlist" if exact_video else "--flat-playlist",
                            "--skip-download", "--dump-json", "--no-warnings",
                            "--socket-timeout", "8", "--retries", "0", "--extractor-retries", "0",
-                           *(_js_runtime(executable) if exact_video else ()),
                            "--", (f"https://www.youtube.com/watch?v={text}" if exact_video
                                   else f"ytsearch{depth}:{text}")]
                 kwargs = {"start_new_session": True} if os.name == "posix" else {}
@@ -1154,7 +1166,7 @@ class CommandProvider:
         # The service starts an installed interpreter directly, not via venv
         # activation. Its PATH need not contain the installed console scripts.
         if frozen_runtime.is_frozen() and sys.platform.startswith(("linux", "win32")):
-            youtube = frozen_runtime.bundled_ytdlp()  # never another copy from PATH (#10696)
+            youtube = frozen_runtime.bundled_program("yt-dlp")  # never another copy from PATH (#10696)
         else:
             youtube = None
             if (sys.platform.startswith("linux") and sys.prefix != sys.base_prefix
@@ -1909,10 +1921,10 @@ class CommandProvider:
             # Unlimited unless the cast buffer is thin; yt-dlp resumes its .part file (#10137).
             live = torrent_bandwidth.LiveLimit(self.playback_state, default="")
             args = [
-                "--ignore-config", "--no-cache-dir", "--no-playlist", "--no-cookies",
+                "--no-cache-dir", "--no-playlist", "--no-cookies",
                 "--no-cookies-from-browser", "--match-filter", "!is_live",
                 "--max-filesize", str(limit), "--socket-timeout", "20",
-                "--retries", "2", *_js_runtime(tool), "--format", YOUTUBE_FORMAT,
+                "--retries", "2", "--format", YOUTUBE_FORMAT,
                 "--restrict-filenames", "--output", "%(title).100B.%(ext)s",
                 "--newline", "--progress", "--progress-template",
                 "download:SC_PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s",
@@ -1921,7 +1933,7 @@ class CommandProvider:
 
             def command():
                 rate = live.launch()
-                return ["--limit-rate", rate, *args] if rate else args
+                return [*_youtube_start(tool), *(["--limit-rate", rate] if rate else []), *args]
 
             self._run_at_live_limit(tool, command, live, directory, cancelled, progress, deadline)
             candidates = [p for p in directory.iterdir() if p.suffix.lower() in MEDIA_SUFFIXES]
