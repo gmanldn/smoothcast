@@ -843,6 +843,7 @@ py-modules = [
     "subtitle_engine",
     "subtitle_lines",
     "subtitle_open",
+    "subtitle_opened_files",
     "subtitle_pictures",
     "subtitle_restart",
     "subtitle_search",
