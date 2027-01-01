@@ -350,7 +350,7 @@ def test_the_container_check_is_cut_off_from_the_network_and_cleans_up(monkeypat
     network, run = calls[0], next(call for call in calls if call[0] == "run")
     assert network[:3] == ("network", "create", "--internal") and network[-1] in run
     assert f"{tmp_path.resolve()}:/media:ro" in run and "--privileged" not in run and "host" not in run
-    assert [call[:2] for call in calls[-3:]] == [("rm", "-f"), ("volume", "rm"), ("network", "rm")]
+    assert [call[:2] for call in calls[-3:]] == [("rm", "-fv"), ("volume", "rm"), ("network", "rm")]
     assert not {"push", "login", "build"} & {call[0] for call in calls}
 
 
