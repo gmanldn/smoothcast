@@ -1679,6 +1679,8 @@ class UploadManager:
         # transfer may no longer sustain playback. Re-evaluate at dispatch.
         if not self._early_cast_buffer_ready(upload):
             return False
+        plan = upload.index_plan
+        upload.early_source.index_bounds = (plan.moov_offset, plan.moov_offset + plan.moov_size)
         upload.tail_index = True
         upload.early_cast_reason = "tail_index_admitted"
         upload.early_cast = "requested"
