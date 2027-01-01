@@ -20,7 +20,7 @@ jobs:
       - run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' -e '.[dev]'
       - name: Test names do not change with the clock
         run: |
-          collect() { python -m pytest --collect-only -q -p no:cacheprovider -n 0 tests/test_boot_service.py | grep '::'; }
+          collect() { python -m pytest --collect-only -p no:cacheprovider -n 0 tests/test_boot_service.py | grep '::'; }
           collect > "$RUNNER_TEMP/a"; sleep 2; collect > "$RUNNER_TEMP/b"
           diff "$RUNNER_TEMP/a" "$RUNNER_TEMP/b"; grep -c no_update_explains "$RUNNER_TEMP/a"
       - run: python -m pytest -p no:cacheprovider --tb=short -n 3 -v tests/test_boot_service.py
