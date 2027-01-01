@@ -63,6 +63,23 @@ def test_hidden_captions_are_offered_and_read_in_time(films, broadcast, name):  
         assert (start, end) == (pytest.approx(first, abs=0.1), pytest.approx(last, abs=0.1))
 
 
+@pytest.mark.parametrize("encoder", ["libx264", "libx265"])
+def test_captions_in_h264_and_hevc_are_read_in_time_although_frames_stand_out_of_order(films, broadcast, tmp_path, encoder):  # noqa: F811
+    """As channels and players write them today; the encoders carry a broadcast's captions over."""
+    ffmpeg = media_tools.resolve_media_tool("ffmpeg")
+    if "a53cc" not in subprocess.run([ffmpeg, "-hide_banner", "-h", f"encoder={encoder}"], capture_output=True, text=True, timeout=60).stdout:
+        pytest.skip(f"this FFmpeg cannot write captions with {encoder}")
+    film = tmp_path / "Film.mkv"
+    subprocess.run([ffmpeg, "-v", "error", "-i", str(broadcast / "Air.ts"), "-map", "0:v", "-c:v", encoder, "-preset", "medium",
+                    "-bf", "3", "-a53cc", "1", f"-{encoder[3:]}-params", "b-adapt=0", str(film)], check=True, capture_output=True, timeout=120)
+    row, = ready(lambda: films.tracks(film))
+    assert row["label"] == "Closed captions"
+    rows = json.loads(ready(lambda: films.cues(film, row["id"])))
+    assert [words for _a, _b, words, _top in rows] == [text for _a, _b, text in LINES]
+    for (start, end, *_rest), (first, last, _text) in zip(rows, LINES):
+        assert (start, end) == (pytest.approx(first, abs=0.1), pytest.approx(last, abs=0.1))
+
+
 def test_a_film_without_them_offers_none(films, broadcast):  # noqa: F811
     assert ready(lambda: films.tracks(broadcast / "None.mkv")) == []
 
