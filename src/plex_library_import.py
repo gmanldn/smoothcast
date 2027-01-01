@@ -143,7 +143,7 @@ def plan(source: Path | str, library: Any, store: Store, *, people: Mapping[str,
     _plan_lists(result, found, finder, by_account)
     result.people = {uid: name for uid, name in chosen.items()
                      if incoming.get(uid) or any(one.user_id == uid for one in result.lists)}
-    codes = Counter(match.code or "matched" for item, match in finder.guids.values() if item.kind not in NO_FILE)
+    codes = Counter(match.lost or "matched" for item, match in finder.guids.values() if item.kind not in NO_FILE)
     report["items"] = {"exported": sum(codes.values()), "matched": codes["matched"], "ambiguous": codes["unclear"],
                        "unmatched": codes["absent"] + codes["different"]}
     if not found.seen:
@@ -181,7 +181,7 @@ class _Finder:
         """A guid can be in several Plex libraries; its files are all of theirs."""
         items = self._found.by_guid.get(guid)
         if not items:
-            return plex.Item(0, guid, 0, gone=True), Match(code="absent", why="Plex no longer has it and kept only its id")
+            return plex.Item(0, guid, 0, gone=True), Match(lost="absent", why="Plex no longer has it and kept only its id")
         results = [self.item(item) for item in items]
         places = {place.key: place for result in results for place in result.places}
         best = next((r for r in results if r.places), results[0])
@@ -198,7 +198,7 @@ class _Finder:
         """The one series here that holds this series' episodes; never one that merely shares its name."""
         keys = {place.key for leaf in self._leaves(item) for place in self.item(leaf).places}
         if not keys:
-            return Match(code="absent", why="none of its episodes are here" if item.kind in (plex.SHOW, plex.SEASON)
+            return Match(lost="absent", why="none of its episodes are here" if item.kind in (plex.SHOW, plex.SEASON)
                          else "none of its songs are here")
         if self._shelves is None:
             self._shelves = _shelves(self._library)
@@ -209,7 +209,7 @@ class _Finder:
         else:
             ids = {getattr(one, _ABOVE[item.kind]) for one in here}
         if len(ids - {""}) != 1:
-            return Match(code="unclear" if here else "hidden", why=f"its files are in {len(ids)} different places here"
+            return Match(lost="unclear" if here else "hidden", why=f"its files are in {len(ids)} different places here"
                          if here else "its folder is not shared with the TV apps")
         return Match((Place(ids.pop()),), "episodes")
 
@@ -392,7 +392,7 @@ def _lost(fact: Fact, amounts: dict[str, int], incoming: dict[str, Incoming], af
         return amounts, "absent", "a rating of a playlist or collection has no place here"
     places = fact.match.places
     if not places:
-        return amounts, fact.match.code, fact.match.why
+        return amounts, fact.match.lost, fact.match.why
     plays = [after.get(place.key) or Play(place.key) for place in places]
     said = [incoming.get(place.key, Incoming()) for place in places]
     lost, reasons = {}, []
@@ -449,12 +449,12 @@ def _plan_list(made: Plan, found: plex.PlexLibrary, finder: _Finder, one: plex.I
     arrived = 0
     for number in one.members:
         item = found.items.get(number)
-        match = finder.item(item) if item else Match(code="absent", why="Plex no longer has it")
+        match = finder.item(item) if item else Match(lost="absent", why="Plex no longer has it")
         if match.places:
             entries += _first_version(match.places)
             arrived += 1
         else:
-            lose({f"{what}_items": 1}, item.name if item else "An item", match.code, match.why)
+            lose({f"{what}_items": 1}, item.name if item else "An item", match.lost, match.why)
     if not entries:
         return lose({f"{what}s": 1}, one.name, "absent", "nothing in it is here")
     uid = person.get("id", "")
