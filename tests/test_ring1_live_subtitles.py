@@ -142,6 +142,13 @@ const film=(session,more)=>({active:true,session_id:session,subtitle_info:{state
 const choose=async file=>{$("subtitleFile").files=file?[file]:[];await $("subtitleFile").handlers.change()};
 const srt={name:"Mine.SRT",size:4,data:"QUJD"};
 (async()=>{
+  for(const state of ["none","available","on"]){
+    live.update(film("one",{subtitle_info:{state,count:2,showing:"English"}}));
+    assert.equal($("liveSubtitlesOpen").hidden,false);assert.equal($("subtitleFileOpen").disabled,false);
+  }
+  live.stale({active:true,subtitle_line:"Subtitles on: English",subtitle_button:"Change"});
+  for(const id of ["liveSubtitlesOpen","subtitleFileOpen"]){assert.equal($(id).hidden,true);assert.equal($(id).disabled,true)}
+  $("liveSubtitlesOpen").handlers.click();assert.equal($("subtitleFile").clicks,0);
   live.update(film("one"));assert.equal($("liveSubtitlesOpen").hidden,false);assert.equal($("subtitleFileOpen").disabled,false);
   $("liveSubtitlesOpen").handlers.click();assert.equal($("subtitleFile").clicks,1);
   live.update(film("two"));   // the film changed while the person was choosing: the room must be able to refuse
@@ -152,8 +159,8 @@ const srt={name:"Mine.SRT",size:4,data:"QUJD"};
   assert.equal(sent.length,1);assert.match($("liveSubtitlesNote").textContent,/up to 5 MB/);
   answer=()=>{throw Error("Playback changed.")};await choose(srt);
   assert.equal($("liveSubtitlesNote").textContent,"Playback changed.");assert.equal($("subtitleFileOpen").disabled,false);
-  for(const s of [film("",{}),film("x",{external_view:true}),{active:false}]){live.update(s);assert.equal($("subtitleFileOpen").hidden,true)}
-  live.update(film("x",{starting:true}));assert.equal($("subtitleFileOpen").disabled,true);
+  for(const s of [film("",{}),film("x",{external_view:true}),film("x",{subtitle_info:{state:"odd"}}),{active:false}]){live.update(s);assert.equal($("subtitleFileOpen").hidden,true)}
+  live.update(film("x",{starting:true}));assert.equal($("subtitleFileOpen").disabled,true);assert.equal($("liveSubtitlesOpen").disabled,true);
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
 

@@ -672,7 +672,7 @@ class ExternalPlayback:
                 self._tracker = playback_state.external_display_clock(
                     info, state, metadata, generation=generation, clock=self._clock)
             else:
-                self._tracker.duration = self._total
+                self._tracker.duration = self._total if self._provenance == "receiver" else 0.0
             self._mirror_catalogue_runtime = playback_state.external_mirror_catalogue_duration(info, metadata, generation)
             self._label = observation.label(
                 info, self._total, self._provenance, catalogue_runtime=self._mirror_catalogue_runtime)
@@ -753,7 +753,7 @@ class ExternalPlayback:
             if ((total, provenance, label) == (self._total, self._provenance, self._label)
                     and not rich_changed):
                 return
-            tracker.duration = total
+            tracker.duration = total if provenance == "receiver" else 0.0
             self._total, self._provenance = total, provenance
             self._label = label
         if self.on_change is not None:
@@ -776,12 +776,15 @@ class ExternalPlayback:
             can_pause, can_seek = capabilities(info, self._provenance)
             can_seek = can_seek and self._duration_current
             position = self._tracker.value() if self._tracker is not None else None
+            total, provenance, label = self._total, self._provenance, self._label
+            if provenance in {"provider", "estimate"} and position is not None and position > total:
+                total, provenance, label = 0.0, "unknown", "Length unknown"
             volume = castctl.volume_percent(info) if "volume_level" in info else None
             from portal_cover import external_art_url
             rich = dict(self._rich_metadata) if isinstance(self._rich_metadata, dict) else None
             media_metadata = info.get("media_metadata")
             media_metadata = media_metadata if isinstance(media_metadata, dict) else {}
-            detail_parts = [playback_state.external_details(info, length_label=self._label)]
+            detail_parts = [playback_state.external_details(info, length_label=label)]
             if rich:
                 first_detail = detail_parts[0]
                 artist = rich.get("artist")
@@ -841,9 +844,9 @@ class ExternalPlayback:
                 "app": app.strip()[:80] if isinstance(app, str) and app.strip() else None,
                 "art": _art(info),
                 "position": round(position, 3) if position is not None else None,
-                "duration": self._total if self._total > 0 else None,
-                "duration_label": self._label,
-                "duration_provenance": self._provenance,
+                "duration": total if total > 0 else None,
+                "duration_label": label,
+                "duration_provenance": provenance,
                 "paused": self._state == "PAUSED",
                 "buffering": self._state == "BUFFERING",
                 "rate": self._tracker.rate if self._tracker is not None else 1.0,

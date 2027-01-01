@@ -63,21 +63,27 @@ def beside_media(media: Path | str, preferred: Iterable[str],
     found: list[tuple[int, Path]] = []
     folders: list[Path] = []
     video_count = 0
+    complete = True
     try:
-        for entry in media.parent.iterdir():
-            suffix = entry.suffix.lower()
-            if suffix in subtitle_search.SUBTITLE_EXTS:
-                if subtitle_search._matches(entry.stem.casefold(), stem) and entry.is_file():
-                    found.append((0, entry))
-            elif suffix in videos:
-                video_count += 1
-            elif (entry.name.casefold() in SIBLING_FOLDERS
-                  and entry.is_dir() and not entry.is_symlink()):
-                folders.append(entry)
+        with os.scandir(media.parent) as entries:
+            for seen, entry in enumerate(entries):
+                if seen >= subtitle_search.MAX_ENTRIES:
+                    complete = False
+                    break
+                name, suffix = os.path.splitext(entry.name)
+                suffix = suffix.lower()
+                if suffix in subtitle_search.SUBTITLE_EXTS:
+                    if subtitle_search._matches(name.casefold(), stem) and entry.is_file(follow_symlinks=False):
+                        found.append((0, Path(entry.path)))
+                elif suffix in videos:
+                    video_count += 1
+                elif entry.name.casefold() in SIBLING_FOLDERS and entry.is_dir(follow_symlinks=False):
+                    folders.append(Path(entry.path))
     except OSError:
         return None
+    # An incomplete parent scan cannot establish that this is the only film.
     for folder in folders:
-        found.extend((1, path) for path in folder_sidecars(folder, stem, video_count <= 1))
+        found.extend((1, path) for path in folder_sidecars(folder, stem, complete and video_count <= 1))
     if not found:
         return None
 
