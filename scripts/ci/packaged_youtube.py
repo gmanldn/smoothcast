@@ -13,7 +13,7 @@ to work again.
 
 YouTube is replaced by ``fixture_youtube.py`` in a network namespace of this machine, behind a
 route, as in ``controlled_swarm.py``. Its address is from the AS112 sink range: publicly routable,
-so the worker's egress policy stays exactly as shipped, and used by nobody as a host. The names are pointed at it in /etc/hosts and its throwaway certificate is added
+so the worker's egress policy stays exactly as shipped, and used by nobody as a host. The names are pointed at it in /etc/hosts and in a resolver of its own, and its throwaway certificate is added
 to the installed certificate list; both are put back. Real YouTube is never contacted, so this
 proves the packages and not what YouTube answers today.
 
@@ -42,6 +42,8 @@ from deb_lifecycle import LifecycleError, require_disposable, run_command
 SCHEMA = "smoothcast-packaged-youtube/1"
 ADDRESS, NETNS, LINK = "192.31.196.20", "sc-youtube", "sc-youtube0"
 NEAR, FAR = "10.231.8.1", "10.231.8.2"
+RESOLVER = Path("/etc/resolv.conf")
+NAMES = ("youtube.com", "googleapis.com", "ytimg.com", "googlevideo.com", "ggpht.com")  # and all below them
 APP = "/usr/bin/smoothcast"
 YTDLP = "/usr/lib/smoothcast/yt-dlp"
 QUICKJS = "/usr/bin/qjs"
@@ -76,7 +78,7 @@ def wait(condition, seconds: float):
 
 def asked_by_name(name: str, kind: int) -> bytes:
     """The system resolver's whole reply, without /etc/hosts: the BitTorrent worker knows only this way."""
-    server = next(line.split()[1] for line in Path("/etc/resolv.conf").read_text(encoding="ascii").splitlines()
+    server = next(line.split()[1] for line in RESOLVER.read_text(encoding="ascii").splitlines()
                   if line.startswith("nameserver "))
     labels = b"".join(bytes([len(part)]) + part.encode("ascii") for part in name.split("."))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as query:
@@ -100,7 +102,8 @@ class Stand:
 
     def __init__(self, work: Path):
         self.folder, self.process = work / "fixture", None
-        self.kept = {path: work / name for path, name in ((Path("/etc/hosts"), "hosts"), (CERTIFICATES, "cacert.pem"))}
+        self.kept = {path: work / name for path, name in (
+            (Path("/etc/hosts"), "hosts"), (RESOLVER, "resolv.conf"), (CERTIFICATES, "cacert.pem"))}
 
     def __enter__(self) -> "Stand":
         self.folder.mkdir()
@@ -123,7 +126,7 @@ class Stand:
                          f"ip -n {NETNS} link set {LINK}p up", f"ip route add {ADDRESS}/32 via {FAR}"):
                 command("sudo", *line.split())
             self.append(Path("/etc/hosts"), "".join(f"{ADDRESS} {name}\n" for name in fixture.HOSTS))
-            run_command(["sudo", "pkill", "-HUP", "dnsmasq"])  # where it is the resolver, it reads the names again
+            self.resolver_of_our_own()
             # Nothing may run before this holds: otherwise the app would ask the real YouTube.
             need(wait(lambda: all(map(leads_only_here, fixture.HOSTS)), 15), "the resolver still leads to YouTube")
             self.append(CERTIFICATES, (self.folder / "cert.pem").read_text(encoding="ascii"))
@@ -138,6 +141,17 @@ class Stand:
             raise
         return self
 
+    def resolver_of_our_own(self) -> None:
+        """A program in a network namespace does not use /etc/hosts. It asks the resolver, so that has to know too."""
+        before = next(line.split()[1] for line in RESOLVER.read_text(encoding="ascii").splitlines()
+                      if line.startswith("nameserver "))
+        command("sudo", "dnsmasq", "--conf-file=/dev/null", "--no-resolv", "--no-hosts", f"--server={before}", "--filter-AAAA",
+                "--listen-address=127.0.0.1", "--bind-interfaces", f"--pid-file={self.work / 'dns.pid'}",
+                *(f"--address=/{name}/{ADDRESS}" for name in NAMES))
+        done = subprocess.run(["sudo", "tee", str(RESOLVER)], input="nameserver 127.0.0.1\n", text=True, timeout=30,
+                              stdout=subprocess.DEVNULL, check=False)
+        need(done.returncode == 0, f"could not change {RESOLVER}")
+
     def append(self, path: Path, text: str) -> None:
         done = subprocess.run(["sudo", "tee", "-a", str(path)], input="\n" + text, text=True, timeout=30,
                               stdout=subprocess.DEVNULL, check=False)
@@ -147,6 +161,7 @@ class Stand:
         if self.process is not None:
             run_command(["sudo", "pkill", "-f", str(Path(fixture.__file__))])
             self.process.wait(15)
+        run_command(["sudo", "pkill", "-F", str(self.work / "dns.pid")])
         for line in (f"ip link del {LINK}", f"ip netns del {NETNS}"):
             run_command(["sudo", *line.split()])
         for path, copy in self.kept.items():

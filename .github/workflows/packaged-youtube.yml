@@ -130,7 +130,7 @@ jobs:
           test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
           test "$(dpkg-deb -f package/*.deb Source-Sha)" = "$SOURCE_SHA"
           sudo apt-get update
-          sudo apt-get install -y python3-venv
+          sudo apt-get install -y python3-venv dnsmasq-base
           /usr/bin/python3 -m venv .cast-venv
           .cast-venv/bin/python -m pip install -e .
           .cast-venv/bin/python scripts/ci/packaged_youtube.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report packaged-youtube.json
@@ -148,10 +148,6 @@ jobs:
             debian:13 bash -euo pipefail -c '
               apt-get update
               apt-get install -y --no-install-recommends python3 sudo procps openssl iproute2 dnsmasq-base
-              # BitTorrent downloads ask the system resolver, which on a desktop also knows /etc/hosts.
-              dnsmasq --no-resolv --server="$(sed -n "s/^nameserver //p" /etc/resolv.conf | head -n 1)" \
-                --listen-address=127.0.0.1 --bind-interfaces --filter-AAAA
-              echo "nameserver 127.0.0.1" > /etc/resolv.conf
               useradd --create-home --uid "$(stat -c %u /work)" guest
               echo "guest ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/guest
               test "$(dpkg-deb -f package/*.deb Source-Sha)" = "$SOURCE_SHA"

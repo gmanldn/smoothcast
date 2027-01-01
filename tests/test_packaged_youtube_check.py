@@ -29,6 +29,7 @@ def test_nothing_starts_while_the_resolver_leads_elsewhere(monkeypatch, tmp_path
     monkeypatch.setattr(check, "command", lambda *args: "")
     monkeypatch.setattr(check, "run_command", lambda args: started.append(args))
     monkeypatch.setattr(check.Stand, "append", lambda *args: None)
+    monkeypatch.setattr(check.Stand, "resolver_of_our_own", lambda _self: None)
     monkeypatch.setattr(check.shutil, "copyfile", lambda *args: None)
     monkeypatch.setattr(check, "wait", lambda condition, seconds: condition())
     monkeypatch.setattr(check, "leads_only_here", lambda name: name != check.fixture.HOSTS[-1])
