@@ -185,6 +185,81 @@ def test_losing_the_only_holder_stops_with_a_plain_message(film):
         assert loads(cluster) == 1
 
 
+def mesh_reader(cluster) -> tuple[int, str, list[str]] | None:
+    """What of FFmpeg reads the other computer's film now: its pid, the private URL and its arguments."""
+    for line in mesh_cluster.e2e.live_processes(cluster.nodes[0].sandbox.root):
+        pid = int(line.split()[0])
+        try:
+            argv = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+        except OSError:
+            continue
+        url = next((arg for arg in argv if re.fullmatch(r"http://127\.0\.0\.1:\d+/[\w-]{20,}", arg)), None)
+        if url and Path(argv[0]).name.startswith("ff"):
+            return pid, url, argv
+    return None
+
+
+@pytest.mark.parametrize("stage", ["probe", "encoder"])
+def test_stop_while_the_film_is_prepared_starts_nothing(film, stage):
+    """Stop in the room before the TV was given the film (#8005)."""
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        room, receiver = cluster.nodes[0].client, cluster.nodes[0].receiver
+        room.device_target(wait=30)
+        if stage == "probe":                # the first block never arrives: the film cannot even be looked at
+            cluster.proxy.stall((0, 1), 32 * 1024)
+        cast(cluster)
+        tool = "ffprobe" if stage == "probe" else "ffmpeg"
+        reading = mesh_cluster.wait_for(
+            lambda: (now := mesh_reader(cluster)) and Path(now[2][0]).name == tool
+            and (stage == "probe" or "-readrate" in now[2]) and now[:2], f"no {stage} read the film", 30)
+        if stage == "encoder":              # it starves before there is anything to give the TV
+            cluster.proxy.stall((0, 1), 32 * 1024)
+        assert loads(cluster) == 0, "the TV already had the film: this is not the moment under test"
+
+        asked = time.monotonic()
+        room.action("stop")
+        mesh_cluster.wait_for(lambda: state(cluster)["state"] == "IDLE", "Stop left the room busy", 5)
+        released(cluster, reading)
+        print(f"{stage}: everything released {time.monotonic() - asked:.2f} s after Stop")
+
+        # The other computer answers again and the copy made beside playback arrives.
+        cluster.proxy.release((0, 1))
+        mesh_cluster.wait_for(lambda: list(cluster.nodes[0].sandbox.root.glob("cache/*/house/*.mp4")),
+                              "the copy never finished", 60)
+        for _ in range(12):
+            now = state(cluster)
+            assert (now["state"], now["last_error"]) == ("IDLE", "")
+        assert loads(cluster) == 0 and not segments(cluster) and receiver._media_state == "IDLE"
+        assert mesh_reader(cluster) is None
+
+        # Up Next still has the film, and it plays when somebody asks.
+        row, = room.queue_ids()
+        room.play_queue_item(row)
+        playing(cluster, time.monotonic())
+        assert loads(cluster) == 1
+
+
+def test_another_film_plays_at_once_after_a_stop_during_preparation(film):
+    """A computer that stopped answering must not hold up the film of this one (#8005)."""
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        room = cluster.nodes[0].client
+        own = cluster.nodes[0].sandbox.media / "Own Film.mp4"
+        mesh_cluster.shutil.copy(film, own)
+        room.device_target(wait=30)
+        cluster.proxy.stall((0, 1), 32 * 1024)
+        cast(cluster)
+        reading = mesh_cluster.wait_for(lambda: mesh_reader(cluster), f"nothing read the film: {why(cluster)}", 30)
+        room.action("stop")
+        asked = time.monotonic()
+        assert cluster.cast(0, own)["ok"]
+        playing(cluster, asked, 15)         # the stall is never lifted
+        assert loads(cluster) == 1
+        assert relay_status(reading[1]) == 404, "the relay still serves the film"
+        assert mesh_reader(cluster) is None
+
+
 def silence(cluster, holder: int, how: str) -> float:
     """Connections to *holder* still open, but no film byte ever comes back."""
     if how == "frozen":

@@ -393,3 +393,48 @@ def test_a_replaced_streams_loss_never_ends_the_newer_play(rig):
     while rig.loads:
         rig.loads.pop(0)()
     assert rig.owner.last_error == "" and rig.host.now_playing == rig.path
+
+
+def finish_loads(rig):
+    while rig.loads:
+        rig.loads.pop(0)()
+
+
+@pytest.mark.parametrize("copy_first", [False, True])
+def test_stop_while_a_peer_film_is_prepared_starts_nothing_afterwards(rig, copy_first):
+    """Neither the withdrawn LOAD nor the copy that finishes later may start the film (#8005)."""
+    rig.host._portal_queue_action("play_key", rig.payload)
+    assert rig.host._transport("stop", {})
+    work, done, _ = rig.copies.pop()
+    if copy_first:
+        done(work())
+    finish_loads(rig)
+    if not copy_first:
+        done(work())
+    finish_loads(rig)
+    assert not [call for call in rig.calls if call[0] in ("open", "LOAD")]
+    assert rig.host.now_playing is None and not rig.owner.loading()
+    assert rig.host.queue == [rig.path]
+    assert rig.owner.last_error == ""
+
+
+@pytest.mark.parametrize("playing_something_else", [False, True])
+def test_cast_now_again_while_the_copy_still_runs_plays_the_film(rig, monkeypatch, playing_something_else):
+    """The copy outlives a Stop. Asking for the film again must not only say that it is being copied (#8005)."""
+    rig.host._portal_queue_action("play_key", rig.payload)
+    finish_loads(rig)
+    assert rig.host._transport("stop", {})
+    finish_loads(rig)
+    if playing_something_else:
+        rig.state["allow_local"] = True
+        other = str(Path(rig.path).with_name("other.mp4"))
+        rig.port.bind_mesh_source(lambda media: None if media == other else rig.host._resolve_mesh_source(media))
+        monkeypatch.setattr(streamer, "ffprobe", lambda path, **kw: streamer.MediaInfo(path=path, duration=120))
+        assert rig.owner.handle("play", {"media": other})["accepted"]
+        finish_loads(rig)
+    before = len([call for call in rig.calls if call[0] == "LOAD"])
+    rig.host._portal_queue_action("play_key", rig.payload)
+    finish_loads(rig)
+    assert rig.host.now_playing == rig.path
+    assert len([call for call in rig.calls if call[0] == "LOAD"]) == before + 1
+    assert len(rig.copies) == 1 and rig.host.queue == [rig.path]  # one copy, one row
