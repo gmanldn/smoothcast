@@ -22,12 +22,12 @@ class Film:
     """Read by the real loop. ``spoken(at)``: the true language; ``taken(at)``: what one piece is taken for and how
     surely. ``nonsense``: characters that come of a piece read in a wrong language, ``unsure``: how sure of them."""
 
-    def __init__(self, monkeypatch, capsys, spoken, taken, *, pieces=12, nonsense=0, unsure=0.8, chosen=None):
+    def __init__(self, monkeypatch, capsys, spoken, taken, *, pieces=12, nonsense=0, unsure=0.8, chosen=None, short=20.0):
         self.read = []  # (where, the language told to the model)
-        at = [0.0]
+        at, asked = [0.0], [0.0]
 
-        def extract(_ffmpeg, _source, start, _target, _seconds):
-            at[0] = start
+        def extract(_ffmpeg, _source, start, _target, seconds):
+            at[0], asked[0] = start, seconds
             return start < 20.0 * pieces
 
         def transcribe(_samples, language, **_how):
@@ -38,9 +38,9 @@ class Film:
             return iter([line] if text else []), SimpleNamespace(language=found, language_probability=sure, duration_after_vad=SPEECH)
 
         monkeypatch.setattr(subtitle_transcribe, "extract", extract)
-        monkeypatch.setattr(subtitle_transcribe, "load", lambda _path: bytes(20 * 16000))
+        monkeypatch.setattr(subtitle_transcribe, "load", lambda _path: bytes(int(asked[0]) * 16000))
         monkeypatch.setattr(subtitle_transcribe, "silence_cut", lambda samples, _window: len(samples))
-        monkeypatch.setattr(subtitle_transcribe, "SHORT_CHUNK", 20.0)
+        monkeypatch.setattr(subtitle_transcribe, "SHORT_CHUNK", short)
         positions = queue.Queue()
         positions.put(math.inf)
         subtitle_transcribe.run(SimpleNamespace(transcribe=transcribe), "film", 0.0, "ffmpeg", positions, language=chosen)
@@ -62,6 +62,11 @@ def test_one_unsure_piece_does_not_decide_for_the_film(monkeypatch, capsys):
 def test_a_sure_piece_decides_at_once(monkeypatch, capsys):
     film = Film(monkeypatch, capsys, lambda _at: "fr", lambda _at: ("fr", 0.97))
     assert [language for _at, language in film.read[:2]] == [None, "fr"] and film.fixed == ["fr"]
+
+
+def test_the_short_piece_read_first_does_not_decide(monkeypatch, capsys):
+    film = Film(monkeypatch, capsys, lambda _at: "en", lambda at: ("tl", 0.97) if at < 10 else ("en", 0.97), short=10.0)
+    assert film.read[:3] == [(0, None), (10, None), (30, "en")] and film.fixed == ["en"]
 
 
 @pytest.mark.parametrize("nonsense", [0, 200])  # nothing at all, or lines too unsure to be shown
