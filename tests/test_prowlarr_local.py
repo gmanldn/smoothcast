@@ -267,7 +267,7 @@ def test_it_is_not_removed_if_that_cannot_be_remembered(app, home, monkeypatch):
     assert len(ix.Registry().read()) == 1
 
 
-@pytest.mark.parametrize("damage", [b"{", b"[]", b"\xff", b'{"schema": 1, "id": "", "removed": 0}'])
+@pytest.mark.parametrize("damage", [b"{", b"[]", b"\xff", b'{"schema": 1, "id": "", "automatic": false, "removed": 0}'])
 def test_a_choice_that_cannot_be_read_never_connects(app, home, damage):   # noqa: F811
     write(home, app.server_port)
     path = pl.Choice().path
