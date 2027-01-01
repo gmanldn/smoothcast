@@ -2652,7 +2652,7 @@ const clock=String,performance={now:()=>0};
 const projectPosition=s=>s.position;
 let playhead={s:{position:10,duration:100},age:0,at:0},paintedAt=-1;
 let shortcutState,queueRevision,busy=false,statusFailures=0;
-const document={querySelectorAll:()=>[],createElement:()=>({})},window={};
+const document={querySelectorAll:()=>[]},window={};
 const matchingBuild=()=>true,acceptRoomSnapshot=()=>true;
 const noop=()=>{};
 const syncScrubPreview=noop;
