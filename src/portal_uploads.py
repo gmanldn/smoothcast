@@ -155,7 +155,8 @@ def default_upload_root() -> Path:
 # Closed telemetry vocabulary for early-cast admission (#7784): never media identifiers.
 EARLY_CAST_REASONS = frozenset({
     "front_index_ready", "awaiting_range_channel", "tail_index_admitted", "no_range_session",
-    "map_invalid", "no_front_index", "receiver_declined"})
+    "map_invalid", "no_front_index", "receiver_declined", "below_floor", "no_rate", "too_slow",
+    "transfer_complete"})
 
 
 @dataclass
@@ -1580,6 +1581,22 @@ class UploadManager:
         return (plan.needs_tail_fetch and upload.suffix in _INDEXED_SUFFIXES
                 and _mp4_tail_index_layout(upload.partial_path) is not None)
 
+    def _early_cast_buffer_ready(self, upload: _Upload) -> bool:
+        if self._early_cast_min_bytes < early_cast_policy.FLOOR_BYTES:
+            # Explicit small floors retain the byte-only test/tiny-media rule.
+            ready = upload.received >= self._early_cast_min_bytes
+            if not ready:
+                upload.early_cast_reason = "below_floor"
+            return ready
+        started = upload.transfer_started_at
+        elapsed = max(0.001, self._clock() - started) if started is not None else None
+        rate = (upload.received - upload.transfer_started_offset) / elapsed if elapsed is not None else None
+        decision = early_cast_policy.decide(upload.received, upload.size, rate,
+                                           floor=self._early_cast_min_bytes)
+        if not decision.start:
+            upload.early_cast_reason = decision.reason
+        return decision.start
+
     def _maybe_start_early_cast(self, upload: _Upload) -> bool:
         """Decide whether this upload can cast before it finishes arriving.
 
@@ -1592,17 +1609,8 @@ class UploadManager:
                 or upload.received >= upload.size
                 or self._clock() < upload.early_retry_at):
             return False
-        if self._early_cast_min_bytes < early_cast_policy.FLOOR_BYTES:
-            # An explicit small floor (tiny media, tests) keeps the plain byte rule.
-            if upload.received < self._early_cast_min_bytes:
-                return False
-        else:
-            started = upload.transfer_started_at
-            elapsed = max(0.001, self._clock() - started) if started is not None else None
-            rate = (upload.received - upload.transfer_started_offset) / elapsed if elapsed is not None else None
-            if not early_cast_policy.decide(upload.received, upload.size, rate,
-                                            floor=self._early_cast_min_bytes).start:
-                return False
+        if not self._early_cast_buffer_ready(upload):
+            return False
         ready = (_mp4_index_state(upload.partial_path, upload.mp4_index_cursor)
                  if upload.suffix in _INDEXED_SUFFIXES
                  else is_progressively_castable(upload.name, upload.partial_path))
@@ -1651,10 +1659,9 @@ class UploadManager:
 
     def _poll_awaiting_index(self, upload: _Upload) -> bool:
         """Dispatch once the uploader's range channel serves; give up to the full copy otherwise."""
-        if (upload.cancelled or upload.received >= upload.size
-                or self._clock() - upload.index_wait_started > EARLY_CAST_INDEX_WAIT):
+        if upload.cancelled or upload.queue_only or upload.received >= upload.size:
             upload.early_cast = "declined"
-            upload.early_cast_reason = "no_range_session"
+            upload.early_cast_reason = "transfer_complete" if upload.received >= upload.size else "no_range_session"
             return False
         index = getattr(upload.early_source, "index", None)
         try:
@@ -1662,6 +1669,15 @@ class UploadManager:
         except Exception:  # noqa: BLE001 - a broken side channel only means: use the full copy
             serving = False
         if not serving:
+            if self._clock() - upload.index_wait_started > EARLY_CAST_INDEX_WAIT:
+                upload.early_cast = "declined"
+                upload.early_cast_reason = "no_range_session"
+            else:
+                upload.early_cast_reason = "awaiting_range_channel"
+            return False
+        # The first admission preceded opening the index channel; a slower
+        # transfer may no longer sustain playback. Re-evaluate at dispatch.
+        if not self._early_cast_buffer_ready(upload):
             return False
         upload.tail_index = True
         upload.early_cast_reason = "tail_index_admitted"
