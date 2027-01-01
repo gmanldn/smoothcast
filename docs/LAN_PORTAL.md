@@ -163,6 +163,8 @@ off by default and plain HTTP keeps working beside it.
   never makes or installs a certificate, and never asks you to click past a browser's warning.
 - A missing, expired, mismatched or unreadable certificate keeps HTTPS shut and leaves the room alone.
   A renewed one is picked up within about a minute, without a restart.
+- Only the windowless room serves HTTPS; the room of the desktop window does not.
+- Whether the name leads to this computer is checked once, when the room starts.
 - Each address has its own sign-in. A page opened over HTTPS shows an HTTPS invitation and QR.
 - `SMOOTHCAST_HTTPS` (`0` or `1`) overrides the setting. `SMOOTHCAST_HTTPS_PORT` changes the port from
   `8443`. `SMOOTHCAST_HTTPS_NAME` picks the name, which a wildcard certificate needs.

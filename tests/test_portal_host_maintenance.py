@@ -636,6 +636,9 @@ def test_ubuntu_that_refuses_downloads_is_not_offered_the_bittorrent_setup(monke
 
     monkeypatch.setattr(link_ubuntu_limit, "namespace_block", lambda: "downloads")
     monkeypatch.setattr(provision.sys, "platform", "linux")
+    which = provision.shutil.which  # bubblewrap is here, so the limit is the only thing in the way
+    monkeypatch.setattr(provision.shutil, "which",
+                        lambda name, *a, **k: "/usr/bin/bwrap" if name == "bwrap" else which(name, *a, **k))
     monkeypatch.setattr(link_setup, "start_setup", lambda *a, **k: (_ for _ in ()).throw(AssertionError("started")))
     hm._link.update(state="idle", message="")
     limit = link_ubuntu_limit.namespace_block_text("downloads")
