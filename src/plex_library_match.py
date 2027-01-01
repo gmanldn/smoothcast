@@ -38,7 +38,7 @@ class Place:
 class Match:
     places: tuple[Place, ...] = ()
     how: str = ""                               # path | size | id | title
-    code: str = ""                              # absent | unclear | different
+    lost: str = ""                              # absent | unclear | different
     why: str = ""
 
 
@@ -138,7 +138,7 @@ class House:
     def _by_title(self, item: Item) -> Match:
         length = sum(p.duration or 0.0 for p in item.versions[0]) if item.versions else None
         holds = _holds(item)
-        doubt = Match(code="absent", why=_absent(item))
+        doubt = Match(lost="absent", why=_absent(item))
         for how, key, year in _plex_keys(item):
             sure, unsure = self._agreeing(how, key, year)
             files = sure or unsure
@@ -147,7 +147,7 @@ class House:
                 return Match(tuple(Place(f.key, 0.0, length, f.duration, holds) for f in near), how)
             if len(sure) == 1 and _near(sure[0].duration, length, CUT_SHARE) is not False:
                 return Match((Place(sure[0].key, 0.0, length, sure[0].duration, holds),), how)
-            if files and doubt.code == "absent":
+            if files and doubt.lost == "absent":
                 doubt = _doubt(files, length, bool(sure))
         return doubt
 
@@ -198,10 +198,10 @@ def _absent(item: Item) -> str:
 
 def _doubt(files: list[_File], length: float | None, sure: bool) -> Match:
     if len(files) > 1:
-        return Match(code="unclear", why=f"{len(files)} files here fit equally well")
+        return Match(lost="unclear", why=f"{len(files)} files here fit equally well")
     if not sure:
-        return Match(code="unclear", why="a file here has this title, but its year or length does not confirm it")
-    return Match(code="different", why=f"a file here has this title but runs {(files[0].duration or 0) / 60:.0f} "
+        return Match(lost="unclear", why="a file here has this title, but its year or length does not confirm it")
+    return Match(lost="different", why=f"a file here has this title but runs {(files[0].duration or 0) / 60:.0f} "
                                        f"minutes, not {(length or 0) / 60:.0f}")
 
 
