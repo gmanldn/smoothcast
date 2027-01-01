@@ -632,20 +632,6 @@ class Qualification(LinkWorker):
         self.used: dict[str, str] = {}
         self.swarm: dict[str, object] = {}
 
-    def link_check(self, mode: str, *, missing_dependencies: bool = False) -> tuple[int, dict]:
-        """The app also exits 1 when yt-dlp is not installed, which no package brings.
-
-        That one reason is set aside here and written in the report; everything else still counts.
-        """
-        code, report = super().link_check(mode, missing_dependencies=missing_dependencies)
-        tools = report.get("tools", {})
-        absent = sorted(name for name, state in tools.items() if state != "executable")
-        if mode == "--setup-http" and code == 1 and report.get("isolation_verified") is True and absent == ["yt-dlp"] \
-                and tools["yt-dlp"] == "missing" and report.get("qualification_saved") is True:
-            self.used["http_exit_1_only_because"] = "yt-dlp is not installed"
-            return 0, report
-        return code, report
-
     def authorised_swarm_acquisition(self) -> None:
         self.swarm = controlled_swarm.acquire(APP, self.work)
 
@@ -686,8 +672,6 @@ def main(argv: list[str] | None = None) -> int:
         worker.steps = tuple(step for step in STEPS if step != "without_recommends") + ("authorised_swarm_acquisition",)
         result = worker.execute()
         steps, details = result["steps"], result["details"]
-        if "http_exit_1_only_because" in worker.used:  # never under the release gate's own name
-            steps["http_isolated_but_app_exits_1_without_yt_dlp"] = steps.pop("http_worker_qualified")
         probe = bwrap_probe()
         try:
             more, why = attacks.execute()

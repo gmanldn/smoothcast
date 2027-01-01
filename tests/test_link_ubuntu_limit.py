@@ -156,6 +156,7 @@ def packaged_helper(ubuntu, monkeypatch, tmp_path):
     monkeypatch.setattr(link_provision.frozen_runtime, "build_commit", lambda: "a" * 40)
     monkeypatch.setattr(link_provision, "interpreter", lambda: str(tmp_path / "bwrap"))
     (link_provision._SCRIPT.parent.parent / "src" / "task_runtime.py").write_text("policy", encoding="utf-8")
+    link_provision._SCRIPT.with_name("link_isolation_test.py").write_text("test", encoding="utf-8")
     return helper, state
 
 
@@ -176,10 +177,13 @@ def test_the_helper_is_used_only_for_what_ubuntu_refuses(ubuntu, packaged_helper
             assert link_provision.is_peer_launcher(str(wrapper)) is mode
 
 
-def test_a_changed_helper_needs_a_new_qualification(ubuntu, packaged_helper):
+def test_a_changed_helper_or_isolation_test_needs_a_new_qualification(ubuntu, packaged_helper):
     ubuntu[2]["unshare"] = UNSHARE
     assert link_provision.install(peer=True)[0] and link_provision.default_launcher()
     packaged_helper[0].write_bytes(b"other!")
+    assert link_provision.default_launcher() == ""
+    assert link_provision.install(peer=True)[0] and link_provision.default_launcher()
+    link_provision._SCRIPT.with_name("link_isolation_test.py").write_text("other", encoding="utf-8")
     assert link_provision.default_launcher() == ""
 
 
