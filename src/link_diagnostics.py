@@ -110,18 +110,21 @@ def download_tools_notice() -> str:
     Only looks for files: never installs, runs a tool or selects the peer worker.
     """
     import link_provision
+    import link_tools
     import link_ubuntu_limit
     if link_provision.unsupported_platform() or link_ubuntu_limit.namespace_block():
         return ""  # no package can help
     packages = {"aria2c": "aria2"}
-    if not os.environ.get("SMOOTHCAST_LINK_SANDBOX"):  # an owner's own launcher has its own needs
+    custom = os.environ.get("SMOOTHCAST_LINK_SANDBOX")
+    if not custom:  # an owner's own launcher has its own needs
         packages.update({"bwrap": "bubblewrap", **link_provision._PEER_PACKAGES})
-    missing = [package for tool, package in packages.items() if not link_provision._peer_tool(tool)]
+    missing = [package for tool, package in packages.items() if not link_provision._peer_tool(tool)
+               and (custom or not link_tools.offered(tool))]  # the rest SmoothCast fetches itself
     if not missing:
         return ""
     return ("Magnet downloads need " + ", ".join(missing) + ". SmoothCast updates do not install system packages. "
             "Install on the SmoothCast computer (Debian or Ubuntu: sudo apt install " + " ".join(missing)
-            + "), then choose Set up BitTorrent worker. Casting is not affected.")
+            + "); SmoothCast then turns downloads on by itself. Casting is not affected.")
 
 
 def subtitle(row: dict) -> str:

@@ -1405,7 +1405,7 @@ function showJoinedRoom(){
   if(window.scBootReady)window.scBootReady();
 }
 const linkForm=$("linkForm");
-let linkCapabilities={},linkWorkerUnsupported="",linkWorkerBlocked="",linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
+let linkCapabilities={},linkWorkerUnsupported="",linkWorkerBlocked="",linkMagnetSetup="",linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
 const linkShortcut=$("openLinkAcquisition");
 function closeQueueAddDialog(){
   const dialog=$("queueAddDialog");
@@ -1642,6 +1642,8 @@ function linkSystemGap(kind){
   if(system)return name+" in SmoothCast for "+system+" yet."+rest;
   return linkBlocked()==="all"?name+(kind==="magnet"?" here. On Ubuntu they work only in SmoothCast's .deb package with its own helper":" on this Ubuntu version yet")+", because Ubuntu limits the isolation they need."+rest:"";
 }
+// The host's computer is setting magnet downloads up by itself, so nobody has to do anything.
+function linkIsPreparing(kind){return kind==="magnet"&&typeof linkMagnetSetup!=="undefined"&&linkMagnetSetup==="preparing"}
 function linkBlocked(){return typeof linkWorkerBlocked==="undefined"?"":linkWorkerBlocked}
 function linkPlatformGap(kind){
   return linkSystemGap(kind)||(kind==="magnet"&&linkBlocked()==="downloads"?"Magnet downloads are not available here. On Ubuntu they work only in SmoothCast's .deb package with its own helper, because Ubuntu limits the isolation they need. You can still add files or use shared libraries.":"");
@@ -1651,11 +1653,12 @@ function linkWorkerExplanation(kind){
   const owner=typeof linkOwnerEnabled==="undefined"?null:linkOwnerEnabled;
   const prerequisites=typeof linkLocalPrerequisites==="undefined"?null:linkLocalPrerequisites;
   if(owner?.[kind]===false)return "Ask the host to enable guest downloads in Settings → Shared room on the SmoothCast computer.";
+  if(linkIsPreparing(kind))return "Getting magnet downloads ready… You can keep the link here.";
   const local=prerequisites?.[kind],missing=[];
   if(local?.engine===false)missing.push(kind==="youtube"?"yt-dlp":"aria2c");
   if(local?.probe===false)missing.push("FFprobe");
   if(local?.isolation===false)missing.push("isolated worker launcher");
-  const setup=kind==="magnet"?"BitTorrent peer setup (Settings → Maintenance → Set up BitTorrent worker, or smoothcast --link-check --setup-peer)":"Set up link isolation";
+  const setup=kind==="magnet"?"BitTorrent peer setup (Settings → Maintenance → Check again, or smoothcast --link-check --setup-peer)":"Set up link isolation";
   if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer, run "+setup+", then restart SmoothCast if this message stays.";
   return "Ask the host to check the acquisition worker: "+setup+". You can keep the link here.";
 }
@@ -1681,6 +1684,7 @@ function hostLinkReadiness(state){
     if(state.link_storage_available===false)return "Storage unavailable";
     if(state.link_capabilities?.[kind]===true)return "Ready";
     if(state.link_deferred_kinds?.includes(kind))return "Waiting for downloads to finish";
+    if(kind==="magnet"&&state.link_magnet_setup==="preparing")return "Getting ready";
     const local=state.link_local_prerequisites?.[kind],missing=[];
     if(local?.engine===false)missing.push(kind==="magnet"?"aria2c":"yt-dlp");
     if(local?.probe===false)missing.push("FFprobe");
@@ -1703,6 +1707,7 @@ function renderLinkJobs(state){
   linkOwnerEnabled=state.link_owner_enabled||null;
   linkWorkerUnsupported=state.link_worker_unsupported||"";
   linkWorkerBlocked=state.link_worker_blocked||"";
+  linkMagnetSetup=state.link_magnet_setup||"";
   linkLocalPrerequisites=state.link_local_prerequisites||null;
   linkStorageAvailable=state.link_storage_available;
   renderHostLinkReadiness(state);

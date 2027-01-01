@@ -10,7 +10,9 @@ import subprocess
 import tempfile
 import threading
 
+import link_auto
 import link_provision
+import link_tools
 import link_ubuntu_limit
 
 _LOCK = threading.Lock()
@@ -84,7 +86,18 @@ def prepare_room(provider, *, metadata=False) -> tuple[bool, str]:
         return bool(provider.search_available() or provider.magnet_search_available()), (
             "Using owner-configured link isolation.")
     with _LOCK:
-        ok, message = link_provision.install()
+        automatic = link_auto.wanted(provider.kinds)
+        if automatic and not link_tools.to_fetch() and not link_auto.lacking(provider):
+            ok, message = link_provision.install(peer=True)
+            if ok:
+                ok, message = _qualify_builtin(provider, message, require_peer=True)
+            if ok:
+                provider.launcher = link_provision.default_launcher()
+                link_auto.say("ready")
+                return ok, message
+            link_auto.failed(message)
+        # Until the peer launcher passes, the web-only one keeps search and YouTube working.
+        ok, message = link_provision.install(peer=False) if automatic else link_provision.install()
         if not ok:
             if link_ubuntu_limit.namespace_block():
                 provider.launcher = ""  # one set up before Ubuntu's limit came on cannot run now
@@ -102,7 +115,14 @@ def setup_and_qualify(*, peer=None) -> tuple[bool, str]:
     if peer is True and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
         return False, "Custom isolation launcher configured; qualify its BitTorrent worker separately."
     with _LOCK:
-        if peer is True and not link_ubuntu_limit.namespace_block():  # else no package can help
+        block = link_ubuntu_limit.namespace_block()
+        if not block:
+            try:
+                link_tools.fetch_missing(link_tools.OWN if peer is True else ("bwrap",))
+            except link_tools.FetchError as exc:
+                return False, str(exc)
+        if peer is True and not block:  # else no package can help
+            link_auto.choose_http(False)
             missing = link_acquisition.peer_engine_preflight(link_acquisition.CommandProvider())
             if missing:
                 return False, missing
@@ -110,7 +130,11 @@ def setup_and_qualify(*, peer=None) -> tuple[bool, str]:
         if not ok:
             return False, message
         provider = link_acquisition.CommandProvider(launcher=message)
-        return _qualify_builtin(provider, message, require_peer=True) if peer is True else _qualify_builtin(provider, message)
+        if peer is not True:
+            return _qualify_builtin(provider, message)
+        ok, message = _qualify_builtin(provider, message, require_peer=True)
+        link_auto.say("ready") if ok else link_auto.failed(message)
+        return ok, message
 
 
 def start_setup(on_done, *, peer=None) -> None:

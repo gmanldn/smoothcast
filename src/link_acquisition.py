@@ -38,6 +38,7 @@ import unicodedata
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 from typing import Callable
+import link_tools
 import media_probe_runner
 import media_tools
 import find_extras
@@ -1170,7 +1171,7 @@ class CommandProvider:
                 youtube = shutil.which(str(Path(sys.executable).parent / "yt-dlp"))
             youtube = youtube or shutil.which("yt-dlp")
         self.tools = {"youtube": youtube,
-                      "magnet": shutil.which("aria2c")}
+                      "magnet": link_tools.find("aria2c")}
         self.probe = media_tools.find_media_tool("ffprobe")
         self.search_curl = shutil.which("curl")
         self.kinds = frozenset(kinds)
@@ -3144,12 +3145,20 @@ def diagnostics_main(argv=None) -> int:
             print(json.dumps({"setup": "custom_launcher_configured",
                               "repair": "Remove the explicit launcher override before selecting a bundled launcher."}))
             return 1
+        if not (link_provision.unsupported_platform() or link_ubuntu_limit.namespace_block()):
+            try:
+                link_tools.fetch_missing(link_tools.OWN if args.setup_peer else ("bwrap",))
+            except link_tools.FetchError as exc:
+                print(json.dumps({"setup": "missing_peer_engines", "repair": str(exc)}, indent=2))
+                return 1
         if args.setup_peer and not (link_provision.unsupported_platform() or link_ubuntu_limit.namespace_block()):
             missing = peer_engine_preflight(CommandProvider())
             if missing:
                 print(json.dumps({"setup": "missing_peer_engines", "repair": missing}, indent=2))
                 return 1
         if args.setup_peer or args.setup_http:
+            import link_auto
+            link_auto.choose_http(args.setup_http)
             ok, setup_note = link_provision.install(peer=args.setup_peer)
         else:
             ok, setup_note = link_provision.install()
