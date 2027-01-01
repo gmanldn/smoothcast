@@ -462,19 +462,20 @@ function warmQuickCastIdentity(file,session){
 }
 // Top-level MP4 box headers only (#7784): at most 64 small reads, never the media payload.
 async function walkMp4Boxes(file){
-  if(!/\.(mp4|m4v|mov)$/i.test(file.name)||file.size<=8)return null;
+  if(!/\.(mp4|m4v|mov)$/i.test(file.name)||!Number.isSafeInteger(file.size)||file.size<=8)return null;
   const boxes=[];let offset=0;
   while(offset<file.size&&boxes.length<64){
     const head=new DataView(await file.slice(offset,offset+16).arrayBuffer());
     if(head.byteLength<8)return null;
-    let size=head.getUint32(0);
+    let size=head.getUint32(0),headerSize=8;
     const kind=String.fromCharCode(head.getUint8(4),head.getUint8(5),head.getUint8(6),head.getUint8(7));
     if(size===0)size=file.size-offset;
     else if(size===1){
-      if(head.byteLength<16||head.getUint32(8)!==0)return null;
-      size=head.getUint32(12);
+      if(head.byteLength<16||head.getUint32(8)>0x1fffff)return null;
+      size=head.getUint32(8)*0x100000000+head.getUint32(12);headerSize=16;
     }
-    if(size<8||offset+size>file.size)return null;
+    if(kind==="uuid")headerSize+=16;
+    if(size<headerSize||size>file.size-offset)return null;
     boxes.push([kind,offset,size]);offset+=size;
   }
   return offset===file.size?boxes:null;
