@@ -959,8 +959,8 @@ class PortalQueueController:
                 position += 1
         return position, revision
 
-    RESUME_RETRIES = 6
     RESUME_RETRY_SECONDS = 20.0
+    RESUME_RETRIES = int(pending_copies.MAX_AGE_S / RESUME_RETRY_SECONDS)  # as long as an entry lasts
     COPY_RETRY_SECONDS = 5.0
 
     def _wait_for_peer(self, ident: str, since: float, who: tuple, placement: str,
@@ -988,7 +988,7 @@ class PortalQueueController:
     def resume_pending_copies(self, *, attempt: int = 0, schedule=None) -> int:
         """Restart the copies an update interrupted; their rows rejoin the queue when ready (#7903).
 
-        A peer that is not discovered yet is retried a bounded number of times (#7911).
+        A peer that is not discovered yet is retried until its entry expires (#7911, #10748).
         """
         w = self.w
         mesh = getattr(w, "_mesh_library", None)
