@@ -14,6 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
+import portal_host_ops
+import portal_mix_project_ui
 import portal_transcript
 import portal_transcript_kept
 import queue_metadata
@@ -447,3 +449,13 @@ def test_what_cannot_be_deleted_is_told_unreadable_and_deleted_at_the_next_start
     room.again()
     room.reader.restore(room.films)
     assert not home.exists() and room.reader.kept.stuck == 0
+
+
+@pytest.mark.parametrize("key", ["keep_transcripts", "transcribe_unasked"])
+def test_a_project_neither_carries_nor_changes_what_the_host_decided_about_transcripts(key):
+    """A project can be older than the decision, or come from somebody else."""
+    cfg, saved = {key: True}, []
+    with pytest.raises(PortalRequestError) as refused:
+        portal_host_ops.settings_update(cfg, {"settings": {"mix": {}, "subtitle": {key: False}}}, save=saved.append)
+    assert refused.value.status == 400 and cfg == {key: True} and saved == []
+    assert key not in portal_mix_project_ui.SUBTITLE_KEYS and portal_mix_project_ui.SUBTITLE_KEYS

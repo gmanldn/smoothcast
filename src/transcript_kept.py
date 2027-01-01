@@ -74,7 +74,7 @@ class Kept:
 
     def look(self, films: Iterable[str]) -> None:
         """Fetch the texts of films new to the room; write those that have changed. However the setting
-        went off, by its switch, a restored project or a changed file, what was kept goes now."""
+        went off, what was kept goes now."""
         if not self.on():
             if self._held:
                 self._held, self._looked = False, set()

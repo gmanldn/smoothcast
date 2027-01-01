@@ -163,7 +163,7 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
                 return renamed
             sound = settings_catalog.audio_revision(self.cfg)
             values = portal_host_ops.settings_update(self.cfg, payload, save=self._save)
-            portal_transcript.watch(self)  # its settings may be among them, by a switch or a restored project
+            portal_transcript.watch(self)  # the setting may be one of its own
             self.owner.audio_settings_changed()
             # Other open pages learn of a sound change now (#10336). Any other save is not announced:
             # an early status would tell guests that the host had just changed something.
