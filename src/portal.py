@@ -1944,7 +1944,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _public_page(self) -> None:
         page = _page(room_name=self.server.room.name, pin_required=self.server.pin_required,
                      host_client=self.server.is_host_client(self.client_address[0]))
-        return self._send(200, page, content_type="text/html; charset=utf-8")
+        import portal_page_lean  # with the page, not at daemon import (import budget)
+        return self._send(200, portal_page_lean.without_comments(page), content_type="text/html; charset=utf-8")
 
     def _public_config(self) -> None:
         payload = {"pin_required": self.server.pin_required,

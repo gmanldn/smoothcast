@@ -10,6 +10,7 @@ import pytest
 import js_slice
 import portal
 import portal_host_welcome as welcome
+import portal_page_lean
 from test_portal import PIN, PortalRig
 
 JARGON = re.compile(r"\b(receivers?|hosts?|acquisitions?|acquire|worker|chunk|offset|advertised)\b", re.I)
@@ -45,7 +46,8 @@ def test_other_devices_get_the_unchanged_guest_page(rig, monkeypatch):
     monkeypatch.setattr(rig.server, "pin_required", False)
     monkeypatch.setattr(rig.server, "is_host_client", lambda _client: False)
     html = _page(rig)
-    expected = portal._page(room_name=rig.server.room.name, pin_required=rig.server.pin_required).decode()
+    expected = portal_page_lean.without_comments(  # as it is sent
+        portal._page(room_name=rig.server.room.name, pin_required=rig.server.pin_required)).decode()
     assert html == expected
     assert '<h2 id="joinTitle">Join the house</h2>' in html and welcome.INTRO in html
     # The JS keeps the owner title as a literal for room renders; the served heading must be the guest one.
@@ -62,7 +64,7 @@ def test_with_a_house_pin_the_owner_keeps_the_pin_form(rig):
     """This page cannot show the owner the PIN, so it must not pretend they can skip it."""
     assert rig.server.pin_required and rig.server.is_host_client("127.0.0.1")
     html = _page(rig)
-    assert html == portal._page(room_name=rig.server.room.name, pin_required=True).decode()
+    assert html == portal_page_lean.without_comments(portal._page(room_name=rig.server.room.name, pin_required=True)).decode()
     assert f'<h2 id="joinTitle">{welcome.HOST_TITLE}</h2>' not in html and 'const HOST_CLIENT="0"==="1"' in html
 
 
