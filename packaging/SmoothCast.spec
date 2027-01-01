@@ -70,7 +70,7 @@ if sys.platform == "win32":
         EXE(PYZ(sandbox.pure), sandbox.scripts, [], exclude_binaries=True, name="link-sandbox",
             console=True, strip=False, upx=False),
         sandbox.binaries, sandbox.datas,
-        [("qjs.exe", str(ROOT / "build" / "quickjs" / "qjs.exe"), "BINARY"),
+        [("qjs.exe", str(ROOT / "build" / "quickjs" / "qjs.exe"), "EXECUTABLE"),
          ("legal/QuickJS-LICENSE.txt", str(ROOT / "build" / "quickjs" / "LICENSE"), "DATA")],
     ]
 
