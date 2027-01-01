@@ -141,6 +141,7 @@ class ReceiverWatch(HeldEndMixin):
         self._idle_since_arm = (self._baseline is None
                                 or self._baseline[0] not in playback_state.PLAYING_STATES)
         self._ours: str | None = None  # our media's content id, once it plays
+        self._confirmed_ours_state: str | None = None  # probe cadence follows exact content, not unrelated reports
         self._expected_content: str | None = None
         self._recovery_sample: RecoveryEvidence | None = None
         self._recovery_identity_seen = None
@@ -162,8 +163,8 @@ class ReceiverWatch(HeldEndMixin):
     def playing_ours(self) -> bool:
         """Our exact stream was last reported playing or buffering, or has just gone missing."""
         return (self._item is not None and self._require_content and bool(self._ours)
-                and self._last is not None
-                and (self._last[0] in ("PLAYING", "BUFFERING") or self._no_media is not None))
+                and (self._confirmed_ours_state in ("PLAYING", "BUFFERING")
+                     or self._no_media is not None))
 
     def arm(self, item: str, *, generation: int | None = None,
             require_content_identity: bool = False) -> None:
@@ -218,6 +219,7 @@ class ReceiverWatch(HeldEndMixin):
             if (armed and event is None and self._require_content and self._ours
                     and isinstance(info, dict) and info.get("content_id") == self._ours
                     and state in playback_state.PLAYING_STATES):
+                self._confirmed_ours_state = state
                 app, session = info.get("app_id"), info.get("receiver_session_id")
                 if self._confirmed_receiver_app is None and isinstance(app, str) and app:
                     self._confirmed_receiver_app = app
