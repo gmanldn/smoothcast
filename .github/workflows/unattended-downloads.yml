@@ -62,6 +62,7 @@ jobs:
           git -C base log -1 --oneline
       # The container borrows this Ubuntu kernel. Debian 13's own kernel has no AppArmor limit on
       # user namespaces, and a real computer has no container around it, so remove both here.
+      # iproute2 and nftables are part of every normal Debian 13, but not of this small container.
       - name: Update, download, restart, download
         run: |
           set -euo pipefail
@@ -71,7 +72,7 @@ jobs:
             -e GITHUB_ACTIONS -e RUNNER_ENVIRONMENT -e RUNNER_OS -e SMOOTHCAST_TEST_CONTEXT -e SOURCE_SHA \
             debian:13 bash -euo pipefail -c '
               apt-get update
-              apt-get install -y --no-install-recommends python3 python3-venv sudo procps iproute2 git ca-certificates curl ffmpeg aria2
+              apt-get install -y --no-install-recommends python3 python3-venv sudo procps iproute2 nftables git ca-certificates curl ffmpeg aria2
               useradd --create-home --uid "$(stat -c %u /work)" guest
               echo "guest ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/guest
               exec sudo -u guest --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS,SMOOTHCAST_TEST_CONTEXT \
