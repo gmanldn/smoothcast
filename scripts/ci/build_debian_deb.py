@@ -14,8 +14,6 @@ import stat
 import subprocess
 import tempfile
 
-from . import build_quickjs
-
 
 BUILD_TARGETS = {"debian-13": ("debian", "13"), "ubuntu-24.04": ("ubuntu", "24.04"),
                  "ubuntu-26.04": ("ubuntu", "26.04")}
@@ -174,6 +172,7 @@ def build(payload: Path, output: Path, *, version: str, dependencies: str,
         docs.mkdir(parents=True)
         shutil.copyfile(copyright_notice, docs / "copyright")
         if target == "ubuntu-24.04":
+            from . import build_quickjs  # others import this file without its package
             build_quickjs.build(root / "usr/lib/smoothcast/qjs", docs / "QuickJS-LICENSE")
         _normalise_modes(root)
         if BUILD_TARGETS[target][0] == "ubuntu":
