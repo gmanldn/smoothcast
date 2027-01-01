@@ -105,17 +105,18 @@ def _write_md5sums(root: Path) -> None:
 # Debian 13 runtime Depends: the frozen payload bundles Python and modules, so only
 # the external ffmpeg/ffprobe binaries and glibc-level libraries are declared.
 DEBIAN_13_DEPENDS = "ffmpeg, libc6 (>= 2.41), libgcc-s1, libstdc++6, zlib1g"
-# Only the isolated search and download worker needs these, so they are Recommends: apt
-# installs them by default, and casting still installs without them. The worker runs
-# on the distribution's Python, not on the frozen payload's (src/link_provision.py).
-RECOMMENDS = "aria2, bubblewrap, curl, iproute2, nftables, python3 (>= 3.10), slirp4netns"
+# The isolated search and download worker needs these. They are Depends, so that apt always brings
+# them and the distribution keeps them patched: downloads then work without any setup (#10789). Ubuntu
+# keeps aria2 and slirp4netns in universe; where that is switched off, the package does not install.
+# The worker runs on the distribution's Python, not on the frozen payload's (src/link_provision.py).
+WORKER_TOOLS = "aria2, bubblewrap, curl, iproute2, nftables, python3 (>= 3.10), slirp4netns"
 # YouTube needs a JavaScript runtime. Ubuntu 24.04's QuickJS is older than yt-dlp accepts, so that
 # package brings one of its own (#10703).
 QUICKJS = "quickjs (>= 2025.04.26)"
 
 
-def recommends(target: str) -> str:
-    return RECOMMENDS if target == "ubuntu-24.04" else f"{RECOMMENDS}, {QUICKJS}"
+def worker_tools(target: str) -> str:
+    return WORKER_TOOLS if target == "ubuntu-24.04" else f"{WORKER_TOOLS}, {QUICKJS}"
 
 
 _DEPENDS_RE = r"[A-Za-z0-9.+:(), |<>=~\-]+"
@@ -156,7 +157,7 @@ def build(payload: Path, output: Path, *, version: str, dependencies: str,
         (control / "control").write_text(
             f"Package: smoothcast\nVersion: {version}\nArchitecture: amd64\n"
             f"Section: video\nPriority: optional\nMaintainer: {maintainer}\n"
-            f"Depends: {dependencies}\nRecommends: {recommends(target)}\nBuild-Target: {target}\nDescription: SmoothCast media player and mesh\n"
+            f"Depends: {dependencies}, {worker_tools(target)}\nBuild-Target: {target}\nDescription: SmoothCast media player and mesh\n"
             + (f"Source-Sha: {source_sha}\n" if source_sha else ""),
             encoding="utf-8",
         )

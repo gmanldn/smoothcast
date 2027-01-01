@@ -108,8 +108,8 @@ def serve(log: Path) -> None:
 class Swarm:
     """The seeder's namespace, its tracker and its one seeder; removed on exit."""
 
-    def __init__(self, work: Path, film: Path):
-        self.work, self.film, self.log = work, film, work / "tracker.json"
+    def __init__(self, work: Path, film: Path, seeder: str = "aria2c"):
+        self.work, self.film, self.log, self.seeder = work, film, work / "tracker.json", seeder
         raw, self.digest = torrent(film.name, film.read_bytes())
         self.torrent = work / "film.torrent"
         self.torrent.write_bytes(raw)
@@ -168,7 +168,7 @@ class Swarm:
         need(f"dev {LINK} " in command("ip", "route", "get", SEEDER), "the seeder's address would leave this machine")
         need("default" not in command("sudo", "ip", "-n", NETNS, "route", "show"), "the seeder has a way out")
         for args in ([sys.executable, str(Path(__file__).resolve()), "--serve", str(self.log)],
-                     ["aria2c", "--no-conf=true", "--dir=" + str(self.film.parent), "--check-integrity=true",
+                     [self.seeder, "--no-conf=true", "--dir=" + str(self.film.parent), "--check-integrity=true",
                       "--seed-ratio=0.0", "--enable-dht=false", "--enable-dht6=false", "--bt-enable-lpd=false",
                       "--enable-peer-exchange=false", f"--listen-port={SEED_PORT}", "--enable-rpc=true",
                       f"--rpc-listen-port={RPC_PORT}", "--file-allocation=none", str(self.torrent)]):
@@ -195,10 +195,10 @@ class Swarm:
             subprocess.run(["sudo", *line.split()], capture_output=True, timeout=30, check=False)
 
 
-def make_film(path: Path) -> Path:
+def make_film(path: Path, tone: int = 440) -> Path:
     command("ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
             "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=8",
-            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=8",
+            "-f", "lavfi", "-i", f"sine=frequency={tone}:sample_rate=48000:duration=8",
             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(path), timeout=120)
     return path
 
@@ -229,15 +229,19 @@ class App:
         config = root / "config" / self.folder / "config.json"
         config.write_text(json.dumps({**json.loads(config.read_text(encoding="utf-8")),
                                       "portal_link_magnet": True}), encoding="utf-8")
-        state = root / "state" / self.folder
-        state.mkdir(parents=True, exist_ok=True)
-        (state / "magnet-discovery.json").write_text(json.dumps(
-            {"dht": False, "webtorrent": False, "result_limit": 1,
-             "trackers": [f"http://{SEEDER}:{TRACKER_PORT}/announce"]}), encoding="utf-8")
+        self.use_our_tracker()
         setup = subprocess.run([self.app, "--link-check", "--setup-peer"], env=self.env, cwd=root,
                                capture_output=True, text=True, timeout=300, check=False)
         need(json.loads(setup.stdout or "{}").get("isolation_verified") is True,
              f"the new profile's worker did not qualify: {(setup.stdout or setup.stderr)[-600:]}")
+
+    def use_our_tracker(self) -> None:
+        """No DHT and no public tracker: only the seeder on this machine is asked."""
+        state = self.sandbox.root / "state" / self.folder
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "magnet-discovery.json").write_text(json.dumps(
+            {"dht": False, "webtorrent": False, "result_limit": 1,
+             "trackers": [f"http://{SEEDER}:{TRACKER_PORT}/announce"]}), encoding="utf-8")
 
     def start(self) -> None:
         import headless_e2e as e2e
@@ -271,7 +275,7 @@ class App:
         os.killpg(self.process.pid, number)
         return self.process.wait(30)
 
-    def finish(self, job: str, before: int, besides: str = "") -> dict:
+    def finish(self, job: str, before: int, besides: str = "", queued: int = 1) -> dict:
         """Wait for Up Next. What arrived, not in the folder ``besides``, and what was sent since ``before``."""
         film = self.swarm.film
         row = self.wait(job, ended, WAIT)
@@ -280,7 +284,7 @@ class App:
         found = {hashlib.sha256(path.read_bytes()).hexdigest() for path in copies}
         receipt = {"expected_sha256": hashlib.sha256(film.read_bytes()).hexdigest(),
                    "actual_sha256": found.pop() if len(found) == 1 else None,
-                   "queue_ready": row.get("stage") == "ready" and len(self.room.queue_ids()) == 1,
+                   "queue_ready": row.get("stage") == "ready" and len(self.room.queue_ids()) == queued,
                    "peer_payload_bytes": self.swarm.sent() - before, "film_bytes": film.stat().st_size}
         if not receipt["queue_ready"]:
             receipt["log"] = self.errors.read_text(encoding="utf-8", errors="replace")[-1500:]

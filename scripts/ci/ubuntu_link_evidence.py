@@ -16,9 +16,9 @@ from swarm_cases import CASES, problems  # the folder is on the path since the l
 
 TARGETS = ("ubuntu-26.04", "ubuntu-24.04")
 LIMIT = "kernel/apparmor_restrict_unprivileged_userns"
-REQUIRED_STEPS = ("recommends_by_default", "files_are_root_owned", "http_worker_qualified",
+REQUIRED_STEPS = ("tools_come_with_the_package", "files_are_root_owned", "http_worker_qualified",
                   "peer_worker_qualified", "local_files_through_peer_worker",
-                  "authorised_swarm_acquisition", *(f"swarm_{case}" for case in CASES), "without_recommends")
+                  "authorised_swarm_acquisition", *(f"swarm_{case}" for case in CASES), "unattended_downloads", "without_tools")
 
 
 def require_target(report: dict, target: str, sha: str, digest: str) -> None:
