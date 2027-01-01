@@ -140,7 +140,7 @@ function follow(){
 function statusText(){
   if(refusal||info.error)return refusal||info.error;
   if(token&&info.token!==token&&cues.length)return "Transcription has stopped. This is the copy kept on this page.";
-  if(info.doubt)return "People speak here, but hardly anything is clear in "+languageName(info.asked)+". Perhaps it is another language.";
+  if(info.doubt)return "People speak here, but hardly anything is clear in "+languageName(info.asked||info.language)+". Perhaps it is another language.";
   if(info.state==="waiting")return "Waiting: "+(info.place===1?"one film is":info.place+" films are")+" read before this one.";
   if(film&&info.state==="running"&&info.live)return "Being transcribed as it plays.";
   if(film&&info.state==="running"&&info.why)return (info.slow?"":cues.length?"Paused. ":"Waiting. ")+info.why;
@@ -208,7 +208,7 @@ function draw(){
   get("transcriptViewStart").hidden=!host||!canStart;
   get("transcriptViewStart").disabled=starting||!film&&(!casting()||!Number.isInteger(info.cast_session));
   get("transcriptViewEstimate").textContent=estimateText();
-  get("transcriptViewStop").hidden=!host||!running;get("transcriptRecognise").hidden=!host||!info.doubt;
+  get("transcriptViewStop").hidden=!host||!running;get("transcriptRecognise").hidden=!host||!info.doubt||!info.asked;
   get("transcriptViewStop").textContent=info.state==="waiting"?"Cancel":"Stop transcription";
   get("transcriptForget").hidden=!host||!info.keeps||!(running||cues.length);
   get("transcriptKept").textContent=info.keeps?info.unkept?"This transcript could not be written to the SmoothCast computer's disk. It is here until this film leaves the room or SmoothCast closes.":"Kept on this computer until the host deletes it."
@@ -363,7 +363,7 @@ DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeadin
 <p id="transcriptSpoken" class="field-hint"></p>
 <p id="transcriptAdvice" class="field-hint"></p>
 <button type="button" data-entry-action="true" id="transcriptBetter" class="secondary" hidden>Transcribe again</button>
-<p id="transcriptOneLanguage" class="field-hint" hidden>Only one language is read; anything spoken in another comes out wrong.</p>
+<p id="transcriptOneLanguage" class="field-hint" hidden>Only one language is read at a time; anything spoken in another may come out wrong.</p>
 <p id="transcriptCopyStatus" role="status"></p>
 </details>
 <textarea id="transcriptFull" readonly aria-label="Transcript text" hidden></textarea>

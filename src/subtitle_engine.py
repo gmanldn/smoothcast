@@ -168,7 +168,7 @@ class SpeechEngine(speech_install.Installer):
             temp = tempfile.mkdtemp(prefix="sc-asr-")
             try:
                 child = self._popen([sys.executable, CHILD, f"--run={larger}" if larger else "--run", str(self._folder()), item,
-                                     f"{max(0.0, position):.3f}", ffmpeg, str(sound), *([LOWEST if self._keep else LOW, (earlier.read_as if earlier else asked).partition("-")[0]] if self._keep or asked else []), *(["joined"] if earlier else [])],
+                                     f"{max(0.0, position):.3f}", ffmpeg, str(sound), *([LOWEST if self._keep else LOW, (earlier.read_as if earlier else asked).partition("-")[0]] if self._keep or asked else []), *(["chosen" if earlier.asked else "joined"] if earlier else [])],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=errors, text=True, **_priority(self._keep),
                                     env={**os.environ, "TMPDIR": temp, "TEMP": temp, "TMP": temp})

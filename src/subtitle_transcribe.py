@@ -31,6 +31,7 @@ import wave
 import model_files
 import speaker_voices
 import speech_models
+import spoken_language
 import subtitle_asr
 import subtitle_lines
 import task_runtime
@@ -270,12 +271,12 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
         language: "str | None" = None, joined: bool = False, surest: float = 0.0) -> None:
     """``surest``: lines the model is less sure of are left out; not those of the ``smaller`` one. ``joined``: all before ``start`` was read earlier. ``smaller()`` loads a quicker model, used once ``model`` cannot keep ahead. ``language``: when somebody said it."""
     position, ahead, silent = start, AHEAD, None  # silent: until some sound has been measured
-    heard, slow, warm = time.monotonic(), 0, False
+    heard, slow, warm, ear = time.monotonic(), 0, False, spoken_language.Ear(language)
     read = functools.partial(extract, sound=sound) if sound else extract
     with tempfile.TemporaryDirectory(prefix="sc-asr-") as folder:
         wav = str(pathlib.Path(folder) / "chunk.wav")
         unread = [[a, b] for a, b in ((start if joined else 0.0, start), (start, math.inf)) if b - a >= SLIVER]
-        while unread:
+        while unread or (unread := ear.end()):
             # What has already played, loading included, is not waited for: it is read later.
             at, last, earlier = pick(unread, start, position)
             if at - position > ahead or not positions.empty():
@@ -318,27 +319,26 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
             if whole and len(samples) >= (wanted - 0.5) * RATE:  # not the short last chunk
                 end = silence_cut(samples, window)
                 samples, length = samples[:end], end / RATE
-            began = time.monotonic()
-            # Word times keep a line where it is spoken; without them it stretches over the pauses.
-            segments, info = model.transcribe(samples, language=language, vad_filter=True, beam_size=1,
-                                              condition_on_previous_text=False, word_timestamps=True)
-            # Too little speech in a short chunk to fix the language for the film.
-            if language is None and wanted >= CHUNK and info.language_probability >= 0.5:
-                language = info.language
+            began = time.monotonic()  # word times keep a line where it is spoken, not stretched over the pauses
+            hear = functools.partial(model.transcribe, samples, vad_filter=True, beam_size=1,
+                                     condition_on_previous_text=False, word_timestamps=True)
+            segments, info = hear(language=ear.language)
+            if (spoken := ear.piece(info, full=wanted >= CHUNK)) != info.language:
+                began, (segments, info) = time.monotonic(), hear(language=spoken)  # no word of it was read yet
             for cue in cues(segments, at, info.language, functools.partial(voice_of, voices, samples)):
                 if cue["confidence"] >= surest:
                     emit(cue=cue)
+                    ear.line(cue)
             cut(unread, at, at + length)
-            # Report actual decoded sample coverage, never the requested chunk length.
-            actual = min(length, len(samples) / RATE)
+            unread[:] = sorted(unread + ear.read(at, at + length))
+            actual = min(length, len(samples) / RATE)  # what was decoded, never the length asked for
             if actual > 0:
                 emit(analysis={"start": at, "end": at + actual,
                                "elapsed": time.monotonic() - chunk_began})
-            emit(done=at + length, **({"heard": info.duration_after_vad} if hasattr(info, "duration_after_vad") else {}))
-            # The first chunk also warms the model up, so it says nothing about speed.
+            emit(done=at + length, **({"heard": ear.speech} if ear.speech else {}))
             if whole:  # a sliver between two read parts says nothing about speed
                 slow = slow + 1 if warm and length < SLOWEST * (time.monotonic() - began) else 0
-            warm = True
+            warm = True  # the first chunk also warms the model up, so it says nothing about speed
             if slow >= 2 and smaller is not None:
                 print("speech model too slow here; using the smaller one", file=sys.stderr)
                 model, smaller, surest = smaller(), None, 0.0
@@ -405,7 +405,7 @@ def main(argv: list[str]) -> int:
         sound = int(argv[5]) if len(argv) > 5 else 0
         run(model, source, float(start), ffmpeg, positions, speaker_voices.open_voices(folder),
             # Nobody waits for a film in the queue, so it is read well however long that takes.
-            None if chosen == folder or nobody_waits else functools.partial(load_model, choose(folder) if larger else folder), sound, argv[7] or None if len(argv) > 7 else None, **sure, **({"joined": True} if argv[8:] else {}))
+            None if chosen == folder or nobody_waits else functools.partial(load_model, choose(folder) if larger else folder), sound, spoken_language.told(argv[7:]), **sure, **({"joined": True} if argv[8:] else {}))
         return 0
     except Exception as exc:  # noqa: BLE001 - the parent reads an exit status and logs stderr
         traceback.print_exc()
