@@ -948,6 +948,12 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             except portal_room.RoomError:
                 return None
 
+    def session_key_participant(self, key: object) -> str | None:
+        """The room identity behind a live internal session key."""
+        with self._lock:
+            session = self._sessions.get(key) if self.session_key_active(key) else None
+            return None if session is None else session.participant_id
+
     def session_csrf(self, token: str | None) -> str | None:
         if not token:
             return None
