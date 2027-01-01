@@ -136,11 +136,15 @@ def test_installed_youtube_default_qualification_to_verified_room_queue(tmp_path
         provider = attached.provider
         assert provider.tools["youtube"] == str(tool)
         assert not provider.capabilities()["youtube"]
-        assert rig.server.link_jobs is None
+        jobs = rig.server.link_jobs
         _, joined, cookie = login(rig)
         auth = dict(cookie=cookie, csrf=joined["csrf"], origin="http://" + rig.host)
         body = {"url": f"https://youtu.be/{GOOD}", "request_id": "first"}
-        assert rig.request("POST", "/api/link-jobs", body, **auth)[0] == 503
+        # #10581: before qualification the link waits as one row and nothing runs.
+        status, response, _ = rig.request("POST", "/api/link-jobs", body, **auth)
+        assert status == 202 and decode(response)["message"].startswith("Saved in Up Next. Waiting")
+        waiting = decode(response)["id"]
+        assert [row["stage"] for row in jobs.snapshot()] == ["blocked"] and jobs._worker is None
 
         # Complete the actual automatic background qualification, no setup click.
         [(name, work)] = pending
@@ -149,8 +153,7 @@ def test_installed_youtube_default_qualification_to_verified_room_queue(tmp_path
         assert provider.search_available(), logged
         assert provider.capabilities() == {"youtube": True, "magnet": False}, logged
         assert probe.is_verified(provider.launcher, {"yt-dlp": str(tool), "ffprobe": ffprobe})
-        jobs = rig.server.link_jobs
-        assert jobs is not None
+        assert rig.server.link_jobs is jobs
         assert provider.youtube_duration(GOOD, lambda: False) == 90
         status, response, _ = rig.request("POST", "/api/search/youtube",
                                           {"q": "fixture video"}, **auth)
@@ -164,6 +167,7 @@ def test_installed_youtube_default_qualification_to_verified_room_queue(tmp_path
         status, response, _ = rig.request("POST", "/api/link-jobs", body, **auth)
         assert status == 202
         job_id = decode(response)["id"]
+        assert job_id == waiting    # the same row, started by the qualified worker
         assert decode(rig.request("POST", "/api/link-jobs", body, **auth)[1])["id"] == job_id
         _wait_for(lambda: any(row["id"] == job_id and row["stage"] in links.TERMINAL
                               for row in jobs.snapshot()))
@@ -189,8 +193,11 @@ def test_installed_youtube_default_qualification_to_verified_room_queue(tmp_path
         assert not disabled.search_available() and not disabled.capabilities()["youtube"]
         tool.write_text(tool.read_text(encoding="utf-8") + "\n# replacement\n", encoding="utf-8")
         assert not provider.search_available() and not provider.capabilities()["youtube"]
-        assert rig.request("POST", "/api/link-jobs",
-                           {**body, "request_id": "replaced-worker"}, **auth)[0] == 503
+        status, response, _ = rig.request("POST", "/api/link-jobs",
+                                          {**body, "request_id": "replaced-worker"}, **auth)
+        held = next(row for row in jobs.snapshot() if row["id"] == decode(response)["id"])
+        assert status == 202 and held["stage"] == "blocked" and jobs._worker is None
+        assert len([1 for action, _ in rig.calls if action == "queue_add"]) == 1
         assert not any(action in {"cast", "play", "play_now"} for action, _ in rig.calls)
     finally:
         attached.close()

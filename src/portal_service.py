@@ -121,10 +121,6 @@ class PortalService:
             if (self.portal is not current or scope.cancelled or server.stopping.is_set()
                     or server.link_jobs is not None):
                 return
-            if not (provider.search_available() or provider.magnet_search_available()
-                    or any(provider.capabilities().values())):
-                return
-
             jobs = link_acquisition.LinkJobs(
                 server.uploads.root / "link-acquisitions", provider, mesh_upload_cache.link_delivery(server),
                 server.session_key_active)

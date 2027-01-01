@@ -258,6 +258,7 @@ const elements={},$=id=>elements[id]??=new Element();
 const created=[],document={createElement:()=>{const element=new Element();created.push(element);return element}};
 const localStorage={getItem:()=>null,setItem(){}};
 let csrf="paired",youtubeSearchBusy=false,linkCapabilities={youtube_search:true,magnet_search:true};
+const linkWaitsForWorker=()=>false;
 let linkStorageAvailable=true, calls=[],mode="empty",resolveOld,resolveMagnetStream,staleSource,streamSignal;
 let submissions=[],admission="reject",resolveSubmission,refreshes=0;
 const updateLinkControls=()=>{},clock=()=>"",refresh=()=>{refreshes++};
@@ -485,6 +486,7 @@ const elements={},$=id=>elements[id]??=new Element();
 const document={createElement:()=>new Element(),activeElement:null};
 const input=$("findInput"),search=$("magnetSearch"),panel=$("magnetResultsPanel"),status=$("magnetSearchStatus"),out=$("magnetResults");
 let csrf="paired",linkCapabilities={magnet_search:true,magnet:true},linkStorageAvailable=true,calls=[],fail=true,refreshes=0;
+let waitsForWorker=false;const linkWaitsForWorker=()=>waitsForWorker;
 const clock=()=>"90 seconds",groupOpen={},kindFilter="",lastStatus="",staleNote="";
 // Harvest follow-ups (#9183) wait up to minutes: record them so a test fires them itself.
 const timers=[],setTimeout=(fn,ms)=>timers.push({fn,ms}),clearTimeout=()=>{};
@@ -520,6 +522,32 @@ def test_magnet_find_add_retries_the_same_up_next_request_without_consent():
 """
     subprocess.run(["node", "-"], input=harness + source + checks,
                    text=True, check=True, timeout=30)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+@pytest.mark.parametrize("allowed", [True, False])
+def test_find_add_without_a_worker_waits_only_where_the_host_allows_magnets(allowed):
+    """#10581: Add makes a waiting row; Cast now stays off; searching alone sends nothing."""
+    _check_find(r"""
+fail=false;linkCapabilities.magnet=false;waitsForWorker=%s;
+post=async(url,body)=>{calls.push({url,body});return {message:"Saved in Up Next. Waiting for a download worker."}};
+//SOURCE
+(async()=>{
+  search.listeners.click[0]();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls.length,0,"a search never adds anything");
+  const buttons=out.querySelectorAll(".queue-item")[0].children[1].children;
+  const add=buttons.find(b=>/^(Add|Download)/.test(b.textContent)),cast=buttons.find(b=>b.textContent==="Cast now");
+  assert.equal(cast.disabled,true);
+  assert.equal(add.disabled,!waitsForWorker);
+  if(!waitsForWorker){assert.match(add.title,/copy the magnet instead/);await add.listeners.click[0]();assert.equal(calls.length,0);return}
+  assert.match(add.title,/Waits in Up Next/);
+  await add.listeners.click[0]();
+  assert.deepEqual(calls.map(c=>[c.url,c.body.url]),[["/api/link-jobs","magnet:?xt=urn:btih:"+"a".repeat(40)]]);
+  assert.equal(Object.hasOwn(calls[0].body,"cast_when_ready"),false);
+  assert.equal(add.textContent,"Waiting in Up Next");assert.equal(cast.disabled,true);
+  assert.equal(status.textContent,"Saved in Up Next. Waiting for a download worker.");
+})().catch(error=>{console.error(error);process.exitCode=1});
+""" % ("true" if allowed else "false"))
 
 
 def _check_find(script: str) -> None:
