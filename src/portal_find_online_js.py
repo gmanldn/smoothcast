@@ -13,7 +13,7 @@ JS = r"""
   // Library filters such as artist:name, links, mail addresses, file paths and torrent hashes stay at home.
   const FILTER=/[\w-]+:(?=\S)/;
   const LINK=/(?:^|\s)(?:www\.\S|[^\s\/]+\.[a-z]{2,}[\/?#])|^\S+@\S+\.\S+$|^(?:[\/\\]|~\/)|^(?:[a-f0-9]{40}|[a-z2-7]{32})$/i;
-  const sources=new Map(),requests=new Map();  // what each source is doing for the words in the box
+  const sources=new Map(),inFlight=new Map();  // what each source is doing for the words in the box
   let timer=null,composing=false,bySelf=false,said="";
   const words=()=>input.value.trim();
   const online=q=>q.length>=3&&!FILTER.test(q)&&!LINK.test(q);
@@ -82,12 +82,12 @@ JS = r"""
     return true;
   };
   window.scFindSource=(name,state,count=0)=>{
-    if(state==="idle"){sources.delete(name);requests.get(name)?.abort();requests.delete(name)}
+    if(state==="idle"){sources.delete(name);inFlight.get(name)?.abort();inFlight.delete(name)}
     else{wait();sources.set(name,{state,count,q:words(),session:csrf,bySelf})}
     paint();
   };
   // A request made with this signal ends when its words no longer count, which frees the host's one slot.
-  window.scFindSignal=name=>{const request=new AbortController();requests.set(name,request);return request.signal};
+  window.scFindSignal=name=>{const request=new AbortController();inFlight.set(name,request);return request.signal};
   // The host runs one search of each kind at a time. Wait for a turn instead of failing.
   window.scFindTurn=async(error,job,current)=>{
     if(error?.status!==429||(job.turns=(job.turns||0)+1)>8)return false;
