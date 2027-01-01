@@ -1,0 +1,36 @@
+name: FFmpeg for macOS (size only)
+# Experiment for #10718: what a locked build of our own would weigh. It lives on its own branch and publishes nothing.
+on:
+  push:
+    branches: ['sc/issue-10718-*']
+    paths: ['.github/workflows/isolation-probe-macos-ffmpeg.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      X264: b35605ace3ddf7c1a5d67a2eb553f034aef41d55  # as in the Flatpak manifest
+      FFMPEG_SHA256: 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433  # as in windows-ffmpeg.lock.json
+    steps:
+      - run: |
+          set -euo pipefail
+          uname -m; sw_vers -productVersion; began=$(date +%s)
+          out="$RUNNER_TEMP/out"; mkdir -p "$RUNNER_TEMP/b" "$out"; cd "$RUNNER_TEMP/b"
+          git init -q x264 && git -C x264 fetch -q --depth 1 https://code.videolan.org/videolan/x264.git "$X264" && git -C x264 checkout -q FETCH_HEAD
+          test "$(git -C x264 rev-parse HEAD)" = "$X264"
+          (cd x264 && ./configure --prefix="$out" --enable-static --enable-pic --disable-cli --disable-opencl && make -j4 && make install) > x264.log 2>&1 || { tail -40 x264.log; exit 1; }
+          curl -fsSLO https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+          echo "$FFMPEG_SHA256  ffmpeg-9.1.tar.xz" | shasum -a 256 -c
+          stat -f 'source bytes %z' ffmpeg-9.1.tar.xz; tar xf ffmpeg-9.1.tar.xz; cd ffmpeg-9.1
+          PKG_CONFIG_PATH="$out/lib/pkgconfig" ./configure --prefix="$out" --disable-autodetect --enable-gpl --enable-libx264 \
+            --enable-videotoolbox --enable-audiotoolbox --enable-securetransport --enable-zlib --enable-bzlib --enable-iconv \
+            --enable-static --disable-shared --disable-doc --disable-debug --disable-ffplay || { tail -30 ffbuild/config.log; exit 1; }
+          make -j4 > ../ff.log 2>&1 || { tail -40 ../ff.log; exit 1; }
+          make install > /dev/null; strip "$out/bin/ffmpeg" "$out/bin/ffprobe"
+          echo "seconds $(( $(date +%s) - began ))"; stat -f '%N %z' "$out"/bin/*; (cd "$out/bin" && zip -q9 ../z.zip ffmpeg ffprobe); stat -f 'zipped %z' "$out/z.zip"
+          otool -L "$out/bin/ffmpeg" "$out/bin/ffprobe"; "$out/bin/ffmpeg" -hide_banner -L | head -12; "$out/bin/ffmpeg" -version
+          "$out/bin/ffmpeg" -hide_banner -encoders | grep -E 'libx264|videotoolbox| aac | flac | e?ac3 '
+          "$out/bin/ffmpeg" -v error -f lavfi -i testsrc=d=2 -f lavfi -i sine=d=2 -c:v libx264 -c:a aac "$RUNNER_TEMP/t.mp4"; "$out/bin/ffprobe" -v error -show_entries stream=codec_name "$RUNNER_TEMP/t.mp4"
