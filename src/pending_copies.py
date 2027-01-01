@@ -32,12 +32,20 @@ def _file(directory: object) -> Path | None:
 
 
 def load(directory: object, *, now: float | None = None) -> list[dict]:
+    try:
+        return _read(directory, now)
+    except OSError:
+        return []
+
+
+def _read(directory: object, now: float | None = None) -> list[dict]:
+    """The usable rows. A journal that is there but cannot be read raises: it is not empty."""
     path = _file(directory)
     if path is None:
         return []
     try:
         rows = json.loads(path.read_text("utf-8"))
-    except (OSError, ValueError, RecursionError):
+    except (FileNotFoundError, ValueError, RecursionError):
         return []
     now = time.time() if now is None else now
     keep = []
@@ -64,13 +72,19 @@ def _save(directory: object, rows: list[dict]) -> None:
         pass  # best effort: a lost entry only means the copy is not resumed after a restart
 
 
-def add(directory: object, key: str, placement: str, contributor: str | None) -> None:
+def _change(directory: object, key: str, *added: dict) -> None:
     with _MUTATIONS:
-        rows = [r for r in load(directory) if r["key"] != key]
-        rows.append({"key": key, "placement": placement, "contributor": contributor, "at": time.time()})
-        _save(directory, rows)
+        try:
+            rows = [r for r in _read(directory) if r["key"] != key]
+        except OSError:
+            return  # saving now would erase every other copy; missing this one change is smaller
+        _save(directory, [*rows, *added])
+
+
+def add(directory: object, key: str, placement: str, contributor: str | None) -> None:
+    _change(directory, key,
+            {"key": key, "placement": placement, "contributor": contributor, "at": time.time()})
 
 
 def remove(directory: object, key: str) -> None:
-    with _MUTATIONS:
-        _save(directory, [r for r in load(directory) if r["key"] != key])
+    _change(directory, key)
