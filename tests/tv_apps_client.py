@@ -70,7 +70,8 @@ class Films:
             return made
         album = make("MusicAlbum", name, make("MusicArtist", by, self.view.id).id)
         for song in songs:
-            make("Audio", song, album.id, key=song, row=self.row(song, 200), artists=(guests.get(song, by),))
+            make("Audio", song, album.id, key=song, row=self.row(song, 200), artists=(guests.get(song, by),),
+                 genres=("Folk",))
         for guest in guests.values():
             make("MusicArtist", guest, self.view.id)
 

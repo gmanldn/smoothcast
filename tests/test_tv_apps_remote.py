@@ -78,6 +78,21 @@ def test_a_series_season_album_or_artist_arrives_as_its_files_in_order(house, pa
     assert sorted(told(show, command="PlayShuffle")["ItemIds"]) == sorted(episodes)
 
 
+def test_an_instant_mix_arrives_as_songs_to_play_now(house, pair):
+    """Apps know "PlayNow"; the real server works the mix out and never passes the other word on."""
+    tv, phone, link = pair
+    house.films.add_album("First", "Ana Band", ["Opening", "Middle"], guests={})
+    opening, middle = ids(house, "Opening", "Middle")
+
+    def ask(ident):
+        return phone.call("POST", f"/Sessions/{tv.id}/Playing?playCommand=PlayInstantMix&itemIds={ident}")[0]
+    for name, expected in (("Opening", [opening, middle]), ("First", [opening, middle])):
+        assert ask(*ids(house, name)) == 204
+        told = link.hear("Play")["Data"]
+        assert (told["ItemIds"], told["PlayCommand"]) == (expected, "PlayNow")
+    assert ask(*ids(house, "Film")) == 400      # no songs in it
+
+
 def test_a_list_too_long_to_send_keeps_the_place_it_starts_at(house, pair, monkeypatch):
     tv, phone, link = pair
     monkeypatch.setattr(tv_apps_remote, "MAX_ITEMS", 2)

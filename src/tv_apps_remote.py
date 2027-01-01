@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import tv_apps_browse
 import tv_apps_http
 import tv_apps_library
 import tv_apps_lists
@@ -73,7 +74,8 @@ def _play(service: Any, request: Request) -> Response:
     if not found or len(found) < len(wanted):
         raise HttpError(400)
     # As the real server does: the other app is told the files to play, never the series, album or list they are in.
-    items = [file for item in found for file in _files(tree, item)]
+    items = [file for item in found for file in (
+        tv_apps_browse.like(tree, item) if command == "PlayInstantMix" else _files(tree, item))]
     if not items:                               # an empty list
         raise HttpError(400)
     more = {name: value for name, value in (
@@ -90,6 +92,7 @@ def _play(service: Any, request: Request) -> Response:
     if command == "PlayShuffle":                # the order is settled here; apps only ever see "PlayNow"
         import random
         random.shuffle(ids)
+    if command in ("PlayShuffle", "PlayInstantMix"):
         command = "PlayNow"
     start = max(0, min(request.q_int("startPositionTicks") or 0, 1 << 50)) / 10_000_000
     play(service.sessions, target, ids, by=request.session.user.id, command=command, start=start, **more)
