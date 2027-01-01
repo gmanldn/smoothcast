@@ -330,13 +330,20 @@ function apply(o){
   }
   report(true,o.seq)}
 const RECOVERY_ERROR="Playback stalled on this screen. Stop and start again.";
+const CUT_ERROR="The room could not convert the rest of this film. Play it again, or choose another.";
+let cutOff=0;   // the film broke off: milliseconds between tries to go on with it
 let transcoded=false,baseStart=0,activeUrl=null,recoverBudget=2,recoveryFailed=false;
 let recoverAt=-Infinity,stallTimer=null,progressMark=0,pauseRequested=false;
 function cancelRecovery(){
   clearTimeout(stallTimer);stallTimer=null;
 }
 function resetRecovery(){
-  cancelRecovery();recoverBudget=2;recoveryFailed=false;recoverAt=-Infinity;pauseRequested=false;
+  cancelRecovery();recoverBudget=2;recoveryFailed=false;cutOff=0;recoverAt=-Infinity;pauseRequested=false;
+}
+// The room says that this was not the end of the film: its conversion broke off.
+function goOn(slot,rest){
+  if(!current||!transcoded||recoveryFailed||!video.ended)return;
+  slot.ended=false;slot.lastState="";cutOff=rest*1000;if(rest>9)banner("Waiting for the rest of this film…");recover();
 }
 function load(url,start,convert){
   activeUrl=url;transcoded=!!convert;baseStart=start||0;progressMark=0;cancelRecovery();
@@ -351,7 +358,7 @@ function stopPlayback(){current=null;globalThis.scKaraokeSync?.();activeUrl=null
 document.addEventListener("click",()=>{if(current&&video.paused&&!$("banner").hidden)tryPlay();wake()});
 function state(){
   if(!current)return"idle";if(recoveryFailed)return"error";if(pauseRequested)return"paused";
-  if(video.error)return video.error.code===2&&canRecover()?"buffering":"error";
+  if(video.error)return(video.error.code===2||cutOff)&&canRecover()?"buffering":"error";
   if(video.ended)return"ended";
   if(video.paused)return video.readyState<3&&video.currentTime===0?"loading":"paused";
   return video.readyState<3?"buffering":"playing"}
@@ -388,12 +395,14 @@ async function flushReports(slot){
     const body=slot.terminal.length?slot.terminal.shift():slot.pending;
     if(body===slot.pending)slot.pending=null;
     if(slot.ack)body.ack=slot.ack;
-    try{const said=await api("POST","/api/screens/"+slot.id+"/report",body);if(said.lost&&slot===reportSlot&&said.play_seq===playSeq)banner(said.lost)}
+    try{const said=await api("POST","/api/screens/"+slot.id+"/report",body);
+      // The room knows whether an end was one: go on with the film, or say why it cannot.
+      if(slot===reportSlot&&body.play_seq===playSeq){if(said?.again)goOn(slot,said.again);else if(said?.lost)banner(said.lost)}}
     catch(err){if(slot===reportSlot&&(err.status===401||err.status===403))relogin()}
   }
   slot.sending=false;
 }
-function errorText(){if(recoveryFailed)return RECOVERY_ERROR;const c=video.error&&video.error.code;return c===3||c===4?"This device cannot decode that file":c===2?"Network problem while loading":"Playback failed"}
+function errorText(){if(recoveryFailed)return cutOff?CUT_ERROR:RECOVERY_ERROR;const c=video.error&&video.error.code;return c===3||c===4?"This device cannot decode that file":c===2?"Network problem while loading":"Playback failed"}
 let beat=null;function heartbeat(){if(!beat)beat=setInterval(()=>{if(started)report(false);hud()},1000)}
 function hud(){
   if(!current)return;const dur=current.duration||(isFinite(video.duration)&&!transcoded?video.duration:0),pos=position();
@@ -408,9 +417,10 @@ video.addEventListener("timeupdate",()=>{
   if(!canRecover()||video.paused||video.seeking||video.currentTime-progressMark<1)return;
   // Measure playback within this load. Reload and seek offsets cannot count
   // as forward playback or replenish the retry budget.
-  progressMark=video.currentTime;recoverBudget=2;cancelRecovery();
+  progressMark=video.currentTime;recoverBudget=2;cutOff=0;cancelRecovery();
 });
-video.addEventListener("pause",()=>{cancelRecovery();if(!recoveryFailed)report(true)});
+// After an error the browser pauses by itself: that must not call off the next try.
+video.addEventListener("pause",()=>{if(!video.error)cancelRecovery();if(!recoveryFailed)report(true)});
 video.addEventListener("ended",()=>{cancelRecovery();if(!recoveryFailed)report(true)});
 video.addEventListener("waiting",()=>{if(!recoveryFailed)report(true);scheduleRecovery()});
 video.addEventListener("stalled",()=>scheduleRecovery());
@@ -423,10 +433,11 @@ video.addEventListener("error",()=>{
     if(delay<=0)recover();else scheduleRecovery(delay);
     return;
   }
+  if(cutOff){cancelRecovery();if(recoverBudget>0)scheduleRecovery(cutOff);else recover();return}
   report(true);
 });
 function canRecover(){
-  return current&&transcoded&&activeUrl&&!pauseRequested&&!recoveryFailed&&!video.ended;
+  return current&&transcoded&&activeUrl&&!pauseRequested&&!recoveryFailed&&(cutOff||!video.ended);
 }
 function scheduleRecovery(delay=15000){
   if(canRecover()&&stallTimer===null)stallTimer=setTimeout(recover,delay);
@@ -435,7 +446,7 @@ function recover(){
   cancelRecovery();
   if(!canRecover())return;
   if(recoverBudget<=0){
-    recoveryFailed=true;video.pause();banner(RECOVERY_ERROR);report(true);
+    recoveryFailed=true;video.pause();banner(errorText());report(true);
     return;
   }
   // A broken connection can set the browser's clock back to 0: go on from where the film really was.

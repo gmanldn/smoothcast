@@ -14,7 +14,7 @@ open time (regular file, no symlink swap) and never reveals the path.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import contextmanager, nullcontext
 import hashlib
 import os
 from pathlib import Path
@@ -271,8 +271,10 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
                     start: float, mime: str, *,
                     write_headers: Callable[[int, dict], None],
                     head: bool = False,
-                    popen: Callable[..., subprocess.Popen] = subprocess.Popen) -> None:
-    """Stream FFmpeg output; the child never outlives the client connection."""
+                    popen: Callable[..., subprocess.Popen] = subprocess.Popen) -> str:
+    """Stream FFmpeg output; the child never outlives the client connection.
+
+    "died" when the program broke off, "lost" when the film's server went: both look like the film's end to the viewer."""
     ffmpeg = ffmpeg_path()
     if ffmpeg is None:
         raise MediaError(503, "The host cannot convert media (FFmpeg is missing)")
@@ -283,13 +285,11 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
         file.close()
     if head:
         write_headers(200, {"Content-Type": mime})
-        return
+        return ""
     # Unknown total length, so no Content-Length: the connection closes at end.
     headers = {"Content-Type": mime, "X-Accel-Buffering": "no"}
     away = portal_server_films.ffmpeg_source(handler, path) if server_films.parts(path) else nullcontext((None, bool))
     with transcode_slot(_HANDOVER), away as (source, lost), media_activity.shared.serving(_peer(handler)) as sent:
-        if source is not None:                  # chunks have an end mark, so a film cut short is not taken for its end
-            headers["Transfer-Encoding"] = "chunked"
         early = run_in(ffmpeg, str(path), start, source) if kind == "video" else 0.0
         proc = popen(
             ffmpeg_command(ffmpeg, str(path), kind, start, early, source),
@@ -311,14 +311,14 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
             chunk = first
             while chunk:
                 try:
-                    handler.wfile.write(chunk if source is None else b"%x\r\n%s\r\n" % (len(chunk), chunk))
+                    handler.wfile.write(chunk)
                 except OSError:
-                    return
+                    return ""
                 sent.add(len(chunk))
                 chunk = proc.stdout.read(CHUNK)
-            if source is not None and not lost():
-                with suppress(OSError):
-                    handler.wfile.write(b"0\r\n\r\n")
+            return "" if watch.cancelled else "lost" if lost() else "died" if proc.wait(timeout=5) else ""
+        except subprocess.TimeoutExpired:
+            return ""
         finally:
             watch.cancel()
             converting.discard(getattr(proc, "pid", 0))

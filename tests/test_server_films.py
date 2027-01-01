@@ -301,13 +301,13 @@ def test_the_place_goes_back_every_ten_seconds_and_at_pause_and_stop(room, fake,
     assert fake.heard() == [("Playing", 310.0, False), ("Progress", 310.0, False), ("Progress", 320.0, False)]
     screen.says("paused", 325)
     screen.says("paused", 325, after=30)
-    until(lambda: fake.heard()[-1] == ("Progress", 325.0, True))
+    until(lambda: fake.heard()[-1:] == [("Progress", 325.0, True)])
     screen.says("playing", 326)
-    until(lambda: fake.heard()[-1] == ("Progress", 326.0, False))
+    until(lambda: fake.heard()[-1:] == [("Progress", 326.0, False)])
     screen.says("playing", 328)
     screen.order("stop")
     screen.says("idle")
-    until(lambda: fake.heard()[-1] == ("Stopped", 328.0, False))
+    until(lambda: fake.heard()[-1:] == [("Stopped", 328.0, False)])
     assert len(fake.heard()) == 6
     assert len(fake.plays()) == 1
 
@@ -331,12 +331,12 @@ def test_with_two_screens_the_one_started_last_says_how_far(room, fake, server):
     for second in (12, 24):
         den.says("playing", 112 + second, after=6)
         hall.says("playing", 500 + second, after=6)
-    until(lambda: fake.heard()[-1] == ("Progress", 524.0, False))
+    until(lambda: fake.heard()[-1:] == [("Progress", 524.0, False)])
     assert [at for _event, at, _paused in fake.heard()] == [112.0, 112.0, 512.0, 512.0, 524.0]
     hall.order("stop")
     hall.says("idle")
     den.says("playing", 150, after=12)          # it plays on, and speaks for the film again
-    until(lambda: fake.heard()[-1] == ("Progress", 150.0, False))
+    until(lambda: fake.heard()[-1:] == [("Progress", 150.0, False)])
 
 
 def test_a_server_that_is_off_holds_up_nobody_and_is_told_afresh(room, fake, server):
@@ -434,7 +434,7 @@ def test_an_end_far_too_early_is_a_lost_server_and_nothing_else_starts(room, fak
     assert screen.told["lost"] == ""
     said = screen.says("ended", 120)
     assert said["state"] == "error" and "media server stopped answering" in said["error"] and said["item"] == item
-    until(lambda: fake.heard()[-1] == ("Stopped", 112.0, False))
+    until(lambda: fake.heard()[-1:] == [("Stopped", 112.0, False)])
 
 
 def test_a_server_that_is_off_gives_a_sentence_not_a_film(room, fake, server, monkeypatch):
@@ -554,10 +554,21 @@ def test_a_conversion_whose_server_is_lost_does_not_look_finished(room, fake, se
                 return True
         return False
     fake.odd = odd
-    conn, reply = room.open("GET", f"/api/media/{item}?mode=transcode")
-    with pytest.raises(http.client.IncompleteRead):
+    screen = room.screen()
+    screen.order("play", item=item, follow=True)
+
+    def converted():
+        conn, reply = room.open("GET", f"/api/media/{item}?mode=transcode", who=screen.who)
         reply.read()
-    conn.close()
+        conn.close()
+        return reply.status
+    assert converted() == 200
+    shown = screen.says("ended", 4)
+    assert (screen.told["again"], screen.told["lost"], shown["state"], shown["item"]) == (media_servers.REST + 1, "", "buffering", item)
+    fake.switch(on=False)                       # the screen tried again, and the server is still away
+    assert converted() in (502, 503)
+    assert "media server stopped answering" in screen.says("error", 4)["error"]
+    assert (screen.told["again"], screen.told["lost"]) == (0, server_film_play.LOST)
 
 
 def test_a_film_that_is_really_a_playlist_leads_ffmpeg_nowhere(room, fake, server):
@@ -746,7 +757,7 @@ def test_a_tv_starts_at_the_servers_place_and_tells_it_how_far(room, fake, serve
     watched(room, tv, fake, 11, 311)
     until(lambda: [said[0] for said in fake.heard()] == ["Playing", "Progress"])
     watched(room, tv, fake, 2, 313, "PAUSED")
-    assert fake.heard()[-1] == ("Progress", 313, True)
+    assert fake.heard()[-1:] == [("Progress", 313, True)]
     watched(room, tv, fake, 2, 313)             # playing again
     assert room.host.owner.handle("seek", {"position": 0})["accepted"]
     until(lambda: len(tv.sources) == 2 and not room.host.owner.loading())

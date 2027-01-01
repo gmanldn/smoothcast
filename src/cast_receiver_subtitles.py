@@ -28,7 +28,7 @@ HIDDEN = 7000         # and up: closed captions inside the picture, by service
 KEPT = "kept"         # the film goes on as it is, for now or for good
 PICTURE_FILE = "a file of subtitle pictures can be shown in the browser, not on this TV"
 UNREADABLE = "SmoothCast cannot read this kind of captions"
-TAKING_OUT = ("Getting the captions out of the film. The first time this can take a few minutes. It goes on without them until then.")
+TAKING_OUT = "Getting the captions out of the film. {} It goes on without them until then."
 NOT_TAKEN_OUT = "The captions could not be taken out of this film. It goes on without them."
 GENERATED_LABEL = "Generated (may be wrong)"  # the picker keeps 24 characters
 FAILED_LABEL = "Off: could not burn in"  # the OFF row after a cast lost its captions
@@ -45,6 +45,13 @@ def captions_suspected(exc: BaseException) -> bool:
     code = str(getattr(exc, "code", "") or "")
     return (code.startswith("subtitle.") or code == "ffmpeg.encoder_stalled"
             or isinstance(exc.__cause__, subtitle_encoding.SubtitleEncodingError))
+
+
+def _wait_words(seconds: float) -> str:
+    if not seconds:
+        return "This can take several minutes."
+    minutes = round(seconds / 60)
+    return "This takes less than a minute." if minutes < 1 else f"This takes about {minutes} minute{'s' if minutes > 1 else ''}."
 
 
 class CastReceiverSubtitlesMixin:
@@ -218,7 +225,7 @@ class CastReceiverSubtitlesMixin:
             return None
         view = {"rows": rows, "selected": loaded["selected"], "delay_ms": loaded["delay"]}
         if hidden is not None and hidden.wanted:
-            view.update(selected=HIDDEN + hidden.wanted, note=TAKING_OUT)
+            view.update(selected=HIDDEN + hidden.wanted, note=TAKING_OUT.format(_wait_words(hidden.wait)))
         elif hidden is not None and hidden.failed:
             view["note"] = NOT_TAKEN_OUT
         return view

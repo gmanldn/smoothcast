@@ -4,8 +4,11 @@ from __future__ import annotations
 import portal_local_preview_http
 import portal_media
 import portal_screens
+import portal_server_films
+import server_films
 
 STREAM_TIMEOUT = 60.0
+_REST = 4.0                 # seconds between two tries to go on with a film whose converter died
 
 
 def media_headers(handler):
@@ -29,7 +32,18 @@ def prepare_stream(handler) -> None:
     handler.close_connection = True
 
 
-def send(handler, info: dict, query: dict, local: bool, head: bool) -> None:
+def _length(handler, path: str) -> float:
+    if server_films.parts(path) is not None:
+        return portal_media.of_server(handler, path, "length")
+    import media_index  # first use: keep it off the start-up import path
+    try:
+        found = media_index.run_probe(path)
+    except (OSError, ValueError, RuntimeError):
+        return 0.0
+    return found.duration if found is not None else 0.0
+
+
+def send(handler, item: str, info: dict, query: dict, local: bool, head: bool) -> None:
     path = info["path"]
     suffix = portal_media.safe_suffix(path)
     mode = (query.get("mode") or [""])[0]
@@ -52,8 +66,12 @@ def send(handler, info: dict, query: dict, local: bool, head: bool) -> None:
     with portal_media.stream_slot():
         if mode == "transcode":
             mime = "video/mp4" if kind == "video" else "audio/mp4"
-            portal_media.serve_transcode(handler, path, kind, start, mime,
-                                         write_headers=write_headers, head=head)
+            screens, viewer = handler.server.screens, handler.server._session_key(handler._cookie_token() or "")
+            conversion = None if head else screens.converting(viewer, item)
+            broke = portal_media.serve_transcode(handler, path, kind, start, mime, write_headers=write_headers, head=head)
+            if broke:
+                rest = portal_server_films.rest() if broke == "lost" else _REST
+                screens.broke(conversion, rest, _length(handler, path))    # the viewer's connection closes only after this
             return
         mime = portal_screens.direct_mime(suffix)
         if not mime:

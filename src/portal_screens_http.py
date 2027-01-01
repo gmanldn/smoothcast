@@ -281,7 +281,7 @@ def _report(handler, screen_id: str) -> None:
     item = result["advance"]
     if item:
         _advance(handler, screen_id, item, result["play_seq"])
-    handler._send(200, {"ok": True, "play_seq": result["play_seq"], "lost": result["lost"]})
+    handler._send(200, {"ok": True, **{name: result[name] for name in ("play_seq", "again", "lost")}})
 
 
 def _queue_rows(handler) -> list[dict]:
@@ -492,9 +492,9 @@ def _media(handler, item: str, head: bool) -> None:
         return portal_film_subtitles.serve(handler, info["path"], query, head=head)
     import guest_upload_tidy  # first use: keep it off the start-up import path
     with guest_upload_tidy.serving(getattr(handler.server, "uploads", None), info["path"]):
-        _send_media(handler, info, query, local, head)
+        _send_media(handler, item, info, query, local, head)
 
 
-def _send_media(handler, info: dict, query: dict, local: bool, head: bool) -> None:
+def _send_media(handler, item: str, info: dict, query: dict, local: bool, head: bool) -> None:
     import portal_screen_media  # with the first film a screen asks for (import budget)
-    portal_screen_media.send(handler, info, query, local, head)
+    portal_screen_media.send(handler, item, info, query, local, head)
