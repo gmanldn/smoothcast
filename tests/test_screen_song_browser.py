@@ -54,7 +54,9 @@ def party(tmp_path, song):
             phone.locator("#pin").press("Enter")
             phone.evaluate("location.hash='#screensPanel'")
             phone.locator("#screensList .screen-song summary").click()
-            screen.items = items
+            screen.items, screen.rig = items, rig
+            screen.play = lambda item: rig.request(
+                "POST", f"/api/screens/{here}/command", {"action": "play", "item": item, "follow": True}, cookie=cookie, csrf=csrf)
             yield screen, phone
             assert errors == []
     finally:
@@ -93,6 +95,29 @@ def test_a_phone_moves_the_words_once_there_are_some(party):
     press(phone, "Words later")
     shows(phone, "words", "0.5 s later")
     screen.wait_for_function("()=>scSinging().delay===.5")
+
+
+def test_the_words_of_a_song_that_is_ready_come_unasked(party, tmp_path):
+    screen, _phone = party
+    looked: list[str] = []
+    screen.on("request", lambda request: looked.append(request.url) if "/lyrics" in request.url else None)
+    one, two = screen.items
+    shown = "()=>current?.title===%r&&!karaokeView.hidden&&karaokeLine.textContent.startsWith('Line number')"
+    (tmp_path / "Two.lrc").write_text(WORDS)
+    screen.rig.server.sung = {str(tmp_path / "Two.webm")}
+    screen.play(two)
+    screen.wait_for_function(shown % "Two.webm")
+    # Words taken off the screen stay off while this song plays, also after a jump.
+    screen.locator("#karaokeOpen").click()
+    screen.locator("#karaokeClear").click()
+    screen.evaluate("video.currentTime=20")
+    screen.wait_for_function("()=>video.currentTime>20.5")
+    assert screen.evaluate("karaokeView.hidden") and len(looked) == 1
+    screen.play(one)  # nobody made this one ready: its words are not looked for
+    screen.wait_for_function("()=>current?.title==='One.webm'&&video.currentTime>.5")
+    assert screen.evaluate("karaokeView.hidden") and len(looked) == 1
+    screen.play(two)
+    screen.wait_for_function(shown % "Two.webm")
 
 
 def test_a_phone_starts_the_song_again_and_goes_to_the_next(party):
