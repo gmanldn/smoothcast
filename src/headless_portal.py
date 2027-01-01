@@ -31,7 +31,6 @@ import portal_cover
 import portal_cover_cache
 import portal_preview
 import portal_transcript
-import transcript_auto
 import portal_dispatch
 import portal_loopback
 import lan_sweep
@@ -414,6 +413,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     def _publish_portal_status(self) -> None:
         self._crawl_sync()
         portal_transcript.watch(self)  # no page needs to be open for a Stop to be noticed
+        import transcript_auto  # first use: not at daemon import (import budget)
         transcript_auto.watch(self)
         self._portal_status.publish(self.status())
 
