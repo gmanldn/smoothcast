@@ -63,17 +63,15 @@ class HeadlessSubtitlesMixin:
     def restore_transcripts(self, beside: Path) -> None:
         """Once the saved queue ``beside`` is back: go on with what was being read, and tidy what is kept."""
         self._transcripts_waiting = waiting = beside.with_name("room-transcripts.json")  # transcript_waiting.NAME
-        if self._keep_transcripts() or self._transcribe_unasked() or waiting.exists() or (paths.data_dir() / "transcripts").exists():
+        if self.transcripts_wanted() or waiting.exists() or (paths.data_dir() / "transcripts").exists():
             films, reader = self.held_items(), self.transcripts
             runtime = task_runtime.shared()  # it looks into each film
             runtime.spawn_daemon("transcript-restore", runtime.scope(), lambda _scope: reader.restore(films),
                                  thread_name="sc-transcript-restore")
 
-    def transcript_settings_changed(self) -> None:
-        """The host used one of the switches. Keeping none deletes all that is kept, now."""
-        if not self._keep_transcripts():
-            self.transcripts.kept.purge()
-        self.transcripts.keep(self.held_items())
+    def transcripts_wanted(self) -> bool:
+        """Whether the reader is needed before anybody asks for a transcript."""
+        return self._keep_transcripts() or self._transcribe_unasked()
 
     def _before_transcripts(self) -> str:
         """What a queued film's transcript has to wait for. Asked off the owner thread; changes nothing."""

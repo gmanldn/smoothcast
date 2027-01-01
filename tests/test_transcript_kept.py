@@ -22,6 +22,7 @@ import subtitle_transcribe
 import transcript_kept
 import transcript_queue
 import transcript_track
+from portal_errors import PortalRequestError
 from test_ring1_transcript_tv import settle
 from test_transcript_queue import desk, end, say  # noqa: F401 - a fixture
 
@@ -204,10 +205,11 @@ def test_what_was_cancelled_does_not_stay_on_the_disk(room, home):
 
 
 def test_a_full_disk_does_not_stop_the_reading_and_the_page_is_told(room, home, monkeypatch):
-    film, write = room.films[0], store.replace_bytes
+    film, write, tries = room.films[0], store.replace_bytes, []
 
     def full(path, payload, **more):
-        if Path(path).parent == home:
+        if Path(path).suffix == ".json" and Path(path).parent == home:
+            tries.append(path)
             raise OSError(errno.ENOSPC, "No space left on device")
         write(path, payload, **more)
 
@@ -216,10 +218,18 @@ def test_a_full_disk_does_not_stop_the_reading_and_the_page_is_told(room, home, 
     read(room, film, "one", "two")
     settle(lambda: room.reader.keep(room.films) or room.reader.view(film)["unkept"])
     assert shown(room, film) == ["one", "two"] and texts(home) == []
+    monkeypatch.setattr(transcript_kept, "EVERY", 600.0)
+    settle(lambda: not room.reader.kept._working)
+    before = len(tries)
+    for _ in range(20):
+        room.reader.keep(room.films)
+        settle(lambda: not room.reader.kept._working)
+    assert len(tries) == before  # not with every look
+    monkeypatch.setattr(transcript_kept, "EVERY", 0.0)
     monkeypatch.setattr(store, "replace_bytes", write)
-    transcript_track.correct(transcript_track.find(film).session, 0, "One")
-    settle(lambda: room.reader.keep(room.films) or not room.reader.view(film)["unkept"])
-    assert [cue["text"] for cue in texts(home)[0]["cues"]] == ["One", "two"]
+    settle(lambda: room.reader.keep(room.films) or texts(home))  # tried again, though nothing of it has changed
+    settle(lambda: not room.reader.view(film)["unkept"])
+    assert [cue["text"] for cue in texts(home)[0]["cues"]] == ["one", "two"]
 
 
 def test_deleting_leaves_nothing_and_nothing_comes_back(room, home):
@@ -329,19 +339,19 @@ def test_only_the_host_counts_and_deletes(room, home):
         with pytest.raises(portal_transcript.PortalRequestError) as refused:
             portal_transcript.apply(w, {"op": op})
         assert refused.value.status == 403
-    assert portal_transcript.apply(w, {"op": "kept", "_portal_host": True})["_answer"]() == {"count": 1}
-    assert portal_transcript.apply(w, {"op": "forget_all", "_portal_host": True})["_answer"]() == {"count": 0}
+    assert portal_transcript.apply(w, {"op": "kept", "_portal_host": True})["_answer"]() == {"count": 1, "stuck": 0}
+    assert portal_transcript.apply(w, {"op": "forget_all", "_portal_host": True})["_answer"]() == {"count": 0, "stuck": 0}
     assert stopped == [{"discard": True}] and not home.exists()
 
 
 _SETTINGS = r"""
-const nodes={},on={},out={posts:[]};let kept=2,answer=true,seen=null;
+const nodes={},on={},out={posts:[]};let kept=2,stuck=0,answer=true,seen=null;
 const node=id=>nodes[id]??={id,textContent:"",hidden:false,handlers:{},addEventListener(t,f){this.handlers[t]=f},closest:()=>({after(box){out.beside=box.id}})};
 const document={getElementById:node,addEventListener:(type,run,capture)=>{on[type]=run;out.capture=capture}};
 const window={confirm:text=>{out.asked=text;return answer}},csrf="x";
 global.document=document;global.window=window;global.csrf=csrf;global.setTimeout=run=>run();
 global.IntersectionObserver=class{constructor(run){seen=run}observe(){}};
-global.post=async(_path,body)=>{out.posts.push(body.op);if(body.op==="forget_all")kept=0;return {count:kept}};
+global.post=async(_path,body)=>{out.posts.push(body.op);if(body.op==="forget_all")kept=0;return {count:kept,stuck}};
 const rest=()=>new Promise(done=>setImmediate(done));
 eval(SCRIPT);
 (async()=>{
@@ -350,6 +360,7 @@ eval(SCRIPT);
   answer=false;out.refused=[change(false),stopped];nodes.keptTranscriptsDelete.handlers.click();out.untouched=!out.posts.includes("forget_all");
   answer=true;out.agreed=[change(false),stopped];out.asked="";change(true);out.onAsks=out.asked;await rest();
   await nodes.keptTranscriptsDelete.handlers.click();await rest();out.none=[nodes.keptTranscriptsCount.textContent,nodes.keptTranscriptsDelete.hidden];
+  stuck=2;seen([{isIntersecting:true}]);await rest();out.stuck=nodes.keptTranscriptsCount.textContent;
   console.log(JSON.stringify(out));
 })();"""
 
@@ -365,4 +376,74 @@ def test_switching_off_asks_first_and_the_settings_say_how_many_are_kept():
     assert out["beside"] == "keptTranscripts" and out["capture"] is True  # before the listener that saves
     assert out["two"] == ["2 transcripts are kept on this computer.", False]
     assert out["refused"] == [True, 1] and out["untouched"] is True and out["agreed"] == [False, 1] and out["onAsks"] == ""
+    assert out["stuck"].startswith("2 files could not be deleted.")
     assert out["none"] == ["No transcript is kept on this computer.", True]
+
+
+def test_however_the_setting_goes_off_what_was_kept_goes(room, home):
+    """A restored project or a changed settings file never uses the switch."""
+    cfg = {"keep_transcripts": True}
+    room.reader.kept.on = lambda: cfg["keep_transcripts"]
+    w = SimpleNamespace(_speech=None, _transcripts=room.reader, held_items=lambda: room.films)
+    portal_transcript.watch(w)
+    read(room, room.films[0], "one")
+    settle(lambda: len(texts(home)) == 1)
+    cfg["keep_transcripts"] = False
+    portal_transcript.watch(w)
+    settle(lambda: not home.exists())
+    assert shown(room, room.films[0]) == ["one"]  # as with the setting off: until the film leaves
+    cfg["keep_transcripts"] = True
+    portal_transcript.watch(w)
+    settle(lambda: len(texts(home)) == 1)
+    cfg["keep_transcripts"] = False
+    portal_transcript.watch(w)
+    settle(lambda: not home.exists())
+
+
+@pytest.mark.parametrize("found_by", ["start", "film", "writing"])
+def test_texts_without_their_key_go(room, home, found_by):
+    a = room.films[0]
+    room.reader.keep([a])
+    read(room, a, "one")
+    settle(lambda: len(texts(home)) == 1)
+    (home / "key").unlink()
+    if found_by == "writing":
+        transcript_track.correct(transcript_track.find(a).session, 0, "ONE")
+        room.reader.keep([a])
+        settle(lambda: [row["cues"][0]["text"] for row in texts(home)] == ["ONE"])  # and not the old one beside it
+    else:
+        room.again()
+        room.reader.restore(room.films) if found_by == "start" else room.reader.keep([a])
+        settle(lambda: not home.exists())
+    assert transcript_kept.count() == len(texts(home)) and all(row["seen"] for row in texts(home))
+
+
+def test_what_cannot_be_deleted_is_told_unreadable_and_deleted_at_the_next_start(room, home, monkeypatch):
+    room.reader.keep(room.films)
+    for film in room.films:
+        read(room, film, "words")
+    settle(lambda: len(texts(home)) == 3 and not room.reader.kept._working)
+    held, unlink, asked = sorted(home.glob("*.json"))[0], Path.unlink, []
+
+    def refuse(path, **how):
+        if path.parent == home:
+            asked.append(path.name)
+        if path == held:
+            raise PermissionError(errno.EACCES, "in use")
+        unlink(path, **how)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    for film in room.films:  # one at a time: only the one that is still there is complained about
+        if held.name.startswith(room.reader.kept._name(film)):
+            with pytest.raises(PortalRequestError) as refused:
+                room.reader.forget(film)
+            assert str(refused.value) == transcript_queue.NOT_DELETED
+    assert texts(home) and len(texts(home)) == 3
+    asked.clear()
+    w = SimpleNamespace(speech=SimpleNamespace(stop=lambda **_how: None), transcripts=room.reader)
+    assert portal_transcript.apply(w, {"op": "forget_all", "_portal_host": True})["_answer"]() == {"count": 1, "stuck": 1}
+    assert asked[0] == "key" and list(home.iterdir()) == [held]  # the others are gone, and so is the key
+    monkeypatch.setattr(Path, "unlink", unlink)
+    room.again()
+    room.reader.restore(room.films)
+    assert not home.exists() and room.reader.kept.stuck == 0

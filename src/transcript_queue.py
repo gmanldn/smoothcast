@@ -41,6 +41,7 @@ MEMORY = "It goes on when this computer has more free memory."
 NO_FILE = "This film is not a file on the SmoothCast computer, so it cannot be transcribed."
 NOT_READ = "This film's soundtracks could not be read."
 STOPPED = "Speech recognition stopped before the end of the film. Start it again."
+NOT_DELETED = "This transcript could not be deleted from the disk. Try again, or delete all kept transcripts in Settings."
 YOUTUBE_WAITS = "A YouTube video brings its own captions. Play it to read them here."
 FULL = f"At most {MAX_JOBS} films can wait for a transcript."
 
@@ -162,15 +163,19 @@ class Reader:
 
     def forget(self, film: str) -> None:
         """Delete a film's transcript everywhere, one under way included."""
+        self._drop(film)
+        if not self.kept.forget(film):
+            raise PortalRequestError(500, NOT_DELETED)
+
+    def _drop(self, film: str) -> None:
         self.cancel(film)
         for text in transcript_track.texts():
             if text.film == film:
                 transcript_track.drop(text)
-        self.kept.forget(film)
 
     def forget_all(self) -> None:
         for film in {*(job.film for job in list(self._jobs)), *(text.film for text in transcript_track.texts())}:
-            self.forget(film)
+            self._drop(film)
         self.kept.purge()
 
     def keep(self, films: Iterable[str]) -> None:

@@ -40,6 +40,8 @@ def _current_item(w, engine) -> str | None:
 def watch(w) -> None:
     """Every status publish: a Stop, another film or a new cast ends the work for the old one."""
     engine, reader = w._speech, getattr(w, "_transcripts", None)
+    if reader is None and getattr(w, "transcripts_wanted", bool)():
+        reader = w.transcripts
     if reader is not None:  # the engine's own film too: a restart looks idle for a moment
         reader.keep([*w.held_items(), *([engine.item] if engine is not None else [])])
     if engine is None:
@@ -150,7 +152,7 @@ def _kept(w, engine, op: str) -> dict:
         if op == "forget_all":
             engine.stop(discard=True)
             w.transcripts.forget_all()
-        return {"count": transcript_kept.count()}
+        return {"count": transcript_kept.count(), "stuck": w.transcripts.kept.stuck}
     return {"_answer": answer}
 
 
