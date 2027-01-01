@@ -69,6 +69,27 @@ def raw():
 print(json.dumps({"caps": caps, "raw": raw(), "netns": libc.unshare(0x40000000) == 0,
                   "userns": libc.unshare(0x10000000) == 0, "env": dict(os.environ)}))
 """
+# As root: becomes an ordinary user in a new user namespace that maps root and that user.
+INSIDE = """import ctypes, os, sys
+uid, gid, *command = sys.argv[1:]
+ready, go = os.pipe(), os.pipe()
+child = os.fork()
+if child == 0:
+    if ctypes.CDLL(None).unshare(0x10000000):
+        os._exit(3)
+    os.write(ready[1], b"1")
+    os.read(go[0], 1)
+    os.setgroups([])
+    os.setresgid(*[int(gid)] * 3)
+    os.setresuid(*[int(uid)] * 3)
+    os.execv(command[0], command)
+os.read(ready[0], 1)
+for name in ("uid_map", "gid_map"):
+    with open(f"/proc/{child}/{name}", "w") as out:
+        out.write("0 0 65536")
+os.write(go[1], b"1")
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]))
+"""
 # Tries to reach this computer's own listener for a while, then says that it ran.
 REACH = """import socket, time
 for _ in range(4):
@@ -128,7 +149,10 @@ def intrusions(pid: int) -> list[str]:
             pass
     if libc.ptrace(0x4206, pid, None, None) == 0:  # PTRACE_SEIZE: attaches without stopping
         worked.append("ptrace")
-    handle = os.pidfd_open(pid)
+    try:
+        handle = os.pidfd_open(pid)
+    except ProcessLookupError:
+        return worked  # it ended by itself
     for kind, flag in (("user", 0x10000000), ("net", 0x40000000)):
         child = os.fork()  # a joined namespace must not stay with this test
         if child == 0:
@@ -333,7 +357,7 @@ class Attacks:
                 path.write_text(MARKER % str(seen), encoding="ascii")
             planted[-1].write_text("import usercustomize\n", encoding="ascii")
             for args, name in ((("-S", "-c", "import json"), "loaded-json"), (("-c", "pass"), "loaded-usercustomize")):
-                subprocess.run([PYTHON, *args], cwd=folder, capture_output=True, timeout=30, check=False)
+                subprocess.run([PYTHON, "-B", *args], cwd=folder, capture_output=True, timeout=30, check=False)
                 need(any(found.startswith(name) for found in loaded()), f"the markers do not work: {name}")
                 clear()
             for mode in ("http", "peer"):
@@ -348,7 +372,7 @@ class Attacks:
             for path in planted:
                 path.unlink(missing_ok=True)
             if made:
-                packages.rmdir()
+                shutil.rmtree(packages, ignore_errors=True)
 
     def inherited_files_closed(self) -> None:
         secret = self.work / "secret"
@@ -426,8 +450,7 @@ class Attacks:
         nested = self.helper("peer", CURL, "--version", prefix=("unshare", "--user"))
         self.refused(nested, NO_RIGHTS, "another namespace")
         # Root can make a namespace where the installed rights still count; the helper must notice.
-        inside = ("sudo", "unshare", "--user", "--map-users", "0,0,65536", "--map-groups", "0,0,65536", "setpriv",
-                  "--reuid", str(os.getuid()), "--regid", str(os.getgid()), "--clear-groups")
+        inside = ("sudo", PYTHON, "-I", "-c", INSIDE, str(os.getuid()), str(os.getgid()))
         self.refused(self.helper("peer", CURL, "--version", prefix=inside), "already inside another namespace", "inside")
 
     def odd_start_folders(self) -> None:
@@ -615,12 +638,15 @@ class Attacks:
 
     def execute(self, names=ATTACKS) -> tuple[dict, dict]:
         steps, details = {}, {}
+        seconds = self.facts.setdefault("seconds", {})
         for name in names:
+            started = time.monotonic()
             try:
                 getattr(self, name)()
                 steps[name] = "pass"
             except Exception as exc:  # noqa: BLE001 - one broken check must not hide the others
                 steps[name], details[name] = "fail", f"{type(exc).__name__}: {exc}"
+            seconds[name] = round(time.monotonic() - started, 1)
         return steps, details
 
 
@@ -633,7 +659,9 @@ class Qualification(LinkWorker):
         self.swarm: dict[str, object] = {}
 
     def authorised_swarm_acquisition(self) -> None:
+        started = time.monotonic()
         self.swarm = controlled_swarm.acquire(APP, self.work)
+        self.swarm["seconds"] = round(time.monotonic() - started, 1)
 
     def qualified(self, mode: str, engines: tuple[str, ...]) -> None:
         super().qualified(mode, engines)
