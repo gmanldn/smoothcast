@@ -264,7 +264,6 @@ def ffmpeg_command(ffmpeg: str, path: str, kind: str, start: float, early: float
     return command
 
 
-_REST = 4.0                   # seconds between two tries when the converter died
 converting: set[int] = set()  # the encoders at work for a browser, by process
 
 
@@ -272,11 +271,10 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
                     start: float, mime: str, *,
                     write_headers: Callable[[int, dict], None],
                     head: bool = False,
-                    popen: Callable[..., subprocess.Popen] = subprocess.Popen) -> float:
+                    popen: Callable[..., subprocess.Popen] = subprocess.Popen) -> str:
     """Stream FFmpeg output; the child never outlives the client connection.
 
-    The answer is 0 once the film is done or its viewer left. Otherwise the program died or the film's server was
-    lost, which looks just like the end to the viewer: then it is how many seconds to wait between tries to go on."""
+    "died" when the program broke off, "lost" when the film's server went: both look like the film's end to the viewer."""
     ffmpeg = ffmpeg_path()
     if ffmpeg is None:
         raise MediaError(503, "The host cannot convert media (FFmpeg is missing)")
@@ -287,7 +285,7 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
         file.close()
     if head:
         write_headers(200, {"Content-Type": mime})
-        return 0.0
+        return ""
     # Unknown total length, so no Content-Length: the connection closes at end.
     headers = {"Content-Type": mime, "X-Accel-Buffering": "no"}
     away = portal_server_films.ffmpeg_source(handler, path) if server_films.parts(path) else nullcontext((None, bool))
@@ -315,14 +313,12 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
                 try:
                     handler.wfile.write(chunk)
                 except OSError:
-                    return 0.0
+                    return ""
                 sent.add(len(chunk))
                 chunk = proc.stdout.read(CHUNK)
-            if watch.cancelled:
-                return 0.0
-            return portal_server_films.rest() if lost() else _REST if proc.wait(timeout=5) else 0.0
+            return "" if watch.cancelled else "lost" if lost() else "died" if proc.wait(timeout=5) else ""
         except subprocess.TimeoutExpired:
-            return 0.0
+            return ""
         finally:
             watch.cancel()
             converting.discard(getattr(proc, "pid", 0))

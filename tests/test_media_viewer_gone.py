@@ -78,17 +78,17 @@ def test_a_viewer_who_only_waits_keeps_the_conversion_and_the_next_one_is_refuse
     assert len(room.programs) == 1 and room.programs[0].poll() is None
 
 
-@pytest.mark.parametrize(("program", "broke_off"), [("", False), ("raise SystemExit(1)", True)])
-def test_a_conversion_that_broke_off_is_told_from_one_that_is_done(room, monkeypatch, program, broke_off):
+@pytest.mark.parametrize(("program", "answer"), [("", ""), ("raise SystemExit(1)", "died")])
+def test_a_conversion_that_broke_off_is_told_from_one_that_is_done(room, monkeypatch, program, answer):
     monkeypatch.setitem(globals(), "SLOW", "import sys; sys.stdout.buffer.write(b'film'); sys.stdout.flush(); " + program)
     browser, _said = room.watch()
     browser.settimeout(20)
     assert browser.recv(4) == b"film" and browser.recv(4) == b""
-    assert until(lambda: [bool(rest) for rest in room.answers] == [broke_off])
+    assert until(lambda: room.answers == [answer])
 
 
 def test_a_viewer_who_left_is_not_a_conversion_that_broke_off(room):
     browser, _said = room.watch()
     assert browser.recv(4) == b"film"
     browser.close()
-    assert until(lambda: room.answers == [0])
+    assert until(lambda: room.answers == [""])

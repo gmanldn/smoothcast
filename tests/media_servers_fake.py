@@ -3,6 +3,7 @@
 ``tests/data/media_servers_recorded.json`` holds those answers. What is made up here is only which
 one comes next: the app reports the film once told to play it, and pauses when told to.
 """
+import copy
 import json
 import socket
 import threading
@@ -19,7 +20,7 @@ JPEG = b"\xff\xd8\xff\xe0" + b"picture" * 20
 class FakeServer:
     ROOM_READS, ROOM_TELLS = "/Videos/", "/Sessions/Playing"
     def __init__(self, kind="jellyfin", host="127.0.0.1"):
-        self.said, self.kind = RECORDED[kind], kind
+        self.said, self.kind = copy.deepcopy(RECORDED[kind]), kind      # a test may change what this one says
         self.asked = []                         # (method, path, query, headers, body)
         self.state, self.code_typed, self.signed_out = "idle", False, False
         self.odd = None                         # a function that answers in place of the recording

@@ -4,9 +4,11 @@ from __future__ import annotations
 import portal_local_preview_http
 import portal_media
 import portal_screens
+import portal_server_films
 import server_films
 
 STREAM_TIMEOUT = 60.0
+_REST = 4.0                 # seconds between two tries to go on with a film whose converter died
 
 
 def media_headers(handler):
@@ -66,8 +68,9 @@ def send(handler, item: str, info: dict, query: dict, local: bool, head: bool) -
             mime = "video/mp4" if kind == "video" else "audio/mp4"
             screens, viewer = handler.server.screens, handler.server._session_key(handler._cookie_token() or "")
             conversion = None if head else screens.converting(viewer, item)
-            rest = portal_media.serve_transcode(handler, path, kind, start, mime, write_headers=write_headers, head=head)
-            if rest:
+            broke = portal_media.serve_transcode(handler, path, kind, start, mime, write_headers=write_headers, head=head)
+            if broke:
+                rest = portal_server_films.rest() if broke == "lost" else _REST
                 screens.broke(conversion, rest, _length(handler, path))    # the viewer's connection closes only after this
             return
         mime = portal_screens.direct_mime(suffix)
