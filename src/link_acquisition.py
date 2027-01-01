@@ -3041,7 +3041,8 @@ class LinkJobs:
                         self._change(job, stage="cancelled", error=guest_messages.ACCESS_REMOVED)
             self._save()
 
-    def close(self):
+    def close(self, *, wait: float = 0.0) -> None:
+        """Stop everything. ``wait``: seconds a running download may take to clear up, for a process about to exit."""
         with self._lock:
             self._closed = True
             if self._worker_scope is not None:
@@ -3051,7 +3052,8 @@ class LinkJobs:
             for job in self._jobs.values():
                 if job.stage not in TERMINAL | {"queueing", "blocked"}:  # blocked rows are kept
                     # A user's Cancel or a revoke already set the event: those stay plain cancels.
-                    job.interrupted = not job.cancel.is_set()
+                    # So did an earlier close(): the daemon closes the room's links, then its server.
+                    job.interrupted = job.interrupted or not job.cancel.is_set()
                     job.cancel.set()
                     if job.stage == "pending":
                         self._change(job, stage="cancelled",
@@ -3062,6 +3064,9 @@ class LinkJobs:
                 self._worker_scope = None
                 self._worker_started = False
                 self._release_journal()
+            worker = self._worker
+        if wait and worker is not None:
+            worker.join(wait)  # it ends the tool, records why it stopped and removes the part-file
 
 
 def peer_engine_preflight(provider) -> str:
