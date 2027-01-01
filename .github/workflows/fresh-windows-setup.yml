@@ -3,8 +3,6 @@ name: Fresh Windows setup
 # Installs from source on a Windows runner as a person would, with a new MSYS2. The weekly run
 # notices when MSYS2 or its packages change under us.
 on:
-  push:
-    branches: ['sc/issue-10734-*']  # temporary: one run for each fix
   pull_request:
     paths:
       - 'setup/bootstrap.py'
@@ -29,9 +27,13 @@ concurrency:
 
 jobs:
   tests:
-    name: Setup and launcher tests / Windows
-    runs-on: windows-2025
+    name: Setup and launcher tests / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -42,7 +44,7 @@ jobs:
           python -m pytest -q --timeout=120 tests/test_windows_fresh_setup.py tests/test_setup_bootstrap.py
           tests/test_setup_defensive_580.py tests/test_setup_rollback.py tests/test_msys2_download_isolation.py
           tests/test_daemon_launch.py tests/test_daemon_foreground.py tests/test_ipc_platform.py
-          tests/test_core_process_portability.py
+          tests/test_core_process_portability.py tests/test_daemon_default_launch.py
   install:
     name: Install, start and open / Windows
     runs-on: windows-2025
