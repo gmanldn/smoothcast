@@ -205,8 +205,11 @@ def _list(handler) -> None:
 def _tv_codes(handler) -> None:
     """Whether Jellyfin apps can sign in here, and which TVs show a code. Never the codes."""
     apps = handler.server.tv_apps
-    handler._send(200, {"ok": True, "on": apps is not None,
-                        "waiting": apps.sessions.quick_connect.pending() if apps is not None else []})
+    if apps is None:
+        handler._send(200, {"ok": True, "on": False, "waiting": []})
+        return
+    handler._send(200, {"ok": True, "on": True, "waiting": apps.sessions.quick_connect.pending(),
+                        "address": apps.address_for(handler.client_address[0])})
 
 
 def _tv_code(handler) -> None:
