@@ -1,0 +1,56 @@
+name: Fresh Windows setup
+
+# Installs from source on a Windows runner as a person would, with a new MSYS2. The weekly run
+# notices when MSYS2 or its packages change under us.
+on:
+  push:
+    branches: ['sc/issue-10734-*']  # temporary: one run for each fix
+  pull_request:
+    paths:
+      - 'setup/bootstrap.py'
+      - 'src/daemon_launch.py'
+      - 'src/daemon_service.py'
+      - 'src/ipc_platform.py'
+      - 'scripts/ci/fresh_windows_setup.py'
+      - 'tests/test_windows_fresh_setup.py'
+      - '.github/workflows/fresh-windows-setup.yml'
+  schedule:
+    - cron: '41 5 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fresh-windows-setup-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Setup and launcher tests / Windows
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install 'pytest>=8,<10' pytest-timeout -e .
+      - run: >-
+          python -m pytest -q --timeout=120 tests/test_windows_fresh_setup.py tests/test_setup_bootstrap.py
+          tests/test_setup_defensive_580.py tests/test_setup_rollback.py tests/test_msys2_download_isolation.py
+          tests/test_daemon_launch.py tests/test_daemon_foreground.py tests/test_ipc_platform.py
+  install:
+    name: Install, start and open / Windows
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Set up from nothing, start and open the page
+        shell: pwsh
+        env:
+          MSYS2_ROOT: 'C:\sc-fresh-msys64'
+        run: python scripts/ci/fresh_windows_setup.py
