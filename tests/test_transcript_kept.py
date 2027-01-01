@@ -61,6 +61,7 @@ def room(desk, home, tmp_path):  # noqa: F811
     yield desk
     for reader in made:
         reader._scope.cancel()
+    settle(lambda: not any(reader.kept._working for reader in made))  # or it writes into the next test's folder
 
 
 def texts(home):
@@ -406,7 +407,7 @@ def test_texts_without_their_key_go(room, home, found_by):
     a = room.films[0]
     room.reader.keep([a])
     read(room, a, "one")
-    settle(lambda: len(texts(home)) == 1)
+    settle(lambda: len(texts(home)) == 1 and not room.reader.kept._working)
     (home / "key").unlink()
     if found_by == "writing":
         transcript_track.correct(transcript_track.find(a).session, 0, "ONE")
