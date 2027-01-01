@@ -611,10 +611,15 @@ function trackPlayhead(s,local){
     playheadHold=null;
   }
   // Small corrections while playing glide over 600 ms instead of jumping (drift correction).
-  const off=!local&&prev&&shown!==null&&s.state==="PLAYING"&&prev.s.state==="PLAYING"&&s.title===prev.s.title&&Math.abs(shown-next)<=1.5?shown-next:0;
+  const duration=Number(s.duration)||0;
+  const sameTimeline=prev&&typeof s.session_id==="string"&&s.session_id.length>0&&
+    s.session_id===prev.s.session_id&&s.title===prev.s.title&&s.receiver===prev.s.receiver&&
+    s.external_view===prev.s.external_view&&s.external_app===prev.s.external_app&&s.duration===prev.s.duration;
+  const awayFromEnd=duration<=0||(shown<duration&&projectPosition(s,age,600)<duration);
+  const off=!local&&sameTimeline&&shown!==null&&s.state==="PLAYING"&&prev.s.state==="PLAYING"&&
+    awayFromEnd&&Math.abs(shown-next)<=1.5?shown-next:0;
   playhead={s,age,at:now,off};
   paintedAt=-1;paintPlayhead();
-  const duration=Number(s.duration)||0;
   if(s.state!=="PLAYING"||document.hidden||!csrf||stalePage||(duration>0&&paintedAt>=duration))stopPlayhead();
   else schedulePlayhead();
 }
