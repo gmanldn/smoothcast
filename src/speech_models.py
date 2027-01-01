@@ -54,7 +54,7 @@ _TURBO = "Zoont/faster-whisper-large-v3-turbo-int8-ct2", "846f74797293e5f605d509
 _SMALL = "Systran/faster-whisper-small", "536b0662742c02347bc0e980a01041f333bce120"
 LARGER = {
     "small": Larger(
-        "more accurate", "twice",
+        "more accurate", "two to four times",
         Model("Whisper small", "speech to text, more accurate than base, slower", 486_212_372, "MIT",
               "opensource.org/license/mit", "huggingface.co/Systran/faster-whisper-small",
               "made by OpenAI, converted by Systran"),

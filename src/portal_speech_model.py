@@ -44,7 +44,7 @@ function readWith(model){return MODELS[model]?" Read with the "+MODELS[model]+" 
 function drawModel(host){
   const mine=host&&cues.length&&!info.youtube;
   get("transcriptAdvice").textContent=mine&&info.better===""&&info.language&&info.language!=="en"
-    ?"The more accurate speech models make far fewer mistakes in "+languageName(info.language)+". You can choose one in Settings, under Sound and subtitles.":"";
+    ?"The more accurate speech models make fewer mistakes in "+languageName(info.language)+". You can choose one in Settings, under Sound and subtitles.":"";
   get("transcriptBetter").hidden=!mine||info.state!=="finished"||!info.better||info.better===info.model;
   get("transcriptBetter").textContent="Transcribe again with the "+MODELS[info.better]+" model";
 }

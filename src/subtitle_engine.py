@@ -165,7 +165,7 @@ class SpeechEngine(speech_install.Installer):
             temp = tempfile.mkdtemp(prefix="sc-asr-")
             try:
                 child = self._popen([sys.executable, CHILD, f"--run={larger}" if larger else "--run", str(self._folder()), item,
-                                     f"{max(0.0, position):.3f}", ffmpeg, str(sound), *([LOWEST if self._keep else LOW, earlier.read_as if earlier else asked] if self._keep or asked else []), *(["joined"] if earlier else [])],
+                                     f"{max(0.0, position):.3f}", ffmpeg, str(sound), *([LOWEST if self._keep else LOW, (earlier.read_as if earlier else asked).partition("-")[0]] if self._keep or asked else []), *(["joined"] if earlier else [])],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=errors, text=True, **_priority(self._keep),
                                     env={**os.environ, "TMPDIR": temp, "TEMP": temp, "TMP": temp})
@@ -211,6 +211,8 @@ class SpeechEngine(speech_install.Installer):
                     if "model" in row and self._text is not None:
                         self._text.model = str(row["model"])
                     if "cue" in row:
+                        if row["cue"].get("language") == "zh" and self._text is not None:
+                            self._text.one_script(row["cue"])
                         if row["cue"].get("speaker") is not None:
                             row["cue"]["speaker"] += self._voices
                         session.accept(session.source_id, session.generation, subtitle_asr.Cue(**row["cue"]))

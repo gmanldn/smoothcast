@@ -1107,8 +1107,8 @@
             "type": "integer"
           },
           "language": {
-            "description": "start_full: the language spoken, \"\" to recognise it",
-            "maxLength": 3,
+            "description": "start_full: the language spoken, \"\" to recognise it; zh-Hans and zh-Hant also say how Chinese is written",
+            "maxLength": 7,
             "type": "string"
           },
           "line": {

@@ -180,13 +180,14 @@ function estimateText(){
 let picked=null,spoken=null,offered="",told=false;
 const otherLanguage=()=>spoken!==null&&spoken!==(info.asked||"");
 const otherSound=()=>picked!==null&&picked!==info.sound||otherLanguage();
-const languageName=code=>{try{return new Intl.DisplayNames(["en"],{type:"language"}).of(code==="jw"?"jv":code)}catch{return code}};
+const languageName=code=>{if(written[code])return written[code];try{return new Intl.DisplayNames(["en"],{type:"language"}).of(code==="jw"?"jv":code)}catch{return code}};
+const written={"zh-Hans":"Chinese, simplified","zh-Hant":"Chinese, traditional"};
 const languages="__LANGUAGES__".split(" ").map(code=>[code,languageName(code)]).sort((a,b)=>a[1].localeCompare(b[1]));
 function drawLanguage(host){
   const select=get("transcriptLanguage");
   get("transcriptLanguageRow").hidden=!host||Boolean(info.youtube)||["missing","unavailable","installing"].includes(info.state);
   if(!drawLanguage.done){drawLanguage.done=true;select.append(...[["","Recognise it"],...languages].map(([code,name])=>{const o=el("option",name);o.value=code;return o}))}
-  if(spoken===null)select.value=info.asked||"";
+  if(spoken===null){const now=info.asked||"";if(now==="zh"&&!select.plain){select.plain=true;const o=el("option",languageName(now));o.value=now;select.append(o)}select.value=now}
   get("transcriptOneLanguage").hidden=!info.language||!cues.length||Boolean(info.asked);
   get("transcriptSpoken").textContent=info.language&&cues.length?"Language: "+languageName(info.language)+(info.asked?", chosen by the host.":", recognised.")+readWith(info.model):"";drawModel(host);
 }
@@ -333,7 +334,7 @@ setInterval(()=>{
   if(!get("playback")?.dataset?.stale){const open=get("transcriptOpen");open.hidden=!casting()&&(film!==""||!cues.length);open.disabled=false}
   return poll();
 },1000);
-})();""".replace("__FIX__", FIX_JS).replace("__MODEL__", portal_speech_model.TRANSCRIPT_JS).replace("__COLOURS__", str(len(SPEAKER_COLOURS))).replace("__LANGUAGES__", " ".join(transcript_words.LANGUAGES)).replace("__SC_SPEECH_SIZE__", speech_models.SUMMARY).replace(
+})();""".replace("__FIX__", FIX_JS).replace("__MODEL__", portal_speech_model.TRANSCRIPT_JS).replace("__COLOURS__", str(len(SPEAKER_COLOURS))).replace("__LANGUAGES__", " ".join((*(code for code in transcript_words.LANGUAGES if code != "zh"), *transcript_words.WRITTEN))).replace("__SC_SPEECH_SIZE__", speech_models.SUMMARY).replace(
     "__SC_SPEECH_UPGRADE__", speech_models.UPGRADE).replace("__SC_INSTALL_TEXT__", speech_models.INSTALL_TEXT)
 
 DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeading">

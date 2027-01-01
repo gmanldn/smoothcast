@@ -19,8 +19,9 @@ import error_log
 import subtitle_lines
 
 NO_LINES = 60.0  # seconds with hardly a line before a chosen language is doubted
-# Characters for each second of speech. Seven recordings in the right language had 3.8 (Chinese) to 16.5,
-# seven in a wrong one 0 to 11; this finds five of those and none of the right ones.
+# Characters for each second of speech; a Chinese or Japanese one says more and counts twice. 120 readings in the
+# right language, with the three models, had 4.2 or more for each second of the whole recording. Of fourteen in a
+# wrong one, with the standard model, twelve had fewer than 3.
 HARDLY = 3.0
 ENOUGH = 30.0  # seconds of speech, before a few lines say anything
 LINE = 42       # characters of a subtitle line; the usual measure for Latin writing
@@ -54,8 +55,17 @@ class Text:
     def doubt(self) -> bool:
         """Read as a language somebody chose, and next to nothing comes of what is said."""
         cues = list(self.session.cues)
-        few = sum(len(cue.text) for cue in cues) < HARDLY * self.heard and self.heard >= (ENOUGH if cues else 0.1)
+        said = sum(2 if ord(char) >= 0x2E80 else 1 for cue in cues for char in cue.text)
+        few = said < HARDLY * self.heard and self.heard >= (ENOUGH if cues else 0.1)
         return bool(self.asked and few and (self.finished or time.monotonic() - self.began > NO_LINES))
+
+    def one_script(self, cue: dict[str, Any]) -> None:
+        """Chinese the way somebody chose, else as the first line that shows a way of writing."""
+        import chinese_script  # first use: only a Chinese film needs the tables
+        wanted = self.asked if "-" in self.asked else next(
+            filter(None, (chinese_script.script(text) for text in (*(line.text for line in self.session.cues), cue["text"]))), "")
+        if wanted:
+            chinese_script.unify(cue, wanted)
 
     def go_on(self, earlier: "Text", at: float) -> int:
         """Take over what was read up to ``at``; returns the first free number for a voice, which is not

@@ -312,7 +312,7 @@ def test_the_transcript_proposes_the_larger_model_and_offers_to_read_again():
     first, rest = _PEOPLE.split("  const out={", 1)
     assert rest
     out = node(f"const SCRIPT={json.dumps(portal_transcript_view._SCRIPT)};\n{first}{steps}")
-    assert out["german"] == ["The more accurate speech models make far fewer mistakes in German. You can choose one in Settings, under Sound and subtitles.", False]
+    assert out["german"] == ["The more accurate speech models make fewer mistakes in German. You can choose one in Settings, under Sound and subtitles.", False]
     assert out["english"] == ["", False] and out["chosen"] == ["", True] and out["guest"] == ["", False]
     assert out["asks"] is True and out["offer"] == "Transcribe again with the more accurate model" and out["again"] == {"op": "start_full", "again": True, "sound": 0, "film": "film-1"}
     assert out["done"] == ["", False, "Language: German, recognised. Read with the more accurate speech model."]

@@ -143,6 +143,7 @@ py-modules = [
     "catalogue_routes",
     "cec_control",
     "chapters",
+    "chinese_script",
     "chrome_ingress_session",
     "chrome_mesh_readiness",
     "cli",
@@ -1007,7 +1008,7 @@ py-modules = [
 "" = "src"
 
 [tool.setuptools.package-data]
-smoothcast_assets = ["local.cast-control.png"]
+smoothcast_assets = ["local.cast-control.png", "OpenCC-LICENSE.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

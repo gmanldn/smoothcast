@@ -514,7 +514,7 @@ SCHEMAS = {
         "film": {"type": "string", "maxLength": 64, "description": "cues, correct, start_full and stop: a queue item's id, for its transcript instead of the one of what is playing"},
         "cast_session": {"type": "integer", "description": "required by start_full of what is playing: the cast the host reviewed"},
         "sound": {"type": "integer", "minimum": 0, "description": "start_full: the soundtrack to read; without it, the one the TV plays"},
-        "language": {"type": "string", "maxLength": 3, "description": "start_full: the language spoken, \"\" to recognise it"},
+        "language": {"type": "string", "maxLength": 7, "description": "start_full: the language spoken, \"\" to recognise it; zh-Hans and zh-Hant also say how Chinese is written"},
         "line": {"type": "integer", "minimum": 0, "description": "correct: which line of the transcript token, in arrival order"},
         "text": {"type": "string", "maxLength": 500, "description": "correct: its words; none remove the line"},
         "fixes": {"type": "integer", "minimum": 0, "description": "cues: corrections already read"},
