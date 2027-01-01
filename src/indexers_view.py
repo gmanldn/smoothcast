@@ -38,7 +38,7 @@ SECTION_HTML = """
 </div>
 <div class="source-field">
 <label for="indexerKey">API key</label>
-<p id="indexerKeyHelp" class="field-hint"><span data-indexer-kind="prowlarr">A long code of letters and numbers. In Prowlarr, open Settings, then General, and copy the box called API Key. Example: <code>0123456789abcdef0123456789abcdef</code></span><span data-indexer-kind="other" hidden>A long code of letters and numbers from the app. Example: <code>0123456789abcdef0123456789abcdef</code></span></p>
+<p id="indexerKeyHelp" class="field-hint"><span data-indexer-kind="prowlarr">A long code of letters and numbers. In Prowlarr, open Settings, then General, and copy the box called API Key. Example: <code>a1b2c3d4e5f60718293a4b5c6d7e8f90</code></span><span data-indexer-kind="other" hidden>A long code of letters and numbers from the app. Example: <code>a1b2c3d4e5f60718293a4b5c6d7e8f90</code></span></p>
 <input id="indexerKey" type="password" maxlength="256" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="indexerKeyHelp indexerKeyNote" title="Why use it: the app only answers requests that carry its key.">
 <p id="indexerKeyNote" class="field-hint">The key stays on this computer. It is not shown again, and guests never see it or the address.</p>
 </div>
