@@ -296,13 +296,18 @@ class Title:
         return f"{self.name} ({self.year})" if self.year else self.name
 
 
-def parse_titles(raw: bytes, kind: str) -> list[Title]:
+def _answer_list(raw: bytes, key: str, kind: str) -> list:
     try:
-        metas = json.loads(raw.decode("utf-8")).get("metas")
-    except (ValueError, AttributeError, RecursionError):
-        raise ValueError("The addon's title answer could not be read.") from None
-    if not isinstance(metas, list):
-        raise ValueError("The addon's title answer could not be read.")
+        reply = json.loads(raw.decode("utf-8"))
+        if isinstance(reply, dict) and "error" not in reply and isinstance(reply.get(key), list):
+            return reply[key]
+    except (ValueError, RecursionError):
+        pass
+    raise ValueError(f"The addon's {kind} answer could not be read.")
+
+
+def parse_titles(raw: bytes, kind: str) -> list[Title]:
+    metas = _answer_list(raw, "metas", "title")
     found = []
     for meta in metas[:50]:
         if not isinstance(meta, dict):
@@ -349,12 +354,7 @@ def _stream_row(stream: object, title: Title, addon: str) -> tuple[dict, dict] |
 
 
 def parse_streams(raw: bytes, title: Title, addon: str) -> list[tuple[dict, dict]]:
-    try:
-        streams = json.loads(raw.decode("utf-8")).get("streams")
-    except (ValueError, AttributeError, RecursionError):
-        raise ValueError("The addon's stream answer could not be read.") from None
-    if not isinstance(streams, list):
-        raise ValueError("The addon's stream answer could not be read.")
+    streams = _answer_list(raw, "streams", "stream")
     rows = map(lambda stream: _stream_row(stream, title, addon), streams[:500])
     return [row for row in rows if row is not None]
 
