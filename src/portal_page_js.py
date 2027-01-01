@@ -5275,7 +5275,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       bar.append(text,add,cast,clear);out.after(bar);pickBar={bar,text,add,cast};
     }
     pickBar.bar.hidden=!n;pickBar.text.textContent=n+" selected:";
-    pickBar.add.disabled=pickBar.cast.disabled=linkCapabilities.magnet===false;
+    pickBar.cast.disabled=linkCapabilities.magnet===false;
+    pickBar.add.disabled=pickBar.cast.disabled&&!linkWaitsForWorker("magnet");
   }
   // No stream addon is a setup step, not a failed search: the host gets the way there.
   function needsStreamAddon(message){return String(message||"").startsWith("No addon that lists torrents is installed")}
@@ -5475,16 +5476,21 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         const receipt=await post("/api/link-jobs",{url:"magnet:?xt=urn:btih:"+result.id,
           request_id:intent?"c-"+request_id:request_id,...(intent?{cast_when_ready:intent}:{})});
         if(alive()){
-          add.textContent="Download requested";cast.disabled=Boolean(intent);
+          const waits=linkCapabilities.magnet===false&&linkWaitsForWorker("magnet");
+          add.textContent=waits?"Waiting in Up Next":"Download requested";cast.disabled=Boolean(intent)||waits;
           status.textContent=intent&&!intent.rank?"Download requested; casts when ready if the TV is free.":receipt.message||"Download requested; follow Queue.";
         }
         void refresh();
-      }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;cast.disabled=false;add.textContent="Retry download"}}
+      }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;cast.disabled=linkCapabilities.magnet===false;add.textContent="Retry download"}}
     };
     add.addEventListener("click",()=>submit(null));
     cast.addEventListener("click",()=>castRows([submit]));
-    // #9117: with no qualified download worker these can only fail; Copy still works.
-    if(linkCapabilities.magnet===false){add.disabled=cast.disabled=true;add.title=cast.title="No download worker is available; copy the magnet instead."}
+    // #9117: with no qualified download worker Cast now can only fail; Copy still works.
+    if(linkCapabilities.magnet===false){
+      add.disabled=cast.disabled=true;add.title=cast.title="No download worker is available; copy the magnet instead.";
+      // #10581: where the host allows magnets, the server keeps the add as a waiting row.
+      if(linkWaitsForWorker("magnet")){add.disabled=false;add.title="Waits in Up Next until the download worker is ready."}
+    }
     if(!discoveryOnly)row.castNow=submit;
     const pick=document.createElement("input");pick.type="checkbox";pick.className="find-pick";
     pick.setAttribute("aria-label","Select "+(result.title||"Open media"));pick.addEventListener("change",()=>{pick.dataset.picked=pick.checked?String(++pickSeq):"";syncPicks()});
@@ -5965,7 +5971,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       const shown=out.querySelectorAll(".queue-item").length;
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
-      status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error&&!results.length?"No fresh results.":shown?shown+" magnet "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Make sure you may use what you pick.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
+      status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error&&!results.length?"No fresh results.":shown?shown+" magnet "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Make sure you may use what you pick.":linkWaitsForWorker("magnet")?"No download worker yet: what you add waits in Up Next. Make sure you may use what you pick.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       if(!shown&&magnetSetupNeeded)status.textContent=response.discovery_error+(magnetCoverageText?" "+magnetCoverageText:"");
       applyKind();

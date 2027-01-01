@@ -84,16 +84,16 @@ def test_retired_room_cannot_publish_after_replacement(monkeypatch, tmp_path):
     assert new.server.link_jobs is made[0]
 
 
-def test_failed_qualification_and_existing_jobs_do_not_create_writer(monkeypatch, tmp_path):
+def test_failed_qualification_still_opens_one_store_and_never_a_second_writer(monkeypatch, tmp_path):
     made = _fake_jobs(monkeypatch)
     room = _room(tmp_path, ready=False)
     service = portal_service.PortalService(lambda: room,
         search_prepare=lambda provider: (False, "failed"))
     service.start()
     room._runtime.work[0]()
-    assert not made
+    assert room.server.link_jobs is made[0]    # #10581: an allowed link can wait as a row
     existing = object()
     room.server.link_jobs = existing
     room.server.link_readiness_provider.search_available = lambda: True
     room._runtime.work[0]()
-    assert not made and room.server.link_jobs is existing
+    assert len(made) == 1 and room.server.link_jobs is existing

@@ -370,6 +370,9 @@ downloads until the existing add button is pressed. The file is reduced to its
 bare v1 infohash, so its trackers and webseeds are never used and metadata is
 fetched again exactly as for a pasted magnet.
 
+Find's **Add to queue** also works without a ready worker, as a waiting row, where
+the host allows magnets; **Cast now** does not.
+
 Available workers advertise `acquire-youtube-local` and/or
 `acquire-magnet-local` in existing mesh node capabilities. These mean the
 node can run the indicated local provider, not that it accepts remote jobs.

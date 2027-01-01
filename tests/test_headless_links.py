@@ -85,15 +85,41 @@ def test_ready_worker_gets_jobs_that_deliver_to_up_next_never_cast(tmp_path):
     assert server.link_jobs.capabilities() == {"youtube": False, "magnet": False}
 
 
-def test_no_worker_publishes_the_provider_but_no_jobs_and_skips_qualification_in_tests(tmp_path, monkeypatch):
+def test_no_worker_opens_the_store_so_a_link_waits_and_nothing_runs(tmp_path, monkeypatch):
     monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
     spawned = []
     server, attached = links(tmp_path, {"portal_link_youtube": True}, FakeProvider(("youtube",), ready=False),
                              spawn=lambda name, work: spawned.append(name))
     attached.attach()
-    assert server.link_readiness_provider is attached.provider
-    assert server.link_jobs is None
-    assert spawned == []
+    jobs = server.link_jobs
+    assert server.link_readiness_provider is attached.provider is jobs.provider
+    assert spawned == [] and jobs._worker is None and jobs._blocked_scope is None    # only a file was opened
+    try:
+        ident = jobs.submit("k" * 64, "https://youtu.be/abcdefghijk", "one")    # #10581: was a 503
+        (row,) = jobs.snapshot("k" * 64)
+        assert (row["id"], row["stage"]) == (ident, "blocked") and jobs._worker is None
+        with pytest.raises(link_acquisition.LinkError):    # a kind the host left off
+            jobs.submit("k" * 64, "magnet:?xt=urn:btih:" + "a" * 40, "two")
+    finally:
+        attached.close()
+
+
+def test_a_worker_installed_later_replaces_the_idle_one_even_before_it_can_download(tmp_path, monkeypatch):
+    """The store now exists from the start, so a refresh must still pick up new tools and search."""
+    monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
+    server, attached = links(tmp_path, {"portal_link_youtube": True}, FakeProvider(("youtube",), ready=False))
+    attached.attach()
+    try:
+        jobs, first = server.link_jobs, attached.provider
+        searching = FakeProvider(("youtube",), ready=False, search=True)
+        attached._factory = lambda kinds: searching
+        assert attached.refresh_readiness() == "search_only"
+        assert server.link_jobs is jobs and jobs.provider is server.link_readiness_provider is searching is not first
+        attached._factory = lambda kinds: FakeProvider(("youtube",), ready=False)    # nothing gained
+        attached.refresh_readiness()
+        assert jobs.provider is searching
+    finally:
+        attached.close()
 
 
 def test_search_qualification_runs_off_thread_then_publishes_jobs(tmp_path):
@@ -108,13 +134,14 @@ def test_search_qualification_runs_off_thread_then_publishes_jobs(tmp_path):
     server, attached = links(tmp_path, {"portal_link_youtube": True}, provider, prepare=prepare,
                              spawn=lambda name, work: spawned.append((name, work)), log=logged.append)
     attached.attach()
-    assert server.link_jobs is None and calls == []  # nothing ran on the serving thread
+    jobs = server.link_jobs
+    assert not jobs.search_available() and calls == []  # nothing ran on the serving thread
     [(name, work)] = spawned
     assert name == "room-search-qualification"
     work()
     assert calls == [provider]
     assert logged == ["SmoothCast external search: ready"]
-    assert server.link_jobs is not None and server.link_jobs.search_available() is True
+    assert server.link_jobs is jobs and jobs.search_available() is True
 
 
 def test_missing_download_tools_are_reported_at_each_start_and_search_still_starts(tmp_path, monkeypatch):
@@ -181,8 +208,9 @@ def test_failures_are_logged_and_never_reach_the_daemon(tmp_path):
     server, attached = links(tmp_path, {"portal_link_youtube": True}, FakeProvider(("youtube",), ready=False),
                              prepare=failing, spawn=lambda name, work: work(), log=logged.append)
     attached.attach()
-    assert server.link_jobs is None
+    assert not any(server.link_jobs.capabilities().values())    # links can wait; nothing is ready
     assert logged[-1] == "SmoothCast external search setup failed: OSError"
+    attached.close()
 
 
 def test_qualification_finishing_after_close_or_stop_publishes_nothing(tmp_path):
@@ -193,11 +221,16 @@ def test_qualification_finishing_after_close_or_stop_publishes_nothing(tmp_path)
                                  prepare=lambda p: (True, "ready"),
                                  spawn=lambda name, work: pending.append(work), log=lambda m: None)
         attached.attach()
+        before = server.link_jobs
         if stop == "close":
             attached.close()
         else:
             server.stopping.set()
         pending[0]()
+        assert server.link_jobs is before, stop    # never a second writer
+        attached.close()
+        server.link_jobs = None
+        attached._publish()
         assert server.link_jobs is None, stop
 
 
@@ -273,15 +306,13 @@ def test_successful_setup_rebinds_missing_worker_and_preserves_existing_jobs(tmp
         server, tmp_path, {"portal_link_youtube": True, "portal_link_magnet": False},
         provider_factory=factory)
     attached.attach()
-    assert server.link_jobs is None
-    original = server.link_readiness_provider
+    jobs, original = server.link_jobs, server.link_readiness_provider
     server.refresh_link_readiness()  # no qualification, still unavailable
-    assert server.link_jobs is None
+    assert server.link_jobs is jobs and not any(jobs.capabilities().values())
     ready[0] = True
     server.refresh_link_readiness()
     assert server.link_readiness_provider is not original
-    jobs = server.link_jobs
-    assert jobs.provider is server.link_readiness_provider
+    assert server.link_jobs is jobs and jobs.provider is server.link_readiness_provider
     assert jobs.capabilities() == {"youtube": True, "magnet": False}
     assert kinds_seen == [("youtube",)] * 3
     server.refresh_link_readiness()
