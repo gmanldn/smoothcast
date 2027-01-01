@@ -298,6 +298,7 @@ def test_pictures_of_the_settings_page(prowlarr_app, private, data_folder, monke
                 page.evaluate("""() => { for (const el of document.querySelectorAll('body *'))
                     if (['sticky', 'fixed'].includes(getComputedStyle(el).position)) el.style.position = 'static'; }""")
                 page.locator(part).screenshot(path=str(Path(SHOTS) / f"prowlarr-{name}-{state}.png"))
+                assert page.evaluate("document.documentElement.scrollWidth") <= viewport[0] + 1, state
 
             _open(page)
             _here(page, "not found on this computer")
