@@ -14,6 +14,7 @@ import link_tools
 import pytest
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux programs")
+REAL_ROW = link_tools._row  # before conftest.py takes our programs away
 PROGRAM = b"\x7fELF our program" * 400
 
 
@@ -35,6 +36,7 @@ def computer(monkeypatch, tmp_path):
             raise web["body"]
         return io.BytesIO(web["body"])
 
+    monkeypatch.setattr(link_tools, "_row", REAL_ROW)
     monkeypatch.setattr(link_tools, "_list", lambda: listed)
     monkeypatch.setattr(link_tools.platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(link_tools, "root", lambda: tmp_path / "data" / "link-tools")
@@ -140,6 +142,9 @@ def test_the_start_file_names_our_copies_and_follows_their_version(computer, mon
     system.write_bytes(b"tool")
     monkeypatch.setattr(link_tools.shutil, "which", lambda name: str(system) if name in ("unshare", "nft", "ip") else None)
     assert link_provision.unsupported_reason(peer=True) == ""  # SmoothCast can bring the rest
+    with monkeypatch.context() as patch:  # ours would not start there either
+        patch.setattr(link_provision.link_ubuntu_limit, "namespace_block", lambda: "downloads")
+        assert "install bubblewrap" in link_provision.unsupported_reason()
     assert link_provision.install(peer=True)[0] is False and not wrapper.exists()
     for name in link_tools.OWN:
         link_tools.fetch(name, opener=opener)

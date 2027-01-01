@@ -182,7 +182,9 @@ def unsupported_reason(*, peer=False) -> str:
     block = "" if unsupported_platform() else link_ubuntu_limit.namespace_block()
     if block == "all" or (peer and block):
         return link_ubuntu_limit.namespace_block_text(block)
-    return _missing_part(peer=peer, block=block, lacks=lambda tool: not _peer_tool(tool) and not link_tools.offered(tool))
+    # Setup brings our own programs, but not where Ubuntu would refuse them.
+    return _missing_part(peer=peer, block=block, lacks=lambda tool: (
+        not _peer_tool(tool) and (bool(block) or not link_tools.offered(tool))))
 
 
 def _missing_part(*, peer=False, block="", lacks=lambda tool: not _peer_tool(tool)) -> str:

@@ -41,6 +41,9 @@ jobs:
           sudo apt-get install -qy ffmpeg nftables iproute2 curl
           sudo dpkg --remove --force-depends bubblewrap aria2 slirp4netns
           ! which bwrap aria2c slirp4netns
-          env -u SMOOTHCAST_TEST_CONTEXT PATH=/usr/bin:/bin:$pythonLocation/bin $pythonLocation/bin/python src/link_acquisition.py --setup-peer
+          sudo apt-get install -qy python3-venv
+          env -u pythonLocation /usr/bin/python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q yt-dlp
+          env -u SMOOTHCAST_TEST_CONTEXT -u LD_LIBRARY_PATH PATH=/tmp/venv/bin:/usr/bin:/bin /tmp/venv/bin/python src/link_acquisition.py --setup-peer
           find ~/.local/share ~/.config -path "*link*" | xargs ls -ld
           cat ~/.config/*/link-sandbox
