@@ -27,6 +27,14 @@ jobs:
       - name: Ruff and mypy
         if: always()
         run: ruff check src scripts setup tests smoothcast setup.py && mypy
+      - name: Static ratchets
+        if: always()
+        run: |
+          git fetch --quiet --no-tags --depth=1 origin 501a86e9a188d0532dc074b8b4fb3ce8bcd77d8f || git fetch --quiet --unshallow --no-tags origin develop
+          python scripts/ci/weak_test_delta.py --base "$(git rev-parse 501a86e9a)" --head "$(git rev-parse HEAD)"
+          python -m pip install 'setuptools>=77'
+          python scripts/ci/sync_pyproject.py --check
+          python -m pytest -q -p no:cacheprovider $(grep -v '^[[:space:]]*#' tests/static_ratchets.txt | grep -v '^[[:space:]]*$')
       - name: Fast contracts
         if: always()
         run: >-
@@ -35,7 +43,7 @@ jobs:
           tests/test_mesh_cast_routing.py tests/test_import_cycles.py
           tests/test_module_import_graph.py tests/test_mesh_cluster_waiting.py
           tests/test_actions_sha_pinning.py tests/test_core_purity.py
-          tests/test_mesh_basics_contract.py tests/test_scoreboard.py tests/test_vision_status.py tests/test_broad_except_ratchet.py tests/test_fixed_sleep_ratchet.py tests/test_subprocess_timeout_ratchet.py tests/test_outbound_connection_ratchet.py tests/test_skip_ratchet.py
+          tests/test_mesh_basics_contract.py tests/test_scoreboard.py tests/test_vision_status.py tests/test_broad_except_ratchet.py tests/test_fixed_sleep_ratchet.py tests/test_subprocess_timeout_ratchet.py tests/test_outbound_connection_ratchet.py tests/test_skip_ratchet.py tests/test_vision_budgets.py tests/test_pr_ratchets.py tests/test_fast_ratchets.py tests/test_fast_gate_contract.py
       - name: Whole daemons, real FFmpeg
         if: always()
         env:

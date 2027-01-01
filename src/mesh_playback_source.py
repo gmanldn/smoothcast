@@ -27,6 +27,8 @@ STALLS_BEFORE_FAILOVER = 3
 # timeout every read. Count that waiting too, so silence is settled inside the 10 s
 # crash budget of data/mesh_basics.yml instead of after three full timeouts (#8065).
 # The other 4 s cover the film already in hand, the decoder's reconnect and the message.
+# A read already waiting is not cut short for failover: the first silent one still runs
+# its READ_TIMEOUT, then another copy is tried at once.
 SILENCE_BEFORE_FAILOVER = 2.0
 SILENCE_BEFORE_LOSS = 6.0
 
