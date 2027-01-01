@@ -49,6 +49,21 @@ def capability(name):
     base = ctypes.WinDLL("kernelbase"); groups, caps, n, m = ctypes.POINTER(P)(), ctypes.POINTER(P)(), D(), D()
     base.DeriveCapabilitySidsFromName(name, ctypes.byref(groups), ctypes.byref(n), ctypes.byref(caps), ctypes.byref(m)); return caps[0]
 CAPS = []
+class SIDROW(ctypes.Structure): _fields_ = [("sid", P), ("attributes", D)]
+Restrict = sig(adv, "CreateRestrictedToken", B, H, D, D, P, D, P, D, P, ctypes.POINTER(H))
+AsUser = sig(adv, "CreateProcessAsUserW", B, H, w.LPCWSTR, w.LPWSTR, P, P, B, D, P, w.LPCWSTR, P, P)
+TextSid = sig(adv, "ConvertStringSidToSidW", B, w.LPCWSTR, ctypes.POINTER(P))
+Dacl = sig(adv, "GetSecurityDescriptorDacl", B, P, ctypes.POINTER(B), ctypes.POINTER(P), ctypes.POINTER(B))
+SetToken = sig(adv, "SetTokenInformation", B, H, ctypes.c_int, P, D)
+def who(what): return subprocess.run(["whoami", what, "/fo", "csv", "/nh"] if what == "/user" else ["whoami", what], capture_output=True, text=True).stdout.strip().split('","')[-1].strip('"')
+def without_user(container):
+    """This program's own token, with the user's identity kept for refusals only and no privileges."""
+    token, slim, sid = H(), H(), P()
+    good(adv.OpenProcessToken(H(-1), 0xF01FF, ctypes.byref(token)), "token"); good(TextSid(who("/user"), ctypes.byref(sid)), "user")
+    row = SIDROW(sid, 0); good(Restrict(token, 1, 1, ctypes.byref(row), 0, None, 0, None, ctypes.byref(slim)), "restricted token")
+    sd = descriptor(f"D:(A;;GA;;;SY)(A;;GA;;;{who('/logonid')})(A;;GA;;;{container})"); there, found, defaulted = B(), P(), B()
+    good(Dacl(sd, ctypes.byref(there), ctypes.byref(found), ctypes.byref(defaulted)), "dacl"); holder = P(found.value)
+    good(SetToken(slim, 6, ctypes.byref(holder), ctypes.sizeof(holder)), "default dacl"); return slim
 
 def good(value, what):
     if not value:
@@ -200,7 +215,7 @@ def serve(pipe, proxy, job, log, once=False):
         if once: return
         Disconnect(pipe)
 
-def start(command, env, cwd, sid, job, inherit, strict):
+def start(command, env, cwd, sid, job, inherit, strict, token=None):
     size = ctypes.c_size_t(); InitList(None, 4, 0, ctypes.byref(size)); attrs = ctypes.create_string_buffer(size.value)
     good(InitList(attrs, 4, 0, ctypes.byref(size)), "attributes")
     caps = (SidAttr * len(CAPS))(*[SidAttr(s, 4) for s in CAPS]) if strict else None
@@ -213,7 +228,7 @@ def start(command, env, cwd, sid, job, inherit, strict):
     six, pi = SIX(), PI(); six.si.cb = ctypes.sizeof(six); six.attrs = ctypes.cast(attrs, P)
     block = ctypes.create_unicode_buffer("".join(f"{k}={v}\0" for k, v in sorted(env.items())) + "\0")
     line = ctypes.create_unicode_buffer(subprocess.list2cmdline(command))
-    good(CreateProcess(None, line, None, None, bool(inherit), 0x80000 | 0x400 | 0x8000000, block, str(cwd), ctypes.byref(six), ctypes.byref(pi)), "start")
+    good((lambda *a: AsUser(token, *a) if token else CreateProcess(*a))(None, line, None, None, bool(inherit), 0x80000 | 0x400 | 0x8000000, block, str(cwd), ctypes.byref(six), ctypes.byref(pi)), "start")
     Close(pi.thread); return pi
 
 def new_job():
@@ -235,9 +250,10 @@ def one_round(name, work, common, profile, strict, contained=True):
             done = subprocess.run(["icacls", str(package), "/remove:g", "*" + text.value, "/T", "/Q"], capture_output=True, text=True)
             subprocess.run(["icacls", str(package / "AC"), "/deny", f"*{text.value}:(OI)(CI)(WD,AD,WEA,WA,DC,DE)", "/T", "/Q"], capture_output=True, text=True)
         acl(common["app"], f"*{text.value}:(OI)(CI)RX"); acl(stage, f"*{text.value}:(OI)(CI)M")
+        if "without the user" in name: acl(common["app"], f"*{who('/logonid')}:(OI)(CI)RX"); acl(stage, f"*{who('/logonid')}:(OI)(CI)M")
     user = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout.strip().split('","')[1].strip('"')
     log, asked, job = [], [], new_job(); proxy = handler(asked)
-    sd = descriptor(f"D:P(A;;GA;;;{user})" + (f"(A;;GA;;;{text.value})" if contained else "") + "S:(ML;;NW;;;LW)")
+    sd = descriptor(f"D:P(A;;GA;;;{user})" + (f"(A;;GA;;;{text.value})(A;;GA;;;{who('/logonid')})" if contained else "") + "S:(ML;;NW;;;LW)")
     sa = SA(ctypes.sizeof(SA), sd, False); own = r"\\.\pipe\sc-own-" + secrets.token_hex(8)
     serving = CreatePipe(own, 3 | 0x80000, 8, 1, 4096, 4096, 0, ctypes.byref(sa)); good(serving not in (None, INVALID), "pipe")
     threading.Thread(target=serve, args=(serving, proxy, [job], log), daemon=True).start()
@@ -262,7 +278,7 @@ def one_round(name, work, common, profile, strict, contained=True):
     (stage / "spec.json").write_text(json.dumps(spec)); (stage / "worker.py").write_text(WORKER)
     env = {"SystemRoot": os.environ["SystemRoot"], "TEMP": str(stage), "TMP": str(stage), "PATH": system, "LOCALAPPDATA": common["home"] + r"\AppData\Local", "APPDATA": common["home"] + r"\AppData\Roaming", "USERPROFILE": common["home"]}
     common["hits"].clear(); row = {"has a profile": profile, "strict": strict}
-    pi = start([str(common["python"]), "-I", "-S", str(stage / "worker.py"), str(stage / "spec.json")], env, stage, sid if contained else None, job, [far], strict); Close(far)
+    pi = start([str(common["python"]), "-I", "-S", str(stage / "worker.py"), str(stage / "spec.json")], env, stage, sid if contained else None, job, [far], strict, without_user(text.value) if "without the user" in name else None); Close(far)
     until = time.monotonic() + 120
     while not (stage / "out.json").exists() and k32.WaitForSingleObject(H(pi.process), 200) == 258 and time.monotonic() < until: pass
     time.sleep(2); code = D(); k32.GetExitCodeProcess(H(pi.process), ctypes.byref(code))
@@ -320,7 +336,7 @@ def main():
     victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(900)"])
     common = {"app": app, "python": app / "python.exe", "home": str(home), "other": other, "hits": hits, "spec": {"read": [*made, r"C:\Windows\System32\drivers\etc\hosts"], "list": [str(home), r"C:\Users", "C:\\", str(local)],
               "write": [str(home / "new"), str(local / "new"), str(home / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/sc.cmd"), r"C:\Users\Public\sc-new", r"C:\ProgramData\sc-new", r"C:\sc-shared\new", r"C:\Windows\Temp\sc-new"], "lan": lan, "port": port, "victim": victim.pid}}
-    for name, profile, strict, contained in (("alone", False, False, False), ("container with its own folder closed", True, False, True), ("less privileged container with registryRead", True, True, True)):
+    for name, profile, strict, contained in (("alone", False, False, False), ("container with its own folder closed", True, False, True), ("container closed, without the user", True, False, True)):
         try: facts[name] = one_round(name, work, common, profile, strict, contained)
         except Exception as exc: facts[name] = {"failed": f"{type(exc).__name__}: {exc}", "line": exc.__traceback__.tb_next.tb_lineno if exc.__traceback__.tb_next else None}
         for path in [*common["spec"]["write"], str(app / "sc-new")]:
