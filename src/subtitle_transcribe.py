@@ -31,6 +31,7 @@ import wave
 
 import speaker_voices
 import subtitle_asr
+import subtitle_lines
 import task_runtime
 
 MODEL = "tiny"  # in the install folder itself, where older installs have it
@@ -46,8 +47,6 @@ RATE = 16000
 CUT_WINDOW = 6.0  # a full chunk ends at its quietest tenth of a second in this tail
 SHORT_CHUNK = 10.0  # used until the transcript is this far ahead, so lines arrive while still spoken
 SHORT_CUT_WINDOW = 4.0
-CUE_SECONDS = 7.0
-CUE_CHARS = 90
 AHEAD = 90.0
 SLIVER = 0.2  # an unread part shorter than this holds no words
 SILENT = 0.001  # -60 dB: a soundtrack that never gets louder holds nothing to hear
@@ -183,7 +182,7 @@ def recognised_words(segment, offset: float, confidence: float):
                    "end": offset + float(w.end), "probability": float(w.probability)} for w in words]
     except (AttributeError, TypeError, ValueError, OverflowError):
         return None
-    if any(w["end"] - w["start"] > CUE_SECONDS for w in timing):
+    if any(w["end"] - w["start"] > subtitle_lines.SECONDS for w in timing):
         return None
     return subtitle_asr.validated_words(timing, segment.text, offset + float(segment.start),
                                        offset + float(segment.end))
@@ -193,9 +192,9 @@ def timed_groups(words):
     """Split at actual word edges and long pauses, not equal-duration slices."""
     group = []
     for word in words:
-        if group and (word["end"] - group[0]["start"] > CUE_SECONDS
+        if group and (word["end"] - group[0]["start"] > subtitle_lines.SECONDS
                       or word["start"] - group[-1]["end"] > 1.5
-                      or sum(len(w["text"]) for w in group) + len(word["text"]) > CUE_CHARS):
+                      or len(text := "".join(w["text"] for w in [*group, word])) > subtitle_lines.longest(text)):
             yield group
             group = []
         group.append(word)
@@ -223,15 +222,12 @@ def cues(segments, offset: float, language: str, label=None):
             continue
         spans = word_spans(segment)
         start, end = offset + float(segment.start), offset + float(segment.end)
-        words = segment.text.split()
-        wanted = max(math.ceil((end - start) / CUE_SECONDS),
-                     math.ceil(len(segment.text.strip()) / CUE_CHARS))
-        parts = max(1, min(wanted, len(words)))
-        step = (end - start) / parts
-        for part in range(parts):
+        texts = subtitle_lines.parts(segment.text, end - start)
+        step = (end - start) / len(texts)
+        for part, text in enumerate(texts):
             at = start + part * step
             cue = {"start": at, "end": min(at + step, at + 14.9),
-                   "text": " ".join(words[part * len(words) // parts:(part + 1) * len(words) // parts]),
+                   "text": text,
                    "language": language,
                    "confidence": confidence}
             if spans is not None:

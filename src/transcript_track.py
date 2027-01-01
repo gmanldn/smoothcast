@@ -16,6 +16,7 @@ import time
 from typing import Any
 
 import error_log
+import subtitle_lines
 
 NO_LINES = 60.0  # seconds with hardly a line before a chosen language is doubted
 # Characters for each second of speech. Seven recordings in the right language had 3.8 (Chinese) to 16.5,
@@ -174,8 +175,7 @@ def same_recording(film: str, sound: int, scope: Any = None, asked: str = "") ->
 
 def lines(words: str) -> str:
     """At most as wide as a subtitle may be, and never one word alone on the last of two lines."""
-    wide = sum(ord(char) >= 0x2E80 for char in words) * 2 > len(words)
-    if wide:
+    if subtitle_lines.wide(words):
         if len(words) <= WIDE_LINE:
             return words
         rows = -(-len(words) // WIDE_LINE)
