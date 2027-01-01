@@ -195,7 +195,11 @@ renderNowIdentity({active:true,media_kind:"audio",rich_metadata:{kind:"music",ar
 assert.equal(links.children[0].textContent,"Discogs search ↗");
 assert.equal(links.children[0].href,"https://www.discogs.com/search/?q=Example%20Artist%20Example%20Album&type=all");
 assert.equal(synopsis.hidden,true);
-for(const title of ["/private/file.mp4","https://secret.invalid/a","External Stream","user@example.org"]){
+renderNowIdentity({active:true,media_kind:"video"},"The.Great.Race.1965.1080p.BluRay.mkv");
+assert.equal(links.children[0].href,"https://www.imdb.com/find/?q=The%20Great%20Race%201965&s=tt");
+renderNowIdentity({active:true,media_kind:"video",cover_year:1996},"Mission: Impossible");
+assert.equal(links.children[0].href,"https://www.imdb.com/find/?q=Mission%3A%20Impossible%201996&s=tt");
+for(const title of ["/private/file.mp4","https://secret.invalid/a","External Stream","user@example.org","\uD800"]){
     renderNowIdentity({active:true,media_kind:"video"},title);
     assert.equal(links.hidden,true,title);
 }
