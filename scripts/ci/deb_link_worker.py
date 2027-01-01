@@ -177,8 +177,7 @@ class LinkWorker:
         if loose:
             raise LifecycleError(f"another account could change {loose}")
 
-    def qualified(self, mode: str) -> None:
-        engines = ENGINES[mode]
+    def qualified(self, mode: str, engines: tuple[str, ...]) -> None:
         code, report = self.link_check(mode)
         if code or not report.get("setup_launcher"):
             raise LifecycleError(f"{mode} setup exit {code} or missing launcher")
@@ -298,10 +297,10 @@ class LinkWorker:
                          str(staging), self.launcher, *args], env=self.env)
 
     def http_worker_qualified(self) -> None:
-        self.qualified("--setup-http")
+        self.qualified("--setup-http", ENGINES["--setup-http"])
 
     def peer_worker_qualified(self) -> None:
-        self.qualified("--setup-peer")
+        self.qualified("--setup-peer", ENGINES["--setup-peer"])
 
     def local_files_through_peer_worker(self) -> None:
         if self.reports.get("--setup-peer", {}).get("isolation_verified") is not True:  # type: ignore[attr-defined]

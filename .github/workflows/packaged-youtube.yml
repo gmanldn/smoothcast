@@ -8,6 +8,9 @@ on:
       - '.github/workflows/packaged-youtube.yml'
       - 'packaging/SmoothCast.spec'
       - 'packaging/ytdlp_entry.py'
+      - 'packaging/quickjs.lock.json'
+      - 'packaging/ubuntu/link_namespace.c'
+      - 'scripts/ci/build_quickjs.py'
       - 'scripts/ci/build_debian_deb.py'
       - 'scripts/ci/deb_link_worker.py'
       - 'scripts/ci/fixture_youtube.py'
@@ -47,7 +50,7 @@ jobs:
           apt-get install -y --no-install-recommends python3-venv libpython3-dev python3-pip ffmpeg binutils
           /usr/bin/python3 -m venv .packaging-venv
           .packaging-venv/bin/python -m pip install -e '.[packaging]' 'pytest>=8,<10'
-          .packaging-venv/bin/python -m pytest -q tests/test_build_debian_deb.py tests/test_youtube_format.py
+          .packaging-venv/bin/python -m pytest -q tests/test_build_debian_deb.py tests/test_youtube_format.py tests/test_build_quickjs.py tests/test_link_app_calls.py tests/test_packaged_link_worker.py tests/test_deb_link_worker.py tests/test_ubuntu_link_evidence.py tests/test_link_namespace_helper.py tests/test_frozen_runtime.py tests/test_link_live_limit_youtube.py tests/test_link_acquisition.py
           .packaging-venv/bin/python scripts/build_release.py --debian --debian-target debian-13 --debian-dependencies "ffmpeg, libc6 (>= 2.41), libgcc-s1, libstdc++6, zlib1g" --debian-maintainer "SmoothCast test build <test@example.invalid>" --debian-output dist/youtube
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -90,7 +93,7 @@ jobs:
           sudo apt-get install -y python3-venv libpython3-dev ffmpeg
           /usr/bin/python3 -m venv .packaging-venv
           .packaging-venv/bin/python -m pip install -e '.[packaging]' 'pytest>=8,<10'
-          .packaging-venv/bin/python -m pytest -q tests/test_build_debian_deb.py tests/test_youtube_format.py
+          .packaging-venv/bin/python -m pytest -q tests/test_build_debian_deb.py tests/test_youtube_format.py tests/test_build_quickjs.py tests/test_link_app_calls.py tests/test_packaged_link_worker.py tests/test_deb_link_worker.py tests/test_ubuntu_link_evidence.py tests/test_link_namespace_helper.py tests/test_frozen_runtime.py tests/test_link_live_limit_youtube.py tests/test_link_acquisition.py
           .packaging-venv/bin/python scripts/build_release.py --debian --debian-target "$TARGET" --debian-dependencies "$DEPENDS" --debian-maintainer "SmoothCast test build <test@example.invalid>" --debian-output dist/youtube
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -134,6 +137,7 @@ jobs:
           /usr/bin/python3 -m venv .cast-venv
           .cast-venv/bin/python -m pip install -e .
           .cast-venv/bin/python scripts/ci/packaged_youtube.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report packaged-youtube.json
+          sudo apt-get purge -y smoothcast  # the next check starts from a new installation too
           .cast-venv/bin/python scripts/ci/deb_link_worker.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report deb-link-worker.json
       # As the release lane does: the container borrows this Ubuntu kernel, and Debian 13 has no such limit.
       - name: Debian
@@ -146,12 +150,17 @@ jobs:
             -e GITHUB_ACTIONS -e RUNNER_ENVIRONMENT -e RUNNER_OS -e SMOOTHCAST_TEST_CONTEXT -e SOURCE_SHA -e TARGET \
             debian:13 bash -euo pipefail -c '
               apt-get update
-              apt-get install -y --no-install-recommends python3 sudo procps openssl iproute2
+              apt-get install -y --no-install-recommends python3 sudo procps openssl iproute2 dnsmasq-base
+              # BitTorrent downloads ask the system resolver, which on a desktop also knows /etc/hosts.
+              dnsmasq --no-resolv --server="$(sed -n "s/^nameserver //p" /etc/resolv.conf | head -n 1)" \
+                --listen-address=127.0.0.1 --bind-interfaces
+              echo "nameserver 127.0.0.1" > /etc/resolv.conf
               useradd --create-home --uid "$(stat -c %u /work)" guest
               echo "guest ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/guest
               test "$(dpkg-deb -f package/*.deb Source-Sha)" = "$SOURCE_SHA"
               as_guest() { sudo -u guest --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS,SMOOTHCAST_TEST_CONTEXT "$@"; }
               as_guest python3 scripts/ci/packaged_youtube.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report packaged-youtube.json
+              apt-get purge -y smoothcast
               as_guest python3 scripts/ci/deb_link_worker.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report deb-link-worker.json'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
