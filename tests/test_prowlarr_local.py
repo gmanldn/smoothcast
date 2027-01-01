@@ -14,7 +14,7 @@ import catalogue_maintenance
 import indexers as ix
 import prowlarr_local as pl
 import torznab
-from test_indexers import provider, registry, rig, status  # noqa: F401 - fixtures
+from test_indexers import names_port, provider, registry, rig, status  # noqa: F401 - fixtures
 from test_prowlarr import KEY, SITE_SECRET, app, connect, site  # noqa: F401 - app is a fixture
 
 OTHER_KEY = "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
@@ -319,6 +319,18 @@ def test_one_whose_file_cannot_be_read_needs_only_the_key(app, home, monkeypatch
     assert ix.Registry().read()[0].address.text == f"http://localhost:{app.server_port}{base}"
 
 
+def test_a_saved_key_that_stops_working_asks_for_the_new_one_there(app, home, monkeypatch):   # noqa: F811
+    """With no file to follow, the page must still have a box for the key."""
+    connect(app.url)
+    monkeypatch.setattr("test_prowlarr.KEY", OTHER_KEY)
+    local = find()
+    assert local["state"] == "key" and "no longer accepts the saved key" in local["text"] and local["tone"] == "todo"
+    refused = pl.change({"action": "connect", "key": KEY})
+    assert not refused["ok"] and "did not accept" in refused["message"]
+    assert pl.change({"action": "connect", "key": OTHER_KEY}) is None
+    assert pl.snapshot()["local"]["state"] == "connected" and [one.key for one in ix.Registry().read()] == [OTHER_KEY]
+
+
 @pytest.mark.parametrize("answer", [status(404), status(200), status(307, Location="http://example.org/login"),
                                     status(307, Location="//example.org/login")])
 def test_something_else_at_the_usual_address_is_not_prowlarr(app, home, monkeypatch, answer):   # noqa: F811
@@ -360,6 +372,7 @@ def test_no_key_address_or_site_reaches_a_guest_a_log_or_an_export(app, home, ri
     told += [caplog.text, printed.out, printed.err]
     for text in told:
         assert not any(secret in text for secret in (KEY, SITE_SECRET, "Site 1", f"localhost:{app.server_port}"))
+    assert not any(names_port(text, app.server_port) for text in told[:2])
     assert KEY not in repr(pl._last) + json.dumps(pl.snapshot())        # the host's own page is never given the key
 
 

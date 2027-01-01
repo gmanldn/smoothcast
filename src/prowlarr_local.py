@@ -38,6 +38,7 @@ _NO_SITES = {"no_sites": "no torrent sites yet", "usenet_only": "only Usenet sit
              "no_use": "no site for films, TV, audio or books"}
 _ADD = "In Prowlarr, open Indexers, press Add Indexer and add a torrent site. Then press Check again."
 _KEY = ("In Prowlarr, open Settings, then General, and copy the API Key. Paste it here and press Connect.")
+_REFUSED = "Prowlarr did not accept that key. " + _KEY
 
 
 class Unreadable(Exception):
@@ -313,16 +314,19 @@ def connect(key: object, registry: indexers.Registry) -> dict | None:
     entry = _ours(registry.read(), ident, [])
     if entry is not None and not entry.on:
         indexers._set(registry, entry.id, on=True)
-    if not typed or entry is not None:
+    if not typed:
         look(registry)
         return None
     with _lock:
+        if entry is not None:   # its saved key stopped working, and there is no file to read the new one from
+            done = _save(entry.address, typed, registry, entry)
+            return None if done["ok"] else {"ok": False, "message": _REFUSED if done["fault"] == "key" else done["message"]}
         at = _last.address if _last.word == "key" else None
         if at is None:
             raise ValueError("Press Check again first.")
         found = _connect(at, typed, registry)
         if found.word == "key":
-            return {"ok": False, "message": "Prowlarr did not accept that key. " + _KEY}
+            return {"ok": False, "message": _REFUSED}
         _last = found
     return None
 
@@ -365,7 +369,8 @@ def view(entries: list[indexers.Indexer], rows: list[dict]) -> dict:
     tone = {"connected": "good", "": "idle", "removed": "idle", "missing": "idle", "trouble": "bad"}.get(last.word, "todo")
     if entry is not None:
         row = next((one for one in rows if one["id"] == entry.id), {"tone": "idle", "state": ""})
-        last, tone = _connected(entry, row), row["tone"]
+        last = _connected(entry, row)
+        tone = "todo" if last.word == "key" else row["tone"]
     name, part = _SYSTEMS.get(sys.platform, ("Linux", "linux"))
     return {"state": last.word, "tone": tone, "text": last.text, "step": last.step, "id": entry.id if entry else "",
             "open": last.address.text if last.address and last.word in ("sites", "key") else "",
@@ -375,6 +380,8 @@ def view(entries: list[indexers.Indexer], rows: list[dict]) -> dict:
 def _connected(entry: indexers.Indexer, row: dict) -> State:
     if not entry.on:
         return State("off", "Prowlarr on this computer is turned off here.", "Press Turn on to search with it again.")
+    if indexers.HEALTH.view(entry.id)[0] == "key":
+        return State("key", "Prowlarr is on this computer, but it no longer accepts the saved key.", _KEY, entry.address)
     if row["tone"] != "good":
         return State("connected", row["state"], "", entry.address)
     total, ticked = len(entry.sites), sum(site.on for site in entry.sites)

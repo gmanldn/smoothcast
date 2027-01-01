@@ -179,7 +179,7 @@ function paintProwlarrHere(data){
   if($("prowlarrStep").textContent!==step)$("prowlarrStep").textContent=step;
   const state=data.problem||quiet?"":local.state||"",on=state==="connected";
   $("prowlarrKeyForm").hidden=state!=="key";
-  $("prowlarrOff").hidden=!on;$("prowlarrRemove").hidden=!on&&state!=="off";
+  $("prowlarrOff").hidden=!on;$("prowlarrRemove").hidden=!state||!local.id;
   $("prowlarrRemove").textContent=local.id&&indexerRemoving===local.id?"Press again to remove":"Remove";
   $("prowlarrConnect").hidden=!["off","removed"].includes(state);
   $("prowlarrConnect").textContent=state==="off"?"Turn on":"Connect";
