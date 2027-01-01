@@ -8,6 +8,7 @@ import cast_receiver_subtitles as subs
 import paths
 from portal_errors import PortalRequestError
 import subtitle_open
+import subtitle_opened_files
 
 SRT = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n"
 FILM = "/films/A.mkv"
@@ -132,5 +133,5 @@ def test_startup_clears_only_our_leftovers():
     subtitle_open.stage("a.srt", b64())
     mine = subtitle_open.folder() / "notes.txt"
     mine.write_text("keep")
-    subtitle_open.sweep()
+    subtitle_opened_files.sweep()
     assert kept() == [mine]

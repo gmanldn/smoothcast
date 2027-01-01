@@ -20,7 +20,7 @@ from settings import SubtitleSettings, TrackSettings
 import streamer
 import subtitle_delay
 import subtitle_encoding
-import subtitle_open
+import subtitle_opened_files
 import subtitle_style
 
 # A full or unreadable disk also surfaces as a staging or encoder error.
@@ -79,7 +79,7 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
     def _forget_opened(self) -> None:
         opened, self._opened = self._opened, None
         if opened is not None:
-            subtitle_open.remove(opened[1])  # the encoder reads its own staged copy
+            subtitle_opened_files.remove(opened[1])  # the encoder reads its own staged copy
 
     def _opened_for(self, media: str) -> tuple[str, pathlib.Path, str] | None:
         opened = self._opened

@@ -565,6 +565,34 @@ def test_screens_pane_lists_a_connected_screen_and_returns_to_empty_when_it_leav
         room.close()
 
 
+def test_a_pane_that_is_only_passed_by_asks_the_room_for_nothing():
+    room = Room(TRACKS[:2])
+    asked: list[str] = []
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1440, 900))
+            ann.page.on("request", lambda sent: asked.extend(
+                path for path in ("/api/survey", "/api/screens/quick-connect") if path in sent.url))
+            ann.open("meshPanel")
+            wait_until(lambda: set(asked) == {"/api/survey", "/api/screens/quick-connect"}, "an open pane to ask for both")
+            ann.page.wait_for_function("() => document.querySelector('#roomSurvey .sv-body, #roomSurvey .sv-note, #roomSurvey .sv-group')")
+            ann.open("queuePanel")
+            asked.clear()
+            ann.page.evaluate("""async () => {
+                for (let i = 0; i < 12; i++) {
+                    location.hash = i % 2 ? "queuePanel" : "meshPanel";
+                    await new Promise(done => setTimeout(done, 60));
+                }
+            }""")
+            ann.open("meshPanel")
+            wait_until(lambda: set(asked) == {"/api/survey", "/api/screens/quick-connect"}, "a pane that stays open to ask")
+            assert asked.count("/api/screens/quick-connect") == 1, asked
+            assert asked.count("/api/survey") <= 2, asked  # the survey's own clock may have ticked meanwhile
+            ann.assert_clean()
+    finally:
+        room.close()
+
+
 def test_a_guest_signs_a_tv_in_with_the_code_it_shows_and_sees_no_form_while_tv_apps_are_off():
     import tv_apps_quickconnect
     codes = tv_apps_quickconnect.QuickConnect()
