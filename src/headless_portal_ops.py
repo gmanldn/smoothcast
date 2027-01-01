@@ -21,12 +21,14 @@ import portal_host_receivers
 import portal_sender_http
 import portal_transcript
 import settings_catalog
+import task_runtime
 from cast_portal_queue import PortalQueueController
 from portal_errors import PortalRequestError
 from settings import RoomSettings
 
 # A press that should start something on the TV: when it is refused, the log says why (#10650).
 CAST_OPERATIONS = frozenset({"queue_play", "play_key", "cast_upload", "queue_youtube", "next", "previous", "recover"})
+TV_APPS_STARTING = "SmoothCast is starting to answer Jellyfin apps."    # the lane may be busy for a while
 TRANSPORT_OPERATIONS = frozenset({"play_pause", "stop", "seek", "volume", "mute", "subtitle_toggle"})
 
 
@@ -182,6 +184,11 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
             values = portal_host_ops.settings_update(self.cfg, payload, save=self._save)
             if payload.get("key") in ("keep_transcripts", "transcribe_unasked"):  # no project changes these
                 portal_transcript.watch(self)
+            if payload.get("key") == "tv_apps" and self._follow_tv_apps is not None:
+                if payload.get("value") is True and server.tv_apps is None:
+                    server.tv_apps_trouble = TV_APPS_STARTING
+                runtime = task_runtime.shared()     # it opens a port and a database: not on this thread
+                runtime.submit("disk", runtime.scope(deadline=600.0), lambda _scope: self._follow_tv_apps())
             self.owner.audio_settings_changed()
             # Other open pages learn of a sound change now (#10336). Any other save is not announced:
             # an early status would tell guests that the host had just changed something.

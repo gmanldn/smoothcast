@@ -300,6 +300,12 @@ class Films:
                 self._words = Subtitles(self)
             return self._words
 
+    def has_words(self, path: str) -> bool:
+        """Whether the film is known to have subtitles. Asks nobody."""
+        with self._lock:
+            held = self._copies.get(path)
+        return held is not None and bool(held.words)
+
     def words(self, path: str) -> tuple[Words, ...]:
         return self._copy(path).words
 

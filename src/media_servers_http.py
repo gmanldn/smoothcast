@@ -100,9 +100,13 @@ class Copy:
     words: tuple[Words, ...] = ()
 
 
+_WEB_PAGE = re.compile(r"(?<=[^/])/web(/.*)?$", re.DOTALL)
+
+
 def address(typed: object, port: int) -> str:
     """``http://host:port/path`` from what the host typed; *port* when only a name was given."""
     text = typed.strip().rstrip("/") if isinstance(typed, str) else ""
+    text = _WEB_PAGE.sub("", text)              # copied from the browser, with the server's own web page open
     if not text or len(text) > 200 or not text.isascii() or any(c.isspace() or c in "\\?#@" for c in text):
         raise ServerError("Type the server's address, for example 192.168.1.20:8096.", status=400)
     if text.lower().startswith("https://"):

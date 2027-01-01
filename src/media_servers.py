@@ -7,6 +7,7 @@ switched-off one costs the room nothing. The room steers only what the room itse
 """
 from __future__ import annotations
 
+import math
 import secrets
 import threading
 import time
@@ -378,7 +379,10 @@ class MediaServers:
 
     def _answer(self, one: Server, future: Future | None, seconds: float) -> Any:
         if future is None:
-            raise ServerError(f"{one.name} is not answering right now.", down=True)
+            with self._lock:
+                left = math.ceil(self._resting.get(one.id, 0.0) - self._clock())
+            raise ServerError(f"{one.name} is not answering right now. SmoothCast asks it again in "
+                              f"{max(1, left)} second{'' if left <= 1 else 's'}.", down=True)
         try:
             return self._wait(future, seconds)
         except ServerError as exc:
