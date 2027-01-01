@@ -804,6 +804,11 @@ CSS += r"""
 @media(max-width:480px){
  #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting:has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) auto}
 }
+/* Compact click-only industry links; no third-party embed or extra card. */
+#playback #nowLinks:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;margin:2px 0;font-size:.78rem;line-height:1.4}
+#playback #nowLinks a{color:var(--accent);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
+#playback #nowLinks a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
 """
 
 # The queue fragment stays last: tests pin that the finish CSS ends with it.

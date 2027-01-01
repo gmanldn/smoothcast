@@ -544,13 +544,41 @@ function renderNowIdentity(s,titleCopy){
     }
   }
   if(summary){const value=parts.join(" · ");if(summary.textContent!==value)summary.textContent=value;summary.hidden=!value}
-  const linkBox=$("nowLinks"),links=Array.isArray(s.industry_links)?s.industry_links:[];
+  const linkBox=$("nowLinks"),links=[];
+  if(linkBox&&s.active&&s.v!==1){
+    for(const item of (Array.isArray(s.industry_links)?s.industry_links:[]).slice(0,4)){
+      if(!item||typeof item.href!=="string")continue;
+      const ok=(item.label==="IMDb"&&/^https:\/\/www\.imdb\.com\/title\/tt[0-9]{7,10}\/$/.test(item.href))||
+        (item.label==="TVmaze"&&/^https:\/\/www\.tvmaze\.com\/shows\/[1-9][0-9]{0,15}$/.test(item.href))||
+        (item.label==="Apple"&&/^https:\/\/itunes\.apple\.com\/movie\/id[1-9][0-9]{0,15}$/.test(item.href))||
+        (item.label==="Apple Music"&&/^https:\/\/music\.apple\.com\/[a-z]{2}\/album\/id[1-9][0-9]{0,15}\?i=[1-9][0-9]{0,15}$/.test(item.href))||
+        (item.label==="Discogs"&&/^https:\/\/www\.discogs\.com\/(?:release|master)\/[1-9][0-9]{0,15}$/.test(item.href));
+      if(ok&&!links.some(row=>row.label===item.label))links.push({label:item.label,href:item.href})
+    }
+    const rich=s.rich_metadata||{},audio=s.media_kind==="audio"||rich.kind==="music",
+      video=s.media_kind==="video"||["film","series","episode"].includes(rich.kind)||!!reportedYear||!!(release&&suffix);
+    // A search is a user-clicked lookup, not an asserted identity or background request.
+    const safe=v=>typeof v==="string"&&v.length<=160&&v.trim()&&!/[\/\\@\u0000-\u001f\u007f]|[a-f0-9]{24,}|:(?!\s)/i.test(v)&&!/\p{Cs}/u.test(v)&&
+      !/^(?:external (?:stream|app)|media title unavailable|title unavailable|unknown|nothing playing|(?:default |styled )?media receiver|smoothcast|chrome(?: mirroring)?|youtube|netflix|live)$/i.test(v.trim());
+    const named=safe(s.cover_title)?s.cover_title.trim():headline.replace(/\.(?:mkv|mp4|avi|mov|webm|m4v|mp3|flac|wav|m4a|ogg|aac|opus)$/i,"").trim();
+    if((audio||video)&&safe(titleCopy)&&safe(named)&&named.toLowerCase()!==String(s.external_app||"").toLowerCase()){
+      const label=audio?"Discogs":"IMDb";
+      if(!links.some(row=>row.label===label)){
+        let query=named;
+        if(audio&&safe(rich.artist))query=rich.artist+" "+(safe(rich.album)?rich.album:named);
+        else if(!audio){const year=reportedYear||(suffix?Number(suffix[2]):null);if(year&&!query.includes(String(year)))query+=" "+year}
+        const href=audio?"https://www.discogs.com/search/?q="+encodeURIComponent(query)+"&type=all":
+          "https://www.imdb.com/find/?q="+encodeURIComponent(query)+"&s=tt";
+        links.unshift({label:label+" search",href,search:true})
+      }
+    }
+  }
   if(linkBox){const signature=JSON.stringify(links);if(linkBox.dataset.signature!==signature){linkBox.dataset.signature=signature;
     linkBox.replaceChildren(...links.map(item=>{const a=document.createElement("a");a.textContent=item.label+" ↗";a.href=item.href;a.target="_blank";
-      a.rel="noopener noreferrer";a.referrerPolicy="no-referrer";a.title="Open verified "+item.label+" information in a new tab";return a}))}
+      a.rel="noopener noreferrer";a.referrerPolicy="no-referrer";a.title=item.search?"Search the catalogue in a new tab (match not yet verified)":"Open verified "+item.label+" information in a new tab";return a}))}
     linkBox.hidden=!links.length}
-  const detailNode=$("nowDetails"),description=s.rich_metadata&&typeof s.rich_metadata.description==="string"?s.rich_metadata.description:"";
-  const synopsis=$("nowSynopsis"),synopsisText=s.active&&s.external_view?description.slice(0,500):"";
+  const detailNode=$("nowDetails"),description=s.active&&s.rich_metadata&&typeof s.rich_metadata.description==="string"?s.rich_metadata.description:"";
+  const synopsis=$("nowSynopsis"),synopsisText=description.slice(0,500);
   if(synopsis){if(synopsis.textContent!==synopsisText)synopsis.textContent=synopsisText;synopsis.hidden=!synopsisText}
   if(detailNode)detailNode.title=description?description.slice(0,500):"Known source, duration or media details. Missing evidence is not guessed.";
   const f=$("nowFilename"),t=$("nowTech");
