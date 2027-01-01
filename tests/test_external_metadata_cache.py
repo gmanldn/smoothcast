@@ -765,6 +765,43 @@ def test_sparse_retry_does_not_merge_distinct_provider_editions(tmp_path):
     assert cache.get_identity("apple:movie:456")["description"] == "Other edition."
 
 
+def test_sparse_cross_provider_retry_preserves_existing_synopsis(tmp_path):
+    import external_metadata_cache as metadata
+
+    now = [NOW]
+    cache = MetadataCache(tmp_path / "external.sqlite3", clock=lambda: now[0])
+    query = ("film", "the great race", 1965, 0)
+    record = _sparse_race_record() | {"description": "Existing verified description."}
+    assert cache.put(query, record)
+    now[0] += metadata._SPARSE_RECHECK
+    result = metadata.resolve_public_catalogue(
+        query, cache=cache,
+        lookup=lambda q, c: _film(123, "The Great Race", year=1965, description="Different wording.") | {
+            "imdb_id": record["imdb_id"], "genres": ["Comedy"]},
+        cancelled=lambda: False, network=True)
+    assert result["description"] == record["description"] and result["genres"] == ["Comedy"]
+    assert result["field_observed_at"]["description"] == NOW
+    assert result["provenance"]["description"] == "Wikidata"
+
+
+def test_sparse_cross_provider_retry_rejects_conflicting_work_identity(tmp_path):
+    import external_metadata_cache as metadata
+
+    now = [NOW]
+    cache = MetadataCache(tmp_path / "external.sqlite3", clock=lambda: now[0])
+    query = ("film", "the great race", 1965, 0)
+    record = _sparse_race_record()
+    assert cache.put(query, record)
+    now[0] += metadata._SPARSE_RECHECK
+    result = metadata.resolve_public_catalogue(
+        query, cache=cache, lookup=lambda q, c: _film(123, "The Great Race", year=1965) | {
+            "imdb_id": "tt0000001"},
+        cancelled=lambda: False, network=True)
+    assert result is None and cache.get(query) is None
+    assert cache.get_identity("imdb:title:" + record["imdb_id"])["description"] is None
+    assert cache.get_identity("apple:movie:123")["imdb_id"] == "tt0000001"
+
+
 def test_sparse_retry_cancellation_does_not_poison_retry_or_write(tmp_path):
     import external_metadata_cache as metadata
 
