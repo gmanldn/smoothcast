@@ -26,6 +26,6 @@ jobs:
         if: always()
         run: |
           ruff check src scripts setup tests smoothcast setup.py && mypy
-          python scripts/ci/weak_test_delta.py --base "$(git merge-base HEAD origin/develop)" --head HEAD
+          python scripts/ci/weak_test_delta.py --base "$(git merge-base HEAD origin/develop)" --head "$(git rev-parse HEAD)"
           python scripts/ci/sync_pyproject.py --check
           python -m pytest -q -p no:cacheprovider tests/test_actions_sha_pinning.py $(grep -v '^[[:space:]]*#' tests/static_ratchets.txt | grep -v '^[[:space:]]*$')
