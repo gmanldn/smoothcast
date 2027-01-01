@@ -212,6 +212,9 @@ def ffmpeg_command(ffmpeg: str, path: str, kind: str, start: float) -> list[str]
     return command
 
 
+converting: set[int] = set()  # the encoders at work for a browser, by process
+
+
 def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
                     start: float, mime: str, *,
                     write_headers: Callable[[int, dict], None],
@@ -239,6 +242,7 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
             stderr=subprocess.DEVNULL, close_fds=True,
             **process_priority.launch_kwargs())
         process_priority.lower(proc)
+        converting.add(getattr(proc, "pid", 0))
         try:
             assert proc.stdout is not None
             first = proc.stdout.read(CHUNK)
@@ -254,6 +258,7 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
                 sent.add(len(chunk))
                 chunk = proc.stdout.read(CHUNK)
         finally:
+            converting.discard(getattr(proc, "pid", 0))
             _reap(proc)
 
 
