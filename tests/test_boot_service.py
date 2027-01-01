@@ -716,11 +716,14 @@ def test_a_planned_update_restart_is_named_and_not_reported_as_a_failure(after_s
     assert "Restart=on-failure" in lines and "RestartPreventExitStatus=3" in lines
 
 
-@pytest.mark.parametrize("text", [
-    None, "{broken", "[]", "{}", _claim(-3600), _claim(3600), _claim(commit="../x"),
-    '{"commit": "%s", "at": "now"}' % ("a" * 40)])
-def test_an_exit_no_update_explains_stays_a_failure(after_start, capsys, text):
-    assert after_start(text) == 75
+# The claim is made inside the test: the time in a test's name would differ between pytest workers.
+@pytest.mark.parametrize("text, claim", [
+    (None, None), ("{broken", None), ("[]", None), ("{}", None),
+    (None, {"offset": -3600}), (None, {"offset": 3600}), (None, {"commit": "../x"}),
+    ('{"commit": "%s", "at": "now"}' % ("a" * 40), None),
+], ids=["none", "broken", "list", "empty", "before this start", "in the future", "bad commit", "bad time"])
+def test_an_exit_no_update_explains_stays_a_failure(after_start, capsys, text, claim):
+    assert after_start(_claim(**claim) if claim else text) == 75
     assert "restarting for update" not in capsys.readouterr().err
 
 
