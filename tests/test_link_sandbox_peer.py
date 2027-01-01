@@ -264,3 +264,46 @@ def test_a_killed_peer_launcher_leaves_no_folder_and_no_process(peer, tmp_path):
     while (probe._tagged(tag) or probe._tagged(str(helper))) and time.monotonic() < limit:
         time.sleep(0.05)
     assert not probe._tagged(tag) and not probe._tagged(str(helper))
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux user namespaces")
+@pytest.mark.parametrize("mapping,accepted", [
+    ("         0       1000          1\n", True),
+    ("         0          0 4294967295\n", False),   # real root
+    ("         0     100000      65536\n", False),   # a container's root
+    ("         0          0          1\n", False),
+    ("      1000       1000          1\n", False),
+    ("0 1000 1\n1 100000 65536\n", False), ("", False),
+])
+def test_root_is_accepted_only_as_one_callers_own_namespace(peer, monkeypatch, capsys, mapping, accepted):
+    bwrap = importlib.import_module("link_sandbox_bwrap")
+    real = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda path, *a, **k:
+                        mapping if str(path) == "/proc/self/uid_map" else real(path, *a, **k))
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(peer.shutil, "which", lambda *a, **k: None)
+    assert bwrap.in_one_user_namespace() is accepted
+    assert peer.main(["/usr/bin/aria2c"]) == 2
+    assert ("Peer isolation missing" in capsys.readouterr().err) is accepted
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux user namespaces")
+@pytest.mark.parametrize("euid,nested", [(1000, False), (0, False), (0, True)])
+def test_the_https_tool_loses_every_capability_inside_the_helpers_namespace(peer, monkeypatch, tmp_path, euid, nested):
+    bwrap, ran = importlib.import_module("link_sandbox_bwrap"), []
+
+    def popen(command, **kwargs):
+        ran.extend(command)
+        return SimpleNamespace(pid=2 ** 22 + 1, wait=lambda: 0)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(os, "geteuid", lambda: euid)
+    monkeypatch.setattr(bwrap, "in_one_user_namespace", lambda: nested)
+    monkeypatch.setattr(bwrap.shutil, "which", lambda name: "/usr/bin/bwrap")
+    monkeypatch.setattr(bwrap.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(bwrap.os, "killpg", lambda *a: None)
+    monkeypatch.setattr(bwrap.subprocess, "Popen", popen)
+    assert bwrap.main(["/usr/bin/curl", "--version"]) == 0
+    options = ran[:ran.index("--")]
+    dropped = ["--unshare-user", "--disable-userns", "--cap-drop", "ALL"]
+    found = any(options[i:i + 4] == dropped for i in range(len(options)))
+    assert found is nested and ("--cap-drop" in options) is nested

@@ -167,6 +167,103 @@ and a cast that still works; any other failure, or a success, fails it.
 Windows and macOS have no bundled launcher, so magnet search and downloads are
 not available there yet.
 
+## Ubuntu launcher design and threat review (#10498)
+
+Status: draft for security review. Ubuntu stays unsupported for magnet downloads, and
+the section above still holds, until this is reviewed and merged. Hosted proof:
+`.github/workflows/ubuntu-link-helper.yml` runs `scripts/ci/link_namespace_check.py`.
+
+### What blocks the launchers
+
+With `kernel.apparmor_restrict_unprivileged_userns=1`, a user namespace made by an
+ordinary unconfined program is moved into the `unprivileged_userns` profile, which
+denies every capability. Two callers are exempt: one whose AppArmor profile has a
+`userns` rule, and one that already holds `CAP_SYS_ADMIN` in its current namespace
+(`aa_profile_ns_perm` in Ubuntu's 6.8.0-163 and 7.0.0-56 sources).
+
+| | 24.04 | 26.04 |
+| --- | --- | --- |
+| Profile for `bwrap` | none loaded | `bwrap`, children stacked with `unpriv_bwrap` |
+| `apparmor_restrict_unprivileged_unconfined` in the package | not set | 1 |
+| HTTPS launcher | refused | works |
+| Peer launcher | refused | refused |
+
+**Entering through the system `bwrap` on 26.04 needs no new grant, but is not
+enough.** `unpriv_bwrap` has `audit deny capability`, so `nft` cannot load the
+filter as a `bwrap` child. The hosted check tries exactly this and records the answer.
+
+### Proposed helper
+
+`/usr/lib/smoothcast/link-namespace`: a small C program (`packaging/ubuntu/link_namespace.c`),
+`root:root`, mode 4755, in the Ubuntu packages only. It is setuid root and adds no AppArmor
+policy. It is not static: the account lookup needs the system's name service, which it
+loads only after giving up root.
+
+1. Accepts `http|peer TOOL ARGS...`. `TOOL` is one of a fixed list of absolute
+   `/usr/bin` paths: `aria2c`, `curl`, `ffprobe` and, for the isolation probe, `python3`.
+2. Refuses a root caller, a caller outside the initial user namespace, an effective
+   user other than root, and any fixed path that is not root-owned, is writable by
+   others, or has such a parent folder.
+3. Replaces the environment with fixed values (`HOME` from the account database, read after step 4),
+   closes every descriptor above 2, and resets signals and the umask.
+4. Creates one user namespace while still root, so **root owns it**. It maps only the
+   caller's own user and group, then gives up root for good. All IDs become the caller's.
+5. Runs the packaged launcher for that mode, `/usr/bin/python3 -EsB <fixed path>`.
+   That launcher and its isolation policy are the ones Debian uses.
+
+Holding `CAP_SYS_ADMIN` only inside that namespace, the launcher is exempt and can
+nest its own. The tool still runs in the inner `bwrap`, with no capabilities.
+`bwrap` used the same root-owned namespace in its own setuid mode.
+
+Launcher changes: accept user 0 only in a one-user map, and in the HTTPS
+launcher add `--unshare-user --disable-userns --cap-drop ALL`. Without those flags
+the nested tool keeps **full** capabilities in the outer namespace (seen on Debian 13).
+
+### What a hostile local user gains
+
+Any local user can call the helper. The caller's identity is not a boundary; what the helper accepts is.
+
+- Calling it runs a listed tool as themselves, in a stricter sandbox than they already have.
+- Tracing it, or `no_new_privs`, makes the kernel ignore setuid, so it refuses to run.
+- `LD_PRELOAD` and similar settings are ignored for a setuid program, and step 3 removes them.
+- They cannot join or trace the namespace: that needs capabilities over it, and root owns it.
+- **Cost: a memory or logic fault before step 4 finishes could give root.** This is a
+  worse failure than a fault in an AppArmor-granted helper, and is what the owner must accept.
+- The launcher's Python and `nft` run with namespace capabilities on caller-chosen
+  arguments. A fault there exposes kernel interfaces that Ubuntu meant to close, not root.
+
+### Alternatives rejected
+
+- **AppArmor profile granting `userns` to a helper** (the first proposal). The helper
+  cannot hold the caller to a fixed launch. The kernel lets an unconfined parent trace
+  a program as it enters a profile and change its registers, on both versions. On 24.04
+  any unconfined program may also switch itself into a loaded profile. The grant would
+  reach arbitrary local code, which the owner's limits forbid.
+- **Profiles for `python3`, `unshare` or `bwrap`, or Ubuntu's optional
+  `bwrap-userns-restrict` on 24.04:** they change policy for every program.
+- **File capabilities:** the needed set (`sys_admin`, `setuid`, `setgid`) equals root,
+  and the package would need an install script.
+- **A root service:** larger, always reachable, and needs its own caller checks.
+- **No packet filter:** the worker could reach the home network.
+- **Turning the setting off:** not acceptable.
+
+### Life cycle
+
+- Install, upgrade, purge: one ordinary package file. No install script, no policy to load or remove.
+- AppArmor absent or the setting at 0: the app keeps using the plain launchers.
+- The helper's digest joins the launcher policy, so a new helper needs a new qualification.
+- `dpkg-statoverride` can remove the setuid bit; the app then reports Ubuntu's limit as now.
+- Source installs: unsupported on Ubuntu. They must not install a setuid file. The
+  source daemon unit also sets `NoNewPrivileges=true`, which disables one.
+
+### Proof needed before `TARGET_STEPS` changes
+
+On hosted 24.04 and 26.04 with the setting at 1: both launchers qualified, the
+local-file step, and a controlled swarm download through the queue. Refusals to show:
+unlisted mode and tool, hostile environment, extra descriptors, replaced or linked
+paths, a traced start, `no_new_privs`, a root caller, and a second process failing
+to join or trace the namespace.
+
 ## Not covered (still the launcher's and your responsibility)
 the probe tests IPv4/IPv6 loopback, one private-LAN listener, the cloud metadata
 address and a home canary, but not arbitrary private/link-local IPv6 ranges,

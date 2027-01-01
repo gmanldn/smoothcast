@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Opt-in Linux peer worker: rootless network namespace, deny-by-default nftables.
 
-No host firewall changes, host port mappings or privileged helper. The trusted
+No host firewall changes or host port mappings. Only Ubuntu's packages start it
+through a privileged helper (packaging/ubuntu/link_namespace.c). The trusted
 namespace bootstrap is the only code with network-admin capability. The worker
 starts only after the kernel installs the filter, in a nested user namespace
 with no capabilities or ability to create further user namespaces.
@@ -18,7 +19,7 @@ import signal
 import subprocess
 import sys
 
-from link_sandbox_bwrap import _venv_tool_mounts
+from link_sandbox_bwrap import _venv_tool_mounts, in_one_user_namespace
 
 # Conservative IPv4-only public unicast policy. IPv6 is entirely disabled here.
 # Include transition, documentation, benchmarking, multicast and reserved ranges.
@@ -234,7 +235,8 @@ def run(argv, tools, staging, resolver, networks):
 
 
 def main(argv):
-    if not argv or not sys.platform.startswith("linux") or os.geteuid() == 0:
+    if (not argv or not sys.platform.startswith("linux")
+            or (os.geteuid() == 0 and not in_one_user_namespace())):
         print("Peer isolation needs Linux and an unprivileged owner account.", file=sys.stderr)
         return 2
     search = os.pathsep.join((os.environ.get("PATH") or os.defpath, *ADMIN_DIRS))

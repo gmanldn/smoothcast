@@ -71,6 +71,18 @@ sys.exit(subprocess.call(sys.argv[1:], env=env, preexec_fn=limits))
 """ % {"port": PROXY_PORT}
 
 
+def in_one_user_namespace() -> bool:
+    """Started by the Ubuntu packages' helper: "root" here is only the caller's own account.
+
+    Real root, and a container's root with a range of users, are both something else.
+    """
+    try:
+        fields = Path("/proc/self/uid_map").read_text(encoding="ascii").split()
+    except (OSError, UnicodeError):
+        return False
+    return len(fields) == 3 and fields[0] == "0" and fields[1] != "0" and fields[2] == "1"
+
+
 def _venv_tool_mounts(exe: Path, home: Path) -> list[str]:
     """Only restore the bundled yt-dlp interpreter's dependency roots, read-only.
 
@@ -122,6 +134,9 @@ def main(argv: list[str]) -> int:
     command = [bwrap, "--ro-bind", "/", "/", "--tmpfs", str(home), "--tmpfs", "/tmp", "--tmpfs", "/run",
                "--dev", "/dev", "--proc", "/proc", "--unshare-net", "--unshare-pid", "--unshare-ipc",
                "--die-with-parent", "--new-session", "--bind", str(staging), str(staging), "--chdir", str(staging)]
+    if os.geteuid() == 0 and in_one_user_namespace():
+        # bwrap lets a root caller's tool keep every capability; here that is the helper's namespace.
+        command += ["--unshare-user", "--disable-userns", "--cap-drop", "ALL"]
     for folder in {exe.parent.resolve(), *(Path(a).parent.resolve() for a in argv[1:]
                                            if a.startswith("/") and Path(a).is_file())}:
         if folder != staging and str(folder).startswith(str(home) + os.sep):

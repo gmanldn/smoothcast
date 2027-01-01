@@ -36,6 +36,18 @@ def validate_build_target(target: str, release_text: str, architecture: str) -> 
         raise ValueError(f"native {target} builder required")
 
 
+# Ubuntu stops ordinary programs from creating the worker's isolated space; Debian does not (#10498).
+LINK_HELPER = Path(__file__).resolve().parents[2] / "packaging/ubuntu/link_namespace.c"
+LINK_HELPER_FLAGS = ("-std=gnu11", "-D_GNU_SOURCE", "-O2", "-Wall", "-Wextra", "-Werror",
+                     "-fstack-protector-strong", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=2",
+                     "-fPIE", "-pie", "-Wl,-z,relro,-z,now")
+
+
+def compile_link_helper(output: Path) -> None:
+    subprocess.run(["/usr/bin/cc", *LINK_HELPER_FLAGS, "-o", str(output), str(LINK_HELPER)],
+                   check=True, timeout=60)
+
+
 DESKTOP_ENTRY = (
     "[Desktop Entry]\nType=Application\nName=SmoothCast\n"
     "Comment=Play media on compatible TVs and room screens\n"
@@ -151,6 +163,13 @@ def build(payload: Path, output: Path, *, version: str, dependencies: str,
         docs.mkdir(parents=True)
         shutil.copyfile(copyright_notice, docs / "copyright")
         _normalise_modes(root)
+        if BUILD_TARGETS[target][0] == "ubuntu":
+            # The package's only privileged file, set after every mode above was made plain.
+            helper = root / "usr/lib/smoothcast/link-namespace"
+            if helper.exists() or helper.is_symlink():
+                raise ValueError("payload already has a link-namespace")
+            compile_link_helper(helper)
+            helper.chmod(0o4755)
         _write_md5sums(root)
         candidate = work / destination.name
         subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root), str(candidate)],

@@ -1,0 +1,78 @@
+name: Ubuntu link helper
+# Attacks and qualifies the setuid helper of the real .deb on both Ubuntu LTS versions, with
+# Ubuntu's own namespace restriction left on (#10498). Evidence for review: it publishes nothing.
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - '.github/workflows/ubuntu-link-helper.yml'
+      - 'packaging/ubuntu/**'
+      - 'scripts/ci/link_namespace_check.py'
+      - 'scripts/ci/build_debian_deb.py'
+      - 'scripts/link_sandbox_bwrap.py'
+      - 'scripts/link_sandbox_peer.py'
+      - 'src/link_ubuntu_limit.py'
+      - 'tests/fixtures/link_namespace_faults.c'
+permissions:
+  contents: read
+concurrency:
+  group: ubuntu-link-helper-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SMOOTHCAST_TEST_CONTEXT: '1'
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+jobs:
+  helper:
+    name: Link helper on ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: ubuntu-26.04
+            dependencies: "ffmpeg, libc6 (>= 2.43), libgcc-s1, libstdc++6, zlib1g"
+          - target: ubuntu-24.04
+            dependencies: "ffmpeg, libc6 (>= 2.39), libgcc-s1, libstdc++6, zlib1g"
+    runs-on: ${{ matrix.target }}
+    timeout-minutes: 45
+    env:
+      TARGET: ${{ matrix.target }}
+      DEPENDS: ${{ matrix.dependencies }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Native build prerequisites
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+          # Disposable hosted runner only: unrelated Microsoft feed can fail.
+          for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [ -f "$source" ] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              sudo rm -- "$source"
+            fi
+          done
+          sudo apt-get update
+          sudo apt-get install -y python3-venv libpython3-dev ffmpeg gcc libc6-dev
+          /usr/bin/python3 -m venv .packaging-venv
+          .packaging-venv/bin/python -m pip install -e '.[packaging]' 'pytest>=8,<10'
+      - name: Build the package
+        run: |
+          set -euo pipefail
+          .packaging-venv/bin/python scripts/build_release.py --debian --debian-target "$TARGET" --debian-dependencies "$DEPENDS" --debian-maintainer "SmoothCast test build <test@example.invalid>" --debian-output dist/link-helper
+      - name: Attack and qualify the installed helper
+        run: |
+          set -euo pipefail
+          .packaging-venv/bin/python scripts/ci/link_namespace_check.py --package dist/link-helper/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report link-namespace-check.json
+      - name: Unit tests that need a C compiler
+        if: always()
+        run: .packaging-venv/bin/python -m pytest -q tests/test_link_namespace_helper.py tests/test_build_debian_deb.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: link-helper-${{ matrix.target }}-${{ github.event.pull_request.head.sha }}
+          path: link-namespace-check.json
+          if-no-files-found: warn
+          retention-days: 30
