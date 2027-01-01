@@ -6,8 +6,8 @@ Usage (the contract SMOOTHCAST_LINK_SANDBOX expects)::
     link_sandbox_bwrap.py EXECUTABLE ARGV...      # cwd = the job's staging dir
 
 The tool runs inside bubblewrap with NO network namespace access: no loopback
-to the host, no LAN, no metadata service, an empty home and /tmp, write access
-only to the staging directory, a new PID namespace that dies with this
+to the host, no LAN, no metadata service, only the listed system folders and the
+tool itself (read-only), an empty home and /tmp, write access only to the staging directory, a new PID namespace that dies with this
 process, and file-size/CPU limits. Its only way out is HTTP(S) through a
 filtering proxy on a private UNIX socket (``link_egress``): public unicast IPs
 only, the proxy resolves and pins addresses itself, every connection (so every
@@ -184,6 +184,15 @@ def foreign_call(argv: list[str]) -> bool:
 
 SHARED_FOLDERS = (Path("/tmp"), Path("/var/tmp"), Path("/dev/shm"))
 SYSTEM_FOLDERS = ("/usr", "/bin", "/lib", "/lib64", "/sbin")
+# Library names, certificates, name lookup and the time zone. The last four are where
+# other Linux families keep the certificates; folders with private keys are not among them.
+ETC = ("/etc/ld.so.cache", "/etc/ssl/certs", "/etc/nsswitch.conf", "/etc/localtime", "/etc/ssl/cert.pem",
+       "/etc/pki/tls/certs", "/etc/pki/ca-trust/extracted", "/etc/ca-certificates/extracted")
+ALTERNATIVES = Path("/etc/alternatives")
+
+
+class NotVisible(Exception):
+    """Something the sandbox needs is in a folder it may not show."""
 
 
 def staging_folder(argv: list[str], home: Path) -> tuple[Path, list[str]]:
@@ -210,7 +219,7 @@ def staging_folder(argv: list[str], home: Path) -> tuple[Path, list[str]]:
 
 
 def _venv_tool_mounts(exe: Path, home: Path) -> list[str]:
-    """Only restore the bundled yt-dlp interpreter's dependency roots, read-only.
+    """Only show the bundled yt-dlp interpreter's dependency roots, read-only.
 
     The entry point's shebang needs pyvenv.cfg as well as site-packages. Do not
     reveal the application tree, arbitrary home directories, or guest paths.
@@ -219,7 +228,7 @@ def _venv_tool_mounts(exe: Path, home: Path) -> list[str]:
         return []
     prefix = Path(sys.prefix).resolve()
     interpreter = Path(sys.executable)
-    if (not prefix.is_relative_to(home) or prefix == home
+    if (home.is_relative_to(prefix) or in_system(prefix)
             or interpreter.parent.parent.resolve() != prefix
             or exe != interpreter.parent / "yt-dlp"):
         return []
@@ -234,7 +243,83 @@ def _venv_tool_mounts(exe: Path, home: Path) -> list[str]:
             return []
         if directory not in mounts:
             mounts.append(directory)
-    return [arg for path in mounts for arg in ("--ro-bind", str(path), str(path))]
+    return read_only(*mounts)
+
+
+def in_system(path: Path) -> bool:
+    return any(path.is_relative_to(root) for root in SYSTEM_FOLDERS)
+
+
+def read_only(*paths) -> list[str]:
+    return [arg for path in paths for arg in ("--ro-bind", str(path), str(path))]
+
+
+def system_mounts(paths=(*SYSTEM_FOLDERS, *ETC)) -> list[str]:
+    """What either launcher shows of this system; both add only their tool and the staging folder."""
+    return read_only(*(path for path in paths if Path(path).exists()))
+
+
+def library_links(folder: Path = ALTERNATIVES, runtime=SYSTEM_FOLDERS) -> list[str]:
+    """Recreate Debian's links for shared libraries, not the host's folder of them.
+
+    ffprobe finds libblas through /etc/alternatives. Each link leads into a runtime
+    folder the worker can read already, so it gains no file, only the name.
+    """
+    links = []
+    for entry in sorted(folder.iterdir()) if folder.is_dir() else ():
+        if ".so" not in entry.name or not entry.is_symlink():
+            continue
+        target = Path(os.path.realpath(entry))
+        if target.is_file() and any(target.is_relative_to(root) for root in runtime):
+            links += ["--symlink", str(target), str(folder / entry.name)]
+    return links
+
+
+def interpreter_mounts(interpreter: Path, home: Path) -> list[str]:
+    """The programs and libraries of a Python outside the system folders, and nothing beside them."""
+    if in_system(interpreter):
+        return []
+    named = Path(sys.base_prefix)
+    base = named.resolve()
+    if (interpreter.parent != base / "bin" or not interpreter.is_file()
+            or base.is_relative_to(home) or home.is_relative_to(base)):
+        raise NotVisible("it needs a Python outside your home folder, such as the system's")
+    return read_only(*(prefix / name for prefix in dict.fromkeys((base, named))
+                       for name in ("bin", "lib", "lib64") if (prefix / name).is_dir()))
+
+
+def tool_mounts(argv: list[str], home: Path, staging: Path) -> list[str]:
+    """The tool, and each file it is given by name, where the system folders do not hold them."""
+    exe, mounts = Path(argv[0]), []
+    venv = _venv_tool_mounts(exe, home)
+    folder = exe.parent.resolve()
+    if folder != staging and (venv or (folder != home and folder.is_relative_to(home))):
+        mounts += read_only(folder)
+    shown = [staging, *(Path(path) for path in mounts[1::3])]
+    for given in (exe, *(Path(word) for word in argv[1:] if word.startswith("/"))):
+        if not given.is_file():
+            continue
+        for path in dict.fromkeys((given, given.resolve())):
+            if not (in_system(path) or any(path.is_relative_to(root) for root in (*shown, "/proc", "/dev"))):
+                mounts += read_only(path)
+                shown.append(path)
+    return [*mounts, *venv]
+
+
+def sandbox_command(bwrap: str, argv: list[str], home: Path, staging: Path, egress: int, helped: bool) -> list[str]:
+    """Everything starts from an empty root: a folder that is not named here does not exist inside."""
+    interpreter = Path(sys.executable).resolve()  # the relay needs only its standard library
+    if Path(argv[0]) == Path(sys.executable):
+        argv = [str(interpreter), *argv[1:]]  # the probe does too
+    command = [bwrap, *system_mounts(), *library_links(), "--tmpfs", str(home), "--tmpfs", "/tmp", "--tmpfs", "/run",
+               "--dev", "/dev", "--proc", "/proc", "--unshare-net", "--unshare-pid", "--unshare-ipc",
+               "--die-with-parent", "--new-session"]
+    if helped:
+        # bwrap lets a root caller's tool keep every capability; here that is the helper's namespace.
+        command += ["--unshare-user", "--disable-userns", "--cap-drop", "ALL"]
+    command += [*interpreter_mounts(interpreter, home), *tool_mounts(argv, home, staging),
+                "--bind", str(staging), str(staging), "--remount-ro", "/", "--chdir", str(staging)]
+    return [*command, "--", str(interpreter), "-I", "-S", "-c", INSIDE, str(egress), *argv]
 
 
 def main(argv: list[str]) -> int:
@@ -274,20 +359,12 @@ def launch(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory(prefix="smoothcast-egress-") as run:
         proxy = link_egress.EgressProxy(Path(run) / "e.sock")
         egress = os.open(proxy.path, os.O_PATH | os.O_NOFOLLOW)
-    command = [bwrap, "--ro-bind", "/", "/", "--tmpfs", str(home), "--tmpfs", "/tmp", "--tmpfs", "/run",
-               "--dev", "/dev", "--proc", "/proc", "--unshare-net", "--unshare-pid", "--unshare-ipc",
-               "--die-with-parent", "--new-session", "--bind", str(staging), str(staging), "--chdir", str(staging)]
-    if helped:
-        # bwrap lets a root caller's tool keep every capability; here that is the helper's namespace.
-        command += ["--unshare-user", "--disable-userns", "--cap-drop", "ALL"]
-    for folder in {exe.parent.resolve(), *(Path(a).parent.resolve() for a in argv[1:]
-                                           if a.startswith("/") and Path(a).is_file())}:
-        if folder != staging and str(folder).startswith(str(home) + os.sep):
-            command += ["--ro-bind", str(folder), str(folder)]  # the tool itself lives under $HOME
-    command += _venv_tool_mounts(exe, home)
-    # A venv Python under the masked home may be invisible inside bwrap.
-    # The relay is stdlib-only and can use the resolved system interpreter.
-    command += ["--", str(Path(sys.executable).resolve()), "-I", "-S", "-c", INSIDE, str(egress), *argv]
+    try:
+        command = sandbox_command(bwrap, argv, home, staging, egress, helped)
+    except NotVisible as exc:
+        proxy.close()
+        print(f"link_sandbox_bwrap: {exc}", file=sys.stderr)
+        return 2
     child = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL, pass_fds=(egress,))
 
     def stop(*_: object) -> None:

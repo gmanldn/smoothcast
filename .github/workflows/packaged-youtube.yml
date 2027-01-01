@@ -60,6 +60,48 @@ jobs:
           } | sort -u > related-tests.txt
           wc -l < related-tests.txt
           xargs python -m pytest -q -n 4 --tb=short < related-tests.txt
+  # The launcher as a source install runs it. Ubuntu 26.04 allows that with its restriction on. No test may be skipped.
+  source:
+    name: Launcher from source, ${{ matrix.install }}
+    strategy:
+      fail-fast: false
+      matrix:
+        install: [system Python, other Python, outside home]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    env:
+      INSTALL: ${{ matrix.install }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: matrix.install == 'other Python'
+        with:
+          python-version: '3.13'
+      - name: Real isolation tests
+        run: |
+          set -euo pipefail
+          test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+          sudo apt-get update
+          sudo apt-get install -y python3-venv ffmpeg bubblewrap curl quickjs
+          python=/usr/bin/python3
+          if [ "$INSTALL" = "other Python" ]; then python=$(python -c 'import sys; print(sys.executable)'); fi
+          if [ "$INSTALL" = "outside home" ]; then
+            sudo install -d -o "$(id -u)" -g "$(id -g)" /srv/smoothcast
+            cp -a . /srv/smoothcast/
+            cd /srv/smoothcast
+          fi
+          "$python" -m venv .venv
+          .venv/bin/python -m pip install -e . 'pytest>=8,<10'
+          .venv/bin/python -m pytest -q -rs --junitxml=launcher.xml tests/test_link_sandbox_bwrap_launcher.py tests/test_link_sandbox_mounts.py
+          .venv/bin/python -c 'import sys, xml.etree.ElementTree as t; s = t.parse("launcher.xml").getroot().find("testsuite"); print(s.attrib); sys.exit(s.get("skipped") != "0" or int(s.get("tests")) < 15)'
+          # The checkout's own yt-dlp, and the tools of the system, start through the launcher.
+          mkdir "$HOME/stage"; launcher=$PWD/scripts/link_sandbox_bwrap.py; python=$PWD/.venv/bin/python
+          cd "$HOME/stage"
+          "$python" "$launcher" "${python%/*}/yt-dlp" --version
+          for tool in curl ffprobe; do "$python" "$launcher" "/usr/bin/$tool" -"$([ $tool = curl ] && echo -version || echo version)" | head -n 1; done
   debian:
     name: Build for debian-13
     runs-on: ubuntu-latest

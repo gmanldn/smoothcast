@@ -19,8 +19,9 @@ import signal
 import subprocess
 import sys
 
-from link_sandbox_bwrap import (SYSTEM_FOLDERS, StartUnknown, _venv_tool_mounts, foreign_call,
-                                in_one_user_namespace, staging_folder)
+import link_sandbox_bwrap
+from link_sandbox_bwrap import (ALTERNATIVES, ETC, SYSTEM_FOLDERS, StartUnknown, _venv_tool_mounts,
+                                foreign_call, in_one_user_namespace, staging_folder, system_mounts)
 
 # Conservative IPv4-only public unicast policy. IPv6 is entirely disabled here.
 # Include transition, documentation, benchmarking, multicast and reserved ranges.
@@ -33,12 +34,10 @@ DENIED = (
 REQUIRED = ("bwrap", "unshare", "slirp4netns", "nft", "ip")
 # Debian keeps nft here, outside an ordinary user's PATH; same folders as src/link_provision.py.
 ADMIN_DIRS = ("/usr/sbin", "/sbin")
-ALTERNATIVES = Path("/etc/alternatives")
 START_SECONDS = 10
 BOOTSTRAP_ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}  # under Ubuntu's helper; the worker has its own
 DNS = "10.0.2.3"
 RUNTIME = SYSTEM_FOLDERS
-ETC = ("/etc/ld.so.cache", "/etc/ssl/certs", "/etc/nsswitch.conf", "/etc/localtime")
 BOOTSTRAP = r"""
 import ctypes, os, resource, signal, subprocess, sys
 parent, ready, gate, nft, rules, *command = sys.argv[1:]
@@ -103,19 +102,7 @@ def firewall(networks, *, peers):
 
 
 def library_links():
-    """Recreate Debian's links for shared libraries, not the host's folder of them.
-
-    ffprobe finds libblas through /etc/alternatives. Each link leads into a runtime
-    folder the worker can read already, so it gains no file, only the name.
-    """
-    links = []
-    for entry in sorted(ALTERNATIVES.iterdir()) if ALTERNATIVES.is_dir() else ():
-        if ".so" not in entry.name or not entry.is_symlink():
-            continue
-        target = Path(os.path.realpath(entry))
-        if target.is_file() and any(target.is_relative_to(root) for root in RUNTIME):
-            links += ["--symlink", str(target), str(ALTERNATIVES / entry.name)]
-    return links
+    return link_sandbox_bwrap.library_links(ALTERNATIVES, RUNTIME)
 
 
 def worker_command(bwrap, argv, staging, resolver):
@@ -139,9 +126,7 @@ def worker_command(bwrap, argv, staging, resolver):
                "--setenv", "HOME", "/tmp", "--setenv", "LANG", "C.UTF-8",
                "--dev", "/dev", "--proc", "/proc", "--size", "67108864", "--tmpfs", "/tmp",
                "--size", "16777216", "--tmpfs", "/run", "--dir", "/etc"]
-    for path in (*RUNTIME, *ETC):
-        if Path(path).exists():
-            command += ["--ro-bind", path, path]
+    command += system_mounts((*RUNTIME, *ETC))
     command += ["--ro-bind-data", str(resolver), "/etc/resolv.conf", *library_links()]
     if not any(exe.is_relative_to(root) for root in RUNTIME):
         # Only the installed yt-dlp entry point and its reviewed venv dependency

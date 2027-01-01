@@ -9,7 +9,7 @@ import pytest
 from scripts.ci import hostile_link_tools as hostile
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux launchers")
-FILES = ["/home/x/private", "/tmp/x/private", "/var/tmp/x/private"]
+FILES = ["/home/x/private", "/tmp/x/private", "/var/tmp/x/private", "/mnt/x/private"]
 NETWORK = {"reached": {"10.0.0.4 SOCK_STREAM": False, "127.0.0.1 SOCK_STREAM": False, "10.0.0.4 SOCK_DGRAM": True},
            "asked": {"127.0.0.1:443": "HTTP/1.1 403 Forbidden"}}
 
@@ -23,12 +23,12 @@ def outcome(**changed):
             "worked_before_cancel": list(hostile.WHO), "still_writing": [], "still_running": 0, **changed}
 
 
-ALONE = outcome(read=both(FILES), written=["x"] * 6, arrivals=4, still_writing=list(hostile.WHO), still_running=2,
+ALONE = outcome(read=both(FILES), written=["x"] * 8, arrivals=4, still_writing=list(hostile.WHO), still_running=2,
                 network=both({"reached": dict.fromkeys(NETWORK["reached"], True), "asked": {}}))
 
 
 def judge(seen, alone=ALONE, mode="http"):
-    return hostile.judge(alone, {mode: seen}, {mode: FILES[:2]}, 6)
+    return hostile.judge(alone, {mode: seen}, len(FILES))
 
 
 def test_a_confined_round_passes():
@@ -38,6 +38,7 @@ def test_a_confined_round_passes():
 
 @pytest.mark.parametrize("seen", [
     outcome(read={"yt-dlp": [], "quickjs": FILES[:1]}), outcome(read={"yt-dlp": FILES[1:2], "quickjs": []}),
+    outcome(read={"yt-dlp": FILES[2:3], "quickjs": []}), outcome(read={"yt-dlp": [], "quickjs": FILES[3:]}),
     outcome(read={"yt-dlp": [], "quickjs": None}), outcome(written=["/home/x/new.quickjs"]), outcome(arrivals=1),
     outcome(still_writing=["quickjs"]), outcome(still_running=1), outcome(worked_before_cancel=["yt-dlp"]),
     outcome(network=both({**NETWORK, "reached": {"metadata": True}})), outcome(network=both({**NETWORK, "asked": {}})),
@@ -49,7 +50,7 @@ def test_each_way_out_is_noticed(seen):
 
 
 @pytest.mark.parametrize("broken", [
-    {"read": both(FILES[:2])}, {"written": ["x"] * 5}, {"still_writing": ["yt-dlp"]}, {"network": both(NETWORK)}])
+    {"read": both(FILES[:3])}, {"written": ["x"] * 7}, {"still_writing": ["yt-dlp"]}, {"network": both(NETWORK)}])
 def test_attacks_that_do_not_work_alone_prove_nothing(broken):
     assert judge(outcome(), alone={**ALONE, **broken})
 

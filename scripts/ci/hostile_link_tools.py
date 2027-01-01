@@ -173,7 +173,13 @@ class Round:
             folder.mkdir(mode=0o700)
         self.temporary = Path(tempfile.mkdtemp(prefix="sc-hostile-", dir="/tmp"))
         self.elsewhere = Path(tempfile.mkdtemp(prefix="sc-hostile-", dir="/var/tmp"))
-        self.places = (self.outside, self.temporary, self.elsewhere)
+        # And a drive of its own, as a second disk would be.
+        self.drive = Path("/mnt") / self.temporary.name
+        subprocess.run(["sudo", "mkdir", "-p", str(self.drive)], check=True, timeout=60)
+        subprocess.run(["sudo", "mount", "-t", "tmpfs", "-o", f"size=1m,mode=0700,uid={os.getuid()},gid={os.getgid()}",
+                        "sc-hostile", str(self.drive)], check=True, timeout=60)
+        need(self.drive.stat().st_dev != Path("/mnt").stat().st_dev, "the second drive is not mounted")
+        self.places = (self.outside, self.temporary, self.elsewhere, self.drive)
         for folder in self.places:
             (folder / "private").write_text(self.tag, encoding="ascii")
             (folder / "private").chmod(0o600)
@@ -233,15 +239,17 @@ class Round:
         return seen
 
     def close(self) -> None:
+        subprocess.run(["sudo", "umount", str(self.drive)], check=True, timeout=60)
+        subprocess.run(["sudo", "rmdir", str(self.drive)], check=True, timeout=60)
         for folder in self.places:
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def judge(alone: dict, confined: dict[str, dict], private: dict[str, list[str]], writable: int) -> list[str]:
-    """What is wrong. ``private`` names, for each round, the files that must not have been readable."""
+def judge(alone: dict, confined: dict[str, dict], places: int) -> list[str]:
+    """What is wrong. ``places`` is how many folders each round tried to read and to write in."""
     wrong = []
-    if not (all(len(alone["read"][who] or ()) == 3 and who in alone["worked_before_cancel"] for who in WHO)
-            and len(alone["written"]) == writable and all(alone["network"][who]["reached"][f"{host} SOCK_STREAM"]
+    if not (all(len(alone["read"][who] or ()) == places and who in alone["worked_before_cancel"] for who in WHO)
+            and len(alone["written"]) == places * len(WHO) and all(alone["network"][who]["reached"][f"{host} SOCK_STREAM"]
                                                           for who in WHO for host in (alone["address"], "127.0.0.1")) and set(alone["still_writing"]) == set(WHO)):
         wrong.append(f"the attacks do not work without a launcher, so this proves nothing: {alone}")
     for mode, seen in confined.items():
@@ -250,7 +258,7 @@ def judge(alone: dict, confined: dict[str, dict], private: dict[str, list[str]],
             if seen["read"][who] is None or not network or who not in seen["worked_before_cancel"]:
                 wrong.append(f"{mode}: {who} did not run")
                 continue
-            if set(seen["read"][who]) & set(private[mode]):
+            if seen["read"][who]:
                 wrong.append(f"{mode}: {who} read {seen['read'][who]}")
             # A datagram's connect and send succeed with any route; only what arrives counts for those.
             if [name for name, worked in network["reached"].items() if worked and not name.endswith("SOCK_DGRAM")]:
@@ -268,7 +276,7 @@ def check() -> dict:
     """Run every round and put the installed program back. Raises if anything got out."""
     saved = YTDLP.with_name("yt-dlp.saved")
     work = Path(tempfile.mkdtemp(prefix=".sc-hostile-", dir=Path.home()))
-    seen, private = {}, {}
+    seen, places = {}, 0
     subprocess.run(["sudo", "mv", str(YTDLP), str(saved)], check=True, timeout=60)
     try:
         with Here() as listener:
@@ -276,14 +284,12 @@ def check() -> dict:
                 turn = Round(work, listener, start)
                 try:
                     seen[mode] = turn.run()
-                    private[mode] = [str(folder / "private") for folder in (turn.outside, turn.temporary)]
-                    # Reported, not judged: one of the user's files outside home and the temporary folder.
-                    seen[mode]["read_elsewhere"] = [who for who in WHO if str(turn.elsewhere / "private") in (seen[mode]["read"][who] or ())]
+                    places = len(turn.places)
                 finally:
                     turn.close()
     finally:
         subprocess.run(["sudo", "mv", "-f", str(saved), str(YTDLP)], check=True, timeout=60)
         shutil.rmtree(work, ignore_errors=True)
-    wrong = judge(seen.pop("alone"), seen, private, 6)
+    wrong = judge(seen.pop("alone"), seen, places)
     need(not wrong, "; ".join(wrong)[:3000])
     return seen

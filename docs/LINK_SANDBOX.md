@@ -73,7 +73,12 @@ smoothcast --link-check --tools-only --qualify
 ```
 
 (`SMOOTHCAST_LINK_SANDBOX` must be an executable absolute path, hence the
-wrapper.) The tool runs with an empty home and `/tmp`, write access only to
+wrapper.) The sandbox starts empty. Both launchers add the same system folders and the same few
+entries of `/etc`, read-only (`SYSTEM_FOLDERS` and `ETC` in `scripts/link_sandbox_bwrap.py`). This one
+then adds the tool, a file the tool is given by name, and the staging folder. Nothing else of this computer
+exists inside. A Python outside the system folders works if it is outside your home folder: its own
+`bin` and `lib` folders are added. One inside your home folder is refused, with that reason; use the
+system's Python, or a virtual environment made with it. The tool runs with an empty home and `/tmp`, write access only to
 its staging directory, a private PID/IPC namespace that dies with the launcher,
 and file-size and CPU limits. It has **no network at all** except HTTP(S)
 through a filtering proxy on a private UNIX socket:
@@ -360,7 +365,7 @@ during start-up. Very low resource limits and a killed part must never leave a t
 
 On every target, `scripts/ci/hostile_link_tools.py` exchanges the installed `yt-dlp` for a hostile
 stand-in, which also gives the installed QuickJS a hostile script. Under both launchers neither
-may read a file in the home or temporary folder, write outside the staging folder, reach a private or loopback
+may read a file of the user's, in the home folder, a temporary folder or on another drive, write outside the staging folder, reach a private or loopback
 address, directly or through the proxy, or go on after a cancel.
 
 Checks that need code of their own in the sandbox use a test build of the helper with another
