@@ -1,0 +1,37 @@
+name: Focused 10772
+on:
+  push:
+    branches: ['sc/issue-10772-*']
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - {name: node, browser: '', tests: 'tests/test_find*.py tests/test_portal.py tests/test_ring1_queue_actions.py tests/test_link_acquisition.py tests/test_magnet_sources.py tests/test_add_surface_outcomes.py tests/test_portal_link_clarity.py tests/test_portal_link_diagnostics.py tests/test_portal_pane_contract.py tests/test_library_browse.py'}
+          - {name: ratchets, browser: '', tests: 'tests/test_import_budget.py tests/test_complexity_budget.py tests/test_manual*.py tests/test_guest_copy_plain_words.py tests/test_portal_guest_ux.py tests/test_settings*.py tests/test_portal_page*.py tests/test_portal_refresh_splash.py tests/test_portal_search*.py tests/test_static*.py tests/test_portal_upload_retry.py tests/test_portal_update_button_3987.py'}
+          - {name: browser-a, browser: '1', tests: 'tests/test_major_browser_journeys_find_online.py tests/test_major_browser_journeys_find.py tests/test_major_browser_journeys_update_search.py tests/test_find_source_pills_browser.py tests/test_find_movies_first_browser.py tests/test_portal_find_phone_browser.py'}
+          - {name: browser-b, browser: '1', tests: 'tests/test_add_queue_find_controls.py tests/test_major_browser_journeys_a11y.py tests/test_major_browser_journeys_draft_continuity.py tests/test_major_browser_journeys_cross_pane.py tests/test_major_browser_journeys.py tests/test_library_recent_browser.py tests/test_album_browser.py tests/test_find_suggest.py tests/test_portal_live_external.py'}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '3.13'}
+      - run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' playwright -e '.[dev]'
+      - if: matrix.browser
+        run: python -m playwright install --with-deps chromium
+      - if: matrix.name == 'browser-a'
+        continue-on-error: true
+        run: python .github/find-shots/shots.py shots
+      - if: matrix.name == 'browser-a'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: find-shots, path: shots, if-no-files-found: warn}
+      - env:
+          SMOOTHCAST_TEST_CONTEXT: '1'
+          SMOOTHCAST_BROWSER_SMOKE: ${{ matrix.browser }}
+        run: python -m pytest -q -rs -p no:cacheprovider --tb=short -n 0 ${{ matrix.tests }}
