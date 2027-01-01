@@ -32,6 +32,7 @@ class GitHub:
                     "labels": [{"name": "ready"}], **row}
         self.checks, self.auth_step, self.subject = dict(BY_DESIGN), PRECHECK, "fix: a thing"
         self.comments, self.calls, self.broken = [], [], ()
+        self.answers, self.pauses = [], []
         self.memo, self.records, self.logged = {}, {"conflicts": {}, "approvals": {}, "holds": {}}, []
 
     def __call__(self, *args):
@@ -40,6 +41,8 @@ class GitHub:
         if any(word in text for word in self.broken):
             raise q.Refused("gh api failed (1)")
         if args[:2] == ("pr", "list"):
+            if self.answers:
+                self.row["mergeable"] = self.answers.pop(0)
             return json.dumps([self.row])
         if args == ("api", "user"):
             return '{"login": "owner"}'
@@ -66,7 +69,8 @@ class GitHub:
 
     def look(self, after=0.0, spent=lambda: False):
         stuck_comment.update(gh=self, repo="gmanldn/smoothcast", label="ready", **self.records, memo=self.memo,
-                             save=lambda memo: json.dumps(memo), now=NOW + after, spent=spent, log=self.logged.append)
+                             save=lambda memo: json.dumps(memo), now=NOW + after, spent=spent, log=self.logged.append,
+                             pause=self.pauses.append)
         return self.comments[-1]["body"] if self.comments else ""
 
     def writes(self):
@@ -132,6 +136,30 @@ def test_a_conflict_github_is_still_working_out_changes_nothing():
         assert hub.look(after) == first
     assert hub.writes() == ["POST"]
     assert GitHub(labels=[], mergeable="UNKNOWN").look() == ""
+
+
+def test_unknown_is_asked_again_and_the_answer_is_used():
+    hub = GitHub(labels=[])
+    hub.answers = ["UNKNOWN", "UNKNOWN", "CONFLICTING"]
+    assert "resolve the conflict" in hub.look()
+    assert hub.pauses == [stuck_comment.ASK_AGAIN] * 2 and hub.logged == []
+
+
+def test_a_pr_that_stays_unknown_is_said_and_asked_about_in_the_next_pass():
+    hub = GitHub(labels=[], mergeable="UNKNOWN")
+    assert hub.look() == "" and len(hub.pauses) == stuck_comment.ASKS - 1
+    assert "asking again in the next pass" in hub.logged[0]
+    hub.row["mergeable"] = "MERGEABLE"
+    assert "queue it" in hub.look(60)
+
+
+def test_asking_again_stops_when_the_time_is_over_and_never_waits_for_a_queued_pr():
+    hub = GitHub(labels=[], mergeable="UNKNOWN")
+    hub.look(spent=lambda: True)
+    assert hub.pauses == []
+    hub = GitHub(mergeable="UNKNOWN")
+    hub.look()
+    assert hub.pauses == []
 
 
 def test_a_deleted_comment_is_written_again_once():

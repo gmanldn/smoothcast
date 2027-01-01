@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import time
 
 import hold_ledger
 import stuck_prs
@@ -25,6 +26,7 @@ FIELDS = "number,title,headRefOid,headRefName,createdAt,isDraft,isCrossRepositor
 LIST_LIMIT = 100
 LOOK_AGAIN = 3600  # a check can finish without the PR changing; otherwise only a change is looked at
 MAX_COMMENT_PAGES = 10
+ASKS, ASK_AGAIN = 3, 5.0  # GitHub works a conflict out only when asked, and answers "unknown" meanwhile
 _HOLD = re.compile(r"^\s*\[[^\]]*\bhold\b[^\]]*\]", re.I)
 _TURN = re.compile(r"^waiting on (?:owner|author): ")
 RESOLVED = (f"{MARKER}\nNothing is needed from anyone now. This PR is queued, and the coordinator "
@@ -94,11 +96,29 @@ def _publish(gh, repo: str, number: int, body: str, entry: dict) -> None:
         entry.update(id=known, body=body)
 
 
+def _unsettled(row: dict, label: str) -> bool:
+    """GitHub has not worked out yet whether this unqueued PR conflicts with develop."""
+    queued = label in {entry.get("name") for entry in row.get("labels") or []}
+    return not queued and row.get("mergeable") not in ("MERGEABLE", "CONFLICTING")
+
+
+def _rows(gh, repo: str, label: str, spent: Callable[[], bool], pause: Callable[[float], None]) -> list[dict]:
+    """The open PRs. "Unknown" means ask again; a PR that stays unknown is asked about in the next pass."""
+    for ask in range(ASKS):
+        if ask:
+            pause(ASK_AGAIN)
+        rows = json.loads(gh("pr", "list", "--repo", repo, "--base", "develop", "--state", "open",
+                             "--limit", str(LIST_LIMIT), "--json", FIELDS) or "[]")
+        if spent() or not any(_unsettled(row, label) for row in rows):
+            break
+    return rows
+
+
 def update(*, gh, repo: str, label: str, conflicts: dict, approvals: dict, holds: dict, memo: dict,
-           save: Callable[[dict], None], now: float, spent: Callable[[], bool] = lambda: False, log=print) -> None:
+           save: Callable[[dict], None], now: float, spent: Callable[[], bool] = lambda: False, log=print,
+           pause: Callable[[float], None] = time.sleep) -> None:
     """Write or edit the comment of each stuck PR, longest unseen first, until time is *spent*."""
-    rows = json.loads(gh("pr", "list", "--repo", repo, "--base", "develop", "--state", "open",
-                         "--limit", str(LIST_LIMIT), "--json", FIELDS) or "[]")
+    rows = _rows(gh, repo, label, spent, pause)
     if len(rows) < LIST_LIMIT:
         still_open = {str(row["number"]) for row in rows}
         for number in [number for number in memo if number not in still_open]:
@@ -111,8 +131,9 @@ def update(*, gh, repo: str, label: str, conflicts: dict, approvals: dict, holds
                 or not stuck_prs._TICKET.match(row["headRefName"])):
             continue
         queued = label in {entry.get("name") for entry in row.get("labels") or []}
-        if not queued and row.get("mergeable") not in ("MERGEABLE", "CONFLICTING"):
-            continue  # GitHub is still working it out after develop moved: keep what is there
+        if _unsettled(row, label):
+            log(f"PR #{number}: GitHub does not know yet whether it conflicts; asking again in the next pass")
+            continue  # keep what is there
         reason = stuck_prs.reason_for(row["number"], row["headRefOid"], conflicts, approvals, holds)
         conflict = not queued and row["mergeable"] == "CONFLICTING"
         key = [row["headRefOid"], queued, bool(row.get("isDraft")), conflict, reason]
