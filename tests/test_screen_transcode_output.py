@@ -12,6 +12,7 @@ import pytest
 from test_film_subtitles import films, ready  # noqa: F401 - the fixture
 from test_tv_apps_subtitles import pgs, vobsub
 
+import portal_local_rendition
 import portal_media
 
 
@@ -131,6 +132,15 @@ def test_what_begins_before_the_picture_does_not_move_a_broadcast(broadcast, tmp
     frames = _shown(source, start, tmp_path)
     for later in (1, 3):
         assert frames[later * 10] == pytest.approx(40 + 20 * (start + later - zero), abs=5)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="requires FFmpeg and FFprobe")
+def test_play_locally_counts_a_broadcast_as_its_subtitles_are_counted(broadcast, tmp_path):
+    source, target = tmp_path / "film.ts", tmp_path / "film.mp4"
+    _ffmpeg("-itsoffset", 0.6, "-i", broadcast / "one.ts", "-i", broadcast / "one.ts", "-map", "0", "-map", "1:a", "-c", "copy", source)
+    subprocess.run(portal_local_rendition.command("ffmpeg", source, target, "video", 8 * 1024**2), check=True, capture_output=True, timeout=30)
+    frame = _ffmpeg("-ss", 5, "-i", target, "-frames:v", 1, "-vf", "extractplanes=y,scale=1:1", "-pix_fmt", "gray", "-f", "rawvideo", "-")[0]
+    assert frame == pytest.approx(40 + 20 * (5 - 0.6), abs=5)         # the second soundtrack began the film
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="requires FFmpeg and FFprobe")
