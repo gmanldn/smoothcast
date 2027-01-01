@@ -207,6 +207,7 @@
               "auto_deinterlace",
               "auto_shutdown",
               "auto_theme",
+              "auto_transcript",
               "auto_update_installed",
               "autonext",
               "burn_subs",
