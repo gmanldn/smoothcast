@@ -84,6 +84,23 @@ def test_another_choice_meanwhile_is_not_undone_and_a_failure_is_told(cast, monk
     assert cast.ready == [] and cast.subtitle_view(cast.film)["selected"] == subs.OFF
 
 
+def test_a_share_too_slow_to_halve_is_read_as_fast_as_it_goes_and_the_wait_is_told(cast, monkeypatch):
+    assert until(lambda: cast.subtitle_view(cast.film) is not None)
+    size, asked, go = cast._hidden.film.stat().st_size, [], []
+    monkeypatch.setattr(cast_closed_captions, "_speed", lambda _film: size / 600)        # ten minutes for the whole film
+
+    def slow(*_args, **pace):
+        asked.append(pace)
+        assert until(lambda: go)
+
+    monkeypatch.setattr(closed_captions, "write", slow)
+    cast.choose_subtitle(cast.film, index=WANTED)
+    assert until(lambda: asked) and asked[0]["pace"] == 0 and asked[0]["limit"] >= 1200
+    assert "about 10 minutes" in cast.subtitle_view(cast.film)["note"]
+    go.append(True)
+    assert until(lambda: cast.subtitle_view(cast.film).get("note") == subs.NOT_TAKEN_OUT)
+
+
 def test_a_film_is_not_read_before_it_has_played_for_a_while(broadcast, monkeypatch):  # noqa: F811
     monkeypatch.setattr(cast_closed_captions, "_EVERY", 0.01)
     looked, place = [], [None]

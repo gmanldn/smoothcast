@@ -2,7 +2,8 @@
 
 Whether there are any is looked up once the film has played for a while, slowly: the start of a film, from
 a disk or share that is only just fast enough, needs all of it. Taking them out reads the whole film, so
-that waits until somebody asks for them, and takes no more than half of what the disk or share can give.
+that waits until somebody asks for them, and takes half of what the disk or
+share can give, unless that would take too long.
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ _SETTLED, _EVERY = 15.0, 1.0           # seconds of film played before the look;
 
 _SAMPLE, _SAMPLE_SECONDS = 32 * 1024 * 1024, 3.0
 _LONGEST = 900.0                        # seconds before a read that nobody could time is given up
+_PATIENCE = 300.0                       # seconds somebody waits so that the film keeps half of the disk; not longer
 _FASTEST = 100e6                        # bytes a second: more is not to be had while the film is being taken apart
 
 
@@ -80,10 +82,12 @@ class HiddenCaptions:
 
     def _take_out(self) -> None:
         try:
-            speed, pace = _speed(self.film) / 2, 0.0
-            if self._length > 0 and speed > 0:
+            speed, pace = _speed(self.film), 0.0
+            if speed > 0:
                 self.wait = self.film.stat().st_size / speed
-                pace = self._length / self.wait
+                if self._length > 0 and 2 * self.wait <= _PATIENCE:
+                    self.wait *= 2
+                    pace = self._length / self.wait
             closed_captions.write(self._programs.run, self.film, self._codec, Path(self._folder.name), pace=pace,
                                   limit=max(_LONGEST, 2 * self.wait))
             self._taken = True
