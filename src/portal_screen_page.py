@@ -345,7 +345,9 @@ function canTry(){return !!current&&transcoded&&!pauseRequested&&!recoveryFailed
 // The room says that this was not the end of the film: its conversion broke off, or could not begin.
 function goOn(slot,rest){
   if(!current||!transcoded||recoveryFailed||!(video.ended||video.error))return;
-  slot.ended=false;slot.lastState="";cutOff=rest*1000;if(rest>9)banner("Waiting for the rest of this film…");recover();
+  slot.ended=false;slot.lastState="";cutOff=rest*1000;
+  // A media server that just went away is left alone for a while: asking at once would waste a try.
+  if(rest>9){banner("Waiting for the rest of this film…");cancelRecovery();scheduleRecovery(cutOff)}else recover();
 }
 function load(url,start,convert){
   activeUrl=url;transcoded=!!convert;baseStart=start||0;progressMark=0;cancelRecovery();
@@ -361,7 +363,7 @@ document.addEventListener("click",()=>{if(current&&video.paused&&!$("banner").hi
 function state(){
   if(!current)return"idle";if(recoveryFailed)return"error";if(pauseRequested)return"paused";
   if(video.error)return(video.error.code===2||cutOff)&&canRecover()?"buffering":"error";
-  if(video.ended)return"ended";
+  if(video.ended)return cutOff&&stallTimer!==null?"buffering":"ended";
   if(video.paused)return video.readyState<3&&video.currentTime===0?"loading":"paused";
   return video.readyState<3?"buffering":"playing"}
 let reportSlot=null;

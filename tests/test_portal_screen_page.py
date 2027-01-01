@@ -319,12 +319,16 @@ const direct=seq=>apply({kind:"play",seq,item:String(seq),url:"/file?item="+seq,
 (async()=>{
 direct(1);refused();refused();await drain();                            // the server was off from the start
 const off=[loads.slice(),banners.at(-1)];
-loads.length=0;direct(2);video.currentTime=30;refused();refused();await drain();
-const waits=[banners.at(-1),state()];refused();advance(20000);
+loads.length=0;direct(2);video.currentTime=30;refused();emit("waiting");refused();await drain();
+const waits=[banners.at(-1),state()];advance(20000);
 const early=loads.length;advance(1000);
-const again=loads.slice();
-refused();await drain();                                                // still away
-console.log(JSON.stringify({off,waits,early,again,end:[banners.at(-1),state(),loads.length]}));
+refused();advance(21000);const again=loads.slice();                     // still away: both tries are spent, 21 s apart
+refused();await drain();
+const end=[banners.at(-1),state(),loads.length];
+api=async(method,path,body)=>body.state==="ended"?{ok:true,again:21}:{ok:true};
+play(3);video.currentTime=40;loads.length=0;video.ended=true;emit("ended");await drain();
+const converted=[banners.at(-1),state()];advance(20000);converted.push(loads.length);advance(1000);
+console.log(JSON.stringify({off,waits,early,again,end,converted:[...converted,...loads]}));
 })().catch(err=>{console.error(err);process.exitCode=1});
 """
     result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
@@ -332,8 +336,9 @@ console.log(JSON.stringify({off,waits,early,again,end:[banners.at(-1),state(),lo
     data = json.loads(result.stdout)
     assert data["off"] == [["/file?item=1", "/play?item=1&start=0"], "GONE"]
     assert data["waits"] == ["Waiting for the rest of this film…", "buffering"]
-    assert data["early"] == 3 and data["again"] == ["/file?item=2"] + ["/play?item=2&start=30"] * 3
+    assert data["early"] == 2 and data["again"] == ["/file?item=2"] + ["/play?item=2&start=30"] * 3
     assert data["end"] == ["GONE", "error", 4]
+    assert data["converted"] == ["Waiting for the rest of this film…", "buffering", 0, "/play?item=3&start=40"]
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
