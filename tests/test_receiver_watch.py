@@ -443,3 +443,46 @@ def test_youtube_session_replacement_never_offers_old_playback_recovery():
     event = w.feed(dict(first, media_session_id=2))
     assert event.kind == rw.LOST and event.generation == 4
     assert event.allow_recovery is False
+
+
+def test_receiver_only_refresh_and_cached_empty_reply_do_not_end_confirmed_cast():
+    now, events = [0.0], []
+    w = rw.ReceiverWatch(events.append, clock=lambda: now[0])
+    w.arm("a", generation=1, require_content_identity=True)
+    assert w.bind_content(OURS, generation=1)
+    assert w.feed(status("PLAYING", app_id="CC1AD845", receiver_session_id="session-a")) is None
+    partial = status("UNKNOWN", "", app_id="CC1AD845", receiver_session_id="session-a",
+                     media_absent=False)
+    empty = dict(partial, media_absent=True, status_stamp=1.0)
+    for _ in range(4):
+        now[0] += rw.NO_MEDIA_S
+        assert w.feed(partial) is None
+    assert w.feed(empty) is None
+    for _ in range(4):
+        now[0] += rw.NO_MEDIA_S
+        assert w.feed(empty) is None
+        assert w.feed(partial) is None
+    assert events == [] and w.item == "a"
+    # Fresh, distinct actual empty replies still prove the quiet end.
+    assert w.feed(dict(empty, status_stamp=2.0)) is None
+    event = w.feed(dict(empty, status_stamp=3.0))
+    assert event.kind == rw.LOST and event.allow_recovery is False
+    assert events == [event]
+
+
+def test_media_evidence_breaks_the_empty_reply_streak():
+    now, events = [0.0], []
+    w = rw.ReceiverWatch(events.append, clock=lambda: now[0])
+    w.arm("a", generation=1, require_content_identity=True)
+    assert w.bind_content(OURS, generation=1)
+    playing = status("PLAYING", app_id="CC1AD845", receiver_session_id="session-a")
+    assert w.feed(playing) is None
+    empty = status("UNKNOWN", "", app_id="CC1AD845", media_absent=True)
+    for stamp in (1.0, 2.0):
+        now[0] += rw.NO_MEDIA_S
+        assert w.feed(dict(empty, status_stamp=stamp)) is None
+    # A sparse report carrying our media is contradictory to "no media".
+    assert w.feed(dict(playing, player_state="UNKNOWN")) is None
+    now[0] += rw.NO_MEDIA_S
+    assert w.feed(dict(empty, status_stamp=3.0)) is None
+    assert events == [] and w.item == "a"
