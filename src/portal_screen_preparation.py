@@ -92,8 +92,10 @@ def _title(media: str) -> str:
 def apply(owner, op: object, media: str | None, waiting: list[str]) -> None:
     """One order from the host; ``waiting`` are the songs of the room's queue, resolved by the host."""
     if op == "install":
-        if owner.install() and media:
-            owner.start([media])  # the song it was asked for
+        owner.install()
+    elif op == "install_start" and media:
+        if owner.install():
+            owner.start([media])
     elif op == "cancel" and media:
         owner.cancel(media)
     elif op == "cancel_all":

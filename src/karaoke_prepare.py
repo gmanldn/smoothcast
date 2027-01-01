@@ -46,6 +46,7 @@ WHO = "karaoke"
 QUIET = 600.0  # a child that says nothing for this long hangs
 STEPS = {"identify": 0.0, "voice": 0.02, "melody": 0.08, "words": 0.13, "timing": 0.6}
 
+NOT_YET = "What is needed to prepare songs is not installed yet."
 NO_AUDIO = "This song's sound could not be read."
 TOO_LONG = "This is longer than 20 minutes, too long to prepare as one song."
 STOPPED = "Preparing this song stopped unexpectedly. Try again."
@@ -88,8 +89,9 @@ class Preparer:
         self._error = ""
         self._scope = task_runtime.shared().scope()
         self._closing = closing or threading.Event()  # set when the room closes
-        if self._jobs and self.ready():
-            self._wake()
+        if self._jobs and not self.ready():  # SmoothCast ended during the download they waited for
+            self._give_up(NOT_YET)
+        self._wake()
 
     def _free_disk(self) -> int:
         folder = self._models()
@@ -124,7 +126,7 @@ class Preparer:
         """Put these songs at the end of the work; returns "" or why that is not possible."""
         with self._lock:
             if not (self.ready() or self._installing):  # asked for together with the download: it waits
-                return "What is needed to prepare songs is not installed yet."
+                return NOT_YET
             if small := self._too_small("known"):
                 return small
             fresh = [song for song in dict.fromkeys(media) if song not in self._jobs]
@@ -189,6 +191,12 @@ class Preparer:
             return self._store().write({"songs": []})
         return True
 
+    def _give_up(self, problem: str) -> None:
+        """Every song that waits is over, and says why."""
+        self._last.update({song: _failed(problem) for song in self._jobs})
+        self._jobs = []
+        self._save()
+
     def _wake(self) -> None:
         with self._lock:
             if self._working or not self._jobs or not self.ready():
@@ -218,9 +226,7 @@ class Preparer:
             error_log.log(f"Karaoke preparation install failed: {detail}", exc_info=True, code="cast.backend_failure")
             with self._lock:
                 self._error = NO_ROOM if model_files.DISK_FULL in detail else INSTALL_FAILED
-                self._last.update({song: _failed(self._error) for song in self._jobs})
-                self._jobs = []
-                self._save()
+                self._give_up(self._error)
         finally:
             self._installing = False
         if self.ready():

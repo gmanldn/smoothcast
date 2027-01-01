@@ -192,6 +192,20 @@ def test_what_an_older_version_installed_and_measured_is_not_relied_on(room, tmp
     assert shown["lines"] and "reference" not in shown
 
 
+def test_a_quit_during_the_download_leaves_no_song_waiting_for_ever(room, tmp_path):
+    (room.models / "ready").unlink()
+    owner, song, hold = room.start(), _song(tmp_path), threading.Event()
+    owner._run = lambda *_command, **_given: hold.wait(10)
+    assert owner.install() and owner.start([song]) == ""
+    room.closing.set()
+    hold.set()
+    _until(lambda: not owner._installing)
+    (room.models / "ready").unlink(missing_ok=True)
+    again = room.start()
+    assert again.view(song)["song"] == {"state": "failed", "problem": karaoke_prepare.NOT_YET}
+    assert again.view()["waiting"] == 0 and not room.children
+
+
 def test_the_host_is_told_once_that_a_song_is_ready_also_after_a_restart(room, tmp_path):
     owner, song, odd = room.start(), _song(tmp_path), _song(tmp_path, "odd.mp3")
     room.let.set()

@@ -30,7 +30,7 @@ function paint(li){
   if(press){
     press.hidden=!mine;
     press.textContent=active?"Cancel karaoke preparation":offer?"Download and prepare":song?.state==="done"&&usable.includes(song.result?.outcome)?"Prepare for karaoke again":"Prepare for karaoke";
-    press.dataset.op=active?"cancel":offer?"install":"start";
+    press.dataset.op=active?"cancel":offer?"install_start":"start";
     press.setAttribute("aria-label",press.textContent+": "+li._singTitle);
   }
   const text=mine?words(id,song):"";
@@ -51,9 +51,8 @@ async function order(id,op){
   const say=text=>{asking=id;view={...view,error:text,songs:{...view?.songs}};delete view.songs[id];rows().forEach(paint)};
   try{
     if(op==="start"&&(await look())?.state!=="ready"){asking=id;rows().forEach(paint);if(view?.state!=="installing")return}
-    asking=op==="install"?id:null;
+    asking=op==="install_start"?id:null;
     await post(place,{op,item:id});
-    if(op==="install"){await look();return}
   }catch(error){await look();say(error.message||"That did not work. Try again.");return}
   await look();
 }
