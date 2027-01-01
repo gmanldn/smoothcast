@@ -54,12 +54,16 @@ DEFAULTS: dict = {
     "notifications": True,  # In-app toasts and console; no OS dock counters (#543)
     "portal_screens": True,
     "tv_apps": False,
+    "portal_https": False,
     "show_cover_art": True,  # embedded artwork for audio tracks in the preview (#130)
     "house_pin_enabled": False,
     "room_name": "Your room",  # Host display label; does not change joining or receiver identity.
     # Normal media capabilities; qualified workers and per-request consent still apply.
     "acquisition_defaults_applied": True,
     "portal_link_youtube": True,
+    "keep_transcripts": False,  # finished transcripts on this computer's disk; the host's choice (#8530)
+    "transcribe_unasked": False,  # read films of Up Next without a press; the host's choice (#10178)
+    "speech_model": "standard",  # or a larger one, by its name in speech_models.LARGER (#8530)
     "external_duration_lookup": True,  # public video metadata lookup; owner can disable
     "external_title_duration_lookup": True,  # recognised titles only; separate owner switch
     "portal_link_magnet": True,

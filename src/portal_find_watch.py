@@ -171,7 +171,8 @@ def save_key(handler, body: dict) -> None:
 
 
 def panel_html() -> str:
-    return _PANEL
+    import portal_media_servers_js
+    return _PANEL + portal_media_servers_js.PANEL
 
 
 _PANEL = r"""

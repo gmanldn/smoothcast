@@ -15,6 +15,7 @@ import media_index
 import portal_media
 import portal_screens
 import portal_screens_http
+import server_films
 import task_runtime
 import tv_apps_library
 import tv_apps_remote
@@ -73,6 +74,8 @@ class RoomApps:
     # -- what the room orders ----------------------------------------------
     def find(self, path: str, screen: Screen) -> str:
         """The library item to play for a queued file. Matched by content, so a copy will do."""
+        if reason := server_films.refusal(path, where="This app, signed in to SmoothCast,"):
+            raise ScreenError(415, reason)
         key = media_index.content_key(path)
         item = self._service.library.item(tv_apps_library.file_id(key)) if key else None
         if item is None or self._service.library.path(item) is None:

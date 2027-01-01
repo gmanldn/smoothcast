@@ -169,13 +169,7 @@ loop().then(()=>console.log(JSON.stringify({{log,seq}})));
     assert got["seq"] == 21
 
 
-@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
-def test_recovery_budget_survives_stalls_network_errors_and_pause():
-    import json
-
-    script = _scripts(portal_screen_page.screen_page().decode())[0]
-    recovery = script[script.index("function apply("):script.index("function wake(")]
-    harness = r"""
+_PLAYER = r"""
 const READY="Ready",screenId="screen",csrf="token";
 let now=100000,serial=0,playSeq=0,current=null,lastReport=0,lastState="";
 let fallbackTried=false;
@@ -201,13 +195,28 @@ const document={addEventListener(){}};
 function $(id){return {textContent:"",hidden:true}}
 function banner(text){if(text)banners.push(text)}
 function show(){}function setSlate(){}function wake(){}function safe(fn){fn()}
-async function api(method,path,body){reports.push(body)}
-""" + recovery + r"""
+let api=async(method,path,body)=>{reports.push(body)};
+"""
+_PLAYER_ORDERS = r"""
 function play(seq,start=0){
   apply({kind:"play",seq,url:"/play?item="+seq,start,route:{mode:"transcode"}});
 }
 function networkError(){video.error={code:2};emit("error")}
 async function drain(){for(let i=0;i<8;i++)await Promise.resolve()}
+"""
+
+
+def _player() -> str:
+    """The page's own orders, playback and recovery, around a stand-in for the video element and the clock."""
+    script = _scripts(portal_screen_page.screen_page().decode())[0]
+    return _PLAYER + script[script.index("function apply("):script.index("function wake(")] + _PLAYER_ORDERS
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_recovery_budget_survives_stalls_network_errors_and_pause():
+    import json
+
+    harness = _player() + r"""
 (async()=>{
 play(1,120);await drain();
 for(let i=0;i<8;i++){
@@ -248,6 +257,90 @@ console.log(JSON.stringify({ended,nextReloads,pausedReloads,progressReloads,
     assert data["stopped"] == {"pending": 0, "src": ""}
     assert data["replacementReloads"] == 0
 
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_a_broken_connection_goes_on_from_where_the_film_was():
+    """Chromium was seen to set the clock back to 0 before it reported the broken connection."""
+    import json
+
+    harness = _player() + r"""
+play(1,120);
+video.currentTime=52.9;emit("timeupdate");
+video.currentTime=0;networkError();
+const again=loads.at(-1);
+play(2,10);networkError();          // the next film never goes on from the place of the last one
+console.log(JSON.stringify([again,loads.at(-1)]));
+"""
+    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == ["/play?item=1&start=172.9", "/play?item=2&start=10"]
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_a_film_whose_conversion_broke_off_goes_on_and_says_so_when_it_cannot():
+    import json
+
+    harness = _player() + r"""
+let whole=false;
+api=async(method,path,body)=>{reports.push(body);return body.state==="ended"&&!whole?{ok:true,again:4}:{ok:true}};
+const end=async()=>{video.ended=true;emit("ended");await drain()};
+video.load=function(){this.currentTime=0;this.error=null;this.ended=false;loads.push(this.src)};
+const refused=()=>{video.error={code:4};emit("error");emit("pause")};     // in this order, as Chromium does
+(async()=>{
+play(1);video.currentTime=26.9;emit("timeupdate");await end();
+video.currentTime=9;video.readyState=4;video.paused=false;emit("timeupdate");             // the rest is converted and played
+const goesOn=[loads.at(-1),state(),reports.at(-1).state];
+await end();                                                            // breaks again further on
+for(let i=0;i<4&&!recoveryFailed;i++){refused();advance(4000);await drain()}
+const before=loads.length;advance(60000);await drain();
+const gaveUp={loads:loads.slice(2),more:loads.length-before,banner:banners.at(-1),last:reports.at(-1)};
+whole=true;play(2);video.currentTime=5;emit("timeupdate");await end();  // a film that really ends is left alone
+console.log(JSON.stringify({goesOn,gaveUp,ended:[loads.at(-1),reports.at(-1).state]}));
+})().catch(err=>{console.error(err);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["goesOn"][:2] == ["/play?item=1&start=26.9", "playing"]
+    assert data["gaveUp"]["loads"] == ["/play?item=1&start=35.9"] * 2 and data["gaveUp"]["more"] == 0
+    assert data["gaveUp"]["banner"] == data["gaveUp"]["last"]["error"]
+    assert "could not convert the rest of this film" in data["gaveUp"]["banner"]
+    assert data["ended"] == ["/play?item=2&start=0", "ended"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_a_film_played_as_it_is_waits_for_its_server_only_once_it_has_played():
+    import json
+
+    harness = _player() + r"""
+api=async(method,path,body)=>{reports.push(body);return body.state==="error"&&body.tries?{ok:true,again:21}:{ok:true,lost:"GONE"}};
+video.load=function(){this.currentTime=0;this.error=null;this.ended=false;loads.push(this.src)};
+const refused=()=>{video.error={code:4};emit("error");emit("pause")};
+const direct=seq=>apply({kind:"play",seq,item:String(seq),url:"/file?item="+seq,fallback:"/play?item="+seq,start:0,route:{mode:"direct"}});
+(async()=>{
+direct(1);refused();refused();await drain();                            // the server was off from the start
+const off=[loads.slice(),banners.at(-1)];
+loads.length=0;direct(2);video.currentTime=30;refused();emit("waiting");refused();await drain();
+const waits=[banners.at(-1),state()];advance(20000);
+const early=loads.length;advance(1000);
+refused();advance(21000);const again=loads.slice();                     // still away: both tries are spent, 21 s apart
+refused();await drain();
+const end=[banners.at(-1),state(),loads.length];
+api=async(method,path,body)=>body.state==="ended"?{ok:true,again:21}:{ok:true};
+play(3);video.currentTime=40;loads.length=0;video.ended=true;emit("ended");await drain();
+const converted=[banners.at(-1),state()];advance(20000);converted.push(loads.length);advance(1000);
+console.log(JSON.stringify({off,waits,early,again,end,converted:[...converted,...loads]}));
+})().catch(err=>{console.error(err);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["off"] == [["/file?item=1", "/play?item=1&start=0"], "GONE"]
+    assert data["waits"] == ["Waiting for the rest of this film…", "buffering"]
+    assert data["early"] == 2 and data["again"] == ["/file?item=2"] + ["/play?item=2&start=30"] * 3
+    assert data["end"] == ["GONE", "error", 4]
+    assert data["converted"] == ["Waiting for the rest of this film…", "buffering", 0, "/play?item=3&start=40"]
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_screen_reports_coalesce_preserve_end_and_drop_the_old_registration():
     import json
@@ -269,6 +362,7 @@ const textNode={textContent:"TV"};
 function $(id){return textNode}
 function state(){return status}
 function position(){return point}
+function canTry(){return false}
 function relogin(){throw Error("unexpected re-login")}
 async function api(method,path,body){
   if(path==="/api/screens")return {screen:{id:"new",seq:0,play_seq:0,name:"TV"}};

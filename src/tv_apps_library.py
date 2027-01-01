@@ -20,7 +20,9 @@ from typing import Any
 import media_names
 
 TICKS = 10_000_000                              # Jellyfin counts time in 100 ns steps
-FOLDERS = frozenset(("CollectionFolder", "UserRootFolder", "Series", "Season", "MusicAlbum", "MusicArtist"))
+VIEW_KINDS = frozenset(("CollectionFolder", "UserView"))      # the second holds one person's playlists
+LISTS = frozenset(("Playlist", "BoxSet"))       # laid over the tree for each person by tv_apps_lists
+FOLDERS = frozenset(("UserRootFolder", "Series", "Season", "MusicAlbum", "MusicArtist")) | VIEW_KINDS | LISTS
 VIEWS = (("Movies", "movies"), ("Shows", "tvshows"), ("Music", "music"))
 PAGE = 5000
 
@@ -57,6 +59,8 @@ class Item:
     album_artist: str = ""
     where: tuple[str, str] = ("", "")           # (library folder id, directory inside it)
     view: str = ""                              # id of the view it is under; "" for trailers and extras
+    media: str = ""                             # what a playlist plays: Audio or Video
+    covers: tuple[str, ...] = ()                # ids of films or albums whose picture a list may show
 
     @property
     def folder(self) -> bool:

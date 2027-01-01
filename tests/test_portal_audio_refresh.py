@@ -167,7 +167,7 @@ ok=true;clock=10001;status("r2");await settle();assert.equal(bass.value,"3");
 
 
 def test_the_panel_mirror_left_focused_follows_unless_it_is_in_hand():
-    from test_portal_audio_panel import _node as check_panel
+    from test_portal_audio_panel import _check_node as check_panel
     check_panel(r"""
 const real=add("hostSetting-audio",{value:"dialogue"});let held=true;
 window.scControlHeld=()=>held;

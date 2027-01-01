@@ -16,6 +16,9 @@ Project source and release information:
 https://github.com/gmanldn/smoothcast
 
 Third-party components remain subject to their respective licences.
+SmoothCast contains Chinese character tables from OpenCC, by Carbo Kuo and the
+OpenCC contributors, under the Apache License, Version 2.0. Its text is in
+OpenCC-LICENSE.txt.
 The Windows packages include FFmpeg under the GNU General Public License,
 version 3 or later. Its licence, notices and source details are in the ffmpeg
 folder.

@@ -76,6 +76,25 @@ def check_media_selftest(executable: Path) -> None:
                            f"{result.stderr[-1500:]} {result.stdout[-1500:]}")
 
 
+def _compare(legal: Path, name: str, source: Path) -> None:
+    packaged = legal / name
+    if (not packaged.is_file()
+            or packaged.read_bytes().replace(b"\r\n", b"\n")
+            != source.read_bytes().replace(b"\r\n", b"\n")):
+        raise RuntimeError(f"Missing or modified SmoothCast legal file: {packaged}")
+
+
+def legal_folder(executable: Path) -> Path:
+    if executable.parent.parent.name == "Contents":
+        return executable.parent.parent / "Resources" / "legal"
+    return executable.parent / "_internal" / "legal"
+
+
+def check_third_party_legal(executable: Path, source_root: Path = ROOT) -> None:
+    """The same for the licence of the tables taken from OpenCC."""
+    _compare(legal_folder(executable), "OpenCC-LICENSE.txt", source_root / "src" / "smoothcast_assets" / "OpenCC-LICENSE.txt")
+
+
 def check_project_legal(executable: Path, source_root: Path = ROOT) -> None:
     """Check frozen legal notices, allowing only native CRLF conversion.
 
@@ -83,24 +102,17 @@ def check_project_legal(executable: Path, source_root: Path = ROOT) -> None:
     manifest still verifies exact packaged bytes against the native artifact;
     this source comparison normalizes that platform line-ending difference.
     """
-    if executable.parent.parent.name == "Contents":
-        legal = executable.parent.parent / "Resources" / "legal"
-    else:
-        legal = executable.parent / "_internal" / "legal"
     for name, source in (
         ("LICENSE", source_root / "LICENSE"),
         ("SmoothCast-NOTICE.txt", source_root / "packaging" / "SmoothCast-NOTICE.txt"),
     ):
-        packaged = legal / name
-        if (not packaged.is_file()
-                or packaged.read_bytes().replace(b"\r\n", b"\n")
-                != source.read_bytes().replace(b"\r\n", b"\n")):
-            raise RuntimeError(f"Missing or modified SmoothCast legal file: {packaged}")
+        _compare(legal_folder(executable), name, source)
 
 
 def verify(dist: Path) -> None:
     executable = console_executable(dist)
     check_project_legal(executable)
+    check_third_party_legal(executable)
     # Do not launch the normal GUI or the HLS server. All probes exit promptly.
     check(executable, ["--version"], "SmoothCast v")
     check(executable, ["--version"], "+g")  # the artefact must name its commit

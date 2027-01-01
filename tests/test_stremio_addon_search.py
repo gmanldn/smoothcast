@@ -819,3 +819,25 @@ def test_release_year_and_literal_title_digits_have_separate_cache_entries(provi
         assert [row["id"] for row in rows] == [expected]
         assert rows.coverage["addons"] == "cached"
     assert len(provider.asked) == calls
+
+@pytest.mark.parametrize("first, second", [("TT1254207", "tt1254207"), ("tt1254207", "Tt1254207")])
+def test_imdb_case_variants_share_only_canonical_stream_results(provider, monkeypatch, first, second):
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        provider.asked.append(url)
+        if "/catalog/" in url:
+            return b'{"metas": []}'
+        return _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    found = provider.search_magnets(first, lambda: False)
+    assert [r["id"] for r in found] == [A]
+    assert found.coverage["addons"] == "searched"
+    assert any("/stream/movie/tt1254207.json" in url for url in provider.asked)
+    assert not any("/catalog/" in url for url in provider.asked)
+    calls = len(provider.asked)
+    again = provider.search_magnets(second, lambda: False)
+    assert again == found and again.coverage["addons"] == "cached"
+    assert len(provider.asked) == calls

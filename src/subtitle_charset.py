@@ -12,6 +12,7 @@ in a capped sample. Unicode (UTF-8/UTF-16) is decided by the caller first.
 from __future__ import annotations
 
 import codecs
+import re
 
 SAMPLE_BYTES = 64 * 1024
 DEFAULT = "cp1252"
@@ -23,6 +24,10 @@ _HINT_BONUS = 0.25
 # Typographic marks that say nothing about the language.
 _NEUTRAL = frozenset("\u00a0\u00ad«»“”„‘’‚–—…·•°©®™€£")
 _SIGNS = frozenset("µªº")  # letters to Unicode, signs to a reader
+
+_FINAL = re.compile(r"[ךםןףץ](?![א-ת])")       # five Hebrew letters have a form used only at the end of a word
+_NOT_HEBREW = re.compile(r"[ךםןףץ][א-ת]|[א-ת][A-Za-z]|[A-Za-z][א-ת]")
+
 
 def _letters(text: str) -> dict[str, float]:
     return dict.fromkeys(text, 1.0)
@@ -81,8 +86,7 @@ _COMMON_HAN = frozenset(
     "這為來個們說國時會後對著裡過發無麼經當與學進種將還見沒從"
     "吗吧呢啊哦嗯什怎样谢请问题东西现点开关听话让给想知很真快走吃喝爱她它您谁哪"
     "嗎樣謝請問題東現點開關聽話讓給愛誰")
-_MULTI_BYTE = ("gbk", "big5", "cp932", "euc_jp", "cp949")
-_REPORTED = {"gbk": "gb18030"}  # decode with the superset once recognised
+_MULTI_BYTE = ("gb18030", "big5", "cp932", "euc_jp", "cp949")  # the superset of GBK: one rare character must not rule it out
 
 # ISO 639-2/T language of a sidecar name -> code pages worth a small bonus.
 _HINTS = {
@@ -91,11 +95,11 @@ _HINTS = {
     "ell": ("cp1253",), "tur": ("cp1254",), "heb": ("cp1255",),
     "ara": ("cp1256",), "fas": ("cp1256",), "tha": ("cp874",),
     "lav": ("cp1257",), "lit": ("cp1257",), "est": ("cp1257",),
-    "zho": ("gbk", "big5"), "jpn": ("cp932", "euc_jp"), "kor": ("cp949",),
+    "zho": ("gb18030", "big5"), "jpn": ("cp932", "euc_jp"), "kor": ("cp949",),
 }
 LANGUAGES = frozenset(_HINTS)
 CODECS = frozenset({name for name, _alphabets, _sparse in _SINGLE_BYTE}
-                   | set(_MULTI_BYTE) | set(_REPORTED.values())) - {"gbk"}
+                   | set(_MULTI_BYTE))
 
 
 def _decode(sample: bytes, codec: str) -> str | None:
@@ -150,6 +154,14 @@ def _single_byte_score(text: str, alphabets: tuple[dict[str, float], ...],
     return max(_alphabet_score(text, weights, sparse) for weights in alphabets)
 
 
+def _hebrew_spelling(text: str) -> float:
+    """Cyrillic read as Hebrew has end-of-word letters anywhere; accented Latin has single letters in Latin words."""
+    wrong, ending = len(_NOT_HEBREW.findall(text)), len(_FINAL.findall(text))
+    if wrong * 10 > ending:
+        return -0.5
+    return 0.25 if ending else 0.0
+
+
 def _multi_byte_score(text: str, codec: str) -> tuple[float, int]:
     """Fit of decoded text to Chinese, Japanese or Korean writing."""
     han = kana = hangul = common = other = 0
@@ -202,6 +214,10 @@ def detect(data: bytes, language: str = "") -> str:
             continue
         if counted < (1 if codec in hinted else _EVIDENCE):
             continue
+        if codec == "cp1255":
+            score += _hebrew_spelling(text)
+        if codec == "cp1257" and score > 0.99 > default_score:
+            score += _MARGIN    # nothing out of place here, and something is as Western text (Estonian š and ž)
         if codec in hinted:
             score += _HINT_BONUS
         if score > best_score:
@@ -221,4 +237,4 @@ def detect(data: bytes, language: str = "") -> str:
         return DEFAULT
     if default_text is not None and best_score < default_score + _MARGIN:
         return DEFAULT
-    return _REPORTED.get(best_codec, best_codec)
+    return best_codec

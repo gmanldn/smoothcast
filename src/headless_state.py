@@ -28,6 +28,7 @@ import native_youtube
 import queue_core
 import room_checkpoint
 import room_journal
+import server_films
 
 
 def checkpoint_file() -> Path:
@@ -163,7 +164,7 @@ class QueueCheckpoint:
         state = self.owner.room.snapshot()["playback"]
         if (state["status"] != "idle" or item not in self.queue
                 or (time.time() if now is None else now) - saved_at > RESUME_MAX_AGE
-                or not Path(item).is_file()):
+                or not (server_films.parts(item) or Path(item).is_file())):
             self.save()  # drop the marker
             return False
         self._console("Resuming your cast after a restart")
@@ -178,6 +179,8 @@ class QueueCheckpoint:
         self._names_source = portal_host
         portal_host.on_queue_change = self.save
         portal_host.on_queue_delivery = self.confirm_delivery
+        if (restore := getattr(portal_host, "restore_transcripts", None)) is not None:  # not a desktop window
+            restore(self._room_checkpoint_file)
         self._portal = getattr(portal_host, "_portal", None) or self._portal
         if self._recovered_names:  # labels of restored uploads, as the desktop recovery keeps them
             names = getattr(portal_host, "_portal_queue_display_names", None) or {}
