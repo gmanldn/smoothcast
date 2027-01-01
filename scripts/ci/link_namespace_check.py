@@ -303,10 +303,14 @@ class Attacks:
             need(good.stdout == f"LAUNCHED (0, 0, 0) (0, 0, 0) {os.getgid()}\n", f"the test build does not work: {good.stderr[-300:]}")
             lied = self.helper("peer", CURL, binary=binary, env={"FAULT": "setresgid-lie"})
             need(lied.stdout == f"LAUNCHED (0, 0, 0) (0, 0, 0) {os.getgid()}\n", f"setresgid-lie: {lied.stdout!r}")
+            answers, wrong = {}, []
             for fault in FAULTS:
                 done = self.helper("peer", CURL, binary=binary, env={"FAULT": fault})
-                need(done.returncode == 2 and not done.stdout and "refused: " in done.stderr,
-                     f"{fault}: exit {done.returncode}: {(done.stdout + done.stderr)[-300:]!r}")
+                answers[fault] = (done.stdout + done.stderr).strip()[-200:]
+                if done.returncode != 2 or done.stdout or "refused: " not in done.stderr:
+                    wrong.append(fault)
+            self.facts["faults"] = answers
+            need(not wrong, f"not refused: {wrong}")
         finally:
             self.sudo("rm", "-rf", folder)
 
@@ -350,7 +354,7 @@ class Qualification(LinkWorker):
 
 def bwrap_probe() -> dict:
     """Could the system's own bwrap have carried the peer filter without a helper? Evidence only."""
-    rules = "table inet probe { chain output { type filter hook output priority 0; policy drop; } }"
+    rules = "table inet probe {\n  chain output {\n    type filter hook output priority 0; policy drop;\n  }\n}\n"
     done = subprocess.run(["bwrap", "--ro-bind", "/", "/", "--unshare-user", "--unshare-net", "--uid", "0",
                            "--cap-add", "ALL", "--", "/usr/sbin/nft", "-f", "-"],
                           input=rules, capture_output=True, text=True, timeout=30, check=False)
@@ -379,6 +383,8 @@ def main(argv: list[str] | None = None) -> int:
         worker.steps = tuple(step for step in STEPS if step != "without_recommends")
         result = worker.execute()
         steps, details = result["steps"], result["details"]
+        if "http_exit_1_only_because" in worker.used:  # never under the release gate's own name
+            steps["http_isolated_but_app_exits_1_without_yt_dlp"] = steps.pop("http_worker_qualified")
         probe = bwrap_probe()
         more, why = attacks.execute()
         steps.update(more)

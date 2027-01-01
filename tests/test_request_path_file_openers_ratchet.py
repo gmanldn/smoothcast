@@ -25,7 +25,7 @@ ALLOWED = {
     ("link_acquisition.py", "fdopen"): 1,
     ("link_provision.py", "read_text"): 1,
     ("link_provision.py", "read_bytes"): 1,
-    ("link_ubuntu_limit.py", "read_text"): 1,  # one fixed kernel setting under /proc/sys
+    ("link_ubuntu_limit.py", "read_text"): 2,  # fixed: a /proc/sys setting and /proc/self/status
     ("link_sandbox_probe.py", "open"): 2,    # host-side sandbox self-test, no request data
     ("link_sandbox_probe.py", "fdopen"): 2,
     ("link_sandbox_probe.py", "read_text"): 2,

@@ -224,6 +224,11 @@ the nested tool keeps **full** capabilities in the outer namespace (seen on Debi
 Any local user can call the helper. The caller's identity is not a boundary; what the helper accepts is.
 
 - Calling it runs a listed tool as themselves, in a stricter sandbox than they already have.
+  `python3` is on the list, so that can be **any Python code of theirs**: the inner sandbox,
+  not the list, is what confines it. It has no capabilities and cannot make another namespace.
+- Each call counts against root's limit on user namespaces, not the caller's, so many calls
+  at once could use that limit up.
+- The launcher keeps the caller's own extra groups; the kernel blocks changing them inside.
 - Tracing it, or `no_new_privs`, makes the kernel ignore setuid, so it refuses to run.
 - `LD_PRELOAD` and similar settings are ignored for a setuid program, and step 3 removes them.
 - They cannot join or trace the namespace: that needs capabilities over it, and root owns it.
@@ -253,6 +258,9 @@ Any local user can call the helper. The caller's identity is not a boundary; wha
 - AppArmor absent or the setting at 0: the app keeps using the plain launchers.
 - The helper's digest joins the launcher policy, so a new helper needs a new qualification.
 - `dpkg-statoverride` can remove the setuid bit; the app then reports Ubuntu's limit as now.
+- `yt-dlp` is not on the tool list, so YouTube on 24.04 stays unavailable.
+- A failed user change is refused. The group was the caller's all along, so that call cannot leave root's.
+- A service with `NoNewPrivileges=true` cannot use the helper; the app then reports Ubuntu's limit.
 - Source installs: unsupported on Ubuntu. They must not install a setuid file. The
   source daemon unit also sets `NoNewPrivileges=true`, which disables one.
 
