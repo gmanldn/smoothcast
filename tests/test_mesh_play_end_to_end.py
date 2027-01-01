@@ -252,7 +252,7 @@ def test_another_film_plays_at_once_after_a_stop_during_preparation(film):
         reading = mesh_cluster.wait_for(lambda: mesh_reader(cluster), f"nothing read the film: {why(cluster)}", 30)
         room.action("stop")
         asked = time.monotonic()
-        assert cluster.cast(0, own)["accepted"]
+        assert cluster.cast(0, own)["ok"]
         playing(cluster, asked, 15)         # the stall is never lifted
         assert loads(cluster) == 1
         assert relay_status(reading[1]) == 404, "the relay still serves the film"
