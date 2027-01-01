@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 import native_runtime
@@ -66,6 +67,8 @@ PROJECT_DEPENDENCIES_CHECK = (
 )
 # A compromised or corrupt release asset must never exhaust the local disk.
 MAX_MSYS2_DOWNLOAD_BYTES = 1024 * 1024 * 1024
+# The release and its installer's SHA-256, for when GitHub does not say which is newest.
+PINNED_MSYS2 = ("2026-12-16", "1d2718a8800fc9d4c8a366118d45ff522d642021b41b47874cdd62fe436886e1")
 # Reviewed immutable Homebrew installer (2026-11-18); update commit and digest
 # together only after reviewing the new upstream script. Never execute HEAD.
 HOMEBREW_INSTALL_COMMIT = "eaa2af62ca1d5349c9743f82b1b0c4e5d365fb2d"
@@ -378,50 +381,87 @@ def newest_msys2_assets(releases: list[dict]) -> tuple[dict, dict]:
     raise SetupError("Could not identify the official MSYS2 installer.")
 
 
-def download_verified_msys2() -> Path:
-    """Fetch the newest dated official installer and its checksum file from GitHub."""
+def fetched(read, *, pauses=(1, 3, 9)):
+    """``read()``, tried again after a lost connection; a refusal such as 403 or 404 is an answer."""
+    for pause in (*pauses, None):
+        try:
+            return read()
+        except OSError as exc:
+            if pause is None or (isinstance(exc, urllib.error.HTTPError) and exc.code < 500 and exc.code != 429):
+                raise
+            say(f"Connection problem ({exc}); trying again in {pause} s.")
+            time.sleep(pause)
+
+
+def newest_msys2() -> tuple[str, str, str] | None:
+    """The newest dated installer's name, address and checksum address, or None without a usable answer.
+
+    GitHub answers only a limited number of these questions an hour from one internet address,
+    so the answer may not be needed for an installation (#10812).
+    """
     api = "https://api.github.com/repos/msys2/msys2-installer/releases?per_page=30"
-    request = urllib.request.Request(
-        api, headers={"Accept": "application/vnd.github+json",
-                      "User-Agent": "SmoothCast-bootstrap"},
-    )
+    request = urllib.request.Request(api, headers={"Accept": "application/vnd.github+json",
+                                                   "User-Agent": "SmoothCast-bootstrap"})
     try:
         with urllib.request.urlopen(request, timeout=45) as response:
-            data = json.load(response)
-        binary, checksum = newest_msys2_assets(data)
-        with urllib.request.urlopen(checksum["browser_download_url"], timeout=45) as r:
-            checksum_data = r.read(4096).decode("ascii").strip()
-        expected = checksum_data.split()[0].lower()
-        if not re.fullmatch(r"[0-9a-f]{64}", expected):
-            raise SetupError("Invalid checksum published for MSYS2 installer.")
-        # Each caller gets a private, randomly named directory, avoiding
-        # same-name races and symlink attacks in the shared OS temp folder.
-        directory = Path(tempfile.mkdtemp(prefix="smoothcast-msys2-"))
-        destination = directory / binary["name"]
-        try:
-            digest = hashlib.sha256()
-            size = 0
-            with urllib.request.urlopen(binary["browser_download_url"], timeout=60) as r, \
-                 destination.open("xb") as out:
-                while chunk := r.read(1024 * 1024):
-                    size += len(chunk)
-                    if size > MAX_MSYS2_DOWNLOAD_BYTES:
-                        raise SetupError("MSYS2 installer exceeds safe download size limit.")
-                    out.write(chunk)
-                    digest.update(chunk)
-            if digest.hexdigest() != expected:
-                raise SetupError("MSYS2 installer SHA-256 mismatch; aborting.")
-            return destination
-        except BaseException:
-            # Includes network failure, invalid checksum and Ctrl+C: never
-            # retain or execute a partial/unverified installer payload.
-            shutil.rmtree(directory, ignore_errors=True)
-            raise
-    except (OSError, ValueError, KeyError, StopIteration, IndexError,
-            TypeError, AttributeError) as exc:
-        # Malformed API/checksum payloads (empty checksum, non-object assets)
-        # must surface as a setup failure, not a traceback.
+            binary, checksum = newest_msys2_assets(json.load(response))
+        return binary["name"], binary["browser_download_url"], checksum["browser_download_url"]
+    except (SetupError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        say(f"GitHub did not say which MSYS2 is newest ({exc}); using the known version {PINNED_MSYS2[0]}.")
+        return None
+
+
+def published_checksum(url: str) -> str:
+    with urllib.request.urlopen(url, timeout=45) as r:
+        expected = r.read(4096).decode("ascii").strip().split()[0].lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise SetupError("Invalid checksum published for MSYS2 installer.")
+    return expected
+
+
+def download_verified_msys2() -> Path:
+    """Fetch the newest dated official installer, or the pinned one, and check its SHA-256."""
+    try:
+        if found := newest_msys2():
+            name, url, checksum = found
+            expected = fetched(lambda: published_checksum(checksum))
+        else:
+            tag, expected = PINNED_MSYS2
+            name = f"msys2-x86_64-{tag.replace('-', '')}.exe"
+            url = f"https://github.com/msys2/msys2-installer/releases/download/{tag}/{name}"
+        return fetched(lambda: download_checked(url, name, expected))
+    except OSError as exc:
+        raise SetupError("MSYS2 could not be downloaded: check your internet connection, or install MSYS2 from "
+                         f"https://www.msys2.org yourself, then run setup again ({exc}).") from exc
+    except (ValueError, IndexError) as exc:
+        # A malformed checksum must surface as a setup failure, not a traceback.
         raise SetupError(f"MSYS2 download/verification failed: {exc}") from exc
+
+
+def download_checked(url: str, name: str, expected: str) -> Path:
+    # Each caller gets a private, randomly named directory, avoiding
+    # same-name races and symlink attacks in the shared OS temp folder.
+    directory = Path(tempfile.mkdtemp(prefix="smoothcast-msys2-"))
+    destination = directory / name
+    try:
+        digest = hashlib.sha256()
+        size = 0
+        with urllib.request.urlopen(url, timeout=60) as r, \
+             destination.open("xb") as out:
+            while chunk := r.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_MSYS2_DOWNLOAD_BYTES:
+                    raise SetupError("MSYS2 installer exceeds safe download size limit.")
+                out.write(chunk)
+                digest.update(chunk)
+        if digest.hexdigest() != expected:
+            raise SetupError("MSYS2 installer SHA-256 mismatch; aborting.")
+        return destination
+    except BaseException:
+        # Includes network failure, invalid checksum and Ctrl+C: never
+        # retain or execute a partial/unverified installer payload.
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
 
 
 def windows_env(root: Path) -> dict[str, str]:
