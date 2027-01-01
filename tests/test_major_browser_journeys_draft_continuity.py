@@ -60,8 +60,6 @@ def test_unsent_drafts_and_live_add_focus_survive_navigation_resize_theme_and_pl
     guest.open("findPanel")
     page.locator("#findInput").fill(DRAFTS["findInput"])
     guest.open("queuePanel")
-    page.locator("#openUploadEntry").click()
-    page.locator("#openLinkAcquisition").click()
     page.locator("#linkInput").fill(DRAFTS["linkInput"])
 
     canvases = {}
@@ -83,14 +81,10 @@ def test_unsent_drafts_and_live_add_focus_survive_navigation_resize_theme_and_pl
         canvases[scheme] = page.evaluate("getComputedStyle(document.body).backgroundColor")
 
         guest.open("queuePanel")
-        opener, dialog = page.locator("#openUploadEntry"), page.locator("#queueAddDialog")
-        for cancel in (lambda: page.keyboard.press("Escape"), lambda: page.locator("#queueAddCancel").click()):
-            opener.press("Enter")
-            expect(dialog).to_be_visible()
-            cancel()
-            expect(dialog).to_be_hidden()
-            expect(opener).to_be_focused()
-        assert _values(page) == DRAFTS, (viewport, scheme, state, "dialog")
+        with page.expect_file_chooser():  # opened and left without choosing
+            page.locator("#openUploadEntry").press("Enter")
+        assert _values(page) == DRAFTS, (viewport, scheme, state, "chooser")
+        guest.open("queuePanel")
         # Queue's Find Media entry must reveal the destination before focusing
         # its search field. Exercise both keyboard and pointer navigation.
         for activate in ("keyboard", "pointer"):

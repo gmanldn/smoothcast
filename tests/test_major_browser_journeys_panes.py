@@ -140,16 +140,10 @@ def test_signature_sweep_entry_actions_across_room_panes(width, scheme):
                               size:parseFloat(s.fontSize), weight:s.fontWeight,
                               family:s.fontFamily, inherited:getComputedStyle(e.parentElement).fontFamily,
                               rootSize:parseFloat(getComputedStyle(document.documentElement).fontSize),
+                              quiet:!!e.closest('#quickCastCard .actions, #queueAddToolbar .queue-add-links'),
                               compact:matchMedia('(max-width:480px)').matches ||
                                       !!e.closest('#quickCastCard .actions')};
                     }""")
-                    if control.get_attribute("id") == "liveLinkGo":
-                        # Owner design (#9362): Go is a quiet box matching the link input beside it.
-                        paint = """e => { const c = getComputedStyle(e);
-                          return [c.backgroundColor, c.backgroundImage, c.color, c.borderTopWidth,
-                                  c.borderTopColor, c.borderTopLeftRadius, c.boxShadow]; }"""
-                        assert control.evaluate(paint) == page.locator("#liveLinkInput").evaluate(paint)
-                        continue
                     assert state["radius"] == "12px", (pane, state)
                     assert state["weight"] == "800", (pane, state)
                     assert state["family"] == state["inherited"], (pane, state)
@@ -158,7 +152,13 @@ def test_signature_sweep_entry_actions_across_room_panes(width, scheme):
                     persistent = pane == "homePanel" and state["transport"] and state["action"] in (
                         "previous", "play_pause", "next", "stop")
                     assert (state.get("persistent") == "persistent") == persistent, (pane, state)
-                    if state["disabled"] and not persistent:
+                    # Queue's Add stays bright while its paste box is empty (#10652).
+                    persistent = persistent or control.get_attribute("id") == "linkSubmit"
+                    if state["quiet"] and not state["disabled"]:
+                        # Owner, 1 January 2027 (#10652): quiet beside the paste box's bright Add.
+                        assert state["bg"] == "none" and state["shadow"] == "none", (pane, state)
+                        assert state["fill"] not in ("rgba(0, 0, 0, 0)", "rgb(40, 93, 140)"), (pane, state)
+                    elif state["disabled"] and not persistent:
                         assert state["bg"] == "none", (pane, state)
                         # Greyed-out buttons keep a soft blue glow (#9978), smaller than an enabled one.
                         assert "0px 0px 9px" in state["shadow"], (pane, state)

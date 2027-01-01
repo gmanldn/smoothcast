@@ -92,15 +92,6 @@ CSS += r"""
 
 # Owner #7794: modal choices reuse the existing contribution actions and theme roles.
 CSS += r"""
-#queueAddDialog{box-sizing:border-box;width:min(92vw,36rem);max-width:calc(100% - 24px);max-height:calc(100dvh - 24px);overflow:auto;background:var(--card);color:var(--text);border:var(--hair);border-radius:var(--sc-radius-md);padding:var(--sc-space-lg);margin:auto}
-#queueAddDialog::backdrop{background:var(--scrim)}
-#queueAddDialog h3{margin:0 0 var(--sc-space-sm);font-size:1.15rem;color:var(--info)}
-#queueAddDialog p{line-height:1.5;overflow-wrap:anywhere}
-#queueAddDialog .queue-add-options{display:grid;gap:var(--sc-space-sm);margin:var(--sc-space-md) 0}
-#queueAddDialog .queue-add-option{display:grid;min-width:0;gap:var(--sc-space-xs);padding:var(--sc-space-sm);border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input)}
-#queueAddDialog .queue-add-options a{display:flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none;padding:var(--sc-space-sm);white-space:normal;text-align:center}
-#queueAddDialog .queue-add-options p{margin:0;color:var(--text)}
-#queueAddCancel{min-height:44px;width:100%}
 #queuePanel #clearUploadSelection[hidden]{display:none}
 """
 
@@ -150,53 +141,6 @@ CSS += r"""
     background:Canvas;border-color:Highlight;box-shadow:none;
     border-inline-start:3px solid Highlight;
   }
-}
-#queuePanel #queueContribution>#linkAcquisition:not([hidden]){
-  grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr);
-  gap:var(--sc-space-xs) var(--sc-space-sm);align-items:center;
-  padding:var(--sc-space-xs) var(--sc-space-sm);margin:0;
-  border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input);
-}
-#queuePanel #linkAcquisition[hidden]{display:none}
-#queuePanel #linkAcquisition :is(#linkHeading,#linkAvailability,#linkFeedback){margin:0;min-width:0;overflow-wrap:anywhere}
-#queuePanel #linkAcquisition #linkHeading{font-size:1rem}
-#queuePanel #linkAcquisition #linkForm{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sc-space-xs) var(--sc-space-sm);align-items:center;margin:0}
-#queuePanel #linkAcquisition #linkForm>label[for="linkInput"],
-#queuePanel #linkAcquisition #linkForm>#linkInput,
-#queuePanel #linkAcquisition #linkForm>#linkSubmit{grid-column:1/-1;margin:0;min-width:0;max-width:100%}
-#queuePanel #linkAcquisition #linkForm>#linkSubmit{width:100%;min-height:44px;white-space:normal}
-#queuePanel #linkAcquisition #linkFeedback{grid-column:1/-1}
-#queuePanel #linkAcquisition #linkFeedback:empty{display:none}
-@container queue-pane (min-width:820px) and (min-width:52rem){
-  #queuePanel #queueContribution>#linkAcquisition:not([hidden]){grid-template-columns:auto minmax(0,1fr)}
-  #queuePanel #linkAcquisition #linkForm{grid-template-columns:auto minmax(0,1fr) auto}
-  #queuePanel #linkAcquisition #linkForm>label[for="linkInput"],
-  #queuePanel #linkAcquisition #linkForm>#linkInput,
-  #queuePanel #linkAcquisition #linkForm>#linkSubmit{grid-column:auto}
-  #queuePanel #linkAcquisition #linkForm>#linkSubmit{width:auto}
-}
-#queueAddDialog{width:min(94vw,64rem);padding:var(--sc-space-md)}
-#queueAddDialog h3{margin:0 0 var(--sc-space-xs)}
-#queueAddDialog #queueAddIntro{margin:0;line-height:1.35}
-#queueAddDialog .queue-add-options{gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}
-#queueAddDialog .queue-add-option{gap:var(--sc-space-xs)}
-#queueAddDialog .queue-add-options p{font-size:.88rem;line-height:1.4}
-@media(min-width:720px) and (min-width:45rem){
-  #queueAddDialog .queue-add-options{grid-template-columns:repeat(2,minmax(0,1fr))}
-  #queueAddDialog #queueAddCancel{display:block;width:auto;min-width:8rem;margin-left:auto}
-}
-"""
-
-# Owner #9376: reversible, draft-preserving disclosure.
-CSS += r"""
-#queuePanel #queueContribution>#linkAcquisition:not([hidden]){grid-template-columns:minmax(0,1fr) auto}
-#queuePanel #linkAcquisition>#linkHeading{grid-column:1;grid-row:1}
-#queuePanel #linkAcquisition>#linkDismiss{grid-column:2;grid-row:1;min-width:44px;min-height:44px;margin:0;padding:var(--sc-space-xs) var(--sc-space-sm)}
-#queuePanel #linkAcquisition>#linkAvailability{grid-column:1/-1;grid-row:2}
-@container queue-pane (min-width:820px) and (min-width:52rem){
-  #queuePanel #queueContribution>#linkAcquisition:not([hidden]){grid-template-columns:auto minmax(0,1fr) auto}
-  #queuePanel #linkAcquisition>#linkAvailability{grid-column:2;grid-row:1}
-  #queuePanel #linkAcquisition>#linkDismiss{grid-column:3}
 }
 """
 
@@ -272,4 +216,26 @@ CSS += r"""
   #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>.queue-actions{display:none}
   #queuePanel #queue:not([data-dragging="true"])>.queue-item[data-queue-id]:not(.pinned):is([data-open],[data-expanded="true"],:focus-within:not([data-pointer]))>.queue-actions{display:flex}
 }}
+"""
+
+# Owner, 1 January 2027 (#10652): paste first. One always-open box, then quieter ways to add.
+CSS += r"""
+#queuePanel #linkAcquisition{margin:0 0 var(--sc-space-sm);padding:var(--sc-space-md);border:var(--hair);border-radius:var(--r-md);background:var(--input);box-shadow:none}
+#queuePanel #linkAcquisition :is(#linkHeading,#linkPermission,#linkAvailability,#linkFeedback){margin:0;min-width:0;overflow-wrap:anywhere}
+#queuePanel #linkAcquisition #linkHeading{margin-bottom:var(--sc-space-sm);padding:0;border:0;font-size:1.25rem;letter-spacing:normal;text-transform:none;color:var(--text)}
+#queuePanel #linkAcquisition #linkForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-sm);align-items:center;margin:0}
+#queuePanel #linkAcquisition #linkForm>#linkInput{grid-column:1;width:100%;min-width:0;min-height:56px;margin:0;border:2px solid var(--info);border-radius:var(--sc-radius-sm);background:var(--card);color:var(--text);font-size:1.1rem}
+#queuePanel #linkAcquisition #linkForm>#linkSubmit{grid-column:2;width:auto;min-width:88px;min-height:56px;margin:0}
+/* Add keeps its bright paint while the box is empty: it marks where to start. */
+#dashboard #queuePanel #linkAcquisition #linkForm>#linkSubmit:disabled{background:linear-gradient(135deg,var(--entry-fill),var(--entry-fill-end));color:var(--entry-text);box-shadow:0 0 0 1px color-mix(in srgb,var(--button-glow) 45%,transparent),0 0 14px 1px color-mix(in srgb,var(--button-glow) 55%,transparent)}
+@media(prefers-contrast:more),(forced-colors:active),(prefers-reduced-transparency:reduce){#dashboard #queuePanel #linkAcquisition #linkForm>#linkSubmit:disabled{background:var(--entry-fill);box-shadow:none}}
+#queuePanel #linkAcquisition :is(#linkPermission,#linkAvailability,#linkFeedback){margin-top:var(--sc-space-sm)}
+#queuePanel #linkAcquisition #linkFeedback:empty{display:none}
+#queuePanel #linkAcquisition #linkFeedback{font-weight:650;color:var(--text)}
+#dashboard #queuePanel #queueAddToolbar#queueAddToolbar .queue-add-links>:is(button,a)[data-entry-action]:not(:disabled,[aria-disabled="true"]){background:var(--card);color:var(--text);border:2px solid var(--border);box-shadow:none;text-shadow:none}
+#dashboard #queuePanel #queueAddToolbar#queueAddToolbar .queue-add-links>:is(button,a)[data-entry-action]:not(:disabled,[aria-disabled="true"]):is(:hover,:focus-visible){border-color:var(--info)}
+#pasteNotice{position:fixed;left:50%;bottom:calc(var(--sc-space-lg) + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:45;box-sizing:border-box;width:max-content;max-width:min(calc(100vw - 2*var(--sc-space-md)),40rem);padding:var(--sc-space-sm) var(--sc-space-md);border:2px solid var(--accent);border-radius:var(--r-md);background:var(--card);color:var(--text);font-weight:650;overflow-wrap:anywhere;box-shadow:0 8px 28px rgb(0 0 0/.3)}
+#pasteNotice[hidden]{display:none}
+#pasteNotice[data-tone="error"]{border-color:var(--danger)}
+#pasteNotice a{display:inline-flex;align-items:center;min-height:44px;margin-inline-start:var(--sc-space-sm);color:var(--info)}
 """
