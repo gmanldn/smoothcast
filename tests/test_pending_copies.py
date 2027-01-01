@@ -176,3 +176,47 @@ def test_a_passing_read_error_never_erases_the_other_copies(tmp_path, monkeypatc
     change(tmp_path)                    # the fault has passed: changes are saved again
     kept = [row["key"] for row in pending_copies.load(tmp_path)]
     assert kept in (["k1", "k2", "k3"], ["k2"])
+
+
+def test_a_copy_that_takes_hours_is_still_resumed_after_a_restart(tmp_path, monkeypatch):
+    """Arriving bytes keep the journal entry alive, without a write for each piece (#10744)."""
+    import house_fetch
+    import mesh_library
+
+    clock, saves, seen = [1_000_000.0], [], []
+    monkeypatch.setattr(pending_copies, "time",
+                        SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0]))
+    real_save = pending_copies._save
+    monkeypatch.setattr(pending_copies, "_save", lambda *a: saves.append(clock[0]) or real_save(*a))
+    for key in ("long", "stuck", "other"):
+        pending_copies.add(tmp_path, key, "append", "Alex")
+    saves.clear()
+
+    def three_hours(_url, _key, _folder, *, progress, **_options):
+        for second in range(3 * 3600):
+            clock[0] += 1
+            progress(second, 3 * 3600)
+        assert [row["key"] for row in pending_copies.load(tmp_path)] == ["long"]  # the idle ones lapse
+        return tmp_path / "film.mkv"
+
+    monkeypatch.setattr(house_fetch, "fetch", three_hours)
+    mesh = SimpleNamespace(_budget=None, cache_dir=tmp_path, remote_sources=lambda key: [],
+                           _note_over=lambda over: None)
+    source = {"origin": "a", "name": "Study PC", "url": "http://127.0.0.1:9/", "suffix": ".mkv"}
+    mesh_library.MeshLibrary.fetch_remote(mesh, "long", source, progress=lambda *a: seen.append(a))
+    assert 3 <= len(saves) <= 3 * 3600 / 300
+    assert len(seen) == 3 * 3600 + 1                     # the room still hears every step
+
+
+def test_progress_never_brings_back_a_copy_that_was_removed(tmp_path, monkeypatch):
+    clock = [1_000_000.0]
+    monkeypatch.setattr(pending_copies, "time",
+                        SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0]))
+    for key in ("k1", "k2"):
+        pending_copies.add(tmp_path, key, "append", "Alex")
+    arriving = pending_copies.keep_alive(tmp_path, "k1")
+    pending_copies.remove(tmp_path, "k1")
+    clock[0] += 1800
+    before = (tmp_path / pending_copies.NAME).read_bytes()
+    arriving()
+    assert (tmp_path / pending_copies.NAME).read_bytes() == before

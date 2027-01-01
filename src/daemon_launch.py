@@ -267,7 +267,10 @@ def wait_endpoint(*, timeout: float, sleep: Callable[[float], None] = time.sleep
                   alive: Callable[[], bool] = lambda: True,
                   expect_pid: int | None = None,
                   verify: Callable[[int], bool] | None = None) -> dict | None:
-    """The live endpoint; ``verify(pid)`` additionally vets an endpoint we did not spawn (#5567)."""
+    """The live endpoint; ``verify(pid)`` additionally vets an endpoint we did not spawn (#5567).
+
+    ``expect_pid`` is the process we started; on Windows the daemon may be its child.
+    """
     def current() -> dict | None:
         found = read_endpoint()
         if found is not None and verify is not None and not verify(found["pid"]):
@@ -277,7 +280,7 @@ def wait_endpoint(*, timeout: float, sleep: Callable[[float], None] = time.sleep
     deadline = clock() + timeout
     while True:
         found = current()
-        if found is not None and (expect_pid is None or found["pid"] == expect_pid):
+        if found is not None and (expect_pid is None or ipc_platform.started_as(found["pid"], expect_pid)):
             return found
         if clock() >= deadline or not alive():
             return current() if expect_pid is None else None
@@ -326,7 +329,7 @@ def spawn(command: list[str], *, cwd: Path, env: dict[str, str]) -> tuple[subpro
 
 def start(command: list[str], *, cwd: Path, env: dict[str, str], quiet: bool = False,
           out: TextIO | None = None, opener: Callable[[str], bool] | None = None,
-          timeout: float = READY_TIMEOUT_S, popen=spawn,
+          timeout: float = READY_TIMEOUT_S, popen=spawn, verify: Callable[[int], bool] | None = None,
           on_started: Callable[[subprocess.Popen], None] | None = None) -> int:
     """Start the daemon, wait for its endpoint, announce it. 0 on success, else an error code."""
     stream = out or sys.stderr
@@ -348,7 +351,7 @@ def start(command: list[str], *, cwd: Path, env: dict[str, str], quiet: bool = F
         return 0
     code = process.poll()
     if code == ALREADY_RUNNING:  # lost a start race: the winner's endpoint is the answer
-        return attach(quiet=quiet, out=stream, opener=opener)
+        return attach(quiet=quiet, out=stream, opener=opener, verify=verify)
     if code is None:  # alive but never served: do not leave an invisible daemon behind
         process.terminate()
         try:
