@@ -33,6 +33,7 @@ print("CONFIG=" + str(paths.config_dir()))
     ("visual_gallery.py", ["--help"]),
     ("manual_screenshots.py", []),
     ("ci/bench_mesh_transfers.py", ["--help"]),
+    ("ci/bench_mesh_first_frame.py", ["--help"]),
 ])
 def test_a_script_never_creates_state_in_the_users_folders(tmp_path, script, args):
     home, config = tmp_path / "home", tmp_path / "xdg-config"
