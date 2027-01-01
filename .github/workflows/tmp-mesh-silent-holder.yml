@@ -23,7 +23,7 @@ jobs:
           python scripts/ci/ensure_ffmpeg.py
           command -v ffmpeg
           command -v ffprobe
-          python -m pip install -e . 'pytest>=8,<10' 'hypothesis>=6,<7' 'ruff==0.16.9' 'mypy==2.3.1'
+          python -m pip install -e . 'pytest>=8,<10' 'hypothesis>=6,<7' 'ruff==0.16.9' 'mypy==2.3.1' 'PyYAML>=6,<7'
       - name: Fast contracts
         if: always()
         run: >-
