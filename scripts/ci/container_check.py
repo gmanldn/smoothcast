@@ -145,7 +145,7 @@ class Bench:
         return f"stopped in {time.monotonic() - started:.1f} s"
 
     def remove(self, *, volumes: bool = False) -> None:
-        docker("rm", "-f", self.name, check=False)
+        docker("rm", "-fv", self.name, check=False)
         if volumes:
             docker("volume", "rm", "-f", *self.volumes, check=False)
 
@@ -276,7 +276,7 @@ def checks(bench: Bench, expected: int) -> list[tuple[str, Callable[[], object]]
             until(lambda: beside.send("GET", "/System/Info/Public")[0] == 200, "the other port did not answer", 30)
         finally:
             bench.remove()
-            docker("rm", "-f", bench.holder, check=False)
+            docker("rm", "-fv", bench.holder, check=False)
             bench.place = home
         return "said in the log, the room still answers; works on the next port"
 
@@ -363,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
             docker("network", "create", "--internal", "--subnet", bench.subnet, bench.name)
             return 1 if run(checks(bench, expected)) else 0
         finally:
-            docker("rm", "-f", bench.holder, check=False)
+            docker("rm", "-fv", bench.holder, check=False)
             bench.remove(volumes=True)
             docker("network", "rm", bench.name, check=False)
 
