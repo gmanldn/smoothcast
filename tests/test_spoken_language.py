@@ -68,7 +68,7 @@ def test_a_reader_taken_now_for_one_and_now_for_another_language_is_read_as_the_
     """What the small model makes of a real English reader. The first piece alone would have fixed Tagalog."""
     heard = [{"tl": 0.55, "en": 0.43}, {"en": 0.55, "tl": 0.44}, {"en": 0.76, "tl": 0.22}, {"tl": 0.68, "en": 0.31}]
     film = Film(monkeypatch, capsys, lambda _at: "en", lambda at: heard[int(at // 20)], pieces=4)
-    assert sorted(set(film.lines)) == [(40, "en"), (60, "en")]
+    assert sorted(set(film.lines)) == [(at, "en") for at in (0, 20, 40, 60)]  # the first two at the end
     assert film.read[:5] == [(0, None), (20, None), (20, "tl"), (40, None), (60, None)] and film.read[5] == (60, "en")
 
 
@@ -127,6 +127,12 @@ def test_a_piece_that_gave_nothing_while_undecided_is_read_again_once_it_is_deci
     film = Film(monkeypatch, capsys, lambda _at: "en", lambda at: heard[int(at // 20)], pieces=4)
     assert film.fixed == ["en"] and sorted(set(film.lines)) == [(at, "en") for at in (0, 20, 40, 60)]
     assert film.heard == 4 * SPEECH
+
+
+def test_a_short_film_that_ends_undecided_is_read_in_what_led(monkeypatch, capsys):
+    heard = [{"tl": 0.55, "en": 0.43}, {"en": 0.55, "tl": 0.24}, {"en": 0.55, "tl": 0.24}]
+    film = Film(monkeypatch, capsys, lambda _at: "en", lambda at: heard[int(at // 20)], pieces=3)
+    assert sorted(set(film.lines)) == [(at, "en") for at in (0, 20, 40)] and len(film.read) == 3 + 1
 
 
 @pytest.mark.parametrize("words, chosen, after", [

@@ -44,6 +44,7 @@ class Ear:
         self._looks, self._enough = 0, ENOUGH
         self.speech, self._said, self._tongue = 0.0, 0, ""  # of the piece being read
         self._empty: list[tuple[str, float, float, float]] = []  # (read as, from, to, speech) of pieces without a line
+        self._twice = 0.0  # speech of pieces to be read again
         self._forget(0)
 
     def _forget(self, empty: int) -> None:
@@ -62,7 +63,7 @@ class Ear:
         weight = min(1.0, self.speech / PLENTY) if hasattr(info, "duration_after_vad") else 1.0  # music has a guess too
         for language, chance in getattr(info, "all_language_probs", None) or [(info.language, info.language_probability)]:
             self._chances[language] = self._chances.get(language, 0.0) + weight * chance
-        best, *others = sorted(self._chances, key=lambda language: -self._chances[language])
+        best, *others = self._leading()
         self._looks -= bool(weight)  # nothing was heard: look at the next one
         if self._chances[best] - (self._chances[others[0]] if others else 0.0) >= LEAD:
             self.language = best
@@ -71,6 +72,9 @@ class Ear:
         if self.language:
             self._chances = {}
         return best
+
+    def _leading(self) -> list[str]:
+        return sorted(self._chances, key=lambda language: -self._chances[language])
 
     def line(self, cue: dict[str, Any]) -> None:
         if cue["confidence"] >= subtitle_asr.MIN_CONFIDENCE:  # others are not shown
@@ -81,16 +85,7 @@ class Ear:
         again; their speech is taken off ``speech``, so that it is counted once."""
         if self._chosen:
             return []
-        again: list[tuple[str, float, float, float]] = []
-        if self._open and self.language:
-            self._open = False
-            again = [row for row in self._empty if row[0] != self.language]
-            self._empty = [row for row in self._empty if row[0] == self.language]
-            self._last_empty = min(self._last_empty, len(self._empty))
-            self._all_speech -= sum(row[3] for row in again)
-            if self._before:  # twice as much speech before the next look, so a film of two languages does not flicker
-                self._before, self._enough = "", 2 * self._enough
-                self._forget(0)
+        again = self._settled()
         self._all_speech, self._all_said = self._all_speech + self.speech, self._all_said + self._said
         if self._said:
             self._last_empty = 0
@@ -102,5 +97,25 @@ class Ear:
                 self._before, self.language, self._open, self._looks = self.language, None, True, LOOKS
             else:
                 self._forget(self._last_empty)
-        self.speech -= sum(row[3] for row in again)
+        self.speech, self._twice = self.speech - self._twice, 0.0
+        return again
+
+    def end(self) -> list[list[float]]:
+        """Nothing is left to read. A short film may end before its language is sure: then it is the one that led."""
+        if self._open and self._chances:
+            self.language = self._leading()[0]
+        return self._settled()
+
+    def _settled(self) -> list[list[float]]:
+        if not self._open or not self.language:
+            return []
+        self._open = False
+        again = [row for row in self._empty if row[0] != self.language]
+        self._empty = [row for row in self._empty if row[0] == self.language]
+        self._last_empty = min(self._last_empty, len(self._empty))
+        self._twice = sum(row[3] for row in again)
+        self._all_speech -= self._twice
+        if self._before:  # twice as much speech before the next look, so a film of two languages does not flicker
+            self._before, self._enough = "", 2 * self._enough
+            self._forget(0)
         return [[row[1], row[2]] for row in again]

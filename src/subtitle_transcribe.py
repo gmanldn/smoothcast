@@ -276,7 +276,7 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
     with tempfile.TemporaryDirectory(prefix="sc-asr-") as folder:
         wav = str(pathlib.Path(folder) / "chunk.wav")
         unread = [[a, b] for a, b in ((start if joined else 0.0, start), (start, math.inf)) if b - a >= SLIVER]
-        while unread:
+        while unread or (unread := ear.end()):
             # What has already played, loading included, is not waited for: it is read later.
             at, last, earlier = pick(unread, start, position)
             if at - position > ahead or not positions.empty():
