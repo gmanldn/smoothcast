@@ -117,6 +117,7 @@
         "install -d /app/share/smoothcast/scripts /app/share/smoothcast/src && install -m644 scripts/link_isolation_test.py /app/share/smoothcast/scripts/ && install -m644 src/link_egress.py src/task_runtime.py /app/share/smoothcast/src/",
         "{ cat scripts/link_sandbox_flatpak.py && echo \"# policy $(cat scripts/link_isolation_test.py src/link_egress.py src/task_runtime.py | sha256sum | cut -c1-64)\"; } > /app/share/smoothcast/scripts/link-sandbox && chmod 755 /app/share/smoothcast/scripts/link-sandbox",
         "install -Dm755 packaging/flatpak/smoothcast-flatpak-launcher /app/bin/smoothcast-flatpak",
+        "install -Dm644 packaging/SmoothCast-NOTICE.txt /app/share/licenses/io.github.gmanldn.SmoothCast/NOTICE.txt",
         "install -Dm644 packaging/flatpak/io.github.gmanldn.SmoothCast.desktop /app/share/applications/io.github.gmanldn.SmoothCast.desktop",
         "install -Dm644 data/cast-control.png /app/share/icons/hicolor/128x128/apps/io.github.gmanldn.SmoothCast.png",
         "python3 -c 'import sys, cli, catt, pychromecast, zeroconf, psutil, segno, dbus_fast, sc_core_daemon; assert sys.prefix == \"/app\", sys.prefix'",
