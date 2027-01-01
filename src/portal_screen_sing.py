@@ -95,7 +95,8 @@ function singMark(marks,melody,from,to,hz,shift,own=0){
   for(let k=from;k<=to;k++)if(melody.hz[k]>0&&!(marks.ahead>=k&&marks[k]>0))marks[k]=0;
   if(!hz)return;
   for(let k=Math.max(0,from-near);k<=to+near&&k<marks.length;k++)if(melody.hz[k]>0){
-    marks[k]=Math.max(marks[k],singPoints(Math.max(Math.abs(own),Math.abs(singCents(hz,melody.hz[k]*turn)))));
+    // Steps not reached yet in this pass may hold points from before a jump back: those do not count.
+    marks[k]=Math.max(k>to&&k>marks.ahead?0:marks[k],singPoints(Math.max(Math.abs(own),Math.abs(singCents(hz,melody.hz[k]*turn)))));
   }
   marks.ahead=to+near;
 }
