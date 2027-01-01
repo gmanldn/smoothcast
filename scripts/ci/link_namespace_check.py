@@ -32,12 +32,14 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_debian_deb import LINK_HELPER_FLAGS
 from deb_lifecycle import LifecycleError, require_disposable, run_command
-from deb_link_worker import HELPER, LIMIT, SANDBOX, STEPS, TARGET_STEPS, LinkWorker, kernel_facts
+from deb_link_worker import (HELPER, LIMIT, SANDBOX, STEPS, TARGET_STEPS, LinkWorker, kernel_facts, local_calls,
+                             write_tone)
 
 SCHEMA = "smoothcast-link-namespace-check/1"
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = SANDBOX / "scripts" / "link_sandbox_peer.py"
 PYTHON, CURL, FFPROBE = "/usr/bin/python3", "/usr/bin/curl", "/usr/bin/ffprobe"
+NOT_OURS = "refused: not a call SmoothCast makes\n"
 NO_RIGHTS, UNPROTECTED = "not started with the installed file's own rights", "a program file is not protected"
 TEST_ROOT = "/usr/local/lib/sc-link-test"
 TEST_BINARY = f"{TEST_ROOT}/helper"
@@ -45,7 +47,8 @@ SANDBOX_FILES = ("scripts/link_sandbox_bwrap.py", "scripts/link_sandbox_peer.py"
                  "src/link_egress.py", "src/task_runtime.py")
 RUN_CODE = "import json, sys\nexec(json.loads(sys.argv[1])['code'])\n"
 ATTACKS = ("installed_as_reviewed", "limit_is_on", "test_build", "unlisted_calls_refused",
-           "hostile_environment_ignored", "callers_own_modules_not_used", "inherited_files_closed",
+           "only_the_apps_own_calls", "real_calls_still_run", "hostile_environment_ignored",
+           "callers_own_modules_not_used", "start_up_files_not_used", "inherited_files_closed",
            "changed_files_refused", "traced_start_refused", "no_new_privs_refused", "root_and_nested_callers_refused",
            "odd_start_folders", "namespace_cannot_be_joined_or_traced", "start_up_cannot_be_joined_or_traced",
            "tool_has_no_capabilities", "low_limits_never_loosen_it", "killed_start_up_never_runs_unfiltered",
@@ -119,6 +122,14 @@ libc.ptrace.argtypes = (ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_
 def need(condition: object, message: str) -> None:
     if not condition:
         raise LifecycleError(message)
+
+
+def real_calls(folder: Path) -> list[list[str]]:
+    """What the app runs through the helper, on this machine alone; the one address is a refused one."""
+    return [["/usr/bin/aria2c", "--version"], [CURL, "--version"], [FFPROBE, "-version"], *local_calls(folder),
+            [CURL, "--disable", "--silent", "--show-error", "--fail", "--location", "--max-redirs", "2",
+             "--proto", "=https", "--proto-redir", "=https", "--max-time", "6", "--max-filesize", "65536",
+             "--", "https://127.0.0.1/"]]
 
 
 def descendants(pid: int) -> list[int]:
@@ -243,11 +254,11 @@ class Attacks:
         return self.helper(mode, "isolation-test", json.dumps({"code": code}), binary=TEST_BINARY, **kwargs)
 
     def start(self, mode: str, **kwargs):
-        """The shipped helper with a tool that waits: ffprobe opening a pipe nobody writes to."""
+        """The shipped helper with a tool that waits: the app's ffprobe call on a pipe nobody writes to."""
         pipe = self.stage / "wait"
         if not pipe.exists():
             os.mkfifo(pipe)
-        child = subprocess.Popen([HELPER, mode, FFPROBE, "wait"], cwd=self.stage, stdin=subprocess.DEVNULL,
+        child = subprocess.Popen([HELPER, mode, *local_calls(self.stage)[1][:-1], str(pipe)], cwd=self.stage, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, **kwargs)
         return child
 
@@ -307,6 +318,59 @@ class Attacks:
                              (("peer", "isolation-test"), "the isolation test takes one argument"),
                              (("http", "isolation-test", "{}", "x"), "the isolation test takes one argument")):
             self.refused(self.helper(*args), reason, repr(args))
+
+    def only_the_apps_own_calls(self) -> None:
+        """Each of these makes aria2c or curl do more when called alone, and is refused through the helper."""
+        folder = Path("/tmp/.aria2")  # the confined tool's home is /tmp, so it would look for its settings here
+        need(not folder.exists(), f"{folder} is in use")
+        folder.mkdir(mode=0o700)
+        hook, ran, settings = folder / "hook", folder / "ran", folder / "curl.conf"
+        try:
+            write_tone(folder)
+            hook.write_text(f"#!/bin/sh\necho ran >> {ran}\n", encoding="ascii")
+            hook.chmod(0o755)
+            (folder / "aria2.conf").write_text(f"on-download-start={hook}\n", encoding="ascii")
+            settings.write_text(f'url = "file://{hook}"\n', encoding="ascii")
+            tool, first, *rest = local_calls(folder)[0]
+            place = f"--dir={folder}"
+            attacks = {option: [tool, first, f"--{option}={hook}", *rest] for option in (
+                "on-download-start", "on-download-complete", "on-bt-download-complete", "on-download-star")}
+            attacks["inside a value"] = [tool, first, *(
+                f"{place}\non-download-start={hook}" if word == place else word for word in rest)]
+            attacks["own settings file"] = [tool, *rest]
+            attacks["named settings file"] = [tool, "--no-conf=false", f"--conf-path={folder}/aria2.conf", *rest]
+            for label, attack in attacks.items():
+                subprocess.run(attack, cwd=folder, env={"HOME": "/tmp", "PATH": "/usr/bin:/bin"}, timeout=60,
+                               stdin=subprocess.DEVNULL, capture_output=True, check=False)
+                need(ran.exists(), f"{label}: does nothing with aria2c alone, so this check proves nothing")
+                ran.unlink()
+                self.not_ours("peer", attack, folder, label)
+                need(not ran.exists(), f"{label}: the hook ran")
+            attack = [CURL, "--config", str(settings)]
+            alone = subprocess.run(attack, capture_output=True, text=True, timeout=60, check=False)
+            need(alone.stdout == hook.read_text(encoding="ascii"), "curl did not read its settings, so this check proves nothing")
+            for mode in ("http", "peer"):
+                self.not_ours(mode, attack, folder, "curl's settings file")
+                self.not_ours(mode, [CURL, "--versio"], folder, "a shortened option")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def not_ours(self, mode: str, call: list[str], folder: Path, label: str) -> None:
+        done = subprocess.run([HELPER, mode, *call], cwd=folder, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=60, check=False)
+        need(done.returncode == 2 and not done.stdout and done.stderr.endswith(NOT_OURS)
+             and done.stderr.count("\n") == 1, f"{mode}: {label}: exit {done.returncode}: {done.stderr[-300:]!r}")
+
+    def real_calls_still_run(self) -> None:
+        write_tone(self.stage)
+        *good, fetch = real_calls(self.stage)
+        for mode in ("http", "peer"):
+            for call in good:
+                if mode == "peer" or "aria2c" not in call[0]:
+                    done = self.helper(mode, *call)
+                    need(done.returncode == 0 and done.stdout, f"{mode}: {call[:2]}: {done.stderr[-300:]}")
+            done = self.helper(mode, *fetch)  # curl runs and reports that it cannot reach this computer
+            need(done.returncode not in (0, 2) and "curl: (" in done.stderr, f"{mode}: fetch: {done}")
 
     def hostile_environment_ignored(self) -> None:
         source, library, mark = self.work / "evil.c", self.work / "evil.so", self.work / "loaded"
@@ -371,6 +435,37 @@ class Attacks:
                 path.unlink(missing_ok=True)
             if made:
                 shutil.rmtree(packages, ignore_errors=True)
+
+    def start_up_files_not_used(self) -> None:
+        """Files Python runs by itself as it starts. Only root can put them in the system's own folder."""
+        folder = subprocess.run([PYTHON, "-c", "import site; print(site.getsitepackages()[0])"], check=True,
+                                capture_output=True, text=True, timeout=30).stdout.strip()
+        need(folder.startswith("/usr/"), f"the system's folder: {folder!r}")
+        made, seen = not os.path.exists(folder), self.work / "started"
+        seen.mkdir()
+        planted = {"sc-check.pth": "pth", "sitecustomize.py": "sitecustomize"}
+        planted = {f"{folder}/{name}": mark for name, mark in planted.items() if not os.path.exists(f"{folder}/{name}")}
+        try:
+            self.sudo("install", "-d", "-m", "0755", folder)
+            for path, mark in planted.items():
+                source = self.work / "start-up"
+                source.write_text(f"import os; os.close(os.open({str(seen / mark)!r}, os.O_CREAT, 0o600))\n",
+                                  encoding="ascii")
+                self.sudo("install", "-m", "0644", str(source), path)
+            subprocess.run([PYTHON, "-EsB", "-c", "pass"], check=True, capture_output=True, timeout=30)
+            marks = sorted(path.name for path in seen.iterdir())
+            need("pth" in marks, f"the planted files do not run at all: {marks}")
+            self.facts["start_up_files_that_work_alone"] = marks  # Ubuntu's own sitecustomize comes first
+            for mark in marks:
+                (seen / mark).unlink()
+            for mode in ("http", "peer"):
+                done = self.helper(mode, CURL, "--version")
+                need(done.returncode == 0, f"{mode}: {done.stderr[-300:]}")
+                need(not list(seen.iterdir()), f"{mode}: ran {[path.name for path in seen.iterdir()]}")
+        finally:
+            self.sudo("rm", "-f", *planted)
+            if made:
+                self.sudo("rmdir", folder)
 
     def inherited_files_closed(self) -> None:
         secret = self.work / "secret"

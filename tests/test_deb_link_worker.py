@@ -34,7 +34,7 @@ def fake(tmp_path, *, qualified=GOOD, repair="install aria2"):
             out = json.dumps(qualified if state["recommends"] else {"repair": repair})
             code = 0 if state["recommends"] else 1
         elif args[0] == "sh":
-            out = "tone.wav 1.000000"
+            out = 'tone.wav "audio"'
         return subprocess.CompletedProcess(args, code, out, "")
     (tmp_path / "work").mkdir()
     check = worker.LinkWorker(tmp_path / "x.deb", tmp_path / "work", run=run)
@@ -159,7 +159,7 @@ def ubuntu(tmp_path, monkeypatch):
                 return done(args, state["bwrap"])
             if str(worker.PACKAGED_CAST) in args:
                 return done(args, code=state["cast"])
-            return done(args, out="tone.wav 1.000000")
+            return done(args, out='tone.wav "audio"')
         (tmp_path / "work").mkdir()
         check = worker.LinkWorker(tmp_path / "x.deb", tmp_path / "work", target=target, run=run)
         check.env["HOME"] = str(home)

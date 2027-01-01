@@ -314,7 +314,7 @@ def test_root_is_accepted_only_as_one_callers_own_namespace(peer, monkeypatch, c
     monkeypatch.setattr(peer.shutil, "which", lambda *a, **k: None)
     monkeypatch.setattr(peer, "staging_folder", lambda argv, home: (Path("/unused"), argv))
     assert bwrap.in_one_user_namespace() is accepted
-    assert peer.main(["/usr/bin/aria2c"]) == 2
+    assert peer.main(["/usr/bin/aria2c", "--version"]) == 2
     assert ("Peer isolation missing" in capsys.readouterr().err) is accepted
 
 

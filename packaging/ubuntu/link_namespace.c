@@ -6,8 +6,9 @@
  * Installed root:root 4755. Root is needed for one thing: creating a namespace that root
  * owns, so the caller can neither join nor trace it. It maps the caller's own user and
  * group, gives up root for good, and runs the packaged launcher. Every failure is a refusal.
- * Any local user can call it. It limits what runs while the namespace has capabilities; the
- * launcher's inner sandbox is what confines the tool. See docs/LINK_SANDBOX.md.
+ * Any local user can call it. It limits what runs while the namespace has capabilities, the
+ * launcher accepts only the app's own calls, and its inner sandbox confines the tool.
+ * See docs/LINK_SANDBOX.md.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -40,8 +41,10 @@ static void refuse(const char *why) {
     _exit(2);
 }
 
-/* Everything that runs or is read as code before the tool is confined. A launcher reports a
- * missing program itself; one that exists must be protected. */
+/* SmoothCast's own files and the system programs started by name before the tool is confined. A
+ * launcher reports a missing program itself; one that exists must be protected. Not checked:
+ * Python's standard library and shared libraries, which belong to the system as the kernel does.
+ * Python starts with -S, so it runs no .pth, sitecustomize or usercustomize file at all. */
 static const char *const PARTS[] = {SCRIPTS "/link_sandbox_bwrap.py", SCRIPTS "/../src/link_egress.py",
                                     SCRIPTS "/../src/task_runtime.py"};
 static const char *const PROGRAMS[] = {"bwrap", "unshare", "slirp4netns", "nft", "ip"};
@@ -214,7 +217,7 @@ int main(int argc, char **argv) {
     command = calloc((size_t)argc + 6, sizeof(*command));
     if (!command) refuse("out of memory");
     command[0] = python;
-    command[1] = "-EsB";
+    command[1] = "-EsBS";
     command[2] = (char *)script;
     command[3] = "--staging";
     command[4] = start;

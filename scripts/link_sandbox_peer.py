@@ -19,7 +19,8 @@ import signal
 import subprocess
 import sys
 
-from link_sandbox_bwrap import SYSTEM_FOLDERS, _venv_tool_mounts, in_one_user_namespace, staging_folder
+from link_sandbox_bwrap import (SYSTEM_FOLDERS, _venv_tool_mounts, foreign_call, in_one_user_namespace,
+                                staging_folder)
 
 # Conservative IPv4-only public unicast policy. IPv6 is entirely disabled here.
 # Include transition, documentation, benchmarking, multicast and reserved ranges.
@@ -245,6 +246,9 @@ def main(argv):
         staging, argv = staging_folder(argv, Path.home().resolve())
     except (OSError, ValueError, RuntimeError):
         print("Peer isolation refused: start it in a private folder of your own", file=sys.stderr)
+        return 2
+    if foreign_call(argv):
+        print("Peer isolation refused: not a call SmoothCast makes", file=sys.stderr)
         return 2
     search = os.pathsep.join((os.environ.get("PATH") or os.defpath, *ADMIN_DIRS))
     tools = {name: shutil.which(name, path=search) for name in REQUIRED}

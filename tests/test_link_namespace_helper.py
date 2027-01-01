@@ -26,7 +26,8 @@ TOOL = "/usr/bin/curl"
 MODULES = ("../src/link_egress.py", "../src/task_runtime.py")
 REPORT = """import json, os, sys
 print(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ), "fds": sorted(map(int, os.listdir("/proc/self/fd"))),
- "map": open("/proc/self/uid_map").read().split(), "ids": [*os.getresuid(), *os.getresgid()], "cwd": os.getcwd()}))
+ "map": open("/proc/self/uid_map").read().split(), "ids": [*os.getresuid(), *os.getresgid()], "cwd": os.getcwd(),
+ "site": "site" in sys.modules}))
 """
 
 
@@ -129,6 +130,7 @@ def test_the_launcher_gets_one_mapped_user_and_nothing_from_the_caller(staged, t
     assert done.returncode == 0, done.stderr
     report = json.loads(done.stdout)
     assert report["argv"] == ["--staging", os.getcwd(), TOOL, "--a b", "; true"] and report["cwd"] == "/"
+    assert report["site"] is False  # the module that runs .pth, sitecustomize and usercustomize files
     import pwd
     assert report["env"] == {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", "HOME": pwd.getpwuid(os.getuid()).pw_dir}
     assert report["map"] == ["0", str(os.getuid()), "1"] and report["ids"] == [0] * 6

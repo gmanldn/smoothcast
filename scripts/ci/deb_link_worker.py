@@ -77,6 +77,31 @@ def fixture_torrent(name: str, data: bytes) -> bytes:
     return b"d4:info" + info + b"e"
 
 
+def write_tone(folder: Path) -> None:
+    """One second of silence and its torrent."""
+    with wave.open(str(folder / "tone.wav"), "wb") as sound:
+        sound.setnchannels(1)
+        sound.setsampwidth(2)
+        sound.setframerate(8000)
+        sound.writeframes(b"\0\0" * 8000)
+    (folder / "tone.torrent").write_bytes(fixture_torrent("tone.wav", (folder / "tone.wav").read_bytes()[:16384]))
+
+
+def local_calls(folder: Path) -> list[list[str]]:
+    """The app's own torrent and media calls, on that file: it is complete, so no peer is asked.
+
+    Ubuntu's helper accepts nothing else; tests/test_link_app_calls.py holds them to its list.
+    """
+    return [["/usr/bin/aria2c", "--no-conf=true", "--enable-rpc=false", "--seed-time=0", "--enable-dht=false",
+             "--enable-dht6=false", "--bt-enable-lpd=false", "--enable-peer-exchange=false", "--file-allocation=none",
+             "--bt-max-peers=32", "--max-overall-download-limit=8M", "--max-overall-upload-limit=128K",
+             "--summary-interval=1", "--human-readable=false", "--bt-stop-timeout=20",
+             f"--dht-file-path={folder}/dht.dat", "--allow-overwrite=false", "--auto-file-renaming=false",
+             f"--dir={folder}", "--select-file=1", "--check-integrity=true", "--", f"{folder}/tone.torrent"],
+            ["/usr/bin/ffprobe", "-max_alloc", "268435456", "-v", "error", "-protocol_whitelist", "file,pipe",
+             "-show_entries", "stream=codec_type,nb_frames,start_time", "-of", "json", f"{folder}/tone.wav"]]
+
+
 def only_ytdlp_missing(mode: str, report: dict) -> bool:
     """The packages leave yt-dlp out, and ``--setup-http`` exits 1 for any missing engine (#10659).
 
@@ -274,17 +299,8 @@ class LinkWorker:
             raise LifecycleError("the peer worker did not qualify")
         staging = self.work / "staging"
         staging.mkdir(exist_ok=True)
-        with wave.open(str(staging / "tone.wav"), "wb") as sound:
-            sound.setnchannels(1)
-            sound.setsampwidth(2)
-            sound.setframerate(8000)
-            sound.writeframes(b"\0\0" * 8000)
-        (staging / "tone.torrent").write_bytes(
-            fixture_torrent("tone.wav", (staging / "tone.wav").read_bytes()[:16384]))
-        for args, wanted in (
-                (["/usr/bin/aria2c", "--no-conf", "--show-files", "tone.torrent"], "tone.wav"),
-                (["/usr/bin/ffprobe", "-v", "error", "-show_entries", "format=duration",
-                  "-of", "csv=p=0", "tone.wav"], "1.0")):
+        write_tone(staging)
+        for args, wanted in zip(local_calls(staging), ("tone.wav", '"audio"')):
             done = self.staged(args)
             if done.returncode or wanted not in done.stdout:
                 raise LifecycleError(f"{args[0]}: exit {done.returncode}: {(done.stderr or done.stdout)[-400:]}")
