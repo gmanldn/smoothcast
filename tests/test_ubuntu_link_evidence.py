@@ -28,7 +28,7 @@ def receipt(target):
 
 @pytest.mark.parametrize("target", gate.TARGETS)
 def test_positive_qualification_bound_to_package(target):
-    gate.require_target(receipt(target), target, SHA, DIGEST)
+    assert gate.require_target(receipt(target), target, SHA, DIGEST) is None
 
 
 @pytest.mark.parametrize("target", gate.TARGETS)
