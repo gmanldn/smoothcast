@@ -2,10 +2,16 @@
 from __future__ import annotations
 
 import getpass
+import json
 import os
+from collections.abc import Mapping
 from pathlib import Path
+import subprocess
+import sys
+import time
 from typing import Callable, Optional
 
+ASK_AGAIN_S = 2.0
 ProcessInfo = Callable[[int], Optional[tuple[bool, list[str]]]]
 
 
@@ -19,6 +25,30 @@ def psutil_process_info(pid: int) -> Optional[tuple[bool, list[str]]]:
     except Exception:  # noqa: BLE001 - NoSuchProcess, AccessDenied, ImportError: identity unproven
         return None
     return owner.lower() == getpass.getuser().lower(), argv
+
+
+def runtime_process_info(python: str | os.PathLike, env: Mapping[str, str] | None = None) -> ProcessInfo:
+    """The same answer from SmoothCast's own Python, for a launcher whose Python has no psutil (#10734)."""
+    answers: dict[int, tuple[float, Optional[tuple[bool, list[str]]]]] = {}
+
+    def ask(pid: int) -> Optional[tuple[bool, list[str]]]:
+        """Callers poll several times a second; starting a Python each time would compete with a film."""
+        known = answers.get(pid)
+        if known is None or time.monotonic() - known[0] >= ASK_AGAIN_S:
+            reply = fresh(pid)
+            known = answers[pid] = (time.monotonic(), reply)
+        return known[1]
+
+    def fresh(pid: int) -> Optional[tuple[bool, list[str]]]:
+        try:
+            reply = subprocess.run([str(python), str(Path(__file__).resolve()), str(int(pid))], env=env,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   timeout=10, check=True).stdout
+            owned, argv = json.loads(reply)
+        except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):
+            return None
+        return owned is True, [str(part) for part in argv]
+    return ask
 
 
 def is_core_process(pid: int, *, cmdline: Callable[[int], list[str]] | None = None,
@@ -63,3 +93,7 @@ def is_core_process(pid: int, *, cmdline: Callable[[int], list[str]] | None = No
 def _is_daemon_argv(argv: list[str]) -> bool:
     return (any(Path(part.replace("\\", "/")).name == "sc_core_daemon.py" for part in argv[1:3])
             or argv[1:2] == ["--core"])
+
+
+if __name__ == "__main__":  # asked by runtime_process_info
+    print(json.dumps(psutil_process_info(int(sys.argv[1]))))
