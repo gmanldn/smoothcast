@@ -1,0 +1,28 @@
+# SmoothCast on CasaOS. Build the image once in a terminal first: docs/CONTAINER.md#casaos.
+# CasaOS pulls and starts images and does not build them. Checked against its documentation and source only.
+name: smoothcast
+services:
+  smoothcast:
+    image: smoothcast:local
+    network_mode: host                   # TVs are found, and find this room, only this way
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      SMOOTHCAST_PIN: ""                 # six digits of your own; empty: a new PIN in the log at each start
+      SMOOTHCAST_TV_APPS: ""             # "1": play your films from the Jellyfin app on your TVs
+      SMOOTHCAST_TV_APPS_PORT: "8096"    # use another, such as "8097", when a real Jellyfin runs here
+    volumes:
+      - smoothcast-config:/config
+      - smoothcast-cache:/cache
+      - /DATA/Media:/media:ro               # change the part before :/media to your folder
+volumes:
+  smoothcast-config:
+  smoothcast-cache:
+x-casaos:
+  id: io.github.gmanldn.smoothcast
+  main: smoothcast
+  index: /
+  port_map: "8666"
+  scheme: http
+  title:
+    en_US: SmoothCast

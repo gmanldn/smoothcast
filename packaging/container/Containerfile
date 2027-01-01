@@ -28,7 +28,8 @@ ENV HOME=/cache \
 # /config keeps settings and room state. /cache keeps the library index and working files: losing it only
 # costs a new scan. Mount your films and music at /media, read-only.
 VOLUME ["/config", "/cache"]
-EXPOSE 8666
+# 8096 answers only with SMOOTHCAST_TV_APPS=1 (Jellyfin apps on TVs); it is off as in the app.
+EXPOSE 8666 8096
 USER smoothcast
 HEALTHCHECK --interval=30s --timeout=6s --start-period=40s --retries=3 \
     CMD ["python", "/usr/local/bin/smoothcast-container", "--healthcheck"]
