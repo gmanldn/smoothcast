@@ -608,7 +608,10 @@ _PANEL_HTML = r"""
   function makeSong(key){
     const box=el("details","help screen-song"),row=el("div","queue-actions"),again=el("button","secondary tiny","Start again"),next=el("button","secondary tiny","Next song");
     again.type=next.type="button";
-    again.addEventListener("click",()=>void send(key,{action:"seek",value:0}));
+    again.addEventListener("click",async()=>{
+      const still=screenById.get(key)?.state!=="playing";      // paused or over: from the start means that it plays
+      await send(key,{action:"seek",value:0});if(still)void send(key,{action:"resume"});
+    });
     next.addEventListener("click",()=>{const after=songAfter(key);if(after)void send(key,{action:"play",item:String(after.id),follow:true})});
     row.append(again,next);box.append(el("summary","","Song controls"),row);
     for(const [name,rule] of Object.entries(KARAOKE)){
@@ -635,7 +638,7 @@ _PANEL_HTML = r"""
     row.children[0].setAttribute("aria-label","Start again on "+sc.name);
     row.children[1].disabled=!songAfter(key);row.children[1].setAttribute("aria-label","Play the next song on "+sc.name);
     for(const group of groups){
-      const name=group.dataset.setting,rule=KARAOKE[name];able=can.includes(name),note=!able&&sc.karaoke[name+"_note"]||"";group.hidden=!able&&!note;
+      const name=group.dataset.setting,rule=KARAOKE[name],able=can.includes(name),note=!able&&sc.karaoke[name+"_note"]||"";group.hidden=!able&&!note;
       group.children[0].disabled=group.children[2].disabled=!able;
       group.setAttribute("aria-label",rule.labels.join(" or ")+" on "+sc.name);
       const text=rule.say(songValue(key,name));if(group.children[1].textContent!==text)group.children[1].textContent=text;

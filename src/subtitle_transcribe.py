@@ -31,6 +31,7 @@ import wave
 
 import speaker_voices
 import subtitle_asr
+import subtitle_lines
 import task_runtime
 
 MODEL = "tiny"  # in the install folder itself, where older installs have it
@@ -46,8 +47,6 @@ RATE = 16000
 CUT_WINDOW = 6.0  # a full chunk ends at its quietest tenth of a second in this tail
 SHORT_CHUNK = 10.0  # used until the transcript is this far ahead, so lines arrive while still spoken
 SHORT_CUT_WINDOW = 4.0
-CUE_SECONDS = 7.0
-CUE_CHARS = 90
 AHEAD = 90.0
 SLIVER = 0.2  # an unread part shorter than this holds no words
 SILENT = 0.001  # -60 dB: a soundtrack that never gets louder holds nothing to hear
@@ -183,7 +182,7 @@ def recognised_words(segment, offset: float, confidence: float):
                    "end": offset + float(w.end), "probability": float(w.probability)} for w in words]
     except (AttributeError, TypeError, ValueError, OverflowError):
         return None
-    if any(w["end"] - w["start"] > CUE_SECONDS for w in timing):
+    if any(w["end"] - w["start"] > subtitle_lines.SECONDS for w in timing):
         return None
     return subtitle_asr.validated_words(timing, segment.text, offset + float(segment.start),
                                        offset + float(segment.end))
@@ -193,9 +192,9 @@ def timed_groups(words):
     """Split at actual word edges and long pauses, not equal-duration slices."""
     group = []
     for word in words:
-        if group and (word["end"] - group[0]["start"] > CUE_SECONDS
+        if group and (word["end"] - group[0]["start"] > subtitle_lines.SECONDS
                       or word["start"] - group[-1]["end"] > 1.5
-                      or sum(len(w["text"]) for w in group) + len(word["text"]) > CUE_CHARS):
+                      or len(text := "".join(w["text"] for w in [*group, word])) > subtitle_lines.longest(text)):
             yield group
             group = []
         group.append(word)
@@ -223,15 +222,12 @@ def cues(segments, offset: float, language: str, label=None):
             continue
         spans = word_spans(segment)
         start, end = offset + float(segment.start), offset + float(segment.end)
-        words = segment.text.split()
-        wanted = max(math.ceil((end - start) / CUE_SECONDS),
-                     math.ceil(len(segment.text.strip()) / CUE_CHARS))
-        parts = max(1, min(wanted, len(words)))
-        step = (end - start) / parts
-        for part in range(parts):
+        texts = subtitle_lines.parts(segment.text, end - start)
+        step = (end - start) / len(texts)
+        for part, text in enumerate(texts):
             at = start + part * step
             cue = {"start": at, "end": min(at + step, at + 14.9),
-                   "text": " ".join(words[part * len(words) // parts:(part + 1) * len(words) // parts]),
+                   "text": text,
                    "language": language,
                    "confidence": confidence}
             if spans is not None:
@@ -274,14 +270,14 @@ def pick(unread: list, start: float, position: float) -> "tuple[float, float, bo
 
 def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[float | None]",
         voices: "speaker_voices.Voices | None" = None, smaller=None, sound: int = 0,
-        language: "str | None" = None) -> None:
-    """``smaller()`` loads a quicker model, used once ``model`` cannot keep ahead. ``language``: when somebody said it."""
+        language: "str | None" = None, joined: bool = False) -> None:
+    """``joined``: all before ``start`` was read earlier. ``smaller()`` loads a quicker model, used once ``model`` cannot keep ahead. ``language``: when somebody said it."""
     position, ahead, silent = start, AHEAD, None  # silent: until some sound has been measured
     heard, slow, warm = time.monotonic(), 0, False
     read = functools.partial(extract, sound=sound) if sound else extract
     with tempfile.TemporaryDirectory(prefix="sc-asr-") as folder:
         wav = str(pathlib.Path(folder) / "chunk.wav")
-        unread = [[a, b] for a, b in ((0.0, start), (start, math.inf)) if b - a >= SLIVER]
+        unread = [[a, b] for a, b in ((start if joined else 0.0, start), (start, math.inf)) if b - a >= SLIVER]
         while unread:
             # What has already played, loading included, is not waited for: it is read later.
             at, last, earlier = pick(unread, start, position)
@@ -405,7 +401,7 @@ def main(argv: list[str]) -> int:
         source, start, ffmpeg = argv[2:5]
         sound = int(argv[5]) if len(argv) > 5 else 0
         run(model, source, float(start), ffmpeg, positions, speaker_voices.open_voices(folder),
-            functools.partial(load_model, folder) if chosen != folder else None, sound, argv[7] or None if len(argv) > 7 else None)
+            functools.partial(load_model, folder) if chosen != folder else None, sound, argv[7] or None if len(argv) > 7 else None, **({"joined": True} if argv[8:] else {}))
         return 0
     except Exception as exc:  # noqa: BLE001 - the parent reads an exit status and logs stderr
         traceback.print_exc()

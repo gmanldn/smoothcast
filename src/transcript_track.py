@@ -1,6 +1,6 @@
 """Transcripts made in this run of SmoothCast, by film: what a player is offered as one more subtitle track (#8530).
 
-They live in memory only. One read from the queue goes when its film leaves the queue, one read from
+They live in memory; ``transcript_kept`` also keeps them on disk when the host wants that. One read from the queue goes when its film leaves the queue, one read from
 a cast when that cast ends, and all of them when SmoothCast closes. A text belongs to one soundtrack of one file's exact contents: the same recording
 under another name finds it again, and a file that was changed does not.
 """
@@ -16,6 +16,7 @@ import time
 from typing import Any
 
 import error_log
+import subtitle_lines
 
 NO_LINES = 60.0  # seconds with hardly a line before a chosen language is doubted
 # Characters for each second of speech. Seven recordings in the right language had 3.8 (Chinese) to 16.5,
@@ -38,6 +39,9 @@ class Text:
         self.label = label    # the soundtrack's name
         self.asked = asked    # the language it was read as, when somebody chose one
         self.heard, self.began = 0.0, time.monotonic()  # seconds of speech so far; when the reading began
+        self.queued = False   # read from the queue, so from its beginning on and without gaps
+        self.reached = self.joined = 0.0  # film time read so far; where the reading went on after a restart
+        self.read_as = asked  # the language to go on in
         self.content = ""     # SHA-256 of the file, worked out only when it could match another
 
     @property
@@ -51,6 +55,13 @@ class Text:
         cues = list(self.session.cues)
         few = sum(len(cue.text) for cue in cues) < HARDLY * self.heard and self.heard >= (ENOUGH if cues else 0.1)
         return bool(self.asked and few and (self.finished or time.monotonic() - self.began > NO_LINES))
+
+    def go_on(self, earlier: "Text", at: float) -> int:
+        """Take over what was read up to ``at``; returns the first free number for a voice, which is not
+        recognised again: the voices heard before are not kept."""
+        self.session.cues.extend(cue for cue in earlier.session.cues if cue.start < at)
+        self.heard, self.reached, self.joined, self.read_as = earlier.heard, at, at, earlier.read_as
+        return 1 + max((cue.speaker for cue in self.session.cues if cue.speaker is not None), default=-1)
 
     @property
     def language(self) -> str:
@@ -99,6 +110,16 @@ def add(text: Text) -> Text:
     with _lock:
         _texts.append(text)
     return text
+
+
+def texts() -> list[Text]:
+    with _lock:
+        return list(_texts)
+
+
+def has(text: Text) -> bool:
+    with _lock:
+        return text in _texts
 
 
 def drop(text: Text) -> None:
@@ -154,8 +175,7 @@ def same_recording(film: str, sound: int, scope: Any = None, asked: str = "") ->
 
 def lines(words: str) -> str:
     """At most as wide as a subtitle may be, and never one word alone on the last of two lines."""
-    wide = sum(ord(char) >= 0x2E80 for char in words) * 2 > len(words)
-    if wide:
+    if subtitle_lines.wide(words):
         if len(words) <= WIDE_LINE:
             return words
         rows = -(-len(words) // WIDE_LINE)

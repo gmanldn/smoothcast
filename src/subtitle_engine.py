@@ -106,6 +106,7 @@ class SpeechEngine(speech_install.Installer):
         self._full = False  # the host wants the whole film transcribed
         self.held: object = None  # the cast the host pressed Stop for: opening a view must not restart it
         self._names: tuple[int, dict] = (0, {})  # (cast, speaker -> name the host gave); memory only
+        self._voices = 0  # numbers taken before a restart
         self._position = 0.0  # last playback position a page reported
         self._began = 0.0  # film time this transcript starts at
         self._serial = 0  # names this transcript, so a page knows when to start its copy afresh
@@ -127,9 +128,10 @@ class SpeechEngine(speech_install.Installer):
         self.stop(discard=True)
 
     def start(self, item: str, position: float, duration: float, ffmpeg: str, *,
-              sound: int = 0, others: int = 0, label: str = "", asked: str = "") -> str:
+              sound: int = 0, others: int = 0, label: str = "", asked: str = "", earlier=None) -> str:
         """Transcribe soundtrack ``sound`` of ``item`` from ``position``; returns "" or why it cannot.
 
+        ``earlier``: the text of all before ``position``, read before a restart.
         ``asked``: the language somebody says is spoken, else it is recognised."""
         with self._lock:
             self.stop()
@@ -145,7 +147,7 @@ class SpeechEngine(speech_install.Installer):
             temp = tempfile.mkdtemp(prefix="sc-asr-")
             try:
                 child = self._popen([sys.executable, CHILD, "--run", str(self._folder()), item,
-                                     f"{max(0.0, position):.3f}", ffmpeg, str(sound), *([LOWEST if self._keep else LOW, asked] if self._keep or asked else [])],
+                                     f"{max(0.0, position):.3f}", ffmpeg, str(sound), *([LOWEST if self._keep else LOW, earlier.read_as if earlier else asked] if self._keep or asked else []), *(["joined"] if earlier else [])],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=errors, text=True, **_priority(self._keep),
                                     env={**os.environ, "TMPDIR": temp, "TEMP": temp, "TMP": temp})
@@ -159,13 +161,17 @@ class SpeechEngine(speech_install.Installer):
             self._ended = self._silent = False
             self._sound, self._others, self._asked = sound, others, asked
             self._began = self._position = self._covered
-            self._names = (0, {})  # a new transcript numbers its voices afresh
+            self._names, self._voices = (0, {}), 0  # a new transcript numbers its voices afresh
             self._serial = secrets.randbelow(2**31) + 1
             self._cues = subtitle_asr.CueSession(item, duration or None)
             self._analysis = subtitle_asr.AnalysisProgress(duration)
             import transcript_track  # first use: not at daemon import (import budget)
             self._text = transcript_track.add(transcript_track.Text(
                 item, sound, self._cues, self._serial, others=others, label=label, asked=asked))
+            self._text.queued = self._keep
+            if earlier is not None:
+                self._voices = self._text.go_on(earlier, position)
+                self._analysis.intervals = [(0.0, position)]
         cues = self._cues
         self._spawn("speech-cues", "sc-speech-cues", lambda: self._read(child, cues, errors, temp))
         return ""
@@ -185,6 +191,8 @@ class SpeechEngine(speech_install.Installer):
                     if child is not self._child:
                         break
                     if "cue" in row:
+                        if row["cue"].get("speaker") is not None:
+                            row["cue"]["speaker"] += self._voices
                         session.accept(session.source_id, session.generation, subtitle_asr.Cue(**row["cue"]))
                     if self._text is not None:
                         self._text.heard += float(row.get("heard", 0))
@@ -198,6 +206,8 @@ class SpeechEngine(speech_install.Installer):
                         self._analysis.record(row["analysis"], time.monotonic())
                     if "done" in row:
                         self._covered = max(self._covered, float(row["done"]))
+                        if self._text is not None:
+                            self._text.reached = self._covered
                         if self._full:  # the child exits without positions, and the page may be shut
                             self._send(child, self._position)
                         if self._free() < LOW_FREE_BYTES:

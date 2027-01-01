@@ -235,6 +235,7 @@
               "idle_join_slate",
               "jank_watchdog",
               "keep_streaming",
+              "keep_transcripts",
               "language_overrides",
               "loop",
               "loop_all",

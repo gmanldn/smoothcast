@@ -239,7 +239,7 @@ const settled=()=>new Promise(r=>setImmediate(()=>setImmediate(r)));
   get("seek").hidden=false;
   eval(SCRIPT);await get("transcriptOpen").handlers.click();
   have=3;await get("transcriptOpen").handlers.click();  // the third line arrives by itself, later
-  const out={spoken:get("transcriptSpoken").textContent,lines:shown().map(text)};
+  const out={spoken:get("transcriptSpoken").textContent,warned:!get("transcriptOneLanguage").hidden,lines:shown().map(text)};
   shown()[2].kids[0].click();out.jump=get("seek").sent;out.hint=!get("transcriptJump").hidden;
   get("transcriptVtt").click();out.vtt=saved;
   out.editable=shown()[0].kids.length;
@@ -257,8 +257,14 @@ const settled=()=>new Promise(r=>setImmediate(()=>setImmediate(r)));
   get("transcriptLanguage").value="cy";get("transcriptLanguage").handlers.change();out.again=!get("transcriptViewStart").hidden;
   await get("transcriptViewStart").handlers.click();out.start=posts.filter(p=>p.op==="start_full")[0];
   Object.assign(about,{asked:"cy",doubt:true,state:"running",whole:true,queued:true});posts.length=0;
-  await scTranscript("film-1","A film");out.doubted=[get("transcriptViewStatus").textContent,!get("transcriptRecognise").hidden,!get("transcriptViewStart").hidden];
+  await scTranscript("film-1","A film");out.chosen=!get("transcriptOneLanguage").hidden;out.doubted=[get("transcriptViewStatus").textContent,!get("transcriptRecognise").hidden,!get("transcriptViewStart").hidden];
+  Object.assign(about,{doubt:false,why:"This computer is busy.",slow:true});await scTranscript("film-1","A film");out.busy=get("transcriptViewStatus").textContent;
+  about.slow=false;await scTranscript("film-1","A film");out.held=get("transcriptViewStatus").textContent;Object.assign(about,{doubt:true,why:""});await scTranscript("film-1","A film");
   await get("transcriptRecognise").handlers.click();out.instead=posts.filter(p=>p.op==="start_full")[0];
+  const kept=()=>get("transcriptKept").textContent;
+  Object.assign(about,{doubt:false,state:"ready",keeps:true,can_control:false});await scTranscript("film-1","A film");out.before=kept();out.guestForget=!get("transcriptForget").hidden;
+  Object.assign(about,{state:"running",unkept:true,can_control:true,joined:75});await scTranscript("film-1","A film");out.unkept=kept();out.joined=get("transcriptBegins").textContent;
+  global.confirm=()=>false;await get("transcriptForget").handlers.click();out.asks=!posts.some(p=>p.op==="forget");global.confirm=()=>true;await get("transcriptForget").handlers.click();out.forgets=posts.filter(p=>p.op==="forget")[0];
   about.can_control=false;await scTranscript("film-2","Another");out.guest=!get("transcriptRecognise").hidden;
   console.log(JSON.stringify(out));
 })();
@@ -285,4 +291,9 @@ def test_the_page_jumps_corrects_undoes_and_saves():
     assert out["jumpable"] is False and out["quiet"] is True  # nothing of this film is playing
     assert out["doubted"] == ["People speak here, but hardly anything is clear in Welsh. Perhaps it is another language.", True, False]
     assert out["instead"] == {"op": "start_full", "language": "", "film": "film-1"} and out["guest"] is False
+    assert out["warned"] is True and out["chosen"] is False
+    assert (out["busy"], out["held"]) == ("This computer is busy.", "Paused. This computer is busy.")
+    assert out["before"] == "Kept on this computer until the host deletes it." and out["guestForget"] is False
+    assert out["unkept"].startswith("This transcript could not be written") and "restarted at 00:01:15 of this film" in out["joined"]
+    assert out["asks"] is True and out["forgets"] == {"op": "forget", "film": "film-1"}
     assert out["again"] is True and out["start"]["language"] == "cy"
