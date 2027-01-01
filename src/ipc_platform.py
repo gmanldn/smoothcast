@@ -218,7 +218,7 @@ def _windows_parents() -> dict[int, int]:  # pragma: no cover - only a real Wind
                     ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG),
                     ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
 
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
     k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
     for call in (k32.Process32FirstW, k32.Process32NextW):
@@ -227,7 +227,7 @@ def _windows_parents() -> dict[int, int]:  # pragma: no cover - only a real Wind
     k32.CloseHandle.argtypes = [wintypes.HANDLE]
     snapshot = k32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
     if snapshot in (None, wintypes.HANDLE(-1).value):
-        raise OSError(ctypes.get_last_error(), "the process list could not be read")
+        raise OSError(_last_error(), "the process list could not be read")
     try:
         entry, parents = Entry(), {}
         entry.dwSize = ctypes.sizeof(Entry)
