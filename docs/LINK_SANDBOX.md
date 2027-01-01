@@ -166,7 +166,7 @@ freshly installed package and a local stand-in for YouTube.
 The tools are `Depends`: `sudo apt install ./<file>.deb` always brings them, the distribution keeps them
 patched, and magnet downloads set themselves up when the room starts. Where a tool cannot be installed, the
 package cannot be installed either. On Ubuntu that is a computer with the `universe` component switched
-off, which has `aria2` and `slirp4netns`. `apt` names the missing package.
+off: it holds `aria2` and `slirp4netns`, and also FFmpeg, which the package always needed. `apt` names the missing package.
 
 ## Ubuntu: magnets need the `.deb` package
 

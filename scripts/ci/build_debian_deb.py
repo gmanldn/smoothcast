@@ -107,7 +107,7 @@ def _write_md5sums(root: Path) -> None:
 DEBIAN_13_DEPENDS = "ffmpeg, libc6 (>= 2.41), libgcc-s1, libstdc++6, zlib1g"
 # The isolated search and download worker needs these. They are Depends, so that apt always brings
 # them and the distribution keeps them patched: downloads then work without any setup (#10789). Ubuntu
-# keeps aria2 and slirp4netns in universe; where that is switched off, the package does not install.
+# keeps aria2 and slirp4netns in universe, like ffmpeg: with that off, the package never installed.
 # The worker runs on the distribution's Python, not on the frozen payload's (src/link_provision.py).
 WORKER_TOOLS = "aria2, bubblewrap, curl, iproute2, nftables, python3 (>= 3.10), slirp4netns"
 # YouTube needs a JavaScript runtime. Ubuntu 24.04's QuickJS is older than yt-dlp accepts, so that
