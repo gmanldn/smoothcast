@@ -2,6 +2,7 @@ name: Mesh first frame (temporary, #9319)
 on:
   push:
     branches: [sc/issue-9319-a638307669]
+    paths: ['.github/workflows/mesh-first-frame.yml', 'scripts/ci/bench_mesh_first_frame.py', 'src/**']
 permissions:
   contents: read
 jobs:

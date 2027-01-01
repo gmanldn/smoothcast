@@ -13,7 +13,12 @@ jobs:
       fail-fast: false
       matrix:
         seed: [0, 1, 2]
-        file: [test_mesh_end_to_end, test_mesh_copy_end_to_end, test_mesh_play_end_to_end]
+        file: [tests/test_mesh_end_to_end.py, tests/test_mesh_copy_end_to_end.py, tests/test_mesh_play_end_to_end.py]
+        include:
+          - seed: 0
+            file: >-
+              tests/test_mesh_cast_routing.py tests/test_mesh_decoder_source.py tests/test_mesh_playback_source.py
+              tests/test_mesh_basics_contract.py tests/test_mesh_membership.py
     env:
       SMOOTHCAST_TEST_CONTEXT: '1'
       SC_MESH_SEED: ${{ matrix.seed }}
@@ -34,7 +39,7 @@ jobs:
         run: |
           unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
           python -m pytest -q -s -p no:cacheprovider --tb=short --durations=0 -n 0 \
-            tests/${{ matrix.file }}.py --junitxml=results.xml
+            ${{ matrix.file }} --junitxml=results.xml
       - name: No case may be skipped
         if: always()
         run: |
