@@ -20,6 +20,7 @@ import task_runtime
 from config_defaults import DEFAULTS
 
 KINDS = ("youtube", "magnet")
+CLOSE_SECONDS = 4.0  # below the grace a service manager or container gives before it kills
 
 
 def link_kinds(cfg: dict) -> tuple[str, ...]:
@@ -253,7 +254,7 @@ class DaemonLinks:
                 self._catalogue_scope.cancel()
             jobs = getattr(self.server, "link_jobs", None)
         if jobs is not None:
-            jobs.close()
+            jobs.close(wait=CLOSE_SECONDS)  # the process ends next, and would cut the clean-up short
 
     def _report(self, message: str) -> None:
         try:

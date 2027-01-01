@@ -65,6 +65,7 @@ def test_only_a_linux_build_carries_the_worker_and_everything_it_imports():
     assert sandbox_files("win32") == [] == sandbox_files("darwin")
     files = {f"{folder}/{Path(source).name}" for source, folder in sandbox_files("linux")}
     assert files == {"sandbox/scripts/link_sandbox_bwrap.py", "sandbox/scripts/link_sandbox_peer.py",
+                     "sandbox/scripts/link_isolation_test.py",
                      "sandbox/src/link_egress.py", "sandbox/src/task_runtime.py"}
     assert "*SANDBOX," in SPEC.read_text(encoding="utf-8")
 
@@ -101,7 +102,7 @@ def test_changing_the_package_or_its_files_needs_a_new_qualification(package):
     assert link_provision.install()[0]
     assert wrapper.read_bytes() != first and link_provision.is_peer_launcher(str(wrapper))
     for name in ("src/task_runtime.py", "src/link_egress.py", "scripts/link_sandbox_bwrap.py",
-                 "scripts/link_sandbox_peer.py"):
+                 "scripts/link_sandbox_peer.py", "scripts/link_isolation_test.py"):
         assert link_provision.is_peer_launcher(str(wrapper))
         with (bundle / "sandbox" / name).open("a", encoding="utf-8") as handle:
             handle.write("\n")

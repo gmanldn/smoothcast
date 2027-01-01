@@ -7,6 +7,7 @@ import yaml
 
 from scripts.ci import ubuntu_link_evidence as gate
 from scripts.ci.rolling_installers import Refused
+from tests.test_swarm_cases import proved
 
 SHA, DIGEST = "a" * 40, "b" * 64
 
@@ -20,15 +21,26 @@ def receipt(target):
     return {"schema": "smoothcast-deb-link-worker/1", "target": target, "commit": SHA,
             "sha256": DIGEST, "ok": True, "kernel": {gate.LIMIT: "1"},
             "steps": dict.fromkeys(gate.REQUIRED_STEPS, "pass"),
-            "link_check": {"--setup-http": setup(("curl", "ffprobe")),
-                           "--setup-peer": setup(("aria2c", "curl", "ffprobe"))},
+            "link_check": {mode: setup(gate.engines_for(target if target in gate.TARGETS else gate.TARGETS[0], mode))
+                           for mode in ("--setup-http", "--setup-peer")},
             "swarm": {"expected_sha256": DIGEST, "actual_sha256": DIGEST,
-                      "queue_ready": True, "peer_payload_bytes": 4096}}
+                      "queue_ready": True, "peer_payload_bytes": 4096},
+            "swarm_cases": {case: proved(case) for case in gate.CASES}}
 
 
 @pytest.mark.parametrize("target", gate.TARGETS)
 def test_positive_qualification_bound_to_package(target):
     assert gate.require_target(receipt(target), target, SHA, DIGEST) is None
+
+
+def test_the_packages_ytdlp_is_required_wherever_its_launcher_needs_no_helper():
+    needs = {(target, mode) for target in ("debian-13", *gate.TARGETS) for mode in ("--setup-http", "--setup-peer")
+             if "yt-dlp" in gate.engines_for(target, mode)}
+    assert needs == {("debian-13", "--setup-http"), ("debian-13", "--setup-peer"), ("ubuntu-26.04", "--setup-http")}
+    report = receipt("ubuntu-26.04")
+    del report["link_check"]["--setup-http"]["engines_via_launcher"]["yt-dlp"]
+    with pytest.raises(Refused, match="engine missing"):
+        gate.require_target(report, "ubuntu-26.04", SHA, DIGEST)
 
 
 @pytest.mark.parametrize("target", gate.TARGETS)
@@ -52,6 +64,35 @@ def test_swarm_requires_verified_peer_bytes_and_queue_completion(field, value):
     report["swarm"][field] = value
     with pytest.raises(Refused):
         gate.require_target(report, gate.TARGETS[0], SHA, DIGEST)
+
+
+def without(source, key):
+    return {name: value for name, value in source.items() if name != key}
+
+
+@pytest.mark.parametrize("target", gate.TARGETS)
+def test_a_receipt_from_before_the_interrupted_downloads_is_refused(target):
+    old = without(receipt(target), "swarm_cases")
+    with pytest.raises(Refused, match="interrupted download, cancel"):
+        gate.require_target(old, target, SHA, DIGEST)
+    old["steps"] = {name: value for name, value in old["steps"].items()
+                    if name not in {f"swarm_{case}" for case in gate.CASES}}
+    with pytest.raises(Refused):
+        gate.require_target(old, target, SHA, DIGEST)
+
+
+@pytest.mark.parametrize("case", gate.CASES)
+def test_every_interrupted_download_is_required_by_step_and_by_facts(case):
+    good = receipt(gate.TARGETS[0])
+    for steps in (without(good["steps"], f"swarm_{case}"),
+                  *({**good["steps"], f"swarm_{case}": said} for said in ("fail", "skipped", "refused", None))):
+        with pytest.raises(Refused):
+            gate.require_target({**good, "steps": steps}, gate.TARGETS[0], SHA, DIGEST)
+    facts = good["swarm_cases"]
+    for cases in (without(facts, case), {**facts, case: "skipped"}, {**facts, case: {}},
+                  {**facts, case: {**facts[case], "processes_left": ["aria2c 7"]}}):
+        with pytest.raises(Refused, match=f"interrupted download, {case}: wrong"):
+            gate.require_target({**good, "swarm_cases": cases}, gate.TARGETS[0], SHA, DIGEST)
 
 
 @pytest.mark.parametrize("field,value", [

@@ -611,7 +611,8 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "portal_link_youtube": {
         "group": "Shared room",
         "title": "Let guests acquire YouTube links",
-        "description": "Authorised single videos only. Downloads need an isolated worker, which Linux sets up by itself. "
+        "description": "Authorised single videos only. Not available on Ubuntu 24.04 yet, or on Ubuntu 26.04 once BitTorrent is set up. "
+                       "Downloads need an isolated worker. "
                        "Takes effect after a room restart.",
         "kind": "boolean", "default": True,
         "apply_timing": "Applies after a room restart.",
@@ -619,7 +620,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "portal_link_magnet": {
         "group": "Shared room",
         "title": "Let guests acquire BitTorrent magnets",
-        "description": "Authorised public torrents only; Linux only for now, and not on Ubuntu yet. Requires aria2c, FFprobe and an isolated host worker "
+        "description": "Authorised public torrents only; Linux only for now, and on Ubuntu only from the .deb package. Requires aria2c, FFprobe and an isolated host worker "
                        "with restricted network access. Takes effect after a room restart.",
         "kind": "boolean", "default": True,
         "apply_timing": "Applies after a room restart.",

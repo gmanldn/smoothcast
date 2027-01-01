@@ -14,7 +14,8 @@ nobody as a host. The names are pointed at it in /etc/hosts and its throwaway ce
 to the installed certificate list; both are put back. Real YouTube is never contacted, so this
 proves the packages and not what YouTube answers today.
 
-On Ubuntu 24.04 the system refuses the isolation. There the app must say so and offer nothing.
+On Ubuntu 24.04 the isolation needs the package's helper, which does not start yt-dlp. There the
+app must offer no YouTube search or download.
 """
 from __future__ import annotations
 
@@ -44,7 +45,7 @@ REFUSED = "ubuntu-24.04"
 READY_WAIT, DOWNLOAD_WAIT = 120.0, 180.0
 STEPS = ("plain_install_brings_everything", "ready_without_setup", "search_finds_the_film",
          "pasted_link_reaches_up_next")
-REFUSED_STEPS = ("plain_install_brings_everything", "says_what_ubuntu_refuses")
+REFUSED_STEPS = ("plain_install_brings_everything", "offers_nothing_that_cannot_work")
 
 
 def need(value, problem: str):
@@ -217,12 +218,12 @@ class Check:
         need(sorted(kinds) == ["aac", "h264"], f"the film has {kinds}")
         self.facts["film_streams"] = sorted(kinds)
 
-    def says_what_ubuntu_refuses(self) -> None:
+    def offers_nothing_that_cannot_work(self) -> None:
         state = self.room.client.state()
         self.facts["state"] = found = {key: state.get(key) for key in (
             "link_worker_blocked", "link_search_available", "link_capabilities")}
-        need(found["link_worker_blocked"] == "all" and not found["link_search_available"]
-             and not (found["link_capabilities"] or {}).get("youtube"), f"Ubuntu's limit is not what the page says: {found}")
+        need(not found["link_search_available"] and not (found["link_capabilities"] or {}).get("youtube"),
+             f"the page offers YouTube, which cannot work here: {found}")
 
     def execute(self) -> dict:
         steps, details = dict.fromkeys(self.steps, "not_run"), {}
