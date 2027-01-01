@@ -331,7 +331,7 @@ def test_with_two_screens_the_one_started_last_says_how_far(room, fake, server):
     for second in (12, 24):
         den.says("playing", 112 + second, after=6)
         hall.says("playing", 500 + second, after=6)
-    until(lambda: fake.heard()[-1:] == [("Progress", 524.0, False)])
+        until(lambda: fake.heard()[-1:] == [("Progress", 500.0 + second, False)])   # one not sent yet gives way to the next
     assert [at for _event, at, _paused in fake.heard()] == [112.0, 112.0, 512.0, 512.0, 524.0]
     hall.order("stop")
     hall.says("idle")
