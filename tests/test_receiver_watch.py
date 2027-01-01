@@ -486,3 +486,38 @@ def test_media_evidence_breaks_the_empty_reply_streak():
     now[0] += rw.NO_MEDIA_S
     assert w.feed(dict(empty, status_stamp=3.0)) is None
     assert events == [] and w.item == "a"
+
+
+def test_disconnect_push_burst_only_triggers_confirmation_reads():
+    w, events = watch()
+    w.feed(status("PLAYING"))
+    feed = rw.StatusFeed(w)
+    token = feed._token = object()
+    w.bind_feed(token)
+    for _ in range(10):
+        feed._pushed({}, token)
+    assert feed._suspect.is_set() and events == [] and w.item == "a"
+    # A fresh playing update can arrive before any confirmation read.
+    feed._pushed(status("PLAYING"), token)
+    assert events == [] and w.item == "a"
+    # A retired feed cannot signal loss or deliver a terminal event.
+    feed._suspect.clear()
+    feed._pushed({}, object())
+    feed._pushed(status("IDLE", idle_reason="FINISHED"), object())
+    assert not feed._suspect.is_set() and events == []
+    # Sustained unavailability is still confirmed by the existing read path.
+    for _ in range(2):
+        assert w.feed(None, feed_token=token) is None
+    event = w.feed(None, feed_token=token)
+    assert event.kind == rw.LOST and events == [event]
+
+
+def test_genuine_terminal_push_needs_no_confirmation_read():
+    w, events = watch()
+    w.feed(status("PLAYING"))
+    feed = rw.StatusFeed(w)
+    token = feed._token = object()
+    w.bind_feed(token)
+    feed._pushed(status("IDLE", idle_reason="FINISHED"), token)
+    assert [event.kind for event in events] == [rw.FINISHED]
+    assert not feed._suspect.is_set()
