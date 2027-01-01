@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 
 from scripts.ci import rolling_installers as ri
-from scripts.ci.deb_link_worker import only_ytdlp_missing
+from scripts.ci.deb_link_worker import engines_for
 from swarm_cases import CASES, problems  # the folder is on the path since the line above
 
 TARGETS = ("ubuntu-26.04", "ubuntu-24.04")
@@ -33,11 +33,11 @@ def require_target(report: dict, target: str, sha: str, digest: str) -> None:
     if any(value != "pass" or "refused_by_ubuntu" in name for name, value in steps.items()):
         raise ri.Refused(f"{label}: failed or refusal-only step")
     modes = report.get("link_check")
-    for mode, engines in (("--setup-http", ("curl", "ffprobe")),
-                          ("--setup-peer", ("aria2c", "curl", "ffprobe"))):
+    for mode in ("--setup-http", "--setup-peer"):
+        engines = engines_for(target, mode)
         setup = modes.get(mode) if isinstance(modes, dict) else None
         if not isinstance(setup, dict) or type(setup.get("exit")) is not int \
-                or not (setup["exit"] == 0 or (setup["exit"] == 1 and only_ytdlp_missing(mode, setup))) \
+                or setup["exit"] != 0 \
                 or setup.get("isolation_verified") is not True:
             raise ri.Refused(f"{label}: {mode} not qualified")
         checks, through = setup.get("isolation_checks"), setup.get("engines_via_launcher")
