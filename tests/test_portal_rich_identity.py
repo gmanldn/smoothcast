@@ -166,3 +166,51 @@ def test_live_title_responsive_typography_and_wrapping():
                 el.scrollWidth<=el.clientWidth+1 && el.clientHeight>parseFloat(getComputedStyle(el).lineHeight)''')
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_live_lookup_links_are_compact_click_only_and_generation_scoped():
+    source = portal_page_js.JS
+    harness = r"""
+const assert=require("node:assert/strict");
+const els={};const $=id=>els[id]||={textContent:"",hidden:true,title:"",dataset:{},replaceChildren(...nodes){this.children=nodes}};
+const document={createElement:()=>({textContent:""})};
+const monitorText=(id,text)=>{$(id).textContent=text};
+"""
+    scenario = r"""
+const film={active:true,media_kind:"video",cover_year:1965,cover_title:"The Great Race",rich_metadata:{kind:"film",description:"A verified synopsis."}};
+renderNowIdentity(film,"The.Great.Race.1965.1080p.BluRay.mkv");
+const links=$("nowLinks"),synopsis=$("nowSynopsis");
+assert.equal(links.hidden,false);
+assert.equal(links.children[0].textContent,"IMDb search ↗");
+assert.equal(links.children[0].href,"https://www.imdb.com/find/?q=The%20Great%20Race%201965&s=tt");
+assert.equal(links.children[0].rel,"noopener noreferrer");
+assert.equal(links.children[0].referrerPolicy,"no-referrer");
+assert.equal(synopsis.textContent,"A verified synopsis.");
+assert.equal(synopsis.hidden,false);
+renderNowIdentity({...film,industry_links:[{label:"IMDb",href:"https://www.imdb.com/title/tt0059243/"},{label:"Apple",href:"javascript:alert(1)"}]},"The Great Race");
+assert.deepEqual(links.children.map(a=>a.textContent),["IMDb ↗"]);
+assert.equal(links.children[0].href,"https://www.imdb.com/title/tt0059243/");
+renderNowIdentity({active:true,media_kind:"audio",rich_metadata:{kind:"music",artist:"Example Artist",album:"Example Album"}},"Example Track.mp3");
+assert.equal(links.children[0].textContent,"Discogs search ↗");
+assert.equal(links.children[0].href,"https://www.discogs.com/search/?q=Example%20Artist%20Example%20Album&type=all");
+assert.equal(synopsis.hidden,true);
+renderNowIdentity({active:true,media_kind:"video"},"The.Great.Race.1965.1080p.BluRay.mkv");
+assert.equal(links.children[0].href,"https://www.imdb.com/find/?q=The%20Great%20Race%201965&s=tt");
+renderNowIdentity({active:true,media_kind:"video",cover_year:1996},"Mission: Impossible");
+assert.equal(links.children[0].href,"https://www.imdb.com/find/?q=Mission%3A%20Impossible%201996&s=tt");
+for(const title of ["/private/file.mp4","https://secret.invalid/a","External Stream","user@example.org","\uD800"]){
+    renderNowIdentity({active:true,media_kind:"video"},title);
+    assert.equal(links.hidden,true,title);
+}
+renderNowIdentity({...film,active:false,industry_links:[{label:"IMDb",href:"https://www.imdb.com/title/tt0059243/"}]},"Nothing playing");
+assert.equal(links.hidden,true);
+assert.equal(synopsis.hidden,true);
+renderNowIdentity({...film,v:1},"The Great Race");
+assert.equal(links.hidden,true);
+"""
+    result = subprocess.run(["node", "-"], input=harness + js_slice.functions(
+        source, "nowPlayingTitle", "renderNowIdentity") + scenario, text=True,
+        capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
