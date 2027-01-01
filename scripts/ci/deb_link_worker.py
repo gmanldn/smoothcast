@@ -12,7 +12,8 @@ failure shows how far it got.
 
 Ubuntu's own AppArmor setting refuses the launchers, and the packages carry a helper for that.
 There the check requires full qualification with the setting still on, one magnet through the
-installed app from our own seeder on this machine (``controlled_swarm.py``), and a cast. It also
+installed app from our own seeder on this machine (``controlled_swarm.py``), the same download
+cancelled, cut off by a restart and left by its seeder (``swarm_cases.py``), and a cast. It also
 takes the helper's rights away for a moment: the app must then name Ubuntu's limit, for exactly
 that reason, with nothing half set up. No outside torrent peer, tracker or media source is used.
 """
@@ -31,14 +32,16 @@ import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import controlled_swarm
+import swarm_cases
 from deb_lifecycle import LifecycleError, Run, require_disposable, run_command
 
 SCHEMA = "smoothcast-deb-link-worker/1"
 STEPS = ("recommends_by_default", "files_are_root_owned", "http_worker_qualified",
          "peer_worker_qualified", "local_files_through_peer_worker", "without_recommends")
 # The limit is asked for last, so it was on for everything before it.
-UBUNTU_STEPS = (*STEPS[:-1], "authorised_swarm_acquisition", "casting_still_works",
-                "ubuntu_limit_is_the_known_one", "limit_explained_without_helper", STEPS[-1])
+UBUNTU_STEPS = (*STEPS[:-1], "authorised_swarm_acquisition", "swarm_cancel", "swarm_stop", "swarm_kill",
+                "swarm_failure", "casting_still_works", "ubuntu_limit_is_the_known_one",
+                "limit_explained_without_helper", STEPS[-1])
 # Everything else is refused, so a new target has to state what it can do.
 TARGET_STEPS = {
     "debian-13": STEPS,
@@ -126,6 +129,7 @@ class LinkWorker:
         self.launcher = ""
         self.refusals: dict[str, str] = {}
         self.swarm: dict[str, object] = {}
+        self.swarm_cases: dict[str, dict] = {}
         self.without_helper_reports: dict[str, object] = {}
 
     def apt(self, *args: str) -> None:
@@ -276,6 +280,21 @@ class LinkWorker:
     def authorised_swarm_acquisition(self) -> None:
         self.swarm = controlled_swarm.acquire(APP, self.work)
 
+    def interrupted(self, case: str) -> None:
+        swarm_cases.run(APP, self.work, case, self.swarm_cases.setdefault(case, {}))
+
+    def swarm_cancel(self) -> None:
+        self.interrupted("cancel")
+
+    def swarm_stop(self) -> None:
+        self.interrupted("stop")
+
+    def swarm_kill(self) -> None:
+        self.interrupted("kill")
+
+    def swarm_failure(self) -> None:
+        self.interrupted("failure")
+
     def casting_still_works(self) -> None:
         done = self.run([sys.executable, str(PACKAGED_CAST), "/usr/lib/smoothcast/SmoothCast"])
         if done.returncode:
@@ -316,7 +335,8 @@ class LinkWorker:
         return {"ok": all(value == "pass" for value in steps.values()),
                 "steps": steps, "details": details, "refusals": self.refusals, "link_check": self.reports,
                 "without_recommends_link_check": self.missing_dependency_reports,
-                "without_helper_link_check": self.without_helper_reports, "swarm": self.swarm}
+                "without_helper_link_check": self.without_helper_reports, "swarm": self.swarm,
+                "swarm_cases": self.swarm_cases}
 
 
 def kernel_facts(root: Path = Path("/proc/sys")) -> dict[str, str]:

@@ -11,6 +11,7 @@ import yaml
 
 from scripts.ci import deb_link_worker as worker, ubuntu_link_evidence as gate
 from scripts.ci.rolling_installers import Refused
+from tests.test_swarm_cases import proved
 
 ROOT = Path(__file__).resolve().parents[1]
 GOOD = {"isolation_verified": True, "isolation_checks": {"loopback_denied": "pass", "peer_namespace_distinct": "pass"},
@@ -107,13 +108,20 @@ def ubuntu(tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "kernel_facts", lambda: {worker.LIMIT: state["setting"]})
     state = {"setting": "1", "unshare": worker.UNSHARE_DENIED, "launcher": worker.UNSHARE_DENIED,
              "cast": 0, "leaves": None, "exit": 1, "says": None, "helper": True, "swarm": SWARM,
-             "peer": GOOD, "chmod": 0, "calls": []}
+             "peer": GOOD, "chmod": 0, "calls": [],
+             "cases": {case: proved(case) for case in gate.CASES}}
 
     def acquire(app, work):
         if isinstance(state["swarm"], Exception):
             raise state["swarm"]
         return dict(state["swarm"])
     monkeypatch.setattr(worker.controlled_swarm, "acquire", acquire)
+
+    def interrupt(app, work, case, facts):
+        facts.update(state["cases"][case])
+        if wrong := worker.swarm_cases.problems(case, facts):
+            raise worker.LifecycleError(f"{case}: wrong {', '.join(wrong)}")
+    monkeypatch.setattr(worker.swarm_cases, "run", interrupt)
 
     def make(target, steps=None):
         search, installed, home = target == "ubuntu-26.04", {"value": True}, tmp_path / "home"
@@ -207,6 +215,19 @@ def test_a_missing_wrong_or_refused_swarm_never_satisfies_the_release_gate(ubunt
         assert report["swarm"] == {} and report["steps"]["without_recommends"] == "pass"  # the rest still ran
     with pytest.raises(Refused):
         gate.require_target(report, target, "a" * 40, "b" * 64)
+
+
+@pytest.mark.parametrize("case", gate.CASES)
+def test_an_interrupted_download_that_leaves_something_fails_alone_and_keeps_its_facts(ubuntu, case):
+    make, state = ubuntu
+    state["cases"][case]["processes_left"] = ["aria2c 7"]
+    report = make(UBUNTU[0])
+    assert [name for name, value in report["steps"].items() if value != "pass"] == [f"swarm_{case}"]
+    assert "processes_left" in report["details"][f"swarm_{case}"]
+    assert report["swarm_cases"][case]["processes_left"] == ["aria2c 7"] and not report["ok"]
+    with pytest.raises(Refused):
+        gate.require_target({**report, "ok": True, "steps": dict.fromkeys(report["steps"], "pass")},
+                            UBUNTU[0], "a" * 40, "b" * 64)
 
 
 @pytest.mark.parametrize("target", UBUNTU)

@@ -15,6 +15,7 @@ on:
       - 'scripts/ci/deb_link_worker.py'
       - 'scripts/ci/deb_lifecycle.py'
       - 'scripts/ci/controlled_swarm.py'
+      - 'scripts/ci/swarm_cases.py'
       - 'scripts/ci/ubuntu_link_evidence.py'
       - 'src/link_egress.py'
       - 'src/link_provision.py'
