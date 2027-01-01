@@ -549,6 +549,7 @@ _PANEL_HTML = r"""
 #screensList .screen-song p{flex:1 0 100%;margin:0}#screensList .screen-song p:empty{display:none}
 #tvCodeForm{margin-top:var(--sc-space-lg)}
 #tvCodeForm .queue-actions{align-items:center;justify-content:flex-start}
+#tvCodeAddress strong{overflow-wrap:anywhere;user-select:all}
 #tvCode{width:9em;min-height:44px;letter-spacing:.15em}
 #tvCodeForm button{min-height:44px}
 </style>
@@ -557,6 +558,7 @@ _PANEL_HTML = r"""
 <ul id="screensList"><li class="empty">No screens yet. Open the screen page on a TV, tablet or laptop to add one.</li></ul>
 <form id="tvCodeForm" hidden><h3>Sign in a Jellyfin app</h3>
 <p id="tvCodeHelp">On the TV, open the Jellyfin app, choose this room and then Quick Connect. Type the six digits it shows. The app signs in as you. It then appears in the list above and can play queue items that are in your shared library folders.</p>
+<p id="tvCodeAddress" hidden>If the app does not find this room, add a server and type <strong></strong></p>
 <p id="tvCodeWaiting" class="muted"></p>
 <label for="tvCode">Quick Connect code</label><div class="queue-actions"><input id="tvCode" inputmode="numeric" autocomplete="off" maxlength="11" required aria-describedby="tvCodeHelp"><button id="tvCodeSend" type="submit" class="secondary tiny">Sign in this TV</button></div>
 <p id="tvCodeMsg" role="status" aria-live="polite"></p></form>
@@ -770,6 +772,8 @@ _PANEL_HTML = r"""
           const r=await fetch("/api/screens/quick-connect",{credentials:"same-origin",signal:AbortSignal.timeout(COMMAND_TIMEOUT)});
           const d=r.ok?await r.json():{};
           tvForm.hidden=!d.on;
+          const tvAddress=document.getElementById("tvCodeAddress");
+          tvAddress.hidden=!d.address;tvAddress.lastElementChild.textContent=d.address||"";
           const waiting=d.on?d.waiting.map(w=>w.device+" ("+w.app+")").join(", "):"";
           tvWaiting.textContent=waiting?"Showing a code now: "+waiting:"No TV is showing a code yet.";
         }
