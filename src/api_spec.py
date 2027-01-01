@@ -54,6 +54,8 @@ PATHS: dict[str, dict] = {
                                       csrf=True, method_body="RoomName")},
     "/api/receivers": {"post": _op("List, select or scan shared receivers; manual addresses and private diagnostics require host access",
                                     csrf=True, method_body="HostReceiver")},
+    "/api/subtitles/open": {"post": _op("Open an SRT or WebVTT subtitle file for the film being cast",
+                                         csrf=True, method_body="SubtitleFile")},
     "/api/transcript": {"post": _op("Read the live transcript (local speech or YouTube captions); start, stop, TV captions and install are host only",
                                     csrf=True, method_body="Transcript")},
     "/api/room/access": {"post": _op("Remove one guest or sign everyone out, from the host computer",
@@ -97,7 +99,7 @@ PATHS: dict[str, dict] = {
     "/api/import": {"post": _op("Dry-run or apply a Jellyfin, Plex or Kodi watched-state export (host only)",
                                  csrf=True, method_body="StateImport", tag="settings")},
     "/api/subtitles/text": {"post": _op("Read a subtitle file loaded into a browser player; returns WebVTT and keeps nothing",
-                                        csrf=True, method_body="SubtitleFile")},
+                                        csrf=True, method_body="SubtitleText")},
     "/api/status": {"get": _op("Playback, queue, room presence, receiver state and link acquisitions")},
     "/api/preview": {"post": {
         **_op("Request a lazy source-video still by opaque preview identifier", csrf=True,
@@ -366,6 +368,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/room/rename", "post"): "room:host",
     ("/api/room/access", "post"): "room:host",
     ("/api/receivers", "post"): "room:write",
+    ("/api/subtitles/open", "post"): "room:write",
     ("/api/transcript", "post"): "room:read",  # start/control: host, in the handler
     ("/api/settings", "get"): "room:host",
     ("/api/settings", "post"): "room:write",  # non-audio keys: host, checked in the handler
@@ -507,6 +510,11 @@ SCHEMAS = {
         "op": {"type": "string", "enum": ["add", "scan", "check", "clear_activity", "check_film", "list", "select"]},
         "address": {"type": "string", "maxLength": 64},
         "id": {"type": "string", "maxLength": 128}}},
+    "SubtitleFile": {"type": "object", "additionalProperties": False,
+        "required": ["name", "data", "expected_session_id"], "properties": {
+            "name": {"type": "string", "description": "file name ending in .srt or .vtt"},
+            "data": {"type": "string", "description": "the file, base64; at most 5 MiB decoded"},
+            "expected_session_id": {"type": "string", "description": "the playback the person was looking at"}}},
     "Transcript": {"type": "object", "required": ["op"], "properties": {
         "op": {"type": "string", "enum": ["status", "cues", "whole", "rename", "correct", "start", "start_full", "stop", "install", "install_cancel",
                                           "tv_on", "tv_off", "forget", "kept", "forget_all", "model", "model_get"]},
@@ -521,7 +529,7 @@ SCHEMAS = {
         "speaker": {"type": "integer", "minimum": 0, "maximum": 99},
         "name": {"type": "string", "maxLength": 80},
         "token": {"type": "integer", "minimum": 0}, "since": {"type": "integer", "minimum": 0}}},
-    "SubtitleFile": {"type": "object", "additionalProperties": False, "required": ["kind", "data"], "properties": {
+    "SubtitleText": {"type": "object", "additionalProperties": False, "required": ["kind", "data"], "properties": {
         "kind": {"type": "string", "enum": ["srt", "vtt", "ass", "ssa"]},
         "encoding": {"type": "string", "description": "a code from the list the reply carries; empty to detect it"},
         "data": {"type": "string", "description": "the file, base64, up to 5 MB"}}},

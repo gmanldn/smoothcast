@@ -9,10 +9,12 @@ from typing import Any
 from cast_subtitle_beside import file_label
 import closed_captions
 import streamer
+import subtitle_open
 
 SIDECAR = 4096  # picker index of the sidecar file; embedded tracks keep their own index
 OFF = 8191      # picker index of "Subtitles off"
 GENERATED = 8190  # picker index of speech-recognised captions, offered only on request (#8530)
+OPENED = subtitle_open.PICKER_INDEX  # picker index of a file opened from the room page (#8528)
 HIDDEN = 7000         # and up: closed captions inside the picture, by service
 KEPT = "kept"         # the film goes on as it is, for now or for good
 PICTURE_FILE = "a file of subtitle pictures can be shown in the browser, not on this TV"
@@ -50,6 +52,8 @@ class CastSubtitleViewMixin:
         rows = [{"index": OFF, "label": FAILED_LABEL if blamed else "Subtitles off"}]
         if loaded["sidecar"] is not None:
             rows.append({"index": SIDECAR, "label": file_label(media, loaded["sidecar"])})
+        if loaded.get("opened") is not None:
+            rows.append({"index": OPENED, "label": f"Opened: {loaded['opened'][2]}"})
         rows += [{"index": index, "label": file_label(media, path),
                   **({} if path.suffix.lower() in streamer.SUBTITLE_EXTS else {"reason": PICTURE_FILE})}
                  for index, path in loaded.get("files", {}).items()]

@@ -101,6 +101,7 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/room/rename", "room_rename", throttle="mutation", body_schema="RoomName"),
     _post("/api/room/access", "room_access", throttle="mutation", body_schema="RoomAccess"),
     _post("/api/receivers", "host_receivers", throttle="mutation", body_schema="HostReceiver"),
+    _post("/api/subtitles/open", "subtitle_open", throttle="mutation", body_schema="SubtitleFile"),
     _post("/api/transcript", "transcript", throttle="read", body_schema="Transcript"),
     _get("/api/link-jobs/watch", "link_jobs_watch", throttle="read"),
     _get("/api/link-jobs/thumbnail", "youtube_queue_image", throttle="read"),
@@ -127,7 +128,7 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/screens/", "screen_command", prefix=True, throttle="mutation", body_schema="debt"),
     _delete("/api/screens/", "screen_delete", prefix=True, throttle="mutation", body_schema="none"),
     # Answered beside the screens' own requests, hence the shared handler name.
-    _post("/api/subtitles/text", "screen_command", throttle="read", body_schema="SubtitleFile"),
+    _post("/api/subtitles/text", "screen_command", throttle="read", body_schema="SubtitleText"),
     _get("/api/media/", "media", prefix=True),
     _get("/api/pool", "pool", throttle="read"),
     _post("/api/pool", "pool_action", throttle="mutation", body_schema="PoolAction"),

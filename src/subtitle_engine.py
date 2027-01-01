@@ -39,7 +39,9 @@ def sweep_captions() -> None:
     """Off-thread at startup: caption files a killed run left behind."""
     def work() -> None:
         import transcript_tv  # first use: not at daemon import (import budget)
+        import subtitle_open
         transcript_tv.sweep()
+        subtitle_open.sweep()
     SpeechEngine._spawn("speech-sweep", "sc-speech-sweep", work)
 
 

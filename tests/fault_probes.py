@@ -6,6 +6,7 @@ raising call was made. A route that is not listed has a result, but not that pro
 """
 from __future__ import annotations
 
+import base64
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from importlib import import_module
@@ -47,6 +48,8 @@ class _AnySession(dict):
 
 
 PROBES: dict[str, Probe] = {
+    "POST /api/subtitles/open": Probe(body={"name": "a.srt", "expected_session_id": "a", "data": base64.b64encode(
+        b"1\n00:00:01,000 --> 00:00:02,000\nHello\n").decode()}),
     # Playback state and the receiver.
     "GET /api/events": Probe(),
     "GET /api/status": Probe(),

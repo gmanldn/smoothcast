@@ -1766,6 +1766,7 @@ class CommandProvider:
                  "-show_entries", "stream=codec_type,nb_frames,start_time", "-of", "json", str(path)],
                 stop, timeout=30, max_stdout=_VERIFY_OUTPUT, cwd=directory, wait=math.inf, stop=stop)
             found = json.loads(result.stdout or "{}") if not result.returncode else {}
+            media_probe_runner.check_json_shape(found)
             media_probe_runner.check_index(found)
             kinds = {stream.get("codec_type") for stream in found.get("streams", ())}
         except media_probe_runner.StreamError as error:

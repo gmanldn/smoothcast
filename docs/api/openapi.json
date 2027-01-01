@@ -1026,6 +1026,29 @@
         "additionalProperties": false,
         "properties": {
           "data": {
+            "description": "the file, base64; at most 5 MiB decoded",
+            "type": "string"
+          },
+          "expected_session_id": {
+            "description": "the playback the person was looking at",
+            "type": "string"
+          },
+          "name": {
+            "description": "file name ending in .srt or .vtt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "data",
+          "expected_session_id"
+        ],
+        "type": "object"
+      },
+      "SubtitleText": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
             "description": "the file, base64, up to 5 MB",
             "type": "string"
           },
@@ -4742,13 +4765,57 @@
         ]
       }
     },
-    "/api/subtitles/text": {
+    "/api/subtitles/open": {
       "post": {
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/SubtitleFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Open an SRT or WebVTT subtitle file for the film being cast",
+        "tags": [
+          "room"
+        ]
+      }
+    },
+    "/api/subtitles/text": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubtitleText"
               }
             }
           },
