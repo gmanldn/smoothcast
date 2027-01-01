@@ -68,7 +68,7 @@ def _search(page, query: str, works: list[dict]) -> None:
     page.route("**/api/search/magnets/stream", lambda route: _answer(route, works))
     page.locator("#findInput").fill(query)
     page.locator("#magnetSearch").click()
-    page.locator(".find-work-group").first.wait_for()
+    page.locator(".find-work-group:visible").first.wait_for()
 
 
 def _leads(page) -> bool:
@@ -148,7 +148,7 @@ def test_a_typo_with_no_downloads_still_leads_after_the_title_is_searched(find):
     page.locator("#magnetSearch").click()
     # expect() polls from outside the page; a string predicate needs eval, which the CSP blocks.
     expect(page.locator("#findInput")).to_have_value("The Godfather")
-    page.locator(".find-work-group").first.wait_for()
+    page.locator(".find-work-group:visible").first.wait_for()
     assert _leads(page)
 
 
@@ -169,7 +169,7 @@ def test_painted_videos_do_not_move_under_the_pointer(find):
     page.route("**/api/search/magnets/stream",
                lambda route: _answer(route, _works({"title": "Alien", "match_rank": 2})))
     page.locator("#magnetSearch").evaluate("el => el.click()")  # the pointer stays on the video
-    page.locator(".find-work-group").first.wait_for()
+    page.locator(".find-work-group:visible").first.wait_for()
     assert not _leads(page)
     # Magnet results now grow above the videos (#10131): the page scrolls by the same amount,
     # to the nearest whole pixel, and the pointer stays on the same row.
@@ -246,14 +246,14 @@ def test_smartfind_keeps_book_and_tv_works_without_magnet_results(find):
     expect(page.locator("#magnetResults .queue-item")).to_have_count(0)
 
     for kind, title in (("show", "Strike"), ("book", "The Running Grave")):
-        group = catalogue.locator(f"details[data-kind={kind}]")
+        group = page.locator(f".find-work-group[data-kind={kind}]")
         expect(group.locator("li.queue-item")).to_have_count(1)
         assert _open(page, kind), "compact TV and book results must both be expanded"
         row = group.locator("li.queue-item")
         expect(row).to_be_visible()
         expect(row).to_contain_text(title)
 
-    expect(catalogue.locator("details[data-kind=book] li.queue-item")).to_contain_text(
+    expect(page.locator(".find-work-group[data-kind=book] li.queue-item")).to_contain_text(
         "Robert Galbraith")
     expect(page.locator("#youtubeResults li").first).to_be_visible()
     expect(page.locator("#findInput")).to_have_value(query)
@@ -287,7 +287,7 @@ def test_books_and_audiobooks_filter_and_say_what_they_hold(find, width):
     page = find.page
     page.set_viewport_size({"width": width, "height": 800})
     _search(page, "strike running grave", LINKED)
-    assert _groups(page) == ["film", "show", "music", "book", "audiobook"]
+    assert _groups(page) == ["show", "book", "audiobook"]
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
     books, audiobooks = (page.locator(f"#findChips button[data-kind={kind}]") for kind in ("book", "audiobook"))
@@ -309,7 +309,7 @@ def test_books_and_audiobooks_filter_and_say_what_they_hold(find, width):
     expect(rows.first).to_contain_text("file availability not established")
     expect(page.locator(".find-work-catalogue button")).to_have_count(0)
     audiobooks.click()
-    assert _groups(page) == ["film", "show", "music", "book", "audiobook"]
+    assert _groups(page) == ["show", "book", "audiobook"]
 
 
 @pytest.mark.parametrize("state, text", [
@@ -321,7 +321,7 @@ def test_the_audiobook_filter_says_when_there_are_none(find, state, text):
     page.route("**/api/search/magnets/stream", lambda route: _answer(route, LINKED[:2], books=state))
     page.locator("#findInput").fill("strike")
     page.locator("#magnetSearch").click()
-    page.locator(".find-work-group").first.wait_for()
+    page.locator(".find-work-group:visible").first.wait_for()
     page.locator("#findChips button[data-kind=audiobook]").click()
     none = page.get_by_text(text)
     expect(none).to_be_visible()
