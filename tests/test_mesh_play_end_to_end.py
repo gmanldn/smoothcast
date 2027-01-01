@@ -343,6 +343,58 @@ def test_another_copy_takes_over_from_a_lost_or_silent_holder(film, how):
         stop(cluster, reading)
 
 
+def test_a_jump_and_another_film_start_at_full_speed_and_leave_nothing_behind(film):
+    """A jump starts the encoder again at the new place; the next film replaces it (#10756)."""
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        room = cluster.nodes[0].client
+        playing(cluster, cast(cluster))
+        first = decoder(cluster)
+
+        jumped = time.monotonic()
+        room.action("seek", value=60)
+        mesh_cluster.wait_for(lambda: loads(cluster) == 2, "the jump never reached the TV", 30)
+        print(f"the TV had the film again {time.monotonic() - jumped:.2f} s after a jump")
+        before = len(segments(cluster))
+        mesh_cluster.wait_for(lambda: len(segments(cluster)) > before + 2, "the jump never played", 30)
+        second = decoder(cluster)
+        argv = Path(f"/proc/{second[0]}/cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+        assert float(argv[argv.index("-ss") + 1]) == pytest.approx(60, abs=1)
+        assert "-readrate_initial_burst" in argv
+        assert second[0] != first[0] and not Path(f"/proc/{first[0]}").exists()
+        mesh_cluster.wait_for(lambda: state(cluster)["state"] == "PLAYING" and state(cluster)["position"] >= 60,
+                              "the place was lost", 20)
+
+        own = cluster.nodes[0].sandbox.media / "Own Film.mp4"
+        mesh_cluster.shutil.copy(film, own)
+        assert cluster.cast(0, own)["ok"]
+        mesh_cluster.wait_for(lambda: loads(cluster) == 3, "the next film never reached the TV", 30)
+        mesh_cluster.wait_for(lambda: not Path(f"/proc/{second[0]}").exists(), "the old encoder stayed", 15)
+        for _pid, url in (first, second):
+            assert relay_status(url) == 404, "the relay still serves the film"
+        cluster.nodes[0].client.action("stop")
+        mesh_cluster.wait_for(lambda: state(cluster)["state"] == "IDLE", "Stop left the room playing", 15)
+
+
+def test_a_link_slower_than_the_film_still_starts_it(film):
+    """The encoder asks for the first seconds at full speed; a slow link must not turn that into a failure (#10756)."""
+    needs = film.stat().st_size / SECONDS                       # bytes a second
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        cluster.proxy.delay(65536 / (0.7 * needs) * 1000, 0, 1)  # the proxy carries at most 64 KiB, then waits
+        before, asked = served(cluster, 1), cast(cluster)
+        playing(cluster, asked)
+        reading = decoder(cluster)
+        count = len(segments(cluster))
+        mesh_cluster.wait_for(lambda: len(segments(cluster)) >= count + 3, "the film stopped", 40)
+        got = (served(cluster, 1) - before) / (time.monotonic() - asked)
+        print(f"the link gave {got / needs:.2f} of the film's own rate")
+        assert got < needs, "the link was not slow"
+        assert state(cluster)["last_error"] == "" and loads(cluster) == 1 and decoder(cluster) == reading
+        cluster.proxy.delay(0, 0, 1)
+        stop(cluster, reading)
+
+
 def test_cast_now_plays_a_film_that_is_being_copied_into_up_next(film):
     """Pressing it used to answer "Already fetching" and play nothing (#10809)."""
     with mesh_cluster.Cluster(2, seed=SEED) as cluster:

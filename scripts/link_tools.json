@@ -1,0 +1,52 @@
+{
+  "commit": "4a055866321a0e21f1a0334d3ab337cc7f64e0dd",
+  "recipe": "9996f2ca5c1d1fe50381a50a31183f11feac20517adc7994b9cf5cccf658a845",
+  "programs": {
+    "x86_64": {
+      "aria2c": {
+        "version": "1.37.0",
+        "size": 10583512,
+        "sha256": "020b2e67d1a6b166723c5f0bfd715627091e2dbc18ab6bfb93e6640bb832c385",
+        "packed_size": 3148508,
+        "packed_sha256": "1f28bdb5eebd6ec1f4d80d8be97b2a060a33276c416c6d64bf6ffad608836b27"
+      },
+      "slirp4netns": {
+        "version": "1.3.8",
+        "size": 1515624,
+        "sha256": "87f82d11f99a66771aff3fbc944018cf4ac066ad5fe6c1aa6db2ff8b28aae139",
+        "packed_size": 575600,
+        "packed_sha256": "47c63ac9790c16e3f2defd2cabd675605cc2299f65bbc1893a43f105f4fff092"
+      },
+      "bwrap": {
+        "version": "0.13.1",
+        "size": 162216,
+        "sha256": "31885560902bed136d2d9bb15f23e63cc4e8cf35628d7eea596d836c21bf4320",
+        "packed_size": 71164,
+        "packed_sha256": "ed9077deed9981eb2f94cc3554a5ec8a57690dd4035c7500b1a3a6513960a575"
+      }
+    },
+    "aarch64": {
+      "aria2c": {
+        "version": "1.37.0",
+        "size": 9791432,
+        "sha256": "7113d623a783eb19c1d4e7ce2a1ad466f5bcc8ef115ef4a93314c81872a42886",
+        "packed_size": 3235660,
+        "packed_sha256": "a29f82bc5dfb3234bb8e47478cdc4e7800449bcbd3dd51c119944842caec1c06"
+      },
+      "slirp4netns": {
+        "version": "1.3.8",
+        "size": 1511512,
+        "sha256": "b57a6bea98901cecd1963e961f829b2e42e653ba377fc6924a23c4947ab9d30f",
+        "packed_size": 541496,
+        "packed_sha256": "300ead000e5055a38793a5ad5492f6c361f3d36cf6f44b7f200544356b304e1d"
+      },
+      "bwrap": {
+        "version": "0.13.1",
+        "size": 198968,
+        "sha256": "087a2071bc931ac8eaa567976bd472b19dfb6d374c400ba280a7bb3097f20c88",
+        "packed_size": 74520,
+        "packed_sha256": "198e50a810899c1368fd98732933c15153759fba14a0773c6cf8be62b5aa4e56"
+      }
+    }
+  }
+}

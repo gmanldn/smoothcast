@@ -253,7 +253,9 @@ authorised provider qualification remain open on #588.
 
 After Python acquisition, the Windows bootstrap downloads the latest official MSYS2 x64 installer from
 the `msys2/msys2-installer` GitHub release and verifies its published SHA-256
-sidecar *before running it*. The official installer is invoked with its
+sidecar *before running it*. When GitHub does not say which release is newest, for example
+because of its request limit, setup uses the release and SHA-256 kept in
+`setup/bootstrap.py` (`PINNED_MSYS2`). The official installer is invoked with its
 documented unattended command-line switches; then pacman manages the UCRT64
 packages. MSYS2 is installed under `C:\msys64` by default; set
 `MSYS2_ROOT` for an existing installation in a different location. This

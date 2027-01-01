@@ -172,6 +172,26 @@ def test_a_subtitle_file_goes_to_the_film_that_was_playing_when_it_was_asked_for
     assert done.returncode == 0, done.stderr
 
 
+KEEP_CASES = r"""
+const live=window.scLiveSubtitles,$=id=>document.getElementById(id);
+const other={active:true,external_view:true,session_id:"y",can_set_captions:true};
+$("subtitlesDialog").open=true;live.update(other);
+$("subtitleFeedback").textContent="Captions value True requested.";
+live.update(other);   // the next status must not wipe the answer the person is reading
+assert.equal($("subtitleFeedback").textContent,"Captions value True requested.");
+// This row's own message still goes when its film does.
+$("liveSubtitlesNote").textContent=$("subtitleFeedback").textContent="Opened.";live.update(other);
+assert.equal($("liveSubtitlesNote").textContent,"");assert.equal($("subtitleFeedback").textContent,"");
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
+def test_a_status_update_keeps_the_captions_answer_on_screen():
+    script = DOM.replace("__SCRIPT__", portal_live_subtitles._SCRIPT) + KEEP_CASES
+    done = subprocess.run(["node", "-"], input=script, text=True, capture_output=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+
+
 def test_the_page_has_one_line_and_wakes_open_pages():
     page = portal._HTML
     assert page.count('id="liveSubtitles"') == 1 and "__SC_LIVE_SUBTITLES__" not in page
