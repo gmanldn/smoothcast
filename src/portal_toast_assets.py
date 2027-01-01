@@ -72,6 +72,8 @@ SCRIPT = """(()=>{
     el.addEventListener("pointerleave",()=>{entry.hovered=false;schedule(entry)});
     el.append(msg,close);entries.set(el,entry);region.append(el);schedule(entry);
   }
+  // For other small scripts of this page. Live is hidden while another pane is open, and this must be seen there too.
+  globalThis.scToast=(kind,text)=>{const live=region.closest("#dashboard");if(live)live.after(region);show(kind,text)};
   new MutationObserver(()=>{
     const cur=state.textContent||"";if(cur===prev)return;
     const was=prev;prev=cur;

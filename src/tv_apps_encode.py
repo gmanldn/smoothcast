@@ -6,14 +6,17 @@ computer forgot the play. Copying is always preferred; what must be made is made
 from __future__ import annotations
 
 import bisect
+import contextlib
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 
 import hdr_tonemap
 import media_tools
 import tv_apps_decide as decide
+import tv_apps_media
 from tv_apps_media import Media, Track
 
 COPY_SECONDS, ENCODE_SECONDS = 6.0, 3.0         # the reference server's segment lengths
@@ -60,7 +63,11 @@ def make_plan(media: Media, ask: Callable[[str], str], *, keyframes: Callable[[M
         or media.track(media.source.get("DefaultAudioStreamIndex"), "Audio")
     burn = media.track(_whole(ask("SubtitleStreamIndex"), -1), "Subtitle") \
         if ask("SubtitleMethod").lower() in ("encode", "") and video else None
+    if burn and burn.beside and not burn.beside.is_file():
+        burn = None                             # taken away while the film plays: go on without it
     keep_audio, sound = _sound(audio, ask, container)
+    if unbroken and _rewinds(burn):
+        keep_audio = False                      # copied sound cannot be cut where the picture starts
     channels = _channels(audio, ask)
     audio_bitrate = min(_whole(ask("AudioBitrate"), 0) or 640_000, 96_000 * channels if channels != 6 else 448_000)
     plan = Plan(container, audio.index if audio else None, burn.index if burn else None, "", "" if keep_audio else sound,
@@ -229,13 +236,13 @@ def command(media: Media, plan: Plan, cuts: list[float], first: int, threads: in
     burn = media.track(plan.burn, "Subtitle")
     ahead = lead(media)
     # One stored picture subtitle can stay up for a while, so look for its start before the seek.
-    seek = start - (PICTURE_PREROLL if burn and not burn.text else PREROLL)
+    seek = start - (PICTURE_PREROLL if _rewinds(burn) else PREROLL)
     if plan.video_codec and str(media.source.get("Container")) in NO_INDEX:
         # FFmpeg lands anywhere in these and shows nothing before the next keyframe: aim before the last one.
         at = bisect.bisect_right(keyframes or [], start)
         seek = min(seek, keyframes[at - 1] - PREROLL if keyframes and at else start - NO_INDEX_PREROLL)
     seek = max(0.0, seek)
-    args = _open(media, seek, threads)
+    args = _open(media, seek, threads, burn)
     if video:
         args += _picture(plan, video, burn, cuts[first:-1], ahead, threads, subtitle_file, every_frame or [])
     if audio:
@@ -256,22 +263,42 @@ def command(media: Media, plan: Plan, cuts: list[float], first: int, threads: in
                    "-use_editlist", "0", "-frag_duration", "400000", "pipe:1"]
 
 
-def _open(media: Media, seek: float, threads: int) -> list[str]:
+def _rewinds(burn: Track | None) -> bool:
+    """A picture subtitle inside the film that began earlier is only seen when it is read again."""
+    return burn is not None and not burn.text and burn.beside is None
+
+
+def _pictures(path: Path) -> list[str]:
+    """FFmpeg's words for opening a file of picture subtitles, its times counted as the film's are."""
+    late: list[str] = []
+    if path.suffix.lower() == ".idx":
+        late = ["-sub_name", str(tv_apps_media.vobsub_pictures(path) or path.with_suffix(".sub"))]
+    else:                                       # -start_at_zero counts it from its first picture: put that back
+        with contextlib.suppress(OSError), open(path, "rb") as film:
+            late = ["-itsoffset", f"{int.from_bytes(film.read(6)[2:], 'big') / 90000:.6f}"]
+    return [*late, "-protocol_whitelist", "file,pipe", "-i", "file:" + str(path)]
+
+
+def _open(media: Media, seek: float, threads: int, burn: Track | None = None) -> list[str]:
+    # A file of pictures is read from its start: it is small, has no index, and one may be up for minutes.
+    beside = _pictures(burn.beside) if burn and burn.beside and not burn.text else []
     return [media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist",
             "file,pipe", *(["-ss", f"{seek + lead(media):.6f}"] if seek > 0 else []), "-copyts", "-start_at_zero", "-threads",
-            str(threads), "-i", "file:" + str(media.path), "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn"]
+            str(threads), "-i", "file:" + str(media.path), *beside, "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn"]
 
 
 def straight(media: Media, plan: Plan, container: str, start: float, threads: int, *, every_frame: list[str],
              subtitle_file: str = "", keep_times: bool = False) -> list[str]:
     """One unbroken file from about *start* seconds, for apps that do not take segments."""
     video, audio, ahead = media.first("Video"), media.track(plan.audio, "Audio"), lead(media)
-    args = _open(media, start, threads)
+    burn = media.track(plan.burn, "Subtitle")
+    seek = max(0.0, start - PICTURE_PREROLL) if _rewinds(burn) else start
+    args = _open(media, seek, threads, burn)
     if video:
-        args += _picture(plan, video, media.track(plan.burn, "Subtitle"), [start], ahead, threads, subtitle_file, every_frame)
+        args += _picture(plan, video, burn, [start], ahead, threads, subtitle_file, every_frame)
     if audio:
         args += ["-map", f"0:{audio.inside}", *(["-c:a", CODERS[plan.audio_codec], *_quality(plan), "-af",
-                 f"asetpts=PTS-{ahead:.6f}/TB,aresample={RATE}:async=1"] if plan.audio_codec else ["-c:a", "copy"])]
+                 f"asetpts=PTS-{ahead:.6f}/TB,atrim=start={start:.6f},aresample={RATE}:async=1"] if plan.audio_codec else ["-c:a", "copy"])]
     muxer = MUXERS.get(container, "mp4")
     return args + [*([] if keep_times else ["-output_ts_offset", f"{-start:.6f}"]), "-avoid_negative_ts", "make_zero",
                    "-max_muxing_queue_size", "4096", "-strict", "-2", "-f", muxer,
@@ -305,8 +332,13 @@ def _picture(plan: Plan, video: Track, burn: Track | None, cuts: list[float], ah
         chain.append(f"subtitles=filename={subtitle_file}")
     chain.append("format=yuv420p")
     if burn and not burn.text:
-        # The subtitle's canvas is as wide as the film was authored, which can be taller than the picture kept.
-        graph = (f"[{source}]{','.join(chain)}[v];[0:{burn.inside}]{chain[0] + ',' if ahead else ''}scale={plan.width}:-1[s];"
+        # A disc's canvas can be taller than the picture kept from it, with the words in the bar that was cut
+        # off: fit all of it, so that no line is lost. DVD and broadcast canvases cover the picture, whatever
+        # the shape of their pixels.
+        fit = ":force_original_aspect_ratio=decrease" if burn.codec == "PGSSUB" else ""
+        where = f"1:{burn.inside}" if burn.beside else f"0:{burn.inside}"
+        shift = chain[0] + "," if ahead and not burn.beside else ""
+        graph = (f"[{source}]{','.join(chain)}[v];[{where}]{shift}scale={plan.width}:{plan.height}{fit}[s];"
                  "[v][s]overlay=(W-w)/2:(H-h)/2:eof_action=pass:repeatlast=0,format=yuv420p[out]")
         args = ["-filter_complex", graph, "-map", "[out]"]
     else:

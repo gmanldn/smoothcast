@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 
 from scripts.ci import rolling_installers as ri
+from scripts.ci.deb_link_worker import only_ytdlp_missing
 
 TARGETS = ("ubuntu-26.04", "ubuntu-24.04")
 LIMIT = "kernel/apparmor_restrict_unprivileged_userns"
@@ -34,7 +35,8 @@ def require_target(report: dict, target: str, sha: str, digest: str) -> None:
     for mode, engines in (("--setup-http", ("curl", "ffprobe")),
                           ("--setup-peer", ("aria2c", "curl", "ffprobe"))):
         setup = modes.get(mode) if isinstance(modes, dict) else None
-        if not isinstance(setup, dict) or type(setup.get("exit")) is not int or setup["exit"] != 0 \
+        if not isinstance(setup, dict) or type(setup.get("exit")) is not int \
+                or not (setup["exit"] == 0 or (setup["exit"] == 1 and only_ytdlp_missing(mode, setup))) \
                 or setup.get("isolation_verified") is not True:
             raise ri.Refused(f"{label}: {mode} not qualified")
         checks, through = setup.get("isolation_checks"), setup.get("engines_via_launcher")

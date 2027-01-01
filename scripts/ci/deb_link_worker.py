@@ -75,6 +75,17 @@ def fixture_torrent(name: str, data: bytes) -> bytes:
     return b"d4:info" + info + b"e"
 
 
+def only_ytdlp_missing(mode: str, report: dict) -> bool:
+    """The packages leave yt-dlp out, and ``--setup-http`` exits 1 for any missing engine (#10659).
+
+    True only when that is the sole reason: the qualification was saved and every other engine is there.
+    """
+    tools = report.get("tools")
+    return (mode == "--setup-http" and report.get("qualification_saved") is True and isinstance(tools, dict)
+            and {name: state for name, state in tools.items() if state != "executable"} == {"yt-dlp": "missing"}
+            and {"aria2c", "curl", "ffprobe"} <= tools.keys())
+
+
 class LinkWorker:
     def __init__(self, package: Path, work: Path, *, target: str = "debian-13", run: Run = run_command):
         self.package, self.run, self.work = package, run, work
@@ -152,7 +163,8 @@ class LinkWorker:
 
     def qualified(self, mode: str, engines: tuple[str, ...]) -> None:
         code, report = self.link_check(mode)
-        if code or not report.get("setup_launcher"):
+        setup_ok = code == 0 or (code == 1 and only_ytdlp_missing(mode, report))
+        if not setup_ok or not report.get("setup_launcher"):
             raise LifecycleError(f"{mode} setup exit {code} or missing launcher")
         checks = report.get("isolation_checks", {})
         failed = {name: value for name, value in checks.items() if value != "pass"}

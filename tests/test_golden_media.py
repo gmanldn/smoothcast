@@ -119,10 +119,11 @@ def _check(example, events, plain, suggestions):
 def test_golden_example_through_find(example, monkeypatch):
     replay = golden.Replay()
     events, plain, suggestions = _find(example, replay, monkeypatch)
-    assert replay.missing == []
+    assert {urlsplit(url).netloc for url in replay.missing} <= set(example.refused), replay.missing
     for payload in (events[-2][1], plain):
-        assert payload["metadata_coverage"] == dict.fromkeys(
-            ("film", "show", "music", "book"), "searched")
+        films = payload["metadata_coverage"]["film"] if example.refused else "searched"
+        assert payload["metadata_coverage"] == {
+            "film": films, **dict.fromkeys(("show", "music", "book"), "searched")}
     _check(example, events, plain, suggestions)
 
 

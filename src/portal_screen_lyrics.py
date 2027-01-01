@@ -1,21 +1,27 @@
-"""Read the lyric file that sits beside a room screen's current media file."""
+"""Lyrics for the song on a room screen: kept ones first, then the file beside it and its own tags."""
 from __future__ import annotations
 
 import io
 from pathlib import Path
 import stat
+import time
 
+import error_log
+import fingerprint
+import karaoke_document
+import karaoke_profiles
+import lyric_tags
 import portal_media
 
 LYRIC_BYTES = 512 * 1024
 
 
-def local_lyrics(media: str) -> dict:
-    """The exact-basename ``.lrc`` beside *media*, a path the host resolved itself."""
+def local_lyrics(media: str, suffix: str = ".lrc") -> dict:
+    """The exact-basename text file beside *media*, a path the host resolved itself."""
     path = Path(media)
     if not path.is_absolute() or not path.is_file():
         return {"state": "missing"}
-    sidecar = path.with_suffix(".lrc")
+    sidecar = path.with_suffix(suffix)
     try:
         # Checked before opening: opening a named pipe would wait for a writer.
         before = sidecar.lstat()
@@ -37,3 +43,90 @@ def local_lyrics(media: str) -> dict:
     if not text.strip() or "\x00" in text:
         return {"state": "unusable"}
     return {"state": "candidate", "source": "local-sidecar", "text": text}
+
+
+IDENTIFY_SECONDS = 4.0  # below the page's request timeout; a big file answers "reading" meanwhile
+_RANK = {"word": 0, "line": 1}
+
+
+def _beside(media: str, suffix: str) -> str:
+    found = local_lyrics(media, suffix)
+    return found.get("text", "")
+
+
+def _tags(media: str) -> tuple[list[dict], list[str]]:
+    """The file's own timed frame and its lyric texts; unreadable tags are no lyrics."""
+    import karaoke_audio
+    from media_probe_runner import _run_ffprobe_json
+    timed: list[dict] = []
+    try:
+        raw, _size = portal_media.open_regular(Path(media))
+        with raw:
+            head = raw.read(10)
+            size = lyric_tags.id3_size(head)
+            if size:
+                timed = lyric_tags.timed_frame(head + raw.read(size - len(head)))
+        return timed, lyric_tags.texts(_run_ffprobe_json(media, cancel=None, formats=karaoke_audio.FORMATS))
+    except Exception as exc:  # noqa: BLE001 - damaged media has many errors, all meaning "no tag lyrics"
+        error_log.log(f"Lyric tags unreadable: {type(exc).__name__}")
+        return timed, []
+
+
+def in_the_house(media: str, recording: str) -> tuple[dict | None, str]:
+    """The best timed document beside or inside *media*, and untimed words if there are any."""
+    timed, texts = _tags(media)
+    found = [karaoke_document.from_lrc(recording, _beside(media, ".lrc"), "local-sidecar"),
+             karaoke_document.build(recording, timed, "file-tags"),
+             *(karaoke_document.from_lrc(recording, text, "file-tags") for text in texts)]
+    documents = sorted((d for d in found if d), key=lambda d: _RANK[d["kind"]])
+    words = (karaoke_document.plain_words(text) for text in (_beside(media, ".txt"), *texts))
+    return documents[0] if documents else None, next((text for text in words if text), "")
+
+
+class Songs:
+    """Lyrics by exact recording for the room's screens; answers on the request's own thread."""
+
+    def __init__(self, profiles: karaoke_profiles.Profiles | None = None) -> None:
+        self.profiles = profiles or karaoke_profiles.Profiles()
+        self._keys = fingerprint.KeyCache(hasher=fingerprint.exact_hash, limit=256)
+
+    def recording(self, media: str, wait: float = IDENTIFY_SECONDS) -> str | None:
+        """The whole file's SHA-256, or None while it is still being read."""
+        end = time.monotonic() + wait
+        while (key := self._keys.get(media)) is None and time.monotonic() < end:
+            time.sleep(0.05)
+        return key
+
+    def given(self, media: str, recording: str) -> tuple[dict | None, str]:
+        """What a person supplied for this song, never what was made here."""
+        return in_the_house(media, recording)
+
+    def lyrics(self, media: str) -> dict:
+        if not Path(media).is_file():  # a film of the home's own server has no file here to read
+            return {"state": "missing"}
+        beside = local_lyrics(media)
+        recording = self.recording(media)
+        if recording is None:
+            return {"state": "reading"}
+        kept = self.profiles.load(recording)
+        document = kept.get("document")
+        words = ""
+        if document is None:
+            document, words = in_the_house(media, recording)
+        if document is not None:
+            if isinstance(kept.get("melody"), dict) and kept["melody"].get("by") == karaoke_document.MELODY:
+                document = {**document, "reference": kept["melody"]}  # the sung notes, for the pitch lane
+            return {"state": "candidate", "source": document["source"], "document": document,
+                    "music": self.profiles.music(recording) is not None,
+                    **({"text": beside["text"]} if document["source"] == "local-sidecar" else {})}
+        if words:
+            return {"state": "untimed", "text": words}
+        return {"state": beside["state"] if beside["state"] == "unusable" else "missing"}
+
+    def music(self, media: str) -> Path:
+        """The file with this song's music and no voice, made when it was prepared."""
+        recording = self.recording(media)
+        path = self.profiles.music(recording) if recording else None
+        if path is None:
+            raise portal_media.MediaError(404, "This song has no version without the voice yet")
+        return path

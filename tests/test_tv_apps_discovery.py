@@ -76,3 +76,35 @@ def test_a_room_with_nobody_to_tell_and_a_test_never_listen(monkeypatch, host, c
     monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", context)
     monkeypatch.setattr(tv_apps_discovery.socket, "socket", lambda *_a: pytest.fail("opened a socket"))
     assert tv_apps_discovery.start(SimpleNamespace(server=SimpleNamespace(server_address=(host, 8096)))) is None
+
+
+@pytest.mark.parametrize(("bound", "peer", "told"), [
+    ("192.168.1.20", "192.168.1.7", "http://192.168.1.20:8097"),
+    ("192.168.1.20", "127.0.0.1", "http://192.168.1.20:8097"),
+    ("127.0.0.1", "127.0.0.1", None),
+    ("203.0.113.9", "192.168.1.7", None),
+])
+def test_the_address_to_type_is_one_a_tv_can_reach(bound, peer, told):
+    service = SimpleNamespace(server=SimpleNamespace(server_address=(bound, 8097)), server_id="x",
+                              room_name=lambda: "Den")
+    assert tv_apps_discovery.address_to_type(service, peer) == told
+
+
+def test_a_room_listening_everywhere_names_the_way_to_the_network(monkeypatch):
+    asked = []
+
+    class Route:
+        def __init__(self, *_kind): pass
+        def __enter__(self): return self
+        def __exit__(self, *_exc): pass
+        def connect(self, where): asked.append(where[0])
+        def getsockname(self): return ("192.168.1.20", 1)
+
+    monkeypatch.setattr(tv_apps_discovery.socket, "socket", Route)
+    service = SimpleNamespace(server=SimpleNamespace(server_address=("0.0.0.0", 8096)), server_id="x",
+                              room_name=lambda: "Den")
+    assert tv_apps_discovery.address_to_type(service, "192.168.1.7") == "http://192.168.1.20:8096"
+    assert tv_apps_discovery.address_to_type(service, "127.0.0.1") == "http://192.168.1.20:8096"
+    assert asked == ["192.168.1.7", "192.0.2.1"], "the host's own page asks for the way out, not for itself"
+    monkeypatch.setattr(Route, "connect", lambda *_a: (_ for _ in ()).throw(OSError("unreachable")))
+    assert tv_apps_discovery.address_to_type(service, "127.0.0.1") is None

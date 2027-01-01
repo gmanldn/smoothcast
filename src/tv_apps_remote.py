@@ -9,6 +9,7 @@ from typing import Any
 
 import tv_apps_http
 import tv_apps_library
+import tv_apps_lists
 import volume_ceiling
 from tv_apps_http import HttpError, Request, Response, empty
 
@@ -67,15 +68,21 @@ def _one_of(known: dict[str, str], value: object) -> str:
 def _play(service: Any, request: Request) -> Response:
     target, command = _target(service, request), _one_of(PLAYS, request.q("playCommand"))
     wanted = request.q_list("itemIds")[:MAX_ITEMS]
-    items = [service.library.item(value) for value in wanted]
-    if not items or None in items:
+    tree = tv_apps_lists.lay(service, request.session.user.id)
+    found = [item for value in wanted if (item := tree.items.get(tv_apps_library.clean_id(value)))]
+    if not found or len(found) < len(wanted):
+        raise HttpError(400)
+    # The other app may be somebody's who cannot open this person's list, so it is told the files in it.
+    items = [one for item in found for one in (
+        (item,) if service.library.item(item.id) else tree.files(item))][:MAX_ITEMS]
+    if not items:                               # an empty list
         raise HttpError(400)
     more = {name: value for name, value in (
         ("SubtitleStreamIndex", request.q_int("subtitleStreamIndex")),
         ("AudioStreamIndex", request.q_int("audioStreamIndex")),
         ("MediaSourceId", request.q("mediaSourceId") or None), ("StartIndex", request.q_int("startIndex")))
         if value is not None}
-    if len(items) == 1 and items[0].kind == "Episode":     # one episode means "from here on", as apps expect
+    if len(found) == 1 and found[0].kind == "Episode":     # one episode means "from here on", as apps expect
         items = _onwards(service.library, items[0])
     ids = [item.id for item in items]
     if command == "PlayShuffle":                # the order is settled here; apps only ever see "PlayNow"
