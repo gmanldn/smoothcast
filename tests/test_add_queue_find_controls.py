@@ -344,7 +344,7 @@ def test_magnet_cast_now_confirms_the_tv_and_sends_one_ranked_request(room_page,
     else:
         page.locator("#magnetResultsPanel .queue-actions").get_by_role("button", name="Cast").click()
     expect(page.locator("#magnetSearchStatus")).to_have_text(
-        "Download requested; casts when ready if the TV is free.")
+        "Download requested; takes over the TV when ready.")
     assert net.count("/api/link-jobs") == 1
     intent = net.calls[-1][1]["cast_when_ready"]
     assert (intent["target"], intent["rank"]) == ("f" * 64, 0)

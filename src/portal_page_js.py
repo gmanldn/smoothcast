@@ -5540,7 +5540,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(alive()){
           const waits=linkCapabilities.magnet===false&&linkWaitsForWorker("magnet");
           add.textContent=waits?"Waiting in Up Next":"Download requested";cast.disabled=Boolean(intent)||waits;
-          status.textContent=intent&&!intent.rank?"Download requested; casts when ready if the TV is free.":receipt.message||"Download requested; follow Queue.";
+          status.textContent=intent&&!intent.rank?"Download requested; takes over the TV when ready.":receipt.message||"Download requested; follow Queue.";
         }
         void refresh();
       }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;cast.disabled=linkCapabilities.magnet===false;add.textContent="Retry download"}}
