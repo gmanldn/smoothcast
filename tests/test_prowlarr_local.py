@@ -467,13 +467,15 @@ def test_do_not_use_it_on_a_page_that_is_behind_takes_the_new_connection_away(ap
 
 
 @pytest.mark.parametrize("pressed", [False, True])
-def test_do_not_use_it_never_takes_away_one_the_host_typed(app, home, pressed):   # noqa: F811
+def test_do_not_use_it_never_takes_away_one_the_host_typed(app, home, monkeypatch, pressed):   # noqa: F811
     done = pl.change({"action": "save", "kind": "prowlarr", "address": app.url, "key": KEY})
     write(home, app.server_port)
     if pressed:   # Connect on a changed address does not make it ours
+        open_login(app, monkeypatch)
         rename(done["id"], "http://localhost:9")
-        find()
+        assert find()["state"] == "moved"
         pl.change({"action": "connect"})
+        assert ix.Registry().read()[0].address.port == app.server_port
     find()
     pl.change({"action": "ignore"})
     assert [one.id for one in ix.Registry().read()] == [done["id"]]
