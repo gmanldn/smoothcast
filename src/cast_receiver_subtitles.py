@@ -16,12 +16,14 @@ from settings import SubtitleSettings
 import streamer
 import subtitle_delay
 import subtitle_encoding
+import subtitle_open
 import subtitle_search
 import subtitle_style
 
 SIDECAR = 4096  # picker index of the sidecar file; embedded tracks keep their own index
 OFF = 8191      # picker index of "Subtitles off"
 GENERATED = 8190  # picker index of speech-recognised captions, offered only on request (#8530)
+OPENED = subtitle_open.PICKER_INDEX  # picker index of a file opened from the room page (#8528)
 GENERATED_LABEL = "Generated (may be wrong)"  # the picker keeps 24 characters
 FAILED_LABEL = "Off: could not burn in"  # the OFF row after a cast lost its captions
 # A full or unreadable disk also surfaces as a staging or encoder error.
@@ -72,6 +74,7 @@ class CastReceiverSubtitlesMixin:
     _subtitle_choice: tuple[str, int | None, int | None] = ("", None, None)  # media, index, delay
     _subtitle_loaded: dict | None = None
     _generated: tuple[str, pathlib.Path] | None = None  # media, file written from the transcript
+    _opened: tuple[str, pathlib.Path, str] | None = None  # media, private copy, its name
     captions_failed = False  # this cast lost its generated captions to a failed LOAD
     _captions_blamed = ""  # media whose captions stay off because they would not burn in
 
@@ -89,11 +92,31 @@ class CastReceiverSubtitlesMixin:
         loaded["generated"] = path
         return True
 
+    def offer_opened(self, media: str, path: pathlib.Path, name: str) -> bool:
+        """Add a file opened from the room page to the loaded film. Selects nothing. The
+        port owns the file from here; an earlier one is replaced."""
+        loaded = self._subtitle_loaded
+        if loaded is None or loaded["media"] != media or not _stageable(path):
+            return False
+        self._forget_opened()
+        self._opened = loaded["opened"] = (media, path, name)
+        return True
+
+    def _forget_opened(self) -> None:
+        opened, self._opened = self._opened, None
+        if opened is not None:
+            subtitle_open.remove(opened[1])  # the encoder reads its own staged copy
+
+    def _opened_for(self, media: str) -> tuple[str, pathlib.Path, str] | None:
+        opened = self._opened
+        return opened if opened is not None and opened[0] == media and _stageable(opened[1]) else None
+
     def forget_generated(self) -> None:
         """A new cast session: an earlier viewer's captions are never burned into it."""
         self._generated, self.captions_failed = None, False
+        self._forget_opened()
         media, index, delay = self._subtitle_choice
-        if index == GENERATED:
+        if index in (GENERATED, OPENED):
             self._subtitle_choice = (media, None, delay)
 
     def _generated_for(self, media: str) -> pathlib.Path | None:
@@ -129,14 +152,16 @@ class CastReceiverSubtitlesMixin:
             generated = self._generated_for(media)
             if generated is not None and not _stageable(generated):
                 generated = None
-            if (index == SIDECAR and sidecar is None) or (index == GENERATED and generated is None):
+            opened = self._opened_for(media)
+            if ((index == SIDECAR and sidecar is None) or (index == GENERATED and generated is None)
+                    or (index == OPENED and opened is None)):
                 index = None
-            elif index not in (None, SIDECAR, GENERATED, OFF) and index not in [t.index for t in tracks]:
+            elif index not in (None, SIDECAR, GENERATED, OPENED, OFF) and index not in [t.index for t in tracks]:
                 index = None
             selected = OFF if index is None else index
             self._subtitle_loaded = {"media": media, "selected": selected, "delay": delay,
                                      "sidecar": sidecar, "tracks": tracks,
-                                     "generated": generated,
+                                     "generated": generated, "opened": opened,
                                      "unsupported": len(every) - len(tracks)}
             if selected == OFF:
                 return plain
@@ -147,6 +172,8 @@ class CastReceiverSubtitlesMixin:
                 args["subs_file"] = sidecar
             elif selected == GENERATED:
                 args["subs_file"] = generated
+            elif selected == OPENED:
+                args["subs_file"] = opened[1]
             else:
                 args["embedded_subtitle_index"] = selected
             return args
@@ -188,6 +215,8 @@ class CastReceiverSubtitlesMixin:
         rows = [{"index": OFF, "label": FAILED_LABEL if blamed else "Subtitles off"}]
         if loaded["sidecar"] is not None:
             rows.append({"index": SIDECAR, "label": f"File: {loaded['sidecar'].name}"})
+        if loaded.get("opened") is not None:
+            rows.append({"index": OPENED, "label": f"Opened: {loaded['opened'][2]}"})
         rows += [{"index": t.index, "label": t.label, "codec": t.codec, "forced": t.forced}
                  for t in loaded["tracks"][:32]]
         if loaded.get("generated") is not None:
@@ -229,6 +258,8 @@ class CastReceiverSubtitlesMixin:
         if index == SIDECAR and not _stageable(loaded["sidecar"]):
             return False
         if index == GENERATED and self._generated_for(media) is None:
+            return False
+        if index == OPENED and self._opened_for(media) is None:
             return False
         self._subtitle_choice = (media, index, view["delay_ms"] if delay_ms is None else delay_ms)
         self._captions_blamed = ""
