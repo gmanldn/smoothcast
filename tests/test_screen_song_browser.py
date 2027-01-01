@@ -102,6 +102,10 @@ def test_a_phone_starts_the_song_again_and_goes_to_the_next(party):
     screen.wait_for_function("()=>video.playbackRate===.95")
     press(phone, "Start again")
     screen.wait_for_function("()=>video.currentTime<10")
+    screen.evaluate("()=>{video.currentTime=20;video.pause()}")
+    phone.locator("#screensList li", has_text="Paused").wait_for()
+    press(phone, "Start again")         # a paused song starts too, as with the screen's own button
+    screen.wait_for_function("()=>!video.paused&&video.currentTime<10")
     press(phone, "Play the next song")
     screen.wait_for_function("()=>current?.title==='Two.webm'&&video.playbackRate===1")
     shows(phone, "speed", "Normal speed")
