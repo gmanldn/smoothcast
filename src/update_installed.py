@@ -414,8 +414,9 @@ class InstalledRunner:
         try:
             if self._busy() is False:
                 return False
-        except Exception:  # noqa: BLE001 - an unreadable room cannot restart either
-            pass
+        except Exception as exc:  # noqa: BLE001 - an unreadable room cannot restart either
+            import update_admission
+            update_admission.log_failure("update_busy_probe", exc)
         _state, message, behind, _tip, version, label, scope, *_rest = resume
         self._set("available", message, behind, tip, version, label,
                   restart_scope=scope, panes=held["candidate_panes"])
