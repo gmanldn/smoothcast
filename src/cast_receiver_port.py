@@ -145,6 +145,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._session: Any = None
         self._retired: tuple[Any, str] | None = None  # replaced stream the TV may still play
         self._load_superseded = False  # the owner refused this LOAD's URL: a newer one has the TV
+        self.own_url = ""  # the stream last offered to the TV: while it shows this, it is ours
         self._load_offered = False  # this attempt's URL reached the LOAD step; the watch holds it
         self._mesh_source = None  # exact source owned by the active LOAD
         self._mesh_resolver = None  # trusted worker-side admission, never a browser URL
@@ -392,6 +393,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
 
     def _observe_hls(self, observer: Callable[[str], bool] | None, url: str) -> bool:
         self._load_offered = True
+        self.own_url = url
         accepted = observer is None or observer(url)
         self._load_superseded = not accepted
         if accepted:
