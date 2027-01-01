@@ -170,7 +170,7 @@ def body_throttle(handler: str, body: dict) -> str:
         read = op in ("list", "get")
     else:
         read = ((isinstance(action, str) and action in _UPDATE_READS)
-                or (action in ("playback", "folders") and op == "state"))
+                or (action in ("playback", "folders", "plex_move") and op == "state"))
     return "view" if read else "mutation"
 
 
