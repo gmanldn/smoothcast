@@ -44,7 +44,6 @@ import config_defaults
 import settings
 import settings_catalog
 import paths
-import subtitle_engine
 from config_persistence import configure, flush_config, load_config, save_config
 import headless_discovery
 import headless_external
@@ -578,6 +577,8 @@ class HostedPortal:
     def close(self) -> None:
         if self.host._speech is not None:
             self.host._speech.close()
+        if self.host._transcripts is not None:
+            self.host._transcripts.close()
         self.host._closing = True
         self.host.close_queue_crawl()
         self.server.preview_bridge.publish(None, allow_decode=False)
@@ -619,6 +620,7 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str],
     host._portal_queue_display_names = dict(names or {})  # before the first publish (#9687)
     if not hermetic:
         from media_knowledge import MediaKnowledge
+        import subtitle_engine  # first use: not at daemon import (import budget)
         subtitle_engine.sweep_captions()
         owner.external.remember_pauses(paths.state_dir() / "external-paused.json")
         owner.external.duration_cache = MediaKnowledge(

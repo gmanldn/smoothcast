@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Chromecast companion app with web UI"
 readme = "README.md"
 license = "GPL-3.0-or-later"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "src/smoothcast_assets/OpenCC-LICENSE.txt"]
 requires-python = ">=3.10"
 dependencies = [
     "catt>=0.12,<0.14",
@@ -140,6 +140,7 @@ py-modules = [
     "catalogue_routes",
     "cec_control",
     "chapters",
+    "chinese_script",
     "chrome_ingress_session",
     "chrome_mesh_readiness",
     "cli",
@@ -300,6 +301,7 @@ py-modules = [
     "headless_state",
     "headless_takeover",
     "headless_youtube_reattach",
+    "heavy_model",
     "hls_cache_migration",
     "hls_copy_plan",
     "hls_pause_recovery",
@@ -456,6 +458,7 @@ py-modules = [
     "mix_projects",
     "mix_publish",
     "mix_sharing",
+    "model_files",
     "movie_poll",
     "mp4_index",
     "mpris_host_adapter",
@@ -631,6 +634,7 @@ py-modules = [
     "portal_service",
     "portal_share_files",
     "portal_share_http",
+    "portal_speech_model",
     "portal_status",
     "portal_status_view",
     "portal_superquiz_http",
@@ -642,6 +646,10 @@ py-modules = [
     "portal_track_choices",
     "portal_tracks",
     "portal_transcript",
+    "portal_transcript_fix_js",
+    "portal_transcript_kept",
+    "portal_transcript_panel",
+    "portal_transcript_style",
     "portal_transcript_view",
     "portal_update_details",
     "portal_update_http",
@@ -773,6 +781,9 @@ py-modules = [
     "speaker_presets",
     "speaker_voices",
     "speech_enhance",
+    "speech_install",
+    "speech_models",
+    "spoken_language",
     "sqlite_backup",
     "sqlite_backup_restore",
     "sqlite_busy",
@@ -806,6 +817,7 @@ py-modules = [
     "subtitle_delay",
     "subtitle_encoding",
     "subtitle_engine",
+    "subtitle_lines",
     "subtitle_open",
     "subtitle_restart",
     "subtitle_search",
@@ -871,7 +883,13 @@ py-modules = [
     "tracker_book",
     "tracker_probe",
     "transcript_auto",
+    "transcript_kept",
+    "transcript_queue",
+    "transcript_sound",
+    "transcript_track",
     "transcript_tv",
+    "transcript_waiting",
+    "transcript_words",
     "transfer_gate",
     "transfer_journal",
     "transfer_metrics",

@@ -12,7 +12,7 @@ import settings_catalog
 MIX_KEYS = tuple(key for key, item in settings_catalog.HOST_CONTROLS.items()
                  if item["group"] == "Audio")
 SUBTITLE_KEYS = tuple(key for key, item in settings_catalog.HOST_CONTROLS.items()
-                      if item["group"] == "Captions")
+                      if item["group"] == "Captions" and key not in settings_catalog.HOST_ADMIN_KEYS)
 
 HTML = '''<section id="projectsPanel" aria-labelledby="projectsHeading">
 <h2 id="projectsHeading" class="pane-title" tabindex="-1">Projects</h2>

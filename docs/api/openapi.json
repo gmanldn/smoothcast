@@ -236,6 +236,7 @@
               "idle_join_slate",
               "jank_watchdog",
               "keep_streaming",
+              "keep_transcripts",
               "language_overrides",
               "loop",
               "loop_all",
@@ -265,6 +266,7 @@
               "show_cover_art",
               "skip_intro_auto",
               "sleep_fade_seconds",
+              "speech_model",
               "strip_bass",
               "strip_mid",
               "strip_mode",
@@ -273,6 +275,7 @@
               "subs",
               "subtitle_boost_db",
               "subtitle_style",
+              "transcribe_unasked",
               "tv_apps",
               "update_channel"
             ],
@@ -897,8 +900,32 @@
       },
       "Transcript": {
         "properties": {
+          "again": {
+            "description": "start_full: read a finished recording once more; its text goes",
+            "type": "boolean"
+          },
           "cast_session": {
-            "description": "required by start_full: the cast the host reviewed",
+            "description": "required by start_full of what is playing: the cast the host reviewed",
+            "type": "integer"
+          },
+          "film": {
+            "description": "cues, correct, start_full and stop: a queue item's id, for its transcript instead of the one of what is playing",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "fixes": {
+            "description": "cues: corrections already read",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "language": {
+            "description": "start_full: the language spoken, \"\" to recognise it; zh-Hans and zh-Hant also say how Chinese is written",
+            "maxLength": 7,
+            "type": "string"
+          },
+          "line": {
+            "description": "correct: which line of the transcript token, in arrival order",
+            "minimum": 0,
             "type": "integer"
           },
           "name": {
@@ -911,12 +938,19 @@
               "cues",
               "whole",
               "rename",
+              "correct",
               "start",
               "start_full",
               "stop",
               "install",
+              "install_cancel",
               "tv_on",
-              "tv_off"
+              "tv_off",
+              "forget",
+              "kept",
+              "forget_all",
+              "model",
+              "model_get"
             ],
             "type": "string"
           },
@@ -924,10 +958,20 @@
             "minimum": 0,
             "type": "integer"
           },
+          "sound": {
+            "description": "start_full: the soundtrack to read; without it, the one the TV plays",
+            "minimum": 0,
+            "type": "integer"
+          },
           "speaker": {
             "maximum": 99,
             "minimum": 0,
             "type": "integer"
+          },
+          "text": {
+            "description": "correct: its words; none remove the line",
+            "maxLength": 500,
+            "type": "string"
           },
           "token": {
             "minimum": 0,
