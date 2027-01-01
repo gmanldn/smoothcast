@@ -18,6 +18,7 @@ import json
 from pathlib import Path
 import random
 import shutil
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -137,6 +138,7 @@ class Cluster:
         self.nodes: list[Node] = []
         self._n = n
         self._deferred = set(deferred)
+        self._frozen: set[int] = set()
         self._group: tempfile.TemporaryDirectory | None = None
 
     def __enter__(self) -> "Cluster":
@@ -279,10 +281,18 @@ class Cluster:
             target.proc.wait(10)
         target.sandbox.reap_strays()
 
+    def freeze(self, node: int) -> None:
+        """Silence, not a crash: connections are still accepted, and nothing ever answers (POSIX)."""
+        self.nodes[node].proc.send_signal(signal.SIGSTOP)
+        self._frozen.add(node)
+
     def stop(self, node: int) -> None:
         """A clean stop: the daemon says goodbye."""
         proc = self.nodes[node].proc
         if proc is not None and proc.poll() is None:
+            if node in self._frozen:
+                self._frozen.discard(node)
+                proc.send_signal(signal.SIGCONT)
             proc.terminate()
             proc.wait(30)
 

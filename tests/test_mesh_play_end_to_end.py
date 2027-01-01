@@ -182,3 +182,56 @@ def test_losing_the_only_holder_stops_with_a_plain_message(film):
         lost(cluster, time.monotonic())
         released(cluster, reading)
         assert loads(cluster) == 1
+
+
+def silence(cluster, holder: int, how: str) -> float:
+    """Connections to *holder* still open, but no film byte ever comes back."""
+    if how == "frozen":
+        cluster.freeze(holder)                    # beacons stop too: a computer that hung or slept
+    else:
+        cluster.proxy.stall((0, holder), 0)       # still listed as present, so only reads can notice
+    return time.monotonic()
+
+
+@pytest.mark.parametrize("how", ["frozen", "listed"])
+def test_a_silent_only_holder_stops_with_a_plain_message(film, how):
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        playing(cluster, cast(cluster))
+        reading = decoder(cluster)
+        lost(cluster, silence(cluster, 1, how))
+        released(cluster, reading)
+        assert loads(cluster) == 1
+
+
+@pytest.mark.parametrize("how", ["killed", "frozen", "listed"])
+def test_another_copy_takes_over_from_a_lost_or_silent_holder(film, how):
+    with mesh_cluster.Cluster(3, seed=SEED) as cluster:
+        start(cluster, film, holders=(1, 2))
+        playing(cluster, cast(cluster))
+        reading = decoder(cluster)
+        before = {holder: served(cluster, holder) for holder in (1, 2)}
+        mesh_cluster.wait_for(lambda: any(served(cluster, h) > before[h] + STALL_AT for h in (1, 2)),
+                              "neither holder serves the film", 30)
+        serving = max((1, 2), key=lambda h: served(cluster, h) - before[h])
+        spare = 3 - serving
+        if how == "killed":
+            cluster.kill(serving)
+            gone = time.monotonic()
+        else:
+            gone = silence(cluster, serving, how)
+        carried, count = served(cluster, spare), len(segments(cluster))
+        positions = []
+        while time.monotonic() < gone + LOSS_WITHIN_S + 5:
+            now = state(cluster)
+            assert now["last_error"] == "" and now["active"], now
+            positions.append(now["position"])
+        times = [when for when, _position in segments(cluster)[count - 1:]] + [time.monotonic()]
+        gap = max(b - a for a, b in zip(times, times[1:]))
+        print(f"{how}: longest wait for a segment {gap:.2f} s")
+        assert gap <= LOSS_WITHIN_S and len(times) >= 5, times
+        assert all(b >= a - SEGMENT_S for a, b in zip(positions, positions[1:])), positions
+        assert positions[-1] > positions[0]
+        assert served(cluster, spare) > carried + STALL_AT, "the other copy never served the film"
+        assert loads(cluster) == 1 and decoder(cluster) == reading, "playback was started again"
+        stop(cluster, reading)

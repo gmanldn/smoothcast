@@ -1,0 +1,50 @@
+# Temporary: focused evidence for #8065 on its own branch. Removed before review.
+name: Temporary mesh silent holder
+on:
+  push:
+    branches: ['sc/issue-8065-*']
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: |
+          python scripts/ci/ensure_ffmpeg.py
+          command -v ffmpeg
+          command -v ffprobe
+          python -m pip install -e . 'pytest>=8,<10' 'hypothesis>=6,<7' 'ruff==0.16.9' 'mypy==2.3.1'
+      - name: Fast contracts
+        if: always()
+        run: >-
+          python -m pytest -q -rs -p no:cacheprovider tests/test_mesh_playback_source.py
+          tests/test_ring1_cast_load_identity.py tests/test_mesh_receiver_lifetime.py
+          tests/test_mesh_cast_routing.py tests/test_import_cycles.py
+          tests/test_module_import_graph.py tests/test_mesh_cluster_waiting.py
+          tests/test_actions_sha_pinning.py
+      - name: Whole daemons, real FFmpeg
+        if: always()
+        env:
+          SC_MESH_SEED: ${{ matrix.seed }}
+        run: |
+          python -m pytest -v -rsP -p no:cacheprovider tests/test_mesh_play_end_to_end.py --junitxml=e2e.xml
+      - name: Nothing was skipped
+        if: always()
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          cases = list(ET.parse("e2e.xml").iter("testcase"))
+          skipped = [c.get("name") for c in cases if c.find("skipped") is not None]
+          assert cases and not skipped, (len(cases), skipped)
+          print(len(cases), "cases, none skipped")
+          PY
