@@ -19,6 +19,7 @@ import portal_transcript_view
 import queue_metadata
 import streamer
 import subtitle_engine
+import transcript_auto
 import transcript_queue
 import transcript_track
 from portal_errors import PortalRequestError
@@ -425,3 +426,34 @@ def test_nothing_is_read_by_itself_without_the_engine(desk):
     desk.reader._engine.ready = lambda: True  # installed since
     desk.reader.keep(desk.films)
     settle(lambda: desk.reader._jobs)
+
+
+@pytest.fixture
+def both(house, desk):
+    """Both settings on: films of Up Next are read ahead, and a film that plays is transcribed by itself."""
+    house.cfg, house._speech, house._auto_tried = {"auto_transcript": True}, house.speech, None
+    house.held_items = lambda: desk.films
+    desk.reader._unasked = lambda: True
+    house.publish = lambda: (portal_transcript.watch(house), transcript_auto.watch(house))
+    return house
+
+
+def test_a_film_read_ahead_is_not_read_again_when_it_plays(both, desk):
+    desk.films[:] = film, = desk.films[:1]
+    both.status = "idle"
+    both.publish()
+    settle(lambda: desk.children)
+    say(desk.children[0], 1, "hello")
+    end(desk.children[0])
+    settle(lambda: state(desk, film) == "finished")
+    both.media, both.status = film, "playing"
+    both.publish()
+    assert both.casts == [] and both.ask()["state"] == "finished"
+
+
+def test_a_film_transcribed_by_itself_is_read_in_the_language_the_tv_plays(both, desk):
+    both.media, desk.films[:] = desk.films[1], []
+    both.port.preview_media = lambda media: SimpleNamespace(path=media, audio_streams=[
+        streamer.AudioTrack(n, "aac", 2, ("fra", "eng")[n], default=n == 1) for n in range(2)])
+    both.publish()
+    assert [command[4:] for command in both.casts] == [[both.media, "100.000", "ffmpeg", "1"]]
