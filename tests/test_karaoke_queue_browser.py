@@ -13,6 +13,8 @@ pytestmark = [pytest.mark.e2e, pytest.mark.major_browser, pytest.mark.skipif(not
 WIDTHS = [(390, 844), (1280, 800)]
 CALLS = "performance.getEntriesByType('resource').filter(r=>r.name.includes('/api/screens/preparation')).length"
 
+CLOCK = "performance.now()"
+
 
 @pytest.fixture
 def work(tmp_path):
@@ -78,8 +80,9 @@ def test_the_host_prepares_songs_from_the_queue_and_is_told_once(room, work, siz
         again = Guest(browser, room, "Second tab", size)
         again.page.wait_for_function(f"()=>{CALLS}>=1")
         assert page.locator("#toastRegion .toast").count() == again.page.locator("#toastRegion .toast").count() == 0
-        before = page.evaluate(CALLS)
-        page.wait_for_timeout(2600)  # longer than one step of the polling that has nothing left to follow
+        # Longer than one step of its own polling later, nothing more was asked.
+        before, polls = page.evaluate(CALLS), page.evaluate(CLOCK)
+        page.wait_for_function(f"since=>{CLOCK}-since>2600", arg=polls)
         assert page.evaluate(CALLS) == before
         host.assert_clean()
 

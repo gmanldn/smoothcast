@@ -1200,7 +1200,7 @@ function renderQueue(items,revision=queueRevision){
       words.addEventListener("click",()=>window.scTranscript?.(id,li.children[0].children[0].textContent));
       line.append(words);li.children[2].append(line);
     }
-    if(li._words){attr(li._words,"aria-label","Transcript of "+itemTitle);window.scSong?.(li,id,itemTitle)}
+    if(li._words){attr(li._words,"aria-label","Transcript of "+itemTitle);globalThis.scSong?.(li,id,itemTitle)}
     // Playback and preparation state are visible in the bar, not a reason to pin the inspector open.
     li.dataset.expanded="false";
     set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");
