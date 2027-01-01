@@ -84,7 +84,8 @@ def test_retired_room_cannot_publish_after_replacement(monkeypatch, tmp_path):
     assert new.server.link_jobs is made[0]
 
 
-def test_failed_qualification_still_opens_one_store_and_never_a_second_writer(monkeypatch, tmp_path):
+def test_failed_qualification_and_existing_jobs_do_not_create_writer(monkeypatch, tmp_path):
+    """Since #10581 a failed check leaves one store, where links wait; a second writer is still never made."""
     made = _fake_jobs(monkeypatch)
     room = _room(tmp_path, ready=False)
     service = portal_service.PortalService(lambda: room,

@@ -85,7 +85,8 @@ def test_ready_worker_gets_jobs_that_deliver_to_up_next_never_cast(tmp_path):
     assert server.link_jobs.capabilities() == {"youtube": False, "magnet": False}
 
 
-def test_no_worker_opens_the_store_so_a_link_waits_and_nothing_runs(tmp_path, monkeypatch):
+def test_no_worker_publishes_the_provider_but_no_jobs_and_skips_qualification_in_tests(tmp_path, monkeypatch):
+    """Since #10581 the store is open so a link can wait as a row; still no job runs and nothing is qualified."""
     monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
     spawned = []
     server, attached = links(tmp_path, {"portal_link_youtube": True}, FakeProvider(("youtube",), ready=False),
