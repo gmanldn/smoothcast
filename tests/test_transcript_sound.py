@@ -94,6 +94,21 @@ def test_starting_again_never_throws_a_finished_transcript_away(room, op):
     assert after["ending"] == "" and len(room.commands) == 1
 
 
+@pytest.mark.parametrize("how", [{"again": True}, {"language": "de"}])
+def test_a_text_is_not_given_up_for_one_that_cannot_begin(room, how):
+    start(room)
+    room.child.say(cue={"start": 1.0, "end": 2.0, "text": "kept"})
+    finish(room)
+    enough, room.speech._free = room.speech._free, lambda: 10**6
+    with pytest.raises(PortalRequestError, match="Not enough free memory"):
+        start(room, **how)
+    assert [cue["text"] for cue in ask(room, "cues")["cues"]] == ["kept"] and len(room.commands) == 1
+    room.speech._free = enough
+    start(room, **how)
+    settle(lambda: len(room.commands) == 2)
+    assert ask(room, "cues")["cues"] == []
+
+
 def test_the_route_passes_the_chosen_soundtrack_on():
     sent = []
     server = SimpleNamespace(session_participant=lambda _t: "p", _session_key=lambda _t: "key",

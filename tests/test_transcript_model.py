@@ -233,6 +233,11 @@ def test_a_finished_text_stays_until_somebody_asks_for_it_again(desk, tmp_path, 
     view = desk.reader.view(film)
     assert (view["model"], view["better"]) == ("", "small")
     assert desk.reader.start(film) == "" and len(desk.children) == 1  # the choice alone reads nothing again
+    enough, desk.free = desk.free, 1_200_000_000
+    refused = desk.reader.start(film, again=True)
+    assert "needs 1.7 GB of free memory and this computer has 1.2 GB" in refused
+    assert [cue["text"] for cue in desk.reader.view(film)["cues"]] == ["standard"]  # not gone for a text that cannot begin
+    desk.free = enough
     assert desk.reader.start(film, again=True) == ""
     settle(lambda: len(desk.children) == 2)
     assert desk.children[0].command[2] == "--run" and desk.children[1].command[2] == "--run=small"

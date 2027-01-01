@@ -49,6 +49,8 @@ def start(w: Any, engine: Any, payload: dict[str, Any], item: str, position: flo
         return ""
     read = transcript_track.find(item, sound)
     if read is not None and (again or asked not in (None, read.asked)):
+        if read.finished and (lacking := engine.short_of_memory()):
+            return lacking  # the text stays until another can be begun
         transcript_track.drop(read)  # read again, perhaps as another language
     elif read is not None and read.finished:  # while the film was waiting in the queue
         engine.load(read)

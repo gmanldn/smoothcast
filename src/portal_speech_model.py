@@ -66,7 +66,7 @@ def answer(w: Any, engine: Any, op: str) -> dict[str, Any]:
     if op == "model_get":
         engine.install_larger(name)
     larger = speech_models.LARGER[name]
-    model = larger.model
+    model, beware = larger.model, larger.beware and larger.beware + " "
     return {"name": model.name, "here": engine.has_larger(name), "engine": engine.ready(), "why": NO_ENGINE,
             "fetching": engine.install_view(), "error": engine.install_error, "megabytes": round(model.size / 1e6),
-            "about": f"{model.name} takes about {larger.times} as long as the standard model and needs {larger.needs / 1e9:.1f} GB of free memory. {larger.beware + " " if larger.beware else ""}It comes from {model.source}, {model.credit}. Licence: {model.licence}, {model.licence_url}."}
+            "about": f"{model.name} takes about {larger.times} as long as the standard model and needs {larger.needs / 1e9:.1f} GB of free memory. {beware}It comes from {model.source}, {model.credit}. Licence: {model.licence}, {model.licence_url}."}

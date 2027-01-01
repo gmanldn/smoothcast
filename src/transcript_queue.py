@@ -127,6 +127,8 @@ class Reader:
         with self._lock:
             text = transcript_track.find(film, sound)
             if text is not None and text.finished and (again or asked is not None and text.asked != asked):
+                if lacking := self._engine.short_of_memory():
+                    return lacking  # the text stays until another can be begun
                 transcript_track.drop(text)  # read again, perhaps as another language
                 self.kept.forget(film, sound)
                 text = None
