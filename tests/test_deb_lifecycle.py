@@ -31,7 +31,8 @@ class FakeHost:
         control = (f"Package: smoothcast\nVersion: {VERSION}\nArchitecture: amd64\n"
                    f"Build-Target: ubuntu-26.04\nSource-Sha: {COMMIT}\n")
         files = {"usr/bin/smoothcast": "launcher", "usr/lib/smoothcast/SmoothCast": "gui",
-                 "usr/lib/smoothcast/SmoothCastCLI": "cli"}
+                 "usr/lib/smoothcast/SmoothCastCLI": "cli", dl.HELPER: "helper"}
+        self.rights, self.override, self.calls = "", "", []
         self.package.write_text(json.dumps({"control": control, "files": files}))
 
     def unpack(self, version, files):
@@ -42,6 +43,7 @@ class FakeHost:
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text(text)
         self.live = (version, files)
+        self.rights = self.override or "0:0 4755"
 
     def install(self, args):
         spec = json.loads(Path(args[-1]).read_text())
@@ -57,10 +59,20 @@ class FakeHost:
                 (self.root / "usr/lib/smoothcast/SmoothCastCLI").write_text("half")
             if self.fault == "unregistered":
                 self.live = None
+            if self.fault == "rollback-drops-rights":
+                self.rights = "0:0 755"
             return 100
         if self.live and "--reinstall" in args and self.fault == "repair-does-nothing":
             return 0
+        upgrade = bool(self.live) and self.live[0] != version == VERSION
         self.unpack(version, spec["files"])
+        if (self.fault == "upgrade-drops-rights" and upgrade) or (
+                self.fault == "repair-drops-rights" and "--reinstall" in args):
+            self.rights = "0:0 755"
+        if self.fault == "upgrade-changes-owner" and upgrade:
+            self.rights = "1000:0 4755"
+        if self.fault == "override-forgotten" and upgrade:
+            self.rights = "0:0 4755"
         if self.fault == "settings-lost" and version == VERSION:
             self.settings.write_text("{}")
         return 0
@@ -69,6 +81,15 @@ class FakeHost:
         def done(code=0, out=""):
             return subprocess.CompletedProcess(args, code, out, "")
         text = " ".join(args)
+        self.calls.append(args)
+        if args[0] == "find":
+            assert args[1:] == [str(self.root / dl.HELPER), "-printf", "%U:%G %m"]
+            return done(0, self.rights)
+        if args[0] == "dpkg-statoverride":
+            assert args[-1] == str(self.root / dl.HELPER) and ("--remove" in args or "--update" in args)
+            self.override = "" if "--remove" in args else f"0:0 {args[-2].lstrip('0')}"
+            self.rights = self.override or self.rights  # as dpkg: removing a rule changes no file
+            return done()
         if args[:2] == ["dpkg-deb", "-f"]:
             control = json.loads(Path(args[2]).read_text())["control"]
             return done(0, re.search(rf"(?m)^{args[3]}: (.*)$", control).group(1) + "\n")
@@ -138,6 +159,11 @@ def test_sound_package_passes_every_step(tmp_path):
     ("wrong-commit", "headless"),
     ("cannot-cast", "cast"),
     ("stale-file", "upgrade"),
+    ("upgrade-drops-rights", "upgrade"),
+    ("upgrade-changes-owner", "upgrade"),
+    ("override-forgotten", "upgrade"),
+    ("rollback-drops-rights", "failed_upgrade_keeps_previous"),
+    ("repair-drops-rights", "repair"),
     ("silent-downgrade", "downgrade_refused"),
     ("broken-installs", "failed_upgrade_keeps_previous"),
     ("half-installed", "failed_upgrade_keeps_previous"),
@@ -159,6 +185,19 @@ def test_package_for_another_target_or_commit_is_never_installed(tmp_path, wrong
     report = check(tmp_path, **wrong)
     assert report["ok"] is False
     assert set(report["steps"].values()) == {"pending"}
+
+
+def test_the_check_leaves_no_override_behind_even_when_it_fails(tmp_path):
+    host = FakeHost(tmp_path, "override-forgotten")
+    dl.Lifecycle(host.package, "ubuntu-26.04", COMMIT, tmp_path / "work", run=host, root=host.root).execute()
+    assert [call[1] for call in host.calls if call[0] == "dpkg-statoverride"] == ["--update", "--remove"]
+
+
+def test_debian_has_no_helper_to_check(tmp_path):
+    host = FakeHost(tmp_path)
+    host.package.write_text(host.package.read_text().replace("ubuntu-26.04", "debian-13"))
+    report = dl.Lifecycle(host.package, "debian-13", COMMIT, tmp_path / "work", run=host, root=host.root).execute()
+    assert report["ok"] and not any(call[0] in ("find", "dpkg-statoverride") for call in host.calls)
 
 
 def test_real_machines_are_refused(tmp_path, monkeypatch):
