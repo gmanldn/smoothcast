@@ -90,20 +90,23 @@ def staging(dest: Path) -> Iterator[Path]:
             _staged.discard(name)
 
 
-def clear_leftovers(directory: Path, prefix: str = "") -> None:
+def _drop_leftover(path: Path) -> None:
+    with _staged_lock:
+        if os.path.realpath(path) not in _staged:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass  # the next clean-up tries again
+
+
+def clear_leftovers(directory: Path) -> None:
     """Delete half-cached uploads a crash left. A copy from another computer is kept: it resumes."""
     try:
-        found = [path for path in directory.iterdir()
-                 if path.name.startswith(prefix) and path.name.endswith(UPLOAD_PART)]
+        found = [path for path in directory.iterdir() if path.name.endswith(UPLOAD_PART)]
     except OSError:
         return
     for path in found:
-        with _staged_lock:
-            if os.path.realpath(path) not in _staged:
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError:
-                    pass  # the next clean-up tries again
+        _drop_leftover(path)
 
 
 PENDING_LIMIT = 64
@@ -134,7 +137,6 @@ def _remove(server, key: str | None) -> tuple[int, bool]:
     directory = cache_dir_for(server)
     if directory is None or fingerprint.valid_key(key) is None:
         return 0, False
-    clear_leftovers(directory, key[3:] + ".")  # type: ignore[index]
     held = _in_use(server)
     if held is None:
         return 0, True
@@ -143,6 +145,9 @@ def _remove(server, key: str | None) -> tuple[int, bool]:
     try:
         for path in directory.iterdir():
             if not path.name.startswith(key[3:] + "."):  # type: ignore[index]
+                continue
+            if path.name.endswith(UPLOAD_PART):
+                _drop_leftover(path)
                 continue
             if path.name.endswith((".part", ".part" + house_verify.MARK)):
                 continue  # a copy still arriving, and the note that all of it must be checked
