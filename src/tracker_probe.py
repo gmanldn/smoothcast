@@ -8,10 +8,13 @@ reached that way: they are still used, and stay unchecked.
 """
 from __future__ import annotations
 
+import secrets
+import socket
 import time
 from urllib.parse import quote_from_bytes, urlsplit
 
 import bencode_lite
+from link_egress import is_public_address
 
 PROBE_INFOHASH = bytes.fromhex("08ada5a7a6183aae1e09d831df6748d566095a10")  # Sintel, CC-BY
 MAX_REPLY = 16 * 1024
@@ -149,3 +152,31 @@ def seeders_many(fetch, trackers, hashes, *, tries: int = 2) -> dict[str, int]:
             if count is not None:
                 counts[name] = max(count, counts.get(name, 0))
     return counts
+
+
+DHT_ENTRY = ("dht.transmissionbt.com", 6881)   # where aria2, the download worker, joins the DHT
+
+
+def dht_check(*, resolver=socket.getaddrinfo, make=socket.socket, seconds: float = 3.0) -> dict:
+    """Ask the DHT's usual entry point for a sign of life: one BEP 5 ping with a throwaway id.
+
+    It shows whether this computer can reach the DHT, not that any torrent has people on it.
+    """
+    failed = {"ok": False, "message": "No answer from the DHT. This network may block it. "
+                                      "Trackers can still find people."}
+    try:
+        found = [row[4] for row in resolver(*DHT_ENTRY, family=socket.AF_INET, type=socket.SOCK_DGRAM)]
+        target = next((address for address in found if is_public_address(address[0])), None)
+        if target is None:
+            return failed
+        tag = secrets.token_bytes(2)
+        with make(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(seconds)
+            sock.connect(target)   # only this address can answer
+            sock.send(b"d1:ad2:id20:" + secrets.token_bytes(20) + b"e1:q4:ping1:t2:" + tag + b"1:y1:qe")
+            answer = bencode_lite.Bencode(sock.recv(1500)).read()
+        if isinstance(answer, dict) and answer.get(b"t") == tag and answer.get(b"y") == b"r":
+            return {"ok": True, "message": "The DHT answered, so this computer can reach it."}
+    except (OSError, ValueError, IndexError, RecursionError):
+        pass
+    return failed

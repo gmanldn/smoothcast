@@ -402,7 +402,7 @@
       },
       "MagnetSettings": {
         "additionalProperties": false,
-        "description": "Either every setting (dht, webtorrent, result_limit, trackers) or one addon action alone.",
+        "description": "Every setting (dht, webtorrent, result_limit, trackers), or one addon action, indexer action or DHT test alone. An indexer key is write-only.",
         "properties": {
           "addon": {
             "additionalProperties": false,
@@ -440,10 +440,73 @@
             "maxProperties": 12,
             "type": "object"
           },
+          "indexer": {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "enum": [
+                  "save",
+                  "test",
+                  "switch",
+                  "sites",
+                  "categories",
+                  "remove"
+                ],
+                "type": "string"
+              },
+              "address": {
+                "maxLength": 512,
+                "type": "string"
+              },
+              "categories": {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
+              "id": {
+                "maxLength": 16,
+                "type": "string"
+              },
+              "key": {
+                "maxLength": 256,
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "prowlarr",
+                  "other"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 40,
+                "type": "string"
+              },
+              "on": {
+                "type": "boolean"
+              },
+              "sites": {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 100,
+                "type": "array"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
           "result_limit": {
             "maximum": 50,
             "minimum": 1,
             "type": "integer"
+          },
+          "test_dht": {
+            "type": "boolean"
           },
           "test_trackers": {
             "type": "boolean"
@@ -3974,7 +4037,7 @@
             "csrf": []
           }
         ],
-        "summary": "Save host magnet settings, or install, switch or remove one addon",
+        "summary": "Save host magnet settings, change one addon or indexer, or test the DHT",
         "tags": [
           "settings"
         ]
