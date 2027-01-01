@@ -2,10 +2,14 @@
 import base64
 import json
 import subprocess
+import sys
+import threading
+import time
 
 import pytest
 
 import film_subtitles
+import media_probe_runner
 import media_tools
 import subtitle_pictures
 from test_film_subtitles import films, ready  # noqa: F401 - the fixture
@@ -55,6 +59,22 @@ def test_a_still_line_is_one_picture_and_a_moving_one_is_many():
     fading = [a for a, _b in parts if a >= 8]
     assert 2 <= len(fading) <= 5 and parts[-1][1] == 9 and max(fading) == pytest.approx(8.2)
     assert not any(3 <= a < 5 or 6 <= a < 8 for a, _b in parts)
+
+
+@pytest.mark.parametrize("code, why", [("import sys; sys.stdout.write('x' * 40_000_000)", "limit"),
+                                       ("import time; time.sleep(60)", "cancelled"), ("raise SystemExit(3)", "")])
+def test_asking_for_the_times_has_the_limits_of_every_probe(tmp_path, monkeypatch, code, why):
+    """A damaged track may make ffprobe write without end or hang; closing the room ends it at once."""
+    asked, real = [], media_probe_runner._ffprobe_cancellable
+    monkeypatch.setattr(media_probe_runner, "_ffprobe_cancellable", lambda args, stop, **given:
+                        (asked.append(args), real([sys.executable, "-c", code], stop, **given))[1])
+    programs = subtitle_pictures.Programs()
+    if why == "cancelled":
+        threading.Timer(0.3, programs.close).start()
+    began = time.monotonic()
+    with pytest.raises(subtitle_pictures.CannotDraw, match=why):
+        programs.probe(["track.mks"], tmp_path)
+    assert time.monotonic() - began < 15 and asked[0][-1] == "track.mks"
 
 
 def test_however_busy_a_file_is_the_pictures_are_few():
