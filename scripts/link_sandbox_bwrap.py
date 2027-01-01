@@ -176,7 +176,7 @@ def main(argv: list[str]) -> int:
     command += _venv_tool_mounts(exe, home)
     # A venv Python under the masked home may be invisible inside bwrap.
     # The relay is stdlib-only and can use the resolved system interpreter.
-    command += ["--", str(Path(sys.executable).resolve()), "-c", INSIDE, str(egress), *argv]
+    command += ["--", str(Path(sys.executable).resolve()), "-I", "-S", "-c", INSIDE, str(egress), *argv]
     child = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL, pass_fds=(egress,))
 
     def stop(*_: object) -> None:
