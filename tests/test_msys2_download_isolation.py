@@ -11,6 +11,7 @@ import tempfile
 import threading
 import unittest
 from unittest import mock
+import urllib.error
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
 import bootstrap
@@ -145,6 +146,80 @@ class IsolatedInstallerDownloadTests(unittest.TestCase):
                 bootstrap.install_windows()
             self.assertFalse(staged.parent.exists())
             self.assertEqual(execute.call_count, 1)
+
+
+def refused(code):
+    return lambda: urllib.error.HTTPError("https://api.github.com/x", code, "rate limit exceeded", {}, io.BytesIO(b"{}"))
+
+
+class GithubQuestionRefusedTests(unittest.TestCase):
+    """Which installer is newest is only a question: without its answer the pinned one is installed (#10812)."""
+
+    def download(self, answer, *, pinned_sha=SHA, files=None):
+        asked, pauses = [], []
+
+        def fake(request, timeout=None):
+            url = getattr(request, "full_url", request)
+            asked.append(url)
+            if "api.github.com" in url:
+                result = answer()
+                if isinstance(result, Exception):
+                    raise result
+                return io.BytesIO(result)
+            result = files.pop(0) if files else BINARY
+            if isinstance(result, Exception):
+                raise result
+            return io.BytesIO(result)
+        with tempfile.TemporaryDirectory() as folder:
+            real = tempfile.mkdtemp
+            with mock.patch.object(bootstrap, "PINNED_MSYS2", ("2026-11-18", pinned_sha)), \
+                 mock.patch.object(bootstrap.urllib.request, "urlopen", side_effect=fake), \
+                 mock.patch.object(bootstrap.time, "sleep", side_effect=pauses.append), \
+                 mock.patch.object(bootstrap.tempfile, "mkdtemp", side_effect=lambda *, prefix: real(prefix=prefix, dir=folder)):
+                try:
+                    path = bootstrap.download_verified_msys2()
+                    return path.name, path.read_bytes(), asked, pauses
+                finally:
+                    self.left = [p.name for p in Path(folder).rglob("*.exe")]
+
+    def test_each_way_to_get_no_answer_ends_in_the_pinned_installer(self):
+        for label, answer in {
+            "403": refused(403), "429": refused(429), "500": refused(500),
+            "timeout": lambda: TimeoutError("timed out"), "no network": lambda: urllib.error.URLError("unreachable"),
+            "not JSON": lambda: b"<html>", "no installer in it": lambda: b"[]", "another shape": lambda: b'{"message": "no"}',
+        }.items():
+            with self.subTest(label):
+                name, data, asked, _ = self.download(answer)
+                self.assertEqual((name, data), (NAME, BINARY))
+                self.assertEqual(asked[1:], [
+                    f"https://github.com/msys2/msys2-installer/releases/download/2026-11-18/{NAME}"])
+
+    def test_the_pinned_installer_with_another_checksum_is_refused(self):
+        with self.assertRaisesRegex(bootstrap.SetupError, "SHA-256 mismatch"):
+            self.download(refused(403), pinned_sha="0" * 64)
+        self.assertEqual(self.left, [])
+
+    def test_a_wrong_published_checksum_never_falls_back_to_the_pin(self):
+        with self.assertRaisesRegex(bootstrap.SetupError, "SHA-256 mismatch"):
+            self.download(lambda: ASSETS, files=[("0" * 64 + "  " + NAME).encode()])
+
+    def test_a_failed_download_is_tried_again_with_growing_pauses(self):
+        lost = urllib.error.URLError("connection reset")
+        name, data, _, pauses = self.download(refused(403), files=[lost, lost, BINARY])
+        self.assertEqual((name, data), (NAME, BINARY))
+        self.assertEqual(len(pauses), 2)
+        self.assertLess(pauses[0], pauses[1])
+
+    def test_when_everything_fails_one_sentence_says_what_to_do(self):
+        files = [urllib.error.URLError("unreachable") for _ in range(9)]
+        with self.assertRaisesRegex(bootstrap.SetupError, "check your internet connection.*msys2.org.*run setup again"):
+            self.download(refused(403), files=files)
+        self.assertEqual(self.left, [])
+
+    def test_the_pin_is_complete(self):
+        tag, digest = bootstrap.PINNED_MSYS2
+        self.assertRegex(tag, r"^\d{4}-\d{2}-\d{2}$")
+        self.assertRegex(digest, r"^[0-9a-f]{64}$")
 
 
 if __name__ == "__main__":
