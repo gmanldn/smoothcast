@@ -45,6 +45,8 @@ class _NoLoopRuntime:
 def enrolled(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    # The product refuses this store to root; act as an ordinary user whoever runs the tests.
+    monkeypatch.setattr(install_store, "_privileged_owner", lambda: None)
     monkeypatch.setattr(install_store, "_recorder", None)
     monkeypatch.setattr(daemon_telemetry, "_started", False)
     monkeypatch.setattr(sys, "excepthook", sys.excepthook)  # restored after the test

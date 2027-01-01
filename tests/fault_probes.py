@@ -68,7 +68,7 @@ PROBES: dict[str, Probe] = {
     "POST /api/link-jobs/cancel": Probe("link_jobs.cancel", {"id": JOB}),
     "POST /api/link-jobs/retry": Probe("link_jobs.retry", {"id": JOB}),
     "POST /api/link-jobs/remove": Probe("link_jobs.remove_failed", {"id": JOB}),
-    "POST /api/link-jobs/inspect": Probe("link_jobs.owner_active", {"torrent": ""}),
+    "POST /api/link-jobs/inspect": Probe("torrent_intake:inspect_file", {"torrent": ""}),
     "POST /api/link-jobs/playback": Probe(body=REQUEST, attached={"youtube_queue_enabled": lambda: True}),
     "GET /api/link-jobs/watch": Probe(path="/api/link-jobs/watch?queue_id=" + "0" * 12),
     "GET /api/link-jobs/thumbnail": Probe(
