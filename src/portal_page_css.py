@@ -518,7 +518,7 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .tracker-manager details{min-width:0}
 .tracker-manager details>summary{cursor:pointer;padding:6px 0}
 #magnetTrackerRows{max-height:420px;overflow:auto;overscroll-behavior:contain;grid-auto-rows:max-content}
-@media(max-width:760px){.tracker-row-actions button{min-height:44px;min-width:44px}}
+@media(max-width:760px){.tracker-row-actions button{min-height:44px;min-width:44px}.tracker-manager .row-tick{display:flex;align-items:center;justify-content:center;min-height:44px;min-width:44px}}
 .host-setting select{width:100%;min-height:40px}
 #homePanel .home-action{min-height:44px;flex-direction:row;align-items:center;gap:var(--sc-space-sm);padding:9px 10px;border-color:var(--line);background:transparent;transition:none}
 #homePanel .home-action:hover,#homePanel .home-action:active{transform:none}

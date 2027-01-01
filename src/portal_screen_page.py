@@ -693,11 +693,11 @@ _PANEL_HTML = r"""
     }
   };
 
-  // Jellyfin apps: asked for once each time this pane is opened, and again only while they are switched on.
+  // Jellyfin apps: asked for once each time this pane is opened and stays open, and again only while they are switched on.
   const tvForm=document.getElementById("tvCodeForm");
   if(tvForm){
     const tvCode=document.getElementById("tvCode"),tvMsg=document.getElementById("tvCodeMsg"),tvWaiting=document.getElementById("tvCodeWaiting");
-    const TV_EVERY=5000;let tvShown=false,tvTimer=0,tvAsking=false,tvSending=false;
+    const TV_EVERY=5000,TV_STAYS=400;let tvShown=false,tvTimer=0,tvAsking=false,tvSending=false;
     const askTvCodes=async()=>{
       clearTimeout(tvTimer);
       if(!tvShown||tvAsking)return;
@@ -714,7 +714,7 @@ _PANEL_HTML = r"""
       finally{tvAsking=false}
       if(tvShown&&!tvForm.hidden)tvTimer=setTimeout(askTvCodes,TV_EVERY);
     };
-    new IntersectionObserver(seen=>{tvShown=seen[seen.length-1].isIntersecting;void askTvCodes()}).observe(document.getElementById("screensPanel"));
+    new IntersectionObserver(seen=>{tvShown=seen[seen.length-1].isIntersecting;clearTimeout(tvTimer);if(tvShown)tvTimer=setTimeout(askTvCodes,TV_STAYS)}).observe(document.getElementById("screensPanel"));
     tvForm.addEventListener("submit",async event=>{
       event.preventDefault();
       if(tvSending)return;

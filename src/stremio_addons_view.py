@@ -33,7 +33,8 @@ function paintAddons(data){
     const test=document.createElement("button");test.type="button";test.className="tiny secondary";test.textContent="Test";
     test.title="Why use it: check that this addon's manifest answers right now. It does not run a search.";test.setAttribute("aria-label","Test "+addon.name);
     test.addEventListener("click",()=>changeAddon({action:"test",url:addon.url},""));
-    row.append(on,name,what,test,remove);list.append(row);
+    const tick=document.createElement("label");tick.className="row-tick";tick.append(on);  // the finger's target on a phone
+    row.append(tick,name,what,test,remove);list.append(row);
   }
   const listing=data.addons.filter(a=>a.on&&a.streams).length;
   $("addonState").textContent=listing?listing+(listing===1?" add-on that lists torrents is on.":" add-ons that list torrents are on."):"None that lists torrents is on.";
