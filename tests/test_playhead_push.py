@@ -489,3 +489,56 @@ def test_page_sends_seek_optimistically_and_releases_on_failure():
     assert 'if(!busy&&action==="seek")optimisticTransport(action,value);' in script
     rollback = script.split("function rollbackTransport(", 1)[1].split("function optimisticTransport(", 1)[0]
     assert "playheadHold=null;" in rollback and "if(!queueEdit)rollbackTransport();" in script
+
+
+@pytest.mark.parametrize("before,after", [
+    ({"session_id": "old"}, {"session_id": "new"}),
+    ({"receiver": "TV 1"}, {"receiver": "TV 2"}),
+    ({"external_app": "App 1"}, {"external_app": "App 2"}),
+    ({"session_id": None}, {"session_id": None}),
+    ({"duration": 601}, {"duration": 600}),
+])
+def test_drift_correction_never_crosses_timeline_identity(before, after):
+    _node(r"""
+const film={title:"Film",session_id:"s",receiver:"TV",state:"PLAYING",position:50,duration:600,rate:1};
+trackPlayhead({...film,...BEFORE});
+trackPlayhead({...film,position:50.7,...AFTER});
+assert.equal(shown(),50.7,"new timeline must paint the authoritative position immediately");
+""".replace("BEFORE", json.dumps(before)).replace("AFTER", json.dumps(after)))
+
+
+def test_drift_correction_never_holds_an_old_endpoint():
+    _node(r"""
+const film={title:"Film",session_id:"s",receiver:"TV",state:"PLAYING",position:600,duration:600,rate:1};
+trackPlayhead(film);
+assert.equal(frames.length,0);
+trackPlayhead({...film,position:599});
+assert.equal(shown(),599);
+assert.equal(frames.length,1,"a corrected endpoint must resume the timer");
+frame(600);
+assert.ok(Math.abs(shown()-599.6)<1e-6);
+""")
+
+
+def test_drift_correction_does_not_overshoot_a_known_end():
+    _node(r"""
+const film={title:"Film",session_id:"s",receiver:"TV",state:"PLAYING",position:599.9,duration:600,rate:1};
+trackPlayhead(film);
+trackPlayhead({...film,position:599.8});
+assert.equal(shown(),599.8);
+frame(200);
+assert.equal(shown(),600);
+assert.equal($("elapsed").textContent,"600.0");
+assert.equal(frames.length,0);
+""")
+
+
+def test_small_same_timeline_drift_still_glides():
+    _node(r"""
+const film={title:"Film",session_id:"s",receiver:"TV",state:"PLAYING",position:50,duration:600,rate:1};
+trackPlayhead(film);
+trackPlayhead({...film,position:50.7});
+assert.equal(shown(),50);
+frame(600);
+assert.ok(Math.abs(shown()-51.3)<1e-6);
+""")
