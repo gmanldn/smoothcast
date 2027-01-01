@@ -44,6 +44,7 @@ def main() -> int:
     import install_location
     import paths
     installed = install_location.default_directory("linux")
+    os.umask(0o077)  # as the unit does
     shutil.rmtree(installed, ignore_errors=True)
     installed.mkdir(parents=True)
     shutil.copytree(ROOT / "src", installed / "src")
@@ -54,6 +55,7 @@ def main() -> int:
             shutil.copytree(source, installed / extra)
         elif source.exists():
             shutil.copy(source, installed / extra)
+    subprocess.run(["chmod", "-R", "go-rwx", str(installed)], check=True)
     subprocess.run([sys.executable, "-m", "venv", "--system-site-packages", str(installed / ".venv")], check=True)
     os.chdir(installed)
     sys.path[:] = [str(installed / "setup"), str(installed / "src"), *(p for p in sys.path if "scripts/ci" not in p)]
