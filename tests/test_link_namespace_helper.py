@@ -96,7 +96,7 @@ def test_without_its_installed_rights_it_does_nothing(shipped):
         assert refusal(run(shipped, mode, TOOL, "--version")) == "not started with the installed file's own rights"
 
 
-@pytest.mark.skipif(not namespaces_work(), reason="this computer allows no user namespace")
+@pytest.mark.skipif(not namespaces_work(), reason="this Linux system allows no user namespace")
 @pytest.mark.parametrize("closing", ["", "<&-", ">&-", "2>&-"])
 def test_a_closed_standard_stream_is_refused(staged, closing):
     """With all three open the same call starts the launcher, so only the closed one can stop it."""
@@ -105,7 +105,7 @@ def test_a_closed_standard_stream_is_refused(staged, closing):
     assert done.returncode == (2 if closing else 0)
 
 
-@pytest.mark.skipif(not namespaces_work(), reason="this computer allows no user namespace")
+@pytest.mark.skipif(not namespaces_work(), reason="this Linux system allows no user namespace")
 def test_root_and_callers_in_another_namespace_are_refused(staged):
     binary, _ = staged
     for options, reason in ((["--map-root-user"], "run it as an ordinary user"),
@@ -115,7 +115,7 @@ def test_root_and_callers_in_another_namespace_are_refused(staged):
         assert refusal(done) == reason
 
 
-@pytest.mark.skipif(not namespaces_work(), reason="this computer allows no user namespace")
+@pytest.mark.skipif(not namespaces_work(), reason="this Linux system allows no user namespace")
 def test_the_launcher_gets_one_mapped_user_and_nothing_from_the_caller(staged, tmp_path):
     binary, scripts = staged
     secret = os.open(tmp_path, os.O_RDONLY)
@@ -138,7 +138,7 @@ def test_the_launcher_gets_one_mapped_user_and_nothing_from_the_caller(staged, t
     assert len(report["fds"]) == 5 and report["fds"][:3] == [0, 1, 2]
 
 
-@pytest.mark.skipif(not namespaces_work(), reason="this computer allows no user namespace")
+@pytest.mark.skipif(not namespaces_work(), reason="this Linux system allows no user namespace")
 def test_the_isolation_test_is_one_fixed_file_with_one_piece_of_data(staged):
     done = run(staged[0], "http", "isolation-test", '{"test": "peer"}')
     assert done.returncode == 0, done.stderr
@@ -147,7 +147,7 @@ def test_the_isolation_test_is_one_fixed_file_with_one_piece_of_data(staged):
                                                str(staged[1] / "link_isolation_test.py"), '{"test": "peer"}']
 
 
-@pytest.mark.skipif(not namespaces_work(), reason="this computer allows no user namespace")
+@pytest.mark.skipif(not namespaces_work(), reason="this Linux system allows no user namespace")
 def test_one_user_can_hold_only_so_many_runs(staged, tmp_path):
     import fcntl
     runs = tmp_path / "runs"
@@ -186,7 +186,7 @@ def test_runs_that_cannot_be_counted_are_refused(staged, tmp_path, change):
     assert not (tmp_path / "elsewhere").exists()
 
 
-@pytest.mark.skipif(not namespaces_work(), reason="this computer allows no user namespace")
+@pytest.mark.skipif(not namespaces_work(), reason="this Linux system allows no user namespace")
 def test_a_starting_folder_that_is_gone_is_refused(staged, tmp_path):
     gone = tmp_path / "gone"
     gone.mkdir()
@@ -195,7 +195,7 @@ def test_a_starting_folder_that_is_gone_is_refused(staged, tmp_path):
     assert refusal(done) == "no starting folder"
 
 
-@pytest.mark.skipif(not namespaces_work(), reason="this computer allows no user namespace")
+@pytest.mark.skipif(not namespaces_work(), reason="this Linux system allows no user namespace")
 @pytest.mark.parametrize("fault,reason", [
     ("mkdir", "cannot count the runs"), ("slot", "cannot count the runs"), ("flock", "cannot count the runs"),
     ("chdir", "cannot leave the starting folder"), ("close_range", "cannot close inherited files"), ("sigprocmask", "cannot reset signals"),
@@ -209,7 +209,7 @@ def test_a_failed_step_never_reaches_the_launcher(staged, fault, reason):
     assert refusal(run(staged[0], "peer", TOOL, env={"FAULT": fault})) == reason
 
 
-@pytest.mark.skipif(not namespaces_work(), reason="this computer allows no user namespace")
+@pytest.mark.skipif(not namespaces_work(), reason="this Linux system allows no user namespace")
 def test_a_namespace_that_was_not_really_made_is_noticed(staged):
     done = run(staged[0], "peer", TOOL, env={"FAULT": "unshare-lie"})
     assert done.returncode == 2 and not done.stdout

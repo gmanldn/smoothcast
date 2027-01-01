@@ -263,7 +263,7 @@ def test_a_killed_peer_launcher_leaves_no_folder_and_no_process(peer, tmp_path):
     if not all(shutil.which(name, path=search) for name in needed):
         pytest.skip("peer isolation tools are not installed")
     if subprocess.run(["unshare", "--user", "--map-root-user", "--net", "true"], capture_output=True).returncode:
-        pytest.skip("namespaces are not allowed here")
+        pytest.skip("this Linux system allows no user namespace")
     tools, temporary, stage = tmp_path / "bin", tmp_path / "t", tmp_path / "stage"
     for folder in (tools, temporary, stage):
         folder.mkdir()

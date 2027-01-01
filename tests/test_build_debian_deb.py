@@ -180,7 +180,7 @@ def test_refuses_a_malformed_source_sha(inputs):
         assemble(inputs, source_sha="not-a-sha")
 
 
-@pytest.mark.skipif(not Path("/usr/bin/cc").exists(), reason="needs a C compiler")
+@pytest.mark.skipif(not Path("/usr/bin/cc").exists(), reason="the C compiler cc is not installed")
 def test_only_ubuntu_packages_carry_the_one_setuid_helper(inputs, tmp_path, monkeypatch):
     """A synthetic Ubuntu build on any packaging host; only the distribution check is replaced."""
     from scripts.ci import build_debian_deb
