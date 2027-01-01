@@ -485,6 +485,13 @@ def test_the_last_seconds_are_known_from_the_file_when_nobody_told_the_length(re
     assert broken_off(registry, screen, at=32, length=0)["advance"] == "one"
 
 
+def test_a_look_that_converts_nothing_breaks_nothing_off(registry):
+    screen = make(registry)
+    play(registry, screen, item="one", follow=True)
+    registry.broke(None, 21.0)                                              # a HEAD request while the server was away
+    assert broken_off(registry, screen, at=300, length=600)["advance"] == "one"
+
+
 def test_an_older_conversion_that_breaks_off_says_nothing_about_the_film(registry):
     screen = make(registry)
     play(registry, screen, item="one", follow=True)

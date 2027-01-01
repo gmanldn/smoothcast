@@ -549,7 +549,7 @@ class ScreenRegistry:
         """The conversion broke off: *rest* seconds between tries to go on. *length* of the film, if nobody told it yet."""
         with self._lock:
             for screen in self._screens.values():
-                if screen.conversion is conversion:
+                if conversion is not None and screen.conversion is conversion:
                     screen.broke_off = rest
                     screen.duration = screen.duration or length
 
