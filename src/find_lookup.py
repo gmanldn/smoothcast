@@ -291,7 +291,7 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
     scope = runtime.scope(deadline=max(0.0, deadline - time.monotonic()))
     futures = {}
 
-    def submit(kind):
+    def submit(kind, query=name):
         slot = _KIND_SLOTS[kind]
         if cancelled() or scope.cancelled or not slot.acquire(blocking=False):
             return None
@@ -329,7 +329,7 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
             if kind == "film_exact":
                 found = _exact_film(name, observed_fetch, stopped)
             else:
-                found = external_identify.find_title_candidates(name, kind, observed_fetch, stopped)
+                found = external_identify.find_title_candidates(query, kind, observed_fetch, stopped)
             if stopped():
                 return [], "unavailable"
             status = ("partial" if failed else "searched") if succeeded else (
@@ -407,67 +407,25 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
                 break
         shows = found_by_kind.get("show", [])
         for alias in aliases:
-            def related_work(worker_scope, alias=alias):
-                def stopped():
-                    return worker_scope.cancelled or cancelled()
-
-                succeeded = failed = False
-
-                def observed_fetch(url):
-                    nonlocal succeeded, failed
-                    if stopped():
-                        failed = True
-                        return None
-                    valid = False
-                    try:
-                        result = fetch(url)
-                        valid = external_identify.valid_catalogue(url, result)
-                        return result if valid and not stopped() else None
-                    finally:
-                        succeeded = succeeded or valid
-                        failed = failed or not valid
-
-                related = external_identify.find_title_candidates(alias, "show", observed_fetch, stopped)
-                if stopped():
-                    return [], "unavailable"
-                return related, ("partial" if failed else "searched") if succeeded else (
-                    "unavailable" if failed else "not_searched")
-
-            # Related-title enrichment shares the same bounded TV lane and absolute
-            # deadline. It must never hold or erase already identified works.
-            slot = _KIND_SLOTS["show"]
+            future = submit("show", alias)
             outcome = None
-            if not cancelled() and not scope.cancelled and slot.acquire(blocking=False):
-                future = None
+            if future is not None:
                 try:
-                    future = runtime.submit("find_metadata", scope, related_work)
-                    if future is not None:
-                        future.add_done_callback(lambda _, slot=slot: slot.release())
-                        try:
-                            outcome = future.result(timeout=max(0.0, deadline - time.monotonic() - 0.05))
-                        except (TimeoutError, CancelledError):
-                            pass
-                finally:
-                    if future is None:
-                        slot.release()
+                    outcome = future.result(timeout=max(0.0, deadline - time.monotonic() - 0.05))
+                except (TimeoutError, CancelledError):
+                    pass
             if cancelled():
                 return []
-            if outcome is None or scope.cancelled:
-                related, status = [], "unavailable"
-            else:
-                related, status = outcome
+            related, status = outcome if outcome is not None and not scope.cancelled else ([], "unavailable")
             for show in related:
                 if any(_book_supports_show_alias(book, show, alias)
                        for book in found_by_kind.get("book", [])):
-                    show = {**show, "query_match": True}
-                    shows.append(show)
+                    shows.append({**show, "query_match": True})
             previous = coverage.get("show")
-            if status != "searched" and previous == "searched":
+            if previous == "searched" and status != "searched":
                 coverage["show"] = "partial"
-            elif status in ("searched", "partial") and previous in ("unavailable", "not_searched"):
-                coverage["show"] = "partial"
-            elif status == "unavailable" and previous == "not_searched":
-                coverage["show"] = "unavailable"
+            elif previous in ("unavailable", "not_searched"):
+                coverage["show"] = "partial" if status in ("searched", "partial") else "unavailable"
         found_by_kind["show"] = shows[:LIVE_LIMIT]
         rows = [row for kind in _FIND_KINDS for row in found_by_kind.get(kind, [])]
         return MetadataMatches(rows, coverage)
