@@ -7,7 +7,7 @@ server never holds up or changes what the room itself finds.
 PANEL = r"""
 <section id="mediaServersPanel" class="preference-map" hidden aria-labelledby="mediaServersHeading">
 <h4 id="mediaServersHeading">Jellyfin, Emby or Plex server in this home</h4>
-<p>Optional. Connect a server you already run, and everyone in the room can pick its films, and play them on the room's screens, or on a TV app signed in to a Jellyfin or Emby server. The place where a film stopped goes back to your server. Guests see everything the account you use here can see, and where it stopped watching. The sign-in stays on this computer and is never shown again; your password is not kept.</p>
+<p>Optional. Connect a server you already run, and everyone in the room can pick its films, and play them on the room's screens, or on a TV app signed in to a Jellyfin or Emby server. The place where a film stopped goes back to your server. Guests see everything the account you use here can see, and where it stopped watching. The sign-in stays on this computer and is never shown again; your password is not kept. SmoothCast talks to the server unencrypted, so other devices on your network could read the sign-in on its way: use a network you trust, and a password you use nowhere else.</p>
 <ul id="mediaServersList" class="find-list" aria-label="Connected media servers"></ul>
 <form id="mediaServersForm" class="queue-actions">
 <select id="mediaServersKind" aria-label="Kind of server" title="Why use it: Plex is signed in to with a token instead of a name and password."><option value="">Jellyfin or Emby</option><option value="plex">Plex</option></select>
