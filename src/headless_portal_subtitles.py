@@ -16,6 +16,7 @@ class HeadlessSubtitlesMixin:
     """Picker status and the commands that restart the cast with another choice."""
 
     _speech: subtitle_engine.SpeechEngine | None = None
+    _auto_tried: tuple[str, int] | None = None  # the last cast offered an automatic transcript
 
     @property
     def speech(self) -> subtitle_engine.SpeechEngine:
