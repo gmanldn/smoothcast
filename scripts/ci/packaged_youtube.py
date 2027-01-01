@@ -96,7 +96,7 @@ class Stand:
     """The stand-in for YouTube and the two files that lead to it, for as long as it is open."""
 
     def __init__(self, work: Path):
-        self.folder, self.process = work / "fixture", None
+        self.work, self.folder, self.process = work, work / "fixture", None
         self.kept = {path: work / name for path, name in (
             (Path("/etc/hosts"), "hosts"), (RESOLVER, "resolv.conf"), (CERTIFICATES, "cacert.pem"))}
 
