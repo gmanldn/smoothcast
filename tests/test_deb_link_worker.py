@@ -113,6 +113,23 @@ UBUNTU = ("ubuntu-26.04", "ubuntu-24.04")
 SWARM = {"expected_sha256": "c" * 64, "actual_sha256": "c" * 64, "queue_ready": True, "peer_payload_bytes": 9}
 
 
+@pytest.fixture(autouse=True)
+def unattended(monkeypatch):
+    """Two downloads that nobody set up; a test may change them."""
+    found = {"downloads": [dict(SWARM), dict(SWARM)]}
+    monkeypatch.setattr(worker.unattended_swarm, "installed_package", lambda _app, _work: found)
+    return found
+
+
+@pytest.mark.parametrize("target", UBUNTU)
+@pytest.mark.parametrize("downloads", [[], [SWARM], [SWARM, {**SWARM, "actual_sha256": "d" * 64}],
+                                       [{**SWARM, "peer_payload_bytes": 0}, SWARM], None])
+def test_a_package_that_needs_setup_never_satisfies_the_release_gate(ubuntu, unattended, target, downloads):
+    unattended["downloads"] = downloads
+    with pytest.raises(Refused, match="without setup"):
+        gate.require_target(ubuntu[0](target), target, "a" * 40, "b" * 64)
+
+
 @pytest.fixture
 def ubuntu(tmp_path, monkeypatch):
     """A simulated Ubuntu: the package's helper qualifies; without its rights Ubuntu's limit is back."""

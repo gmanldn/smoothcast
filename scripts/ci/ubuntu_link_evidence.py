@@ -21,6 +21,14 @@ REQUIRED_STEPS = ("tools_come_with_the_package", "files_are_root_owned", "http_w
                   "authorised_swarm_acquisition", *(f"swarm_{case}" for case in CASES), "unattended_downloads", "without_tools")
 
 
+def _downloaded(swarm: object) -> bool:
+    """The exact film came from our seeder into Up Next."""
+    expected = swarm.get("expected_sha256") if isinstance(swarm, dict) else None
+    return (isinstance(swarm, dict) and isinstance(expected, str) and re.fullmatch(r"[0-9a-f]{64}", expected) is not None
+            and swarm.get("actual_sha256") == expected and swarm.get("queue_ready") is True
+            and type(swarm.get("peer_payload_bytes")) is int and swarm["peer_payload_bytes"] > 0)
+
+
 def require_target(report: dict, target: str, sha: str, digest: str) -> None:
     label = f"{target} link worker"
     ri._bound(report, label, schema="smoothcast-deb-link-worker/1", target=target,
@@ -45,12 +53,12 @@ def require_target(report: dict, target: str, sha: str, digest: str) -> None:
             raise ri.Refused(f"{label}: {mode} missing or failed isolation checks")
         if not isinstance(through, dict) or any(through.get(engine) != "executable" for engine in engines):
             raise ri.Refused(f"{label}: {mode} required engine missing")
-    swarm = report.get("swarm")
-    expected = swarm.get("expected_sha256") if isinstance(swarm, dict) else None
-    if (not isinstance(expected, str) or re.fullmatch(r"[0-9a-f]{64}", expected) is None
-            or swarm.get("actual_sha256") != expected or swarm.get("queue_ready") is not True
-            or type(swarm.get("peer_payload_bytes")) is not int or swarm["peer_payload_bytes"] <= 0):
+    if not _downloaded(report.get("swarm")):
         raise ri.Refused(f"{label}: no verified controlled-swarm queue completion")
+    alone = report.get("unattended")
+    downloads = alone.get("downloads") if isinstance(alone, dict) else None
+    if not isinstance(downloads, list) or len(downloads) != 2 or not all(map(_downloaded, downloads)):
+        raise ri.Refused(f"{label}: no download without setup, or none after a restart")
     cases = report.get("swarm_cases")
     for case in CASES:
         if wrong := problems(case, cases.get(case) if isinstance(cases, dict) else None):

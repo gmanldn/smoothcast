@@ -34,6 +34,10 @@ GONE = ("aria2", "slirp4netns", "bubblewrap")
 NAMES = ("aria2c", "slirp4netns", "bwrap")
 
 
+def step(text: str) -> None:
+    print(time.strftime("%H:%M:%S ") + text, flush=True)
+
+
 class Unattended(App):
     """The app as a person has it: not in test mode, and without a word about downloads."""
 
@@ -217,13 +221,17 @@ def source_install(base: Path, commit: str, work: Path) -> dict:
     seeder = work / "seeder"  # the apps must not find the seeder's own copy
     receipt: dict = {"commit": commit}
     with Swarm(work, first, str(seeder)) as swarm, Source(work, swarm, commit) as host:
+        step("install the older build")
         host.install(base)
         command("sudo", "dpkg", "--remove", "--force-depends", *GONE)
         need(not [name for name in NAMES if shutil.which(name)], "a program is still installed")
+        step("start the older build")
         host.start()
         receipt["before"] = {"build": host.build(), "offered": host.room.state().get("link_capabilities")}
         need(receipt["before"]["offered"].get("magnet") is not True, "the old build needs no repair")
+        step("let it update itself")
         receipt["updater"] = host.update().splitlines()[-12:]
+        step("wait for downloads, then download")
         host.download("after the update")
         receipt["downloads"], ours = host.receipts, host.copies()
         need(sorted(ours) == sorted(NAMES), f"our programs are {sorted(ours)}")
@@ -231,14 +239,17 @@ def source_install(base: Path, commit: str, work: Path) -> dict:
         swarm.__exit__()
         with Swarm(work, second, str(seeder)) as host.swarm:
             host.start()
+            step("restarted: download again")
             host.download("after a restart")
             need(host.build() == commit and host.copies() == ours, "a restart fetched the programs again")
             host.stop()
+            step("remove one program")
             # It repairs itself: one program is gone.
             Path(ours["slirp4netns"][0]).unlink()
             host.start()
             receipt["repaired_after_seconds"] = host.ready()
             host.stop()
+        step("take nft away")
         # And it never pretends: without nft there is no isolation.
         nft = shutil.which("nft", path="/usr/sbin:/usr/bin:/sbin") or ""
         need(nft, "nft is not installed")
