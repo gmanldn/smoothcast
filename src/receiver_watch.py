@@ -141,6 +141,7 @@ class ReceiverWatch(HeldEndMixin):
         self._idle_since_arm = (self._baseline is None
                                 or self._baseline[0] not in playback_state.PLAYING_STATES)
         self._ours: str | None = None  # our media's content id, once it plays
+        self._confirmed_ours_state: str | None = None  # probe cadence follows exact content, not unrelated reports
         self._expected_content: str | None = None
         self._recovery_sample: RecoveryEvidence | None = None
         self._recovery_identity_seen = None
@@ -150,6 +151,7 @@ class ReceiverWatch(HeldEndMixin):
         self._confirmed_receiver_session: str | None = None
         self._misses = 0
         self._no_media: tuple[float, int] | None = None  # (since, answers) while our app has no media
+        self._no_media_stamp: object = None
         self._standby: bool | None = None
         self._active_input: bool | None = None
 
@@ -161,8 +163,8 @@ class ReceiverWatch(HeldEndMixin):
     def playing_ours(self) -> bool:
         """Our exact stream was last reported playing or buffering, or has just gone missing."""
         return (self._item is not None and self._require_content and bool(self._ours)
-                and self._last is not None
-                and (self._last[0] in ("PLAYING", "BUFFERING") or self._no_media is not None))
+                and (self._confirmed_ours_state in ("PLAYING", "BUFFERING")
+                     or self._no_media is not None))
 
     def arm(self, item: str, *, generation: int | None = None,
             require_content_identity: bool = False) -> None:
@@ -217,6 +219,7 @@ class ReceiverWatch(HeldEndMixin):
             if (armed and event is None and self._require_content and self._ours
                     and isinstance(info, dict) and info.get("content_id") == self._ours
                     and state in playback_state.PLAYING_STATES):
+                self._confirmed_ours_state = state
                 app, session = info.get("app_id"), info.get("receiver_session_id")
                 if self._confirmed_receiver_app is None and isinstance(app, str) and app:
                     self._confirmed_receiver_app = app
@@ -286,6 +289,7 @@ class ReceiverWatch(HeldEndMixin):
         if self._require_content and self._expected_content is None:
             return None  # preparing, not yet authorised to attribute receiver outcomes
         if state == "OFFLINE":
+            self._no_media = self._no_media_stamp = None
             if self._require_content and self._ours is None:
                 return None  # the LOAD confirmation owns initial connection failure
             self._misses += 1
@@ -306,7 +310,7 @@ class ReceiverWatch(HeldEndMixin):
                     return WatchEvent(LOST, item, "The TV is no longer playing this.", allow_recovery=False)
             return None  # an otherwise partial payload proves neither life nor an outcome
         self._misses = 0
-        self._no_media = None
+        self._no_media = self._no_media_stamp = None
         content = str((info or {}).get("content_id") or "")
         if self._ours is None:
             if self._require_content:
@@ -399,8 +403,15 @@ class ReceiverWatch(HeldEndMixin):
         A TV says IDLE once, when the film ends. If that one message is lost, this is all
         it ever says again. A single empty answer can also come while it plays (#9599),
         so only a run of them over ``NO_MEDIA_S`` counts."""
-        if not info.get("app_id") or info.get("content_id"):
+        if info.get("content_id"):
+            self._no_media = self._no_media_stamp = None
             return False
+        if not info.get("app_id") or info.get("media_absent") is False:
+            return False  # app-only refresh is not a media reply
+        stamp = info.get("status_stamp")
+        if stamp is not None and stamp == self._no_media_stamp:
+            return False  # replaying one empty response is not a new answer
+        self._no_media_stamp = stamp
         now = self._clock()
         since, answers = self._no_media or (now, 0)
         self._no_media = (since, answers + 1)

@@ -1752,3 +1752,25 @@ def test_status_updates_within_one_clock_tick_are_both_published():
         assert backend.info("Living Room")["player_state"] == "PLAYING"
     finally:
         backend.close()
+
+
+def test_empty_media_reply_is_distinct_from_receiver_only_refresh():
+    cast, _controller, reply = _real_media_cast()
+    backend, _ = discovered_backend([cast])
+    try:
+        backend.scan(timeout=0)
+        reply(_PAUSED_EPISODE)
+        reply()
+        empty = backend.info("Living Room")
+        assert empty["player_state"] == "UNKNOWN" and empty["media_absent"] is True
+        assert isinstance(empty["status_stamp"], float)
+        cast.status_listener.new_cast_status(cast.status)
+        app_only = backend.info("Living Room")
+        assert app_only["player_state"] == "UNKNOWN" and app_only["media_absent"] is False
+        assert "status_stamp" not in app_only
+        reply()
+        assert backend.info("Living Room")["media_absent"] is True
+        reply(_PAUSED_EPISODE)
+        assert backend.info("Living Room")["player_state"] == "PAUSED"
+    finally:
+        backend.close()

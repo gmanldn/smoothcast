@@ -235,7 +235,9 @@ def open_twice_and_quit(program: Path) -> str:
         need(b"SmoothCast" in page(sandbox.portal_port), "the page stopped answering after the second start")
 
         quit_app(service, endpoint)
-        need(wait(lambda: not running(program, sandbox, service), QUIT_WAIT), "the app is still running after it was quit")
+        # Twice: a helper started while the first look was under way is not in that look's list.
+        need(wait(lambda: not running(program, sandbox, service) and not running(program, sandbox, service), QUIT_WAIT),
+             "the app is still running after it was quit")
         need(not endpoint.exists() and not page(sandbox.portal_port), "the app left its address behind")
         return address
     finally:

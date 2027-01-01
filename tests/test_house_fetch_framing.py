@@ -217,3 +217,83 @@ def test_fresh_legacy_partial_can_resume_without_digest(tmp_path):
     hf.house_verify.note(part, Reply(206, {}))
     assert not hf.house_verify.marker(part).exists()
     assert part.read_bytes() == b"abc"
+
+
+def _film(tmp_path):
+    """A film, its key, and the same film damaged where the sampled key does not look."""
+    data = bytes(range(256)) * (5 * fingerprint.CHUNK // 256)
+    at = fingerprint.CHUNK * 3 // 2
+    damaged = data[:at] + b"\xff\x00" * 8 + data[at + 16:]
+    source = tmp_path / "source"
+    source.write_bytes(damaged)
+    key = fingerprint.quick_hash(source)
+    source.write_bytes(data)
+    assert damaged != data and fingerprint.quick_hash(source) == key
+    return data, damaged, key
+
+
+def _proof(data):
+    import hashlib
+    return Connection(Reply(200, {"X-SmoothCast-SHA256": hashlib.sha256(data).hexdigest()}))
+
+
+@pytest.mark.parametrize("case", ["exact", "damaged", "offline"])
+def test_a_complete_partial_is_published_only_once_every_byte_is_confirmed(tmp_path, case):
+    """Recovery without sending the film again still checks the whole of it (#7944, #10109)."""
+    data, damaged, key = _film(tmp_path)
+    final = hf.cache_path(tmp_path, key, ".mkv")
+    part = final.with_name(final.name + ".part")
+    part.write_bytes(damaged if case == "damaged" else data)
+    marker = hf.house_verify.marker(part)
+    marker.touch()
+    asked = []
+
+    def connect(*args, **kwargs):
+        if case == "offline":
+            raise OSError("fixture peer offline")
+        conn = _proof(data)
+        conn.request = lambda method, *a, **kw: asked.append(method)
+        return conn
+
+    def fetch():
+        return hf.fetch("http://127.0.0.1:80/", key, tmp_path, suffix=".mkv", min_free=0, connect=connect)
+
+    if case == "exact":
+        assert fetch() == final and final.read_bytes() == data
+        assert not part.exists() and not marker.exists()
+    elif case == "damaged":
+        with pytest.raises(hf.FetchError, match="damaged"):
+            fetch()
+        assert not final.exists() and not part.exists() and not marker.exists()
+    else:
+        with pytest.raises(hf.Interrupted):
+            fetch()
+        assert not final.exists() and part.read_bytes() == data and marker.exists()
+    assert asked == ([] if case == "offline" else ["HEAD"])     # the film itself is never sent again
+
+
+def test_forgetting_an_upload_during_a_copy_does_not_skip_the_whole_file_check(tmp_path):
+    """Deleting the same film's old upload must not let a damaged copy through (#10109)."""
+    from types import SimpleNamespace
+
+    import mesh_cache_forget
+
+    data, damaged, key = _film(tmp_path)
+    cache = tmp_path / "house"
+    final = hf.cache_path(cache, key, ".mkv")
+    part = final.with_name(final.name + ".part")
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache))
+    film = Connection(Reply(200, {"Content-Length": str(len(data)), "X-SmoothCast-Digest": "sha256"},
+                            [damaged[at:at + hf.CHUNK] for at in range(0, len(damaged), hf.CHUNK)]))
+    connections = iter([film, _proof(data)])
+    forgotten = []
+
+    def progress(have, total):
+        if not forgotten:
+            forgotten.append(mesh_cache_forget.forget(server, key))
+
+    with pytest.raises(hf.FetchError, match="damaged"):
+        hf.fetch("http://127.0.0.1:80/", key, cache, suffix=".mkv", min_free=0, progress=progress,
+                 connect=lambda *a, **kw: next(connections))
+    assert forgotten == [0]
+    assert not final.exists() and not part.exists()

@@ -35,6 +35,23 @@ class SubtitleEncodingTests(unittest.TestCase):
                 self.assertEqual(output.decode("utf-8"), CAPTION)
                 self.assertEqual(detected, codec)
 
+    def test_one_damaged_letter_does_not_cost_the_film_its_subtitles(self):
+        text = "1\n00:00:00,000 --> 00:00:01,000\n" + "Привет, как дела сегодня?\n" * 5
+        whole = text.encode("utf-8")
+        cut = whole.replace("дела".encode(), "дела".encode()[:-1], 1)
+        for raw in (cut, b"\xef\xbb\xbf" + cut):
+            output, _codec = subtitle_encoding.decode_srt(raw)
+            self.assertEqual(output.decode("utf-8"), text.replace("дела", "дел\ufffd", 1))
+        for other in ("cp1251", "koi8_r", "cp866"):           # these stay what they are
+            self.assertEqual(subtitle_encoding.decode_srt(text.encode(other)), (whole, other))
+        with self.assertRaises(subtitle_encoding.SubtitleEncodingError):        # too much is damaged to trust any of it
+            subtitle_encoding.decode_srt(whole.replace("дела".encode(), "дела".encode()[:-1]))
+
+    def test_the_end_mark_of_dos_programs_is_not_part_of_the_words(self):
+        for end in (b"\x1a", b"\0\0", b"\r\n\x1a\x1a"):
+            output, _codec = subtitle_encoding.decode_srt(CAPTION.encode("utf-8") + end)
+            self.assertEqual(output.decode("utf-8").rstrip(), CAPTION.rstrip())
+
     def test_legacy_windows_1252_preserves_accents(self):
         output, detected = subtitle_encoding.decode_srt(CAPTION.encode("cp1252"))
         self.assertEqual(detected, "cp1252")

@@ -606,6 +606,7 @@ py-modules = [
     "portal_local_tracks",
     "portal_loopback",
     "portal_media",
+    "portal_media_clock",
     "portal_media_kind_label_js",
     "portal_media_servers",
     "portal_media_servers_js",

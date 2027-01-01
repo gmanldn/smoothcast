@@ -730,3 +730,55 @@ def test_owned_cover_worker_uses_shared_knowledge(tmp_path, monkeypatch):
     enabled[0] = False
     run()
     assert calls == [(FILM, "provider", knowledge, False), (FILM, "provider", knowledge, True)]
+
+
+@pytest.mark.parametrize("default", ["empty", "unrelated", "truncated", "conflict", "unavailable"])
+def test_great_race_bare_art_only_retries_complete_storefront_miss(default):
+    query = ("programme", "the great race", 0, 0)
+    movie = {**row(), "trackName": "The Great Race", "releaseDate": "1965-07-01"}
+    unrelated = {**movie, "trackName": "Another film"}
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if "tvmaze.com" in url:
+            return []
+        if "country=GB" in url:
+            return {"results": [movie]}
+        return {"empty": {"results": []}, "unrelated": {"results": [unrelated]},
+                "truncated": {"results": [unrelated] * 50},
+                "conflict": {"results": [movie, {**movie, "releaseDate": "2000-01-01"}]},
+                "unavailable": None}[default]
+
+    result = art.catalogue_url(query, fetch, lambda: False)
+    retry = default in {"empty", "unrelated"}
+    assert result == (CANON if retry else None)
+    assert len(calls) == (3 if retry else 2)
+    assert any("country=GB" in url for url in calls) is retry
+
+
+@pytest.mark.parametrize("outcome", ["success", "missing", "cancelled"])
+def test_failed_known_art_requalifies_without_bypassing_cancellation(tmp_path, monkeypatch, outcome):
+    from external_metadata_cache import MetadataCache
+
+    query = ("film", "the great race", 1965, 0)
+    db = MetadataCache(tmp_path / "metadata.sqlite3")
+    assert db.put(query, {"kind": "film", "title": "The Great Race", "year": 1965,
+                          "provider": "Apple", "provider_id": 123, "confidence": 0.99,
+                          "match_basis": "exact_title_year_unique", "artwork": APPLE})
+    calls, stopped = [], []
+    recovered = pc.Art(JPEG, "image/jpeg")
+
+    def resolve(q, provider, cancelled, **kwargs):
+        calls.append((q, kwargs))
+        if kwargs:
+            if outcome == "cancelled":
+                stopped.append(True)
+            return recovered if outcome == "success" else None
+        assert not cancelled()
+        return recovered
+
+    monkeypatch.setattr(art, "resolve", resolve)
+    result = art.resolve_with_knowledge(query, None, lambda: bool(stopped), db)
+    assert result == (None if outcome == "cancelled" else recovered)
+    assert calls == [(query, {"known_url": CANON})] + ([(query, {})] if outcome == "missing" else [])

@@ -17,6 +17,7 @@ import time
 
 import guest_messages
 import portal_media
+import portal_media_clock
 import portal_local_route
 import process_priority
 
@@ -95,7 +96,8 @@ def command(ffmpeg: str, source: Path, target: Path, kind: str, max_bytes: int, 
                      "-c:a", "aac", "-ac", "2", "-b:a", "160k"]
         else:
             args += ["-c:a", "aac", "-ac", "2", "-b:a", "192k"]
-    return args + ["-fs", str(max_bytes), "-movflags", "+faststart", "-f", "mp4", str(target)]
+    return args + ["-fs", str(max_bytes), "-movflags", "+faststart", "-f", "mp4", str(target),
+                   *(portal_media_clock.WHOLE_SOUND if kind == "video" and portal_media_clock.no_index(source) else [])]
 
 
 def _generation(path: Path) -> str:

@@ -25,7 +25,7 @@ import cache_privacy
 import error_log
 import fingerprint
 import task_runtime
-from mesh_cache_forget import cache_dir_for, forget, sweep, unremember  # noqa: F401
+from mesh_cache_forget import cache_dir_for, clear_leftovers, forget, staging, sweep, unremember  # noqa: F401
 from store import promote_file
 
 _LOG = logging.getLogger(__name__)
@@ -60,30 +60,30 @@ def store(path: Path, directory: Path, limit_bytes: int, *,
                 return "present"
             stale = dest.stat().st_size  # a damaged copy is replaced, not trusted
         cache_privacy.ensure_private_directory(directory)
+        clear_leftovers(directory)  # they would count against the limit below
         if size <= 0 or _held_bytes(directory) - stale + size > limit_bytes:
             return "full"
-        part = dest.with_name(dest.name + ".part")
-        part.unlink(missing_ok=True)
-        try:
+        with staging(dest) as part:
             try:
-                if link:
-                    os.link(path, part)
-            except OSError:
-                link = False
-            if not link:
-                if disk_usage(directory).free < size + house_fetch.MIN_FREE_BYTES:
-                    return "full"
-                with open(path, "rb") as source, open(part, "wb") as target:
-                    os.chmod(part, 0o600)
-                    while chunk := source.read(COPY_CHUNK):
-                        target.write(chunk)
-            if part.stat().st_size != size or fingerprint.quick_hash(part) != key:
-                part.unlink(missing_ok=True)
-                return "unavailable"
-        except BaseException:  # noqa: BLE001 - clean up the partial, then re-raise unchanged
-            part.unlink(missing_ok=True)  # eviction skips .part files: never orphan one (#5935)
-            raise
-        promote_file(part, dest)
+                try:
+                    if link:
+                        os.link(path, part)
+                except OSError:
+                    link = False
+                if not link:
+                    if disk_usage(directory).free < size + house_fetch.MIN_FREE_BYTES:
+                        return "full"
+                    with open(path, "rb") as source, open(part, "wb") as target:
+                        os.chmod(part, 0o600)
+                        while chunk := source.read(COPY_CHUNK):
+                            target.write(chunk)
+                if part.stat().st_size != size or fingerprint.quick_hash(part) != key:
+                    part.unlink(missing_ok=True)
+                    return "unavailable"
+            except BaseException:  # noqa: BLE001 - clean up the partial, then re-raise unchanged
+                part.unlink(missing_ok=True)  # eviction skips .part files: never orphan one (#5935)
+                raise
+            promote_file(part, dest)
         return "cached"
     except (OSError, house_fetch.FetchError):
         return "unavailable"
