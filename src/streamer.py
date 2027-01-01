@@ -2986,9 +2986,9 @@ class Session:
                 # input (arriving upload, browser ranges) may simply have starved
                 # the encoder, which says nothing about the GPU (#2347).
                 # Only a hang speaks against the chip. An encoder that stops by itself
-                # could not convert this film; the next one may be fine (#10715).
-                self._vaapi_stalled = own_file and exit_code is None
-                # A chip that reads nothing and then hangs is no use for this film either.
+                # could not convert this film; the next one may be fine (#10715). While
+                # the processor decodes, silence may just mean that it is slow.
+                self._vaapi_stalled = own_file and exit_code is None and not software_decode
                 self._vaapi_refused_film = (own_file and not retry_decode
                                             and (exit_code is not None or software_decode))
                 try:
@@ -3009,8 +3009,8 @@ class Session:
                         picture_enhancement_filters=picture_enhancement_filters,
                         cancel=cancel,
                     )
-                finally:
-                    self._software_decode = False
+                finally:  # a retry that fails must not leave its verdict for the next film
+                    self._software_decode = self._vaapi_stalled = self._vaapi_refused_film = False
                 return
             raise errors.coded(StreamError(
                 "the encoder failed to produce a stream within "

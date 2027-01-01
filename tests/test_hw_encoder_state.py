@@ -280,7 +280,9 @@ class StartupBehaviourTests(unittest.TestCase):
                 session, popen, wait, error = self.run_start(root, [False, True], exit_code=1)
             self.assertIsNone(error)
             self.assertFalse((root / hw.STATE_NAME).exists())
+            self.assertIn("libx264", popen.call_args_list[1].args[0])
             self.assertFalse(hw.film_refused(root / "movie.mp4"))
+            self.assertFalse(hw.decoder_refused(root / "movie.mp4"))
 
     def test_a_copied_picture_says_nothing_about_the_chip(self):
         # With SMOOTHCAST_HLS_COPY=1 plain H.264 is not converted, so the chip is never used.
@@ -294,6 +296,7 @@ class StartupBehaviourTests(unittest.TestCase):
                 self.assertTrue(session.video_copied)
                 self.assertFalse((root / hw.STATE_NAME).exists())
                 self.assertFalse(hw.film_refused(root / "movie.mp4"))
+                self.assertFalse(hw.decoder_refused(root / "movie.mp4"))
 
     def assert_chip_only_encodes(self, argv):
         self.assertIn("h264_vaapi", argv)
@@ -317,14 +320,16 @@ class StartupBehaviourTests(unittest.TestCase):
             self.assertIn("libx264", popen.call_args_list[0].args[0])
             self.assertIn("this film", session._hardware_fallback_reason)
 
-    def test_a_chip_that_hangs_while_it_only_encodes_is_recorded(self):
+    def test_silence_while_the_processor_reads_is_not_held_against_the_chip(self):
+        # A slow processor can need longer than the window, for example after a seek.
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             session, popen, wait, error = self.run_start(root, [False, False, True], exit_code=(218, None, None))
             self.assertIsNone(error)
             self.assertIn("libx264", popen.call_args_list[2].args[0])
             self.assertEqual([c.args[0] for c in wait.call_args_list], [15, 15, 30])
-            self.assertTrue(hw.is_known_bad(root / hw.STATE_NAME, KEY))
+            self.assertFalse((root / hw.STATE_NAME).exists())
+            self.assertTrue(hw.film_refused(root / "movie.mp4"))   # no second wait for this film
 
     def test_a_hang_goes_straight_to_software(self):
         with tempfile.TemporaryDirectory() as work:
@@ -344,9 +349,15 @@ class StartupBehaviourTests(unittest.TestCase):
 
     def test_a_failed_film_leaves_no_flag_for_the_next_one(self):
         with tempfile.TemporaryDirectory() as work:
-            session, popen, wait, error = self.run_start(Path(work), [False, False, False], exit_code=1)
+            # The second attempt itself breaks off, as a cancel or a server failure does.
+            session, popen, wait, error = self.run_start(
+                Path(work), [False, streamer.StreamError("cancelled")], exit_code=1)
             self.assertIsNotNone(error)
             self.assertFalse(session._software_decode)
+            for exit_code in (None, 1):   # every attempt fails, by a hang or by an exit
+                session, popen, wait, error = self.run_start(Path(work), [False, False, False], exit_code=exit_code)
+                self.assertIsNotNone(error)
+                self.assertFalse(session._software_decode or session._vaapi_stalled or session._vaapi_refused_film)
 
     def test_filters_when_the_processor_reads_and_the_chip_encodes(self):
         def chain(**options):
