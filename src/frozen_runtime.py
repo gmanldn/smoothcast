@@ -90,6 +90,40 @@ def bundled_ytdlp() -> str | None:
     return str(program) if program.is_file() and os.access(program, os.X_OK) else None
 
 
+def packaged_launcher() -> str:
+    """The Windows package's own launcher program, which needs no Python; else empty (#10727)."""
+    if sys.platform != "win32" or not is_frozen():
+        return ""
+    program = install_root() / "link-sandbox.exe"
+    return str(program) if program.is_file() else ""
+
+
+def magnets_unsupported() -> str:
+    """Name of a system whose bundled launcher, if any, cannot do BitTorrent, or empty on Linux."""
+    return unsupported_platform() or ("Windows" if packaged_launcher() else "")
+
+
+def unsupported_platform() -> str:
+    """Name of a system with no bundled launcher at all, or empty on Linux."""
+    if sys.platform.startswith("linux") or packaged_launcher():
+        return ""
+    if sys.platform.startswith(("win", "cygwin")):
+        return "Windows"
+    return "macOS" if sys.platform == "darwin" else "this system"
+
+
+def prepare_launcher(program: str) -> tuple[bool, str]:
+    """The program's own one-time setup: (True, its path), or (False, why not)."""
+    import subprocess
+    try:
+        done = subprocess.run([program, "--prepare"], stdin=subprocess.DEVNULL, capture_output=True, timeout=150, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"could not prepare the launcher: {type(exc).__name__}"
+    if done.returncode:
+        return False, "could not prepare the launcher: " + done.stderr.decode("utf-8", "replace").strip()[-300:]
+    return True, program
+
+
 def companion_executable() -> Path:
     """Return the shipped console-enabled executable; required for CATT JSON.
 
