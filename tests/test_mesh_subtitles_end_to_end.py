@@ -5,6 +5,7 @@ makes beside playback is held back until the film is on the TV, then let through
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -71,3 +72,39 @@ def test_the_subtitles_can_be_chosen_once_the_copy_is_here(film):
                               and now["selected_subtitle_track"] != "" and now["position"] > 0,
                               "it did not go on playing", 30)
         assert play.state(cluster)["last_error"] == ""
+
+
+@pytest.fixture(scope="module")
+def picture_film(tmp_path_factory) -> Path:
+    """A film with DVD picture subtitles."""
+    directory = tmp_path_factory.mktemp("pictures")
+    name = "h264_dvd_bitmap_subs.mkv"
+    entry, = play.corpus_maker.generate(directory, only={name})["files"]
+    if not entry["generated"]:
+        pytest.skip(f"media fixture unavailable: FFmpeg could not make the film: {entry['reason']}")
+    path = directory / f"{play.TITLE}.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-stream_loop", "-1", "-i", str(directory / name), "-map", "0",
+                    "-c", "copy", "-t", str(play.SECONDS), str(path)], check=True, timeout=60)
+    assert path.stat().st_size > 2 * play.STALL_AT
+    return path
+
+
+def test_picture_subtitles_are_there_from_the_start_when_the_setting_asks(picture_film):
+    with mesh_cluster.Cluster(2, seed=SEED, deferred=(0,)) as cluster:
+        config = cluster.nodes[0].sandbox.root / "config" / mesh_cluster.e2e.paths.APP_DIR / "config.json"
+        config.write_text(json.dumps({**json.loads(config.read_text("utf-8")), "subs": "embedded"}), encoding="utf-8")
+        cluster.start(0)
+        play.start(cluster, picture_film)
+        play.playing(cluster, play.cast(cluster))
+        drawn = encoder(cluster)
+        assert "[0:s:0]" in drawn and "overlay=" in drawn
+        now = play.state(cluster)
+        assert now["subtitle_info"]["state"] == "on" and play.loads(cluster) == 1
+        assert not list(cluster.nodes[0].sandbox.root.glob("cache/*/house/*.mkv")), "this computer had its own copy"
+
+        reading = play.decoder(cluster)
+        cluster.nodes[0].client.action("subtitle_track", track_id="off")
+        mesh_cluster.wait_for(lambda: play.loads(cluster) == 2 and "overlay=" not in local_encoder(cluster)
+                              and play.state(cluster)["state"] == "PLAYING", "they were not turned off", 30)
+        assert play.relay_status(reading[1]) == 404
+        play.stop(cluster, play.decoder(cluster))

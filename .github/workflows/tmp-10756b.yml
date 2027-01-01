@@ -34,6 +34,6 @@ jobs:
         run: |
           unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
           rc=0
-          python -m pytest -q -rs tests/test_initial_burst.py tests/test_streamer_growing_input.py tests/test_browser_range_transport.py tests/test_mesh_cast_routing.py tests/test_mesh_receiver_lifetime.py tests/test_ring1_headless_subtitles.py || rc=1
-          python -m pytest -q -rs -s tests/test_mesh_play_end_to_end.py || rc=1
+          python -m pytest -q -rs tests/test_initial_burst.py tests/test_streamer_growing_input.py tests/test_browser_range_transport.py tests/test_mesh_cast_routing.py tests/test_mesh_receiver_lifetime.py tests/test_ring1_headless_subtitles.py tests/test_peer_picture_subtitles.py || rc=1
+          python -m pytest -q -rs -s tests/test_mesh_play_end_to_end.py tests/test_mesh_subtitles_end_to_end.py || rc=1
           exit $rc
