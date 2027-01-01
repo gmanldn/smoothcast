@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 3
       matrix:
         include:
           - {name: node, browser: '', tests: 'tests/test_find*.py tests/test_portal.py tests/test_ring1_queue_actions.py tests/test_link_acquisition.py tests/test_magnet_sources.py tests/test_add_surface_outcomes.py tests/test_portal_link_clarity.py tests/test_portal_link_diagnostics.py tests/test_portal_pane_contract.py tests/test_library_browse.py'}
