@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import hashlib
-from http.client import HTTPException, HTTPResponse
+from http.client import HTTPException
 import re
 import threading
 import time
@@ -16,19 +16,16 @@ import growing_http
 
 from browser_range_source import BrowserRangeSource
 from growing_file import Cancelled, Stalled, Superseded
-from mesh_file_wire import KEY, _CONTENT_RANGE, _valid_resume, parse_wire_uint
+from mesh_file_wire import KEY, _CONTENT_RANGE, _valid_resume, parse_wire_uint, read_body
 
 GENERATION = re.compile(r"[0-9A-Za-z._-]{1,128}")
 PROBE_TIMEOUT = 0.75
 READ_TIMEOUT = 5.0
 MAX_ORIGINS = 4
 STALLS_BEFORE_FAILOVER = 3
-# A holder that refuses fails in milliseconds; one that went silent costs a whole
-# timeout every read. Count that waiting too, so silence is settled inside the 10 s
-# crash budget of data/mesh_basics.yml instead of after three full timeouts (#8065).
-# The other 4 s cover the film already in hand, the decoder's reconnect and the message.
-# A read already waiting is not cut short for failover: the first silent one still runs
-# its READ_TIMEOUT, then another copy is tried at once.
+# A refusing holder fails in milliseconds; a silent one costs a whole timeout every read.
+# Count that waiting too, so silence is settled inside the 10 s crash budget of
+# data/mesh_basics.yml (#8065). The first silent read still runs its full READ_TIMEOUT.
 SILENCE_BEFORE_FAILOVER = 2.0
 SILENCE_BEFORE_LOSS = 6.0
 
@@ -166,7 +163,7 @@ class MeshPlaybackSource:
                     raise Stalled("Mesh peer temporarily busy")
                 if not _valid_resume(reply, offset, end, str(self.total), None, generation):
                     raise Superseded("Mesh source generation or range changed")
-                data = _read_body(reply, length, started, timeout, spare)
+                data = read_body(reply, length, started, timeout, spare)
                 if len(data) != length:
                     raise Stalled("Incomplete mesh block")
                 return data
@@ -214,8 +211,7 @@ class MeshPlaybackSource:
             with self._origin_lock:
                 url, generation = self._url, self._generation
             data = self._get(url, generation, offset, length, self._remaining(deadline))
-        self._stalls = self._misses = 0
-        self._silence = 0.0
+        self._stalls = self._misses = self._silence = 0
         # A peer can disappear during GET. Include this completed block in the
         # witness before any transition, so the replacement must match it too.
         self._remember(offset, data)
@@ -275,25 +271,6 @@ class MeshPlaybackSource:
                 return True
         self._remaining(deadline)
         return False
-
-
-def _read_body(reply, length, started, timeout, spare):
-    """Up to `length` bytes, given up in time however steadily they drip in."""
-    if not isinstance(reply, HTTPResponse):
-        return reply.read(length)
-    parts, missing = [], length
-    while missing:
-        part = reply.read1(missing)
-        if not part:
-            break
-        parts.append(part)
-        missing -= len(part)
-        spent = time.monotonic() - started
-        if missing and spent >= timeout / 2:
-            if spent >= timeout or (spare is not None and spare()):
-                raise Stalled("Mesh block arrived too slowly")
-            spare = None  # asked once: this copy is the only one, so let it finish
-    return b"".join(parts)
 
 
 def _probe(files, key, origin, *, timeout=PROBE_TIMEOUT):

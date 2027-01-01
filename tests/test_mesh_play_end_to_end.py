@@ -234,6 +234,8 @@ def test_another_copy_takes_over_from_a_lost_or_silent_holder(film, how):
         print(f"{how}: positions shown {shown}")
         print(f"{how}: positions played {[(round(w - gone, 1), p) for w, p in segments(cluster)[count - 1:]]}")
         assert positions[-1] > positions[0]
+        # Silence outlasts the TV's buffer. This fake TV then keeps saying Playing at one place, where a
+        # real one says Buffering, so the room's clock runs on and is put back; the film itself is not.
         if how == "killed":
             assert all(b >= a - SEGMENT_S for a, b in zip(positions, positions[1:])), positions
         assert served(cluster, spare) > carried + STALL_AT, "the other copy never served the film"

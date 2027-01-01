@@ -62,7 +62,9 @@ promises:
     gap: >-
       A listed proof. tests/test_mesh_play_end_to_end.py kills and silences a holder with whole
       daemons, with and without another copy, on Linux loopback; it skips elsewhere, so it is not
-      listed as proof. The graceful hand-off within 3 s is not timed.
+      listed as proof. Another copy takes over from a silent holder after a wait of about 7 s, and
+      the position shown is checked only when the holder is killed. The graceful hand-off within
+      3 s is not timed.
   - id: leave
     name: Leaving is clean
     promise: >-

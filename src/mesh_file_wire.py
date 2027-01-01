@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from http.client import HTTPException, HTTPResponse
 import re
+import time
 from typing import Callable
 
 # Reject huge HTTP integers before conversion: a malicious LAN peer must
@@ -70,6 +71,29 @@ def _valid_resume(reply, start: int, end: int, total: str | None,
     if generation is not None and reply.getheader("X-SmoothCast-Generation") != generation:
         return False
     return True
+
+
+def read_body(reply, length: int, started: float, timeout: float,
+              spare: Callable[[], bool] | None) -> bytes:
+    """Up to `length` bytes, cut short in time however steadily they drip in.
+
+    Half of `timeout` is kept for another copy when `spare` says one is listed.
+    """
+    if not isinstance(reply, HTTPResponse):
+        return reply.read(length)
+    parts, missing = [], length
+    while missing:
+        part = reply.read1(missing)
+        if not part:
+            break
+        parts.append(part)
+        missing -= len(part)
+        spent = time.monotonic() - started
+        if spent >= timeout / 2:
+            if spent >= timeout or (spare is not None and spare()):
+                break
+            spare = None  # asked once: this copy is the only one, so let it finish
+    return b"".join(parts)
 
 
 def _matches_request(requested: str | None, status: int, start: int,
