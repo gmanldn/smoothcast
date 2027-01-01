@@ -21,7 +21,7 @@ jobs:
       - run: >-
           python -m pytest -q -rs -p no:cacheprovider --tb=short -n 0
           tests/test_house_fetch_framing.py tests/test_mesh_upload_cache.py
-          tests/test_glob_special_names.py tests/test_guest_upload_tidy.py
+          tests/test_glob_special_names.py tests/test_guest_upload_tidy.py tests/test_import_budget.py
   copies:
     name: Copies between two daemons (seed ${{ matrix.seed }})
     runs-on: ubuntu-24.04

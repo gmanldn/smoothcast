@@ -9,7 +9,6 @@ from pathlib import Path
 import threading
 
 import fingerprint
-import house_verify
 import queue_holds
 
 
@@ -98,6 +97,7 @@ def _remove(server, key: str | None) -> tuple[int, bool]:
     held = _in_use(server)
     if held is None:
         return 0, True
+    import house_verify  # network-capable module: loaded on first use, not at startup
     removed, busy = 0, False
     try:
         for path in directory.iterdir():
