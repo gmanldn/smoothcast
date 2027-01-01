@@ -205,4 +205,4 @@ def test_settings_show_what_smoothcast_does_by_itself(monkeypatch):
 
 
 def test_room_maintenance_gets_the_provider_it_needs():
-    assert link_auto.start(SimpleNamespace(provider=None), None) is None  # tests never start real setup
+    assert link_auto.start(SimpleNamespace(provider=None), None, None) is None  # tests never start real setup

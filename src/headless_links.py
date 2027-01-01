@@ -82,7 +82,7 @@ class DaemonLinks:
         if self._prepare is None:
             import link_auto
             from link_setup import prepare_room
-            self._setup_scope = link_auto.start(self, prepare_room)
+            self._setup_scope = link_auto.start(self, prepare_room, link_acquisition.CommandProvider)
 
     def _current_catalogue_provider(self):
         with self._lock:

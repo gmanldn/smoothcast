@@ -3,7 +3,7 @@
 Packages get them from the distribution. A source install that lacks ``aria2c``, ``slirp4netns`` or
 ``bwrap`` fetches ours once from one exact commit of this repository (docs/LINK_TOOLS.md) and refuses
 anything but the size and SHA-256 in ``scripts/link_tools.json``. One copy per version is kept outside
-the installation, so updates and rollbacks share it. Standard library only; starts no program.
+the installation, so updates and rollbacks share it. Starts no program.
 """
 from __future__ import annotations
 
@@ -17,13 +17,13 @@ import platform
 import shutil
 import stat
 import sys
-import tempfile
 import threading
 import time
 import urllib.request
 
 import frozen_runtime
 import paths
+import store
 
 LIST = Path(__file__).resolve().parent.parent / "scripts" / "link_tools.json"
 SOURCE = "https://raw.githubusercontent.com/gmanldn/smoothcast/{commit}/{machine}/{name}.xz"
@@ -42,6 +42,11 @@ _fetching = threading.Lock()
 
 class FetchError(RuntimeError):
     """Nothing was kept. The text is one plain sentence for the host."""
+
+
+def user_id() -> int:
+    """Linux only, as everything that asks for it."""
+    return os.geteuid()
 
 
 def _list() -> dict:
@@ -90,7 +95,7 @@ def own(name: str) -> str | None:
     try:
         info = path.lstat()
         facts = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, row["sha256"])
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != user_id() or info.st_mode & 0o022:
             return None
         if _checked.get(str(path)) != facts:
             if info.st_size != row["size"] or hashlib.sha256(path.read_bytes()).hexdigest() != row["sha256"]:
@@ -172,16 +177,7 @@ def fetch(name: str, *, cancelled: Callable[[], bool] = lambda: False, opener=_o
             content = lzma.LZMADecompressor().decompress(packed, max_length=row["size"] + 1)
             if len(content) != row["size"] or hashlib.sha256(content).hexdigest() != row["sha256"]:
                 raise FetchError(f"The download of {name} was not the expected file.")
-            fd, temporary = tempfile.mkstemp(prefix=".new-", dir=place.parent)
-            try:
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(content)
-                    handle.flush()
-                    os.fchmod(handle.fileno(), 0o500)
-                    os.fsync(handle.fileno())
-                os.replace(temporary, place)
-            finally:
-                Path(temporary).unlink(missing_ok=True)
+            store.replace_bytes(place, content, mode=0o500)
         except (OSError, lzma.LZMAError, KeyError) as exc:
             raise FetchError(f"SmoothCast could not download {name}. Check the internet connection.") from exc
         found = own(name)
