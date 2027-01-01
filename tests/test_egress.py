@@ -185,7 +185,7 @@ UNMIGRATED_REASONS = {
 # Fetch families the opener regex cannot see (no urlopen/HTTPConnection in the module) and the
 # updater under setup/, which has its own official-host allow-list. Every file must exist.
 FAMILY_REASONS = {
-    "src/model_files.py": "speech models: hf_hub_download of fixed huggingface.co repositories at a pinned revision, only after the host's press; every file is checked against a pinned SHA-256 and deleted when it differs; no user-supplied URL (#8530)",
+    "src/model_files.py": "speech and karaoke models: hf_hub_download of fixed huggingface.co repositories at a pinned revision, only after the host's press; every file is checked against a pinned SHA-256 and deleted when it differs; no user-supplied URL (#10196)",
     "src/art_source.py": "artwork: derives local image sources only; it never opens a URL or socket (audited #2890)",
     "src/update_release_notes.py": "release notes: parses the local CHANGELOG.md, never the network (audited #2890)",
     "src/mesh_file_wire.py": "only imports http.client.HTTPResponse for parsing a peer reply; the connection is opened by egress-gated mesh_files/mesh_library (audited #2890)",

@@ -1944,7 +1944,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _public_page(self) -> None:
         page = _page(room_name=self.server.room.name, pin_required=self.server.pin_required,
                      host_client=self.server.is_host_client(self.client_address[0]))
-        return self._send(200, page, content_type="text/html; charset=utf-8")
+        import portal_page_lean  # with the page, not at daemon import (import budget)
+        return self._send(200, portal_page_lean.without_comments(page), content_type="text/html; charset=utf-8")
 
     def _public_config(self) -> None:
         payload = {"pin_required": self.server.pin_required,
@@ -3707,6 +3708,7 @@ def _page_template() -> str:
                 import portal_button_tags
                 import portal_float_transport
                 import portal_live_subtitles
+                import portal_karaoke_queue_js
                 import portal_transcript_view
                 template = (_HTML_RAW.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
                          # Its own classic script after the page script: same globals, separate source slice.
@@ -3737,7 +3739,7 @@ def _page_template() -> str:
                          .replace("__SC_LIVE_TONE__", portal_audio_panel.live_tone_html())
                          .replace("__SC_OPEN_LOCAL_BUTTON__", portal_open_local.BUTTON)
                          .replace("__SC_OPEN_LOCAL__", portal_open_local.panel_html())
-                         .replace("<!--SC_REDUCE_MOTION-->", portal_reduce_motion.panel_html())
+                         .replace("<!--SC_REDUCE_MOTION-->", portal_reduce_motion.panel_html() + portal_karaoke_queue_js.HTML)
                          .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
                          .replace("__SC_PROJECT_PANEL__", portal_mix_project_ui.HTML)
                          .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())
