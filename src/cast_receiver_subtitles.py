@@ -56,7 +56,7 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
         """Add a generated subtitle file to a film that can burn one in. Selects nothing.
         Without a path, only says whether this film can."""
         loaded = self._subtitle_loaded
-        if loaded is None or loaded["media"] != media:
+        if loaded is None or loaded["media"] != media or self._awaits_copy(loaded):
             return False
         if path is None:
             return True
@@ -70,7 +70,7 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
         """Add a file opened from the room page to the loaded film. Selects nothing. The
         port owns the file from here; an earlier one is replaced."""
         loaded = self._subtitle_loaded
-        if loaded is None or loaded["media"] != media or not stageable(path):
+        if loaded is None or loaded["media"] != media or self._awaits_copy(loaded) or not stageable(path):
             return False
         self._forget_opened()
         self._opened = loaded["opened"] = (media, path, name)
@@ -103,6 +103,8 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
         """``start_transcode`` keywords for this LOAD; remembers what was applied."""
         self._subtitle_loaded = None
         plain: dict = {"subs_file": None, "burn_subs": False}
+        if getattr(getattr(info, "browser_source", None), "is_mesh_source", False) is True:
+            self._offer_from_copy(media, info, cfg)
         if (getattr(info, "is_audio_only", False) is not False
                 or getattr(info, "browser_source", None) is not None
                 or not isinstance(getattr(info, "path", None), pathlib.Path)):
@@ -165,6 +167,16 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
         except Exception:  # noqa: BLE001 - captions must never stop the film from casting
             error_log.log("Headless subtitle selection failed", exc_info=True, code="cast.backend_failure")
             return plain
+
+    def _offer_from_copy(self, media: str, info, cfg: dict) -> None:
+        """A film read from another computer (#10756). Drawing its text subtitles needs all of it, so it
+        starts without them; ``takes_subtitles`` offers them once this computer's own copy is complete."""
+        every = list(getattr(info, "subtitle_tracks", ()))
+        tracks = [t for t in every if t.is_supported]
+        if tracks:
+            self._subtitle_loaded = {"media": media, "selected": OFF, "delay": subtitle_delay.get(cfg, media),
+                                     "sidecar": None, "tracks": tracks, "unsupported": len(every) - len(tracks),
+                                     "awaits_copy": info}
 
     def _hidden_in(self, info) -> HiddenCaptions | None:
         """The captions in the picture of this film, looked for once while it plays."""
