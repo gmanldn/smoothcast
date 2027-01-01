@@ -610,7 +610,7 @@ def test_a_silent_only_holder_is_reported_lost_within_the_crash_budget(monkeypat
     while not said:
         with pytest.raises(Stalled):
             source.read(BLOCK_BYTES, 1, wait=20.0)
-        assert now[0] - 100.0 <= 7.0      # the 10 s budget also covers the block in hand and a reconnect
+        assert now[0] - 100.0 <= 6.0      # the 10 s budget also covers the block in hand and a reconnect
     assert len(said) == 1
 
 

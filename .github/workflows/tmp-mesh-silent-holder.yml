@@ -24,6 +24,9 @@ jobs:
           command -v ffmpeg
           command -v ffprobe
           python -m pip install -e . 'pytest>=8,<10' 'hypothesis>=6,<7' 'ruff==0.16.9' 'mypy==2.3.1' 'PyYAML>=6,<7'
+      - name: Ruff and mypy
+        if: always()
+        run: ruff check src scripts setup tests smoothcast setup.py && mypy
       - name: Fast contracts
         if: always()
         run: >-
@@ -31,7 +34,8 @@ jobs:
           tests/test_ring1_cast_load_identity.py tests/test_mesh_receiver_lifetime.py
           tests/test_mesh_cast_routing.py tests/test_import_cycles.py
           tests/test_module_import_graph.py tests/test_mesh_cluster_waiting.py
-          tests/test_actions_sha_pinning.py
+          tests/test_actions_sha_pinning.py tests/test_core_purity.py
+          tests/test_mesh_basics_contract.py tests/test_scoreboard.py tests/test_vision_status.py tests/test_broad_except_ratchet.py tests/test_fixed_sleep_ratchet.py tests/test_subprocess_timeout_ratchet.py tests/test_outbound_connection_ratchet.py tests/test_skip_ratchet.py
       - name: Whole daemons, real FFmpeg
         if: always()
         env:
