@@ -519,7 +519,7 @@ class HostedPortal:
         if self.port_fallback:
             print(f"SmoothCast: requested room port {address[1]} is unavailable; using {self.url}. "
                   "The preferred port will be retried on the next launch.", file=sys.stderr, flush=True)
-        self.tv_apps = None
+        self.tv_apps = self.secure = None
         # Links, library, serve thread, presence, mesh and TV apps, in the desktop room's order.
         headless_portal_room.start(self, uploads.root)
 
@@ -595,7 +595,7 @@ class HostedPortal:
         self.server.stopping.set()
         self.links.close()
         self.library.close()
-        portal_loopback.close_mirrors(self.loopback)
+        portal_loopback.close_mirrors([*self.loopback, *([self.secure] if self.secure else [])])
         self.server.shutdown()
         self.server.server_close()
         self.scheduler.shutdown()

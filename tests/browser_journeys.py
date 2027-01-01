@@ -401,12 +401,12 @@ class Guest:
 
 
 @contextlib.contextmanager
-def chromium() -> Iterator[object]:
+def chromium(args: tuple[str, ...] = ()) -> Iterator[object]:
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
-            headless=True, args=["--disable-background-networking"])
+            headless=True, args=["--disable-background-networking", *args])
         try:
             yield browser
         finally:

@@ -76,7 +76,6 @@
   "join_slate_ui",
   "kids_limits",
   "known_nodes",
-  "lan_tls_policy",
   "legacy_migrate",
   "link_add",
   "link_diagnostics",

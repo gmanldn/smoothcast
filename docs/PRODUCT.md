@@ -57,8 +57,8 @@ owner wants to listen privately, also a speaker.
 
 ## Current implementation and limits
 
-- The room is plain HTTP on the trusted home LAN by design; HTTPS (#340) is
-  only needed where browsers demand a secure context. The House PIN is optional; screen and controller access remain separately permission-checked.
+- The room is plain HTTP on the trusted home LAN by design. [HTTPS](LAN_PORTAL.md#https-as-well-optional)
+  (#340) can be switched on beside it, for what browsers only allow there, such as a phone's microphone. The House PIN is optional; screen and controller access remain separately permission-checked.
 - Screens are driven from the room; the host's output dropdown does not yet list
   screens as a Cast-style receiver (#356) and screens do not synchronise with
   each other (multi-room sync is future work).

@@ -62,6 +62,9 @@ def start(hosted, uploads_root) -> None:
     hosted.mesh.start()
     import portal_plex_move
     portal_plex_move.tidy()  # a Plex database left by a room that crashed (#10591)
+    if settings.https_wanted(host.cfg, os.environ):
+        import portal_https  # loaded only when on, like the TV apps below
+        hosted.secure = portal_https.attach(hosted, os.environ)
     if settings.tv_apps_wanted(host.cfg, os.environ):
         import tv_apps  # loaded only when on: the daemon's start-up pays nothing for it
         hosted.tv_apps = tv_apps.attach(hosted, os.environ)
