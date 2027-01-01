@@ -194,7 +194,7 @@ def _missing_part(*, peer=False, block="", lacks=lambda tool: not _peer_tool(too
         return f"magnet search and downloads are not available in SmoothCast for {platform} yet"
     python = interpreter()
     if peer:
-        if os.geteuid() == 0:
+        if link_tools.user_id() == 0:
             return "peer isolation must be set up as the unprivileged SmoothCast owner, not root"
         missing = [package for tool, package in _PEER_PACKAGES.items() if lacks(tool)]
         if lacks("bwrap"):

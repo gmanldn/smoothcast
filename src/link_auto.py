@@ -55,15 +55,12 @@ def choose_http(chosen: bool) -> None:
 
 
 def http_chosen() -> bool:
-    try:
-        return _choice().read_bytes() == b"http\n"
-    except OSError:
-        return False
+    return _choice().is_file()
 
 
 def wanted(kinds) -> bool:
     """Whether this computer should have the peer launcher without anybody asking."""
-    return ("magnet" in kinds and sys.platform.startswith("linux") and os.geteuid() != 0
+    return ("magnet" in kinds and sys.platform.startswith("linux") and link_tools.user_id() != 0
             and not os.environ.get("SMOOTHCAST_LINK_SANDBOX") and not http_chosen()
             and not link_ubuntu_limit.namespace_block())
 
@@ -172,9 +169,8 @@ class Keeper:
                 delay = LOOK_AGAIN
 
 
-def start(links, prepare) -> task_runtime.Scope | None:
-    """Look after the worker of this room until the returned scope is cancelled."""
-    import link_acquisition
+def start(links, prepare, provider) -> task_runtime.Scope | None:
+    """Look after the worker of this room until the returned scope is cancelled; *provider* makes a new one."""
     if not sys.platform.startswith("linux") or os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
         return None
     runtime = task_runtime.shared()
@@ -185,7 +181,7 @@ def start(links, prepare) -> task_runtime.Scope | None:
         asked = getattr(jobs, "rebind_busy", None)
         return bool(callable(asked) and asked())
 
-    keeper = Keeper(lambda: links.provider, lambda: link_acquisition.CommandProvider(links.provider.kinds),
+    keeper = Keeper(lambda: links.provider, lambda: provider(links.provider.kinds),
                     links.refresh_readiness, busy, prepare, lambda: scope.cancelled)
     if runtime.spawn_daemon("magnet-setup", scope, keeper.run) is None:
         return None
