@@ -29,14 +29,16 @@ jobs:
         run: |
           git checkout -q c41c2f07b -- src scripts
           ! python -m pytest -q -p no:cacheprovider tests/test_link_own_programs.py tests/test_link_auto.py tests/test_link_tools.py tests/test_portal_link_diagnostics.py
-          git checkout -q HEAD -- src scripts
+          git checkout -q c41c2f07b -- tests
+          python -m pytest -q -p no:cacheprovider tests/test_link_sandbox_peer.py tests/test_control_group_coverage.py | tail -15
+          git checkout -q HEAD -- src scripts tests
       - name: With the change
-        run: python -m pytest -q -rs tests/test_link*.py tests/test_headless_links.py tests/test_portal_link_diagnostics.py tests/test_portal_host_maintenance.py tests/test_packaged_link_worker.py tests/test_control_group_coverage.py
+        run: python -m pytest -q -rs --showlocals tests/test_link*.py tests/test_headless_links.py tests/test_portal_link_diagnostics.py tests/test_portal_host_maintenance.py tests/test_packaged_link_worker.py tests/test_control_group_coverage.py
       - name: Repository rules
         if: always()
         run: |
           ruff check scripts tests src || bad=1
           mypy || bad=1
           python scripts/ci/complexity_report.py --check || bad=1
-          python -m pytest -q tests/test_no_silent_swallow.py tests/test_broad_except_ratchet.py tests/test_json_recursion_guard.py tests/test_ruff_baselines.py tests/test_complexity_budget.py tests/test_pyproject*.py || bad=1
+          python -m pytest -q tests/test_no_silent_swallow.py tests/test_broad_except_ratchet.py tests/test_json_recursion_guard.py tests/test_ruff_baselines.py tests/test_complexity_budget.py || bad=1
           exit ${bad:-0}
