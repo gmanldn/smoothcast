@@ -83,6 +83,15 @@ def main() -> int:
     txn = ma.activate(installed, first, probe=lambda _release: True, runtime=python)
     ma.acknowledge(installed, txn, first)
 
+    release = installed / "releases" / first
+    for label in ("no bytecode yet", "after the old version has run"):
+        for _ in range(3):
+            began = time.monotonic()
+            assert mp.daemon_importable(release, python)
+            say(f"probe alone, {label}: {time.monotonic() - began:.2f} s")
+        if label == "no bytecode yet":
+            run_once(release, python)
+
     for name in ("latest_tip", "official_ancestor", "_prepared_for_window", "validate_staged", "health_probe",
                  "prepare_generation", "install_generation", "defer_managed_switch", "warm_bytecode", "activate_service_stage",
                  "prepare_service_candidate"):
@@ -139,6 +148,16 @@ def main() -> int:
     release = installed / "releases" / tip
     profile(release, python)
     return 0
+
+
+def run_once(release: Path, python: Path) -> None:
+    """The old version serves for a while, as it has on any computer that updates."""
+    import daemon_launch
+    env = daemon_launch.launch_environment({k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
+    old = subprocess.Popen([str(python), str(release / "src/sc_core_daemon.py")], env=env, cwd=release)
+    time.sleep(15)
+    old.terminate()
+    old.wait(timeout=60)
 
 
 def install_or(_boot) -> str:

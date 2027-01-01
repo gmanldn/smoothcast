@@ -222,8 +222,10 @@ def _await_preferred_port(address, pin, dispatch, **kwargs):
                     except BaseException:  # noqa: BLE001 - close helper listener before re-raising
                         listener.close()
                         raise
-            elif not _port_is_taken(exc) and exc.errno not in (errno.EACCES, errno.EPERM):
-                raise
+            elif not _port_is_taken(exc):
+                if exc.errno not in (errno.EACCES, errno.EPERM):
+                    raise
+                return None  # not allowed, and no helper to ask: waiting cannot change that (#10798)
         if time.monotonic() + PREFERRED_PORT_POLL_S >= deadline:
             return None
         time.sleep(PREFERRED_PORT_POLL_S)
