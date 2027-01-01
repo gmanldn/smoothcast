@@ -1198,7 +1198,7 @@ function renderQueue(items,revision=queueRevision){
       line.className="queue-watch-links";words.type="button";words.className="secondary tiny";words.textContent="Transcript…";
       words.title="Read what is said in this film, or have it written down, without playing it.";
       words.addEventListener("click",()=>window.scTranscript?.(id,li.children[0].children[0].textContent));
-      line.append(words);li.children[2].append(line);li.children[2].classList.add("with-tools");
+      line.append(words);li.children[2].append(line);li.children[2].className+=" with-tools";
     }
     if(li._words){attr(li._words,"aria-label","Transcript of "+itemTitle);if(item.source_kind!=="server")globalThis.scSong?.(li,id,itemTitle)}
     // Playback and preparation state are visible in the bar, not a reason to pin the inspector open.

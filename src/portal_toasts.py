@@ -32,7 +32,6 @@ def transition(prev: str, cur: str) -> tuple[str, str] | None:
 
 
 def panel_html() -> str:
-    import portal_karaoke_queue_js  # with the page, not at daemon import (import budget)
     return portal_toast_assets.style_and_script(labels=_labels(), max_toasts=MAX_TOASTS,
                                                hide_ms=HIDE_MS,
-                                               titles=portal_toast_assets.messages()) + portal_karaoke_queue_js.HTML
+                                               titles=portal_toast_assets.messages())

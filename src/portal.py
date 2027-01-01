@@ -3685,6 +3685,7 @@ def _page_template() -> str:
                 import portal_button_tags
                 import portal_float_transport
                 import portal_live_subtitles
+                import portal_karaoke_queue_js
                 import portal_transcript_view
                 template = (_HTML_RAW.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
                          # Its own classic script after the page script: same globals, separate source slice.
@@ -3710,7 +3711,7 @@ def _page_template() -> str:
                          .replace("<!--SC_FIND_LISTS-->", magnet_sources.find_lists_html())
                          .replace("__SC_MAGNET_SCRIPT__", magnet_sources.settings_script())
                          .replace("__SC_PEOPLE_ACCESS__", portal_room_access.people_html())
-                         .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html() + portal_toasts.panel_html())
+                         .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html() + portal_toasts.panel_html() + portal_karaoke_queue_js.HTML)
                          .replace("__SC_LOCAL_PREVIEW__", portal_local_preview.panel_html())
                          .replace("__SC_LIVE_TONE__", portal_audio_panel.live_tone_html())
                          .replace("__SC_OPEN_LOCAL_BUTTON__", portal_open_local.BUTTON)
