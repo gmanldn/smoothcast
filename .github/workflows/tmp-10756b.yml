@@ -10,9 +10,9 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 3
       matrix:
-        part: [tests, timing]
+        part: [tests, timing, others]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -26,7 +26,6 @@ jobs:
       - if: matrix.part == 'timing'
         run: |
           unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
-          python scripts/ci/tmp_probe.py
           python scripts/ci/tmp_bench.py --runs 21
       - if: matrix.part == 'tests'
         env:
@@ -34,6 +33,21 @@ jobs:
         run: |
           unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
           rc=0
-          python -m pytest -q -rs tests/test_initial_burst.py tests/test_streamer_growing_input.py tests/test_browser_range_transport.py tests/test_mesh_cast_routing.py tests/test_mesh_receiver_lifetime.py tests/test_ring1_headless_subtitles.py tests/test_peer_picture_subtitles.py || rc=1
+          python -m pytest -q -rs tests/test_initial_burst.py tests/test_streamer_growing_input.py tests/test_browser_range_transport.py tests/test_mesh_cast_routing.py tests/test_mesh_receiver_lifetime.py tests/test_ring1_headless_subtitles.py tests/test_peer_picture_subtitles.py tests/test_server_films.py tests/test_server_film_cast_end_to_end.py tests/test_cast_agent_closure.py tests/test_core_layering_closure.py tests/test_import_budget.py tests/test_dlna_subtitles.py tests/test_ring1_live_subtitles.py tests/test_subtitle_restart.py tests/test_subtitle_workflow.py tests/test_media_compatibility.py || rc=1
           python -m pytest -q -rs -s tests/test_mesh_play_end_to_end.py tests/test_mesh_subtitles_end_to_end.py || rc=1
+          python scripts/ci/complexity_report.py --check || rc=1
+          exit $rc
+      # The stop (#10767) and silent or lost holder (#10754) tests, which are not in develop yet, on this change.
+      - if: matrix.part == 'others'
+        env:
+          SMOOTHCAST_TEST_CONTEXT: "1"
+        run: |
+          unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+          rc=0
+          git fetch -q --depth=1 origin 5776acc3d72e41904e1dadd0ed7dc6e4cbf72207
+          git show FETCH_HEAD:tests/test_mesh_play_end_to_end.py > tests/test_tmp_stop.py
+          python -m pytest -q -rs -s tests/test_tmp_stop.py -k stop || rc=1
+          git fetch -q --depth=1 origin 74e0ff6182cd8eaf64fbb72883bcaefe3c9958e8
+          git checkout FETCH_HEAD -- src/mesh_file_wire.py src/mesh_playback_source.py tests/mesh_cluster.py tests/test_mesh_play_end_to_end.py tests/test_mesh_playback_source.py
+          python -m pytest -q -rs -s tests/test_mesh_playback_source.py tests/test_mesh_play_end_to_end.py || rc=1
           exit $rc
