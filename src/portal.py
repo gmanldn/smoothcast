@@ -90,7 +90,6 @@ import portal_network_panel
 import portal_pool
 import portal_share_http
 import portal_flows
-import portal_survey
 import portal_survey_panel
 import portal_audio_panel
 import portal_audio_scope
@@ -112,7 +111,6 @@ import find_classify
 from portal_external_memory import ConfirmedMatches
 import portal_identify_panel
 import portal_sender_http
-import sender_companion_files
 import portal_uploads
 import shortcut_map
 import version
@@ -292,6 +290,7 @@ def new_pin(*, choice=secrets.choice) -> str:
 @lru_cache(maxsize=1)
 def page_build() -> str:
     """Version plus the served page's hash, never a duplicated release constant."""
+    import sender_companion_files  # first use: keep it off the start-up import path
     return version.__version__ + "-" + hashlib.sha256(
         (_page_template() + portal_screen_page.panel_html() + portal_mesh_panel.panel_html()
          + portal_network_panel.panel_html() + portal_pool_panel.panel_html()
@@ -337,8 +336,10 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
                             + dashboard_close, 1)
     markup = markup.replace("</head><body>", portal_pwa.REGISTER_HEAD + "</head><body>", 1)
     # With a House PIN the owner's page stays byte-identical to a guest's (#3421), so no offer there.
-    if host_client and not pin_required and sender_companion_files.offer_pending():
-        markup = markup.replace("</head><body>", sender_companion_files.OFFER_SCRIPT + "</head><body>", 1)
+    if host_client and not pin_required:
+        import sender_companion_files  # first use: keep it off the start-up import path
+        if sender_companion_files.offer_pending():
+            markup = markup.replace("</head><body>", sender_companion_files.OFFER_SCRIPT + "</head><body>", 1)
     markup = (markup.replace("__SC_BUILD__", page_build())
             .replace("__SC_PANES__", json.dumps(portal_pane_builds.pane_builds()))
             .replace("__SC_VERSION__", _build_label())
@@ -2216,6 +2217,7 @@ class _Handler(BaseHTTPRequestHandler):
         """Passive site survey, redacted by role (#710)."""
         if not self._authorized(path, "GET") or self._throttle("read"):
             return
+        import portal_survey  # first use: keep it off the start-up import path
         portal_survey.get(self, path)
 
     def _flows_read(self, path: str) -> None:
@@ -2665,6 +2667,7 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "room_access":
             return portal_room_access.respond(self, body)
         if handler_name == "survey_prefs":
+            import portal_survey  # first use: keep it off the start-up import path
             return portal_survey.post(self, body)
         if handler_name == "magnet_settings_update":
             if isinstance(body, dict) and set(body) == {"addon"}:   # one addon action, saved at once (#9462)
