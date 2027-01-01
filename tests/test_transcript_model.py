@@ -110,6 +110,9 @@ def test_every_file_is_pinned_to_a_revision_and_a_checksum(tmp_path, monkeypatch
 
 
 def test_what_karaoke_has_of_the_same_model_is_not_fetched_again(tmp_path, monkeypatch):
+    import karaoke_child
+    theirs = {file.name: file.sha256 for file in karaoke_child.FILES if file.folder == karaoke_child.SPEECH}
+    assert theirs == {file.name: file.sha256 for file in speech_models.LARGER["turbo"].files}
     data, models = b"weights", tmp_path / "speech-model-tiny"
     speech = tmp_path / "karaoke-models" / "speech"
     speech.mkdir(parents=True)

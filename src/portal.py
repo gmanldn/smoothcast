@@ -90,7 +90,6 @@ import portal_network_panel
 import portal_pool
 import portal_share_http
 import portal_flows
-import portal_survey
 import portal_survey_panel
 import portal_audio_panel
 import portal_audio_scope
@@ -112,7 +111,6 @@ import find_classify
 from portal_external_memory import ConfirmedMatches
 import portal_identify_panel
 import portal_sender_http
-import sender_companion_files
 import portal_uploads
 import shortcut_map
 import version
@@ -292,6 +290,7 @@ def new_pin(*, choice=secrets.choice) -> str:
 @lru_cache(maxsize=1)
 def page_build() -> str:
     """Version plus the served page's hash, never a duplicated release constant."""
+    import sender_companion_files  # first use: keep it off the start-up import path
     return version.__version__ + "-" + hashlib.sha256(
         (_page_template() + portal_screen_page.panel_html() + portal_mesh_panel.panel_html()
          + portal_network_panel.panel_html() + portal_pool_panel.panel_html()
@@ -337,8 +336,10 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
                             + dashboard_close, 1)
     markup = markup.replace("</head><body>", portal_pwa.REGISTER_HEAD + "</head><body>", 1)
     # With a House PIN the owner's page stays byte-identical to a guest's (#3421), so no offer there.
-    if host_client and not pin_required and sender_companion_files.offer_pending():
-        markup = markup.replace("</head><body>", sender_companion_files.OFFER_SCRIPT + "</head><body>", 1)
+    if host_client and not pin_required:
+        import sender_companion_files  # first use: keep it off the start-up import path
+        if sender_companion_files.offer_pending():
+            markup = markup.replace("</head><body>", sender_companion_files.OFFER_SCRIPT + "</head><body>", 1)
     markup = (markup.replace("__SC_BUILD__", page_build())
             .replace("__SC_PANES__", json.dumps(portal_pane_builds.pane_builds()))
             .replace("__SC_VERSION__", _build_label())
@@ -1950,7 +1951,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _public_page(self) -> None:
         page = _page(room_name=self.server.room.name, pin_required=self.server.pin_required,
                      host_client=self.server.is_host_client(self.client_address[0]))
-        return self._send(200, page, content_type="text/html; charset=utf-8")
+        import portal_page_lean  # with the page, not at daemon import (import budget)
+        return self._send(200, portal_page_lean.without_comments(page), content_type="text/html; charset=utf-8")
 
     def _public_config(self) -> None:
         payload = {"pin_required": self.server.pin_required,
@@ -2215,6 +2217,7 @@ class _Handler(BaseHTTPRequestHandler):
         """Passive site survey, redacted by role (#710)."""
         if not self._authorized(path, "GET") or self._throttle("read"):
             return
+        import portal_survey  # first use: keep it off the start-up import path
         portal_survey.get(self, path)
 
     def _flows_read(self, path: str) -> None:
@@ -2664,6 +2667,7 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "room_access":
             return portal_room_access.respond(self, body)
         if handler_name == "survey_prefs":
+            import portal_survey  # first use: keep it off the start-up import path
             return portal_survey.post(self, body)
         if handler_name == "magnet_settings_update":
             if isinstance(body, dict) and set(body) == {"addon"}:   # one addon action, saved at once (#9462)
@@ -3486,7 +3490,7 @@ __SC_TRANSCRIPT_PANEL__
 <div id="quickCastCard" role="group" aria-label="Cast and add media">
 <div class="actions"><button id="uploadCastNow" data-entry-action="true" class="primary-action" type="button" aria-describedby="quickCastStatus" title="Choose a local media file, then confirm the destination before requesting immediate playback.">Choose a file to cast</button>__SC_OPEN_LOCAL_BUTTON__<button id="homeAddToggle" data-entry-action="true" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Add files, links or media from the library to Up Next">Add to Up Next</button><a href="#screensPanel" id="homeChooseScreen" data-entry-action="true" title="Open Screens in Mesh to inspect and select the room's playback destination.">Choose a TV or speaker</a><button id="identifyExternal" data-entry-action="true" aria-label="ID External Stream &amp; Download Automatically" class="secondary" type="button" aria-describedby="externalAcquireStatus" disabled title="Identify the media playing from another app and find an exact available copy or authorised download; choose a match if more than one is possible.">ID Stream &amp; Download</button></div>
 <p id="externalAcquireStatus" class="field-hint" role="status" aria-live="polite" hidden title="Result of identifying media from another app or requesting a download; this does not confirm the download is complete."></p>
-<form id="liveLinkForm" novalidate><input id="liveLinkInput" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Paste a YouTube or magnet link" aria-describedby="liveLinkStatus" placeholder="Paste a YouTube or magnet link" title="Paste a YouTube video or magnet link, then press Enter."><button id="liveLinkGo" data-entry-action="true" type="submit" class="secondary" aria-label="Add this link to Up Next" title="Add this link to Up Next">Go</button><div id="liveLinkFeedback" hidden><p id="liveLinkStatus" class="field-hint" role="status" aria-live="polite" hidden></p><details id="liveLinkDetails" hidden><summary>Setup details</summary><p id="liveLinkExplanation"></p></details></div></form>
+<form id="liveLinkForm" novalidate><input id="liveLinkInput" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Paste a YouTube or magnet link" aria-describedby="liveLinkStatus" placeholder="Paste a YouTube or magnet link" title="Paste a YouTube or magnet link and it is added at once. If you type one, press Enter."><button id="liveLinkGo" data-entry-action="true" type="submit" class="secondary" aria-label="Add this link to Up Next" title="Add this link to Up Next">Go</button><div id="liveLinkFeedback" hidden><p id="liveLinkStatus" class="field-hint" role="status" aria-live="polite" hidden></p><details id="liveLinkDetails" hidden><summary>Setup details</summary><p id="liveLinkExplanation"></p></details></div></form>
 <p id="quickCastStatus" class="field-hint" role="status" aria-live="polite" title="The selected destination is checked before a file is sent.">Choose a file or add media. Casting confirms the destination before sending.</p>
 </div>
 <div class="home-actions" id="homeActions" role="group" aria-label="Add to Up Next options" hidden>
@@ -3601,7 +3605,7 @@ __SC_ROOM_GLANCE__
 <p id="linkAvailability" class="field-hint" role="status" aria-live="polite">Checking whether downloads are available…</p>
 <form id="linkForm">
 <label for="linkInput">YouTube video or magnet link</label>
-<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/… or magnet:…" aria-describedby="linkAvailability" required title="Paste an authorised magnet to add it immediately when downloads are ready, or enter a YouTube URL and submit.">
+<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/… or magnet:…" aria-describedby="linkAvailability" required title="Paste a YouTube or magnet link and it is added at once. If you type one, press Enter.">
 
 <button id="linkSubmit" type="submit" disabled title="Resolve the link, check the downloaded media and request addition to Up Next.">Download and add to Up Next</button>
 </form>
@@ -3632,13 +3636,13 @@ __SC_ROOM_GLANCE__
 <section id="findPanel" aria-labelledby="findHeading"><div class="find-intro"><h2 id="findHeading" class="pane-title" tabindex="-1">Find &amp; Play</h2><a href="#queuePanel">View Up Next</a></div>
 <div class="find-search">
 <form id="findForm" role="search" aria-label="Search shared libraries">
-<label for="findInput" class="sr-only">Search films, shows, music and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="find-icon" aria-label="Clear search and filters" title="Clear (Esc)" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><button type="submit" id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button></div>
+<label for="findInput" class="sr-only">Search films, shows, music, books and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="find-icon" aria-label="Clear search and filters" title="Clear (Esc)" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><button type="submit" id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button></div>
 </form>
-<div class="find-pills"><div id="findSourcePills" role="group" aria-label="Online sources"><button id="magnetSearch" type="button" class="tiny secondary" aria-describedby="magnetAvailability" aria-pressed="true">Magnet</button><button id="youtubeSearch" type="button" class="tiny secondary" aria-describedby="youtubeAvailability" aria-pressed="true">YouTube</button></div><div id="findChips" role="group" aria-label="Filter search results"><button type="button" class="tiny secondary" data-kind="film" aria-pressed="false">Films</button><button type="button" class="tiny secondary" data-kind="show" aria-pressed="false">Shows</button><button type="button" class="tiny secondary" data-kind="music" aria-pressed="false">Music</button><button type="button" class="tiny secondary" data-kind="video" aria-pressed="false">Videos</button><button type="button" class="tiny secondary" data-available="1" aria-pressed="false">Available now</button></div><button id="findInfo" type="button" class="find-icon" aria-label="Online sources and what SmartFind sends" aria-expanded="false" aria-controls="findInfoPop"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button><div id="findInfoPop" class="find-popover" hidden><fieldset id="findSourceChoices"><legend>SmartFind also searches</legend><label for="findUseMagnet"><input id="findUseMagnet" type="checkbox" checked> Magnet catalogues</label><label for="findUseYoutube"><input id="findUseYoutube" type="checkbox" checked> YouTube</label></fieldset><p id="smartFindHint" class="field-hint">SmartFind searches shared libraries, configured torrent catalogues and YouTube in parallel. External searches send your query to those providers. Suggestions may send 3 or more typed characters to Wikidata while online title lookup is on.</p></div></div>
+<div class="find-pills"><div id="findSourcePills" role="group" aria-label="Online sources"><button id="magnetSearch" type="button" class="tiny secondary" aria-describedby="magnetAvailability" aria-pressed="true">Magnet</button><button id="youtubeSearch" type="button" class="tiny secondary" aria-describedby="youtubeAvailability" aria-pressed="true">YouTube</button></div><div id="findChips" role="group" aria-label="Filter search results"><button type="button" class="tiny secondary" data-kind="film" aria-pressed="false">Films</button><button type="button" class="tiny secondary" data-kind="show" aria-pressed="false">Shows</button><button type="button" class="tiny secondary" data-kind="music" aria-pressed="false">Music</button><button type="button" class="tiny secondary" data-kind="book" aria-pressed="false" title="Books known from the online catalogue. They cannot be opened or played here.">Books</button><button type="button" class="tiny secondary" data-kind="audiobook" aria-pressed="false" title="Audiobooks known from the online catalogue. They cannot be played here.">Audiobooks</button><button type="button" class="tiny secondary" data-kind="video" aria-pressed="false">Videos</button><button type="button" class="tiny secondary" data-available="1" aria-pressed="false">Available now</button></div><button id="findInfo" type="button" class="find-icon" aria-label="Online sources and what SmartFind sends" aria-expanded="false" aria-controls="findInfoPop"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button><div id="findInfoPop" class="find-popover" hidden><fieldset id="findSourceChoices"><legend>SmartFind also searches</legend><label for="findUseMagnet"><input id="findUseMagnet" type="checkbox" checked> Magnet catalogues</label><label for="findUseYoutube"><input id="findUseYoutube" type="checkbox" checked> YouTube</label></fieldset><p id="smartFindHint" class="field-hint">SmartFind searches shared libraries, configured torrent catalogues and YouTube in parallel. External searches send your query to those providers. Suggestions may send 3 or more typed characters to Wikidata while online title lookup is on.</p></div></div>
 <p id="magnetAvailability" class="field-hint" hidden>Checking magnet search availability…</p><p id="youtubeAvailability" class="field-hint" hidden>Checking YouTube search availability…</p>
 </div>
 <div class="find-results-head"><h3>Shared library results</h3><button id="findReset" class="tiny secondary" type="button" hidden>Reset filters</button></div>
-<p id="findStatus" class="muted" role="status" aria-live="polite"></p><div id="findEmpty"><div class="quick-links"><a href="#libraries" id="findBrowse" data-entry-action="true">Browse shared libraries</a><a href="#uploadCard" data-entry-action="true">Add your own files</a><a href="#linkAcquisition" data-entry-action="true">Paste a video link</a><button id="findPlaylistOpen" type="button" data-entry-action="true" title="Why use it: play an M3U, PLS or XSPF playlist you already have. Its entries are matched by file name to the shared library; nothing is uploaded or downloaded.">Open a playlist file</button><input id="findPlaylistFile" type="file" accept=".m3u,.m3u8,.pls,.xspf" hidden></div><section id="findRecent" aria-labelledby="findRecentHead" hidden><h3 id="findRecentHead">Recently added</h3><ul id="findRecentList" class="find-list" aria-labelledby="findRecentHead"></ul></section></div><div id="findResults" aria-label="House search results"></div>
+<p id="findStatus" class="muted" role="status" aria-live="polite"></p><div id="findEmpty"><div class="quick-links"><a href="#libraries" id="findBrowse" data-entry-action="true">Browse shared libraries</a><a href="#uploadCard" data-entry-action="true">Add your own files</a><a href="#linkAcquisition" data-entry-action="true">Paste a video link</a><button id="findPlaylistOpen" type="button" data-entry-action="true" title="Why use it: play an M3U, PLS or XSPF playlist you already have. Its entries are matched by file name to the shared library; nothing is uploaded or downloaded.">Open a playlist file</button><input id="findPlaylistFile" type="file" accept=".m3u,.m3u8,.pls,.xspf" hidden tabindex="-1" aria-hidden="true"></div><section id="findRecent" aria-labelledby="findRecentHead" hidden><h3 id="findRecentHead">Recently added</h3><ul id="findRecentList" class="find-list" aria-labelledby="findRecentHead"></ul></section></div><div id="findResults" aria-label="House search results"></div>
 <section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite"></p><p id="magnetLiveSummary" class="field-hint"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
 <section id="youtubeResultsPanel" aria-labelledby="youtubeResultsHeading" hidden><h3 id="youtubeResultsHeading">YouTube results</h3>
 <p id="youtubeSearchStatus" role="status" aria-live="polite"></p>
@@ -3647,7 +3651,7 @@ __SC_ROOM_GLANCE__
 <p id="youtubeEnd" class="field-hint" hidden></p></section>
 <section id="findOnlineOffers" aria-label="Online viewing availability"><p id="findOnlineSummary" class="field-hint"></p><div id="findOnlineWatch" class="find-watch" role="group" aria-label="Where to watch"></div></section>
 <!--SC_FIND_LISTS--><details id="libraries" class="help"><summary>Browse libraries on the network</summary><button id="libRefresh" type="button" class="tiny secondary">Refresh shared libraries</button><p id="libStatus" class="field-hint" role="status" aria-live="polite"></p><div id="libBody" class="muted">Loading libraries...</div></details>
-<details class="help"><summary>How search and availability work</summary><div class="help-body"><p>Search finds films and music on the SmoothCast computers in your home. <strong>Available now</strong> limits results to items that can currently be reached; a computer that is switched off may come back later.</p><p>Use a house result to add it to Up Next, or select <strong>YouTube</strong> to send your query only to YouTube. SmartFind searches all enabled search families concurrently. YouTube results are downloaded and checked before they enter Up Next. If you have a file on your own device, use <a href="#uploadCard">Add files in Queue</a> instead.</p></div></details>
+<details class="help"><summary>How search and availability work</summary><div class="help-body"><p>Search finds films and music on the SmoothCast computers in your home. <strong>Available now</strong> limits results to items that can currently be reached; a computer that is switched off may come back later.</p><p><strong>Books</strong> and <strong>Audiobooks</strong> show titles known from an online catalogue, with a link to their page there. Shared libraries do not list books, and SmoothCast cannot open or play these titles.</p><p>Use a house result to add it to Up Next, or select <strong>YouTube</strong> to send your query only to YouTube. SmartFind searches all enabled search families concurrently. YouTube results are downloaded and checked before they enter Up Next. If you have a file on your own device, use <a href="#uploadCard">Add files in Queue</a> instead.</p></div></details>
 </section>
 <section id="peoplePanel" aria-labelledby="peopleHeading"><div class="room-heading"><h2 id="peopleHeading" class="pane-title" tabindex="-1">Room</h2><span id="roomLive" class="room-live muted" role="status" aria-live="polite"></span></div>
 <p class="section-desc">Who is here right now. This list updates by itself. <a href="#advancedPanel">Change your name in Settings</a>.</p>
@@ -3713,6 +3717,7 @@ def _page_template() -> str:
                 import portal_button_tags
                 import portal_float_transport
                 import portal_live_subtitles
+                import portal_karaoke_queue_js
                 import portal_transcript_view
                 template = (_HTML_RAW.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
                          # Its own classic script after the page script: same globals, separate source slice.
@@ -3743,7 +3748,7 @@ def _page_template() -> str:
                          .replace("__SC_LIVE_TONE__", portal_audio_panel.live_tone_html())
                          .replace("__SC_OPEN_LOCAL_BUTTON__", portal_open_local.BUTTON)
                          .replace("__SC_OPEN_LOCAL__", portal_open_local.panel_html())
-                         .replace("<!--SC_REDUCE_MOTION-->", portal_reduce_motion.panel_html())
+                         .replace("<!--SC_REDUCE_MOTION-->", portal_reduce_motion.panel_html() + portal_karaoke_queue_js.HTML)
                          .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
                          .replace("__SC_PROJECT_PANEL__", portal_mix_project_ui.HTML)
                          .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())

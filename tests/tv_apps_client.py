@@ -36,6 +36,7 @@ class Films:
         tree = tv_apps_library.Snapshot()
         tree.items.update({self.view.id: self.view, **self.films})
         tree.children.update({item.id: tuple(self.children(item)) for item in tree.items.values()})
+        tree.listed = tuple(self.films.values())
         return tree
 
     def named(self, name):
@@ -60,6 +61,19 @@ class Films:
             for episode in episodes:
                 make("Episode", episode, season.id, key=episode, row=self.row(episode, 600), series=series.id,
                      season=season.id)
+
+    def add_album(self, name, by, songs, guests):
+        """An artist with one album. *guests* names who sings on a song, and is an artist without an album."""
+        def make(kind, title, parent, **more):
+            made = tv_apps_library.Item(tv_apps_library.item_id(kind, title), kind, title, parent=parent, **more)
+            self.films[made.id] = made
+            return made
+        album = make("MusicAlbum", name, make("MusicArtist", by, self.view.id).id)
+        for song in songs:
+            make("Audio", song, album.id, key=song, row=self.row(song, 200), artists=(guests.get(song, by),),
+                 genres=("Folk",))
+        for guest in guests.values():
+            make("MusicArtist", guest, self.view.id)
 
     def children(self, item):
         return [found for found in self.films.values() if found.parent == item.id]

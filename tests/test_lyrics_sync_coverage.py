@@ -29,9 +29,9 @@ def test_repeated_leading_stamps_expand_and_midline_stamp_not_leading():
 
 
 def test_offset_meta_shifts_and_clamps_at_zero_and_bad_offset_ignored():
-    p = ly.parse("[offset:500]\n[00:00.10]a\n[00:02]b")
+    p = ly.parse("[offset:-500]\n[00:00.10]a\n[00:02]b")
     assert [ln["t"] for ln in p["lines"]] == [0.6, 2.5]
-    p = ly.parse("[offset:-5000]\n[00:01]a\n[00:09]b")
+    p = ly.parse("[offset:5000]\n[00:01]a\n[00:09]b")
     assert [ln["t"] for ln in p["lines"]] == [0.0, 4.0]
     p = ly.parse("[offset:abc]\n[00:01]a")
     assert p["lines"][0]["t"] == 1.0 and p["meta"]["offset"] == "abc"

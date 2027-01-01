@@ -52,14 +52,14 @@ assert(!/Maintenance|Ask the host/.test($("linkAvailability").textContent));
 globalThis.linkWorkerUnsupported="";linkCapabilities.magnet_search=true;
 const deadEnd=/Set up|setup|install|aria2c|--link-check/i;
 globalThis.linkWorkerBlocked="downloads";linkLocalPrerequisites.magnet.engine=false;$("linkInput").value="";
-assert.match(shown(),/^Search and copy magnets now; no qualified download worker available. Magnet downloads are not available on Ubuntu yet/);
+assert.match(shown(),/^Search and copy magnets now; no qualified download worker available. Magnet downloads are not available here\\. On Ubuntu they work only in SmoothCast's \\.deb package/);
 assert(!deadEnd.test(shown()));
-assert.match($("linkAvailability").textContent,/Magnet downloads are not available on Ubuntu yet/);
+assert.match($("linkAvailability").textContent,/Magnet downloads are not available here\\. On Ubuntu/);
 $("linkInput").value="magnet:?xt=urn:btih:"+"a".repeat(40);updateLinkControls();
-assert.match($("linkAvailability").textContent,/not available on Ubuntu yet/);assert(!deadEnd.test($("linkAvailability").textContent));
+assert.match($("linkAvailability").textContent,/only in SmoothCast's \\.deb package/);assert(!deadEnd.test($("linkAvailability").textContent));
 assert(!linkWorkerExplanation("youtube").includes("Ubuntu"));
 globalThis.linkWorkerBlocked="all";linkCapabilities.magnet_search=false;
-assert.match(shown(),/^Magnet search and downloads are not available on this Ubuntu version yet/);assert(!deadEnd.test(shown()));
+assert.match(shown(),/^Magnet search and downloads are not available here\\. On Ubuntu they work only in SmoothCast's \\.deb package/);assert(!deadEnd.test(shown()));
 assert.match(linkWorkerExplanation("youtube"),/^YouTube search and downloads are not available on this Ubuntu version yet/);
 globalThis.linkWorkerBlocked="";linkLocalPrerequisites.magnet.engine=true;linkCapabilities.magnet_search=true;$("linkInput").value="";
 linkCapabilities.magnet=true;
@@ -98,8 +98,8 @@ assert(text.includes("BitTorrent — Storage unavailable"));
 state.link_owner_enabled.magnet=false;renderHostLinkReadiness(state);
 assert(text.includes("BitTorrent — Off"));
 assert(hostLinkReadiness({}).includes("BitTorrent — Unknown"));
-assert.match(hostLinkReadiness({link_worker_blocked:"downloads",magnet_search_available:true}),/YouTube — Unknown · BitTorrent — Search only; downloads not available on Ubuntu yet$/);
-assert.match(hostLinkReadiness({link_worker_blocked:"all"}),/YouTube — Not available on this Ubuntu version yet · BitTorrent — Not available/);
+assert.match(hostLinkReadiness({link_worker_blocked:"downloads",magnet_search_available:true}),/YouTube — Unknown · BitTorrent — Search only; downloads on Ubuntu need the \\.deb package$/);
+assert.match(hostLinkReadiness({link_worker_blocked:"all"}),/YouTube — Not available on this Ubuntu version yet · BitTorrent — On Ubuntu this needs the \\.deb package$/);
 """
     subprocess.run(["node", "-"], input=harness + js + checks,
                    text=True, check=True, timeout=30)

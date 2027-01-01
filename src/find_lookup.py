@@ -6,34 +6,19 @@ a missing cache or any cache fault returns ``[]`` (unknown) and never raises.
 """
 from __future__ import annotations
 
-from collections import Counter
-from concurrent.futures import wait
-from html import unescape
-import re
+from concurrent.futures import CancelledError, wait
 import threading
 import time
 
 import external_identify
+import find_editions
 import task_runtime
 
 LIMIT = 50
 LIVE_LIMIT = 80
 _FIND_KINDS = ("film", "show", "music", "book")
-
-
-def _metadata_subject_terms(about, *, title="", creator="", maximum=2):
-    """Bounded repeated proper-name hints from a matched book's description."""
-    if not isinstance(about, str) or not about or type(maximum) is not int or not 1 <= maximum <= 3:
-        return []
-    plain = unescape(re.sub(r"<[^>]*>", " ", about))
-    excluded = set(external_identify._normal(f"{title} {creator}").split())
-    words = [word for word in re.findall(r"\b[A-Z][a-z]{3,}\b", plain)
-             if word.casefold() not in excluded]
-    counts = Counter(word.casefold() for word in words)
-    display = {word.casefold(): word for word in words}
-    ranked = sorted((word for word, count in counts.items() if count >= 2),
-                    key=lambda word: (-counts[word], -len(word), word))
-    return [display[word] for word in ranked[:maximum]]
+_metadata_subject_terms = find_editions.subject_terms
+_book_supports_show_alias = find_editions.book_supports_show_alias
 
 
 class MetadataMatches(list):
@@ -179,7 +164,7 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
 
 # Bound queued plus running work, including after a caller's deadline. A
 # stalled DNS or provider must not create an unbounded backlog.
-_KIND_SLOTS = {kind: threading.BoundedSemaphore(2) for kind in (*_FIND_KINDS, "film_exact", "film_tmdb")}
+_KIND_SLOTS = {kind: threading.BoundedSemaphore(2) for kind in (*_FIND_KINDS, "audiobook", "film_exact", "film_tmdb")}
 
 
 def _exact_film(name, fetch, cancelled):
@@ -209,34 +194,18 @@ def _merge_film_observations(primary, exact, *, prefer_exact=True):
     else:
         # Neither broad catalogue may crowd the other out of the display budget.
         merged = rows[:max(10, 20 - len(additions))] + additions[:max(10, 20 - len(rows))]
+    return merged, _joint_status(status, other_status)
+
+
+def _joint_status(status, other_status):
+    """What two lookups for one group checked together."""
     if other_status == "not_searched":
-        return merged, status
+        return status
     if status == "not_searched":
-        return merged, "partial" if other_status in ("searched", "partial") else other_status
+        return "partial" if other_status in ("searched", "partial") else other_status
     if status == other_status == "searched":
-        return merged, "searched"
-    if status in ("searched", "partial") or other_status in ("searched", "partial"):
-        return merged, "partial"
-    return merged, "unavailable"
-
-
-def _book_supports_show_alias(book, show, alias):
-    """Require two reviewed catalogues to support the same book-series link."""
-    if (not isinstance(book, dict) or not isinstance(show, dict)
-            or book.get("kind") != "book" or book.get("provider") != "Apple"
-            or show.get("kind") != "series" or show.get("provider") != "TVmaze"
-            or book.get("query_match") is not True
-            or not external_identify.canonical_identity(book)
-            or not external_identify.canonical_identity(show)):
-        return False
-    about, summary = book.get("about"), show.get("description")
-    author, title = book.get("author"), show.get("title")
-    if not all(isinstance(value, str) and value for value in (about, summary, author, title, alias)):
-        return False
-    needle = external_identify._normal(alias)
-    return (title.casefold() == alias.casefold() and needle in external_identify._normal(about)
-            and needle in external_identify._normal(summary)
-            and external_identify._normal(author) in external_identify._normal(summary))
+        return "searched"
+    return "partial" if {status, other_status} & {"searched", "partial"} else "unavailable"
 
 
 def publish_early(lookup, classify, publish, enrich=None):
@@ -291,7 +260,7 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
     scope = runtime.scope(deadline=max(0.0, deadline - time.monotonic()))
     futures = {}
 
-    def submit(kind):
+    def submit(kind, query=name):
         slot = _KIND_SLOTS[kind]
         if cancelled() or scope.cancelled or not slot.acquire(blocking=False):
             return None
@@ -329,7 +298,7 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
             if kind == "film_exact":
                 found = _exact_film(name, observed_fetch, stopped)
             else:
-                found = external_identify.find_title_candidates(name, kind, observed_fetch, stopped)
+                found = external_identify.find_title_candidates(query, kind, observed_fetch, stopped)
             if stopped():
                 return [], "unavailable"
             status = ("partial" if failed else "searched") if succeeded else (
@@ -357,6 +326,9 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
             if future is not None:
                 futures[kind] = future
         if callable(fetch):
+            future = submit("audiobook")
+            if future is not None:
+                futures["audiobook"] = future
             parsed = external_identify.parse(name)
             if parsed is not None and parsed[2] is None and parsed[3] is None:
                 future = submit("film_exact")
@@ -390,6 +362,9 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
                 found, status = _merge_film_observations((found, status), observation("film_exact"))
                 found, status = _merge_film_observations((found, status), observation("film_tmdb"),
                                                         prefer_exact=False)
+            elif kind == "book":
+                spoken, spoken_status = observation("audiobook")
+                found, status = find_editions.with_audiobooks(found, spoken), _joint_status(status, spoken_status)
             coverage[kind] = status
             found_by_kind[kind] = found[:20]
 
@@ -397,47 +372,30 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
         # Use a repeated proper name from that matched book's public description
         # only as a hint; require the TV catalogue to confirm both the series
         # name and the same author before it enters the result set.
-        aliases = []
-        for book in found_by_kind.get("book", []):
-            if book.get("query_match") is not True:
-                continue
-            aliases = _metadata_subject_terms(
-                book.get("about"), title=book.get("title", ""), creator=book.get("author", ""), maximum=1)
-            if aliases:
-                break
+        aliases = find_editions.series_hint(name, found_by_kind.get("book", []))
         shows = found_by_kind.get("show", [])
         for alias in aliases:
-            if cancelled() or time.monotonic() >= deadline:
-                break
-            request_state = {"succeeded": False, "failed": False}
-
-            def observed_fetch(url, state=request_state):
-                if cancelled() or time.monotonic() >= deadline:
-                    state["failed"] = True
-                    return None
+            future = submit("show", alias)
+            outcome = None
+            if future is not None:
                 try:
-                    result = fetch(url)
-                except Exception:  # noqa: BLE001 - a related metadata lane is optional
-                    state["failed"] = True
-                    return None
-                if external_identify.valid_catalogue(url, result):
-                    state["succeeded"] = True
-                    return result
-                state["failed"] = True
-                return None
-
-            related = external_identify.find_title_candidates(
-                alias, "show", observed_fetch, cancelled)
+                    outcome = future.result(timeout=max(0.0, deadline - time.monotonic() - 0.05))
+                except (TimeoutError, CancelledError):
+                    pass
+            if cancelled():
+                return []
+            related, status = outcome if outcome is not None and not scope.cancelled else ([], "unavailable")
             for show in related:
                 if any(_book_supports_show_alias(book, show, alias)
                        for book in found_by_kind.get("book", [])):
-                    show = {**show, "query_match": True}
-                    shows.append(show)
-            if request_state["failed"] and coverage.get("show") == "searched":
+                    shows.append({**show, "query_match": True})
+            previous = coverage.get("show")
+            if previous == "searched" and status != "searched":
                 coverage["show"] = "partial"
-            elif request_state["succeeded"] and coverage.get("show") in ("unavailable", "not_searched"):
-                coverage["show"] = "partial"
+            elif previous in ("unavailable", "not_searched"):
+                coverage["show"] = "partial" if status in ("searched", "partial") else "unavailable"
         found_by_kind["show"] = shows[:LIVE_LIMIT]
+        find_editions.link_series(found_by_kind.get("book", []), shows, *aliases)
         rows = [row for kind in _FIND_KINDS for row in found_by_kind.get(kind, [])]
         return MetadataMatches(rows, coverage)
     finally:

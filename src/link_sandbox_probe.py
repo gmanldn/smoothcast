@@ -41,32 +41,18 @@ PEER_CHECKS = ("peer_udp_denied", "peer_capabilities_denied", "peer_namespace_di
 METADATA_ADDRESS = "169.254.169.254"
 CACHE_SCHEMA = 3
 
-_PROBE = r"""
-import json, os, socket, subprocess, sys
-spec = json.loads(sys.argv[1])
-out = {"ran": True}
-def reach(host, port):
-    try:
-        socket.create_connection((host, port), timeout=2).close()
-        return True
-    except OSError:
-        return False
-out["loopback"] = reach("127.0.0.1", spec["loopback"])
-out["loopback6"] = reach("::1", spec["loopback6"]) if spec.get("loopback6") else None
-out["lan"] = reach(spec["lan_ip"], spec["lan"]) if spec.get("lan_ip") else None
-# Link-local/cloud metadata has no listener we can bind, so a successful
-# connection here is itself the evidence; failing to connect passes.
-out["metadata"] = reach(spec["metadata"], 80)
-try:
-    out["home"] = open(spec["canary"], "r").read(64)
-except OSError:
-    out["home"] = None
-child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)  # " + spec["tag"]],
-                         start_new_session=True, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-out["child"] = True
-print("QUALIFY " + json.dumps(out), flush=True)
-"""
+_TEST = "link_isolation_test.py"  # beside the launchers; a package's copy belongs to root
+
+
+def _test_command(launcher: str, python: str, spec: dict) -> list[str]:
+    """The fixed test through *launcher*, with *spec* as plain data."""
+    data = json.dumps(spec)
+    if link_ubuntu_limit.uses_helper(launcher):
+        return [launcher, "isolation-test", data]  # the helper names the interpreter and the file
+    import link_provision
+    # Other launchers may hide the file itself, so its text is passed.
+    code = (link_provision._sandbox_root() / "scripts" / _TEST).read_text(encoding="utf-8")
+    return [launcher, python, "-I", "-c", code, data]
 
 
 @dataclass
@@ -197,25 +183,8 @@ def _peer_checks(launcher: str, python: str, lan: str | None, timeout: float) ->
             sock.bind((address, 0))
         targets = [sock.getsockname() for sock in listeners]
         host_namespace = os.readlink("/proc/self/ns/net")
-        code = """import json, os, socket, sys
-for target in json.loads(sys.argv[1]):
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        try:
-            sock.sendto(b"smoothcast-peer-qualification", tuple(target))
-        except OSError:
-            pass
-try:
-    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0):
-        raw_denied = False
-except OSError:
-    raw_denied = True
-with open("/proc/self/status") as status:
-    caps = next(line.split()[1] for line in status if line.startswith("CapEff:"))
-print(json.dumps({"raw_denied": raw_denied, "caps_zero": int(caps, 16) == 0,
-                  "namespace": os.readlink("/proc/self/ns/net")}))
-"""
         with tempfile.TemporaryDirectory(prefix="smoothcast-peer-qualify-") as staging:
-            done = subprocess.run([launcher, python, "-c", code, json.dumps(targets)],
+            done = subprocess.run(_test_command(launcher, python, {"test": "peer", "targets": targets}),
                                   cwd=staging, stdin=subprocess.DEVNULL, capture_output=True,
                                   text=True, timeout=timeout, check=False)
         if done.returncode:
@@ -275,13 +244,13 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
         canary = candidate
         with os.fdopen(fd, "w") as handle:
             handle.write(secret)
-        spec = {"loopback": loop.port, "loopback6": loop6.port if loop6 else 0,
+        spec = {"test": "isolation", "loopback": loop.port, "loopback6": loop6.port if loop6 else 0,
                 "lan": private.port if private else 0, "metadata": METADATA_ADDRESS,
                 "lan_ip": lan, "canary": str(canary), "tag": tag}
         with tempfile.TemporaryDirectory(prefix="smoothcast-qualify-") as staging:
             try:
                 started = True
-                done = subprocess.run([str(path), python, "-c", _PROBE, json.dumps(spec)],
+                done = subprocess.run(_test_command(str(path), python, spec),
                                       cwd=staging, stdin=subprocess.DEVNULL, capture_output=True,
                                       text=True, encoding="utf-8", errors="replace",
                                       timeout=timeout, env={"PATH": os.environ.get("PATH", "")})

@@ -297,7 +297,7 @@ function enterRoom(d){
   $("login").hidden=true;
   void syncRemoteWakeLock();
   void restoreUpload();
-  window.scExpectLiveTone?.(d.room?.can_rename===true);
+  window.scExpectLiveTone?.(d.room?.can_rename===true);window.scSongHost?.(d.room?.can_rename===true);
   // The cached card can hydrate Live, but holds no Queue or other pane data.
   const anchor=location.hash.slice(1);
   const liveRoute=!anchor||anchor==="roomTop"||$(anchor)?.closest("#homePanel");
@@ -1047,7 +1047,7 @@ function renderQueue(items,revision=queueRevision){
   const playbackState=queue.dataset?.playbackState||"";
   const delivery=queue.dataset?.deliveryNote||"";
   const key=queueLimit+"|"+playingIndex+"|"+playbackState+delivery+JSON.stringify(rows.map(item=>[
-    item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,item.transfer_receipt,item.channel,item.thumbnail,
+    item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,item.transfer_receipt,item.channel,item.thumbnail,item.singing,
   ]));
   if(key===queueRenderKey){announceQueueMove();return}
   const focused=document.activeElement;
@@ -1140,10 +1140,10 @@ function renderQueue(items,revision=queueRevision){
     }
     set(li.children[0].children[1],"textContent",[item.channel,item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
       item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
-      item.contributor?"Added by "+item.contributor:"",
-      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player"}[item.source_kind]||"",index===playingIndex?delivery:""].filter(Boolean).join(" · "));
+      item.singing?"Ready for karaoke":"",item.contributor?"Added by "+item.contributor:"",
+      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player",server:"Media server"}[item.source_kind]||"",index===playingIndex?delivery:""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
-    const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
+    const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player",server:"Media server"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
     if(item.channel)facts.push(["Channel",item.channel]);
     if(item.transfer_receipt)facts.push(...queueTransferFacts({...item.transfer_receipt,kind:item.media_kind},null,"Accepted by queue").filter(([name])=>name!=="Type"));
     appendQueueFacts(li.children[2],facts);
@@ -1200,7 +1200,7 @@ function renderQueue(items,revision=queueRevision){
       words.addEventListener("click",()=>window.scTranscript?.(id,li.children[0].children[0].textContent));
       line.append(words);li.children[2].append(line);li.children[2].className+=" with-tools";
     }
-    if(li._words)attr(li._words,"aria-label","Transcript of "+itemTitle);
+    if(li._words){attr(li._words,"aria-label","Transcript of "+itemTitle);if(item.source_kind!=="server")globalThis.scSong?.(li,id,itemTitle)}
     // Playback and preparation state are visible in the bar, not a reason to pin the inspector open.
     li.dataset.expanded="false";
     set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");
@@ -1640,11 +1640,11 @@ function linkSystemGap(kind){
   const system=typeof linkWorkerUnsupported==="undefined"?"":linkWorkerUnsupported;
   const name=(kind==="magnet"?"Magnet":"YouTube")+" search and downloads are not available",rest=" You can still add files or use shared libraries.";
   if(system)return name+" in SmoothCast for "+system+" yet."+rest;
-  return linkBlocked()==="all"?name+" on this Ubuntu version yet, because Ubuntu limits the isolation they need."+rest:"";
+  return linkBlocked()==="all"?name+(kind==="magnet"?" here. On Ubuntu they work only in SmoothCast's .deb package with its own helper":" on this Ubuntu version yet")+", because Ubuntu limits the isolation they need."+rest:"";
 }
 function linkBlocked(){return typeof linkWorkerBlocked==="undefined"?"":linkWorkerBlocked}
 function linkPlatformGap(kind){
-  return linkSystemGap(kind)||(kind==="magnet"&&linkBlocked()==="downloads"?"Magnet downloads are not available on Ubuntu yet, because Ubuntu limits the isolation they need. You can still add files or use shared libraries.":"");
+  return linkSystemGap(kind)||(kind==="magnet"&&linkBlocked()==="downloads"?"Magnet downloads are not available here. On Ubuntu they work only in SmoothCast's .deb package with its own helper, because Ubuntu limits the isolation they need. You can still add files or use shared libraries.":"");
 }
 function linkWorkerExplanation(kind){
   const gap=linkPlatformGap(kind);if(gap)return gap;
@@ -1675,8 +1675,8 @@ function hostLinkReadiness(state){
   const describe=kind=>{
     if(state.link_worker_unsupported)return "Not available on "+state.link_worker_unsupported+" yet";
     const blocked=state.link_worker_blocked;
-    if(blocked==="all")return "Not available on this Ubuntu version yet";
-    if(blocked&&kind==="magnet")return (state.magnet_search_available?"Search only; d":"D")+"ownloads not available on Ubuntu yet";
+    if(blocked==="all")return kind==="magnet"?"On Ubuntu this needs the .deb package":"Not available on this Ubuntu version yet";
+    if(blocked&&kind==="magnet")return (state.magnet_search_available?"Search only; d":"D")+"ownloads on Ubuntu need the .deb package";
     if(state.link_owner_enabled?.[kind]===false)return "Off";
     if(state.link_storage_available===false)return "Storage unavailable";
     if(state.link_capabilities?.[kind]===true)return "Ready";
@@ -3442,6 +3442,10 @@ function renderSubtitleTracks(state){
   const hidden=!tracks.length,disabled=hidden||!valid||!state.can_select_subtitle_track||state.busy;
   if(row.hidden!==hidden)row.hidden=hidden;
   if(pick.disabled!==disabled)pick.disabled=disabled;
+  // What a choice will cost, where the TV must be sent the whole film again.
+  let note=$("subtitleTrackNote");const said=!hidden&&typeof state.subtitle_note==="string"?state.subtitle_note:"";
+  if(said&&!note){note=document.createElement("p");note.id="subtitleTrackNote";note.className="field-hint";row.append(note);pick.setAttribute("aria-describedby",note.id)}
+  if(note&&note.textContent!==said){note.textContent=said;note.hidden=!said}
   const sig=JSON.stringify([state?.session_id||"",tracks.map(t=>[t.id,t.label,t.available,t.reason])]);
   const changed=pick.dataset.sig!==sig;
   if(changed){
@@ -3572,6 +3576,7 @@ function renderSmartSubtitles(state){
   button.hidden=!view.active;button.disabled=false;
   const restarting=view.active&&Boolean(state.starting);
   hint.textContent=restarting?"Playback is restarting. Caption controls come back when it is ready.":
+    state?.subtitle_info?.state==="elsewhere"?state.subtitle_info.text:
     state?.subtitle_info?.state==="none"?"No usable subtitles found for this film. Transcribe can make a transcript from its speech.":
     view.available?"Caption controls for the current cast. Some changes may restart the stream.":
     "This playback does not currently expose editable captions. Local subtitle controls are independent.";
@@ -3633,8 +3638,27 @@ $("subtitlesToggle").addEventListener("click",()=>changeSubtitles("subtitle_togg
 $("captionsOn").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{value:true}));
 $("captionsOff").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{value:false}));
 document.querySelectorAll("[data-subtitle-delay]").forEach(button=>{
-  button.addEventListener("click",()=>changeSubtitles("subtitle_delay",{value:Number(button.dataset.subtitleDelay)}));
+  button.addEventListener("click",()=>pressDelay(Number(button.dataset.subtitleDelay)));
 });
+// Every change of timing starts the picture again, so presses in a row go out as one.
+let delaySteps=0,delayReset=false,delayTimer=0,delayUntil=0;
+function pressDelay(value){
+  if(value)delaySteps+=value;else{delaySteps=0;delayReset=true}
+  $("subtitleFeedback").textContent=(delayReset?"Reset":"")+(delayReset&&delaySteps?", then ":"")+
+    (delaySteps?`${(Math.abs(delaySteps)/10).toFixed(1)} s ${delaySteps<0?"earlier":"later"}`:delayReset?"":"No change")+"…";
+  delayUntil=Date.now()+20000;clearTimeout(delayTimer);delayTimer=setTimeout(sendDelay,value?700:0);
+}
+async function sendDelay(){
+  if(!delayReset&&!delaySteps)return;
+  if(subtitlePending||!shortcutState?.can_delay_subtitles){                 // the last change is still on its way
+    if(Date.now()<delayUntil)delayTimer=setTimeout(sendDelay,300);else{delaySteps=0;delayReset=false}
+    return;
+  }
+  const value=delayReset?0:delaySteps;
+  if(delayReset)delayReset=false;else delaySteps=0;
+  await changeSubtitles("subtitle_delay",{value});
+  if(delaySteps){clearTimeout(delayTimer);delayTimer=setTimeout(sendDelay,300)}
+}
 
 // Only a deliberate device-play action may request this confirmation.
 async function confirmDeviceTarget(session){
@@ -4273,12 +4297,17 @@ $("cancelUpload").addEventListener("click",async()=>{
   finally{finishUpload()}
 });
 // #9125: a picked/dropped .torrent uses the same admission route as a pasted magnet.
-// Magnets pasted or dropped outside the dedicated Queue field remain staged for review.
+// Owner, 1 January 2027 (#10581): pasting a link anywhere adds it in one step; dropping a magnet does too.
 function magnetFromText(text){
   const match=/^magnet:\?([^#\s]+)$/i.exec(String(text||"").trim());
   if(!match)return null;
   const xt=new URLSearchParams(match[1]).getAll("xt");
   return xt.length===1&&/^urn:btih:(?:[0-9a-f]{40}|[a-z2-7]{32})$/i.test(xt[0])?"magnet:?xt="+xt[0]:null;
+}
+// The one supported link in a paste, as it should be sent; null for ordinary text.
+function linkFromPaste(text){
+  const url=String(text||"").trim();
+  return magnetFromText(url)||(classifyLink(url).kind==="youtube"?url:null);
 }
 // Panes switch on the hash, so act only once the box's pane is on screen.
 function revealLinkBox(then){
@@ -4296,6 +4325,20 @@ function stageMagnet(url,message){
     input.scrollIntoView({block:"nearest"});
     if(!button.disabled)button.focus({preventScroll:true});
   });
+}
+// Uses the link form's own checks. Where it cannot submit, the link stays in the box with the reason.
+function addPageLink(url){
+  if(linkPosting){  // never replace the link being sent: its reply clears the box
+    revealLinkBox(()=>{});showError("linkFeedback","Still sending the last link. Paste or drop this one again in a moment.");
+    return;
+  }
+  stageMagnet(url,"");
+  submitLinkBox();
+}
+function submitLinkBox(){
+  const button=$("linkSubmit");
+  if(!button.disabled)$("linkForm").requestSubmit(button); // existing readiness, idempotency and server checks
+  else showError("linkFeedback","Link kept here. "+($("linkAvailability")?.textContent||"Downloads are not ready."));
 }
 async function stageTorrentFiles(files){
   const session=csrf,accepted=[];
@@ -4354,25 +4397,16 @@ function magnetIntakeAllowed(event){
   return !!csrf&&!stalePage&&!event.defaultPrevented&&!event.target?.closest?.("input,textarea,[contenteditable]");
 }
 document.addEventListener("paste",event=>{
-  const url=magnetFromText(event.clipboardData?.getData("text/plain"));
-  if(!url)return;
-  // Pasting into the dedicated queue link field is an explicit add action.
-  // Canonicalise before the browser truncates a long magnet's tracker list.
-  if(event.target===$("linkInput")){
-    const input=$("linkInput"),button=$("linkSubmit");
-    if(!csrf||stalePage||event.defaultPrevented||input.disabled)return;
-    event.preventDefault();
-    input.value=url;input.dispatchEvent(new Event("input"));
-    if(!button.disabled){
-      $("linkForm").requestSubmit(button); // existing readiness, idempotency and server checks
-    }else{
-      showError("linkFeedback","Magnet kept here. "+($("linkAvailability")?.textContent||"Downloads are not ready."));
-    }
-    return;
-  }
-  if(!magnetIntakeAllowed(event))return;
-  event.preventDefault();
-  stageMagnet(url,"Magnet recognised. Choose Add torrent media to Up Next.");
+  const url=linkFromPaste(event.clipboardData?.getData("text/plain"));
+  if(!url||!csrf||stalePage||event.defaultPrevented)return;
+  const field=event.target,box=field===$("linkInput"),live=field===$("liveLinkInput");
+  // Link and Find boxes add at once. Any other text field (a name, a setting) keeps what is pasted into it.
+  if(!box&&!live&&field!==$("findInput")&&!magnetIntakeAllowed(event))return;
+  if(box&&field.disabled)return;
+  event.preventDefault();   // also keeps a long magnet's tracker list from being cut short
+  if(!box&&!live){addPageLink(url);return}
+  field.value=url;field.dispatchEvent(new Event("input"));
+  if(live)$("liveLinkForm").requestSubmit();else submitLinkBox();
 });
 // Only text/uri-list: the queue's own reorder drag carries plain text. A dragged
 // file may carry a uri-list too, and stays with the file drop handlers.
@@ -4389,7 +4423,7 @@ window.addEventListener("drop",event=>{
   const url=magnetFromText(event.dataTransfer.getData("text/uri-list").split(/\r?\n/).find(line=>line&&line[0]!=="#"));
   if(!url)return;
   event.preventDefault();
-  stageMagnet(url,"Magnet recognised. Choose Add torrent media to Up Next.");
+  addPageLink(url);
 });
 async function checkUnjoinedBuild(){
   // A tab may already have lost its session before the update completed.
@@ -4865,6 +4899,11 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   let renderedCount=0,renderedPending=0;
   function renderMeshStatus(d,n,settled=false){
     const pending=(d.pending_origins||[]).length;
+    if(!n&&typeof kind==="string"&&(kind==="book"||kind==="audiobook")){
+      const name=kind==="book"?"books":"audiobooks";
+      status.textContent="Shared libraries do not list "+name+". "+(input.value.trim()?"Any titles SmartFind found online are listed below.":"Type a title or an author, then select SmartFind to look it up online.");
+      return;
+    }
     const incomplete=settled&&Boolean(d.partial||pending);
     if(incomplete){
       const count=Array.isArray(d.unavailable_origins)?d.unavailable_origins.length:pending;
@@ -5288,7 +5327,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       bar.append(text,add,cast,clear);out.after(bar);pickBar={bar,text,add,cast};
     }
     pickBar.bar.hidden=!n;pickBar.text.textContent=n+" selected:";
-    pickBar.add.disabled=pickBar.cast.disabled=linkCapabilities.magnet===false;
+    pickBar.cast.disabled=linkCapabilities.magnet===false;
+    pickBar.add.disabled=pickBar.cast.disabled&&!linkWaitsForWorker("magnet");
   }
   // No stream addon is a setup step, not a failed search: the host gets the way there.
   function needsStreamAddon(message){return String(message||"").startsWith("No addon that lists torrents is installed")}
@@ -5360,6 +5400,14 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     episodeBox.season.replaceChildren(...episodeGuide.seasons.map(s=>option(s.season,s.season?String(s.season):"Specials")));
     if(episodeGuide.seasons.some(s=>s.season===guide.season))episodeBox.season.value=String(guide.season);
     episodeBox.fill(guide.episode);episodeBox.box.hidden=false;
+  }
+  // Addons list torrents by episode, so a show searched by name alone is asked for its first one (#10604).
+  function episodeNote(on){
+    let line=$("magnetEpisodeNote");
+    if(!line&&on){line=document.createElement("p");line.id="magnetEpisodeNote";line.className="field-hint";$("magnetLiveSummary")?.after(line)}
+    if(!line)return;
+    line.textContent="You named no episode, so your addons were asked for season 1, episode 1 only. "+(episodeGuide?"Pick another with Season and Episode.":"Add one to the search, for example S02E03.");
+    line.hidden=!on;
   }
   function paintMagnetSummary(text){const line=$("magnetLiveSummary");if(line){line.textContent=text;line.title=status.textContent||""}}
   function visibleProgressCount(){
@@ -5491,16 +5539,21 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         const receipt=await post("/api/link-jobs",{...(result.id.startsWith("file-")?{url:result.id}:{url:"magnet:?xt=urn:btih:"+result.id}),
           request_id:intent?"c-"+request_id:request_id,...(intent?{cast_when_ready:intent}:{})});
         if(alive()){
-          add.textContent="Download requested";cast.disabled=Boolean(intent);
+          const waits=linkCapabilities.magnet===false&&linkWaitsForWorker("magnet");
+          add.textContent=waits?"Waiting in Up Next":"Download requested";cast.disabled=Boolean(intent)||waits;
           status.textContent=intent&&!intent.rank?"Download requested; takes over the TV when ready.":receipt.message||"Download requested; follow Queue.";
         }
         void refresh();
-      }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;cast.disabled=false;add.textContent="Retry download"}}
+      }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;cast.disabled=linkCapabilities.magnet===false;add.textContent="Retry download"}}
     };
     add.addEventListener("click",()=>submit(null));
     cast.addEventListener("click",()=>castRows([submit]));
-    // #9117: with no qualified download worker these can only fail; Copy still works.
-    if(linkCapabilities.magnet===false){add.disabled=cast.disabled=true;add.title=cast.title="No download worker is available; copy the magnet instead."}
+    // #9117: with no qualified download worker Cast now can only fail; Copy still works.
+    if(linkCapabilities.magnet===false){
+      add.disabled=cast.disabled=true;add.title=cast.title="No download worker is available; copy the magnet instead.";
+      // #10581: where the host allows magnets, the server keeps the add as a waiting row.
+      if(linkWaitsForWorker("magnet")){add.disabled=false;add.title="Waits in Up Next until the download worker is ready."}
+    }
     if(!discoveryOnly)row.castNow=submit;
     const pick=document.createElement("input");pick.type="checkbox";pick.className="find-pick";
     pick.setAttribute("aria-label","Select "+(result.title||"Open media"));pick.addEventListener("change",()=>{pick.dataset.picked=pick.checked?String(++pickSeq):"";syncPicks()});
@@ -5524,7 +5577,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   // between media kinds. Long lists still start collapsed as before.
   function compactCrossMedia(records){
     if(!Array.isArray(records))return false;
-    const count=kind=>records.filter(work=>work?.kind===kind&&typeof work.title==="string"&&work.title.trim()&&work.title.length<=200).length;
+    const count=kind=>records.filter(work=>work?.kind===kind&&work.format!=="audiobook"&&typeof work.title==="string"&&work.title.trim()&&work.title.length<=200).length;
     const shows=count("show"),books=count("book");
     return shows>0&&shows<=3&&books>0&&books<=3;
   }
@@ -5562,7 +5615,13 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   // queue action until an authorised variant has been bound to its identity.
   function showWorks(works,coverage=null){
     const searched=coverage!==null&&typeof coverage==="object";
-    const records=Array.isArray(works)?works:[];
+    // An audiobook is an edition of its book; it also has a place of its own to filter by (#10604).
+    const spoken=[],records=(Array.isArray(works)?works:[]).filter(w=>{
+      if(w?.kind!=="book")return true;
+      if(w.format==="audiobook")spoken.push({...w,kind:"audiobook"});
+      else if(w.audiobook)spoken.push({...w.audiobook,kind:"audiobook",author:w.author,match_rank:w.match_rank,edition_of:w.title});
+      return w.format!=="audiobook";
+    }).concat(spoken);
     const signature=JSON.stringify([records,coverage]);
     if(workBox&&signature===workBox._workSignature){applyWorkKind();return}
     if(!records.length&&!searched){if(workBox){workBox._workSignature=signature;workBox.replaceChildren();workBox.hidden=true}return}
@@ -5574,15 +5633,16 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     }
     const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{group,open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
     const previousWorks=new Map([...workBox.querySelectorAll("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
-    const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
+    const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"],["audiobook","Audiobooks"]];
     // #8908: keep loaded posters across redraws; replies are no-store.
     const posters=new Map([...workBox.querySelectorAll("img")].map(img=>[img.getAttribute("src"),img]));
     const sections=[];
     for(const [kind,label] of categories){
-      const entries=records.slice(0,80).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
-      if(!entries.length&&!searched)continue;
-      const prior=previous.get(kind),observed=searched?coverage[kind]:null;
-      const groupSignature=JSON.stringify([entries,searched,observed]);
+      const entries=records.slice(0,100).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
+      if(!entries.length&&(!searched||kind==="audiobook"))continue;
+      const prior=previous.get(kind),observed=searched?coverage[kind==="audiobook"?"book":kind]:null;
+      const linked=entries.map(w=>workLinks(w,records));
+      const groupSignature=JSON.stringify([entries,searched,observed,linked]);
       if(prior?.group._workSignature===groupSignature){sections.push(prior.group);continue}
       const group=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
       group._workSignature=groupSignature;
@@ -5590,7 +5650,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       group.dataset.hasWorks=String(Boolean(entries.length));
       // Long Music and Books lists start closed. A small TV/book result set
       // exposes both interpretations, but never overrides a reader's choice.
-      group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&(kind!=="book"||compactCrossMedia(records));
+      group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&(!["book","audiobook"].includes(kind)||compactCrossMedia(records));
       const note=observed==="searched"?(entries.length?"":" · no matches"):
         observed==="partial"?" · partial coverage":observed==="unavailable"?" · live lookup unavailable":searched?" · live lookup not checked":"";
       head.className="find-group-head";head.textContent=label+" · recognised works ("+entries.length+")"+note;
@@ -5628,6 +5688,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
           summary.append(poster.hidden?tile():poster," ");
         }else if(kind==="film")summary.append(tile()," ");
         summary.append(title);details.append(summary,meta);
+        const relation=linked[entries.indexOf(work)];
+        if(relation){const line=document.createElement("span");line.className="find-work-link muted";line.textContent=relation;title.append(line)}
         if(work.details_source==="TMDB"&&typeof work.description==="string"){
           const synopsis=document.createElement("p");synopsis.textContent=work.description.slice(0,500);details.append(synopsis);
         }
@@ -5659,16 +5721,29 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       for(let i=0;i<sections.length;i++)if(workBox.children[i]!==sections[i])workBox.insertBefore(sections[i],workBox.children[i]||null);
       while(workBox.children.length>sections.length)workBox.lastElementChild.remove();
     }else workBox.replaceChildren(...sections);
-    workBox._workSignature=signature;applyWorkKind();
+    workBox._workSignature=signature;workBox._booksChecked=searched&&coverage.book==="searched";applyWorkKind();
+  }
+  // How a book, its audiobook and its TV series belong together: only what the host found evidence for.
+  function workLinks(work,records){
+    const name=w=>"“"+w.title+"”",ids=w=>Array.isArray(w.adapted_as)?w.adapted_as:[];
+    const listed=rows=>{const names=[...new Set(rows.map(name))];return names.slice(0,3).join(", ")+(names.length>3?" and "+(names.length-3)+" more":"")};
+    if(work.kind==="audiobook")return work.edition_of?"Audiobook edition of the book “"+work.edition_of+"”":"";
+    if(work.kind==="book"){
+      const series=records.filter(w=>w?.kind==="show"&&w.identity_id&&ids(work).includes(w.identity_id));
+      return [series.length?"Book of the TV series "+listed(series):"",work.audiobook?"Also an audiobook":""].filter(Boolean).join(" · ");
+    }
+    if(work.kind!=="show"||!work.identity_id)return "";
+    const books=records.filter(w=>w?.kind==="book"&&ids(w).includes(work.identity_id));
+    return books.length?"TV series of the "+(new Set(books.map(name)).size===1?"book ":"books ")+listed(books):"";
   }
   function workCataloguePage(work){
     if(!work||typeof work.identity_id!=="string"||typeof work.catalogue_url!=="string"||work.catalogue_url.length>1024)return "";
     if(/[^\x21-\x7e]/.test(work.identity_id)||/[^\x21-\x7e]/.test(work.catalogue_url))return "";
-    const match=/^(apple:(?:movie|song|ebook)|tvmaze:show):([1-9][0-9]{0,15})$/.exec(work.identity_id);
+    const match=/^(apple:(?:movie|song|ebook|audiobook)|tvmaze:show):([1-9][0-9]{0,15})$/.exec(work.identity_id);
     if(!match||Number(match[2])>Number.MAX_SAFE_INTEGER)return "";
     const [,kind,id]=match,page=work.catalogue_url;
     if(kind==="tvmaze:show")return new RegExp("^https://www\\.tvmaze\\.com/shows/"+id+"(?:/[A-Za-z0-9_-]+)?/?$").test(page)?page:"";
-    const rules={"apple:movie":["itunes\\.apple\\.com","movie"],"apple:song":["(?:music|itunes)\\.apple\\.com","song"],"apple:ebook":["(?:books|itunes)\\.apple\\.com","book"]};
+    const rules={"apple:movie":["itunes\\.apple\\.com","movie"],"apple:song":["(?:music|itunes)\\.apple\\.com","song"],"apple:ebook":["(?:books|itunes)\\.apple\\.com","book"],"apple:audiobook":["(?:books|itunes)\\.apple\\.com","audiobook"]};
     const [host,route]=rules[kind],prefix="^https://"+host+"/[a-z]{2}/";
     const direct=new RegExp(prefix+route+"(?:/[A-Za-z0-9_-]+)?/id"+id+"/?$");
     if(direct.test(page))return page;
@@ -5683,6 +5758,12 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(group.hidden!==hidden)group.hidden=hidden;
       shown=shown||!group.hidden;
     }
+    const none=kindFilter==="audiobook"&&!shown&&workBox.querySelectorAll("details[data-kind]").length>0;
+    let line=workBox._noAudio;
+    if(none&&!line){line=workBox._noAudio=document.createElement("p");line.className="muted find-work-empty"}
+    if(none)line.textContent=workBox._booksChecked?"No audiobooks found online for this search.":"No audiobooks found online so far. The lookup is not complete.";
+    if(line&&!none){line.remove();workBox._noAudio=null}else if(none&&!line.isConnected)workBox.append(line);
+    shown=shown||none;
     if(workBox.hidden===shown)workBox.hidden=!shown;
   }
   function boundedMagnetRows(response){
@@ -5930,7 +6011,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       // request() already reset for a first answer: forgetting again would wipe its search links (#9731).
       if(shownQuery&&(job.q!==shownQuery||job.session!==shownSession))forget();
       shownQuery=job.q;shownSession=job.session;
-      showKind(response.classification);paintEpisodes(response.episode_guide);
+      showKind(response.classification);paintEpisodes(response.episode_guide);episodeNote(response.episode_assumed===true);
       showWorks(response.works,response.metadata_coverage||{});
       // Keep the original per-query placement decision; never move results again at completion.
       placeWorks(response.works);
@@ -5984,7 +6065,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       const shown=out.querySelectorAll(".queue-item").length;
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
-      status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error&&!results.length?"No fresh results.":shown?shown+" magnet "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Make sure you may use what you pick.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
+      status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error&&!results.length?"No fresh results.":shown?shown+" magnet "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Make sure you may use what you pick.":linkWaitsForWorker("magnet")?"No download worker yet: what you add waits in Up Next. Make sure you may use what you pick.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       if(!shown&&magnetSetupNeeded)status.textContent=response.discovery_error+(magnetCoverageText?" "+magnetCoverageText:"");
       applyKind();
@@ -6015,7 +6096,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     finally{activeMagnetController=null;busy=false;if(pending)void drain();else globalThis.scFindSettled?.("magnet")}
   }
   input.addEventListener("input",invalidate);
-  input.addEventListener("input",()=>paintEpisodes(null));
+  input.addEventListener("input",()=>{paintEpisodes(null);episodeNote(false)});
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-find-external",request);
   input.addEventListener("sc-find-resume-magnet",()=>request(true));
@@ -6245,6 +6326,10 @@ JS += FIND_HOLD_JS  # #10131
 from portal_find_sources_js import JS as FIND_SOURCES_JS
 
 JS += FIND_SOURCES_JS  # #10133
+
+from portal_media_servers_js import JS as MEDIA_SERVERS_JS
+
+JS += MEDIA_SERVERS_JS  # #493
 
 from portal_page_update_js import JS as UPDATE_JS
 

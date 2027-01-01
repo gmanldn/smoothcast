@@ -8,6 +8,7 @@ import cast_receiver_subtitles as subs
 import paths
 from portal_errors import PortalRequestError
 import subtitle_open
+import subtitle_opened_files
 
 SRT = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n"
 FILM = "/films/A.mkv"
@@ -77,7 +78,18 @@ def test_names_and_contents_are_checked():
         with pytest.raises(PortalRequestError) as refused:
             subtitle_open.stage("a.srt", bad)
         assert refused.value.status == 400
+        assert str(refused.value) in (subtitle_open.UNREAD, subtitle_open.UNUSABLE)  # never the checker's own words
     assert kept() == []
+
+
+def test_a_full_disk_is_not_blamed_on_the_file(monkeypatch):
+    def full(**_kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(subtitle_open.subtitle_upload.tempfile, "NamedTemporaryFile", full)
+    with pytest.raises(PortalRequestError) as refused:
+        subtitle_open.stage("a.srt", b64())
+    assert (refused.value.status, str(refused.value)) == (507, subtitle_open.UNSAVED)
 
 
 def room(*, session="now", loading=False, offered=True, accepted=True):
@@ -121,5 +133,5 @@ def test_startup_clears_only_our_leftovers():
     subtitle_open.stage("a.srt", b64())
     mine = subtitle_open.folder() / "notes.txt"
     mine.write_text("keep")
-    subtitle_open.sweep()
+    subtitle_opened_files.sweep()
     assert kept() == [mine]

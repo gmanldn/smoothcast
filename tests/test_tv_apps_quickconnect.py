@@ -1,6 +1,7 @@
 """TV apps: signing a TV in by a code that somebody in the room types."""
 import http.client
 import json
+from types import SimpleNamespace
 
 import pytest
 import tv_apps_client
@@ -117,6 +118,7 @@ def test_a_guest_types_the_code_in_the_room_and_the_tv_is_theirs(room, house):
     status, seen, _ = room.request("GET", ROOM_CODES, cookie=bo.cookie)
     assert (status, seen["on"], [w["device"] for w in seen["waiting"]]) == (200, True, ["Den"])
     assert asked.code not in json.dumps(seen)
+    assert seen["address"] is None, "a room only on this computer has no address for a TV"
 
     typed = {"code": asked.code, "name": "Ana"}             # a name in the request is not who asked
     assert room.request("POST", ROOM_CODES, typed)[0] == 401
@@ -135,3 +137,13 @@ def test_a_room_without_tv_apps_says_so(room):
     ana = room.login("Ana")
     assert room.request("GET", ROOM_CODES, cookie=ana.cookie)[1] == {"ok": True, "on": False, "waiting": []}
     assert room.request("POST", ROOM_CODES, {"code": "123456"}, cookie=ana.cookie, csrf=ana.csrf)[0] == 404
+
+
+def test_the_room_says_why_apps_cannot_come_in_or_see_nothing(room, house):
+    ana = room.login("Ana")
+    room.server.tv_apps_trouble = "Port 8096 is taken."
+    assert room.request("GET", ROOM_CODES, cookie=ana.cookie)[1]["trouble"] == "Port 8096 is taken."
+    room.server.tv_apps = house.service
+    for folders in ([], ["/films"]):
+        house.service._indexer = lambda shared=folders: SimpleNamespace(shared_roots=lambda: shared)
+        assert room.request("GET", ROOM_CODES, cookie=ana.cookie)[1]["empty"] is not bool(folders)

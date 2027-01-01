@@ -12,6 +12,7 @@ from scripts.ci import attach_release_installers as attach
 from scripts.ci import release_artifacts
 from scripts.ci import rolling_installers as ri
 from tests.test_rolling_installer_manifest import OTHER, SHA, run_artifacts, write
+from tests.test_ubuntu_link_evidence import receipt
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -81,6 +82,10 @@ def github(tmp_path):
     root = run_artifacts(tmp_path / "run", VERSION)
     write(root / f"installer-evidence-{SHA}" / "installer-evidence.json",
           ri.collect(root, version=VERSION, sha=SHA, run_url=RUN_URL, now=NOW, channel=ri.EVIDENCE))
+    for target in ("ubuntu-24.04", "ubuntu-26.04"):
+        digest = ri.digest(ri.package_path(root, target, VERSION, SHA))
+        write(root / f"link-worker-{target}-{SHA}" / "deb-link-worker.json",
+              {**receipt(target), "commit": SHA, "sha256": digest})
     return FakeGitHub(root)
 
 
@@ -357,3 +362,26 @@ def test_binary_checksum_marker_is_supported(github, files):
     package.with_name(package.name + ".sha256").write_text(f"{ri.digest(package)} *{package.name}\n")
     attach.upload(github, tag=TAG, files=files)
     assert not attach.missing_files(github.release, VERSION)
+
+@pytest.mark.parametrize("target", ["ubuntu-24.04", "ubuntu-26.04"])
+def test_expired_ubuntu_acquisition_receipt_refuses_every_attachment(github, tmp_path, target):
+    (github.artifacts / f"link-worker-{target}-{SHA}").rename(github.artifacts / "expired-worker")
+    with pytest.raises(ri.Refused, match="no valid artifacts"):
+        fetch(github, tmp_path)
+    assert not (tmp_path / "native").exists()
+
+
+@pytest.mark.parametrize("target", ["ubuntu-24.04", "ubuntu-26.04"])
+@pytest.mark.parametrize("change", [
+    {"steps": {"peer_worker_refused_by_ubuntu": "pass"}},
+    {"sha256": "0" * 64},
+    {"commit": OTHER},
+    {"swarm": {}},
+    {"kernel": {"kernel/apparmor_restrict_unprivileged_userns": "0"}},
+])
+def test_invalid_ubuntu_acquisition_receipt_refuses_every_attachment(github, tmp_path, target, change):
+    path = github.artifacts / f"link-worker-{target}-{SHA}" / "deb-link-worker.json"
+    write(path, {**ri.load(path), **change})
+    with pytest.raises(ri.Refused):
+        fetch(github, tmp_path)
+    assert not (tmp_path / "native").exists()

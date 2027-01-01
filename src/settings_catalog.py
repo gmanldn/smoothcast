@@ -589,9 +589,10 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "tv_apps": {
         "group": "Shared room",
         "title": "Answer Jellyfin apps on TVs",
-        "description": "Jellyfin apps on this network can sign in, browse your shared library folders and play from them.",
+        "description": "Jellyfin apps on this network can sign in, browse your shared library folders and play from them. "
+                       "Once it is on, the Mesh tab shows what to do on the TV, under Screens.",
         "kind": "boolean", "default": False,
-        "apply_timing": "Applies after a room restart.",
+        "apply_timing": "Applies within a few seconds.",
     },
     "portal_https": {
         "group": "Shared room",
@@ -611,7 +612,8 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "portal_link_youtube": {
         "group": "Shared room",
         "title": "Let guests acquire YouTube links",
-        "description": "Authorised single videos only. Requires yt-dlp, FFprobe and an isolated host worker. "
+        "description": "Authorised single videos only. Not available on Ubuntu 24.04 yet, or on Ubuntu 26.04 once BitTorrent is set up. "
+                       "Requires yt-dlp, FFprobe and an isolated host worker. "
                        "Takes effect after a room restart.",
         "kind": "boolean", "default": True,
         "apply_timing": "Applies after a room restart.",
@@ -619,7 +621,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "portal_link_magnet": {
         "group": "Shared room",
         "title": "Let guests acquire BitTorrent magnets",
-        "description": "Authorised public torrents only; Linux only for now, and not on Ubuntu yet. Requires aria2c, FFprobe and an isolated host worker "
+        "description": "Authorised public torrents only; Linux only for now, and on Ubuntu only from the .deb package. Requires aria2c, FFprobe and an isolated host worker "
                        "with restricted network access. Takes effect after a room restart.",
         "kind": "boolean", "default": True,
         "apply_timing": "Applies after a room restart.",
@@ -1062,6 +1064,7 @@ SETTINGS_JUMP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Room and receivers", ("roomAccessPanel", "roomLockPanel", "hostReceiversPanel")),
     ("Torrent sources and trackers", ("magnetSettingsPanel",)),
     ("Online film discovery", ("tmdbPanel",)),
+    ("Media servers in this home", ("mediaServersPanel",)),
     ("Maintenance and diagnostics", ("hostMaintenance", "hostTransfer")),
     ("Kept on the computer", ("hostLocalSettings",)),
 )

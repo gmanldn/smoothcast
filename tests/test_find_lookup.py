@@ -138,6 +138,9 @@ def test_live_catalogue_search_fans_out_all_four_media_kinds(monkeypatch):
             return {"search": []}
         media = params.get("media", ["tv"])[0]
         calls.append(media)
+        if media == "audiobook":  # a fifth, shorter lane: it may wait for a free worker
+            return {"results": [{"wrapperType": "audiobook", "collectionName": "Example Companion (Unabridged)",
+                                 "artistName": "Author A", "collectionId": 9}]}
         barrier.wait(timeout=5)
         if host == "api.tvmaze.com":
             return [{"show": {"id": 12, "name": "Example", "premiered": "1961-01-01"}}]
@@ -160,12 +163,14 @@ def test_live_catalogue_search_fans_out_all_four_media_kinds(monkeypatch):
 
     try:
         rows = find_lookup.live_candidates("Example", fetch, lambda: False, time.monotonic() + 6)
-        assert set(calls) == {"movie", "tv", "music", "ebook", "exact-film"} and len(calls) == 5
+        assert set(calls) == {"movie", "tv", "music", "ebook", "audiobook", "exact-film"} and len(calls) == 6
         assert [row["kind"] for row in rows] == ["film", "series", "music", "music", "book", "book"]
         from find_classify import matching_works
         works = matching_works("Example", rows)
         assert [row["artist"] for row in works if row["kind"] == "music"] == ["Artist A", "Artist B"]
         assert [row["author"] for row in works if row["kind"] == "book"] == ["Author A", "Author B"]
+        assert [row.get("audiobook", {}).get("identity_id") for row in works if row["kind"] == "book"] == [
+            "apple:audiobook:9", None]
     finally:
         runtime.shutdown()
 
@@ -429,7 +434,7 @@ def test_blades_of_glory_exact_identity_survives_stalled_primary(monkeypatch):
 
     def wait_with_primary_stalled(futures, timeout):
         ordered = list(futures)
-        assert len(ordered) == 5 and started.wait(5)
+        assert len(ordered) == 6 and started.wait(5)
         for future in ordered[1:]:
             future.result(timeout=5)
         return set(ordered[1:]), {ordered[0]}
@@ -479,3 +484,72 @@ def test_malformed_wikidata_reply_is_not_successful_empty_search():
     assert valid_catalogue(entities, {"entities": {}})
     assert not valid_catalogue(search, {"results": []})
     assert not valid_catalogue(entities, {"entities": []})
+
+def test_failed_adaptation_lookup_preserves_other_recognised_works(monkeypatch):
+    import time
+    import find_lookup
+    import task_runtime
+
+    runtime = task_runtime.Runtime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    monkeypatch.setattr(find_lookup, "_exact_film", lambda *args: [])
+    book = {"kind": "book", "title": "Example Novel", "author": "Author",
+            "query_match": True, "about": "Detective Strike meets Strike again."}
+    direct = {"kind": "series", "title": "Example Novel", "provider": "TVmaze", "provider_id": 1}
+    aliases = []
+
+    def candidate(name, kind, fetch, cancelled):
+        if name == "Strike":
+            aliases.append(name)
+            raise RuntimeError("related catalogue failed")
+        if kind == "book":
+            return [book]
+        if kind == "show":
+            fetch("https://api.tvmaze.com/search/shows?q=example")
+            return [direct]
+        return []
+
+    monkeypatch.setattr(find_lookup.external_identify, "find_title_candidates", candidate)
+    try:
+        found = find_lookup.live_candidates("Example Novel", lambda _: [], lambda: False,
+                                            time.monotonic() + 5)
+        assert aliases == ["Strike"]
+        assert found == [direct, book]
+        assert found.coverage["show"] == "partial"
+    finally:
+        runtime.shutdown()
+
+
+def test_stalled_adaptation_lookup_cannot_hold_completed_book_results(monkeypatch):
+    import threading
+    import time
+    import find_lookup
+    import task_runtime
+
+    runtime = task_runtime.Runtime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    release, started = threading.Event(), threading.Event()
+    late = []
+    book = {"kind": "book", "title": "Example Novel", "query_match": True,
+            "about": "Detective Strike meets Strike again."}
+
+    def candidate(name, kind, fetch, cancelled):
+        if name == "Strike":
+            started.set()
+            release.wait(3)
+            late.append(cancelled())
+            return [{"kind": "series", "title": "Strike"}]
+        return [book] if kind == "book" else []
+
+    monkeypatch.setattr(find_lookup.external_identify, "find_title_candidates", candidate)
+    try:
+        began = time.monotonic()
+        found = find_lookup.live_candidates("Example Novel", None, lambda: False, began + 0.8)
+        assert started.is_set()
+        assert time.monotonic() - began < 2
+        assert found == [book]
+    finally:
+        release.set()
+        runtime.shutdown(budget=5)
+    assert late == [True]
+    assert found == [book]

@@ -31,16 +31,15 @@ import portal_cover
 import portal_cover_cache
 import portal_preview
 import portal_transcript
-import transcript_auto
 import portal_dispatch
 import portal_loopback
 import lan_sweep
 import portal_status
 import portal_uploads
 import session_meter
-import skip_segments
 from cast_portal_queue import PortalQueueMixin, playing_queue_id, up_next_title
 import config_defaults
+import server_films
 import settings
 import settings_catalog
 import paths
@@ -83,6 +82,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                  port_factory: headless_discovery.PortFactory | None = None,
                  observer_factory: Callable[[str, object], object] | None = None) -> None:
         self.owner = owner
+        owner.films_elsewhere = self.bind_remote_sources
         if cfg is None:  # production: the same profile file the desktop window uses
             configure(paths.config_dir() / "config.json", config_defaults.DEFAULTS,
                       lambda message: print(message, file=sys.stderr))
@@ -91,6 +91,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         self._save = save
         self._room_service = owner.room
         self._closing = False
+        self._follow_tv_apps: Callable[[], None] | None = None  # set while the room serves
         self._casting = threading.local()  # the caster of the portal operation on this thread
         self._portal: object | None = None
         self._preview_scope = None
@@ -246,14 +247,11 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     def _cast_path(self, path, start: float, *, expected_port=None) -> str | None:
         port = expected_port if expected_port is not None else self.owner.bound_port()
         if str(path) in self._mesh_cast_sources:
-            bind = getattr(port, "bind_mesh_source", None)
-            if callable(bind):
-                bind(self._resolve_mesh_source)
-                cache_bind = getattr(port, "bind_mesh_cache", None)
-                if callable(cache_bind):
-                    cache_bind(self._verified_mesh_cache)
+            self.bind_remote_sources(port)
         if native_youtube.video_id(path) and not getattr(port, "NATIVE_YOUTUBE", False):
             return "This video needs a compatible Cast TV. Choose one or open it in YouTube."
+        if refusal := server_films.refusal(path, port, cfg=self.cfg):
+            return refusal
         kwargs = {"expected_port": expected_port} if expected_port is not None else {}
         caster = getattr(self._casting, "caster", None)
         if caster is not None:  # who asked: a different person may wait as next up (#8818)
@@ -387,7 +385,9 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
             doc["external_devices"] = watch.devices.snapshot(self._bound_display_name)
         if active and external is None:
             doc.update(self._subtitle_status(item))
-            if loaded:  # chapter jumps and Skip intro, from the verified loaded file (#9330)
+            if loaded:
+                import skip_segments  # first use: keep it off the start-up import path
+                # chapter jumps and Skip intro, from the verified loaded file (#9330)
                 doc.update(skip_segments.room_fields(
                     loaded[1].chapters, loaded[1].duration,
                     settings.PlaybackSettings.from_config(self.cfg).skip_intro_auto))
@@ -414,6 +414,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     def _publish_portal_status(self) -> None:
         self._crawl_sync()
         portal_transcript.watch(self)  # no page needs to be open for a Stop to be noticed
+        import transcript_auto  # first use: not at daemon import (import budget)
         transcript_auto.watch(self)
         self._portal_status.publish(self.status())
 
@@ -475,6 +476,9 @@ class HostedPortal:
         # http://localhost:PORT reaches this same room, unless another program holds it (#4075).
         self.loopback, self.loopback_notice = portal_loopback.open_mirrors(self.server)
         host.loopback_notice = self.loopback_notice
+        # Browsers give the microphone to a page at this address, so /screen names it while it is served.
+        local = any(str(bound.server_address[0]) == "127.0.0.1" for bound in (self.server, *self.loopback))
+        self.server.local_url = f"http://127.0.0.1:{self.server.server_address[1]}/" if local else None
         if self.loopback_notice:
             print(f"SmoothCast: {self.loopback_notice}", file=sys.stderr, flush=True)
             error_log.log(self.loopback_notice)
@@ -536,8 +540,9 @@ class HostedPortal:
 
     def _pin_rotated(self, pin: str) -> None:
         self.pin = pin
-        if self.tv_apps is not None:            # signing everyone out includes the TV apps
-            self.tv_apps.auth.revoke_all()
+        apps = self.tv_apps                     # read once: the host may be switching it off
+        if apps is not None:                    # signing everyone out includes the TV apps
+            apps.auth.revoke_all()
         listener = self.on_pin_rotated
         if listener is None:
             return
@@ -588,8 +593,7 @@ class HostedPortal:
         self.host.external_watch.close()
         self.host.receivers.close()
         self.sweeper.close()
-        if self.tv_apps is not None:
-            self.tv_apps.close()
+        headless_portal_room.follow_tv_apps(self, {})
         self.mesh.close()  # before the entry name it may reuse, as the desktop stops the mesh first
         self.presence.close()
         self.host._entry_name = None

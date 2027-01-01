@@ -146,6 +146,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel .find-work-noposter{display:inline-block;background:var(--line);border-radius:var(--sc-radius-sm)}
 #findPanel .find-work-details>summary img[hidden]{display:none}
 #findPanel .find-list .find-work-details strong{font-size:.9rem;line-height:1.25;min-width:0;flex:1}
+#findPanel .find-list .find-work-link{display:block;font-size:.8rem;font-weight:400}
 #findPanel .find-work-details>.muted,#findPanel .find-work-empty{font-size:.8rem;line-height:1.3;padding:var(--sc-space-xs) var(--sc-space-sm) 6px;overflow-wrap:anywhere}
 #findPanel #magnetResults .queue-item{padding:var(--sc-space-xs) var(--sc-space-sm);gap:var(--sc-space-sm)}
 #findPanel #magnetResults .find-pick{width:20px;min-width:20px;flex:0 0 20px}
@@ -518,7 +519,7 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .tracker-manager details{min-width:0}
 .tracker-manager details>summary{cursor:pointer;padding:6px 0}
 #magnetTrackerRows{max-height:420px;overflow:auto;overscroll-behavior:contain;grid-auto-rows:max-content}
-@media(max-width:760px){.tracker-row-actions button{min-height:44px;min-width:44px}}
+@media(max-width:760px){.tracker-row-actions button{min-height:44px;min-width:44px}.tracker-manager .row-tick{display:flex;align-items:center;justify-content:center;min-height:44px;min-width:44px}}
 .host-setting select{width:100%;min-height:40px}
 #homePanel .home-action{min-height:44px;flex-direction:row;align-items:center;gap:var(--sc-space-sm);padding:9px 10px;border-color:var(--line);background:transparent;transition:none}
 #homePanel .home-action:hover,#homePanel .home-action:active{transform:none}
@@ -1027,6 +1028,11 @@ CSS += r"""
 from portal_page_update_details_js import CSS as UPDATE_DETAILS_CSS  # noqa: E402
 
 CSS += UPDATE_DETAILS_CSS
+
+# Films from the home's own media servers (#493).
+from portal_media_servers_js import CSS as MEDIA_SERVERS_CSS
+
+CSS += MEDIA_SERVERS_CSS
 
 # Live front page layout (#3983, #3985): its own module, appended last (#4123).
 from portal_page_live_css import LIVE_CSS  # noqa: E402

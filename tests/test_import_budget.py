@@ -113,12 +113,28 @@ def test_peer_discovery_still_works_with_lazy_zeroconf(monkeypatch):
     assert calls == ["zc", "reg", "browse"]
 
 
+@pytest.fixture(scope="module")
+def startup_rows():
+    try:
+        return ib.parse(ib.measure())
+    except (RuntimeError, subprocess.SubprocessError) as exc:
+        pytest.skip(f"daemon entry module cannot be imported here: {exc}")
+
+
 def test_daemon_entry_import_meets_the_budget():
     try:
         report = ib.evaluate(ib.parse(ib.measure()), slack=3.0)   # generous: this is a unit-test box
     except (RuntimeError, subprocess.SubprocessError) as exc:
         pytest.skip(f"daemon entry module cannot be imported here: {exc}")
     assert report["problems"] == [], report
+
+
+@pytest.mark.parametrize("module", ["portal_screen_captions", "portal_screen_karaoke_js", "portal_screen_prepare_js",
+                                    "portal_survey", "sender_companion_files", "transcript_auto"])
+def test_features_opened_later_are_not_loaded_at_startup(module, startup_rows):
+    """Each page or feature loads when someone first opens it, which keeps room in the budget (#10693)."""
+    chains = [ib.importer_chain(startup_rows, i) for i, row in enumerate(startup_rows) if row[3] == module]
+    assert chains == []
 
 
 def test_startup_timeline_marks_are_first_write_wins_ordered_and_budgeted():

@@ -247,11 +247,15 @@ def _browser_demuxer_args(suffix: str = ".mp4") -> list[str]:
 
 
 def _run_ffprobe_json(input_name: str, *, cancel: threading.Event | None,
-                      browser: bool = False, suffix: str = ".mp4") -> dict:
+                      browser: bool = False, suffix: str = ".mp4", formats: str = "") -> dict:
+    """With *formats*, a local file is read only as one of these, and never another file it names."""
     try:
         args = [media_tools.resolve_media_tool("ffprobe"), "-v", "error"]
         if browser:
             args += _browser_demuxer_args(suffix)
+        if formats:
+            args += ["-protocol_whitelist", "file", "-format_whitelist", formats]
+            input_name = "file:" + input_name
         args += ["-print_format", "json", "-show_format", "-show_streams",
                  "-show_chapters", input_name]
         result = _ffprobe_cancellable(args, cancel if cancel is not None else threading.Event())
