@@ -188,3 +188,39 @@ def test_deb_recommends_cover_every_tool_the_worker_looks_for():
                      *set(link_provision._PEER_PACKAGES.values()) - {"util-linux"}}
     assert not names & {part.split("(")[0].strip() for part in DEBIAN_13_DEPENDS.split(",")}
     assert f"python3 (>= 3.{link_provision._MIN_PYTHON})" in RECOMMENDS
+
+
+def test_quickjs_is_recommended_only_where_it_is_new_enough_for_yt_dlp():
+    from scripts.ci.build_debian_deb import BUILD_TARGETS, QUICKJS, RECOMMENDS, recommends
+    with_quickjs = {target for target in BUILD_TARGETS if recommends(target) == f"{RECOMMENDS}, {QUICKJS}"}
+    assert with_quickjs == {"debian-13", "ubuntu-26.04"} and recommends("ubuntu-24.04") == RECOMMENDS
+
+
+@linux_only
+def test_a_package_uses_only_its_own_yt_dlp(package, monkeypatch, tmp_path):
+    import link_acquisition
+    bundle, _, _ = package
+    other = tmp_path / "yt-dlp"
+    other.write_text("#!/bin/sh\n", encoding="utf-8")
+    other.chmod(0o755)
+    monkeypatch.setattr(link_acquisition.shutil, "which", lambda name: str(other) if name == "yt-dlp" else None)
+    assert link_acquisition.CommandProvider().tools["youtube"] is None  # not the one on PATH
+    own = bundle.parent / "yt-dlp"
+    own.write_text("#!/bin/sh\n", encoding="utf-8")
+    assert link_acquisition.CommandProvider().tools["youtube"] is None  # not executable
+    own.chmod(0o755)
+    assert link_acquisition.CommandProvider().tools["youtube"] == str(own)
+
+
+def test_only_linux_builds_carry_the_yt_dlp_program():
+    """Other systems have no isolated worker to run it, and Windows checks its payload file by file."""
+    text = SPEC.read_text(encoding="utf-8")
+    tree = ast.parse(text)
+    linux = next(node for node in tree.body if isinstance(node, ast.If)
+                 and ast.unparse(node.test) == "sys.platform.startswith('linux')")
+
+    def programs(root):
+        return [node for node in ast.walk(root) if isinstance(node, ast.keyword)
+                and node.arg == "name" and ast.unparse(node.value) == "'yt-dlp'"]
+    assert len(programs(linux)) == len(programs(tree)) == 1
+    assert "YTDLP = []\n" in text and "*YTDLP" in text

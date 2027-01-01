@@ -97,9 +97,12 @@ YTDLP_ONLY = {"tools": {"aria2c": "executable", "curl": "executable", "ffprobe":
 
 @pytest.mark.parametrize("target", gate.TARGETS)
 def test_candidate_gate_accepts_search_setup_missing_only_ytdlp(target):
+    """That was accepted while the packages left yt-dlp out (#10659). They carry it now (#10696)."""
     report = receipt(target)
     report["link_check"]["--setup-http"].update(YTDLP_ONLY, exit=1)
-    assert gate.require_target(report, target, SHA, DIGEST) is None
+    with pytest.raises(Refused):
+        gate.require_target(report, target, SHA, DIGEST)
+    report["link_check"]["--setup-http"].update(exit=0)
     report["link_check"]["--setup-peer"].update(YTDLP_ONLY, exit=1)
     with pytest.raises(Refused):
         gate.require_target(report, target, SHA, DIGEST)

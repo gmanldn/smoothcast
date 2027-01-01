@@ -58,8 +58,9 @@ NOTHING = ("Ubuntu's AppArmor setting blocks the isolated space magnet search an
 APP = "/usr/bin/smoothcast"
 SANDBOX = Path("/usr/lib/smoothcast/_internal/sandbox")
 # Hosted images may already have these; a user's computer may not.
-DOWNLOAD_ONLY = ("aria2", "bubblewrap", "slirp4netns")
-PEER_ENGINES = ("aria2c", "curl", "ffprobe")
+DOWNLOAD_ONLY = ("aria2", "bubblewrap", "quickjs", "slirp4netns")
+PEER_ENGINES = ("aria2c", "curl", "ffprobe", "yt-dlp")
+PACKAGED = {"yt-dlp": "/usr/lib/smoothcast/yt-dlp"}  # the package's own; the rest are the system's (#10696)
 KERNEL_FACTS = ("kernel/osrelease", "kernel/apparmor_restrict_unprivileged_userns",
                 "kernel/unprivileged_userns_clone", "user/max_user_namespaces")
 
@@ -73,17 +74,6 @@ def fixture_torrent(name: str, data: bytes) -> bytes:
     info = (b"d6:lengthi%de4:name%d:%s12:piece lengthi16384e6:pieces20:%s7:privatei1ee"
             % (len(data), len(name), name.encode(), hashlib.sha1(data, usedforsecurity=False).digest()))
     return b"d4:info" + info + b"e"
-
-
-def only_ytdlp_missing(mode: str, report: dict) -> bool:
-    """The packages leave yt-dlp out, and ``--setup-http`` exits 1 for any missing engine (#10659).
-
-    True only when that is the sole reason: the qualification was saved and every other engine is there.
-    """
-    tools = report.get("tools")
-    return (mode == "--setup-http" and report.get("qualification_saved") is True and isinstance(tools, dict)
-            and {name: state for name, state in tools.items() if state != "executable"} == {"yt-dlp": "missing"}
-            and {"aria2c", "curl", "ffprobe"} <= tools.keys())
 
 
 class LinkWorker:
@@ -163,8 +153,7 @@ class LinkWorker:
 
     def qualified(self, mode: str, engines: tuple[str, ...]) -> None:
         code, report = self.link_check(mode)
-        setup_ok = code == 0 or (code == 1 and only_ytdlp_missing(mode, report))
-        if not setup_ok or not report.get("setup_launcher"):
+        if code or not report.get("setup_launcher"):
             raise LifecycleError(f"{mode} setup exit {code} or missing launcher")
         checks = report.get("isolation_checks", {})
         failed = {name: value for name, value in checks.items() if value != "pass"}
@@ -172,7 +161,7 @@ class LinkWorker:
         if "setup_launcher" in report:
             self.launcher = str(report["setup_launcher"])
             for name in engines:
-                done = self.staged([f"/usr/bin/{name}", "-version" if name == "ffprobe" else "--version"])
+                done = self.staged([PACKAGED.get(name, f"/usr/bin/{name}"), "-version" if name == "ffprobe" else "--version"])
                 if done.returncode:
                     self.refusals[f"{mode} {name}"] = f"exit {done.returncode}: {done.stderr[-400:]}"
         refused = [name for name in engines if through.get(name) != "executable"]
@@ -248,7 +237,7 @@ class LinkWorker:
                          str(staging), self.launcher, *args], env=self.env)
 
     def http_worker_qualified(self) -> None:
-        self.qualified("--setup-http", ("curl", "ffprobe"))
+        self.qualified("--setup-http", ("curl", "ffprobe", "yt-dlp"))
 
     def peer_worker_qualified(self) -> None:
         self.qualified("--setup-peer", PEER_ENGINES)

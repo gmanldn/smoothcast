@@ -1,0 +1,164 @@
+name: Packaged YouTube
+# Builds the Linux packages of a pull request that touches them, installs each one as a user would,
+# and searches and downloads from a local stand-in for YouTube (#10696). It publishes nothing.
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - '.github/workflows/packaged-youtube.yml'
+      - 'packaging/SmoothCast.spec'
+      - 'packaging/ytdlp_entry.py'
+      - 'scripts/ci/build_debian_deb.py'
+      - 'scripts/ci/deb_link_worker.py'
+      - 'scripts/ci/fixture_youtube.py'
+      - 'scripts/ci/packaged_youtube.py'
+      - 'scripts/link_sandbox_bwrap.py'
+      - 'src/link_egress.py'
+      - 'src/link_provision.py'
+      - 'src/link_setup.py'
+permissions:
+  contents: read
+concurrency:
+  group: packaged-youtube-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SMOOTHCAST_TEST_CONTEXT: '1'
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+jobs:
+  debian:
+    name: Build for debian-13
+    runs-on: ubuntu-latest
+    container:
+      image: debian:13
+    timeout-minutes: 30
+    steps:
+      - name: Git for exact checkout
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates python3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Build the package
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          apt-get install -y --no-install-recommends python3-venv libpython3-dev python3-pip ffmpeg binutils
+          /usr/bin/python3 -m venv .packaging-venv
+          .packaging-venv/bin/python -m pip install -e '.[packaging]' 'pytest>=8,<10'
+          .packaging-venv/bin/python -m pytest -q tests/test_build_debian_deb.py tests/test_youtube_format.py
+          .packaging-venv/bin/python scripts/build_release.py --debian --debian-target debian-13 --debian-dependencies "ffmpeg, libc6 (>= 2.41), libgcc-s1, libstdc++6, zlib1g" --debian-maintainer "SmoothCast test build <test@example.invalid>" --debian-output dist/youtube
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: youtube-package-debian-13
+          path: dist/youtube/*.deb
+          if-no-files-found: error
+          retention-days: 7
+  ubuntu:
+    name: Build for ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: ubuntu-26.04
+            dependencies: "ffmpeg, libc6 (>= 2.43), libgcc-s1, libstdc++6, zlib1g"
+          - target: ubuntu-24.04
+            dependencies: "ffmpeg, libc6 (>= 2.39), libgcc-s1, libstdc++6, zlib1g"
+    runs-on: ${{ matrix.target }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ matrix.target }}
+      DEPENDS: ${{ matrix.dependencies }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Build the package
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          # Disposable hosted runner only: unrelated Microsoft feed can fail.
+          for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [ -f "$source" ] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              sudo rm -- "$source"
+            fi
+          done
+          sudo apt-get update
+          sudo apt-get install -y python3-venv libpython3-dev ffmpeg
+          /usr/bin/python3 -m venv .packaging-venv
+          .packaging-venv/bin/python -m pip install -e '.[packaging]' 'pytest>=8,<10'
+          .packaging-venv/bin/python -m pytest -q tests/test_build_debian_deb.py tests/test_youtube_format.py
+          .packaging-venv/bin/python scripts/build_release.py --debian --debian-target "$TARGET" --debian-dependencies "$DEPENDS" --debian-maintainer "SmoothCast test build <test@example.invalid>" --debian-output dist/youtube
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: youtube-package-${{ matrix.target }}
+          path: dist/youtube/*.deb
+          if-no-files-found: error
+          retention-days: 7
+  # A machine that did not build it. First a new user's own steps, then the release lane's worker check.
+  use:
+    name: Use on ${{ matrix.target }}
+    needs: [debian, ubuntu]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: debian-13, runner: ubuntu-latest}
+          - {target: ubuntu-26.04, runner: ubuntu-26.04}
+          - {target: ubuntu-24.04, runner: ubuntu-24.04}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: youtube-package-${{ matrix.target }}
+          path: package
+      # Ubuntu's own restriction stays as users have it.
+      - name: Ubuntu
+        if: matrix.target != 'debian-13'
+        run: |
+          set -euo pipefail
+          test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+          test "$(dpkg-deb -f package/*.deb Source-Sha)" = "$SOURCE_SHA"
+          sudo apt-get update
+          sudo apt-get install -y python3-venv
+          /usr/bin/python3 -m venv .cast-venv
+          .cast-venv/bin/python -m pip install -e .
+          .cast-venv/bin/python scripts/ci/packaged_youtube.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report packaged-youtube.json
+          .cast-venv/bin/python scripts/ci/deb_link_worker.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report deb-link-worker.json
+      # As the release lane does: the container borrows this Ubuntu kernel, and Debian 13 has no such limit.
+      - name: Debian
+        if: matrix.target == 'debian-13'
+        run: |
+          set -euo pipefail
+          sudo modprobe tun
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker run --rm --privileged -v "$PWD:/work" -w /work \
+            -e GITHUB_ACTIONS -e RUNNER_ENVIRONMENT -e RUNNER_OS -e SMOOTHCAST_TEST_CONTEXT -e SOURCE_SHA -e TARGET \
+            debian:13 bash -euo pipefail -c '
+              apt-get update
+              apt-get install -y --no-install-recommends python3 sudo procps openssl iproute2
+              useradd --create-home --uid "$(stat -c %u /work)" guest
+              echo "guest ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/guest
+              test "$(dpkg-deb -f package/*.deb Source-Sha)" = "$SOURCE_SHA"
+              as_guest() { sudo -u guest --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS,SMOOTHCAST_TEST_CONTEXT "$@"; }
+              as_guest python3 scripts/ci/packaged_youtube.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report packaged-youtube.json
+              as_guest python3 scripts/ci/deb_link_worker.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report deb-link-worker.json'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: packaged-youtube-${{ matrix.target }}-${{ github.event.pull_request.head.sha }}
+          path: |
+            packaged-youtube.json
+            deb-link-worker.json
+          if-no-files-found: warn
+          retention-days: 30

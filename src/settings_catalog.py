@@ -611,7 +611,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "portal_link_youtube": {
         "group": "Shared room",
         "title": "Let guests acquire YouTube links",
-        "description": "Authorised single videos only. Requires yt-dlp, FFprobe and an isolated host worker. "
+        "description": "Authorised single videos only. Downloads need an isolated worker, which Linux sets up by itself. "
                        "Takes effect after a room restart.",
         "kind": "boolean", "default": True,
         "apply_timing": "Applies after a room restart.",
