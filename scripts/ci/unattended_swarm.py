@@ -115,6 +115,29 @@ def installed_package(app: str, work: Path) -> dict:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+# Run by the installed build's own Python when its updater refuses: which of its checks said no.
+WHY_REFUSED = """
+import subprocess, sys
+from pathlib import Path
+installed, tip = Path(sys.argv[1]), sys.argv[2]
+sys.path[:0] = [str(installed / "setup"), str(installed / "src")]
+import auto_update as a, managed_fetch as m, paths
+root = paths.cache_dir() / "staged-develop"
+stage, have = root / tip[:12], a.selected_revision(installed)
+print("installed", have, "stage is an archive", m.is_archive_stage(stage), "holds", sorted(p.name for p in root.iterdir()))
+for name, ask in (("stage", lambda: a._verify_stage(stage, tip, subprocess.run)),
+                  ("forward", lambda: a.is_forward(stage, have, tip)),
+                  ("history", lambda: a._sync_cache(root, a.ORIGIN, subprocess.run)),
+                  ("ancestor", lambda: a._git("merge-base", "--is-ancestor", have, tip, cwd=root / ".cache.git")),
+                  ("versions", lambda: [a.revision_version(stage, one) for one in (have, tip)]),
+                  ("changes", lambda: a._git("status", "--porcelain", "--untracked-files=all", cwd=stage))):
+    try:
+        print(name, ask())
+    except Exception as exc:
+        print(name, type(exc).__name__, exc, getattr(exc, "stderr", ""), exc.__cause__)
+"""
+
+
 class Source(Unattended):
     """A source install in a profile of its own, updated by its own updater."""
 
@@ -206,6 +229,10 @@ class Source(Unattended):
             need(time.monotonic() < deadline, f"the update did not arrive, running {self.build()}: {said[-3000:]}")
             said += self.run(str(self.installed / ".venv/bin/python"), str(self.installed / "setup/auto_update.py"),
                              "--run", "--installed", str(self.installed))
+            if said.count("could not be verified") >= 3:
+                python = self.installed / ".venv/bin/python"
+                raise LifecycleError("the updater refused our commit: " + self.run(
+                    str(python), "-c", WHY_REFUSED, str(self.installed), self.commit))
             time.sleep(5)
         self.enter()
         return said
