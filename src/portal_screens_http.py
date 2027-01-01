@@ -8,7 +8,6 @@ media and poll reads need the cookie only.
 from __future__ import annotations
 
 from collections import OrderedDict
-from ipaddress import IPv4Address
 import re
 import sys
 import threading
@@ -22,6 +21,7 @@ import portal_screen_lyrics
 import portal_screen_page
 import portal_screens
 import portal_routing
+from portal_invite import invite_addresses as _invite_addresses, invite_url as _invite_url, secure_url as _secure_url
 
 _SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command|lyrics))?$")
 _TV_CODE_ROUTE = "/api/screens/quick-connect"
@@ -69,47 +69,19 @@ def attach(server) -> None:
     server.local_progressive = portal_local_preview_http.Progressive()
 
 
-def _room_url(server) -> str:
-    """The stable join URL when the portal has claimed an entry name, else the bound endpoint."""
-    getter = getattr(server, "join_url", None)
-    if callable(getter):
-        try:
-            url = getter()
-        except Exception:  # noqa: BLE001 - a URL getter failure means no URL
-            url = None
-        if portal_join.is_join_url(url):
-            return url
-    ip, port = server.server_address[:2]
-    return f"http://{ip}:{port}/"
-
-
-def _invite_addresses(server) -> dict:
-    """Current shareable addresses; a loopback-only room cannot invite LAN guests."""
-    ip, port = server.server_address[:2]
-    direct = f"http://{ip}:{port}/"
-    url = _room_url(server)
-    try:
-        lan = not IPv4Address(ip).is_loopback and portal_join.is_room_url(direct)
-    except ValueError:
-        lan = False
-    # A real named entry is only established by LAN presence, never by Host input.
-    return {"url": url if lan or (url != direct and portal_join.is_join_url(url)) else None,
-            "direct_url": direct if lan else None}
-
-
 def route(handler, method: str, path: str) -> bool:
     if path == "/join-info.json" and method == "GET":
-        handler._send(200, _invite_addresses(handler.server))
+        handler._send(200, _invite_addresses(handler.server, over_https=handler._secure()))
         return True
     if path == "/join-qr.png" and method == "GET":
         # The QR and copy link must use the same snapshot. Never encode client input.
-        url = _room_url(handler.server)
+        url = _invite_url(handler)
         expected = parse_qs(urlsplit(handler.path).query, keep_blank_values=True).get("url")
         if expected is not None and expected != [url]:
             handler._error(409, "Room address changed; refresh the invitation")
             return True
         try:
-            png = portal_join.qr_png(url)
+            png = (portal_join.draw_qr if url == _secure_url(handler.server) else portal_join.qr_png)(url)
         except (ValueError, ImportError):
             handler._error(503, "Room join QR unavailable on this network")
         else:

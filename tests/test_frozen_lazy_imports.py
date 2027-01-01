@@ -47,6 +47,7 @@ SCRIPT_RUNNERS = {
     "demo_launch": "demo mode only; packaged builds have no demo",
     "frozen_runtime": "chooses the packaged command itself",
     "link_sandbox_probe": "link sandbox (#9905)",
+    "speech_install": "as subtitle_engine: only into a virtual environment, which a packaged app does not have",
     "subtitle_engine": "speech recognition cannot be installed into a packaged app",
     "update_action": "updates a source install",
     "update_installed": "updates a source install",

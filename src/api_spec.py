@@ -70,7 +70,7 @@ PATHS: dict[str, dict] = {
                     tag="settings")},
     "/api/settings/magnets": {
         "get": _op("Read host magnet settings: addons, trackers and their measurements", tag="settings"),
-        "post": _op("Save host magnet settings, or install, switch or remove one addon", csrf=True, method_body="MagnetSettings", tag="settings")},
+        "post": _op("Save host magnet settings, change one addon or indexer, or test the DHT", csrf=True, method_body="MagnetSettings", tag="settings")},
     "/api/settings/tmdb": {
         "get": _op("Read whether an optional TMDB key is configured (never the key)", tag="settings"),
         "post": _op("Set or clear the optional TMDB key (write-only, host only)", csrf=True,
@@ -494,9 +494,16 @@ SCHEMAS = {
             "data": {"type": "string", "description": "the file, base64; at most 5 MiB decoded"},
             "expected_session_id": {"type": "string", "description": "the playback the person was looking at"}}},
     "Transcript": {"type": "object", "required": ["op"], "properties": {
-        "op": {"type": "string", "enum": ["status", "cues", "whole", "rename", "start", "start_full", "stop", "install",
-                                          "tv_on", "tv_off"]},
-        "cast_session": {"type": "integer", "description": "required by start_full: the cast the host reviewed"},
+        "op": {"type": "string", "enum": ["status", "cues", "whole", "rename", "correct", "start", "start_full", "stop", "install", "install_cancel",
+                                          "tv_on", "tv_off", "forget", "kept", "forget_all", "model", "model_get"]},
+        "again": {"type": "boolean", "description": "start_full: read a finished recording once more; its text goes"},
+        "film": {"type": "string", "maxLength": 64, "description": "cues, correct, start_full and stop: a queue item's id, for its transcript instead of the one of what is playing"},
+        "cast_session": {"type": "integer", "description": "required by start_full of what is playing: the cast the host reviewed"},
+        "sound": {"type": "integer", "minimum": 0, "description": "start_full: the soundtrack to read; without it, the one the TV plays"},
+        "language": {"type": "string", "maxLength": 7, "description": "start_full: the language spoken, \"\" to recognise it; zh-Hans and zh-Hant also say how Chinese is written"},
+        "line": {"type": "integer", "minimum": 0, "description": "correct: which line of the transcript token, in arrival order"},
+        "text": {"type": "string", "maxLength": 500, "description": "correct: its words; none remove the line"},
+        "fixes": {"type": "integer", "minimum": 0, "description": "cues: corrections already read"},
         "speaker": {"type": "integer", "minimum": 0, "maximum": 99},
         "name": {"type": "string", "maxLength": 80},
         "token": {"type": "integer", "minimum": 0}, "since": {"type": "integer", "minimum": 0}}},
@@ -530,7 +537,7 @@ SCHEMAS = {
         "q": {"type": "string", "minLength": 1, "maxLength": 200},
         "offset": {"type": "integer", "minimum": 0, "maximum": 90}}},
     "MagnetSettings": {"type": "object", "additionalProperties": False,
-        "description": "Either every setting (dht, webtorrent, result_limit, trackers) or one addon action alone.",
+        "description": "Every setting (dht, webtorrent, result_limit, trackers), or one addon action, indexer action or DHT test alone. An indexer key is write-only.",
         "properties": {
             "dht": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
             "result_limit": {"type": "integer", "minimum": 1, "maximum": 50},
@@ -540,7 +547,16 @@ SCHEMAS = {
                               "additionalProperties": {"type": "boolean"}},
             "addon": {"type": "object", "additionalProperties": False, "required": ["action", "url"], "properties": {
                 "action": {"type": "string", "enum": ["install", "remove", "switch", "test"]},
-                "url": {"type": "string", "maxLength": 2048}, "on": {"type": "boolean"}}}}},
+                "url": {"type": "string", "maxLength": 2048}, "on": {"type": "boolean"}}},
+            "test_dht": {"type": "boolean"},
+            "indexer": {"type": "object", "additionalProperties": False, "required": ["action"], "properties": {
+                "action": {"type": "string", "enum": ["save", "test", "switch", "sites", "categories", "remove"]},
+                "kind": {"type": "string", "enum": ["prowlarr", "other"]},
+                "sites": {"type": "array", "maxItems": 100, "items": {"type": "integer"}},
+                "id": {"type": "string", "maxLength": 16}, "name": {"type": "string", "maxLength": 40},
+                "address": {"type": "string", "maxLength": 512}, "key": {"type": "string", "maxLength": 256},
+                "on": {"type": "boolean"},
+                "categories": {"type": "array", "maxItems": 5, "items": {"type": "integer"}}}}}},
     "TmdbKey": {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {
         "key": {"type": "string", "maxLength": 64}}},
     "FindSuggest": {"type": "object", "required": ["q"], "properties": {

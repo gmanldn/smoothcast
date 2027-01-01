@@ -480,6 +480,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         if hostname:
             self._allowed_hosts.update({f"{hostname}.local:{port}", f"{hostname}.local"})
         self._allowed_hosts.update({f"{lan_guard.ENTRY_NAME}:{port}", lan_guard.ENTRY_NAME})
+        self.secure = None          # the HTTPS listener (#340), set by portal_https.attach when switched on
+        self.secure_problem = ""
         # Last, so a bind that fails or retries never pays for it; before serving, so the first
         # visitor after a restart does not wait about a second for the page to be built (#10243).
         try:
@@ -496,6 +498,18 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         except BaseException:  # noqa: BLE001 - release admission if worker creation fails
             self._connection_slots.release()
             raise
+
+    def finish_request(self, request, client_address):
+        secure = self.secure
+        if secure is None or not secure.carries(request):
+            return super().finish_request(request, client_address)
+        if secure.greet(request):
+            try:
+                super().finish_request(request, client_address)
+            except ConnectionError:
+                pass                # a browser that opened a spare connection and never used it
+            finally:
+                secure.farewell(request)
 
     def process_request_thread(self, request, client_address):
         try:
@@ -714,13 +728,16 @@ class _PortalHTTPServer(ThreadingHTTPServer):
 
     def host_allowed(self, host: str) -> bool:
         import superquiz_name  # first use: keep it off the start-up import path
-        return bool(host) and (host.lower() in self._allowed_hosts or lan_guard.is_entry_host(host)
+        return bool(host) and (host.lower() in self._allowed_hosts or self._secure_host(host) or lan_guard.is_entry_host(host)
                                or superquiz_name.is_superquiz_host(host))
+
+    def _secure_host(self, host: str) -> bool:
+        return self.secure is not None and self.secure.serves(host)
 
     def origin_allowed(self, origin: str, host: str) -> bool:
         try:
             parsed = urlsplit(origin)
-            return (parsed.scheme == "http" and parsed.netloc.lower() == host.lower()
+            return (parsed.scheme == ("https" if self._secure_host(host) else "http") and parsed.netloc.lower() == host.lower()
                     and not parsed.username and not parsed.password
                     and not parsed.path and not parsed.query and not parsed.fragment
                     and self.host_allowed(host))
@@ -1343,6 +1360,8 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             self.wfile.flush()
             conn = self.connection
+            if self._secure():
+                self.server.secure.farewell(conn)
             conn.shutdown(socket.SHUT_WR)
             left = limit
             while left > 0 and select.select([conn], [], [], 0.05)[0]:
@@ -1601,6 +1620,7 @@ class _Handler(BaseHTTPRequestHandler):
 
         Without this a vanished phone holds its slot until the next ping write fails
         (EVENT_PING_SECONDS), and its immediate reconnect is refused with 429.
+        Over HTTPS only a goodbye can arrive, and peeking raises ValueError then: gone too.
         """
         try:
             readable, _, _ = select.select([self.connection], [], [], 0)
@@ -1775,10 +1795,22 @@ class _Handler(BaseHTTPRequestHandler):
             raise PortalRequestError(413, "Request is too large")
         return value
 
+    def _secure(self) -> bool:
+        """Whether this request came over HTTPS."""
+        secure = getattr(getattr(self, "server", None), "secure", None)
+        return secure is not None and secure.carries(self.connection)
+
+    def _cookie_name(self) -> str:
+        if not self._secure():
+            return "sc_portal_session"
+        import portal_https
+        return portal_https.COOKIE
+
     def _cookie_token(self) -> str | None:
+        wanted = self._cookie_name()
         for part in self.headers.get("Cookie", "").split(";"):
             name, _, value = part.strip().partition("=")
-            if name == "sc_portal_session":
+            if name == wanted:
                 return value
         return None
 
@@ -1992,6 +2024,9 @@ class _Handler(BaseHTTPRequestHandler):
         upload_root = getattr(uploads, "root", None)
         if upload_root is not None:
             result = {**result, "storage_folder": str(upload_root)}
+        if self.server.secure is not None or self.server.secure_problem:
+            import portal_https
+            result = {**result, "https": portal_https.state(self.server)}
         return self._send(200, {"ok": True, "settings": result})
 
     def _get_shared_settings(self) -> None:
@@ -2584,8 +2619,8 @@ class _Handler(BaseHTTPRequestHandler):
                         self.server.uploads.rebind_recovered_owner(previous_token, token)
             except (portal_room.RoomError, PortalRequestError) as exc:
                 return self._exception_error(exc)
-            cookie = (f"sc_portal_session={token}; Path=/; HttpOnly; SameSite=Strict; "
-                      f"Max-Age={SESSION_SECONDS}")
+            cookie = (f"{self._cookie_name()}={token}; Path=/; HttpOnly; SameSite=Strict; "
+                      f"Max-Age={SESSION_SECONDS}" + ("; Secure" if self._secure() else ""))
             return self._send(200, {
                 "ok": True, "csrf": csrf,
                 "participant": participant.public(self.server.clock()),
@@ -2638,6 +2673,19 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._error(503, str(exc) or "Could not save the addon list.")
                 return self._send(200, {"ok": True, **magnet_sources.settings_snapshot(),
                                         **({"addon_test": tested} if tested else {})})
+            if isinstance(body, dict) and set(body) == {"indexer"}:   # one indexer action, saved at once (#10479)
+                import indexers
+                try:
+                    tested = indexers.change(body["indexer"])
+                except ValueError as exc:
+                    return self._error(400, str(exc))
+                except OSError as exc:
+                    return self._error(503, str(exc))
+                return self._send(200, {"ok": True, **magnet_sources.settings_snapshot(),
+                                        **({"indexer_test": tested} if tested else {})})
+            if isinstance(body, dict) and body == {"test_dht": True}:
+                import tracker_probe
+                return self._send(200, {"ok": True, "dht_test": tracker_probe.dht_check()})
             test = isinstance(body, dict) and body.get("test_trackers") is True
             try:
                 saved = magnet_sources.save_settings(body)
@@ -2818,7 +2866,12 @@ class _Handler(BaseHTTPRequestHandler):
                         host=self.server.session_key_is_host(owner)):
                     return self._error(403, "This action requires the room:write capability",
                                        code="portal.missing_capability")
-                job_id = jobs.submit(owner, body.get("url"), body.get("request_id"), cast=cast)
+                url = body.get("url")
+                if isinstance(url, str) and url.startswith("file-"):   # an indexer result with only a .torrent (#10479)
+                    if not jobs.admits("magnet"):   # refused, so the indexer is not asked for the file
+                        return self._error(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
+                    url = torrent_intake.listed(url)
+                job_id = jobs.submit(owner, url, body.get("request_id"), cast=cast)
                 return self._send(202, {"ok": True, "id": job_id, "message": jobs.receipt_message(
                     job_id, "Download accepted; Up Next updates when the media is ready")})
             except link_acquisition.LinkError as exc:
@@ -3619,6 +3672,7 @@ __SC_PEOPLE_ACCESS__
 <details class="help"><summary>Audio normalisation details</summary><div class="help-body"><p>Targets -16 LUFS with a -1.5 dBTP true-peak ceiling. This applies to music and other audio-only playback when the SmoothCast computer supports it.</p></div></details>
 </section>
 </section></div>
+<section id="hostHttps" aria-labelledby="hostHttpsHeading" hidden><h3 id="hostHttpsHeading">HTTPS</h3><p id="hostHttpsLine"></p></section>
 <section id="hostStorageReadout" aria-labelledby="hostStorageHeading" hidden><h3 id="hostStorageHeading">Upload storage on this computer</h3><p>New room uploads are saved in <code id="hostStoragePath"></code>.</p></section><section id="hostAccessRecovery" aria-labelledby="hostAccessHeading" hidden><h3 id="hostAccessHeading">Host settings are locked in this guest session</h3><p class="field-hint">Host access is granted only to a browser recognised on this room's computer. If this connection is not recognised, check which SmoothCast node is serving the room.</p><p id="hostAccessLocal" hidden class="field-hint">This connection is not recognised as local to this node. Open the installed application on the room host; no redirect is required.</p><form id="hostAccessLogin" hidden><p class="field-hint">This computer is recognised. Sign in again to recover host access. This reloads this tab and may stop browser-local playback; room playback is not stopped.</p><label id="hostAccessPinLabel" for="hostAccessPin">House PIN</label><input id="hostAccessPin" type="password" autocomplete="off" inputmode="numeric" maxlength="12"><button id="hostAccessSubmit" type="submit" class="secondary">Unlock host settings</button><p id="hostAccessStatus" role="status" class="field-hint"></p></form></section><p class="preference-note">Every desktop Preference is available to the room host; guests see this read-only map. Host file locations stay on the computer.</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div><p class="settings-egg" style="margin:var(--sc-space-lg) 0 0;text-align:right;font-size:.85rem;opacity:.7"><a id="superQuizLink" href="/superquiz/" target="_blank" rel="noopener" title="A quiz for the room. Solo, round the table, or everyone on this Wi-Fi.">SuperQuiz?...</a></p></section>
 <section id="meshPanel" aria-labelledby="meshTitle"><h2 id="meshTitle" class="pane-title" tabindex="-1">Mesh</h2><p class="section-desc">Live room and network activity, transfers, playback targets, connected computers and mesh health in one place.</p><p id="meshAvailability" class="field-hint" role="status">Checking mesh availability…</p><section id="meshExternalBox" hidden aria-labelledby="meshExternalHeading"><h3 id="meshExternalHeading">On your TVs and speakers</h3><ul id="meshExternalRows" aria-label="Observed external devices, not SmoothCast nodes"></ul><p class="field-hint">Reported by each receiver itself. Network traffic is not measured.</p></section><!--SC_SCREENS_PANEL--><!--SC_NETWORK_PANEL--><section id="localLivePanel" aria-labelledby="localLiveHeading"><h2 id="localLiveHeading" tabindex="-1">This room · live activity</h2><p class="section-desc">Local activity remains available even when the mesh service is offline.</p><div class="advanced-grid"><section aria-labelledby="livePlaybackHeading"><h3 id="livePlaybackHeading">Current playback</h3><p id="liveRoomTarget">TV or speaker status unavailable</p><p id="liveRoomPlayback">Playback state unavailable</p><div class="quick-links"><a href="#playback">Playback controls</a><a href="#queuePanel">Shared queue</a><a href="#uploadCard">Transfer monitor</a></div></section><section aria-label="Recent room activity"><h3 style="margin:18px 0 8px;font-size:1rem">Recent activity</h3><label for="activityFilter" class="muted">Show</label> <select id="activityFilter" aria-controls="activity"><option value="all">Everything</option><option value="playback">Playback</option><option value="queue">Up Next</option><option value="people">Room</option><option value="problems">Problems</option></select><p id="activityEmpty" class="muted" hidden>Nothing here yet for this filter.</p><div id="activity" class="activity" role="log" aria-live="polite" aria-relevant="additions" aria-label="Room activity"></div></section><section aria-labelledby="peerHeading"><h3 id="peerHeading">Other SmoothCast computers</h3><p class="section-desc">Open another SmoothCast computer's room to switch to it. It has its own House PIN and settings; seeing it here does not give you access.</p><ul id="peers"><li class="empty">No other SmoothCast computers found</li></ul></section>
 <section id="networkActivity" aria-labelledby="networkHeading"><h3 id="networkHeading">On your network</h3><p class="section-desc">Shows what is playing on other TVs and speakers in your home, updated every 15 seconds. Nothing here controls them.</p><p id="networkActivitySummary" class="muted" role="status" aria-live="polite">Looking for other TVs and speakers…</p><ul id="networkActivityRows"><li>Nothing is playing on other TVs or speakers</li></ul></section>

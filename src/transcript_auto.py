@@ -46,4 +46,6 @@ def _start_once(w) -> None:
     if not engine.ready():
         return  # not an attempt: it starts by itself once the speech engine is installed
     w._auto_tried = (item, cast)
-    engine.start_auto((item, cast), item, display[0], w.owner.playback_duration(item), w.speech_ffmpeg())
+    import transcript_sound  # first use: not at daemon import (import budget)
+    # As a press of Start: the soundtrack the TV plays, and a text read while the film waited in Up Next.
+    engine.start_auto((item, cast), lambda: transcript_sound.start(w, engine, {}, item, display[0]))

@@ -260,3 +260,36 @@ def test_non_object_setup_receipt_is_rejected(tmp_path, payload):
     check.run = lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, payload, "")
     with pytest.raises(worker.LifecycleError, match="non-object"):
         check.link_check("--setup-http")
+
+
+YTDLP_ONLY = {"tools": {"aria2c": "executable", "curl": "executable", "ffprobe": "executable", "yt-dlp": "missing"},
+              "qualification_saved": True}
+
+
+def test_search_worker_qualifies_when_only_the_unpackaged_ytdlp_is_missing(tmp_path):
+    """Exactly what Debian 13 and Ubuntu 26.04 reported in the builds this check refused (#10659)."""
+    check, _ = fake(tmp_path)
+    original = check.run
+
+    def run(args, env=None):
+        if args[0] == worker.APP:
+            return subprocess.CompletedProcess(args, 1, json.dumps({**GOOD, **YTDLP_ONLY}), "")
+        return original(args, env=env)
+
+    check.run = run
+    check.http_worker_qualified()
+    assert check.reports["--setup-http"]["exit"] == 1  # recorded as it was, not tidied up
+    with pytest.raises(worker.LifecycleError, match="setup exit 1"):
+        check.qualified("--setup-peer", ("aria2c", "curl", "ffprobe"))
+
+
+@pytest.mark.parametrize("code, change", [(7, {}), *((1, change) for change in [
+    {"tools": {**YTDLP_ONLY["tools"], "curl": "missing"}}, {"tools": {**YTDLP_ONLY["tools"], "yt-dlp": "probe_failed"}},
+    {"tools": {"yt-dlp": "missing"}}, {"tools": None}, {"qualification_saved": False}, {"isolation_verified": False}])])
+def test_no_other_reason_for_a_failed_search_setup_is_excused(tmp_path, code, change):
+    check, _ = fake(tmp_path)
+    original, report = check.run, {**GOOD, **YTDLP_ONLY, **change}
+    check.run = lambda args, env=None: subprocess.CompletedProcess(
+        args, code, json.dumps(report), "") if args[0] == worker.APP else original(args, env=env)
+    with pytest.raises(worker.LifecycleError):
+        check.http_worker_qualified()

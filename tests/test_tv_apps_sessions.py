@@ -169,6 +169,24 @@ def test_the_list_can_be_narrowed_and_an_app_that_left_is_gone(house):
     again.close()
 
 
+def test_a_large_change_reads_the_history_once_and_comes_in_several_messages(tmp_path, monkeypatch):
+    house = tv_apps_client.House(tmp_path, {f"Film {n}": 600 for n in range(1200)})
+    try:
+        app = house.app()
+        link = app.connect()
+        link.hear("ForceKeepAlive")
+        read, reads = house.service.store.plays, []
+        monkeypatch.setattr(house.service.store, "plays", lambda uid: reads.append(uid) or read(uid))
+        house.service.sessions.user_data_changed(app.session.user.id, [item.id for item in house.films.items()])
+        assert reads == [app.session.user.id]
+        parts = [link.hear("UserDataChanged")["Data"]["UserDataList"] for _ in range(3)]
+        assert [len(part) for part in parts] == [500, 500, 201]             # and the view they are in, once
+        assert len({row["ItemId"] for part in parts for row in part}) == 1201
+        link.close()
+    finally:
+        house.close()
+
+
 def test_the_same_persons_apps_hear_about_a_change_and_others_do_not(house):
     tv, phone, other = house.app(device="den"), house.app(device="phone"), house.app("Ben", "tablet")
     links = [app.connect() for app in (tv, phone, other)]

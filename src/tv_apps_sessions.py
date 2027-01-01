@@ -35,6 +35,7 @@ KEEP_LISTED = 16 * 60.0                         # an app that says nothing leave
 LOST_AFTER = 5 * 60.0                           # playing, but neither connected nor reporting
 GUESS_AHEAD = 30.0                              # how far a place is carried on between reports
 TICK = 1.0
+TOLD = 500                                      # changed items in one message; a move from Plex changes thousands
 _STATE = ("VolumeLevel", "AudioStreamIndex", "SubtitleStreamIndex", "MediaSourceId", "PlayMethod", "LiveStreamId")
 
 
@@ -295,20 +296,24 @@ class Sessions:
                             if live.session.user.id == user_id and live.sockets), None)
         if session is None:
             return
+        shelf = tv_apps_dto.Shelf(self.service, session)            # the library and the history, read once for all
         changed: dict[str, dict] = {}
         for item_id in item_ids:
-            item = self.service.library.item(item_id)
-            while item is not None and item.id not in changed:      # and the season, series or view above it
-                changed[item.id] = tv_apps_dto.user_data(self.service, session, item)
-                item = self.service.library.item(item.parent) if item.parent else None
-        if changed:
-            self._send_all("UserDataChanged", {"UserId": user_id, "UserDataList": list(changed.values())}, uid=user_id)
+            item = shelf.tree.items.get(tv_apps_library.clean_id(item_id))
+            # And the season, series or view above it, up to but without the root, as the reference server does.
+            while item is not None and item.id not in changed and item.id != tv_apps_library.ROOT_ID:
+                changed[item.id] = shelf.user_data(item)
+                item = shelf.tree.items.get(item.parent)
+        rows = list(changed.values())
+        for start in range(0, len(rows), TOLD):
+            self._send_all("UserDataChanged", {"UserId": user_id, "UserDataList": rows[start:start + TOLD]},
+                           uid=user_id)
 
     def library_changed(self, *, added: list[str] | None = None, updated: list[str] | None = None,
-                        removed: list[str] | None = None) -> None:
+                        removed: list[str] | None = None, uid: str | None = None) -> None:
         self._send_all("LibraryChanged", {
             "FoldersAddedTo": [], "FoldersRemovedFrom": [], "ItemsAdded": added or [], "ItemsRemoved": removed or [],
-            "ItemsUpdated": updated or [], "CollectionFolders": [], "IsEmpty": not (added or updated or removed)})
+            "ItemsUpdated": updated or [], "CollectionFolders": [], "IsEmpty": not (added or updated or removed)}, uid=uid)
 
     def end(self, session_id: str) -> None:
         """This app signed out: close its connections and forget it."""

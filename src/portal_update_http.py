@@ -46,6 +46,10 @@ def route(handler, method: str, path: str) -> bool:
     if method == "GET" and policy.throttle and handler._throttle(policy.throttle):
         return True
     handler._body_cache = {}
+    if method == "POST" and handler.headers.get("Content-Type") == "application/octet-stream":
+        import portal_plex_move          # a piece of the Plex database; it checks for the host before reading
+        portal_plex_move.receive(handler)
+        return True
     if method == "POST":
         try:
             handler._body_cache = handler._body()

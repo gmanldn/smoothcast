@@ -126,6 +126,7 @@ def test_restart_keeps_the_row_and_one_retry_completes_it_once(room):
     assert jobs.retry("ben", ident) == ident
     _wait(lambda: room.row("ben")["stage"] == "ready")
     assert len(provider.calls) == 1 and [d[0] for d in room.delivered] == ["ben"]
+    _wait(lambda: jobs._worker is None)    # "ready" shows before the worker lets go of the journal
     room.jobs.close()
     room.start(provider)
     assert room.row("ben")["stage"] == "ready" and len(room.delivered) == 1

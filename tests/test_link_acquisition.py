@@ -1152,7 +1152,10 @@ def test_provisioned_wrapper_is_discovered_but_not_trusted(tmp_path, monkeypatch
     monkeypatch.setenv("APPDATA", str(tmp_path))  # the config root on Windows
     monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
     body = "#!/bin/sh\nexit 0\n"
+    # Discovery reads files only, so neither this computer's packages nor its limits matter here.
     monkeypatch.setattr(link_provision, "unsupported_reason",
+                        lambda **_kw: pytest.fail("discovery must not test the system"))
+    monkeypatch.setattr(link_provision, "_missing_part",
                         lambda *, peer: pytest.fail("unexpected peer selection") if peer else "")
     monkeypatch.setattr(link_provision, "_wrapper_body",
                         lambda *, peer: pytest.fail("unexpected peer selection") if peer else body)

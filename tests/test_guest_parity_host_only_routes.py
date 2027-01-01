@@ -26,8 +26,8 @@ HOST_ONLY = {
     ("/api/room/access", "post"): "moderation: kick, sign out, revoke, lock, PIN rotation",
     ("/api/room/rename", "post"): "room policy: rename is a host-session control",
     ("/api/settings", "get"): "machine settings mix shared media controls and administration (#7615 split pending)",
-    ("/api/settings/magnets", "get"): "host addons (addresses can carry a key) and tracker policy (#7615, #9462)",
-    ("/api/settings/magnets", "post"): "host addons (addresses can carry a key) and tracker policy (#7615, #9462)",
+    ("/api/settings/magnets", "get"): "host addons and indexers (addresses and keys) and tracker policy (#7615, #9462, #10479)",
+    ("/api/settings/magnets", "post"): "host addons and indexers (addresses and keys) and tracker policy (#7615, #9462, #10479)",
     ("/api/settings/tmdb", "get"): "optional TMDB key: write-only credential, only its yes/no state is readable",
     ("/api/settings/tmdb", "post"): "optional TMDB key: write-only credential set by the host",
     ("/api/flows", "get"): "peer addresses of recent media flows",
@@ -61,6 +61,7 @@ HOST_ONLY_ACTIONS = {
     "threads": "process internals",
     "failures": "the host's error notices",
     "store_notice": "the host's set-aside files",
+    "plex_move": "changes what everybody in the house has watched",
 }
 # Shared: sorts the names the browser sends and reads nothing on the host.
 SHARED_ACTIONS = {"playback", "music_order"}

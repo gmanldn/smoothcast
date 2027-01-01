@@ -194,13 +194,13 @@ class CueSession:
         self.duration = duration
         self.cues: list[Cue] = []  # in film order
         self.log: list[Cue] | None = None  # in arrival order, once that differs
-        self.pending = 0
+        self.pending, self.fixes = 0, []  # fixes: (line in arrival order, its words since), oldest first
 
     def fence(self) -> int:
         """Seek or rolling update: invalidate in-flight work, keep nothing stale."""
         self.generation += 1
         self.pending = 0
-        self.cues, self.log = [], None
+        self.cues, self.log, self.fixes = [], None, []
         return self.generation
 
     def try_enqueue(self) -> bool:
