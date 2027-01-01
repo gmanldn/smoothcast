@@ -607,8 +607,9 @@ function playbackOnScreen(){const blade=$("dashboard")?.dataset?.roomBlade;retur
 function schedulePlayhead(){
   if(playheadTimer!==null||playheadRaf||!playhead||document.hidden||!csrf||stalePage||playhead.s.state!=="PLAYING")return;
   const duration=Number(playhead.s.duration)||0;
-  if(duration>0&&paintedAt>=duration)return;
-  const fast=duration>0&&playbackOnScreen();
+  const estimated=playhead.s.duration_catalogue_estimate===true||["provider","estimate"].includes(playhead.s.external_provenance);
+  if(!estimated&&duration>0&&paintedAt>=duration)return;
+  const fast=duration>paintedAt&&duration>0&&playbackOnScreen();
   // #4000: on screen, paint once per display frame; the chain ends when paused, hidden, ended or off screen.
   if(fast&&typeof requestAnimationFrame==="function"){playheadRaf=requestAnimationFrame(()=>{playheadRaf=0;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()});return}
   playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},fast?33:250);
@@ -643,10 +644,10 @@ function trackPlayhead(s,local){
     awayFromEnd&&Math.abs(shown-next)<=1.5?shown-next:0;
   playhead={s,age,at:now,off};
   paintedAt=-1;paintPlayhead();
-  if(s.state!=="PLAYING"||document.hidden||!csrf||stalePage||(duration>0&&paintedAt>=duration))stopPlayhead();
+  if(s.state!=="PLAYING"||document.hidden||!csrf||stalePage||(duration>0&&paintedAt>=duration&&s.duration_catalogue_estimate!==true&&!["provider","estimate"].includes(s.external_provenance)))stopPlayhead();
   else schedulePlayhead();
 }
-function paintPlayhead(){if(!playhead)return;const pos=playheadPosition(performance.now());const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<(dur>0?0.03:0.2)&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)seek.value=value;seek.style?.setProperty("--sc-seek-fill",dur>0?Math.min(100,Math.max(0,value/dur*100))+"%":"0%")}}
+function paintPlayhead(){if(!playhead)return;const pos=playheadPosition(performance.now());const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<(dur>0?0.03:0.2)&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress"),s=playhead.s;const exceeded=dur>0&&pos>dur&&(s.duration_catalogue_estimate===true||["provider","estimate"].includes(s.external_provenance));if(exceeded){const length=$("duration");if(length.textContent!=="Length unknown")length.textContent="Length unknown";if(pr.hasAttribute?.("value")!==false)pr.removeAttribute?.("value");}else if(dur>0||s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)seek.value=value;seek.style?.setProperty("--sc-seek-fill",dur>0?Math.min(100,Math.max(0,value/dur*100))+"%":"0%")}}
 // The projected source second plus any drift correction still gliding out (600 ms).
 function playheadPosition(now){const since=now-playhead.at,off=Number(playhead.off)||0,pos=projectPosition(playhead.s,playhead.age,since);return off&&since<600?Math.max(0,pos+off*(1-since/600)):pos}
 let queueRenderKey=null,queuePressed=false,deferredQueue=null,queueState=[],queueLimit=100,queueTotal=0;
