@@ -1579,6 +1579,8 @@ function updateLinkControls(){
     label.textContent=intent.message;
   }else if(refusal){
     label.textContent=refusal;
+  }else if(kind&&linkWaitsForWorker(kind)){
+    label.textContent=linkSourceName(kind)+" recognised. You can add it now; it waits in Up Next until the download worker is ready. "+linkWorkerExplanation(kind);
   }else if(kind){
     label.textContent=linkSourceName(kind)+" recognised. Ready to request download; playback will not be interrupted.";
   }else{
@@ -1651,11 +1653,15 @@ function linkWorkerExplanation(kind){
 }
 const LINK_STORAGE_BUSY="Download storage is busy or unavailable. Ask whoever runs SmoothCast to check it and restart the room. Existing media is preserved.";
 const linkSourceName=kind=>kind==="youtube"?"YouTube":"BitTorrent magnets";
+// #10581: the host allows this kind but no worker is ready, so an add is kept as a waiting row.
+function linkWaitsForWorker(kind){
+  return linkCapabilities[kind]!==true&&linkOwnerEnabled?.[kind]===true&&linkStorageAvailable===true;
+}
 // Why this viewer cannot add this kind of link right now; empty when they can.
 function linkRefusal(kind){
   if(kind==="youtube"&&linkCapabilities.youtube_playback===true)return "";
   if(linkStorageAvailable===false)return LINK_STORAGE_BUSY;
-  return linkCapabilities[kind]?"":linkSourceName(kind)+" unavailable in this room. "+linkWorkerExplanation(kind);
+  return linkCapabilities[kind]||linkWaitsForWorker(kind)?"":linkSourceName(kind)+" unavailable in this room. "+linkWorkerExplanation(kind);
 }
 function hostLinkReadiness(state){
   const describe=kind=>{
@@ -1799,8 +1805,8 @@ async function actOnQueueLink(job){
   paintIncomingSoon();void refresh();
 }
 let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadIndex=0,nowRow=null,incomingPaint=0,dismissedExternalQueueKey=null;
-const INCOMING_CHIPS={copying:"Copying from peer",pending:"Waiting to download",resolving:"Finding source",downloading:"Downloading",queueing:"Adding to Up Next",failed:"Failed",delivery_uncertain:"Queue status uncertain",uncertain:"Queue status uncertain",waiting:"Waiting",paused:"Paused — resume available",cancelled:"Cancelled",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host",receipt_pending:"Media saved · receipt pending"};
-const INCOMING_ATTENTION=new Set(["paused","retry","receipt_pending","failed","delivery_uncertain","uncertain"]);
+const INCOMING_CHIPS={copying:"Copying from peer",pending:"Waiting to download",blocked:"Waiting for a download worker",resolving:"Finding source",downloading:"Downloading",queueing:"Adding to Up Next",failed:"Failed",delivery_uncertain:"Queue status uncertain",uncertain:"Queue status uncertain",waiting:"Waiting",paused:"Paused — resume available",cancelled:"Cancelled",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host",receipt_pending:"Media saved · receipt pending"};
+const INCOMING_ATTENTION=new Set(["blocked","paused","retry","receipt_pending","failed","delivery_uncertain","uncertain"]);
 const NOW_CHIPS={PLAYING:"Playing",PAUSED:"Paused",BUFFERING:"Buffering",IDLE:"Preparing"};
 // How the confirmed cast is being delivered, when that is not the original file (#8200).
 function deliveryNote(state){
@@ -1912,15 +1918,17 @@ function paintIncoming(){
   for(const job of queueLinkJobs){
     const type=job.kind==="youtube"?"YouTube":job.kind==="magnet"?"BitTorrent":"Link";
     const verb=job.can_retry?"retry":job.can_cancel?"cancel":null;
+    // A platform or host-setting reason replaces the setup advice, which could not help there.
+    const reason=job.stage==="blocked"&&(linkPlatformGap(job.kind)||(linkOwnerEnabled?.[job.kind]===false&&linkWorkerExplanation(job.kind)))||job.error;
     rows.push({id:"j"+job.id,cls:"incoming",title:job.title||type+" download",stage:job.stage,
       status:job.interrupted?"Interrupted":job.stage==="resolving"?(job.kind==="magnet"?"Finding torrent peers":"Resolving video"):null,
       received:Number.isSafeInteger(job.received)?job.received:null,size:Number.isSafeInteger(job.total)?job.total:0,
       rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Room host",
       catalogueSize:job.catalogue_size,searchSeeds:job.search_seeds,searchSeedsAt:job.search_seeds_at,
       playable:job.playable,tailReady:job.tail_ready,containerDuration:job.container_duration,
-      note:job.error?type+" · "+job.error:type+" download"+(Number.isFinite(job.container_duration)&&job.container_duration>0?" · "+clock(job.container_duration)+" (container)":""),
+      note:reason?type+" · "+reason:type+" download"+(Number.isFinite(job.container_duration)&&job.container_duration>0?" · "+clock(job.container_duration)+" (container)":""),
       cancel:verb?{kind:"link",id:String(job.id),verb}:null,cancelling:!!job.cancelling,
-      remove:job.stage==="failed"&&job.can_remove?{kind:"link",id:String(job.id),verb:"remove"}:null,
+      remove:(job.stage==="failed"||job.stage==="blocked")&&job.can_remove?{kind:"link",id:String(job.id),verb:"remove"}:null,
       watch:job.kind==="youtube"&&job.stage==="failed"&&job.can_watch===true&&/^[0-9a-f]{24}$/.test(String(job.id))?String(job.id):null});
     if(job.queueStatus)rows[rows.length-1].status=job.queueStatus;
     if(job.queueAction)rows[rows.length-1].cancel={kind:"link",id:String(job.id),verb:job.queueAction.verb,label:job.queueAction.label};
@@ -2058,8 +2066,8 @@ function paintIncoming(){
       const id=li._remove.id,busy=linkRemoving.has(id);
       remove.textContent=busy?"Removing…":"Remove";
       remove.disabled=busy||linkInFlight.has(id)||linkRetrying.has(id)||linkCancelling.has(id);
-      remove.setAttribute("aria-label","Remove failed download of "+row.title);
-      remove.title="Remove this failed download receipt; does not remove media in Up Next.";
+      remove.setAttribute("aria-label",(row.stage==="blocked"?"Remove waiting download of ":"Remove failed download of ")+row.title);
+      remove.title="Remove this download receipt; does not remove media in Up Next.";
     }
     const total=upload?row.size:row.dur,value=upload?row.received:row.pos;
     meter.title=upload?"Received bytes only; media checks and queue acceptance can follow.":"Playback progress against the known duration.";

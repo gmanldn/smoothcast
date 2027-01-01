@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+import js_slice
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import link_acquisition as la
@@ -290,7 +292,7 @@ assert.equal(groups()[0],untouchedFilm,"a later books response must not detach t
 assert.ok(groups()[3]!==changedBooks);
 
 """
-    subprocess.run(["node", "-"], input=harness + JS[start:end] + scenario,
+    subprocess.run(["node", "-"], input=harness + js_slice.function(JS, "compactCrossMedia") + JS[start:end] + scenario,
                    check=True, text=True, timeout=10)
 
 

@@ -167,3 +167,12 @@ def test_the_download_check_bounds_output_and_cancels_at_once(tmp_path, monkeypa
     big = '{"streams": [{"codec_type": "video", "nb_frames": "900000000"}]}'
     error, _ = _verify(tmp_path, monkeypatch, f"print({big!r})\n")
     assert error.status == 422 and str(error) == mpr.UNREADABLE
+
+
+def test_download_rejects_excessively_nested_probe_json(tmp_path, monkeypatch):
+    """A readable stream is not enough if the probe response exceeds the shape budget."""
+    nested = "[" * (mpr.MAX_JSON_DEPTH + 1) + "0" + "]" * (mpr.MAX_JSON_DEPTH + 1)
+    response = '{"streams":[{"codec_type":"video"}],"extra":' + nested + "}"
+    error, _ = _verify(tmp_path, monkeypatch, f"print({response!r})\n")
+    assert isinstance(error, link_acquisition.LinkError)
+    assert error.status == 422 and str(error) == mpr.UNREADABLE
