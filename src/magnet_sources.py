@@ -173,7 +173,11 @@ class Policy:
 
     def save(self, value: object) -> dict:
         clean = validate_policy(value)
-        if not self.store.write(clean):
+        # SmoothCast 2.8 drops every choice in a file without its archive switch, so keep that
+        # switch, or 2.8's default, for an owner who goes back (#10578).
+        stored = self.store.read()
+        archive = stored.get("archive") if isinstance(stored, dict) else None
+        if not self.store.write({**clean, "archive": archive is not False}):
             raise OSError("Could not save magnet settings.")
         return clean
 
@@ -195,8 +199,10 @@ def save_settings(body: object, *, policy: Policy | None = None,
     clean = validate_policy({"webtorrent": previous["webtorrent"], **body})
     policy.save(clean)
     if switches is not None and not (features or find_extras.Features()).save(switches):
-        if not policy.store.write(previous):
-            raise OSError("Could not save or restore magnet settings.")
+        try:
+            policy.save(previous)
+        except OSError:
+            raise OSError("Could not save or restore magnet settings.") from None
         raise OSError("Could not save the list search settings.")
     return clean
 

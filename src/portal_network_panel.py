@@ -24,7 +24,18 @@ _PANEL = r"""
 #netPanel .net-live{display:inline-flex;align-items:center;gap:7px;font-size:.76rem;font-weight:650;color:var(--muted)}
 #netPanel .net-live i{width:8px;height:8px;border-radius:50%;background:var(--ok)}
 #netMap{display:block;width:100%;height:auto;margin-top:8px;border-radius:var(--r-md);background:radial-gradient(ellipse at 50% 45%,color-mix(in srgb,var(--boot-glow-from) 30%,transparent),transparent 70%),var(--bg)}
-#netMapScroll{overflow-x:auto}#netMapScroll:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#netMapScroll{overflow:auto;max-height:min(60vh,32rem)}
+#netMap{max-width:800px;margin:4px auto}
+#netPanel #meshLanSurvey{margin:4px 0;padding-top:4px}
+#netPanel .mesh-survey-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:4px 10px}
+#netPanel .mesh-survey-list{display:grid;gap:3px;padding:0;margin:0;list-style:none}
+#netPanel .mesh-survey-node{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 6px;align-items:center;overflow-wrap:anywhere;font-size:.8rem}
+#netPanel .mesh-survey-name{grid-column:1;font-weight:650}
+#netPanel .mesh-survey-meta{grid-column:1/-1;color:var(--muted);font-size:.72rem}
+#netPanel .mesh-survey-badge{font-size:.7rem}
+#netPanel .mesh-survey-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px}
+#netPanel #meshLanSurvey :is(h3,h4,p){margin:4px 0}
+#netPanel .mesh-survey-summary,#netPanel .mesh-survey-note{font-size:.76rem}#netMapScroll:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(max-width:640px){#netMap{min-width:620px}#netMap text{font-size:14px}#netMap .sub{font-size:12px}}
 #netMap text{font-family:var(--font);fill:var(--text);font-size:12px}
 #netMap .sub{fill:var(--muted);font-size:10.5px}
@@ -159,7 +170,7 @@ _PANEL = r"""
   function syncPortalSession(session){
     ensureTimelineSession(session);
     let changed=false;
-    if(roomSession!==null&&roomSession!==session){room=null;drawn="";changed=true}
+    if(roomSession!==null&&roomSession!==session){window.scMapSurvey(null);room=null;drawn="";changed=true}
     roomSession=session;
     if(profileSession!==session){
       if(profileSession!==null)changed=true;
@@ -181,7 +192,7 @@ _PANEL = r"""
     }
     put("netNodeEventStatus",plural(timeline.length,"recent network event"));
   }
-  const STAGE_LABELS=Object.freeze({receiving:"Receiving",buffering:"Buffering",verifying:"Verifying",submitting:"Handing off",awaiting_acceptance:"Awaiting host",receipt_pending:"Receipt pending",pending:"Pending",resolving:"Resolving",downloading:"Downloading",queueing:"Queueing"});
+  const STAGE_LABELS=Object.freeze({receiving:"Receiving",buffering:"Buffering",verifying:"Verifying",submitting:"Handing off",awaiting_acceptance:"Awaiting host",receipt_pending:"Receipt pending",pending:"Pending",blocked:"Waiting for a worker",resolving:"Resolving",downloading:"Downloading",queueing:"Queueing"});
   function stageLabel(stage){return Object.prototype.hasOwnProperty.call(STAGE_LABELS,stage)?STAGE_LABELS[stage]:"Status reported"}
   function observeRoomTransfers(state){
     if(!state||!Array.isArray(state.room_transfers))return;
@@ -326,6 +337,44 @@ _PANEL = r"""
     }
     return {roomName,mine,people,receivers:[...receivers.values()],others,casting:!!state.active,meshRunning:!!(net&&net.mesh_running)||nodes.length>0};
   }
+  // Survey sightings have no inferred edges. Keep the measured topology intact.
+  let surveyRows=[],surveyLayer=null,mapWidth=720,mapHeight=400;
+  function paintSurvey(){
+    surveyLayer?.remove();
+    surveyLayer=null;
+    const columns=Math.floor(mapWidth/180);
+    const extra=surveyRows.length?26+Math.ceil(surveyRows.length/columns)*36:0;
+    map.setAttribute("viewBox",`0 0 ${mapWidth} ${mapHeight+extra}`);
+    map.style.height=mapWidth>720?(mapHeight+extra)+"px":"";
+    if(!extra)return;
+    surveyLayer=svg("g",{class:"lan-sightings",role:"group","aria-label":"LAN survey"});
+    surveyLayer.append(svg("text",{x:10,y:mapHeight+16},"LAN survey · "+surveyRows.length+" sightings"));
+    surveyRows.forEach(({name,kind,away},index)=>{
+      const x=10+index%columns*180,y=mapHeight+36+Math.floor(index/columns)*36;
+      const item=svg("svg",{x,y:y-15,width:174,height:34,overflow:"hidden","aria-label":name+" · "+kind});
+      item.append(svg("title",{},name+" · "+kind),
+        svg("circle",{cx:4,cy:13,r:3,class:away?"node outside":"recv"}),
+        svg("text",{x:14,y:15},short(name,17)),
+        svg("text",{x:14,y:28,class:"sub"},kind));
+      surveyLayer.append(item);
+    });
+    map.append(surveyLayer);
+  }
+  window.scMapSurvey=doc=>{
+    const next=[];
+    for(const group of doc?.groups||[]){
+      if(doc.role!=="host"&&!["smoothcast","cast","dlna"].includes(group.id))continue;
+      for(const entry of group.entries||[]){
+        if(next.length>=96)break;
+        const away=entry.status==="away"||doc.state==="unavailable";
+        const kind=(entry.presence==="mesh"?"Mesh":"LAN")+(away?" · last seen":" · seen");
+        next.push({name:String(entry.name||group.label),kind,away});
+      }
+    }
+    if(JSON.stringify(next)===JSON.stringify(surveyRows))return;
+    surveyRows=next;
+    paintSurvey();
+  };
   function drawMap(m){
     const joined=m.others.filter(n=>n.joined).slice(0,32),potential=m.others.filter(n=>!n.joined).slice(0,16);
     const nodes=[...joined,...potential],dense=nodes.length>8,W=dense?2400:720,H=dense?620:400,cx=W/2,cy=H/2,parts=[];
@@ -333,6 +382,7 @@ _PANEL = r"""
     const around=(count,index,radius,ox,oy,from,sweep)=>{const a=from+(count===1?sweep/2:sweep*index/(count-1));return [ox+radius*Math.cos(a),oy+radius*Math.sin(a)]};
     const angleFor=id=>{let hash=2166136261;for(const char of String(id)){hash^=char.charCodeAt(0);hash=Math.imul(hash,16777619)}return (hash>>>0)/4294967296*Math.PI*2};
     map.setAttribute("viewBox",`0 0 ${W} ${H}`);
+    map.style.maxWidth=dense?"none":"";
     map.style.width=dense?W+"px":"";map.style.height=dense?H+"px":"";
     const recv=m.receivers.slice(0,6);
     if(joined.length)parts.push(svg("ellipse",{cx,cy,rx:dense?470:250,ry:dense?180:150,class:"orbit joined"}));
@@ -391,6 +441,8 @@ _PANEL = r"""
       plural(m.others.filter(n=>!n.joined).length,"computer")+" found but not joined, "+plural(m.receivers.length,"receiver")+" and "+plural(m.people,"person")+" here."+
       (omitted?" Showing "+nodes.length+" nodes; the remaining "+plural(omitted,"computer")+" are in the list below.":""));
     map.replaceChildren(title,...parts);
+    mapWidth=W;mapHeight=H;
+    if(surveyRows.length)paintSurvey();
     // On a phone the map is wider than the card: start centred on this computer.
     const scroller=$("netMapScroll");if(scroller&&!scroller.dataset.centred&&scroller.scrollWidth>scroller.clientWidth){scroller.dataset.centred="1";scroller.scrollLeft=(scroller.scrollWidth-scroller.clientWidth)/2}
   }

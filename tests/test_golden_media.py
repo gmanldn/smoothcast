@@ -18,6 +18,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import find_classify
+import find_lookup
 import golden_media as golden
 import portal_catalogue_art
 import portal_external_identify
@@ -25,6 +26,28 @@ import portal_find_watch
 import portal_uploads
 from test_find_regress_tmdb import Magnets
 from test_portal import PIN, PortalRig
+
+
+def test_book_description_hints_are_repeated_and_bounded():
+    about = ("Private Detective Cormoran Strike meets Robin Ellacott. Strike discovers a cult. "
+             "The Running Grave moves Strike and Robin's story forward. Praise for the Strike novels.")
+    assert find_lookup._metadata_subject_terms(
+        about, title="The Running Grave", creator="Robert Galbraith", maximum=1) == ["Strike"]
+    assert find_lookup._metadata_subject_terms(
+        "The Running Grave by Robert Galbraith", title="The Running Grave",
+        creator="Robert Galbraith", maximum=1) == []
+
+
+def test_book_to_show_relation_requires_exact_title_and_shared_catalogue_author():
+    book = {"kind": "book", "provider": "Apple", "provider_id": 123,
+            "title": "The Running Grave", "author": "Robert Galbraith",
+            "query_match": True, "about": "The Running Grave is a Strike novel."}
+    show = {"kind": "series", "provider": "TVmaze", "provider_id": 22390,
+            "title": "Strike", "description": "Strike is based on novels by Robert Galbraith."}
+    assert find_lookup._book_supports_show_alias(book, show, "Strike")
+    assert not find_lookup._book_supports_show_alias(book, {**show, "title": "Strike!"}, "Strike")
+    assert not find_lookup._book_supports_show_alias(
+        book, {**show, "description": "Strike is based on novels by another author."}, "Strike")
 
 
 class Provider(Magnets):
@@ -80,7 +103,9 @@ def _check(example, events, plain, suggestions):
     assert names[-2:] == ["final", "done"] and "error" not in names, names
     final = events[-2][1]
     for payload in (final, plain, *(data for name, data in events if name == "works")):
-        golden.assert_well_formed(example.query, payload.get("works", []))
+        golden.assert_well_formed(
+            example.query, payload.get("works", []),
+            (identity for _kind, _title, identity in example.also))
     for name, data in events:
         if name == "works":  # published early: the final reply must not change them
             assert data["works"] == final["works"]

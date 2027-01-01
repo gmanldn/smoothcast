@@ -466,6 +466,22 @@ def test_typed_answers_forgive_one_slip_in_a_longer_word_but_never_in_a_number(g
     assert superquiz_rooms.answer_matches(given, wanted) is ok
 
 
+@pytest.mark.parametrize("given, ok", [
+    ("01:15", True), ("1:15", True), ("1.15", True), (" 1:15 ", True),
+    ("0:15", False), ("1:51", False), ("1:16", False), ("2:15", False), ("0:45", False), ("1:45", False),
+    ("11:15", False), ("10:15", False), ("13:15", False), ("1:5", False), ("1:1", False), ("115", False),
+    ("1:15 pm", False), ("-1:15", False), ("15", False), ("", False),
+])
+def test_a_typed_time_may_leave_out_the_leading_zero_but_must_be_the_right_time(given, ok):
+    assert superquiz_rooms.answer_matches(given, "01:15", ["00:45", "01:45", "00:15"]) is ok
+
+
+def test_the_leading_zero_is_only_forgiven_when_the_answer_is_a_time():
+    assert not superquiz_rooms.answer_matches("7.50", "07.50")
+    assert not superquiz_rooms.answer_matches("1:15", "11:15")
+    assert superquiz_rooms.answer_matches("0:15", "00:15", ["01:15"])
+
+
 def _typed(question, given):
     """What a type-it-in room decides about one typed answer."""
     dealt, = questions._room_question_batch([question], ["short_answer"])

@@ -307,7 +307,7 @@ const playing = () => {
   show(h("section", {class: "play" + (board ? " has-board" : "")},
     h("div", {class: "qhead"}, h("div", {}, h("div", {class: "eyebrow" + (snap.finale ? " gold" : ""), text: [snap.finale ? "Finale · double points" : null, q.category, q.difficulty].filter(Boolean).join(" · ")}),
       quizClue(q, true)), fill ? ring : null),
-    tiles, h("div", {class: "under"}, h("div", {}, answered, explain), callout), board));
+    tiles, h("div", {class: "under"}, explain, answered, callout), board));
 };
 setInterval(() => { if (snap && snap.state === "playing" && (!snap.revealed || snap.auto_advance)) paint(); }, 200);
 

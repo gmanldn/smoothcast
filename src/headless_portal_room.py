@@ -9,6 +9,7 @@ stops them in reverse.
 from __future__ import annotations
 
 import functools
+import os
 from typing import Any
 
 import headless_library
@@ -16,6 +17,7 @@ import headless_links
 import headless_mesh
 import portal
 import room_presence
+import settings
 import task_runtime
 
 
@@ -58,3 +60,6 @@ def start(hosted, uploads_root) -> None:
                                            port=hosted.port, bind_ip=bind_ip, presence=hosted.presence,
                                            discovered=host.receivers.discovered)
     hosted.mesh.start()
+    if settings.tv_apps_wanted(host.cfg, os.environ):
+        import tv_apps  # loaded only when on: the daemon's start-up pays nothing for it
+        hosted.tv_apps = tv_apps.attach(hosted, os.environ)

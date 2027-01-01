@@ -266,3 +266,52 @@ def test_playlist_load_hostile_skipped_count_is_clamped_not_a_server_error(skipp
     # The count is advisory display text: never an exception after the queue was changed.
     assert out["playlist"]["added"] == 1
     assert out["playlist"]["skipped"] == 0
+
+
+@pytest.mark.parametrize("op", ["bookmark_add", "bookmark_open"])
+def test_a_guest_cannot_start_several_reads_of_the_whole_film_at_once(op, monkeypatch, tmp_path):
+    """Identifying a film reads all of it, so the room does that for one bookmark at a time."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor, wait
+
+    import bookmarks
+    import test_portal
+
+    film = tmp_path / "film.mkv"
+    film.write_bytes(b"film")
+    reading, release, reads = threading.Event(), threading.Event(), []
+
+    def fingerprint(path):
+        reads.append(path)
+        reading.set()
+        assert release.wait(20)
+        return "a" * 64
+
+    rig = test_portal.PortalRig()
+    try:
+        monkeypatch.setattr(rig.server, "is_host_client", lambda _peer: False)
+        monkeypatch.setattr(bookmarks, "fingerprint", fingerprint)
+        real = rig.server.dispatch
+        monkeypatch.setattr(rig.server, "dispatch", lambda action, payload: (
+            {"target": {"path": str(film), "position": 1.0}} if action == "host_playback" else real(action, payload)))
+        status, joined, cookie = test_portal.login(rig)
+        assert status == 200
+
+        def ask():
+            return rig.request("POST", "/api/update", {"action": "playback", "op": op, "name": "Here", "index": 0},
+                               cookie=cookie, csrf=joined["csrf"], origin=f"http://{rig.host}")
+
+        with ThreadPoolExecutor(5) as pool:
+            first = pool.submit(ask)
+            try:
+                assert reading.wait(20)
+                others = [pool.submit(ask) for _ in range(4)]
+                wait(others, timeout=5)
+                assert len(reads) == 1
+                assert [other.result(1)[0] for other in others] == [409] * 4
+            finally:
+                release.set()
+            assert first.result(20)[0] == 200
+        assert ask()[0] == 200 and len(reads) == 2     # the next bookmark is not blocked
+    finally:
+        rig.close()

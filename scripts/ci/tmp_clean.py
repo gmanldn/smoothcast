@@ -5,12 +5,17 @@ coordinator stands down and every queued PR waits. This lists, and only with
 ``apply`` removes, directories that match repo-owned name patterns, belong to the
 current user, are older than ``min_age_hours`` and are held open by no process.
 Anything else (other users, unknown names, symlinks, files) is never touched.
+
+``sc-ratchet-base-*`` holds a git worktree a killed ``pr_ratchets.py`` run left registered.
+It is listed only when this repository registered it, and git removes it without ``--force``:
+a changed, locked or committed-to worktree is kept.
 """
 from __future__ import annotations
 
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 from dataclasses import dataclass
@@ -24,6 +29,9 @@ except ImportError:  # run as a flat script from scripts/ci
 DEFAULT_MIN_AGE_HOURS = 2.0
 COMMAND = "python3 scripts/agent.py tmp-clean"
 _FLAT = re.compile(r"^(sc-e2e-|sc-base-)[A-Za-z0-9_]+$")
+_RATCHET = re.compile(r"^sc-ratchet-base-[a-z0-9_]{8}$")
+RATCHET = "ratchet base"
+REPO = Path(__file__).resolve().parents[2]
 _PYTEST_RUN = re.compile(r"^pytest-\d+$")
 
 
@@ -124,9 +132,47 @@ def _newest_mtime(path: Path) -> float:
     return newest
 
 
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True,
+                              errors="replace", timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return subprocess.CompletedProcess(args, 1, "", str(exc))
+
+
+def _registered(repo: Path) -> set[str]:
+    """Resolved paths of every worktree *repo* knows about (read-only)."""
+    listing = _git(repo, "worktree", "list", "--porcelain").stdout
+    return {os.path.realpath(line[9:]) for line in listing.splitlines() if line.startswith("worktree ")}
+
+
+def _is_ratchet_base(path: Path, registered: set[str]) -> bool:
+    """Exactly the folder pr_ratchets makes: one entry, ``tree``, registered with this repository."""
+    try:
+        return os.listdir(path) == ["tree"] and os.path.realpath(path / "tree") in registered
+    except OSError:
+        return False
+
+
+def _remove_ratchet_base(path: Path, repo: Path) -> str:
+    """Remove the worktree through git, never forced; returns why it was kept, or ''."""
+    tree = path / "tree"
+    head = _git(tree, "rev-parse", "HEAD").stdout.strip()
+    if not head or _git(repo, "merge-base", "--is-ancestor", head, "origin/develop").returncode:
+        return "its commit is not on develop"
+    done = _git(repo, "worktree", "remove", str(tree))
+    if done.returncode:
+        return (done.stderr.strip() or "git refused").splitlines()[0]
+    try:
+        path.rmdir()
+    except OSError as exc:
+        return str(exc)
+    return ""
+
+
 def scan(tmp: str | os.PathLike | None = None, *, user: str | None = None,
          min_age_hours: float = DEFAULT_MIN_AGE_HOURS, now: float | None = None,
-         held: set[str] | None = None, uid: int | None = None) -> list[Candidate]:
+         held: set[str] | None = None, uid: int | None = None, repo: Path = REPO) -> list[Candidate]:
     """Removable repo-owned scratch dirs, largest first. ``held`` is the open-path seam."""
     root = Path(tmp if tmp is not None else tempfile.gettempdir())
     now = time.time() if now is None else now
@@ -148,6 +194,10 @@ def scan(tmp: str | os.PathLike | None = None, *, user: str | None = None,
     for name in names:
         if _FLAT.match(name):
             found.append((root / name, "sandbox"))
+    ratchets = [root / name for name in names if _RATCHET.match(name)]
+    if ratchets:
+        registered = _registered(repo)
+        found += [(path, RATCHET) for path in ratchets if _is_ratchet_base(path, registered)]
     runs = root / f"pytest-of-{user}"
     if user and _owned_old_dir(runs, now + 1, uid) is not None:
         try:
@@ -171,7 +221,7 @@ def scan(tmp: str | os.PathLike | None = None, *, user: str | None = None,
 
 
 def clean(candidates: list[Candidate], *, apply: bool, proc: str = "/proc",
-          remove=shutil.rmtree, held_now=None) -> list[Candidate]:
+          remove=shutil.rmtree, held_now=None, repo: Path = REPO) -> list[Candidate]:
     """Report (and with ``apply`` remove) candidates; returns those removed.
 
     Refuses to remove anything when /proc cannot be scanned, and re-checks open
@@ -184,7 +234,13 @@ def clean(candidates: list[Candidate], *, apply: bool, proc: str = "/proc",
         held = (held_now or (lambda: open_paths(proc)))()
         if held is None or in_use(c.path, held) or os.path.islink(c.path):
             continue
-        remove(c.path, ignore_errors=True)
+        if c.kind == RATCHET:
+            kept = _remove_ratchet_base(c.path, repo)
+            if kept:
+                print(f"  kept {c.path}: {kept}")
+                continue
+        else:
+            remove(c.path, ignore_errors=True)
         removed.append(c)
     return removed
 

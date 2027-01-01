@@ -183,7 +183,7 @@ class El{
   get textContent(){return this._text+this.children.map(c=>c.textContent??String(c)).join("")}
   set textContent(t){this._text=String(t);this.children=[]}
   setAttribute(k,v){this.attrs[k]=String(v)} getAttribute(k){return this.attrs[k]??null} removeAttribute(k){delete this.attrs[k]}
-  addEventListener(){} querySelectorAll(){return []}
+  addEventListener(){} querySelectorAll(){return []} closest(){return null}
 }
 const byId={};
 const window=new EventTarget();

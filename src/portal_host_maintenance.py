@@ -53,12 +53,14 @@ _link = {"state": "idle", "message": ""}
 
 def link_setup_status() -> dict:
     """Progress of the isolation setup for the Settings pane; never includes host paths."""
+    import link_diagnostics
     import link_provision
     reason = link_provision.unsupported_reason()
     limit = _ubuntu_limit()
     with _link_lock:
         return {**_link, "supported": not reason, "peer_supported": not reason and not limit,
-                "message": _link["message"] or ("Not available here: " + reason + "." if reason else limit)}
+                "message": _link["message"] or (
+                    "Not available here: " + reason + "." if reason else limit or link_diagnostics.download_tools_notice())}
 
 
 def _ubuntu_limit() -> str:
@@ -214,6 +216,7 @@ def folders_response(handler) -> None:
 
 
 _BENCHMARK_LOCK = threading.Lock()
+_BOOKMARK_LOCK = threading.Lock()
 
 
 def _run_benchmark(handler, payload: dict) -> dict | None:
@@ -270,12 +273,18 @@ def playback_response(handler) -> None:
         if payload.get("op") in {"bookmark_add", "bookmark_open"}:
             import bookmarks
             target = handler.server.dispatch("host_playback", {**payload, "op": "bookmark_target"})["target"]
+            # Hashing reads the whole film, so it runs here and never on the app owner thread,
+            # and for one bookmark at a time: guests can ask for it too.
+            if not _BOOKMARK_LOCK.acquire(blocking=False):
+                handler._error(409, "Another bookmark is still being worked on. Try again in a moment.")
+                return
             try:
-                # Hashing reads the whole film, so it runs here and never on the app owner thread.
                 digest = bookmarks.fingerprint(target["path"])
             except (bookmarks.BookmarkError, OSError):
                 handler._error(400, "Could not read this media file. Check that it is still available.")
                 return
+            finally:
+                _BOOKMARK_LOCK.release()
             payload.update(path=target["path"], position=target["position"], digest=digest)
         result = _owner_state(handler, "host_playback", payload)
         if result is None:

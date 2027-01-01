@@ -48,6 +48,28 @@ import temp_base
 
 temp_base.activate()  # test temp on the root disk, not the RAM tmpfs (inherited by every child)
 
+
+def drop_ddtrace_file() -> None:
+    """Remove the empty shared file ddtrace's pytest plugin made in this process (#10551).
+
+    An installed ddtrace autoloads before any conftest and never deletes that file. With no
+    file name it runs on without one, as it does when the temp folder is not writable.
+    Not ``-p no:ddtrace`` in ``addopts``: the runner's promote.py cannot read it from pyproject.toml.
+    """
+    config = getattr(sys.modules.get("ddtrace.internal.settings._config"), "config", None)
+    queue = getattr(config, "_extra_services_queue", None)
+    path = getattr(queue, "filename", None)
+    if path:
+        queue.filename = None
+        try:
+            os.unlink(path)
+        except OSError:
+            pass  # already gone
+
+
+os.environ.setdefault("DD_REMOTE_CONFIGURATION_ENABLED", "false")  # children never make one
+drop_ddtrace_file()
+
 HELD = "SMOOTHCAST_PERMIT_HELD"
 OPT_OUT = "SMOOTHCAST_PYTEST_PERMIT"
 WAIT = "SMOOTHCAST_PYTEST_PERMIT_WAIT"

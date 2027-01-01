@@ -114,3 +114,40 @@ def test_open_films_stay_off_for_old_files_and_old_pages(tmp_path):
     page_without_the_switch = {"dht": False, "result_limit": 9, "trackers": [T]}
     assert ms.save_settings(page_without_the_switch, policy=policy)["webtorrent"] is False
     assert ms.save_settings({**page_without_the_switch, "webtorrent": True}, policy=policy)["webtorrent"] is True
+
+
+# SmoothCast 2.8 refuses a policy that does not hold exactly these keys, and then uses its own
+# defaults: DHT and every search source on, and the owner's trackers gone.
+_KEYS_2_8 = {"archive", "webtorrent", "dht", "result_limit", "trackers"}
+
+
+@pytest.mark.parametrize("stored, kept", [({"archive": False}, False), ({"archive": True}, True),
+                                          ({}, True), ({"archive": "no"}, True)])
+def test_saved_policy_still_opens_in_2_8(tmp_path, stored, kept):
+    policy = ms.Policy(tmp_path / "magnet-discovery.json")
+    mine = {"webtorrent": False, "dht": False, "result_limit": 5,
+            "trackers": ["udp://tracker.example.org:1337/announce"]}
+    assert policy.store.write({**mine, **stored})
+    assert policy.save({**mine, "result_limit": 4}) == {**mine, "result_limit": 4}
+    raw = policy.store.read()
+    assert {key for key in raw if not key.startswith("_")} == _KEYS_2_8
+    assert raw["archive"] is kept
+    assert policy.read() == {**mine, "result_limit": 4}
+
+
+def test_a_failed_switch_save_restores_a_policy_2_8_can_open(tmp_path):
+    policy = ms.Policy(tmp_path / "magnet-discovery.json")
+    mine = {"webtorrent": False, "dht": False, "result_limit": 5,
+            "trackers": ["udp://tracker.example.org:1337/announce"]}
+    assert policy.store.write({**mine, "archive": False})
+
+    class Broken:
+        def save(self, _switches):
+            return False
+
+    switches = find_extras.Features(tmp_path / "find.json").read()
+    with pytest.raises(OSError, match="list search"):
+        ms.save_settings({**mine, "result_limit": 7, "find_features": switches},
+                                     policy=policy, features=Broken())
+    raw = policy.store.read()
+    assert raw["archive"] is False and raw["result_limit"] == 5

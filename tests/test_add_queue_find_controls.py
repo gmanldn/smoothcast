@@ -400,17 +400,21 @@ def test_a_magnet_staged_from_another_pane_lands_on_the_queue_box(room_page, pan
     if how == "file":
         page.locator("#videoFile").set_input_files(
             {"name": "film.torrent", "mimeType": "application/x-bittorrent", "buffer": b"d4:infodee"})
+        expect(page.locator("#dashboard")).to_have_attribute("data-room-blade", "queuePanel")
+        expect(page.locator("#linkFeedback")).to_contain_text("Added to acquisition: film.mkv")
+        assert net.count("/api/link-jobs") == 1
+        assert net.calls[-1][1]["url"] == magnet
     else:
         page.evaluate(_DISPATCH, [how, magnet])
-    expect(page.locator("#dashboard")).to_have_attribute("data-room-blade", "queuePanel")
-    expect(page.locator("#linkInput")).to_be_visible()
-    expect(page.locator("#linkInput")).to_have_value(magnet)
-    expect(page.locator("#linkSubmit")).to_be_focused()
-    assert net.count("/api/link-jobs") == 0  # nothing starts without the press
-    page.locator("#linkSubmit").press("Enter")
-    expect(page.locator("#linkInput")).to_have_value("")
-    assert net.count("/api/link-jobs") == 1
-    assert net.calls[-1][1]["url"] == magnet
+        expect(page.locator("#dashboard")).to_have_attribute("data-room-blade", "queuePanel")
+        expect(page.locator("#linkInput")).to_be_visible()
+        expect(page.locator("#linkInput")).to_have_value(magnet)
+        expect(page.locator("#linkSubmit")).to_be_focused()
+        assert net.count("/api/link-jobs") == 0  # unrelated panes stage; dedicated Queue paste submits
+        page.locator("#linkSubmit").press("Enter")
+        expect(page.locator("#linkInput")).to_have_value("")
+        assert net.count("/api/link-jobs") == 1
+        assert net.calls[-1][1]["url"] == magnet
 
 
 # Keep the original node IDs for archived acceptance receipts.

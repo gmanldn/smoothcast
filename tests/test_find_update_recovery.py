@@ -221,3 +221,87 @@ scRestoreDrafts();scBootRoute();scBootRoute();  // the boot script calls this ju
 assert.deepEqual(tops,{moved});
 """, before="const dash={hidden:false};function syncRoomBlade(){}\n" + ROUTE + f"""
 store.set(KEY,JSON.stringify({{find:"",hash:"#findPanel",scroll:640,saved:now}}));location.hash="{pane}";""")
+
+
+def test_a_library_search_is_still_there_and_runs_again_after_an_update_refresh():
+    """#3155: words typed into the Library search are no more lost than those typed into Find."""
+    _check_in_node("""
+const library=$("mediaSearch"),searched=[];library.addEventListener("input",()=>searched.push(library.value));
+location.hash="#mediaPanel";library.value="blade runner";
+reloadWithGrace();assert.equal(reloads,1);
+library.value="";  // the page that replaces this one starts empty
+scRestoreDrafts();
+assert.equal(library.value,"blade runner");assert.deepEqual(searched,["blade runner"]);
+""")
+
+
+FORMS = r"""
+listeners.stored=[];window.addEventListener=(name,done)=>{if(name==="sc-smart-upload-stored")listeners.stored.push(done)};
+const share=$("smartShareImportUrl"),stored=()=>listeners.stored.forEach(done=>done());
+for(const [id,value] of [["findSeasonShow",""],["findSeasonNumber","1"],["findSeasonEpisodes","10"]])
+  Object.assign($(id),{value,defaultValue:value});
+const LINK="http://192.0.2.7:8000/share/private-token";
+"""
+
+
+def test_a_pasted_share_link_holds_the_refresh_until_its_file_arrived_and_is_never_stored():
+    """#3155: the page never empties this box, so a link that was used must stop holding updates."""
+    _check_in_node("""
+assert.equal(scHasDrafts(),false);share.value="  ";assert.equal(scHasDrafts(),false);
+share.value=LINK;assert.equal(flipForward(),false);assert.equal(reloads,0);
+stored();assert.equal(scHasDrafts(),true);  // another upload finished; this link is still unsent
+$("smartShareImport").dispatchEvent({type:"click"});assert.equal(scHasDrafts(),true);  // it may fail and be needed again
+scSaveDrafts(true);assert(!store.get(KEY).includes("private-token"));
+stored();assert.equal(share.value,LINK);assert.equal(scHasDrafts(),false);
+share.value=LINK+"2";assert.equal(scHasDrafts(),true);
+share.value="";assert.equal(flipForward(),true);assert.equal(reloads,1);
+""", before=FORMS)
+
+
+def test_only_an_edited_season_form_holds_the_refresh_until_it_is_searched():
+    _check_in_node("""
+const show=$("findSeasonShow"),season=$("findSeasonNumber"),search=()=>$("findSeasonSearch").dispatchEvent({type:"click"});
+assert.equal(scHasDrafts(),false);  // open and unchanged
+season.value="3";assert.equal(scHasDrafts(),true);search();assert.equal(scHasDrafts(),true);  // nothing to search yet
+season.value="1";assert.equal(scHasDrafts(),false);
+show.value="Some Show";assert.equal(flipForward(),false);
+$("findSeason").hidden=true;assert.equal(scHasDrafts(),false);  // the host switched the form off
+$("findSeason").hidden=false;assert.equal(scHasDrafts(),true);
+search();assert.equal(scHasDrafts(),false);
+season.value="2";assert.equal(scHasDrafts(),true);
+show.value="";season.value="1";assert.equal(flipForward(),true);assert.equal(reloads,1);
+""", before=FORMS)
+
+
+POOL = r"""
+const pressedTabs=[],TABS=["Video","Music","Pictures","Other"].map(name=>$("mediaTab"+name));
+const pick=tab=>TABS.forEach(other=>{other.selected=String(other===tab)});
+for(const tab of TABS){tab.getAttribute=()=>tab.selected;tab.click=()=>{pressedTabs.push(tab.id);pick(tab)}}
+const choices={mediaSort:["title","size-desc"],mediaAvailability:["all","ready"],mediaSource:["all","library"]};
+const fresh=()=>{pick(TABS[0]);for(const [id,values] of Object.entries(choices))
+  Object.assign($(id),{value:values[0],options:values.map(value=>({value}))})};
+fresh();location.hash="#mediaPanel";
+"""
+
+
+def test_the_library_tab_and_filters_return_after_an_update_refresh():
+    _check_in_node("""
+pick(TABS[1]);$("mediaSort").value="size-desc";$("mediaAvailability").value="ready";$("mediaSource").value="library";
+reloadWithGrace();assert.equal(reloads,1);
+fresh();scRestoreDrafts();
+assert.deepEqual(pressedTabs,["mediaTabMusic"]);
+assert.deepEqual(Object.keys(choices).map(id=>$(id).value),["size-desc","ready","library"]);
+""", before=POOL)
+
+
+@pytest.mark.parametrize("pool", [
+    '{tab:"mediaTabGone",mediaSort:"gone",mediaAvailability:"",mediaSource:7}',
+    '{tab:"queueClear"}', '{tab:"mediaTabVideo"}', "null", "undefined"])
+def test_a_library_choice_that_no_longer_exists_keeps_the_default(pool):
+    """A filter set to a missing choice would show an empty Library; only the Library's own tabs are pressed."""
+    _check_in_node("""
+let other=0;$("queueClear").click=()=>other++;
+scRestoreDrafts();
+assert.deepEqual(pressedTabs,[]);assert.equal(other,0);assert.equal(find.value,Q);
+assert.deepEqual(Object.keys(choices).map(id=>$(id).value),["title","all","all"]);
+""", before=POOL + f'store.set(KEY,JSON.stringify({{find:Q,hash:"#mediaPanel",saved:now,pool:{pool}}}));find.value="";')

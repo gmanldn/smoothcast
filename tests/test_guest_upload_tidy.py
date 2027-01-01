@@ -476,3 +476,140 @@ def test_the_room_reports_the_item_on_the_tv_whoever_controls_it():
     assert held(host) == ["/next.mkv", "/film.mkv"]
     playback["status"] = "idle"
     assert held(host) == ["/next.mkv"]
+
+
+@pytest.fixture
+def cached(room, tmp_path, monkeypatch):
+    """A guest upload that also joined this computer's mesh cache, as every accepted one does."""
+    import mesh_upload_cache
+    import portal
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=tmp_path / "house"))
+
+    def connect():
+        server.uploads = room.uploads
+        room.uploads.forget_copy = lambda key: portal._PortalHTTPServer._forget_mesh_copy(server, key)
+    connect()
+    path = room.upload()
+    assert mesh_upload_cache.store(path, tmp_path / "house", 10**9) == "cached"
+    copy, = (tmp_path / "house").iterdir()
+    return SimpleNamespace(path=path, copy=copy, server=server, connect=connect)
+
+
+def test_the_mesh_cache_copy_goes_with_the_upload(room, cached):
+    room.hours(30)
+    assert not cached.path.exists() and not cached.copy.exists()
+    assert not marker(cached.path).exists()
+
+
+@pytest.mark.parametrize("held", ["playing", "queued", "no library"])
+def test_a_mesh_cache_copy_that_could_not_go_yet_is_still_owed_after_a_restart(room, cached, held):
+    library = cached.server.library_browser
+    if held == "playing":
+        room.playing = str(cached.copy)
+    elif held == "queued":
+        room.set_queue(cached.copy)
+    else:
+        cached.server.library_browser = None
+    room.hours(30)
+    assert not cached.path.exists() and cached.copy.exists()
+    room.playing, cached.server.library_browser = None, library
+    room.set_queue()
+    room.restart()
+    cached.connect()
+    room.hours(1)
+    assert not cached.copy.exists() and not marker(cached.path).exists()
+
+
+def test_the_mesh_cache_copy_goes_even_when_the_fourteen_day_rule_deleted_the_upload(room, cached):
+    """A computer never left on for an hour runs no overnight check, only the start-up one."""
+    for _ in range(16):
+        room.now += DAY
+        room.restart()
+        cached.connect()
+    assert not cached.path.exists() and cached.copy.exists()
+    room.hours(1)
+    assert not cached.copy.exists() and not marker(cached.path).exists()
+
+
+def test_a_key_that_cannot_be_recorded_keeps_the_upload_for_a_later_check(room, cached, monkeypatch):
+    def full(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(tidy, "_write", full)
+    for _ in range(16):
+        room.now += DAY
+        room.restart()
+    assert cached.path.exists()
+
+
+def test_a_mesh_cache_copy_in_an_up_next_that_could_not_be_saved_stays(room, cached):
+    room.queue = [str(cached.copy)]  # the live queue only: saving it failed
+    room.hours(30)
+    assert not cached.path.exists() and cached.copy.exists() and marker(cached.path).exists()
+    room.queue = []
+    room.hours(1)
+    assert not cached.copy.exists() and not marker(cached.path).exists()
+
+
+@pytest.mark.parametrize("owner, restart", [("host", False), ("host", True), ("guest", False)])
+def test_the_mesh_cache_copy_stays_while_an_identical_upload_does(room, cached, owner, restart):
+    """The cache holds one copy per film, whoever sent it; the last upload to go takes it along."""
+    other = room.upload("same film.mkv", guest=owner == "guest", owner="another")
+    room.set_queue(other)
+    room.hours(30)
+    assert not cached.path.exists() and other.exists() and cached.copy.exists()
+    room.set_queue()
+    if owner == "host":
+        room.uploads.remove_room_media(other.stem, "same film.mkv")
+    if restart:
+        room.restart()
+        cached.connect()
+    room.hours(30)
+    assert not other.exists() and not cached.copy.exists()
+    assert not marker(cached.path).exists() and not marker(other).exists()
+
+
+def test_a_host_upload_the_fourteen_day_rule_deleted_no_longer_holds_the_copy(room, cached):
+    other = room.upload("same film.mkv", guest=False, owner="host")
+    room.hours(30)
+    assert other.exists() and cached.copy.exists()
+    room.now += 15 * DAY
+    room.hours(2)  # the catalogue still lists the deleted file as published
+    assert not other.exists() and not cached.copy.exists() and not marker(cached.path).exists()
+
+
+def test_a_different_film_of_the_same_size_does_not_hold_the_copy(room, cached):
+    other = room.upload("other.mkv", guest=False, owner="host")
+    other.write_bytes(b"xyz")
+    room.hours(30)
+    assert other.exists() and not cached.copy.exists() and not marker(cached.path).exists()
+
+
+@pytest.mark.parametrize("unknown", ["catalogue", "file"])
+def test_the_copy_stays_while_other_uploads_cannot_be_checked(room, cached, monkeypatch, unknown):
+    other = room.upload("same film.mkv", guest=False, owner="host")
+    real, asked = tidy.fingerprint.quick_hash, []
+
+    def refuse(path=None):
+        if path is None or path == other:
+            asked.append(path)
+            raise PermissionError("not now")
+        return real(path)
+
+    with monkeypatch.context() as patch:
+        if unknown == "file":
+            patch.setattr(tidy.fingerprint, "quick_hash", refuse)
+        else:
+            patch.setattr(room.uploads._media_catalogue(), "list", refuse)
+            patch.setattr(room.uploads, "_catalogue_pins", lambda: frozenset())
+        room.hours(30)
+    assert asked and not cached.path.exists() and cached.copy.exists() and marker(cached.path).exists()
+
+
+def test_the_room_server_gives_its_uploads_the_way_to_forget_a_copy(room):
+    import portal
+    server = portal._PortalHTTPServer(("127.0.0.1", 0), "1234", lambda *_args: None, uploads=room.uploads)
+    try:
+        assert room.uploads.forget_copy == server._forget_mesh_copy
+    finally:
+        server.server_close()

@@ -723,7 +723,10 @@ class _StatusMirror:
         current = cc.status
         if (getattr(current, "app_id", None), getattr(current, "session_id", None)) != identity:
             return None  # app changed during observation; never publish a mixed sample
-        cc._sc_observed_app_session = identity
+        if previous is None or _MEDIA_NAMESPACE in namespaces:
+            # An app still starting has no media channel yet, so the cache is still the
+            # previous app's. Keep that identity: the fence must fire once the channel appears.
+            cc._sc_observed_app_session = identity
         return status
 
     @staticmethod

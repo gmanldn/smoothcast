@@ -461,6 +461,43 @@ def test_a_guest_searches_and_picks_a_torrent_only_result_through_the_real_route
         jobs.close()
 
 
+@pytest.mark.parametrize("allowed", [True, False], ids=["host-allows-magnets", "host-switched-magnets-off"])
+def test_a_picked_torrent_file_waits_for_a_worker_exactly_as_a_magnet_does(rig, app, provider, tmp_path, allowed):
+    """Without a ready worker the pick is one waiting row (#10581); switched off, the indexer is not asked."""
+    from test_link_blocked_rows import Provider
+    from test_portal import PIN, decode
+    connect(app)
+    link = f"http://127.0.0.1:{app.server_port}/1/download?apikey={KEY}"
+    app.answers["search"] = feed(("Night Film 1968", f'<size>700</size><enclosure url="{link}" type="application/x-bittorrent"/>'))
+    app.answers["/1/download"] = torrent_file()
+    [row] = provider.search_magnets("night film", lambda: False)
+    downloads = Provider(kinds=("magnet",) if allowed else ())
+    jobs = la.LinkJobs(tmp_path / "jobs", downloads, lambda owner, path: None, rig.server.session_key_active)
+    rig.server.link_jobs = jobs
+    try:
+        token, csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
+        code, raw, _ = rig.request("POST", "/api/link-jobs", {"url": row["id"], "request_id": "pick-1"},
+                                   cookie=f"sc_portal_session={token}", csrf=csrf, origin=f"http://{rig.host}")
+        fetched = [kind for kind, _ in app.seen].count("/1/download")
+        assert downloads.calls == []
+        if allowed:
+            assert code == 202 and decode(raw)["message"] == "Saved in Up Next. " + la.BLOCKED_MESSAGE
+            [job] = jobs.snapshot()
+            assert job["stage"] == "blocked" and "Night Film 1968" in job["title"] and fetched == 1
+        else:
+            assert code == 503 and jobs.snapshot() == [] and fetched == 0
+    finally:
+        jobs.close()
+
+
+def test_a_year_in_brackets_is_another_answer_to_remember_than_a_year_in_the_title(app, provider):
+    """The cached answer is kept per edition (#10620) with an indexer connected too."""
+    connect(app)
+    for text in ("Big Buck Bunny (2008)", "Big Buck Bunny (1999)", "Big Buck Bunny 2008", "Big Buck Bunny (2008)"):
+        provider.search_magnets(text, lambda: False)
+    assert [kind for kind, _ in app.seen].count("search") == 3
+
+
 @pytest.mark.parametrize("kept", [False, True], ids=["nothing-held", "earlier-rows-held"])
 def test_only_the_host_is_told_how_many_torrent_sites_were_asked(app, provider, kept):
     """The count says how many sites the host has, so it follows the addon counts' rule (#10463)."""

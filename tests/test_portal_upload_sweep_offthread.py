@@ -18,25 +18,26 @@ def _manager(tmp_path, now):
 def test_due_sweep_returns_at_once_while_the_sweep_is_slow(tmp_path):
     now = [time.time()]
     uploads = _manager(tmp_path, now)
-    release, started = threading.Event(), threading.Event()
+    release = threading.Event()
+    ran_on, request_returned_first = [], []
     real = uploads._remove_stale_completed
 
     def slow(pinned=frozenset()):
-        started.set()
-        release.wait(5)
+        ran_on.append(threading.current_thread())
+        request_returned_first.append(release.wait(30))     # held until both requests are back
         real(pinned)
     uploads._remove_stale_completed = slow
     now[0] += portal_uploads.SWEEP_INTERVAL_SECONDS + 1
-    t0 = time.monotonic()
     uploads.sweep_stale_soon()
-    assert time.monotonic() - t0 < 0.05
-    assert started.wait(2)
+    sweep = uploads._sweep_thread
+    assert sweep is not None and sweep.is_alive()
     # A second due request while one sweep is in flight starts nothing new.
-    before = threading.active_count()
     uploads.sweep_stale_soon()
-    assert threading.active_count() == before
+    assert uploads._sweep_thread is sweep
     release.set()
-    assert uploads.wait_for_sweep()
+    assert uploads.wait_for_sweep(30)
+    # Order, not elapsed time: a busy host can pause this thread for longer than any limit (#10545).
+    assert request_returned_first == [True] and ran_on == [sweep]
 
 
 def test_background_sweep_still_reclaims_stale_media(tmp_path):

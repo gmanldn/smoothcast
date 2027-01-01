@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 
@@ -138,3 +142,79 @@ def test_tmp_clean_scans_the_configured_base_and_system_tmp(tmp_path, monkeypatc
     monkeypatch.setenv("SMOOTHCAST_TMPDIR", str(base))
     roots = tmp_clean.temp_roots()
     assert roots[0] == base and len(set(roots)) == len(roots)
+
+
+@pytest.fixture
+def ratchets(tmp_path):
+    """A repo whose killed ratchet runs left registered comparison worktrees (#10547)."""
+    def git(cwd, *args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=a@b.c", *args], cwd=cwd,
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    repo, scratch = tmp_path / "repo", tmp_path / "scratch"
+    repo.mkdir()
+    scratch.mkdir()
+    git(repo, "init", "-q")
+    (repo / "f").write_text("x")
+    git(repo, "add", "f")
+    git(repo, "commit", "-qm", "one")
+    git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD")
+
+    def leftover(name, age=OLD, owner=repo):
+        path = scratch / name
+        path.mkdir()
+        git(owner, "worktree", "add", "--detach", "-q", str(path / "tree"))
+        for p in (path / "tree", path):
+            os.utime(p, (age, age))
+        return path
+
+    return SimpleNamespace(repo=repo, scratch=scratch, git=git, leftover=leftover)
+
+
+def _ratchet_scan(r, held=()):
+    return tmp_clean.scan(r.scratch, user="me", now=NOW, held=set(held), repo=r.repo)
+
+
+def test_only_our_old_unheld_ratchet_worktrees_are_listed(ratchets, tmp_path):
+    r = ratchets
+    old = r.leftover("sc-ratchet-base-aaaaaaaa")
+    r.leftover("sc-ratchet-base-freshone", age=NOW - 60)
+    held = r.leftover("sc-ratchet-base-heldheld")
+    _mk(r.scratch / "sc-ratchet-base-notours_")  # right name, not a worktree of this repo
+    other = tmp_path / "other"
+    r.git(tmp_path, "clone", "-q", str(r.repo), str(other))
+    r.leftover("sc-ratchet-base-otherone", owner=other)
+    extra = r.leftover("sc-ratchet-base-extraaaa")
+    (extra / "notes").write_text("mine")
+    for p in (extra / "notes", extra):
+        os.utime(p, (OLD, OLD))
+    got = _ratchet_scan(r, {str(held / "tree" / "f")})
+    assert [(c.path, c.kind) for c in got] == [(old, tmp_clean.RATCHET)]
+
+
+def test_listing_leaves_ratchet_worktrees_and_apply_removes_them_through_git(ratchets):
+    r = ratchets
+    old = r.leftover("sc-ratchet-base-aaaaaaaa")
+    cands = _ratchet_scan(r)
+    assert tmp_clean.clean(cands, apply=False, repo=r.repo) == [] and (old / "tree" / "f").exists()
+    assert tmp_clean.clean(cands, apply=True, held_now=lambda: {str(old / "tree")}, repo=r.repo) == []
+    assert (old / "tree" / "f").exists()
+    assert tmp_clean.clean(cands, apply=True, held_now=lambda: set(), repo=r.repo) == cands
+    assert not old.exists()
+    assert "sc-ratchet-base" not in r.git(r.repo, "worktree", "list")
+
+
+@pytest.mark.parametrize("change", ["edited", "untracked", "committed", "locked"])
+def test_apply_refuses_a_ratchet_worktree_somebody_changed(ratchets, capsys, change):
+    r = ratchets
+    old = r.leftover("sc-ratchet-base-aaaaaaaa")
+    cands = _ratchet_scan(r)
+    tree = old / "tree"
+    if change == "locked":
+        r.git(r.repo, "worktree", "lock", str(tree))
+    else:
+        (tree / ("new" if change == "untracked" else "f")).write_text("work")
+    if change == "committed":
+        r.git(tree, "commit", "-qam", "work")
+    assert tmp_clean.clean(cands, apply=True, held_now=lambda: set(), repo=r.repo) == []
+    assert (tree / "f").exists() and f"kept {old}" in capsys.readouterr().out

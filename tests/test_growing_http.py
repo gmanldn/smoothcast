@@ -302,6 +302,22 @@ def _raw_get(url, *, rcvbuf=32 * 1024):
     return sock
 
 
+# What macOS keeps as the receive buffer whatever is asked (run 52659571893).
+MACOS_RECEIVE_BUFFER = 406_208
+
+
+def _wait_for(rate, *, elsewhere):
+    """The shortest read wait that can tell a reader at *rate* from a stopped one.
+
+    macOS reopens a full receive window late: 245,760 of those bytes were read
+    with nothing accepted (#9797), and only an empty buffer is sure to reopen it.
+    Half as long again covers a late window update.
+    """
+    if sys.platform != "darwin":
+        return elsewhere
+    return 1.5 * MACOS_RECEIVE_BUFFER / rate
+
+
 def _drain(sock, srv, *, size, rate=None):
     """Read to EOF at *rate* bytes/s; also describe the run for a failure message.
 
@@ -339,17 +355,18 @@ def test_slow_but_steady_reader_receives_the_whole_body(tmp_path):
     # (low-bitrate media under -readrate), must not be cut off mid-body (#3042).
     import os
 
+    rate = 650 * 1024
     body = os.urandom(3 * 1024 * 1024)
     g = Growing(str(tmp_path / "slow.partial"), len(body), "id")
     g.append(body, 0, "id")
-    srv = GrowingServer(wait=0.5)
+    srv = GrowingServer(wait=_wait_for(rate, elsewhere=0.5))
     url = srv.add(g)
     srv.start()
     # Not the 32 KiB default: that is two loopback segments on macOS, where the
     # body stopped at the same byte on two runs (51516144713, 51594839167).
     sock = _raw_get(url, rcvbuf=64 * 1024)
-    try:  # ~650 KiB/s: each 1 MiB chunk takes about 3 read-waits
-        received, report = _drain(sock, srv, size=16 * 1024, rate=650 * 1024)
+    try:  # each 1 MiB chunk takes about 3 read-waits, and longer than one on macOS
+        received, report = _drain(sock, srv, size=16 * 1024, rate=rate)
     finally:
         sock.close()
         srv.close()
@@ -362,19 +379,18 @@ def test_reader_slower_than_the_writable_threshold_is_not_dropped(tmp_path):
     # never pausing for more than a fraction of it (#9916).
     import os
 
-    body = os.urandom(768 * 1024)
+    rate = 100 * 1024
+    # macOS buffers over half a MiB, so only the second 1 MiB chunk outlasts its
+    # longer wait there; the writable threshold under test is Linux's (#9973).
+    body = os.urandom((2048 if sys.platform == "darwin" else 768) * 1024)
     g = Growing(str(tmp_path / "trickle.partial"), len(body), "id")
     g.append(body, 0, "id")
-    # macOS keeps a ~400 KiB receive buffer whatever is asked and, with data still
-    # queued, reopens the window only once a quarter of it is free (XNU
-    # tcp_output): ~1 s at this rate, so half a second cannot tell slow from
-    # stopped there. The writable threshold under test is Linux's (#9973).
-    srv = GrowingServer(wait=2.0 if sys.platform == "darwin" else 0.5)
+    srv = GrowingServer(wait=_wait_for(rate, elsewhere=0.5))
     url = srv.add(g)
     srv.start()
     sock = _raw_get(url, rcvbuf=16 * 1024)
-    try:  # ~100 KiB/s
-        received, report = _drain(sock, srv, size=4 * 1024, rate=100 * 1024)
+    try:
+        received, report = _drain(sock, srv, size=4 * 1024, rate=rate)
     finally:
         sock.close()
         srv.close()

@@ -6,8 +6,11 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -301,3 +304,54 @@ def test_diagnostic_export_includes_only_coarse_owned_flow_aggregates(monkeypatc
     assert summary["event_counts"]["media"]["close"] == 1
     assert peer not in json.dumps(summary)
     assert "flows" not in summary
+
+
+@pytest.mark.parametrize("home", [r"C:\Users\John Smith", r"\\server\homes\John Smith"])
+def test_a_windows_home_folder_is_hidden_in_every_spelling(home, tmp_path):
+    film = home + r"\Videos\a.mkv"
+    log = tmp_path / "errors.log"
+    log.write_text("\n".join([
+        film, str(FileNotFoundError(2, "No such file", film)),  # an error doubles the backslashes
+        film.replace("\\", "/"), film.lower(), json.dumps(film), home.replace("\\", "/")]), encoding="utf-8")
+    shown = json.dumps(diagnostics.collect(error_log=log, home=home)["errors"])
+    assert "smith" not in shown.lower() and "john" not in shown.lower(), shown
+    assert "a.mkv" in shown
+
+
+def test_a_root_home_folder_leaves_ordinary_text_alone():
+    assert diagnostics.redact("read and/or write", home="/") == "read and/or write"
+
+
+@pytest.mark.parametrize("home, sibling", [
+    (r"C:\Users\John", r"C:\Users\Johnny"), (r"C:\Users\John", r"C:\Users\John.Smith"),
+    (r"C:\Users\John", r"C:\Users\John-Smith"), ("/home/john", "/home/johnny"),
+])
+def test_a_longer_account_name_does_not_leave_its_folders_showing(home, sibling):
+    film = ("\\" if "\\" in home else "/").join((sibling, "Diary", "a.mkv"))
+    for path in {film, film.replace("\\", "\\\\")}:
+        assert diagnostics.redact(f"open ({path} failed", home=home) == "open (a.mkv failed"
+
+
+def test_a_home_folder_with_an_escaped_drive_colon_is_hidden():
+    shown = diagnostics.redact(r"subtitles=filename=C\\:/Users/John Smith/Videos/a.mkv", home=r"C:\Users\John Smith")
+    assert shown == "subtitles=filename=a.mkv"
+
+
+def test_a_home_folder_at_the_end_of_a_sentence_is_hidden():
+    assert diagnostics.redact(r"cannot open C:\Users\John.", home=r"C:\Users\John") == "cannot open ~."
+
+
+@pytest.mark.parametrize("unit", ["a-", "token-", "-token", "token", "a=", 'token "', "key-"])
+@pytest.mark.parametrize("end", ["", "="])
+def test_a_long_run_of_secret_like_names_is_redacted_quickly(unit, end):
+    began = time.process_time()
+    diagnostics.redact(unit * (2048 // len(unit)) + end)
+    assert time.process_time() - began < 0.25
+
+
+@pytest.mark.parametrize("name", [
+    "token", "--auth-token", "x-api-key", "a-sig", "my-secret-name", "client_secret", "-key", "x.password"])
+def test_a_secret_is_hidden_whatever_its_name_starts_with(name):
+    for pair in (f"{name}=hunter2", f'"{name}": "hunter2 x"', f"{name} = bearer hunter2"):
+        shown = diagnostics.redact(f"open {pair} failed")
+        assert "hunter2" not in shown and name in shown and shown.endswith("[redacted] failed"), shown

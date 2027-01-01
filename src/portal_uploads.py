@@ -263,6 +263,10 @@ class UploadManager:
         # The room's Up Next as it is now. Without it no guest upload is tidied (#10057).
         self.live_queue: Callable[[], list[str]] | None = None
         self.served: dict[str, list] = {}  # upload id -> [open streams, last served] (#10057)
+        # Set by the room server: remove the mesh cache's copy of a content key; False while owed.
+        self.forget_copy: Callable[[str], bool] | None = None
+        # Likewise the browser copies converted from these deleted files (#10559).
+        self.forget_prepared: Callable[[list[Path]], bool] | None = None
         # receiving(event, path, title, size): 'add' at create, 'drop' on cancel/expiry.
         self._receiving: Callable[[str, Path, str, int], None] | None = None
         self._uploads: dict[str, _Upload] = {}
@@ -395,6 +399,10 @@ class UploadManager:
             found.append((upload.upload_id, upload.complete_path))
         return found
 
+    def _sweep_due(self, now: float) -> bool:
+        """An hour has passed, or the clock was set back: waiting for it to catch up could take years."""
+        return not 0 <= now - self._last_sweep < SWEEP_INTERVAL_SECONDS
+
     def sweep_stale(self, *, force: bool = False) -> None:
         """Reclaim finished uploads unused for two weeks and abandoned partials.
 
@@ -402,7 +410,7 @@ class UploadManager:
         serves instead of only at start-up. ``force`` bypasses the hourly limit.
         """
         now = self._clock()
-        if not force and now - self._last_sweep < SWEEP_INTERVAL_SECONDS:
+        if not force and not self._sweep_due(now):
             return
         if not self._lock.acquire(blocking=False):
             return  # an upload holds the lock; retry on a later request
@@ -437,7 +445,7 @@ class UploadManager:
         library it takes hundreds of milliseconds. The request path only checks
         the clock and hands the work to a background thread.
         """
-        if self._clock() - self._last_sweep < SWEEP_INTERVAL_SECONDS:
+        if not self._sweep_due(self._clock()):
             return
         with self._verify_lock:
             if self._closed or (self._sweep_thread is not None and self._sweep_thread.is_alive()):
@@ -1010,6 +1018,8 @@ class UploadManager:
                     continue
                 info = path.lstat()
                 if stat.S_ISREG(info.st_mode) and max(info.st_mtime, info.st_atime) < cutoff:
+                    import guest_upload_tidy  # first use: keep it off the start-up import path
+                    guest_upload_tidy.note_key(self.root, path)
                     path.unlink()
                     self._remove_metadata(path.stem)
             except OSError:

@@ -403,6 +403,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.pin = pin
         self.dispatch = dispatch
         self.uploads = uploads
+        if uploads is not None:
+            uploads.forget_copy = self._forget_mesh_copy
+            uploads.forget_prepared = self._forget_prepared
         self.link_jobs = None
         self.youtube_queue_enabled: Callable[[], bool] | None = None
         self.mesh_acquisition_activity = None
@@ -690,6 +693,13 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 commands.close()
         finally:
             super().server_close()
+
+    def _forget_mesh_copy(self, key: str) -> bool:
+        import mesh_cache_forget  # first use: keep it off the start-up import path
+        return self.library_browser is not None and mesh_cache_forget.forgotten(self, key)
+
+    def _forget_prepared(self, sources) -> bool:
+        return self.local_renditions.forget(sources)
 
     def service_actions(self) -> None:
         """Expire sessions and stale presence on the server's regular poll."""
@@ -1522,7 +1532,7 @@ class _Handler(BaseHTTPRequestHandler):
             "duration_provisional", "starting",
             "session_id", "revision", "queue_revision", "queue_total", "music_autogain",
             "preview_id", "can_preview", "cover_id", "cover_title", "cover_year",
-            "can_delay_subtitles", "can_toggle_subtitles",
+            "can_delay_subtitles", "can_toggle_subtitles", "subtitle_info",
             "length_label", "media_size", "media_details", "media_kind", "rich_metadata", "industry_links",
             "preparing", "cast_feedback", "cast_recovery", "cast_takeover", "library_copies",
             "can_stop", "can_play_pause", "audio_tracks", "selected_audio_track",
@@ -2810,8 +2820,8 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"ok": True, "message": "Failed download removed"})
                 if handler_name == "link_jobs_retry":
                     job_id = jobs.retry(owner, body.get("id"), host=self.server.session_key_is_host(owner))
-                    return self._send(202, {"ok": True, "id": job_id,
-                                            "message": "Retry accepted; Up Next updates when the media is ready"})
+                    return self._send(202, {"ok": True, "id": job_id, "message": jobs.receipt_message(
+                        job_id, "Retry accepted; Up Next updates when the media is ready")})
                 cast = body.get("cast_when_ready")
                 if cast is not None and "room:write" not in self.server.participant_capabilities(
                         self.server.session_participant(self._cookie_token()) or "",
@@ -2820,12 +2830,12 @@ class _Handler(BaseHTTPRequestHandler):
                                        code="portal.missing_capability")
                 url = body.get("url")
                 if isinstance(url, str) and url.startswith("file-"):   # an indexer result with only a .torrent (#10479)
-                    if not jobs.capabilities().get("magnet"):
+                    if not jobs.admits("magnet"):   # refused, so the indexer is not asked for the file
                         return self._error(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
                     url = torrent_intake.listed(url)
                 job_id = jobs.submit(owner, url, body.get("request_id"), cast=cast)
-                return self._send(202, {"ok": True, "id": job_id,
-                                        "message": "Download accepted; Up Next updates when the media is ready"})
+                return self._send(202, {"ok": True, "id": job_id, "message": jobs.receipt_message(
+                    job_id, "Download accepted; Up Next updates when the media is ready")})
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
         if handler_name == "profile":
@@ -3442,6 +3452,7 @@ __SC_TRANSCRIPT_PANEL__
 </div>
 __SC_OPEN_LOCAL__
 <div class="np-overview"><div id="skipMarkRow" class="np-skip-mark" hidden><button data-entry-action="true" id="skipMark" type="button" title="Jump past this part for everyone.">Skip intro</button></div><div class="np-description"><p id="title" class="big" title="Current media identity reported or resolved by SmoothCast.">Nothing playing</p><p id="nowSummary" hidden title="Reported release year and known or estimated runtime."></p><p id="nowTech" hidden title="Technical release tags reported in the media filename"></p><p id="nowFilename" hidden title="Original media identity as reported by the source"></p><p id="nowApp" class="np-app" hidden></p><p id="receiver" title="Current playback destination as reported by the room.">Playing on: —</p><p id="nowDetails" class="muted" hidden title="Known source, duration or media details. Missing evidence is not guessed."></p><p id="nowLinks" class="muted" hidden aria-label="Verified media information links"></p><p id="externalAppPresence" class="field-hint" role="status" hidden></p><p id="idleHint" class="field-hint">Find media or cast a file to get started.</p></div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden></div>
+__SC_LIVE_SUBTITLES__
 __SC_TRANSCRIPT_LINE__
 <div class="np-timeline">
 <div class="row np-time-labels"><span><small id="timelineStartLabel">Start</small><strong id="timelineStart" title="Zero-based origin of a known source timeline.">—</strong></span><span><small id="timelinePositionLabel">Play</small><strong id="elapsed" title="Current playback position, updated from the TV or speaker and estimated between updates.">0:00</strong></span><span><small id="timelineDurationLabel">End</small><strong id="duration" title="Known or estimated running time; unavailable values are not fabricated.">—</strong></span></div>
@@ -3545,7 +3556,7 @@ __SC_ROOM_GLANCE__
 <p id="linkAvailability" class="field-hint" role="status" aria-live="polite">Checking whether downloads are available…</p>
 <form id="linkForm">
 <label for="linkInput">YouTube video or magnet link</label>
-<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/… or magnet:…" aria-describedby="linkAvailability" required title="Paste a supported YouTube URL or magnet link.">
+<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/… or magnet:…" aria-describedby="linkAvailability" required title="Paste an authorised magnet to add it immediately when downloads are ready, or enter a YouTube URL and submit.">
 
 <button id="linkSubmit" type="submit" disabled title="Resolve the link, check the downloaded media and request addition to Up Next.">Download and add to Up Next</button>
 </form>
@@ -3655,6 +3666,7 @@ def _page_template() -> str:
                 import magnet_sources
                 import portal_button_tags
                 import portal_float_transport
+                import portal_live_subtitles
                 import portal_transcript_view
                 template = (_HTML_RAW.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
                          # Its own classic script after the page script: same globals, separate source slice.
@@ -3665,10 +3677,11 @@ def _page_template() -> str:
                          .replace("</header><main>", "</header>" + portal_float_transport.HTML + "<main>", 1)
                          .replace("<!--SC_IDENTIFY-->", portal_identify_panel.HTML)
                          .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n") + portal_identify_panel.CSS + portal_mix_project_ui.CSS
-                                  + portal_float_transport.CSS + portal_page_scale_css.CSS)
+                                  + portal_float_transport.CSS + portal_live_subtitles.CSS + portal_page_scale_css.CSS)
                          .replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
                          .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
                          .replace("__SC_TRANSCRIPT_PANEL__", portal_transcript.panel_html())
+                         .replace("__SC_LIVE_SUBTITLES__", portal_live_subtitles.line_html())
                          .replace("__SC_TRANSCRIPT_LINE__", portal_transcript.line_html())
                          .replace("__SC_TRANSCRIPT_OPEN__", portal_transcript_view.BUTTON)
                          .replace("__SC_TRANSCRIPT_VIEW__", portal_transcript_view.DIALOG)

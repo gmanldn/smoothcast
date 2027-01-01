@@ -230,6 +230,32 @@ def test_a_show_is_asked_for_the_named_episode_or_its_first(tmp_path):
     assert streamed()[-1].endswith("/stream/series/tt0903747%3A1%3A1.json")
 
 
+def test_a_year_in_brackets_picks_the_edition_and_is_not_searched_as_part_of_the_name(tmp_path):
+    """#10463: Find writes an identified film as "Title (Year)"; catalogues keep the year apart from the name."""
+    asked = []
+
+    def fetch(url, limit):
+        asked.append(url)
+        if "/catalog/movie/" in url:
+            return metas(("tt0000001", "movie", "Fixture Film", "1999"), ("tt0000002", "movie", "Fixture Film", "2008"))
+        return metas() if "/catalog/" in url else streams()
+
+    def followed(text):
+        asked.clear()
+        sa.search(text, installed(tmp_path).active(), fetch)
+        return [url.rsplit("/", 1)[1] for url in asked if "/stream/" in url]
+
+    assert followed("Fixture Film (2008)") == ["tt0000002.json"]
+    assert asked[0].endswith("/search=Fixture%20Film.json")
+    assert followed("Fixture Film (2011)") == ["tt0000001.json", "tt0000002.json"]   # a wrong year hides nothing
+    followed("Fixture, Film? (2008)")
+    assert asked[0].endswith("/search=Fixture%2C%20Film%3F.json")
+    followed("Fixture Film 2049")   # an unbracketed number may belong to the name
+    assert asked[0].endswith("/search=Fixture%20Film%202049.json")
+    followed("(2008)")
+    assert asked[0].endswith("/search=%282008%29.json")
+
+
 def test_an_imdb_id_skips_the_catalogue(tmp_path):
     asked = []
 

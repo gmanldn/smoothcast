@@ -141,6 +141,24 @@ def test_forget_leaves_a_queued_copy(tmp_path, monkeypatch):
     assert muc.forget(server, key) == 1 and not copy.exists()
 
 
+def test_forget_leaves_a_copy_in_a_live_queue_that_was_not_saved(tmp_path):
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    assert muc.store(source, cache, GB) == "cached"
+    key = muc.key_of(source)
+    copy = house_fetch.cache_path(cache, key, ".mkv")
+
+    def broken():
+        raise RuntimeError("queue unavailable")
+    uploads = SimpleNamespace(_checkpoint=None, _active_playback_path=None, live_queue=lambda: [str(copy)])
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache), uploads=uploads)
+    assert muc.forget(server, key) == 0 and copy.is_file()
+    for unknown in (broken, lambda: None, lambda: [7]):
+        uploads.live_queue = unknown
+        assert muc.sweep(server) == 0 and copy.is_file()
+    uploads.live_queue = lambda: []
+    assert muc.sweep(server) == 1 and not copy.exists()
+
+
 def test_forget_leaves_a_copy_queued_only_in_the_journal(tmp_path):
     """#10307: the saved queue is out of date while the journal holds the real one."""
     source, cache = _upload(tmp_path), tmp_path / "house"

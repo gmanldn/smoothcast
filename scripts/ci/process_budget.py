@@ -565,6 +565,18 @@ def _kill_group(proc: subprocess.Popen) -> None:
         pass
 
 
+def _stop_group(proc: subprocess.Popen, grace: float) -> None:
+    """Kill the group, after asking it to stop and waiting at most *grace* seconds (POSIX)."""
+    try:
+        if grace > 0 and os.name == "posix":
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=grace)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    finally:
+        _kill_group(proc)
+
+
 _live_lock = threading.Lock()
 _live: set[subprocess.Popen] = set()
 _stopping = threading.Event()
@@ -605,11 +617,14 @@ def _drain_after_kill(proc: subprocess.Popen, partial: bytes | str | None) -> st
 
 def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: int | None = None,
                 root: Path | None = None, cwd: Path | None = None, weight: int = 1,
-                permit: Permit | None = None, rss_cap_mib: int | None = None) -> Result:
+                permit: Permit | None = None, rss_cap_mib: int | None = None,
+                grace: float = 0.0) -> Result:
     """Run *cmd* under a host-wide permit; the whole process group dies on timeout.
 
     A caller that already holds a *permit* (a batch running several commands) passes it in:
     it is used, never re-queued for, and left held for the caller to release.
+    *grace* is for a command that must undo something first (a git worktree, say): on timeout or
+    interruption it gets SIGTERM and that many seconds before the kill.
     With *rss_cap_mib* the process tree is sampled and killed above the cap (status
     ``memory-cap``, never a pass or a test failure). If the Linux sampler is
     unavailable, do not launch a child under an unenforceable cap; the caller
@@ -643,10 +658,10 @@ def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: in
             try:
                 out, _ = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired as exc:
-                _kill_group(proc)
+                _stop_group(proc, grace)
                 return Result("timeout", None, _drain_after_kill(proc, exc.output))
             except BaseException:
-                _kill_group(proc)
+                _stop_group(proc, grace)
                 raise
             # A finished leader may leave background children; reap the group too.
             if os.name == "posix":

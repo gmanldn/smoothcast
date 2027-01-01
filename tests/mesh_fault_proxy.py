@@ -8,6 +8,10 @@ room port, which carries library replication, is relayed once ``expose`` names i
 
 ``duplicate`` and ``reorder`` apply to datagrams only: TCP is a byte stream, so
 for it ``drop`` refuses a whole connection and ``delay`` holds each chunk.
+
+The seed fixes which messages are lost: every link counts each kind of message by itself from
+the moment ``drop`` is called. One shared generator would be used up in whatever order the
+background traffic arrives, so the same seed would lose something else on every run (#9317).
 """
 from __future__ import annotations
 
@@ -44,6 +48,8 @@ class FaultProxy:
     def __init__(self, nodes: int, *, octet: int, port: int, seed: int = 0) -> None:
         self.nodes, self.octet, self.port = nodes, octet, port
         self.rng = random.Random(seed)
+        self.seed = seed
+        self._loss: dict[tuple[int, int, str], random.Random] = {}
         self.links = {(a, b): Faults() for a in range(nodes) for b in range(nodes) if a != b}
         self.forwarded = {link: 0 for link in self.links}
         self.cut_rooms: set[tuple[int, int]] = set()   # (viewer, peer) room polls a partition refused
@@ -77,7 +83,13 @@ class FaultProxy:
                 setattr(faults, name, value)
 
     def drop(self, rate: float, a=None, b=None) -> None:
+        self._loss.clear()
         self._set("drop", rate, a, b)
+
+    def _lost(self, src: int, dst: int, kind: str) -> bool:
+        """The fate of the next *kind* of message from *src* to *dst*."""
+        rng = self._loss.setdefault((src, dst, kind), random.Random(f"{self.seed}/{src}/{dst}/{kind}"))
+        return rng.random() < self.links[src, dst].drop
 
     def delay(self, ms: float, a=None, b=None) -> None:
         self._set("delay_ms", ms, a, b)
@@ -155,12 +167,13 @@ class FaultProxy:
     # -- relaying ---------------------------------------------------------------
     async def relay(self, src: int, dst: int, data: bytes) -> None:
         faults = self.links[src, dst]
-        if faults.partitioned or self.rng.random() < faults.drop:
-            return
         try:
-            port = int(json.loads(data)["p"])      # the sender's mesh (HTTP) port
+            message = json.loads(data)
+            port, kind = int(message["p"]), str(message.get("k"))      # port: the sender's mesh (HTTP) one
         except (ValueError, KeyError, TypeError):
-            port = 0
+            port, kind = 0, ""
+        if faults.partitioned or self._lost(src, dst, kind):
+            return
         if port and (dst, src, port) not in self._tcp:
             self._tcp[dst, src, port] = None       # reserved: one listener per key
             self._tcp[dst, src, port] = await asyncio.start_server(
@@ -190,7 +203,7 @@ class FaultProxy:
             faults = self.links[src, dst]
             if host and faults.partitioned:
                 self.cut_rooms.add((src, dst))
-            if (faults.partitioned or self.rng.random() < faults.drop
+            if (faults.partitioned or self._lost(src, dst, "room" if host else "mesh")
                     or writer.get_extra_info("peername") is None):
                 return
             upstream, out = await asyncio.open_connection(

@@ -6,7 +6,10 @@ a missing cache or any cache fault returns ``[]`` (unknown) and never raises.
 """
 from __future__ import annotations
 
+from collections import Counter
 from concurrent.futures import wait
+from html import unescape
+import re
 import threading
 import time
 
@@ -16,6 +19,21 @@ import task_runtime
 LIMIT = 50
 LIVE_LIMIT = 80
 _FIND_KINDS = ("film", "show", "music", "book")
+
+
+def _metadata_subject_terms(about, *, title="", creator="", maximum=2):
+    """Bounded repeated proper-name hints from a matched book's description."""
+    if not isinstance(about, str) or not about or type(maximum) is not int or not 1 <= maximum <= 3:
+        return []
+    plain = unescape(re.sub(r"<[^>]*>", " ", about))
+    excluded = set(external_identify._normal(f"{title} {creator}").split())
+    words = [word for word in re.findall(r"\b[A-Z][a-z]{3,}\b", plain)
+             if word.casefold() not in excluded]
+    counts = Counter(word.casefold() for word in words)
+    display = {word.casefold(): word for word in words}
+    ranked = sorted((word for word, count in counts.items() if count >= 2),
+                    key=lambda word: (-counts[word], -len(word), word))
+    return [display[word] for word in ranked[:maximum]]
 
 
 class MetadataMatches(list):
@@ -202,6 +220,25 @@ def _merge_film_observations(primary, exact, *, prefer_exact=True):
     return merged, "unavailable"
 
 
+def _book_supports_show_alias(book, show, alias):
+    """Require two reviewed catalogues to support the same book-series link."""
+    if (not isinstance(book, dict) or not isinstance(show, dict)
+            or book.get("kind") != "book" or book.get("provider") != "Apple"
+            or show.get("kind") != "series" or show.get("provider") != "TVmaze"
+            or book.get("query_match") is not True
+            or not external_identify.canonical_identity(book)
+            or not external_identify.canonical_identity(show)):
+        return False
+    about, summary = book.get("about"), show.get("description")
+    author, title = book.get("author"), show.get("title")
+    if not all(isinstance(value, str) and value for value in (about, summary, author, title, alias)):
+        return False
+    needle = external_identify._normal(alias)
+    return (title.casefold() == alias.casefold() and needle in external_identify._normal(about)
+            and needle in external_identify._normal(summary)
+            and external_identify._normal(author) in external_identify._normal(summary))
+
+
 def publish_early(lookup, classify, publish, enrich=None):
     """#8820: publish identified works while downloads are still being searched.
 
@@ -345,7 +382,7 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
             found, status = outcome
             return (found if isinstance(found, list) else []), status
 
-        rows = []
+        found_by_kind = {}
         coverage = {}
         for kind in _FIND_KINDS:
             found, status = observation(kind)
@@ -354,7 +391,54 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
                 found, status = _merge_film_observations((found, status), observation("film_tmdb"),
                                                         prefer_exact=False)
             coverage[kind] = status
-            rows.extend(found[:20])
+            found_by_kind[kind] = found[:20]
+
+        # A title search can name a novel whose series has a different title.
+        # Use a repeated proper name from that matched book's public description
+        # only as a hint; require the TV catalogue to confirm both the series
+        # name and the same author before it enters the result set.
+        aliases = []
+        for book in found_by_kind.get("book", []):
+            if book.get("query_match") is not True:
+                continue
+            aliases = _metadata_subject_terms(
+                book.get("about"), title=book.get("title", ""), creator=book.get("author", ""), maximum=1)
+            if aliases:
+                break
+        shows = found_by_kind.get("show", [])
+        for alias in aliases:
+            if cancelled() or time.monotonic() >= deadline:
+                break
+            request_state = {"succeeded": False, "failed": False}
+
+            def observed_fetch(url, state=request_state):
+                if cancelled() or time.monotonic() >= deadline:
+                    state["failed"] = True
+                    return None
+                try:
+                    result = fetch(url)
+                except Exception:  # noqa: BLE001 - a related metadata lane is optional
+                    state["failed"] = True
+                    return None
+                if external_identify.valid_catalogue(url, result):
+                    state["succeeded"] = True
+                    return result
+                state["failed"] = True
+                return None
+
+            related = external_identify.find_title_candidates(
+                alias, "show", observed_fetch, cancelled)
+            for show in related:
+                if any(_book_supports_show_alias(book, show, alias)
+                       for book in found_by_kind.get("book", [])):
+                    show = {**show, "query_match": True}
+                    shows.append(show)
+            if request_state["failed"] and coverage.get("show") == "searched":
+                coverage["show"] = "partial"
+            elif request_state["succeeded"] and coverage.get("show") in ("unavailable", "not_searched"):
+                coverage["show"] = "partial"
+        found_by_kind["show"] = shows[:LIVE_LIMIT]
+        rows = [row for kind in _FIND_KINDS for row in found_by_kind.get(kind, [])]
         return MetadataMatches(rows, coverage)
     finally:
         scope.cancel()

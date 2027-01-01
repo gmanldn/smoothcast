@@ -88,7 +88,7 @@ button,input{font:inherit;color:inherit}
 .avatar{width:calc(var(--u)*3.6);height:calc(var(--u)*3.6);border-radius:50%;display:grid;place-items:center;font-weight:900;color:var(--on-accent);flex:none}
 
 /* a question */
-.play{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr) auto;gap:calc(var(--u)*1.8) calc(var(--u)*2.4);place-self:stretch;min-height:0}
+.play{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(min-content,1fr) minmax(0,auto);gap:calc(var(--u)*1.8) calc(var(--u)*2.4);place-self:stretch;min-height:0}
 .play>.qhead{grid-column:1/-1}
 .play>.tiles,.play>.under{grid-column:1/-1}
 .play.has-board>.tiles,.play.has-board>.under{grid-column:1}
@@ -106,7 +106,7 @@ button,input{font:inherit;color:inherit}
 .ring.low .fill{stroke:var(--bad)}
 .ring b{position:absolute;top:0;right:0;bottom:0;left:0;display:grid;place-items:center;font-size:calc(var(--u)*6);font-weight:900}
 .ring.low b{color:var(--bad);animation:beat 1s infinite}
-.tiles{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:minmax(0,1fr);gap:calc(var(--u)*1.4);min-height:0;height:100%}
+.tiles{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:minmax(min-content,1fr);gap:calc(var(--u)*1.4);min-height:0;height:100%}
 .tiles.typed{grid-template-columns:1fr}
 .tile{display:flex;align-items:center;gap:calc(var(--u)*1.6);padding:calc(var(--u)*1.8) calc(var(--u)*2.2);border-radius:calc(var(--u)*1.8);
   font-size:calc(var(--u)*3.1);font-weight:850;color:var(--on-accent);min-height:0;max-height:calc(var(--u)*16);height:100%;align-self:center;overflow:hidden;transition:opacity .4s,transform .4s,filter .4s;animation:rise .5s both}
@@ -120,7 +120,14 @@ button,input{font:inherit;color:inherit}
 .tile .who:empty{display:none}
 .tile.wordy{font-size:calc(var(--u)*2.4)}
 .has-board .tile{font-size:calc(var(--u)*2.6)}
-.has-board .tile.wordy{font-size:calc(var(--u)*2.1)}
+.has-board .tile.wordy{font-size:calc(var(--u)*1.9)}
+/* the standings take the room at a reveal: the answers stay whole, the rows under them give way */
+.has-board .tile{gap:calc(var(--u)*1);padding:calc(var(--u)*.8) calc(var(--u)*1.4)}
+.has-board .tile .shape{width:calc(var(--u)*3);height:calc(var(--u)*3)}
+.has-board .under{gap:calc(var(--u)*1);align-items:start;overflow:hidden}
+.has-board .pill{font-size:calc(var(--u)*1.4);padding:calc(var(--u)*.2) calc(var(--u)*1)}
+.has-board .explain{font-size:calc(var(--u)*1.6)}
+.has-board .callout{font-size:calc(var(--u)*1.9)}
 .tile.typed{background:var(--card);color:var(--text);border:1px solid var(--line)}
 .revealed .tile:not(.right){opacity:.28;filter:saturate(.4)}
 .revealed .tile.right{transform:scale(1.02);box-shadow:0 0 0 calc(var(--u)*.5) var(--text),0 0 calc(var(--u)*5) rgba(126,224,162,.55)}
@@ -132,7 +139,7 @@ button,input{font:inherit;color:inherit}
 .pill.miss{color:var(--bad)}
 .pill .plus{font-weight:900}
 .callout{font-size:calc(var(--u)*2.2);font-weight:850;color:var(--warn);text-align:right;animation:pop .5s both}
-.explain{color:var(--muted);font-size:calc(var(--u)*1.9);max-width:70ch}
+.explain{color:var(--muted);font-size:calc(var(--u)*1.9);grid-column:1/-1;margin:0}
 
 .eyebrow.gold{color:var(--warn)}
 .intro{display:grid;gap:calc(var(--u)*1.2);justify-items:center;text-align:center;animation:pop .45s both}
@@ -142,7 +149,7 @@ button,input{font:inherit;color:inherit}
 .intro.finale h1{color:var(--warn)}.intro.finale .eyebrow{color:var(--warn)}
 
 /* standings */
-.board{width:calc(var(--u)*30);display:grid;gap:calc(var(--u)*.8);align-content:start;min-height:0;overflow:hidden}
+.board{contain:size;width:calc(var(--u)*30);display:grid;gap:calc(var(--u)*.8);align-content:start;min-height:0;overflow:hidden}
 .board h2{margin:0;font-size:calc(var(--u)*1.5);color:var(--dim);text-transform:uppercase;letter-spacing:.14em}
 .rank{display:grid;grid-template-columns:auto 1fr auto auto;gap:calc(var(--u)*1);align-items:center;padding:calc(var(--u)*.8) calc(var(--u)*1.2);border-radius:calc(var(--u)*1.2);
   background:var(--card);border:1px solid var(--line);font-weight:800;animation:slide .45s both}
