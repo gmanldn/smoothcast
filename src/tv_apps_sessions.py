@@ -310,10 +310,10 @@ class Sessions:
                            uid=user_id)
 
     def library_changed(self, *, added: list[str] | None = None, updated: list[str] | None = None,
-                        removed: list[str] | None = None) -> None:
+                        removed: list[str] | None = None, uid: str | None = None) -> None:
         self._send_all("LibraryChanged", {
             "FoldersAddedTo": [], "FoldersRemovedFrom": [], "ItemsAdded": added or [], "ItemsRemoved": removed or [],
-            "ItemsUpdated": updated or [], "CollectionFolders": [], "IsEmpty": not (added or updated or removed)})
+            "ItemsUpdated": updated or [], "CollectionFolders": [], "IsEmpty": not (added or updated or removed)}, uid=uid)
 
     def end(self, session_id: str) -> None:
         """This app signed out: close its connections and forget it."""
