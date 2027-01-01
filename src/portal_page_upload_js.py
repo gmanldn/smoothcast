@@ -152,7 +152,7 @@ async function uploadRequest(method,path,body,headers={}){
     try{data=await response.json()}catch(_){
       throw Object.assign(Error("The SmoothCast computer sent an unreadable reply."),{status:response.status, retryAfter:1});
     }
-    if(data?.code==="client_reload_required")showUpdateNotice(data);
+    if(data?.code==="client_reload_required")showUpdateNotice();
     if(!response.ok||!data||data.ok===false)throw Object.assign(Error(response.status===429?"Upload requests are busy. Retrying in "+retryAfterSeconds(response)+" s…":data?.error||"Upload request failed"),{status:response.status,code:data?.code,retryAfter:retryAfterSeconds(response)});
     const validReceipt=validUploadProgress(data.received,data.size);
     if(method==="PUT"&&!validReceipt)

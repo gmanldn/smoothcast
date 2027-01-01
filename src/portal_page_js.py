@@ -8,7 +8,8 @@ JS = r"""
 const PAGE_BUILD="__SC_BUILD__",PAGE_PANES=__SC_PANES__,CLIENT_SCHEMA=Number("__SC_SCHEMA__");
 const SHORTCUTS=typeof __SC_SHORTCUTS__==="undefined"?[]:__SC_SHORTCUTS__,shortcutMap=new Map(SHORTCUTS.map(entry=>[entry.key,entry]));
 let stalePage=false,shortcutState=null,rejoining=false;
-function showUpdateNotice(refusal=null){
+function showUpdateNotice(){
+  const refusal=arguments[0];
   if(stalePage)return;
   // #8352: a refused request can be the first news of an update. It names the changed panes too.
   if(refusal&&typeof paneUnchanged==="function"&&paneUnchanged(refusal)){rollSilently();return}
@@ -47,11 +48,12 @@ function retainedLocalFile(){
 }
 function localWatching(){return !!window.scLocalPreview?.active?.()||retainedLocalFile()}
 function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("queueAddDialog")?.open||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
-function reloadWithGrace(samePane=false){
+function reloadWithGrace(){
+  const samePane=arguments[0]===true;
   window.scSaveDrafts?.(true);
   // Keep the current document visible until navigation actually starts.
   // The new document masks only a genuinely slow readiness wait.
-  try{if(samePane===true)sessionStorage.setItem("sc_same_pane","yes");sessionStorage.setItem("sc_silent_roll","1")}catch(_){}
+  try{if(samePane)sessionStorage.setItem("sc_same_pane","yes");sessionStorage.setItem("sc_silent_roll","1")}catch(_){}
   location.reload();
 }
 function flipForward(){
