@@ -214,6 +214,19 @@ def test_without_a_sign_in_only_the_play_id_of_that_film_opens_it(room):
         assert room.call("GET", f"{path}?playSessionId={play}", sign="")[0] == 401
 
 
+def test_android_tv_shows_only_the_tag_it_was_told_when_it_was_signed_in(room):
+    """Its request, as recorded: no sign-in, no play id, only the tag from the answer about playing."""
+    def fetch(tag, item=room.film):
+        return room.call("GET", f"/Videos/{item.id}/stream?container=mkv&static=true&tag={tag}&mediaSourceId={item.id}"
+                                "&streamOptions=%7B%7D&enableAudioVbrEncoding=true", sign="", headers={"Range": "bytes=0-99"})
+    tag = room.ask(DeviceProfile=DIRECT)["MediaSources"][0]["ETag"]
+    assert fetch(tag)[::2] == (206, room.bytes[:100])
+    listed = tv_apps_media.media_source(room.service, room.film)["ETag"]        # what a list of films says
+    assert [fetch(listed)[0], fetch("")[0], fetch(tag, room.other)[0]] == [401, 401, 401]
+    room.service.auth.revoke_all()
+    assert fetch(tag)[0] == 401
+
+
 @pytest.mark.parametrize("end", ["sign out", "stop"])
 def test_a_play_id_dies_with_its_sign_in_and_with_the_play(room, end):
     play = room.ask(DeviceProfile=DIRECT)["PlaySessionId"]

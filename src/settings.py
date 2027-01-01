@@ -233,6 +233,7 @@ class PlaybackSettings:
     auto_next: bool = DEFAULT_AUTO_NEXT  # play the next queued item when one finishes
     auto_shutdown: bool = False    # close the app once playback is cleaned up
     skip_intro_auto: bool = False  # jump past chapter-named intros without a press (#9330)
+    auto_transcript: bool = False  # transcribe film files without a press (#10178)
     auto_crop: bool = False        # detect and crop black bars before casting (#54)
     auto_deinterlace: bool = False  # deinterlace clearly interlaced films (#54)
 
@@ -246,6 +247,7 @@ class PlaybackSettings:
                    shuffle_seed=int(_number(cfg, "shuffle_seed", 1, 1, 9999)),
                    auto_shutdown=_flag(cfg, "auto_shutdown", False),
                    skip_intro_auto=_flag(cfg, "skip_intro_auto", False),
+                   auto_transcript=_flag(cfg, "auto_transcript", False),
                    auto_crop=_flag(cfg, "auto_crop", False),
                    auto_deinterlace=_flag(cfg, "auto_deinterlace", False))
 
