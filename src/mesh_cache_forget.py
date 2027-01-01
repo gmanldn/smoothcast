@@ -9,6 +9,7 @@ from pathlib import Path
 import threading
 
 import fingerprint
+import house_verify
 import queue_holds
 
 
@@ -100,8 +101,10 @@ def _remove(server, key: str | None) -> tuple[int, bool]:
     removed, busy = 0, False
     try:
         for path in directory.iterdir():
-            if not path.name.startswith(key[3:] + ".") or path.name.endswith(".part"):  # type: ignore[index]
+            if not path.name.startswith(key[3:] + "."):  # type: ignore[index]
                 continue
+            if path.name.endswith((".part", ".part" + house_verify.MARK)):
+                continue  # a copy still arriving, and the note that all of it must be checked
             try:
                 if os.path.realpath(path) in held:
                     busy = True
