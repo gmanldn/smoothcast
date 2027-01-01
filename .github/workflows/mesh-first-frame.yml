@@ -13,9 +13,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {container: mp4, busy: 0}
-          - {container: mkv, busy: 0}
-          - {container: mp4, busy: 4}
+          - {name: idle, args: ''}
+          - {name: mkv, args: '--container mkv'}
+          - {name: busy, args: '--busy 4'}
+          - {name: cold, args: '--cold'}
+          - {name: link, args: '--delay-ms 5'}
     env:
       SMOOTHCAST_TEST_CONTEXT: '1'
     steps:
@@ -34,11 +36,10 @@ jobs:
         shell: bash
         run: |
           unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
-          python scripts/ci/bench_mesh_first_frame.py --runs 21 --container ${{ matrix.container }} \
-            --busy ${{ matrix.busy }} --output report.json | tee out.txt
+          python scripts/ci/bench_mesh_first_frame.py --runs 21 ${{ matrix.args }} --output report.json | tee out.txt
           sed -n '/^{/,$p' out.txt >> "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: first-frame-${{ matrix.container }}-${{ matrix.busy }}
+          name: first-frame-${{ matrix.name }}
           path: report.json
