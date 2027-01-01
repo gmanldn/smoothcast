@@ -327,6 +327,22 @@ def test_daemon_import_check_never_writes_bytecode_into_the_generation(
     assert not list(gen.rglob("__pycache__")) and not list(gen.rglob("*.pyc"))
 
 
+def test_daemon_import_check_reads_the_bytecode_prepared_for_this_release(tmp_path, monkeypatch):
+    """It recompiled every source, twice, while the room was unreachable (#10798)."""
+    import subprocess
+    import paths
+    gen, cache = _daemon_generation(tmp_path), tmp_path / "cache"
+    (gen / "src/sc_core_daemon.py").write_text("import os\nassert os.path.exists(__cached__), __cached__\n")
+    monkeypatch.setattr(paths, "cache_dir", lambda: cache)
+    assert mp.daemon_importable(gen, sys.executable) is False  # nothing prepared: this module insists on it
+    subprocess.run([sys.executable, "-I", "-X", f"pycache_prefix={cache / 'bytecode'}", "-m", "compileall", "-q",
+                    str((gen / "src").resolve())], check=True)
+    assert mp.daemon_importable(gen, sys.executable) is True
+    # Changed source is never hidden by what was prepared for the old one.
+    (gen / "src/sc_core_daemon.py").write_text("raise SystemExit(5)  # a different length\n")
+    assert mp.daemon_importable(gen, sys.executable) is False
+
+
 def test_daemon_import_check_is_bounded_and_isolated(tmp_path):
     import subprocess
     gen = _daemon_generation(tmp_path)
