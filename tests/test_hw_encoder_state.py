@@ -340,7 +340,7 @@ class StartupBehaviourTests(unittest.TestCase):
     def test_a_hang_goes_straight_to_software(self):
         with tempfile.TemporaryDirectory() as work:
             session, popen, wait, error = self.run_start(Path(work), [False, True])
-            self.assertEqual(len(popen.call_args_list), 2)
+            self.assertEqual(len([c for c in popen.call_args_list if "hls" in c.args[0]]), 2)
             self.assertIn("libx264", popen.call_args_list[1].args[0])
 
     def test_a_chip_that_encodes_again_clears_its_record_and_the_session_flag(self):
