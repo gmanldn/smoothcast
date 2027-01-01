@@ -1,27 +1,14 @@
-name: Mesh promises, whole daemons (temporary, #9319)
+name: Cast helper start cost (temporary, #9319)
 on:
   push:
     branches: [sc/issue-9319-a638307669]
-    paths: ['.github/workflows/mesh-proof-temp.yml', 'tests/**']
+    paths: ['.github/workflows/mesh-proof-temp.yml']
 permissions:
   contents: read
 jobs:
-  prove:
+  imports:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        seed: [0, 1, 2]
-        file: [tests/test_mesh_end_to_end.py, tests/test_mesh_copy_end_to_end.py, tests/test_mesh_play_end_to_end.py]
-        include:
-          - seed: 0
-            file: >-
-              tests/test_mesh_cast_routing.py tests/test_mesh_decoder_source.py tests/test_mesh_playback_source.py
-              tests/test_mesh_basics_contract.py tests/test_mesh_membership.py
-    env:
-      SMOOTHCAST_TEST_CONTEXT: '1'
-      SC_MESH_SEED: ${{ matrix.seed }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,22 +18,21 @@ jobs:
           python-version: '3.13'
           cache: pip
           cache-dependency-path: pyproject.toml
+      - run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel -e '.[dev]'
       - run: |
-          python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' -e '.[dev]'
-          python scripts/ci/ensure_ffmpeg.py
-      - name: Run
-        shell: bash
-        run: |
-          unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
-          python -m pytest -q -s -p no:cacheprovider --tb=short --durations=0 -n 0 \
-            ${{ matrix.file }} --junitxml=results.xml
-      - name: No case may be skipped
-        if: always()
-        run: |
-          python - <<'PY'
-          import xml.etree.ElementTree as ET
-          cases = list(ET.parse("results.xml").getroot().iter("testcase"))
-          bad = [c.get("name") for c in cases for t in ("skipped", "error", "failure") if c.find(t) is not None]
-          print(len(cases), "cases; not passed:", bad)
-          raise SystemExit(bool(bad) or not cases)
+          cat > /tmp/t.py <<'PY'
+          import statistics, subprocess, sys, time
+          cases = {"bare python": ["-c", "pass"],
+                   "helper, its own imports": ["-c", "import sys; sys.path.insert(0, 'src'); import headless_cast_helper"],
+                   "pychromecast": ["-c", "import pychromecast"],
+                   "both": ["-c", "import sys; sys.path.insert(0, 'src'); import headless_cast_helper, pychromecast"]}
+          for name, args in cases.items():
+              took = []
+              for _ in range(25):
+                  t = time.monotonic(); subprocess.run([sys.executable, *args], check=True); took.append(time.monotonic() - t)
+              took = sorted(took[1:])
+              print(f"{name:26} median {statistics.median(took)*1000:.0f} ms, p95 {took[22]*1000:.0f} ms")
           PY
+          python /tmp/t.py
+          python -X importtime -c "import sys; sys.path.insert(0, 'src'); import headless_cast_helper, pychromecast" 2> /tmp/i.txt
+          echo CUMULATIVE; sort -t'|' -k2 -n -r /tmp/i.txt | head -45
