@@ -28,6 +28,7 @@ import select
 import socket
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -47,9 +48,9 @@ _TEST = "link_isolation_test.py"  # beside the launchers; a package's copy belon
 def _test_command(launcher: str, python: str, spec: dict) -> list[str]:
     """The fixed test through *launcher*, with *spec* as plain data."""
     data = json.dumps(spec)
-    if link_ubuntu_limit.uses_helper(launcher):
-        return [launcher, "isolation-test", data]  # the helper names the interpreter and the file
     import link_provision
+    if link_ubuntu_limit.uses_helper(launcher) or launcher == link_provision.packaged_launcher():
+        return [launcher, "isolation-test", data]  # it names the interpreter and the file itself
     # Other launchers may hide the file itself, so its text is passed.
     code = (link_provision._sandbox_root() / "scripts" / _TEST).read_text(encoding="utf-8")
     return [launcher, python, "-I", "-c", code, data]
@@ -124,10 +125,32 @@ def lan_address() -> str | None:
     return ip if private else None
 
 
+def _session(pid: int) -> int:
+    import ctypes
+    number = ctypes.c_uint32()
+    return number.value if ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(number)) else -1
+
+
 def _tagged(tag: str) -> list[int]:
     """Live host processes whose command line carries *tag*. Matching by tag, not by
     the PID the probe reports, keeps this correct inside PID namespaces."""
     found: list[int] = []
+    if sys.platform == "win32":
+        import psutil
+        for process in psutil.process_iter():
+            try:
+                if process.pid != os.getpid() and tag in " ".join(process.cmdline()):
+                    found.append(process.pid)
+            except psutil.AccessDenied:
+                # Another user's program. One like the launcher's in this session counts as left over.
+                try:
+                    if process.name().casefold() == "link-sandbox.exe" and _session(process.pid) == _session(os.getpid()):
+                        found.append(process.pid)
+                except psutil.Error:
+                    continue
+            except (psutil.Error, OSError):
+                continue
+        return found
     proc = Path("/proc")
     if not proc.is_dir():
         return found
@@ -143,6 +166,17 @@ def _tagged(tag: str) -> list[int]:
             continue
         found.append(int(entry.name))
     return found
+
+
+def _sees_processes() -> bool:
+    """Whether this system lets us look for what a launcher left behind."""
+    if sys.platform != "win32":
+        return Path("/proc").is_dir()
+    import psutil
+    try:
+        return os.getpid() in psutil.pids() and bool(psutil.Process().cmdline())
+    except (psutil.Error, OSError):
+        return False
 
 
 def _complete_report(report: object, *, ipv6: bool, private: bool) -> bool:
@@ -221,7 +255,8 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
         return Qualification(False, {name: "not_run" for name in CHECKS}, "launcher missing or not executable")
     if not python:
         import link_provision
-        python = link_provision.interpreter()  # a package's own executable is not Python
+        # A package's own executable is not Python; the Windows launcher brings its own test.
+        python = link_provision.interpreter() or (launcher if launcher == link_provision.packaged_launcher() else "")
     if not python:
         return Qualification(False, {name: "not_run" for name in CHECKS}, "no trusted Python to run the probe")
     loop = loop6 = private = None
@@ -287,7 +322,7 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
         # Without a host process inventory, absence of a detected descendant
         # is not evidence that the descendant was terminated.
         checks["process_tree_terminated"] = (
-            "FAIL" if _tagged(tag) else "pass" if Path("/proc").is_dir() else "skipped"
+            "FAIL" if _tagged(tag) else "pass" if _sees_processes() else "skipped"
         )
         if _peer_mode(path) and all(value == "pass" for value in checks.values()):
             checks.update(_peer_checks(str(path), python, lan, timeout))

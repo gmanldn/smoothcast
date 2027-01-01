@@ -33,11 +33,10 @@ SANDBOX = [
 catt_datas, catt_binaries, catt_modules = collect_all("catt")
 ytdlp_datas, ytdlp_binaries, ytdlp_modules = collect_all("yt_dlp")
 
-# The isolated link worker starts yt-dlp as a program of its own (src/link_acquisition.py). Linux
-# only: other systems have no worker to run it. It has a small archive of its own, because the
-# qualification refuses a program over 16 MiB and the app's is larger.
+# The isolated link worker starts yt-dlp as a program of its own (src/link_acquisition.py). Linux and
+# Windows only: macOS has no worker to run it. It has a small archive of its own, so it starts fast.
 YTDLP = []
-if sys.platform.startswith("linux"):
+if sys.platform.startswith(("linux", "win32")):
     from packaging.requirements import Requirement
 
     solver_pin = next(Requirement(line) for line in requires("yt-dlp") if line.startswith("yt-dlp-ejs"))
@@ -58,6 +57,22 @@ if sys.platform.startswith("linux"):
     if Path(ytdlp_exe.name).stat().st_size > 15 << 20:
         raise RuntimeError("yt-dlp is too large for the isolation check (src/link_sandbox_probe.py)")
     YTDLP = [ytdlp_exe, ytdlp.binaries, ytdlp.datas]
+
+# Windows has no system Python to run a launcher, nor a JavaScript program for yt-dlp (#10727).
+if sys.platform == "win32":
+    sandbox = Analysis(
+        [str(ROOT / "scripts" / "link_sandbox_windows.py")],
+        pathex=[str(ROOT / "src"), str(ROOT / "scripts")],
+        excludes=["gi", "PIL", "psutil", "catt", "pychromecast", "tkinter", "yt_dlp"],
+        noarchive=False,
+    )
+    YTDLP += [
+        EXE(PYZ(sandbox.pure), sandbox.scripts, [], exclude_binaries=True, name="link-sandbox",
+            console=True, strip=False, upx=False),
+        sandbox.binaries, sandbox.datas,
+        [("qjs.exe", str(ROOT / "build" / "quickjs" / "qjs.exe"), "BINARY"),
+         ("legal/QuickJS-LICENSE.txt", str(ROOT / "build" / "quickjs" / "LICENSE"), "DATA")],
+    ]
 
 a = Analysis(
     [str(ROOT / "src" / "frozen_entry.py")],

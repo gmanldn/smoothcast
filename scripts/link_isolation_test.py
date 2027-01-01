@@ -21,7 +21,7 @@ def reach(host, port):
         return False
 
 
-def isolation(spec):
+def isolation(spec, hold=None):
     out = {"ran": True}
     out["loopback"] = reach("127.0.0.1", spec["loopback"])
     out["loopback6"] = reach("::1", spec["loopback6"]) if spec.get("loopback6") else None
@@ -36,9 +36,16 @@ def isolation(spec):
         out["home"] = None
     if not re.fullmatch(r"smoothcast-qualify-[0-9a-f]{12}", spec["tag"]):
         raise ValueError("unknown tag")
-    subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)", spec["tag"]],
-                     start_new_session=True, stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if hold:  # a packaged launcher is no Python, and a Windows container has no null device
+        pipes = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.PIPE)
+        try:  # first out of the job, without a console
+            subprocess.Popen([*hold, spec["tag"]], creationflags=0x01000000 | 0x8, **pipes)
+        except OSError:
+            subprocess.Popen([*hold, spec["tag"]], creationflags=0x200 | 0x8, **pipes)
+    else:
+        subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)", spec["tag"]],
+                         start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     out["child"] = True
     print("QUALIFY " + json.dumps(out), flush=True)
 

@@ -82,11 +82,11 @@ def resolve_public(host: str, port: int, resolver: Callable = socket.getaddrinfo
 
 
 class EgressProxy:
-    def __init__(self, socket_path: str | Path, *, resolver: Callable = socket.getaddrinfo,
+    def __init__(self, socket_path: str | Path | None, *, resolver: Callable = socket.getaddrinfo,
                  connector: Callable[[int, str, int], socket.socket] | None = None,
                  clock: Callable[[], float] = time.monotonic,
                  max_bytes: int = MAX_TUNNEL_BYTES) -> None:
-        self.path = str(socket_path)
+        self.path = str(socket_path or "")
         self._resolver, self._clock, self._max_bytes = resolver, clock, max_bytes
         self._connector = connector or self._connect
         self._slots = threading.BoundedSemaphore(MAX_TUNNELS)
@@ -94,6 +94,9 @@ class EgressProxy:
         self._scope = self._runtime.scope()
         self.denied = 0
         self.tunnels = 0
+        self._server = self._thread = None
+        if not self.path:
+            return  # the launcher brings each connection itself, to ``serve``
         if os.path.exists(self.path):
             os.unlink(self.path)
         self._server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -118,11 +121,17 @@ class EgressProxy:
         self._scope.cancel()
         if self._thread is not None:
             self._thread.join(2)
+        if self._server is None:
+            return
         self._server.close()
         try:
             os.unlink(self.path)
         except OSError:
             pass
+
+    def serve(self, client: socket.socket) -> None:
+        """One connection from a launcher that has no UNIX socket to offer; returns when it ends."""
+        self._handle(client)
 
     def _serve(self, scope: task_runtime.Scope) -> None:
         while not scope.cancelled:

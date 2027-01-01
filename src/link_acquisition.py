@@ -753,10 +753,12 @@ def _js_runtime(tool: object) -> list[str]:
     """YouTube's own script needs a JavaScript runtime; yt-dlp looks only for Deno by itself (#10696).
 
     Only for the yt-dlp we install beside ourselves: an older one refuses the option. Like FFmpeg,
-    the system's QuickJS runs as yt-dlp's child, so inside the same sandbox.
+    the system's QuickJS runs as yt-dlp's child, so inside the same sandbox. Windows has none of its
+    own, so its package carries one.
     """
-    ours = Path(str(tool)).parent == Path(sys.executable).parent
-    return ["--js-runtimes", f"quickjs:{_QUICKJS}"] if ours and _QUICKJS.is_file() else []
+    folder = Path(sys.executable).parent
+    engine = folder / "qjs.exe" if sys.platform == "win32" else _QUICKJS
+    return ["--js-runtimes", f"quickjs:{engine}"] if Path(str(tool)).parent == folder and engine.is_file() else []
 
 
 def _youtube_search_command(launcher: str, executable: str, text: str, cancelled, *,
@@ -1150,7 +1152,7 @@ class CommandProvider:
                          and Path(raw).is_file() and os.access(raw, os.X_OK) else "")
         # The service starts an installed interpreter directly, not via venv
         # activation. Its PATH need not contain the installed console scripts.
-        if frozen_runtime.is_frozen() and sys.platform.startswith("linux"):
+        if frozen_runtime.is_frozen() and sys.platform.startswith(("linux", "win32")):
             youtube = frozen_runtime.bundled_ytdlp()  # never another copy from PATH (#10696)
         else:
             youtube = None
@@ -3133,7 +3135,7 @@ def diagnostics_main(argv=None) -> int:
             print(json.dumps({"setup": "custom_launcher_configured",
                               "repair": "Remove the explicit launcher override before selecting a bundled launcher."}))
             return 1
-        if args.setup_peer and not (link_provision.unsupported_platform() or link_ubuntu_limit.namespace_block()):
+        if args.setup_peer and not (link_provision.magnets_unsupported() or link_ubuntu_limit.namespace_block()):
             missing = peer_engine_preflight(CommandProvider())
             if missing:
                 print(json.dumps({"setup": "missing_peer_engines", "repair": missing}, indent=2))

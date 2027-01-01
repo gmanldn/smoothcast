@@ -1,0 +1,52 @@
+name: Packaged YouTube (Windows)
+# The link launcher of the Windows package, attacked from inside as an ordinary user (#10727).
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - .github/workflows/packaged-youtube-windows.yml
+      - packaging/SmoothCast.spec
+      - packaging/quickjs.lock.json
+      - scripts/ci/build_quickjs.py
+      - scripts/ci/hostile_windows_tool.py
+      - scripts/ci/windows_link_check.py
+      - scripts/link_isolation_test.py
+      - scripts/link_sandbox_windows.py
+      - src/frozen_runtime.py
+      - src/link_*.py
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: packaged-youtube-windows-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PUBLIC_ADDRESS: 192.31.196.20
+jobs:
+  launcher:
+    name: Launcher on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Freeze the launcher and the hostile stand-in
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install --disable-pip-version-check 'pyinstaller>=6.16,<7' 'psutil>=5.9,<8'
+          pyinstaller --noconfirm --onedir --console --name link-sandbox --paths src --paths scripts scripts/link_sandbox_windows.py
+          pyinstaller --noconfirm --onefile --console --name hostile scripts/ci/hostile_windows_tool.py
+          New-Item -ItemType Directory dist/link-sandbox/ffmpeg | Out-Null
+          Copy-Item dist/hostile.exe dist/link-sandbox/ffmpeg/ffprobe.exe
+      - name: Attack it as an ordinary user
+        shell: pwsh
+        run: scripts/ci/windows_link_check.ps1 -App dist/link-sandbox -Hostile dist/hostile.exe

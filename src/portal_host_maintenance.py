@@ -58,7 +58,7 @@ def link_setup_status() -> dict:
     reason = link_provision.unsupported_reason()
     limit = _ubuntu_limit()
     with _link_lock:
-        return {**_link, "supported": not reason, "peer_supported": not reason and not limit,
+        return {**_link, "supported": not reason, "peer_supported": not (reason or limit or link_provision.magnets_unsupported()),
                 "message": _link["message"] or (
                     "Not available here: " + reason + "." if reason else limit or link_diagnostics.download_tools_notice())}
 
