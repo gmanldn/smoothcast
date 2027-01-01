@@ -13,23 +13,25 @@ JS = r"""
   // Library filters such as artist:name, links, mail addresses, file paths and torrent hashes stay at home.
   const FILTER=/[\w-]+:(?=\S)/;
   const LINK=/(?:^|\s)(?:www\.\S|[^\s\/]+\.[a-z]{2,}[\/?#])|^\S+@\S+\.\S+$|^(?:[\/\\]|~\/)|^(?:[a-f0-9]{40}|[a-z2-7]{32})$/i;
-  const sources=new Map();  // what each online source is doing for the words in the box
+  const sources=new Map(),requests=new Map();  // what each source is doing for the words in the box
   let timer=null,composing=false,said="";
   const words=()=>input.value.trim();
   const online=q=>q.length>=3&&!FILTER.test(q)&&!LINK.test(q);
   const wanted=()=>NAMES.filter(name=>!window.findSourceOff?.(name));
   const ready=name=>name==="youtube"?!!(linkCapabilities.youtube_search??linkCapabilities.youtube):!!linkCapabilities.magnet_search;
   const asked=name=>{const source=sources.get(name);return source&&source.session===csrf?source:null};
+  // A source this computer cannot search is no reason to wait, and its refusal is no unfinished search.
+  const usable=()=>wanted().filter(name=>ready(name)||["searching","done"].includes(asked(name)?.state));
   const list=names=>names.join(" and ");
   function overall(){
-    const q=words(),use=wanted();
+    const q=words(),use=usable();
     if(!q||!csrf)return "";
     if(q.length<3)return "Type 3 or more letters to search online too.";
     if(!online(q)&&!use.some(asked))return "";
-    if(!use.length)return "Online search is switched off in this browser. The information button turns it on.";
+    if(!wanted().length)return "Online search is switched off in this browser. The information button turns it on.";
+    if(!use.length)return "Online search is not available on the SmoothCast computer.";
     const idle=use.filter(name=>!asked(name)),at=state=>use.filter(name=>asked(name)?.state===state);
-    if(idle.length===use.length)return !use.some(ready)?"Online search is not available on the SmoothCast computer.":
-      timer?"Searching online in a moment…":"Press SmartFind to search online.";
+    if(idle.length===use.length)return timer?"Searching online in a moment…":"Press SmartFind to search online.";
     const searching=at("searching"),failed=at("failed"),done=at("done"),held=failed.length?window.scFindHeld?.():"";
     if(held)return held;
     const rows=done.filter(name=>asked(name).count),none=done.filter(name=>!asked(name).count);
@@ -46,9 +48,9 @@ JS = r"""
   }
   // "No match" is said only once nothing online is left to ask, still running or already found.
   function notInLibrary(){
-    const q=words(),use=wanted(),started=use.filter(asked);
+    const q=words(),use=usable(),started=use.filter(asked);
     const over=started.length?started.length===use.length&&started.every(name=>asked(name).state==="done"&&!asked(name).count):
-      q.length>=3&&(!online(q)||!use.some(ready));
+      q.length>=3&&(!online(q)||!use.length);
     return over?"No shared library matches "+JSON.stringify(q)+".":"Not in your shared libraries.";
   }
   function paint(){
@@ -76,10 +78,12 @@ JS = r"""
       source.state==="searching"&&["sc-find-submit","sc-find-external"].includes(event?.type));
   };
   window.scFindSource=(name,state,count=0)=>{
-    if(state==="idle")sources.delete(name);
+    if(state==="idle"){sources.delete(name);requests.get(name)?.abort();requests.delete(name)}
     else{wait();sources.set(name,{state,count,q:words(),session:csrf})}
     paint();
   };
+  // A request made with this signal ends when its words no longer count, which frees the host's one slot.
+  window.scFindSignal=name=>{const request=new AbortController();requests.set(name,request);return request.signal};
   // The host runs one search of each kind at a time. Wait for a turn instead of failing.
   window.scFindTurn=async(error,job,current)=>{
     if(error?.status!==429||(job.turns=(job.turns||0)+1)>8)return false;

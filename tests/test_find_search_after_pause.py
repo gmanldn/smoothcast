@@ -147,8 +147,12 @@ assert.equal(line.textContent,"Nothing found online. Try another title.");
 type("another");scFindSource("youtube","done",2);
 assert.equal(line.textContent,"Found 2 YouTube results. Press SmartFind to search magnets too.");
 type("");assert.equal(line.hidden,true);
-linkCapabilities={auto_search:true};type("no helper");pass(1100);
+linkCapabilities={youtube_search:true,auto_search:true};type("no magnets");pass(1100);scFindSource("magnet","failed");
+assert.equal(line.textContent,"Searching YouTube…","a source this computer lacks is not an unfinished search");
+linkCapabilities={auto_search:true};type("no helper");pass(1100);smartFind();scFindSource("magnet","failed");
+scFindSource("youtube","idle");library.textContent=scFindNotInLibrary();
 assert.equal(line.textContent,"Online search is not available on the SmoothCast computer.");
+assert.equal(library.textContent,'No shared library matches "no helper".');
 """)
 
 

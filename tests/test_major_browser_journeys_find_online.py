@@ -55,7 +55,7 @@ class Searches:
 
     def search_magnets(self, value, cancelled, on_source=None) -> list[dict]:
         return self._answer("magnet", value, cancelled, [
-            {"id": f"{n:040x}", "title": f"Sintel 2010 copy {n}", "kind": "film", "source": "Fixture",
+            {"id": f"{n:040x}", "title": "Sintel 2010", "kind": "film", "source": "Fixture",
              "seeders": None, "seed_provenance": "unknown"} for n in range(1, 4)])
 
     def search_youtube(self, value, cancelled) -> list[dict]:

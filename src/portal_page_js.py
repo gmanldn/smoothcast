@@ -1708,7 +1708,7 @@ function renderLinkJobs(state){
   linkStorageAvailable=state.link_storage_available;
   renderHostLinkReadiness(state);
   updateLinkControls();
-  window.scFindPaint?.();
+  globalThis.scFindPaint?.();
   // User cancellation is not an interrupted transfer, even if the backend permits retry in other cases.
   const retry="retry";
   const jobs=Array.isArray(state.link_jobs)?state.link_jobs.slice(-24).map(source=>{
@@ -5113,7 +5113,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const input=$("findInput"),search=$("youtubeSearch"),panel=$("youtubeResultsPanel"),
     status=$("youtubeSearchStatus"),out=$("youtubeResults");
   if(!input||!search||!panel||!status||!out)return;
-  let generation=0,pending=null,paging=null,active=null;
+  let generation=0,pending=null,paging=null;
   const moreButton=$("youtubeMore");
   if(moreButton)moreButton.addEventListener("click",more);
   // Thumbnails load one at a time, inside the artwork fetch slots and read throttle.
@@ -5139,7 +5139,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function say(text){const restore=globalThis.scCaptureFindViewport?.()||(()=>{});try{status.textContent=text}finally{restore()}}
   function invalidate(event){
     if(globalThis.scFindKeep?.("youtube",event))return;  // the same words
-    globalThis.scFindSource?.("youtube","idle");active?.abort();
+    globalThis.scFindSource?.("youtube","idle");
     generation++;pending=null;paging=null;showMore("");showEnd("");panel.hidden=true;out.replaceChildren();
   }
   input.addEventListener("input",invalidate);
@@ -5175,9 +5175,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     youtubeSearchBusy=true;updateLinkControls();
     say(offset?"Loading more YouTube results…":"Searching YouTube…");
     if(!offset){paging=null;showMore("");showEnd("")}
-    active=new AbortController();
+    const signal=globalThis.scFindSignal?.("youtube");
     try{
-      const response=await post("/api/search/youtube",offset?{q,offset}:{q},page.repeat,active.signal);
+      const response=await post("/api/search/youtube",offset?{q,offset}:{q},page.repeat,signal);
       if(current!==generation||csrf!==session)return;
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
       try{
