@@ -1,9 +1,12 @@
 """SC-025: preset subtitle styling that never overrides authored ASS styling."""
 from __future__ import annotations
 
+import ast
+import inspect
 import shutil
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -108,7 +111,7 @@ class FilterGraphTests(unittest.TestCase):
 
 
 class StartTranscodeTests(unittest.TestCase):
-    def run_start(self, preset, *, subs_name=None, embedded=None):
+    def run_start(self, preset, *, subs_name=None, embedded=None, waits=(True,)):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             subs = None
@@ -132,7 +135,7 @@ class StartTranscodeTests(unittest.TestCase):
                  mock.patch.object(streamer, "host_ip", return_value="192.168.1.9"), \
                  mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)), \
                  mock.patch.object(session, "_start_server"), \
-                 mock.patch.object(session, "_wait_for_segments", return_value=True), \
+                 mock.patch.object(session, "_wait_for_segments", side_effect=waits), \
                  mock.patch.object(streamer, "_save_session"), \
                  mock.patch.object(streamer.time, "sleep"), \
                  mock.patch.object(session, "_await_receiver"), \
@@ -143,7 +146,9 @@ class StartTranscodeTests(unittest.TestCase):
                     burn_subs=bool(subs), title="Film",
                     embedded_subtitle_index=embedded, subtitle_preset=preset,
                 )
-            args = popen.call_args_list[0].args[0]
+            encoders = [call.args[0] for call in popen.call_args_list if "hls" in call.args[0]]
+            self.assertEqual(len(encoders), len(waits))
+            args = encoders[-1]   # the one that made the picture on the TV
             return args[args.index("-vf") + 1] if "-vf" in args else ""
 
     def test_srt_gets_the_preset_and_ass_keeps_its_own_style(self):
@@ -151,6 +156,22 @@ class StartTranscodeTests(unittest.TestCase):
         self.assertNotIn("force_style", self.run_start("large", subs_name="a.ass"))
         self.assertNotIn("force_style", self.run_start("default", subs_name="a.srt"))
         self.assertNotIn("force_style", self.run_start("bogus", subs_name="a.srt"))
+
+    def test_the_style_survives_the_change_from_the_chip_to_the_processor(self):
+        # #10781: the second start fell back to the default style.
+        self.assertIn("force_style='FontSize=22", self.run_start("large", subs_name="a.srt", waits=(False, True)))
+        self.assertIn("si=2:force_style='FontSize=22", self.run_start("large", embedded=2, waits=(False, True)))
+
+    def test_the_second_start_passes_on_every_setting(self):
+        """A new option of ``start_transcode`` must not be forgotten in its own retry."""
+        function = ast.parse(textwrap.dedent(inspect.getsource(streamer.Session.start_transcode))).body[0]
+        retry, = [node for node in ast.walk(function) if isinstance(node, ast.Call)
+                  and isinstance(node.func, ast.Attribute) and node.func.attr == "start_transcode"]
+        options = {arg.arg for arg in function.args.args + function.args.kwonlyargs} - {"self"}
+        passed = {arg.id for arg in retry.args if isinstance(arg, ast.Name)}
+        passed |= {word.arg for word in retry.keywords if isinstance(word.value, ast.Name) and word.value.id == word.arg}
+        # An active picture_config converts in software from the start, so no retry ever needs it.
+        self.assertEqual(options - passed, {"picture_config"})
 
     def test_embedded_text_track_gets_the_preset(self):
         self.assertIn("si=2:force_style='FontSize=22", self.run_start("large", embedded=2))
