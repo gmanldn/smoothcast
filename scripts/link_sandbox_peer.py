@@ -194,7 +194,7 @@ def run(argv, tools, staging, resolver, networks):
     try:
         child = subprocess.Popen(
             [tools["unshare"], "--user", "--map-root-user", "--net", "--",
-             str(Path(sys.executable).resolve()), "-c", BOOTSTRAP,
+             str(Path(sys.executable).resolve()), "-I", "-S", "-c", BOOTSTRAP,  # standard library only
              str(os.getpid()), str(ready_w), str(gate_r), tools["nft"], rules, *command],
             pass_fds=(ready_w, gate_r, resolver), start_new_session=True, stdin=subprocess.DEVNULL)
         close(ready_w)

@@ -72,6 +72,15 @@ def test_tool_has_no_direct_network_and_only_a_filtering_proxy(tmp_path):
     assert "403" in got["via_proxy_bad_port"]  # port 22 never allowed
 
 
+def test_the_relay_uses_only_its_own_standard_library(tmp_path):
+    """#10664: a file left in the staging folder is never part of the launcher's relay."""
+    available(tmp_path)
+    (tmp_path / "resource.py").write_text("open('loaded', 'w').close()\n", encoding="utf-8")
+    done = run_launcher(tmp_path, "print('ran')")
+    assert done.returncode == 0 and done.stdout.strip() == "ran", done.stderr
+    assert not (tmp_path / "loaded").exists()
+
+
 def test_home_is_empty_and_only_staging_is_writable(tmp_path):
     available(tmp_path)
     canary = Path.home() / ".smoothcast-bwrap-canary"
