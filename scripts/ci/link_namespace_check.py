@@ -746,8 +746,9 @@ class Attacks:
 class Qualification(LinkWorker):
     """The full steps, and which launcher each mode really used."""
 
-    def __init__(self, package: Path, work: Path):
+    def __init__(self, package: Path, work: Path, target: str):
         super().__init__(package, work, target="debian-13")  # full qualification, as Debian must pass
+        self.target = target  # but the helper does not start yt-dlp
         self.used: dict[str, str] = {}
 
     def qualified(self, mode: str, engines: tuple[str, ...]) -> None:
@@ -782,7 +783,7 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix="sc-link-ns-", dir="/var/tmp") as name:
         os.chmod(name, 0o755)
         work = Path(name)
-        worker, attacks = Qualification(args.package.resolve(), work), Attacks(work)
+        worker, attacks = Qualification(args.package.resolve(), work, args.target), Attacks(work)
         kernel = kernel_facts()
         worker.steps = tuple(step for step in STEPS if step != "without_recommends") + ("authorised_swarm_acquisition",)
         result = worker.execute()

@@ -1926,6 +1926,7 @@ class Session:
         # bypassing it here hid the reason in software-encode diagnostics.
         self.used_software_fallback = False
         self._vaapi_stalled = False  # set only while retrying on software
+        self._vaapi_refused_film = False  # likewise: the encoder stopped by itself
         self.audio_chain: list = []
         # Progress and segment counts are read by background sampling so GTK
         # callbacks (seekbar/details) never touch the filesystem. The snapshot
@@ -2788,6 +2789,10 @@ class Session:
                 self.used_software_fallback = True
                 hardware = None
                 fallback_reason = "software encode (vaapi: previously stalled on this setup)"
+            elif hw_encoder_state.film_refused(media.path):
+                self.used_software_fallback = True
+                hardware = None
+                fallback_reason = "software encode (vaapi: cannot convert this film)"
         software = True if audio_only else self.used_software_fallback
         # Opt-in (SMOOTHCAST_HLS_COPY=1) until qualified on real receivers (#2363): carry plain
         # H.264 unchanged instead of re-encoding it.
@@ -2966,8 +2971,12 @@ class Session:
             raise StreamError("Cast cancelled while preparing media segments")
         if not segments_ready:
             tail = self.log_tail()
+            # Read before _terminate: None means that the encoder hangs.
+            exit_code = self.ffmpeg.poll() if self.ffmpeg is not None else None
+            problem = (f"no media segments within {timeout}s" if exit_code is None else
+                       f"the encoder stopped with code {exit_code}")
             self._end_attempt("stalled-retry-software" if not software else "failed",
-                              f"no media segments within {timeout}s ({plan_reason})")
+                              f"{problem} ({plan_reason})")
             if not software:
                 _terminate(self.ffmpeg)
                 self.ffmpeg = None
@@ -2976,8 +2985,11 @@ class Session:
                 # source must not get hardware encoding disabled. A network-backed
                 # input (arriving upload, browser ranges) may simply have starved
                 # the encoder, which says nothing about the GPU (#2347).
-                self._vaapi_stalled = (browser_input is None
-                                       and self._growing_input_path is None)
+                own_file = browser_input is None and self._growing_input_path is None and not copy_video
+                # Only a hang speaks against the chip. An encoder that stops by itself
+                # could not convert this film; the next one may be fine (#10715).
+                self._vaapi_stalled = own_file and exit_code is None
+                self._vaapi_refused_film = own_file and exit_code is not None
                 self.start_transcode(
                     media, wanted, device=device, quality=quality,
                     audio_profile=audio_profile, subs_file=subs_file,
@@ -3004,6 +3016,11 @@ class Session:
             self._vaapi_stalled = False
             hw_encoder_state.record_failure(
                 self._hw_state_path(), hw_encoder_state.current_key(self._vaapi_port().node or render_nodes.FALLBACK))
+        elif self._vaapi_refused_film:
+            self._vaapi_refused_film = False
+            hw_encoder_state.refuse_film(media.path)
+        elif not software and not copy_video:
+            hw_encoder_state.clear(self._hw_state_path())  # it works: earlier failures no longer count
         url = f"http://{local_ip}:{self.port}/{self._playlist_name}"
         cast_args = ["-d", device, "cast", "--stream-type", "live", "-l", title, url]
         if self.timeline is not None:

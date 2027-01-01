@@ -30,7 +30,8 @@ SHOWS = {
     "kill": ("failed", "Interrupted by a room restart. Any room participant can retry or remove it."),
     "failure": ("failed", "The download failed, or the source is unavailable."),
 }
-EXIT = {"stop": 0, "kill": -9}
+SIGKILL = 9  # by number: the release gate reads this module on Windows too, which has no such name
+EXIT = {"stop": 0, "kill": -SIGKILL}
 RECORDS = {".acquisition.lock", "acquisition-journal.json", "acquisition-journal.json.lock"}
 SLOTS = "/run/smoothcast-link"  # packaging/ubuntu/link_namespace.c: one locked file for each launcher
 SLOTS_HELD = 'for f in "$1".*; do [ ! -e "$f" ] || flock -n "$f" true || echo held; done'
@@ -143,7 +144,7 @@ class Worker:
         """Only what this run's own app should have ended."""
         for row in self.left():
             try:
-                os.kill(int(row.split()[1]), signal.SIGKILL)
+                os.kill(int(row.split()[1]), SIGKILL)
             except OSError:
                 pass
 
@@ -215,7 +216,7 @@ def restart(host: App, facts: dict, number: int) -> None:
     job, worker = begin(host, facts)
     facts["exit_code"] = host.end(number)
     # After a kill the app keeps the interrupted folder: it never removes a file that may be in use.
-    cleared(host, worker, facts, kept=job if number == signal.SIGKILL else "")
+    cleared(host, worker, facts, kept=job if number == SIGKILL else "")
     facts.update(sent_bytes_at_end=host.swarm.sent(), journal_lock_free=lock_is_free(store(host)),
                  interrupted_folder_kept=(store(host) / job).is_dir())
     host.start()
@@ -230,7 +231,7 @@ def stop(host: App, facts: dict) -> None:
 
 
 def kill(host: App, facts: dict) -> None:
-    restart(host, facts, signal.SIGKILL)
+    restart(host, facts, SIGKILL)
 
 
 def failure(host: App, facts: dict) -> None:

@@ -143,8 +143,17 @@ settings and the user's site folder. The launcher policy and the isolation test
 are the same as for a source install. A new package, or a change to any of these
 files or to the system Python, needs a new qualification.
 
+The package carries `yt-dlp` as a program of its own, `/usr/lib/smoothcast/yt-dlp`, with the
+matching `yt-dlp-ejs` scripts. The packaged app uses only that copy, never one from `PATH`. It
+is separate because the qualification refuses a program over 16 MiB. YouTube's own script also
+needs a JavaScript runtime: the app names the system's `/usr/bin/qjs` (QuickJS) to `yt-dlp`, which
+starts it inside the same sandbox. Ubuntu 24.04's QuickJS is too old for that. Without one,
+YouTube offers fewer formats. YouTube search and links need no setup: the app installs and
+tests its launcher when the room starts. `scripts/ci/packaged_youtube.py` checks that with a
+freshly installed package and a local stand-in for YouTube.
+
 The tools are `Recommends`: `sudo apt install ./<file>.deb` installs them, and
-casting still installs with `--no-install-recommends`. Nothing is switched on:
+casting still installs with `--no-install-recommends`. For magnet downloads
 the host still presses **Set up BitTorrent worker (Linux)** in Settings →
 Maintenance.
 
@@ -153,7 +162,7 @@ Maintenance.
 Ubuntu sets `kernel.apparmor_restrict_unprivileged_userns=1`, which blocks the isolation the
 launchers need. The Ubuntu packages carry a small helper that works with that setting on.
 
-| | Magnet search | Magnet downloads | YouTube (needs `yt-dlp`) |
+| | Magnet search | Magnet downloads | YouTube |
 | --- | --- | --- | --- |
 | 26.04, `.deb` | yes | yes | only while the peer launcher is not set up |
 | 24.04, `.deb` | yes | yes | no |

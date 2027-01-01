@@ -181,10 +181,12 @@ def sidecars(film: Path) -> list[Path]:
     found: list[Path] = []
     folders: list[Path] = []
     films = 0
+    complete = True
     try:
         with os.scandir(film.parent) as entries:
             for seen, entry in enumerate(entries):
                 if seen >= subtitle_search.MAX_ENTRIES:
+                    complete = False
                     break
                 name, suffix = os.path.splitext(entry.name)
                 suffix = suffix.lower()
@@ -197,8 +199,10 @@ def sidecars(film: Path) -> list[Path]:
                     folders.append(Path(entry.path))
     except OSError:
         return []
+    # Loose filenames are safe only after the entire parent was checked.
+    loose = complete and films <= 1
     for folder in folders:
-        found += sidecar_subtitles.folder_sidecars(folder, stem, films <= 1) + _pictures(folder, stem, films <= 1)
+        found += sidecar_subtitles.folder_sidecars(folder, stem, loose) + _pictures(folder, stem, loose)
     return sorted(found, key=lambda p: (p.parent != film.parent, p.name.casefold(), str(p)))[:MAX_SIDECARS]
 
 
