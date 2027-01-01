@@ -25,7 +25,8 @@ class Owner(ReceiverStatusMixin):
         self._port = SimpleNamespace(position=lambda: self.position, starving=lambda: True,
                                      pace=SimpleNamespace(step_down=self.adjust))
 
-    def adjust(self, media):
+    def adjust(self, media, *, require_slow=False):
+        assert require_slow  # automatic recovery must revalidate encoder evidence
         if self.adjustments:
             return False
         self.adjustments.append(media)

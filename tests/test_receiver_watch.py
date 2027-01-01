@@ -443,3 +443,113 @@ def test_youtube_session_replacement_never_offers_old_playback_recovery():
     event = w.feed(dict(first, media_session_id=2))
     assert event.kind == rw.LOST and event.generation == 4
     assert event.allow_recovery is False
+
+
+def test_receiver_only_refresh_and_cached_empty_reply_do_not_end_confirmed_cast():
+    now, events = [0.0], []
+    w = rw.ReceiverWatch(events.append, clock=lambda: now[0])
+    w.arm("a", generation=1, require_content_identity=True)
+    assert w.bind_content(OURS, generation=1)
+    assert w.feed(status("PLAYING", app_id="CC1AD845", receiver_session_id="session-a")) is None
+    partial = status("UNKNOWN", "", app_id="CC1AD845", receiver_session_id="session-a",
+                     media_absent=False)
+    empty = dict(partial, media_absent=True, status_stamp=1.0)
+    for _ in range(4):
+        now[0] += rw.NO_MEDIA_S
+        assert w.feed(partial) is None
+    assert w.feed(empty) is None
+    for _ in range(4):
+        now[0] += rw.NO_MEDIA_S
+        assert w.feed(empty) is None
+        assert w.feed(partial) is None
+    assert events == [] and w.item == "a"
+    # Fresh, distinct actual empty replies still prove the quiet end.
+    assert w.feed(dict(empty, status_stamp=2.0)) is None
+    event = w.feed(dict(empty, status_stamp=3.0))
+    assert event.kind == rw.LOST and event.allow_recovery is False
+    assert events == [event]
+
+
+def test_media_evidence_breaks_the_empty_reply_streak():
+    now, events = [0.0], []
+    w = rw.ReceiverWatch(events.append, clock=lambda: now[0])
+    w.arm("a", generation=1, require_content_identity=True)
+    assert w.bind_content(OURS, generation=1)
+    playing = status("PLAYING", app_id="CC1AD845", receiver_session_id="session-a")
+    assert w.feed(playing) is None
+    empty = status("UNKNOWN", "", app_id="CC1AD845", media_absent=True)
+    for stamp in (1.0, 2.0):
+        now[0] += rw.NO_MEDIA_S
+        assert w.feed(dict(empty, status_stamp=stamp)) is None
+    # A sparse report carrying our media is contradictory to "no media".
+    assert w.feed(dict(playing, player_state="UNKNOWN")) is None
+    now[0] += rw.NO_MEDIA_S
+    assert w.feed(dict(empty, status_stamp=3.0)) is None
+    assert events == [] and w.item == "a"
+
+
+def test_disconnect_push_burst_only_triggers_confirmation_reads():
+    w, events = watch()
+    w.feed(status("PLAYING"))
+    feed = rw.StatusFeed(w)
+    token = feed._token = object()
+    w.bind_feed(token)
+    for _ in range(10):
+        feed._pushed({}, token)
+    assert feed._suspect.is_set() and events == [] and w.item == "a"
+    # A fresh playing update can arrive before any confirmation read.
+    feed._pushed(status("PLAYING"), token)
+    assert events == [] and w.item == "a"
+    # A retired feed cannot signal loss or deliver a terminal event.
+    feed._suspect.clear()
+    feed._pushed({}, object())
+    feed._pushed(status("IDLE", idle_reason="FINISHED"), object())
+    assert not feed._suspect.is_set() and events == []
+    # Sustained unavailability is still confirmed by the existing read path.
+    for _ in range(2):
+        assert w.feed(None, feed_token=token) is None
+    event = w.feed(None, feed_token=token)
+    assert event.kind == rw.LOST and events == [event]
+
+
+def test_genuine_terminal_push_needs_no_confirmation_read():
+    w, events = watch()
+    w.feed(status("PLAYING"))
+    feed = rw.StatusFeed(w)
+    token = feed._token = object()
+    w.bind_feed(token)
+    feed._pushed(status("IDLE", idle_reason="FINISHED"), token)
+    assert [event.kind for event in events] == [rw.FINISHED]
+    assert not feed._suspect.is_set()
+
+
+@pytest.mark.parametrize("noise", [
+    status("IDLE", "old-url", idle_reason="FINISHED"),
+    status("IDLE", "old-url", idle_reason="ERROR"),
+    status("PAUSED", ""),
+])
+def test_unrelated_status_cannot_stop_confirmed_playback_probes(noise):
+    w, events, playing, _ = recovery_watch_fixture()
+    assert w.feed(playing) is None
+    assert w.playing_ours
+    assert w.feed(noise) is None
+    assert w.playing_ours and not events
+    assert w.feed(dict(playing, player_state="PAUSED")) is None
+    assert not w.playing_ours
+    assert w.feed(dict(playing, player_state="BUFFERING")) is None
+    assert w.playing_ours
+    assert w.feed(dict(playing, player_state="IDLE", idle_reason="FINISHED")).kind == rw.FINISHED
+    assert not w.playing_ours
+
+
+def test_confirmed_probe_state_is_reset_on_new_generation():
+    w, _, playing, _ = recovery_watch_fixture()
+    w.feed(playing)
+    assert w.playing_ours
+    w.arm("b", generation=13, require_content_identity=True)
+    assert w.bind_content(OURS + "?new", generation=13)
+    assert not w.playing_ours
+    w.feed(status("PLAYING", OURS + "?new"))
+    assert w.playing_ours
+    w.disarm()
+    assert not w.playing_ours

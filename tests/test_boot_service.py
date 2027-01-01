@@ -677,3 +677,56 @@ def test_registration_holds_provisioning_until_marker_and_unit_are_published(wor
 
     boot_service.enable(root, config=config, python="/usr/bin/python3", run=manager)
     assert seen == [boot_service.unit_path(config)]
+
+
+@pytest.fixture
+def after_start(world, monkeypatch, tmp_path):
+    """Run the service once; ``claim(at)`` is what the daemon left behind when it exited."""
+    import auto_update
+    root, config, _, run = world
+    boot_service.enable(root, config=config, run=run)
+    for key in ("SMOOTHCAST_LAUNCH", "SMOOTHCAST_NO_BROWSER", "SMOOTHCAST_BOOT_FOREGROUND"):
+        monkeypatch.setenv(key, "")
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    monkeypatch.setattr(auto_update, "service_stage_root", lambda: stage)
+
+    def go(text, status=75):
+        def start(_args):
+            if text is not None:
+                (stage / "service-bounce.json").write_text(text, encoding="utf-8")
+            return status
+        return boot_service.run_service(root, start=start)
+    return go
+
+
+def _claim(offset=0, commit="a" * 40):
+    import json
+    import time
+    return json.dumps({"commit": commit, "at": int(time.time()) + offset, "pid": 1})
+
+
+def test_a_planned_update_restart_is_named_and_not_reported_as_a_failure(after_start, capsys):
+    # #10731: systemd called every planned update restart a failure of the service.
+    status = after_start(_claim())
+    assert status == 76
+    assert "restarting for update aaaaaaaaaaaa" in capsys.readouterr().err
+    lines = boot_service.unit_text(ROOT, "/usr/bin/python3").splitlines()
+    assert f"SuccessExitStatus={status}" in lines and f"RestartForceExitStatus={status}" in lines
+    assert "Restart=on-failure" in lines and "RestartPreventExitStatus=3" in lines
+
+
+# The claim is made inside the test: the time in a test's name would differ between pytest workers.
+@pytest.mark.parametrize("text, claim", [
+    (None, None), ("{broken", None), ("[]", None), ("{}", None),
+    (None, {"offset": -3600}), (None, {"offset": 3600}), (None, {"commit": "../x"}),
+    ('{"commit": "%s", "at": "now"}' % ("a" * 40), None),
+], ids=["none", "broken", "list", "empty", "before this start", "in the future", "bad commit", "bad time"])
+def test_an_exit_no_update_explains_stays_a_failure(after_start, capsys, text, claim):
+    assert after_start(_claim(**claim) if claim else text) == 75
+    assert "restarting for update" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("status", [0, 1, 3])
+def test_a_claim_never_changes_another_exit_status(after_start, status):
+    assert after_start(_claim(), status) == status

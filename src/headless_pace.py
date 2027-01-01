@@ -70,10 +70,22 @@ class PaceWatch:
 
     def sample(self, session, now: float) -> bool:
         """One progress sample of ``session``; False once it is no longer watched."""
-        progress = session.progress()
         with self._lock:
             current = self._current
             if current is None or current[0] is not session:
+                return False
+        try:
+            progress = session.progress()
+        except Exception:  # noqa: BLE001 - one missing sample must not end monitoring
+            with self._lock:
+                if self._current is not current:
+                    return False
+                current[2].reset()  # unknown interval is not evidence of a slow encoder
+            error_log.log_throttled("encode-pace-sample", "Encoder progress temporarily unavailable",
+                                    code="cast.backend_failure")
+            return True
+        with self._lock:
+            if self._current is not current:
                 return False
             _session, media, pace, can_step, _scope = current
             pace.observe(now, getattr(progress, "out_time", None),
@@ -96,12 +108,16 @@ class PaceWatch:
             return {"rate": pace.rate() if pace.slow() else None, "lighter": lighter,
                     "can_step_down": can_step and not lighter}
 
-    def step_down(self, media: str) -> bool:
-        """Remember that ``media`` needs the lighter picture; its next LOAD uses it.
-        False when it already does."""
+    def step_down(self, media: str, *, require_slow: bool = False) -> bool:
+        """Remember the lighter picture, once; automatic requests need current evidence."""
         with self._lock:
             if media in self._lighter:
                 return False
+            current = self._current
+            if require_slow and (current is None or current[1] != media
+                                 or not current[3] or current[4].cancelled
+                                 or not current[2].slow()):
+                return False  # the queued request may outlive the slow sample or LOAD
             while len(self._lighter) >= MEMORY:
                 del self._lighter[next(iter(self._lighter))]
             self._lighter[media] = None

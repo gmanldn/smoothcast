@@ -1067,9 +1067,10 @@ $("uploadButton").addEventListener("click",async()=>{
       pendingUpload.chunkSize=chunkSize;
       if(!validUploadChunkSize(chunkSize)||!validUploadProgress(state.received,file.size))
         throw Error("Upload progress is invalid. Reload and choose the file again.");
-      casting=!!state.ready_to_cast;
-      let earlyDeclined=false;
+      casting=!queueOnly&&state.ready_to_cast===true&&state.early_cast_pending!==false;
+      let earlyDeclined=!queueOnly&&state.early_cast_state==="declined";
       if(casting)monitorText("transferDelivery","Starting on the TV or speaker while the rest uploads");
+      else if(earlyDeclined)monitorText("transferDelivery","Early playback unavailable — continuing the upload");
       transferView("transfer",state.received,file.size,"",queueOnly);
       pendingUpload.received=state.received;
       let milestone=Math.floor(state.received*4/file.size);
@@ -1113,15 +1114,26 @@ $("uploadButton").addEventListener("click",async()=>{
         pendingUpload.chunkSize=chunkSize;
         pendingUpload.received=state.received;
         transferView("transfer",state.received,file.size,"",queueOnly);
-        if(state.early_cast_pending===true){
-          casting=true;
-          monitorText("transferDelivery","Starting on the TV or speaker while the rest uploads");
-          transferEvent("Early playback scheduled; continuing transfer");
-        }else if((state.ready_to_cast&&state.early_cast_pending===false)||
-                 (casting&&["idle","declined"].includes(state.early_cast_state))){
-          casting=false;
-          earlyDeclined=state.early_cast_state==="declined";
-          monitorText("transferDelivery","Not started early — it starts when the upload finishes");
+        // Append receipts signal a new scheduling edge; status receipts can
+        // instead report the lasting requested/active/declined state.
+        if(queueOnly){
+          casting=false;earlyDeclined=false;
+        }else if(state.early_cast_state==="active"||state.early_cast_pending===true||
+                 (state.early_cast_state==="requested"&&state.early_cast_pending!==false)){
+          if(!casting){
+            monitorText("transferDelivery","Starting on the TV or speaker while the rest uploads");
+            transferEvent("Early playback scheduled; continuing transfer");
+          }
+          casting=true;earlyDeclined=false;
+        }else if(state.early_cast_state==="declined"){
+          if(!earlyDeclined){
+            monitorText("transferDelivery","Early playback unavailable — continuing the upload");
+            transferEvent("Early playback declined; playback will be requested after upload");
+          }
+          casting=false;earlyDeclined=true;
+        }else if(state.early_cast_pending===false||(casting&&state.early_cast_state==="idle")){
+          casting=false;earlyDeclined=false;
+          monitorText("transferDelivery","Waiting for a playback slot — continuing transfer");
           transferEvent("Early playback not started yet; continuing the upload");
         }
         const reached=Math.floor(state.received*4/file.size);
@@ -1133,7 +1145,7 @@ $("uploadButton").addEventListener("click",async()=>{
         // Say when the TV starts, not only how much has arrived (#5510).
         showError("uploadStatus",(casting?"Starting on the TV or speaker now; the rest is still uploading. ":"")+
           `${batchIndex+1}/${batchFiles.length} · ${file.name}: ${percent}% received by host`+
-          (queueOnly||casting?"":earlyDeclined?". It starts when the upload finishes."
+          (queueOnly||casting?"":earlyDeclined?". Playback will be requested when the upload finishes."
             :". It starts as soon as enough has arrived; some phone videos need the whole upload first."));
       }
       }finally{indexSource?.abort()}
