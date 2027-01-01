@@ -77,7 +77,18 @@ def test_names_and_contents_are_checked():
         with pytest.raises(PortalRequestError) as refused:
             subtitle_open.stage("a.srt", bad)
         assert refused.value.status == 400
+        assert str(refused.value) in (subtitle_open.UNREAD, subtitle_open.UNUSABLE)  # never the checker's own words
     assert kept() == []
+
+
+def test_a_full_disk_is_not_blamed_on_the_file(monkeypatch):
+    def full(**_kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(subtitle_open.subtitle_upload.tempfile, "NamedTemporaryFile", full)
+    with pytest.raises(PortalRequestError) as refused:
+        subtitle_open.stage("a.srt", b64())
+    assert (refused.value.status, str(refused.value)) == (507, subtitle_open.UNSAVED)
 
 
 def room(*, session="now", loading=False, offered=True, accepted=True):

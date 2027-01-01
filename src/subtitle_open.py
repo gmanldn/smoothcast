@@ -25,6 +25,8 @@ WRONG_TYPE = "Choose an .srt or .vtt subtitle file."
 CHANGED = "Playback changed. Check what is playing, then open the file again."
 UNSUPPORTED = "This playback cannot show a subtitle file."
 UNREAD = "The subtitle file could not be read. Open it again."
+UNUSABLE = "SmoothCast cannot use this subtitle file. Save it as SRT or WebVTT in UTF-8 and open it again."
+UNSAVED = "The subtitle file could not be saved on the SmoothCast computer."
 STARTING = "The TV or speaker is still starting this. Open the file again in a moment."
 LISTED = "The TV or speaker is busy. The file is in the subtitle list; choose it there in a moment."
 OPENED = "Subtitle file opened. The picture restarts at this point to show it."
@@ -75,9 +77,11 @@ def stage(name: str, data: object) -> Path:
         target.mkdir(parents=True, exist_ok=True, mode=0o700)
         return subtitle_upload.stage_uploaded_sidecar(raw, Path(name).suffix, target)
     except SubtitleEncodingError as exc:
-        raise PortalRequestError(400, f"This subtitle file cannot be used: {exc}.") from exc
+        if isinstance(exc.__cause__, OSError):
+            raise PortalRequestError(507, UNSAVED) from exc
+        raise PortalRequestError(400, UNUSABLE) from exc
     except OSError as exc:
-        raise PortalRequestError(507, "The subtitle file could not be saved on the SmoothCast computer.") from exc
+        raise PortalRequestError(507, UNSAVED) from exc
 
 
 def _read(handler) -> dict:
