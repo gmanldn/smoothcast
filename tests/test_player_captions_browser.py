@@ -172,6 +172,11 @@ def test_drawn_subtitles_come_back_after_a_jump_that_opens_the_film_again(room, 
         video.src=from;await new Promise(done=>video.addEventListener("loadeddata",done,{once:true}))}""")
     room.at("localPreviewVideo", 3)
     room.wait_for_function(shows, timeout=5000)
+    room.at("localPreviewVideo", 5)
+    room.wait_for_function("()=>document.querySelector('.caption-picture').hidden")     # and go again when they should
+    room.at("localPreviewVideo", 7)
+    room.wait_for_function("()=>(" + DRAWN + ")()?.[1]")
+    assert room.evaluate("(" + DRAWN + ")()") == [False, True, False]
 
 
 def test_words_heard_by_speech_recognition_join_the_choices_and_grow(room, film, tmp_path):  # noqa: F811
