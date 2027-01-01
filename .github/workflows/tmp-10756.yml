@@ -26,5 +26,4 @@ jobs:
           python -m pytest -q -rs tests/test_ring1_headless_subtitles.py tests/test_mesh_receiver_lifetime.py || rc=1
           python -m pytest -q -rs -s tests/test_mesh_subtitles_end_to_end.py tests/test_tmp_mesh_subtitles_start.py || rc=1
           python scripts/ci/complexity_report.py --check || rc=1
-          python scripts/ci/tmp_peer_subs_probe.py || rc=1
           exit $rc

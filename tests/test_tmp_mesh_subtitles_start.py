@@ -18,7 +18,7 @@ def test_from_this_computer(film):
         mesh_cluster.shutil.copy(film, own)
         cluster.nodes[0].client.device_target(wait=30)
         cluster.nodes[0].receiver.follow_live = True
-        assert cluster.cast(0, own)["accepted"]
+        assert cluster.cast(0, own)["ok"]
         assert mesh_cluster.wait_for(lambda: local_encoder(cluster), "no encoder", 30).count("subtitles=") == 1
 
 
