@@ -107,7 +107,7 @@ is denied. The virtual DNS resolver is the only private-address exception,
 limited to DNS ports. No host firewall change, inbound port mapping or root
 worker is required. This mode is an explicit owner choice, not a guest action.
 
-On Debian (not Ubuntu, see below), install the native prerequisites, then run
+On Debian (on Ubuntu only the `.deb` can do this, see below), install the native prerequisites, then run
 setup as the **unprivileged SmoothCast service owner** (not sudo):
 
 ```sh
@@ -146,15 +146,24 @@ files or to the system Python, needs a new qualification.
 The tools are `Recommends`: `sudo apt install ./<file>.deb` installs them, and
 casting still installs with `--no-install-recommends`. Nothing is switched on:
 the host still presses **Set up BitTorrent worker (Linux)** in Settings →
-Maintenance (Debian only for now).
+Maintenance.
 
-## Ubuntu: no magnet downloads yet
+## Ubuntu: magnets need the `.deb` package
 
-This applies to a source install and to the packages alike. Ubuntu sets
-`kernel.apparmor_restrict_unprivileged_userns=1`. In hosted runs of the installed packages, Debian 13 qualified both launchers. Ubuntu 26.04
-qualified only the HTTPS one (magnet search), and Ubuntu 24.04 neither.
+Ubuntu sets `kernel.apparmor_restrict_unprivileged_userns=1`, which blocks the isolation the
+launchers need. The Ubuntu packages carry a small helper that works with that setting on.
 
-With that setting on, the app tries one harmless `bwrap` and one harmless
+| | Magnet search | Magnet downloads | YouTube (needs `yt-dlp`) |
+| --- | --- | --- | --- |
+| 26.04, `.deb` | yes | yes | only while the peer launcher is not set up |
+| 24.04, `.deb` | yes | yes | no |
+| 26.04, source install | yes | no | yes |
+| 24.04, source install | no | no | no |
+
+The helper does not start `yt-dlp`. Hosted runs use Ubuntu's 7.0 kernel. The 6.8 kernel that
+24.04 was released with is not tested.
+
+Without the helper, the app tries one harmless `bwrap` and one harmless
 `unshare` namespace. Where the system denies them, setup stops before it writes
 anything, names Ubuntu's limit, and keeps a working search launcher. Passing
 that test only allows setup to go on: the isolation test still decides.
@@ -171,9 +180,11 @@ not available there yet.
 
 ## Ubuntu launcher design and threat review (#10498)
 
-Status: draft for security review. Ubuntu stays unsupported for magnet downloads, and
-the section above still holds, until this is reviewed and merged. Hosted proof:
-`.github/workflows/ubuntu-link-helper.yml` runs `scripts/ci/link_namespace_check.py`.
+Status: reviewed independently. On 1 January 2027 the owner accepted a setuid-root helper in the
+Ubuntu packages, on condition that the review's blocking points were fixed: only the app's own
+calls are accepted, and restart, cancel and failure of a real download are checked on the installed
+package. Hosted proof: `.github/workflows/ubuntu-link-helper.yml` runs
+`scripts/ci/link_namespace_check.py`, and `scripts/ci/deb_lifecycle.py` for the package steps.
 
 ### What blocks the launchers
 
@@ -194,7 +205,7 @@ denies every capability. Two callers are exempt: one whose AppArmor profile has 
 enough.** `unpriv_bwrap` has `audit deny capability`, so `nft` cannot load the
 filter as a `bwrap` child. The hosted check tries exactly this and records the answer.
 
-### Proposed helper
+### The helper
 
 `/usr/lib/smoothcast/link-namespace`: a small C program (`packaging/ubuntu/link_namespace.c`),
 `root:root`, mode 4755, in the Ubuntu packages only. It is setuid root and adds no AppArmor
@@ -208,30 +219,50 @@ loads only after giving up root.
    `/usr/bin/ffprobe`, or `http|peer isolation-test JSON`. The second form runs one packaged file,
    `link_isolation_test.py`, which treats the JSON as plain data.
 3. Refuses a root caller, a caller outside the initial user namespace, an effective user other
-   than root, and a start while 32 launchers run for that user. Refuses if anything that runs is not
+   than root, and a start while 32 launchers run for that user. Refuses if one of these is not
    root-owned, is writable by others, or has such a parent folder: the launchers, their modules,
    the isolation test, `python3`, the tool, `bwrap`, `unshare`, `nft`, `ip` and `slirp4netns`.
+   Python's standard library and shared libraries are not checked. They belong to the system.
 4. Creates one user namespace while still root, so **root owns it**. It maps only the
    caller's own user and group, then gives up root for good. All IDs become the caller's.
-5. Moves to `/` and runs the packaged launcher for that mode, `/usr/bin/python3 -EsB <fixed path>`,
-   with the caller's folder passed by name. Only the confined tool runs in that folder.
+5. Moves to `/` and runs the packaged launcher for that mode, `/usr/bin/python3 -EsBS <fixed path>`,
+   with the caller's folder passed by name. Only the confined tool runs in that folder. With `-S`
+   Python runs no start-up file (`.pth`, `sitecustomize`, `usercustomize`), wherever it lies.
    That launcher and its isolation policy are the ones Debian uses.
+6. The launcher then accepts only the calls the app makes (next section), and refuses anything else
+   before a sandbox or a network starts.
 
 Holding `CAP_SYS_ADMIN` only inside that namespace, the launcher is exempt and can
 nest its own. The tool still runs in the inner `bwrap`, with no capabilities.
-`bwrap` used the same root-owned namespace in its own setuid mode.
 
 Launcher changes: accept user 0 only in a one-user map, and in the HTTPS
 launcher add `--unshare-user --disable-userns --cap-drop ALL`, so the nested tool holds
 no capability in the outer namespace. Both launchers refuse to start in the home folder, a folder
 that contains it, a shared temporary folder or a system folder.
 
+### Only the app's own calls
+
+`APP_CALLS` in `scripts/link_sandbox_bwrap.py` lists every option the app sends to `aria2c`, `curl`
+and `ffprobe`, with the form its value may have. Both launchers use it, only when the helper
+started them. Everyone else may still run any tool.
+
+- Names must match exactly, in the form the app writes: no shortened, joined or repeated option.
+- Values are checked too. `aria2c` reads a line break in a value as the start of another option.
+- Options the app always sends are required. `--no-conf=true` (`aria2c`) and `--disable`
+  (`curl`) come first, so neither reads a settings file. That matters: the confined tool's home is
+  `/tmp`, and a caller could start in `/tmp/.aria2`.
+- One thing to read, of the app's kind: a v1 magnet or `.torrent` file, an `https` address, or a file.
+- The version checks and the isolation test are whole fixed calls.
+
+`tests/test_link_app_calls.py` runs the app's real code and puts each call it makes through this
+list, so a new option fails there until it is listed.
+
 ### What a hostile local user gains
 
-Any local user can call the helper, with any arguments for a listed tool. **The boundary is the
-inner sandbox, not the caller's identity and not the tool list.** The list and the file check
-make the helper smaller to reason about. Listed tools such as `aria2c` have ordinary options that
-run a command, so the sandbox must hold for any code: no capabilities, and no new namespace.
+Any local user can call the helper, but only with calls of the app's form. **The inner sandbox is
+still the boundary.** The lists and the file check make the helper smaller to reason about, but the
+tools read files and answers that others made, so the sandbox must hold for any code: no
+capabilities, and no new namespace.
 
 - Calling it runs a listed tool as themselves, in a stricter sandbox than they already have.
 - Each call counts against root's limit on user namespaces, not the caller's. The limit of 32 per user
@@ -243,8 +274,23 @@ run a command, so the sandbox must hold for any code: no capabilities, and no ne
 - They cannot join or trace the namespace: that needs capabilities over it, and root owns it.
 - **Cost: a memory or logic fault before step 4 finishes could give root.** This is a
   worse failure than a fault in an AppArmor-granted helper, and is what the owner must accept.
-- The launcher's Python and `nft` run with namespace capabilities on caller-chosen
-  arguments. A fault there exposes kernel interfaces that Ubuntu meant to close, not root.
+- The launcher's Python and `nft` run with namespace capabilities. The caller chooses the folder
+  and, within the list above, the arguments. A fault there exposes kernel interfaces that Ubuntu
+  meant to close, not root.
+
+### Bubblewrap's own setuid mode
+
+`bwrap` once offered the same design: installed setuid root, it made a root-owned namespace for an
+ordinary caller. Upstream removed that mode in 0.12.0 (August 2026) and wrote that the risks "are
+not worth keeping it". Three flaws applied only to that mode: CVE-2016-8659, CVE-2020-5291 and
+CVE-2026-41163.
+
+- CVE-2026-41163 was about tracing the unprivileged half of the set-up. Here root owns the
+  namespace, which blocks that. The hosted check tries to join or trace every process, also during start-up.
+- GHSA-pxhw-h44j-8pfx (before 0.12.0, `bwrap` follows links while it creates files) does not appear
+  reachable: neither launcher creates anything below the caller's folder. This is from reading the code.
+- Unlike that mode, this helper takes no mount or namespace options from the caller. It is still a
+  setuid-root program, with the cost named above.
 
 ### Alternatives rejected
 
@@ -266,9 +312,12 @@ run a command, so the sandbox must hold for any code: no capabilities, and no ne
 - Install, upgrade, purge: one ordinary package file. No install script, no policy to load or remove.
 - AppArmor absent or the setting at 0: the app keeps using the plain launchers.
 - The helper's digest joins the launcher policy, so a new helper needs a new qualification.
-- `dpkg-statoverride` can remove the setuid bit; the app then reports Ubuntu's limit as now.
+- `dpkg-statoverride` can remove the setuid bit, and upgrades keep that choice. The app then
+  reports Ubuntu's limit. `scripts/ci/deb_lifecycle.py` checks this, and `root:root 4755` after an
+  upgrade, a failed upgrade and a repair.
 - `/run/smoothcast-link` holds empty files and goes at the next restart.
-- `yt-dlp` is not on the tool list, so YouTube on 24.04 stays unavailable.
+- `yt-dlp` is not on the tool list, so there is no YouTube on 24.04, nor on 26.04 once the
+  peer launcher is set up. `smoothcast --link-check --setup-http` goes back.
 - A failed user change is refused. The group was the caller's all along, so that call cannot leave root's.
 - A service with `NoNewPrivileges=true` cannot use the helper; the app then reports Ubuntu's limit.
 - Source installs: unsupported on Ubuntu. They must not install a setuid file. The
@@ -278,7 +327,8 @@ run a command, so the sandbox must hold for any code: no capabilities, and no ne
 
 On hosted 24.04 and 26.04 with the setting at 1: both launchers qualified, the
 local-file step, and a controlled swarm download through the queue. Refusals to show:
-unlisted mode and tool, hostile environment, extra descriptors, replaced, linked or writable
+unlisted mode and tool, every call that is not the app's (a hook, a settings file, a shortened
+option, an option hidden in a value), Python start-up files, hostile environment, extra descriptors, replaced, linked or writable
 files, unsuitable start folders, a traced start, `no_new_privs`, a root caller, a caller in another
 namespace, too many runs, and a second process failing to join or trace the namespace, also
 during start-up. Very low resource limits and a killed part must never leave a tool running unfiltered.

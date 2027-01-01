@@ -16,11 +16,11 @@ import sys
 
 _USERNS_LIMIT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
 # Ubuntu's AppArmor setting is on, and these are what it refuses on this computer.
-_UBUNTU_DOWNLOADS = ("Ubuntu's AppArmor setting blocks the isolated space magnet downloads need, "
-                     "so they are not available on Ubuntu yet")
+_UBUNTU_DOWNLOADS = ("Ubuntu's AppArmor setting blocks the isolated space magnet downloads need. "
+                     "On Ubuntu they work only in SmoothCast's .deb package with its own helper")
 _UBUNTU_SEARCH_WORKS = "; magnet search is not affected"
-_UBUNTU_ALL = ("Ubuntu's AppArmor setting blocks the isolated space magnet search and downloads need, "
-               "so neither is available on this Ubuntu version yet")
+_UBUNTU_ALL = ("Ubuntu's AppArmor setting blocks the isolated space magnet search and downloads need. "
+               "On Ubuntu they work only in SmoothCast's .deb package with its own helper")
 # Only Ubuntu's packages have it, and it starts only the launchers in this folder.
 HELPER = Path("/usr/lib/smoothcast/link-namespace")
 _refused: dict[tuple[str, ...], bool] = {}

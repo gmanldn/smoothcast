@@ -51,11 +51,11 @@ PACKAGED_CAST = Path(__file__).with_name("packaged_cast.py")
 # What the system says, and what the app must then tell its user, word for word.
 UNSHARE_DENIED = "unshare: write failed /proc/self/uid_map: Operation not permitted"
 BWRAP_DENIED = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted"
-NO_DOWNLOADS = ("Ubuntu's AppArmor setting blocks the isolated space magnet downloads need, "
-                "so they are not available on Ubuntu yet")
+NO_DOWNLOADS = ("Ubuntu's AppArmor setting blocks the isolated space magnet downloads need. "
+                "On Ubuntu they work only in SmoothCast's .deb package with its own helper")
 SEARCH_WORKS = "; magnet search is not affected"
-NOTHING = ("Ubuntu's AppArmor setting blocks the isolated space magnet search and downloads need, "
-           "so neither is available on this Ubuntu version yet")
+NOTHING = ("Ubuntu's AppArmor setting blocks the isolated space magnet search and downloads need. "
+           "On Ubuntu they work only in SmoothCast's .deb package with its own helper")
 APP = "/usr/bin/smoothcast"
 SANDBOX = Path("/usr/lib/smoothcast/_internal/sandbox")
 HELPER = "/usr/lib/smoothcast/link-namespace"
