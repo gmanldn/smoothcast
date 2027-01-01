@@ -304,16 +304,19 @@ class PortalQueueController:
         """Resolve a search result to a readable file inside a shared library folder."""
         w = self.w
         indexer = getattr(w, "_library_indexer", None)
-        if indexer is None or indexer.entry(key) is None:
+        entry = None if indexer is None else indexer.entry(key)
+        if entry is None:
             raise PortalRequestError(
                 404, "That item isn't on this computer. Playing from other computers is coming soon.")
         path = indexer.resolve_path(key)
         if path is None:
             raise PortalRequestError(404, "That file is no longer available.")
         try:
-            return media_source.library_source(indexer.shared_roots(), path)
+            source = media_source.library_source(indexer.shared_roots(), path)
         except media_source.SourceError:
             raise PortalRequestError(404, "That file is no longer available.") from None
+        cast_first_paint.note(w, source, entry.get("duration"))     # the library has read it: Up Next can show it
+        return source
 
     def _portal_run_async(self, work, done, failed) -> None:
         w = self.w
