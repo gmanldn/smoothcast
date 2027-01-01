@@ -540,8 +540,9 @@ class HostedPortal:
 
     def _pin_rotated(self, pin: str) -> None:
         self.pin = pin
-        if self.tv_apps is not None:            # signing everyone out includes the TV apps
-            self.tv_apps.auth.revoke_all()
+        apps = self.tv_apps                     # read once: the host may be switching it off
+        if apps is not None:                    # signing everyone out includes the TV apps
+            apps.auth.revoke_all()
         listener = self.on_pin_rotated
         if listener is None:
             return
