@@ -103,14 +103,15 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
         """``start_transcode`` keywords for this LOAD; remembers what was applied."""
         self._subtitle_loaded = None
         plain: dict = {"subs_file": None, "burn_subs": False}
-        if hasattr(getattr(info, "browser_source", None), "holder_name"):
-            # Another SmoothCast computer holds it. The home's media server keeps its own: server_films.NO_SUBTITLES.
-            return self._args_from_elsewhere(media, info, cfg, plain)
+        # Another SmoothCast computer holds it. The home's media server keeps its own: server_films.NO_SUBTITLES.
+        elsewhere = hasattr(getattr(info, "browser_source", None), "holder_name")
         if (getattr(info, "is_audio_only", False) is not False
-                or getattr(info, "browser_source", None) is not None
+                or (getattr(info, "browser_source", None) is not None and not elsewhere)
                 or not isinstance(getattr(info, "path", None), pathlib.Path)):
             return plain
         try:
+            if elsewhere:
+                return self._args_from_elsewhere(media, info, cfg, plain)
             key, index, delay = self._subtitle_choice
             if key != media:
                 index, delay = None, None
@@ -174,7 +175,7 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
         read. Drawing text needs all of the film first, so that waits for this computer's own copy."""
         every = list(getattr(info, "subtitle_tracks", ()))
         tracks = [t for t in every if t.is_supported]
-        if not tracks or getattr(info, "is_audio_only", False) is not False:
+        if not tracks:
             return plain
         key, index, delay = self._subtitle_choice
         if key != media:
