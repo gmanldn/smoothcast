@@ -793,20 +793,22 @@ def test_refined_cinematic_live_geometry_preserves_controls(external_page):
                 entryRadius:parseFloat(css(entries[0]).getPropertyValue('--sc-radius-button')),
                 entries:entries.map(style),
                 quickHeight:quick.getBoundingClientRect().height,
+                add:css(document.getElementById('liveLinkGo')).backgroundImage,
                 navRadius:parseFloat(css(nav).borderTopLeftRadius),shadow:css(card).boxShadow,
                 sideways:document.documentElement.scrollWidth-document.documentElement.clientWidth};
             }""")
             assert geometry["cardRadius"] <= 8, (scheme, width, geometry)
-            # All five entry actions, identify included, share the owner-approved
-            # green/blue design (a neutral identify button read as a regression).
+            # All five entry actions, identify included, share one look. Since #10652 (owner,
+            # 1 January 2027) it is the quiet one: only the paste box's Add is bright.
             entries = geometry["entries"]
             assert len(entries) == 5 and geometry["entryRadius"] > 0, (scheme, width, geometry)
             assert all(e["radius"] == geometry["entryRadius"] and e["borderWidth"] == "2px"
                        and e["height"] >= 44 for e in entries), (scheme, width, geometry)
             for key in ("radius", "borderColor", "fill", "color", "glow"):
                 assert len({e[key] for e in entries}) == 1, (scheme, width, key, geometry)
-            assert entries[0]["fill"].startswith("linear-gradient("), (scheme, width, geometry)
-            assert geometry["quickHeight"] <= 110, (scheme, width, geometry)
+            assert entries[0]["fill"] == "none" and geometry["add"].startswith("linear-gradient("), (scheme, width, geometry)
+            # layout-limit: 56px paste box, one row of actions and one hint line (#10652)
+            assert geometry["quickHeight"] <= 145, (scheme, width, geometry)
             assert geometry["navRadius"] <= 8 and geometry["shadow"] == "none", (scheme, width, geometry)
             assert geometry["sideways"] <= 0, (scheme, width, geometry)
     assert page.locator("#identifyExternal").is_visible()
@@ -1149,6 +1151,7 @@ def test_external_id_paint_follows_real_status_reconciliation(external_page, sch
     page.mouse.move(0, 0)
     for width in (320, 1280):
         page.set_viewport_size({"width": width, "height": 900})
+        seen = {}
         for available in (False, True, False, True):
             room.external = available
             page.evaluate("refresh()")
@@ -1160,17 +1163,15 @@ def test_external_id_paint_follows_real_status_reconciliation(external_page, sch
             expect(identify).to_have_attribute("data-entry-action", "true")
             paint = identify.evaluate("""el => {
                 const s = getComputedStyle(el);
-                return [s.backgroundImage,s.backgroundColor,s.color,s.boxShadow,s.opacity,s.borderRadius];
+                return [s.backgroundImage,s.backgroundColor,s.color,s.boxShadow,s.opacity,s.borderRadius,s.borderTopStyle];
             }""")
-            assert paint[4:] == ["1", "12px"], (scheme, width, available, paint)
-            if available:
-                assert "linear-gradient(135deg" in paint[0], paint
-                assert "rgb(36, 227, 237)" in paint[0] and "rgb(80, 173, 255)" in paint[0], paint
-                assert paint[2] == "rgb(7, 27, 45)" and paint[3] != "none", paint
-            else:
-                # Greyed out keeps the fill flat but still carries the shared resting glow (#9978).
-                assert paint[:3] == ["none", "rgb(40, 93, 140)", "rgb(244, 247, 251)"], paint
-                assert _resting_glow(paint[3]), paint
+            # Quiet since #10652 (owner, 1 January 2027): flat in both states, and off still looks off.
+            assert paint[0] == "none" and paint[3] == "none", (scheme, width, available, paint)
+            assert paint[4:6] == ["1", "12px"], (scheme, width, available, paint)
+            assert paint[6] == ("solid" if available else "dashed"), (scheme, width, available, paint)
+            assert (paint[1] == "rgba(0, 0, 0, 0)") is not available, (scheme, width, available, paint)
+            seen[available] = paint
+        assert seen[True][2] != seen[False][2], (scheme, width, seen)   # the label greys out too
     assert room.actions == [], "observing status must not control playback"
 
 
@@ -1184,6 +1185,9 @@ def test_live_button_palette_refreshes_across_two_css_only_generations(external_
     page.evaluate("refresh()")
     identify = page.locator("#identifyExternal")
     expect(identify).to_be_disabled()
+    # The shared greyed-out colour; "ID Stream" has its own quiet look since #10652.
+    play = page.locator('#playback [data-action="play_pause"]')
+    expect(play).to_be_disabled()
     page.evaluate("location.hash = '#homePanel'")
     template = portal._page_template()
     original_build = portal.page_build()
@@ -1219,10 +1223,10 @@ def test_live_button_palette_refreshes_across_two_css_only_generations(external_
         expect(page.locator("#updateNotice")).to_be_hidden()
         assert page.url.endswith("#homePanel")
         assert page.evaluate("PAGE_PANES") == initial_panes
-        assert identify.evaluate("el => getComputedStyle(el).backgroundColor") == colour
-        assert _resting_glow(identify.evaluate("el => getComputedStyle(el).boxShadow"))
+        assert play.evaluate("el => getComputedStyle(el).backgroundColor") == colour
+        assert _resting_glow(play.evaluate("el => getComputedStyle(el).boxShadow"))
 
-    assert identify.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(40, 93, 140)"
+    assert play.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(40, 93, 140)"
     try:
         with monkeypatch.context() as patch:
             patch.setattr(portal, "_HTML_BUILT", altered)
