@@ -93,6 +93,7 @@ class SpeechEngine:
         self._whole = False  # the TV needs more than the page's short look-ahead
         self._full = False  # the host wants the whole film transcribed
         self.held: object = None  # the cast the host pressed Stop for: opening a view must not restart it
+        self._auto = 0  # the ``_serial`` of a transcript that started by itself (#10178)
         self._names: tuple[int, dict] = (0, {})  # (cast, speaker -> name the host gave); memory only
         self._position = 0.0  # last playback position a page reported
         self._began = 0.0  # film time this transcript starts at
@@ -209,6 +210,21 @@ class SpeechEngine:
         cues = self._cues
         self._spawn("speech-cues", "sc-speech-cues", lambda: self._read(child, cues, errors, temp))
         return ""
+
+    def start_auto(self, cast: tuple, item: str, position: float, duration: float, ffmpeg: str) -> None:
+        """``start`` without a press: never over a transcript or a Stop of this cast."""
+        with self._lock:  # one step, so that a Stop or Start pressed meanwhile wins
+            if self._closed or self._item or self.held == cast:
+                return
+            self._error = self.start(item, position, duration, ffmpeg)  # the page says why not
+            if not self._error:
+                self._auto = self._serial
+
+    def stop_auto(self) -> None:
+        """The setting went off: end a running transcript that started by itself."""
+        with self._lock:
+            if self._child is not None and self._auto == self._serial:
+                self.stop()
 
     def _read(self, child, session: subtitle_asr.CueSession, errors, temp: str = "") -> None:
         try:
