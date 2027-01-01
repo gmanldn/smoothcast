@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import functools
-import io
 import json
 import os
 import shutil
@@ -111,21 +110,26 @@ def main() -> int:
 
     def watch() -> None:
         import daemon_launch
-        while not done.wait(0.05):
+        addresses = ["127.0.0.1", *subprocess.run(["hostname", "-I"], capture_output=True, text=True).stdout.split()[:1]]
+        seen: set[str] = set()
+        while not done.wait(0.03):
+            for address in addresses:
+                if address in seen:
+                    continue
+                try:
+                    with urllib.request.urlopen(f"http://{address}:8080/", timeout=2) as answer:
+                        size = len(answer.read())
+                except OSError:
+                    continue
+                seen.add(address)
+                where = "loopback" if address.startswith("127.") else "LAN address"
+                say(f"== PAGE ANSWERS on {where} after {time.monotonic() - started:.2f} s ({size} bytes)")
             endpoint = daemon_launch.read_endpoint()
-            if not endpoint:
-                continue
-            try:
-                with urllib.request.urlopen(endpoint["url"], timeout=2) as answer:
-                    answer.read()
-            except OSError:
-                continue
-            say(f"== the page answers after {time.monotonic() - started:.2f} s")
-            time.sleep(6)
-            out = subprocess.run(["sqlite3", "-version"], capture_output=True)
-            del out
-            os.kill(os.getpid(), signal.SIGTERM)
-            return
+            if endpoint and len(seen) == len(addresses):
+                say(f"== endpoint published after {time.monotonic() - started:.2f} s")
+                time.sleep(6)
+                os.kill(os.getpid(), signal.SIGTERM)
+                return
     threading.Thread(target=watch, daemon=True).start()
     os.environ["PYTHONPATH"] = "setup:src"
     code = boot_service.run_service(installed)
@@ -142,32 +146,40 @@ def install_or(_boot) -> str:
     return install_location.BOOT_SERVICE_MARKER
 
 
+SAMPLER = """
+import collections, runpy, sys, threading, time, os
+release, script = sys.argv[1:3]
+sys.path.insert(0, release + '/src'); sys.argv = [script]
+main, began, rows = threading.main_thread().ident, time.monotonic(), []
+def sample():
+    while time.monotonic() - began < 16:
+        frame, chain = sys._current_frames().get(main), []
+        while frame is not None:
+            name = frame.f_code.co_filename
+            if release in name:
+                chain.append(f"{name.rsplit('/', 1)[1]}:{frame.f_code.co_name}:{frame.f_lineno}")
+            frame = frame.f_back
+        rows.append((time.monotonic() - began, tuple(reversed(chain))))
+        time.sleep(0.02)
+    previous, since = None, 0.0
+    for at, chain in rows:
+        key = chain[:7]
+        if key != previous:
+            if previous is not None and at - since >= 0.06:
+                print(f"{since:6.2f} +{at - since:5.2f}  " + ' > '.join(previous), flush=True)
+            previous, since = key, at
+    os.kill(os.getpid(), 15)
+threading.Thread(target=sample, daemon=True).start()
+runpy.run_path(script, run_name='__main__')
+"""
+
+
 def profile(release: Path, python: Path) -> None:
-    """Where the daemon itself spends its start, warm."""
+    """What the main thread is doing, moment by moment, while the daemon starts warm."""
     import daemon_launch
-    env = daemon_launch.launch_environment({k: v for k, v in os.environ.items() if k not in ("PYTHONPATH",)})
-    script = release / "src/sc_core_daemon.py"
-    report = Path("/tmp/daemon.prof")
-    code = ("import cProfile,sys,runpy,atexit,threading,os\n"
-            f"sys.path.insert(0,{str(release / 'src')!r}); sys.argv=[{str(script)!r}]\n"
-            "p=cProfile.Profile()\n"
-            "def stop():\n import time; time.sleep(14); p.dump_stats('/tmp/daemon.prof') if False else None; os.kill(os.getpid(),15)\n"
-            "threading.Thread(target=stop,daemon=True).start()\n"
-            "p.enable()\n"
-            "try:\n runpy.run_path(sys.argv[0],run_name='__main__')\n"
-            "except SystemExit: pass\n"
-            f"finally:\n p.disable(); p.dump_stats({str(report)!r})\n")
-    subprocess.run([str(python), "-c", code], env=env, cwd=release, timeout=90, check=False)
-    import pstats
-    text = io.StringIO()
-    stats = pstats.Stats(str(report), stream=text)
-    stats.sort_stats("cumulative").print_stats(70)
-    print(text.getvalue())
-    lines = subprocess.run([str(python), "-X", "importtime", "-c", "import sc_core_daemon"],
-                           env={**env, "PYTHONPATH": str(release / "src")}, cwd=release, capture_output=True, text=True)
-    rows = [r for r in lines.stderr.splitlines() if "|" in r]
-    rows.sort(key=lambda r: -int(r.split("|")[1].strip()) if r.split("|")[1].strip().isdigit() else 0)
-    print("\n".join(rows[:25]))
+    env = daemon_launch.launch_environment({k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
+    subprocess.run([str(python), "-c", SAMPLER, str(release), str(release / "src/sc_core_daemon.py")],
+                   env=env, cwd=release, timeout=90, check=False)
 
 
 if __name__ == "__main__":
