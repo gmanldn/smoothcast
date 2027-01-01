@@ -77,6 +77,8 @@ def test_one_site_saved_on_its_own_is_not_asked_a_second_time(app):
                        address=torznab.parse_address(f"http://127.0.0.1:{app.server_port}/{first.id}"))
     asked = lambda *entries: [(one.entry.kind, one.site.name) for one in ix.targets(list(entries))]   # noqa: E731
     assert asked(alone, whole) == asked(whole)
+    ix.Registry().edit(lambda _now: [alone, whole])
+    assert "already searches this site" in ix.snapshot()["indexers"][0]["state"]
     unticked = ix.replace(whole, sites=(ix.replace(first, on=False), *whole.sites[1:]))
     assert asked(alone, unticked)[0] == ("other", first.name)          # not ticked there, so still asked here
     assert asked(ix.replace(alone, key="another"), whole)[0][0] == "other"

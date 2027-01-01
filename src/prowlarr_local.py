@@ -168,14 +168,16 @@ def _configs() -> tuple[list[Config], bool]:
 
 def _answering(configs: list[Config]) -> torznab.Address | None:
     """A Prowlarr that answers where a file says or at the usual address, known by its sign-in page. Sends no key."""
-    for at in dict.fromkeys([*(one.address for one in configs), *filter(None, [usual()])]):
-        deadline = time.monotonic() + LOOK_SECONDS
-        try:
-            if found := indexers._bounded(lambda stopped: prowlarr.recognise(at, stopped, deadline), LOOK_SECONDS):  # noqa: B023 - waited for here
-                return found
-        except torznab.Fault:
-            continue
-    return None
+    where = dict.fromkeys([*(one.address for one in configs), *filter(None, [usual()])])
+    return next(filter(None, map(_recognised, where)), None)
+
+
+def _recognised(at: torznab.Address) -> torznab.Address | None:
+    deadline = time.monotonic() + LOOK_SECONDS
+    try:
+        return indexers._bounded(lambda stopped: prowlarr.recognise(at, stopped, deadline), LOOK_SECONDS)
+    except torznab.Fault:
+        return None
 
 
 # ---------------------------------------------------------------- the host's decision
@@ -350,10 +352,11 @@ def _follow(entry, automatic: bool, configs: list[Config], registry, fresh: bool
                 if not fault:
                     break
             if not pressed and not (one.trusted and (automatic or same)):
-                barred = True
+                # The saved key at a silent address: it has only moved if it answers at the other one.
+                barred = barred or entry.key != one.key or fault != "connect" or _recognised(one.address) is not None
                 continue
             at = entry.address if same else one.address
-            if _save(at, one.key, registry, _commit(since, automatic or pressed), entry)["ok"]:
+            if _save(at, one.key, registry, _commit(since, automatic), entry)["ok"]:
                 return State("connected", address=at)
     if fresh and not fault:
         fault = _tested(entry, registry)
@@ -452,11 +455,11 @@ def connect(key: object, registry: indexers.Registry) -> dict | None:
         _decide(Decision(known.ident, known.automatic))
         if entry is not None and not entry.on:
             indexers._set(registry, entry.id, on=True)
+        since = _decided   # read here, so a decision after this one is never overruled
     if not typed:
         look(registry, pressed=entry is None or _last.word == "moved")
         return None
     with _lock:
-        since = _decided
         try:
             if entry is not None:   # its saved key stopped working, and there is no file to read the new one from
                 automatic = known.automatic and entry.id == known.ident
@@ -473,6 +476,16 @@ def connect(key: object, registry: indexers.Registry) -> dict | None:
             return {"ok": False, "message": _REFUSED}
         _last = found
     return None
+
+
+def _ignore(registry: indexers.Registry) -> None:
+    """"Do not use it". The page can be behind, so a connection we made meanwhile goes too; one the host typed stays."""
+    with _together:
+        known = Choice().read()
+        _decide(Decision(removed=True))
+        if known.automatic and known.ident:
+            registry.edit(lambda now: [one for one in now if one.id != known.ident])
+            indexers.HEALTH.forget(known.ident)
 
 
 def _by_hand(entry: indexers.Indexer) -> None:
@@ -494,7 +507,7 @@ def change(body: object, registry: indexers.Registry | None = None) -> dict | No
         if action == "connect":
             return connect(given.get("key"), registry)
         if action == "ignore":
-            _decide(Decision(removed=True))
+            _ignore(registry)
         else:
             look(registry)
         return None

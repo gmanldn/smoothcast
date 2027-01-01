@@ -156,7 +156,14 @@ class Target:
 def targets(entries: list[Indexer]) -> list[Target]:
     """The sites a search asks: ticked, in an entry that is on, and offering a wanted category."""
     found = [Target(entry, site) for entry in entries if entry.on for site in entry.sites if site.on]
-    return [one for one in found if one.categories or not one.site.caps["categories"]][:MAX_SITES]
+    found = [one for one in found if one.categories or not one.site.caps["categories"]]
+    through = {_door(one) for one in found if one.entry.kind == "prowlarr"}   # one site saved on its own is not asked twice
+    return [one for one in found if one.entry.kind == "prowlarr" or not one.entry.key or _door(one) not in through][:MAX_SITES]
+
+
+def _door(one: Target) -> tuple:
+    """Where a site is asked, whatever name its computer goes by: the same key is the same app."""
+    return one.entry.key, one.address.port, one.address.path
 
 
 def _in_use(entries: list[Indexer], apart: str = "") -> int:
@@ -822,6 +829,8 @@ def _state_words(entry: Indexer, notes: list[str], asked: int) -> tuple[str, str
         said = f"Connected. {asked} of {_count(len(entry.sites), 'site is', 'sites are')} searched."
         quiet = sum(map(bool, notes)) - (ticked - asked)   # a site left out by kind did not fail
         return ("bad", said + f" {_count(quiet, 'site', 'sites')} did not answer last time.") if quiet else ("good", said)
+    if not asked and entry.asked_categories:
+        return "idle", "On. Prowlarr already searches this site, so it is not asked twice."
     if rest:
         return "bad", f"Resting after a fault; {_rest_words(rest)}. {fault}"
     if fault:
