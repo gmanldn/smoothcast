@@ -521,3 +521,35 @@ def test_genuine_terminal_push_needs_no_confirmation_read():
     feed._pushed(status("IDLE", idle_reason="FINISHED"), token)
     assert [event.kind for event in events] == [rw.FINISHED]
     assert not feed._suspect.is_set()
+
+
+@pytest.mark.parametrize("noise", [
+    status("IDLE", "old-url", idle_reason="FINISHED"),
+    status("IDLE", "old-url", idle_reason="ERROR"),
+    status("PAUSED", ""),
+])
+def test_unrelated_status_cannot_stop_confirmed_playback_probes(noise):
+    w, events, playing, _ = recovery_watch_fixture()
+    assert w.feed(playing) is None
+    assert w.playing_ours
+    assert w.feed(noise) is None
+    assert w.playing_ours and not events
+    assert w.feed(dict(playing, player_state="PAUSED")) is None
+    assert not w.playing_ours
+    assert w.feed(dict(playing, player_state="BUFFERING")) is None
+    assert w.playing_ours
+    assert w.feed(dict(playing, player_state="IDLE", idle_reason="FINISHED")).kind == rw.FINISHED
+    assert not w.playing_ours
+
+
+def test_confirmed_probe_state_is_reset_on_new_generation():
+    w, _, playing, _ = recovery_watch_fixture()
+    w.feed(playing)
+    assert w.playing_ours
+    w.arm("b", generation=13, require_content_identity=True)
+    assert w.bind_content(OURS + "?new", generation=13)
+    assert not w.playing_ours
+    w.feed(status("PLAYING", OURS + "?new"))
+    assert w.playing_ours
+    w.disarm()
+    assert not w.playing_ours
