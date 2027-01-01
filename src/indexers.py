@@ -45,7 +45,8 @@ BACKOFF, MAX_BACKOFF = 30, 900
 # failure, if each share was long enough to judge the indexer by.
 OVERRUN_LIMIT, MIN_OVERRUN_SECONDS = 2, 1.5
 _ACTIONS = {"save": {"id", "kind", "name", "address", "key"}, "test": {"id"}, "remove": {"id"},
-            "switch": {"id", "on"}, "categories": {"id", "categories"}, "sites": {"id", "sites"}}
+            "switch": {"id", "on"}, "categories": {"id", "categories"}, "sites": {"id", "sites"},
+            "find": set(), "connect": {"key"}}   # the Prowlarr on this computer (prowlarr_local, #10779)
 _WORDS = {
     "name": "No computer was found by that name. Check the spelling, or use the computer's number, "
             "such as http://192.168.1.20:9696.",
@@ -683,7 +684,7 @@ def _saved(body: dict, registry: Registry) -> dict:
         if only is not None and only not in {ident for ident, _, _ in found["sites"]}:
             raise Fault("no_site")
     except Fault as fault:
-        return {"ok": False, "saved": False, "message": words(fault.kind, kind, address) + " Nothing was saved."}
+        return {"ok": False, "saved": False, "fault": fault.kind, "message": words(fault.kind, kind, address) + " Nothing was saved."}
     new = old.id if old else secrets.token_hex(8)
     kept: list[Indexer] = []
 
@@ -763,10 +764,17 @@ def change(body: object, registry: Registry | None = None) -> dict | None:
         raise ValueError("Choose to save, test, switch or remove a connection.")
     if action == "save":
         return _saved(body, registry)
+    import prowlarr_local   # it builds on this module
+    if action == "find":
+        prowlarr_local.look(registry)
+        return None
+    if action == "connect":
+        return prowlarr_local.connect(body.get("key"), registry)
     entry = _find(registry.read(), body.get("id"))
     if action == "test":
         return _tested(entry, registry)
     if action == "remove":
+        prowlarr_local.removing(entry)
         registry.edit(lambda now: [e for e in now if e.id != entry.id])
         HEALTH.forget(entry.id)
     elif action == "switch":
@@ -845,4 +853,5 @@ def snapshot(registry: Registry | None = None) -> dict:
                      "offered": e.offered, "categories": e.asked_categories, "tone": tone, "state": text,
                      "sites": [{"id": site.id, "name": site.name, "on": site.on, "note": note}
                                for site, note in zip(e.sites, notes, strict=True)] if e.kind == "prowlarr" else []})
-    return {**view, "indexers": rows, "in_use": len(asked)}
+    import prowlarr_local
+    return {**view, "indexers": rows, "in_use": len(asked), "local": prowlarr_local.view(entries, rows)}

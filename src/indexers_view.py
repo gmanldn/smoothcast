@@ -1,7 +1,9 @@
 """Host Settings markup and script for "Search with Prowlarr" (#10479). Pure presentation.
 
-Written for someone who has never done this: the steps, what each box expects and an example
-are always in view, never only in a placeholder, a tooltip or a folded part. Everything a
+Prowlarr on this computer is found and connected without typing (``prowlarr_local``, #10779), so
+the page leads with one state and one next step. Connecting one elsewhere, or another app, is the
+folded part below it. Once that is open, the steps, what each box expects and an example are all
+in view, never only in a placeholder or a tooltip. Everything a
 server or the host typed is set as text, never as markup. The key box is write-only: the page
 is never given a saved key.
 """
@@ -10,11 +12,29 @@ from __future__ import annotations
 SECTION_HTML = """
 <div class="tracker-manager source-card" id="indexerSection">
 <div class="tracker-heading"><h6 id="indexerHeading" tabindex="-1">Search with Prowlarr</h6><span id="indexerCount" class="field-hint"></span></div>
-<p>Prowlarr is a free app that you install yourself, and it searches many torrent sites at once for everyone in this room.</p>
-<p>SmoothCast works without it. You can get it from prowlarr.com. In Find, what it finds is marked "Indexer".</p>
+<p>Prowlarr searches many torrent sites at once for everyone in this room. In Find, what it finds is marked "Indexer".</p>
+<div id="prowlarrHere" role="status" aria-live="polite">
 <p id="indexerState" class="source-state"></p>
+<p id="prowlarrStep"></p>
+</div>
+<form id="prowlarrKeyForm" class="source-field" autocomplete="off" hidden>
+<label for="prowlarrKey">API key</label>
+<input id="prowlarrKey" type="password" maxlength="256" required spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="prowlarrStep prowlarrKeyNote" title="Why use it: Prowlarr only answers requests that carry its key.">
+<p id="prowlarrKeyNote" class="field-hint">The key stays on this computer. Guests never see it.</p>
+<div class="queue-actions"><button type="submit" title="Why use it: connect the Prowlarr on this computer with its key.">Connect</button></div>
+</form>
+<div class="queue-actions" id="prowlarrActions">
+<a id="prowlarrLink" target="_blank" rel="noopener noreferrer" hidden></a>
+<button id="prowlarrConnect" type="button" hidden title="Why use it: search with the Prowlarr on this computer again."></button>
+<button id="prowlarrCheck" type="button" class="secondary" hidden title="Why use it: look for Prowlarr on this computer again, now.">Check again</button>
+<button id="prowlarrOff" type="button" class="secondary" hidden title="Why use it: stop searching with it. It stays off until you turn it on.">Turn off</button>
+<button id="prowlarrRemove" type="button" class="secondary" hidden title="Why use it: forget it and delete its key from SmoothCast. It is not connected again unless you ask.">Remove</button>
+</div>
+<p id="indexerStatus" class="setup-result" role="status" aria-live="polite"></p>
 <ul id="indexerRows" aria-label="Connected apps"></ul>
 <p id="indexerRoom" class="field-hint" hidden></p>
+<details class="help" id="indexerElsewhere"><summary>Prowlarr is on another computer, or you use Jackett</summary>
+<div class="indexer-elsewhere">
 <div class="queue-actions" id="indexerMore"><button id="indexerAddAnother" type="button" title="Why use it: connect a second Prowlarr, for example on another computer.">Add another Prowlarr</button></div>
 <form id="indexerForm" autocomplete="off" aria-labelledby="indexerFormTitle">
 <strong id="indexerFormTitle">Connect Prowlarr</strong>
@@ -32,7 +52,7 @@ SECTION_HTML = """
 </ol>
 <div class="source-field">
 <label for="indexerAddress"><span data-indexer-kind="prowlarr">Prowlarr address</span><span data-indexer-kind="other" hidden>Torznab address</span></label>
-<p id="indexerAddressHelp" class="field-hint"><span data-indexer-kind="prowlarr">The address your browser shows when Prowlarr is open. Example: <code>localhost:9696</code>, or <code>192.168.1.20:9696</code> if Prowlarr is on another computer in your home.</span><span data-indexer-kind="other" hidden>The whole address the app gives for one site, with http: or https: at the start. After that it looks like this: <code>localhost:9117/api/v2.0/indexers/example/results/…</code></span></p>
+<p id="indexerAddressHelp" class="field-hint"><span data-indexer-kind="prowlarr">The address your browser shows when Prowlarr is open. Example: <code>192.168.1.20:9696</code>, with the number of the computer Prowlarr runs on.</span><span data-indexer-kind="other" hidden>The whole address the app gives for one site, with http: or https: at the start. After that it looks like this: <code>localhost:9117/api/v2.0/indexers/example/results/…</code></span></p>
 <input id="indexerAddress" type="text" inputmode="url" maxlength="2048" required spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="indexerAddressHelp indexerAddressNote" title="Why use it: this is where SmoothCast finds the app.">
 <p id="indexerAddressNote" class="field-hint" role="status"></p>
 </div>
@@ -49,17 +69,18 @@ SECTION_HTML = """
 </div>
 <div class="queue-actions"><button id="indexerSave" type="submit" title="Why use it: check the address and key, and save them only if they work.">Test and save</button><button id="indexerCancel" type="button" class="secondary" data-entry-skip hidden title="Why use it: close this without changing anything.">Cancel</button></div>
 </form>
-<p id="indexerStatus" class="setup-result" role="status" aria-live="polite"></p>
 <div class="source-second" id="indexerSecond">
 <p class="field-hint" data-indexer-kind="prowlarr">Using Jackett, or another app that gives you a Torznab address? You can connect that instead.</p>
 <p class="field-hint" data-indexer-kind="other" hidden>You are connecting Jackett or another app.</p>
 <div class="queue-actions"><button id="indexerOther" type="button" class="secondary" data-entry-skip title="Why use it: switch between connecting Prowlarr and connecting one site from another app.">Use Jackett or another app</button></div>
 </div>
+</div></details>
 <p class="field-hint">Torrents only: SmoothCast cannot download from Usenet, so Usenet sites and results are left out. Adult, PC and console results are left out too. SmoothCast does not choose or check these sites, so only use ones you are allowed to use.</p>
 </div>
 """
 
-SCRIPT = r"""let indexerBusy=false,indexerShown=null,indexerEditing="",indexerRemoving="",indexerKind="prowlarr",indexerOpen=false;
+SCRIPT = r"""let indexerBusy=false,indexerShown=null,indexerEditing="",indexerRemoving="",indexerKind="prowlarr",indexerOpen=false,prowlarrLookedAt=0,prowlarrLooking=false;
+const indexerUnfolded=new Set();
 function indexerNode(tag,text,cls){const node=document.createElement(tag);if(text)node.textContent=text;if(cls)node.className=cls;return node}
 function indexerButton(text,name,why,press){
   const button=indexerNode("button",text,"tiny secondary");button.type="button";button.title="Why use it: "+why;
@@ -93,6 +114,7 @@ function openIndexerForm(kind,one,focus){
   $("indexerFormTitle").textContent=one?"Change "+one.name:kind==="prowlarr"?(indexerShown?.indexers.length?"Connect another Prowlarr":"Connect Prowlarr"):"Connect Jackett or another app";
   $("indexerName").value=one?one.name:"";$("indexerAddress").value=one?one.address:"";$("indexerKey").value="";
   $("indexerKeyNote").textContent=(one&&one.has_key?"A key is saved. Leave this empty to keep it. ":"The key stays on this computer. ")+"It is not shown again, and guests never see it or the address.";
+  if(focus)$("indexerElsewhere").open=true;
   indexerFormShown();indexerAddressNote();if(focus)$("indexerAddress").focus();
 }
 function closeIndexerForm(){openIndexerForm("prowlarr",null,false);indexerOpen=false;indexerFormShown()}
@@ -101,9 +123,7 @@ function paintIndexers(data){
   indexerShown=data;
   const list=$("indexerRows"),names=data.category_names||{};list.replaceChildren();
   $("indexerCount").textContent=data.indexers.length?data.indexers.length+" connected":"";
-  const using=Number(data.in_use)||0;
-  $("indexerState").textContent=data.problem||(!data.indexers.length?"Not connected.":using?using+(using===1?" torrent site is":" torrent sites are")+" searched.":"Connected, but no torrent site is searched.");
-  $("indexerState").dataset.tone=data.problem||data.indexers.length&&!using?"bad":using?"good":"idle";
+  paintProwlarrHere(data);
   const left=data.indexers.filter(one=>one.on).reduce((sum,one)=>sum+one.sites.filter(site=>!site.on).length,0);
   $("indexerRoom").hidden=!left;
   $("indexerRoom").textContent=left?left+(left===1?" site is":" sites are")+" not searched, because "+(left===1?"it is":"they are")+" not ticked. SmoothCast asks at most "+data.max_sites+" sites in one search.":"";
@@ -127,10 +147,15 @@ function paintIndexers(data){
         [...list.querySelectorAll("button")].find(button=>button.textContent==="Press again to remove")?.focus();
       }));
     const tick=indexerNode("label","","row-tick");tick.append(use);
-    row.append(tick,about,actions);
-    if(one.sites.length)row.append(indexerTicks("Sites to search","search only the sites you want.",one.sites,
+    // The line above already says how the Prowlarr here is, and turns it off or removes it.
+    const here=one.id===data.local?.id,more=here?indexerNode("details","","help"):row;
+    if(here){
+      actions.lastChild.remove();more.append(indexerNode("summary","Choose torrent sites"),actions);row.append(more);
+      more.open=indexerUnfolded.has(one.id);more.addEventListener("toggle",()=>indexerUnfolded[more.open?"add":"delete"](one.id));
+    }else row.append(tick,about,actions);
+    if(one.sites.length)more.append(indexerTicks("Sites to search","search only the sites you want.",one.sites,
       ids=>changeIndexer({action:"sites",id:one.id,sites:ids},"Saved. "+ids.length+(ids.length===1?" site is":" sites are")+" ticked for "+one.name+".")));
-    if(one.offered.length>1)row.append(indexerTicks("Kinds of result","search only the kinds you want.",
+    if(one.offered.length>1)more.append(indexerTicks("Kinds of result","search only the kinds you want.",
       one.offered.map(id=>({id,name:names[id]||String(id),on:one.categories.includes(id)})),(ids,tick)=>{
         if(!ids.length){tick.checked=true;$("indexerStatus").textContent="Keep at least one kind ticked, or switch it off.";return}
         changeIndexer({action:"categories",id:one.id,categories:ids},"Saved for "+one.name+".");
@@ -138,6 +163,43 @@ function paintIndexers(data){
     list.append(row);
   }
   indexerFormShown();paintSources();
+}
+function paintProwlarrHere(data){
+  // One state and one next step for the Prowlarr on this computer. Its words come from the computer.
+  const local=data.local||{},using=Number(data.in_use)||0,elsewhere=!local.id&&data.indexers.length>0;
+  const quiet=elsewhere&&["","missing","removed"].includes(local.state||""),line=$("indexerState");
+  let text=local.text||"Looking for Prowlarr on this computer…",step=local.step||"",tone=local.tone||"idle";
+  if(data.problem){text=data.problem;step="";tone="bad"}
+  else if(quiet){
+    text=using?using+(using===1?" torrent site is":" torrent sites are")+" searched.":"Connected, but no torrent site is searched.";
+    step="";tone=using?"good":"bad";
+  }
+  if(line.textContent!==text)line.textContent=text;
+  line.dataset.tone=tone;
+  if($("prowlarrStep").textContent!==step)$("prowlarrStep").textContent=step;
+  const state=data.problem||quiet?"":local.state||"",on=state==="connected";
+  $("prowlarrKeyForm").hidden=state!=="key";
+  $("prowlarrOff").hidden=!on;$("prowlarrRemove").hidden=!on&&state!=="off";
+  $("prowlarrRemove").textContent=local.id&&indexerRemoving===local.id?"Press again to remove":"Remove";
+  $("prowlarrConnect").hidden=!["off","removed"].includes(state);
+  $("prowlarrConnect").textContent=state==="off"?"Turn on":"Connect";
+  $("prowlarrCheck").hidden=!["key","sites","stopped","trouble","missing"].includes(state)&&!(on&&tone==="bad");
+  // Both addresses come with this host-only reply. Only a web address is ever followed.
+  const link=$("prowlarrLink"),to=state&&(local.get||local.open)||"";
+  link.hidden=!/^https?:/.test(to);
+  if(link.hidden)link.removeAttribute("href");
+  else{link.href=to;link.textContent=local.get?"Get Prowlarr for "+local.system:"Open Prowlarr"}
+}
+async function findProwlarr(){
+  // Once when this page comes into view. It never interrupts a change the host is making.
+  if(prowlarrLooking||indexerBusy||!csrf||stalePage||lastRoom?.can_rename!==true||Date.now()-prowlarrLookedAt<60000)return;
+  prowlarrLooking=true;prowlarrLookedAt=Date.now();const session=csrf,before=JSON.stringify(indexerShown);
+  try{
+    const data=await post("/api/settings/magnets",{indexer:{action:"find"}});
+    if(session!==csrf||indexerBusy||JSON.stringify(indexerShown)!==before||JSON.stringify(data.indexers)===before)return;
+    paintIndexers(data.indexers);
+  }catch(_){if(session===csrf&&!indexerShown?.local?.state){$("indexerState").textContent="Could not look for Prowlarr just now.";$("prowlarrCheck").hidden=false}}
+  finally{prowlarrLooking=false}
 }
 function indexerWhere(address,app){
   // One sentence on how safe the key is on its way there, the same in the form and in the list. Empty while unsure.
@@ -163,9 +225,9 @@ function indexerAddressNote(){
 }
 async function changeIndexer(change,done){
   if(indexerBusy||!csrf||stalePage||lastRoom?.can_rename!==true)return;
-  indexerBusy=true;const session=csrf,status=$("indexerStatus"),saving=change.action==="save";
+  indexerBusy=true;const session=csrf,status=$("indexerStatus"),saving=change.action==="save",here=document.activeElement?.closest("#prowlarrActions,#prowlarrKeyForm");
   $("indexerSave").disabled=true;if(change.action!=="remove")indexerRemoving="";
-  status.dataset.ok="";status.textContent=saving||change.action==="test"?"Checking…":"Saving…";
+  status.dataset.ok="";status.textContent=saving||["test","find","connect"].includes(change.action)?"Checking…":"Saving…";
   try{
     const data=await post("/api/settings/magnets",{indexer:change});
     if(session!==csrf)return;
@@ -174,6 +236,8 @@ async function changeIndexer(change,done){
     if(saving&&test?.saved||change.action==="remove"&&indexerEditing===change.id)closeIndexerForm();
     paintIndexers(data.indexers);
     status.textContent=test?test.message:done;status.dataset.ok=test?String(test.ok):"";
+    // The pressed button may be gone now: keep the keyboard where the host was.
+    if(here&&!document.activeElement?.closest("#indexerSection"))[...$("prowlarrActions").querySelectorAll("a,button")].find(one=>!one.hidden)?.focus();
   }catch(error){if(session===csrf){paintIndexers(indexerShown);status.textContent=error.message||"That could not be changed.";status.dataset.ok="false"}}
   finally{indexerBusy=false;$("indexerSave").disabled=false}
 }
@@ -185,5 +249,18 @@ $("indexerAddress").addEventListener("input",indexerAddressNote);
 $("indexerAddAnother").addEventListener("click",()=>{$("indexerStatus").textContent="";openIndexerForm("prowlarr",null,true)});
 $("indexerOther").addEventListener("click",()=>{$("indexerStatus").textContent="";openIndexerForm(indexerOpen&&indexerKind==="other"?"prowlarr":"other",null,true)});
 $("indexerCancel").addEventListener("click",()=>{closeIndexerForm();$("indexerStatus").textContent="Nothing was changed."});
+$("prowlarrCheck").addEventListener("click",()=>{prowlarrLookedAt=Date.now();changeIndexer({action:"find"},"")});
+$("prowlarrConnect").addEventListener("click",()=>changeIndexer({action:"connect"},""));
+$("prowlarrKeyForm").addEventListener("submit",event=>{
+  event.preventDefault();const box=$("prowlarrKey"),key=box.value;box.value="";changeIndexer({action:"connect",key},"");
+});
+$("prowlarrOff").addEventListener("click",()=>{const one=indexerShown?.local?.id;if(one)changeIndexer({action:"switch",id:one,on:false},"Prowlarr is off. It stays off until you turn it on.")});
+$("prowlarrRemove").addEventListener("click",()=>{
+  const one=indexerShown?.local?.id;if(!one)return;
+  if(indexerRemoving===one){indexerRemoving="";changeIndexer({action:"remove",id:one},"Prowlarr removed, and its key deleted from SmoothCast.");return}
+  indexerRemoving=one;paintIndexers(indexerShown);
+});
+if(typeof IntersectionObserver!=="undefined")
+  new IntersectionObserver(seen=>{if(seen.some(one=>one.isIntersecting))void findProwlarr()}).observe($("indexerSection"));
 indexerFormShown();
 """

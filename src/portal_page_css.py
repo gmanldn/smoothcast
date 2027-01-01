@@ -464,14 +464,20 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #magnetSettingsPanel .source-state[data-tone="good"]{color:var(--ok)}
 #magnetSettingsPanel .source-state[data-tone="bad"]{color:var(--danger)}
 #indexerForm{display:grid;gap:var(--sc-space-md);min-width:0;padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md)}
-#indexerForm[hidden],#indexerMore[hidden],#magnetSettingsPanel .source-second[hidden]{display:none}
+#indexerForm[hidden],#indexerMore[hidden],#prowlarrKeyForm[hidden],#prowlarrActions>[hidden],#magnetSettingsPanel .source-second[hidden]{display:none}
 #indexerForm p,#magnetSettingsPanel .source-second p{margin:0}
 #magnetSettingsPanel .setup-steps{display:grid;gap:var(--sc-space-xs);margin:0;padding-left:1.4em}
 #magnetSettingsPanel .setup-steps[hidden]{display:none}
 #magnetSettingsPanel .setup-steps li{display:list-item;padding-left:var(--sc-space-xs);font-size:.9rem;line-height:1.5}
-#indexerForm .source-field{display:grid;gap:var(--sc-space-xs);min-width:0}
-#indexerForm .source-field label{margin:0;font-weight:600}
-#indexerForm .source-field input{width:100%;min-width:0;min-height:44px;margin:0}
+#magnetSettingsPanel .indexer-elsewhere{display:grid;gap:var(--sc-space-md);min-width:0}
+#prowlarrHere p{margin:0}
+#prowlarrHere #indexerState{font-size:1rem}
+#prowlarrStep:not(:empty){margin-top:var(--sc-space-xs)}
+#prowlarrLink{display:inline-flex;align-items:center;min-height:44px;padding:0 var(--sc-space-md);border:1px solid var(--accent);border-radius:var(--r-md);font-weight:650;text-decoration:none}
+#prowlarrActions:not(:has(>:not([hidden]))){display:none}
+#indexerForm .source-field,#prowlarrKeyForm{display:grid;gap:var(--sc-space-xs);min-width:0}
+#indexerForm .source-field label,#prowlarrKeyForm label{margin:0;font-weight:600}
+#indexerForm .source-field input,#prowlarrKeyForm input{width:100%;min-width:0;min-height:44px;margin:0}
 #indexerForm code{overflow-wrap:anywhere}
 #indexerAddressNote:empty,#indexerStatus:empty{display:none}
 #magnetSettingsPanel .setup-result{margin:0;padding:var(--sc-space-md);border-left:3px solid var(--line);background:var(--input);font-weight:600}

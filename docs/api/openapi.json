@@ -450,7 +450,9 @@
                   "switch",
                   "sites",
                   "categories",
-                  "remove"
+                  "remove",
+                  "find",
+                  "connect"
                 ],
                 "type": "string"
               },
