@@ -1,0 +1,29 @@
+name: Temporary focused tests 8005
+on:
+  push:
+    branches: ["sc/issue-8005-*"]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: |
+          python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' -e '.[dev]'
+          python scripts/ci/ensure_ffmpeg.py
+      - env:
+          SMOOTHCAST_TEST_CONTEXT: "1"
+        run: |
+          unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+          rc=0
+          python -m pytest -q -rs tests/test_mesh_cast_routing.py tests/test_headless_stop_while_loading.py || rc=1
+          for seed in 0 1; do SC_MESH_SEED=$seed python -m pytest -q -rs -s tests/test_mesh_play_end_to_end.py || rc=1; done
+          python scripts/ci/complexity_report.py --check || rc=1
+          exit $rc
