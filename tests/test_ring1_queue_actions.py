@@ -1438,6 +1438,49 @@ async function aborted(){
     assert result.stdout.strip() == "ok"
 
 
+
+def test_upload_feedback_distinguishes_decline_retry_active_and_queue():
+    from portal_page_upload_js import JS as upload
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js unavailable; upload receipt feedback unverified")
+    start = upload.index('        if(queueOnly){\n          casting=false;earlyDeclined=false;')
+    block = upload[start:upload.index("        const reached=", start)]
+    harness = r"""
+const assert=require("node:assert/strict"),events=[];
+let queueOnly=false,casting=false,earlyDeclined=false,delivery="";
+function monitorText(_,value){delivery=value}
+function transferEvent(value){events.push(value)}
+function receipt(state){
+""" + block + r"""
+}
+receipt({early_cast_state:"declined"});
+assert.equal(casting,false);assert.equal(earlyDeclined,true);
+assert.match(delivery,/unavailable/);
+receipt({early_cast_state:"declined"});assert.equal(events.length,1);
+receipt({early_cast_state:"requested",ready_to_cast:true,early_cast_pending:false});
+assert.equal(casting,false);assert.equal(earlyDeclined,false);
+assert.match(delivery,/Waiting for a playback slot/);
+receipt({early_cast_state:"requested",early_cast_pending:true});
+assert.equal(casting,true);assert.equal(earlyDeclined,false);
+assert.match(delivery,/Starting on the TV/);
+const count=events.length;
+receipt({early_cast_state:"active",ready_to_cast:false});assert.equal(casting,true);
+assert.equal(events.length,count);
+receipt({early_cast_state:"idle"});assert.equal(casting,false);
+assert.equal(earlyDeclined,false);assert.match(delivery,/Waiting/);
+queueOnly=true;
+receipt({early_cast_state:"requested",early_cast_pending:true});
+assert.equal(casting,false);assert.equal(earlyDeclined,false);
+console.log("ok");
+"""
+    result = subprocess.run([node, "-"], input=harness, text=True, capture_output=True,
+                            check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
+
+
 def test_smartfind_starts_both_provider_requests_without_waiting_for_local_or_other_provider():
     """Use actual submit/listener/drain prefixes with unresolved network promises."""
     node = shutil.which("node")
