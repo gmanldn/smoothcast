@@ -441,7 +441,9 @@ def test_turn_off_during_a_look_holds(app, home, held, monkeypatch):   # noqa: F
     write(home, app.server_port, OTHER_KEY)
     held(lambda: pl.change({"action": "switch", "id": ident, "on": False}))
     pl.tick()
-    assert find()["state"] == "off" and not ix.Registry().read()[0].on
+    assert find()["state"] == "off"
+    [entry] = ix.Registry().read()
+    assert not entry.on and entry.key == KEY   # left alone: the look that was under way saved nothing
 
 
 def test_do_not_use_it_during_the_first_look_holds(app, home, held):   # noqa: F811
@@ -549,6 +551,18 @@ def test_one_bound_to_a_network_address_says_how_to_connect_it(home, bind, elsew
     assert local["state"] == ("address" if elsewhere else "stopped")
     assert ("Prowlarr is on another computer" in local["step"]) is elsewhere and ("Start Prowlarr" in local["step"]) is not elsewhere
     assert "192.168.1.20" not in json.dumps(local)
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_its_key_is_not_sent_to_whatever_else_answers_here(app, home, monkeypatch, saved):   # noqa: F811
+    if saved:
+        write(home, app.server_port)
+        find()
+    write(home, app.server_port, OTHER_KEY, bind="192.168.1.20")
+    pl.tick()
+    pl.change({"action": "connect"})
+    assert all(key != OTHER_KEY for _path, _query, key in app.seen)
+    assert pl.snapshot()["local"]["state"] == ("connected" if saved else "address")
 
 
 @pytest.mark.parametrize("folder", ["leftover", "usenet"])

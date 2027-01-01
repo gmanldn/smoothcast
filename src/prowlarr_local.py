@@ -319,18 +319,18 @@ def _first(configs: list[Config], hidden: bool, registry, pressed: bool, since: 
     """Nothing stands for it yet: connect it, or say what is missing."""
     found: list[State] = []
     for one in configs:   # an old folder can be left behind, so the next is tried too
-        if one.key and (one.trusted or pressed) and not (found and found[-1].word == "connected"):
+        if one.bound:     # it is not the one at localhost, so its key is not sent there
+            found.append(_by_address())
+        elif one.key and (one.trusted or pressed) and not (found and found[-1].word == "connected"):
             found.append(_connect(one, registry, since))
     best = min(found, key=lambda one: ("connected", "sites", "trouble", "key", "address", "stopped").index(one.word), default=None)
     if best is not None and best.word not in ("address", "stopped"):
         return best
-    waiting = [one for one in configs if one.key and not one.trusted and not pressed]
+    waiting = [one for one in configs if one.key and not (one.trusted or one.bound or pressed)]
     if at := _answering(configs):
         if any(_same(one.address, at) for one in waiting):
             return State("found", "Prowlarr found on this computer.", "Press Connect to use it.", at)
         return _needs_key(at)
-    if any(one.bound for one in waiting):
-        return _by_address()
     return best or (_stopped() if hidden or configs else _missing())
 
 
@@ -343,7 +343,7 @@ def _follow(entry, automatic: bool, configs: list[Config], registry, fresh: bool
     if not any(entry.key == one.key and (not here or _same(entry.address, one.address)) for one in configs):
         for one in sorted(configs, key=lambda one: not _same(entry.address, one.address)):
             same = here and _same(entry.address, one.address)
-            if not one.key:
+            if not one.key or one.bound:
                 continue
             if not same and not fault:
                 fault = _tested(entry, registry)
@@ -397,8 +397,6 @@ def _connect(one: Config, registry, since: int) -> State:
     done = _save(one.address, one.key, registry, _commit(since, True))
     if done["ok"]:
         return State("connected", address=one.address)
-    if done["fault"] == "connect" and one.bound:
-        return _by_address()
     if not done["fault"]:
         return State("trouble", "Prowlarr is on this computer, but could not be connected.", done["message"], one.address)
     return _faulty(done["fault"], one.address)
