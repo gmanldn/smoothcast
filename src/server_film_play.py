@@ -203,6 +203,11 @@ class Films:
         except ServerError:
             return 0.0
 
+    def away(self, path: str) -> float:
+        """1 when the server was gone the last time this film was asked for."""
+        with self._lock:
+            return float(path in self._away)
+
     def _copy(self, path: str, *, fresh: bool = False) -> Copy:
         with self._lock:
             held = self._copies.get(path)

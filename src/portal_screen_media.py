@@ -68,7 +68,12 @@ def send(handler, item: str, info: dict, query: dict, local: bool, head: bool) -
             mime = "video/mp4" if kind == "video" else "audio/mp4"
             screens, viewer = handler.server.screens, handler.server._session_key(handler._cookie_token() or "")
             conversion = None if head else screens.converting(viewer, item)
-            broke = portal_media.serve_transcode(handler, path, kind, start, mime, write_headers=write_headers, head=head)
+            try:
+                broke = portal_media.serve_transcode(handler, path, kind, start, mime, write_headers=write_headers, head=head)
+            except portal_media.MediaError:
+                if portal_media.of_server(handler, path, "away"):       # it did not even begin
+                    screens.broke(conversion, portal_server_films.rest())
+                raise
             if broke:
                 rest = portal_server_films.rest() if broke == "lost" else _REST
                 screens.broke(conversion, rest, _length(handler, path))    # the viewer's connection closes only after this

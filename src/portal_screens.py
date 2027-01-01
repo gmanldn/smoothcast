@@ -519,7 +519,9 @@ class ScreenRegistry:
                         and screen.ack >= screen.volume_seq):
                     screen.volume, screen.volume_known = volume, True
                 # A program that died looks like the end of the film from there. Near its end, take it for the end.
-                if state == "ended" and screen.broke_off and not 0 < screen.duration - NEAR_END <= screen.position:
+                # A conversion that could not begin is an error there, which the page may still have tries for.
+                if screen.broke_off and (state == "ended" or state == "error" and report.get("tries") is True) \
+                        and not 0 < screen.duration - NEAR_END <= screen.position:
                     state, again = "buffering", screen.broke_off
                 error = report.get("error")
                 lost = "" if self.watch is None else self.watch(
@@ -547,7 +549,7 @@ class ScreenRegistry:
         """The conversion broke off: *rest* seconds between tries to go on. *length* of the film, if nobody told it yet."""
         with self._lock:
             for screen in self._screens.values():
-                if screen.conversion is conversion:
+                if conversion is not None and screen.conversion is conversion:
                     screen.broke_off = rest
                     screen.duration = screen.duration or length
 
