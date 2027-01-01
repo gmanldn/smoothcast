@@ -349,13 +349,14 @@ the file enters Up Next and can retry a failed or cancelled download
 (`POST /api/link-jobs/retry`); verified previously acquired media is reused
 instead of downloading again.
 
-External acquisition defaults to **off**. The owner can enable the YouTube
-and BitTorrent switches in **Preferences → Playback → Queue behaviour**,
-or set `portal_link_youtube` and `portal_link_magnet` in the local
-configuration. Restart the room for a change to take effect. Each enabled provider requires its
-host-installed executable (`yt-dlp` or `aria2c`), FFprobe, and an absolute
-executable path in the host environment variable `SMOOTHCAST_LINK_SANDBOX`.
-The launcher must enforce the local owner's egress and filesystem policy:
+Link downloads default to **on**, and run only through a qualified isolated
+worker. The owner can turn off `portal_link_youtube` or `portal_link_magnet` in
+Settings → Shared room; restart the room for a change to take effect. On Linux
+the app sets up and tests its own launcher when the room starts
+([LINK_SANDBOX](LINK_SANDBOX.md)). The `.deb` packages carry `yt-dlp`; a source
+install uses the one in its own environment. `aria2c` and FFprobe come from the
+system. An owner's own launcher can replace it: an absolute executable path in
+the host environment variable `SMOOTHCAST_LINK_SANDBOX`. That launcher must enforce the local owner's egress and filesystem policy:
 deny internal/private/link-local destinations (including DNS rebinding),
 expose only the job staging directory and required read-only runtime,
 enforce a hard disk quota, and kill the entire descendant process tree.
@@ -364,8 +365,8 @@ It receives the executable and individual arguments, never a shell command.
 launcher's OS-level restrictions. Install optional engines with the platform setup's `--link-tools` flag.
 Use `smoothcast --link-check` for bounded local diagnostics. Preferences
 shows missing prerequisites without starting a worker.
-Automatic cross-platform sandbox setup and
-real-provider qualification are outstanding; unavailable workers are shown as
+macOS and Windows source installs have no launcher of their own yet, and qualification with real
+providers is outstanding; unavailable workers are shown as
 unavailable instead of silently attempting unrestricted downloads.
 
 When the host allows a link kind but its worker is not qualified, a submitted

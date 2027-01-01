@@ -14,6 +14,7 @@ import re
 import shlex
 import shutil
 import stat
+import subprocess
 import sys
 
 import frozen_runtime
@@ -77,9 +78,22 @@ def interpreter() -> str:
     return str(real) if trusted else ""
 
 
+def packaged_launcher() -> str:
+    """The Windows package's own launcher program, which needs no Python; else empty (#10727)."""
+    if sys.platform != "win32" or not frozen_runtime.is_frozen():
+        return ""
+    program = frozen_runtime.install_root() / "link-sandbox.exe"
+    return str(program) if program.is_file() else ""
+
+
+def magnets_unsupported() -> str:
+    """Name of a system whose bundled launcher, if any, cannot do BitTorrent, or empty on Linux."""
+    return unsupported_platform() or ("Windows" if packaged_launcher() else "")
+
+
 def unsupported_platform() -> str:
     """Name of a system with no bundled launcher at all, or empty on Linux."""
-    if sys.platform.startswith("linux"):
+    if sys.platform.startswith("linux") or packaged_launcher():
         return ""
     if sys.platform.startswith(("win", "cygwin")):
         return "Windows"
@@ -172,6 +186,8 @@ def default_launcher() -> str:
     Reads files only. Callers that promise to run nothing else, such as
     ``--link-check --tools-only``, reach this; setup is what tests the system.
     """
+    if program := packaged_launcher():
+        return program
     path = wrapper_path()
     peer = _peer_selected(path)
     if _missing_part(peer=peer):
@@ -193,9 +209,11 @@ def unsupported_reason(*, peer=False) -> str:
 
 def _missing_part(*, peer=False, block="") -> str:
     """The first thing this computer lacks, from file facts alone."""
-    platform = unsupported_platform()
+    platform = magnets_unsupported() if peer else unsupported_platform()
     if platform:
         return f"magnet search and downloads are not available in SmoothCast for {platform} yet"
+    if packaged_launcher():
+        return ""
     python = interpreter()
     if peer:
         if os.geteuid() == 0:
@@ -233,6 +251,14 @@ def install(*, peer=None) -> tuple[bool, str]:
     reason = unsupported_reason(peer=peer)
     if reason:
         return False, reason
+    if program := packaged_launcher():
+        try:
+            done = subprocess.run([program, "--prepare"], stdin=subprocess.DEVNULL, capture_output=True, timeout=150,
+                                  check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return False, f"could not prepare the launcher: {type(exc).__name__}"
+        return (not done.returncode, program if not done.returncode else
+                "could not prepare the launcher: " + done.stderr.decode("utf-8", "replace").strip()[-300:])
     try:
         # Preserve the qualification receipt across unchanged room restarts.
         body = _wrapper_body(peer=peer)

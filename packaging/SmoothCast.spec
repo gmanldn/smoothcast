@@ -7,7 +7,9 @@ Build separately on each OS with a supported native CPython interpreter.
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from importlib.metadata import requires, version
+
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).resolve().parent
 ICON_ROOT = ROOT / "build" / "pyinstaller" / "icons"
@@ -30,6 +32,47 @@ SANDBOX = [
 
 catt_datas, catt_binaries, catt_modules = collect_all("catt")
 ytdlp_datas, ytdlp_binaries, ytdlp_modules = collect_all("yt_dlp")
+
+# The isolated link worker starts yt-dlp as a program of its own (src/link_acquisition.py). Linux and
+# Windows only: macOS has no worker to run it. It has a small archive of its own, so it starts fast.
+YTDLP = []
+if sys.platform.startswith(("linux", "win32")):
+    from packaging.requirements import Requirement
+
+    solver_pin = next(Requirement(line) for line in requires("yt-dlp") if line.startswith("yt-dlp-ejs"))
+    if not solver_pin.specifier.contains(version("yt-dlp-ejs")):
+        raise RuntimeError(f"yt-dlp {version('yt-dlp')} ignores any solver but {solver_pin}")
+    ytdlp = Analysis(
+        [str(ROOT / "packaging" / "ytdlp_entry.py")],
+        datas=[*collect_data_files("yt_dlp_ejs"), *copy_metadata("yt-dlp"), *copy_metadata("yt-dlp-ejs")],
+        hiddenimports=ytdlp_modules + collect_submodules("yt_dlp_ejs"),
+        # Nothing here writes tags, draws or casts.
+        excludes=["gi", "mutagen", "PIL", "psutil", "catt", "pychromecast", "tkinter"],
+        noarchive=False,
+    )
+    ytdlp_exe = EXE(
+        PYZ(ytdlp.pure), ytdlp.scripts, [], exclude_binaries=True, name="yt-dlp",
+        console=True, strip=False, upx=False,
+    )
+    if Path(ytdlp_exe.name).stat().st_size > 15 << 20:
+        raise RuntimeError("yt-dlp is too large for the isolation check (src/link_sandbox_probe.py)")
+    YTDLP = [ytdlp_exe, ytdlp.binaries, ytdlp.datas]
+
+# Windows has no system Python to run a launcher, nor a JavaScript program for yt-dlp (#10727).
+if sys.platform == "win32":
+    sandbox = Analysis(
+        [str(ROOT / "scripts" / "link_sandbox_windows.py")],
+        pathex=[str(ROOT / "src"), str(ROOT / "scripts")],
+        excludes=["gi", "PIL", "psutil", "catt", "pychromecast", "tkinter", "yt_dlp"],
+        noarchive=False,
+    )
+    YTDLP += [
+        EXE(PYZ(sandbox.pure), sandbox.scripts, [], exclude_binaries=True, name="link-sandbox",
+            console=True, strip=False, upx=False),
+        sandbox.binaries, sandbox.datas,
+        [("qjs.exe", str(ROOT / "build" / "quickjs" / "qjs.exe"), "EXECUTABLE"),
+         ("legal/QuickJS-LICENSE.txt", str(ROOT / "build" / "quickjs" / "LICENSE"), "DATA")],
+    ]
 
 a = Analysis(
     [str(ROOT / "src" / "frozen_entry.py")],
@@ -82,7 +125,7 @@ console_exe = EXE(
     strip=False, upx=False,
 )
 bundle = COLLECT(
-    exe, console_exe, a.binaries, a.datas,
+    exe, console_exe, a.binaries, a.datas, *YTDLP,
     strip=False, upx=False, name="SmoothCast",
 )
 if sys.platform == "darwin":

@@ -143,8 +143,17 @@ settings and the user's site folder. The launcher policy and the isolation test
 are the same as for a source install. A new package, or a change to any of these
 files or to the system Python, needs a new qualification.
 
+The package carries `yt-dlp` as a program of its own, `/usr/lib/smoothcast/yt-dlp`, with the
+matching `yt-dlp-ejs` scripts. The packaged app uses only that copy, never one from `PATH`. It
+is separate because the qualification refuses a program over 16 MiB. YouTube's own script also
+needs a JavaScript runtime: the app names the system's `/usr/bin/qjs` (QuickJS) to `yt-dlp`, which
+starts it inside the same sandbox. Ubuntu 24.04's QuickJS is too old for that. Without one,
+YouTube offers fewer formats. YouTube search and links need no setup: the app installs and
+tests its launcher when the room starts. `scripts/ci/packaged_youtube.py` checks that with a
+freshly installed package and a local stand-in for YouTube.
+
 The tools are `Recommends`: `sudo apt install ./<file>.deb` installs them, and
-casting still installs with `--no-install-recommends`. Nothing is switched on:
+casting still installs with `--no-install-recommends`. For magnet downloads
 the host still presses **Set up BitTorrent worker (Linux)** in Settings →
 Maintenance.
 
@@ -153,7 +162,7 @@ Maintenance.
 Ubuntu sets `kernel.apparmor_restrict_unprivileged_userns=1`, which blocks the isolation the
 launchers need. The Ubuntu packages carry a small helper that works with that setting on.
 
-| | Magnet search | Magnet downloads | YouTube (needs `yt-dlp`) |
+| | Magnet search | Magnet downloads | YouTube |
 | --- | --- | --- | --- |
 | 26.04, `.deb` | yes | yes | only while the peer launcher is not set up |
 | 24.04, `.deb` | yes | yes | no |
@@ -175,8 +184,31 @@ also needs a controlled swarm download into Up Next and a working cast, and it t
 rights away for a moment: the app must then give exactly this refusal. A refusal
 alone never passes, here or in the release gate (`scripts/ci/ubuntu_link_evidence.py`).
 
-Windows and macOS have no bundled launcher, so magnet search and downloads are
-not available there yet.
+macOS has no bundled launcher, so magnet search and downloads are not available there
+yet. Windows has one for YouTube only, in the installed package:
+
+### Windows package (#10727)
+
+`link-sandbox.exe` (`scripts/link_sandbox_windows.py`) needs no administrator rights, no Python and
+no setup. Each run gets:
+- an AppContainer of its own, without any network capability;
+- a job that ends with the launcher, and that a child process cannot leave;
+- a token in which the user's own identity counts for refusals only, so the user's files and
+  settings are refused, and other programs as well;
+- read access to this app's folder, and write access to the staging folder only. The folder that
+  Windows makes for a container is closed;
+- a named pipe as its only way out. The launcher answers it with the policy of
+  `src/link_egress.py`, and only for processes of this job.
+
+The first setup gives the worker, and the ordinary users of this computer, permission to read the
+app's folder. That permission stays until SmoothCast is removed.
+
+It runs only the package's own `yt-dlp.exe` and `ffprobe.exe`. FFmpeg and QuickJS run as children of
+`yt-dlp`, so inside the same container. The app stops a job that fills the disk, as on Linux. Each
+program sees the system's own read-only folders and settings, like any program on Windows.
+
+Hosted proof: `.github/workflows/packaged-youtube-windows.yml` runs `scripts/ci/windows_link_check.py`.
+Magnets, and Windows installs from source, have no launcher.
 
 ## Ubuntu launcher design and threat review (#10498)
 

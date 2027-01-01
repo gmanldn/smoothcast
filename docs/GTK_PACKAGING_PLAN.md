@@ -69,6 +69,7 @@ environments, which cannot be verified here.
 | File | Anchors | Change when GTK goes | Instead |
 |---|---|---|---|
 | `.github/workflows/package.yml` | `mingw-w64-ucrt-x86_64-python-psutil`, `mingw-w64-ucrt-x86_64-ffmpeg`, `msystem: UCRT64`, `--_smoothcast-package-check` | DONE in source: removed GTK-specific packages; retain UCRT64 system-site venv for ABI-matched binaries | native Windows MSI qualification pending; interpreter migration separate |
+| `.github/workflows/packaged-youtube-windows.yml` | `mingw-w64-ucrt-x86_64-python-psutil`, `msystem: UCRT64` | DONE: never had GTK packages; the same UCRT64 system-site venv for ABI-matched binaries as `package.yml` | nothing to change |
 | `scripts/build_windows_msi.py` | `MSYS2 UCRT64 Python that can import PyInstaller`, `a 64-bit (UCRT64) Python is required` | DONE in source: no GTK requirement | retain UCRT64 toolchain until separately qualified |
 | `packaging/windows/Product.wxs` | `Python and PyInstaller runtime floor` | DONE: comment reflects web-only payload | no change to installer payload or Windows version condition |
 | `setup/bootstrap.py` | `WINDOWS_PACKAGES`, `download_verified_msys2`, `PYGI_DLL_PATH`, `MAX_MSYS2_DOWNLOAD_BYTES` | DONE in source: no GTK packages, scrub stale typelib/DLL variables; MSYS2 retained for existing runtime | Native Windows qualification and interpreter migration separate |
