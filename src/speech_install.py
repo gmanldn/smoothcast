@@ -39,7 +39,7 @@ def _package_present() -> bool:
     if importlib.util.find_spec("faster_whisper") is None:
         return False
     try:
-        return importlib.metadata.distribution("faster-whisper").read_text("RECORD") is not None
+        return importlib.metadata.distribution("faster-whisper").files is not None  # None without its record
     except importlib.metadata.PackageNotFoundError:
         return False
 

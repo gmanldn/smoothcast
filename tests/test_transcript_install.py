@@ -162,14 +162,20 @@ def test_models_that_do_not_arrive_do_not_condemn_the_program(engine):
     ((), False), (("faster_whisper/__init__.py",), False),
     (("faster_whisper/__init__.py", "faster_whisper-1.2.0.dist-info/METADATA"), False),
     (("faster_whisper/__init__.py", "faster_whisper-1.2.0.dist-info/METADATA", "faster_whisper-1.2.0.dist-info/RECORD"), True)])
-def test_a_half_written_package_does_not_count_as_installed(tmp_path, files, present):
+def test_a_half_written_package_does_not_count_as_installed(tmp_path, files, present, record="faster_whisper/__init__.py,,\n"):
     for name in files:
         (tmp_path / name).parent.mkdir(exist_ok=True)
-        (tmp_path / name).write_text("Metadata-Version: 2.1\nName: faster-whisper\nVersion: 1.2.0\n" if "METADATA" in name else "")
+        (tmp_path / name).write_text("Metadata-Version: 2.1\nName: faster-whisper\nVersion: 1.2.0\n" if "METADATA" in name else record if "RECORD" in name else "")
     source = f"import sys; sys.path[:0] = [{str(tmp_path)!r}, {str(Path(speech_install.__file__).parent)!r}]\n"
     done = subprocess.run([sys.executable, "-c", source + "import speech_install; print(speech_install._package_present())"],
                           capture_output=True, text=True, timeout=60, check=True)
     assert done.stdout.strip() == str(present)
+
+
+def test_a_package_whose_record_was_begun_and_not_written_does_not_count_either(tmp_path):
+    whole = ("faster_whisper/__init__.py", "faster_whisper-1.2.0.dist-info/METADATA", "faster_whisper-1.2.0.dist-info/RECORD")
+    test_a_half_written_package_does_not_count_as_installed(tmp_path, whole, False, record="")
+    assert (tmp_path / whole[2]).is_file()
 
 
 def test_a_full_disk_is_said_before_anything_is_fetched(engine, monkeypatch):
