@@ -91,16 +91,20 @@ class Kept:
                         self._written[text.serial, text.film] = self._state(text), time.monotonic()
                         transcript_track.add(text)
                 self._looked.add(film)
-            while True:
-                with self._lock:
-                    if not (self.on() and (changed := self._changed())):
-                        self._working = False
-                        return
-                for text in changed:
-                    self.save(text)
-        except BaseException:
+            while self._write_changed():
+                pass
+        except BaseException:  # noqa: BLE001 - whatever it was, the next look may try again; raised on unchanged
             self._working = False
             raise
+
+    def _write_changed(self) -> bool:
+        """False when nothing was left to write, decided under the lock: what changes later is the next look's."""
+        with self._lock:
+            changed = self._changed() if self.on() else []
+            self._working = bool(changed)
+        for text in changed:
+            self.save(text)
+        return bool(changed)
 
     # -- files ----------------------------------------------------------------------
 

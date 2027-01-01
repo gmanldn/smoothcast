@@ -200,6 +200,7 @@ def test_what_was_cancelled_does_not_stay_on_the_disk(room, home):
     settle(lambda: texts(home))
     room.reader.cancel(film)
     settle(lambda: texts(home) == [])
+    assert room.reader.view(film)["total"] == 0 and not room.waiting.exists()
 
 
 def test_a_full_disk_does_not_stop_the_reading_and_the_page_is_told(room, home, monkeypatch):
@@ -285,7 +286,8 @@ def test_the_text_of_a_sent_file_goes_with_it(room, home, while_running):
     else:
         room.again()
         room.reader.restore(room.films)
-    settle(lambda: [row["cues"][0]["text"] for row in texts(home)] == ["of the host"])
+    settle(lambda: len(texts(home)) == 1)
+    assert texts(home)[0]["cues"][0]["text"] == "of the host"
 
 
 @pytest.mark.parametrize("limit", ["MOST", "ROOM"])
@@ -298,7 +300,8 @@ def test_the_oldest_go_when_there_are_too_many(room, home, monkeypatch, limit):
             os.utime(path, (path.stat().st_mtime - 100,) * 2)
     monkeypatch.setattr(transcript_kept, limit, 2 if limit == "MOST" else 2 * max(path.stat().st_size for path in home.glob("*.json")) + 9)
     transcript_track.correct(transcript_track.find(room.films[0]).session, 0, "film 0!")
-    settle(lambda: room.reader.keep(room.films) or sorted(row["cues"][0]["text"] for row in texts(home)) == ["film 0!", "film 2"])
+    settle(lambda: room.reader.keep(room.films) or len(texts(home)) == 2)
+    assert sorted(row["cues"][0]["text"] for row in texts(home)) == ["film 0!", "film 2"]
 
 
 def test_the_child_reads_only_what_comes_after_the_part_already_read(monkeypatch):
