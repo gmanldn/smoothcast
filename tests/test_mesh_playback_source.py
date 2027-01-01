@@ -603,15 +603,77 @@ def test_a_silent_holder_is_replaced_within_the_read_that_met_the_silence(monkey
     assert source._origin == "b" and now[0] - 100.0 <= 6.0 and said == []
 
 
-def test_a_silent_only_holder_is_reported_lost_within_the_crash_budget(monkeypatch):
+def test_a_silent_only_holder_gets_three_full_reads_before_it_is_lost(monkeypatch):
     _, source, now, _ = silent_swarm(monkeypatch, "a")
     said = []
     source.on_lost = said.append
-    while not said:
+    for waited in (5.0, 10.0, 15.0):
+        assert said == []
         with pytest.raises(Stalled):
             source.read(BLOCK_BYTES, 1, wait=20.0)
-        assert now[0] - 100.0 <= 6.0      # the 10 s budget also covers the block in hand and a reconnect
+        assert now[0] - 100.0 == waited
     assert len(said) == 1
+
+
+def test_a_copy_that_appears_during_the_silence_is_used(monkeypatch):
+    swarm, source, _, _ = silent_swarm(monkeypatch, "a")
+    said = []
+    source.on_lost = said.append
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1, wait=20.0)
+    swarm.origins.append("b")
+    assert source.read(BLOCK_BYTES, 1, wait=20.0) == b"x"
+    assert source._origin == "b" and said == []
+
+
+def unlisted_after_silence(monkeypatch, event):
+    """Peer a falls silent, then leaves the mesh list; `event(swarm)` runs 2 s into the wait."""
+    swarm, source, now, original = silent_swarm(monkeypatch, "a")
+    said, began = [], []
+    source.on_lost = said.append
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1, wait=20.0)
+    address = swarm.peers.pop("a")
+    swarm.peers["a"] = None
+
+    def wait(seconds):
+        began.append(seconds)
+        now[0] += seconds
+        if len(began) == 4:
+            monkeypatch.setattr(swarm, "_open", original)
+            event(swarm, source, address)
+
+    monkeypatch.setattr(source._retired, "wait", wait)
+    return swarm, source, now, said
+
+
+def test_a_silent_holder_that_left_the_list_is_read_again_when_it_returns(monkeypatch):
+    _, source, _, said = unlisted_after_silence(
+        monkeypatch, lambda swarm, source, address: swarm.peers.update(a=address))
+    assert source.read(BLOCK_BYTES, 1, wait=20.0) == b"x"
+    assert source._origin == "a" and said == [] and source._silence == 0
+
+
+def test_another_copy_is_used_while_a_silent_holder_is_off_the_list(monkeypatch):
+    _, source, _, said = unlisted_after_silence(
+        monkeypatch, lambda swarm, source, address: swarm.origins.append("b"))
+    assert source.read(BLOCK_BYTES, 1, wait=20.0) == b"x"
+    assert source._origin == "b" and said == []
+
+
+def test_a_silent_holder_that_never_returns_to_the_list_is_lost_in_the_same_time(monkeypatch):
+    _, source, now, said = unlisted_after_silence(monkeypatch, lambda *_: None)
+    with pytest.raises(Superseded):
+        source.read(BLOCK_BYTES, 1, wait=20.0)
+    assert now[0] - 100.0 == 15.0 and len(said) == 1
+
+
+def test_stopping_ends_the_wait_for_a_silent_holder(monkeypatch):
+    _, source, now, said = unlisted_after_silence(
+        monkeypatch, lambda swarm, source, address: source.cancel())
+    with pytest.raises(Cancelled):
+        source.read(BLOCK_BYTES, 1, wait=20.0)
+    assert now[0] - 100.0 <= 7.5 and said == []
 
 
 def test_one_silent_read_from_the_only_holder_is_not_a_loss(monkeypatch):

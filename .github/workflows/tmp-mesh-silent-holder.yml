@@ -1,0 +1,62 @@
+# Temporary: focused evidence for #8065 on its own branch. Removed before review.
+name: Temporary mesh silent holder
+on:
+  push:
+    branches: ['sc/issue-8065-*']
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: |
+          python scripts/ci/ensure_ffmpeg.py
+          command -v ffmpeg
+          command -v ffprobe
+          python -m pip install -e . 'pytest>=8,<10' 'hypothesis>=6,<7' 'ruff==0.16.9' 'mypy==2.3.1' 'PyYAML>=6,<7'
+      - name: Ruff and mypy
+        if: always()
+        run: ruff check src scripts setup tests smoothcast setup.py && mypy
+      - name: Static ratchets
+        if: always()
+        run: |
+          git fetch --quiet --no-tags --depth=1 origin 501a86e9a188d0532dc074b8b4fb3ce8bcd77d8f || git fetch --quiet --unshallow --no-tags origin develop
+          python scripts/ci/weak_test_delta.py --base "$(git rev-parse 501a86e9a)" --head "$(git rev-parse HEAD)"
+          python -m pip install 'setuptools>=77'
+          python scripts/ci/sync_pyproject.py --check
+          python -m pytest -q -p no:cacheprovider $(grep -v '^[[:space:]]*#' tests/static_ratchets.txt | grep -v '^[[:space:]]*$')
+      - name: Fast contracts
+        if: always()
+        run: >-
+          python -m pytest -q -rs -p no:cacheprovider tests/test_mesh_playback_source.py
+          tests/test_ring1_cast_load_identity.py tests/test_mesh_receiver_lifetime.py
+          tests/test_mesh_cast_routing.py tests/test_import_cycles.py
+          tests/test_module_import_graph.py tests/test_mesh_cluster_waiting.py
+          tests/test_actions_sha_pinning.py tests/test_core_purity.py
+          tests/test_mesh_basics_contract.py tests/test_scoreboard.py tests/test_vision_status.py tests/test_broad_except_ratchet.py tests/test_fixed_sleep_ratchet.py tests/test_subprocess_timeout_ratchet.py tests/test_outbound_connection_ratchet.py tests/test_skip_ratchet.py tests/test_vision_budgets.py tests/test_pr_ratchets.py tests/test_fast_ratchets.py tests/test_fast_gate_contract.py
+      - name: Whole daemons, real FFmpeg
+        if: always()
+        env:
+          SC_MESH_SEED: ${{ matrix.seed }}
+        run: |
+          python -m pytest -v -rsP -p no:cacheprovider tests/test_mesh_play_end_to_end.py --junitxml=e2e.xml
+      - name: Nothing was skipped
+        if: always()
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          cases = list(ET.parse("e2e.xml").iter("testcase"))
+          skipped = [c.get("name") for c in cases if c.find("skipped") is not None]
+          assert cases and not skipped, (len(cases), skipped)
+          print(len(cases), "cases, none skipped")
+          PY

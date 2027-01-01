@@ -286,13 +286,17 @@ class Cluster:
         self.nodes[node].proc.send_signal(signal.SIGSTOP)
         self._frozen.add(node)
 
+    def thaw(self, node: int) -> None:
+        """The silent node carries on from where it stopped, as after sleep."""
+        self._frozen.discard(node)
+        self.nodes[node].proc.send_signal(signal.SIGCONT)
+
     def stop(self, node: int) -> None:
         """A clean stop: the daemon says goodbye."""
         proc = self.nodes[node].proc
         if proc is not None and proc.poll() is None:
             if node in self._frozen:
-                self._frozen.discard(node)
-                proc.send_signal(signal.SIGCONT)
+                self.thaw(node)
             proc.terminate()
             proc.wait(30)
 

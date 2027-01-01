@@ -32,6 +32,7 @@ SECONDS = 120
 LOSS_WITHIN_S = 10.0            # data/mesh_basics.yml: loss, after a crash
 SEGMENT_S = 2.0                 # streamer.HLS_SEGMENT_SECONDS
 NS_MEDIA = "urn:x-cast:com.google.cast.media"
+SILENT_LOSS_WITHIN_S = 22.0     # an only holder that may yet answer: three full reads and a reconnect
 STALL_AT = 1024 * 1024          # above a playback block (256 KiB), so only the whole copy is held
 
 
@@ -143,14 +144,14 @@ def stop(cluster, reading: tuple[int, str]) -> None:
     released(cluster, reading)
 
 
-def lost(cluster, since: float) -> dict:
+def lost(cluster, since: float, within: float = LOSS_WITHIN_S) -> dict:
     """Within the budget: idle, in words that name B, with the TV idle too."""
     said = "smoothcast-computer-b stopped answering, so playback ended. " \
            "Check that it is on and connected, then try again."
     room = mesh_cluster.wait_for(lambda: (now := state(cluster))["last_error"] and now,
-                                 "the loss was never reported", LOSS_WITHIN_S)
+                                 "the loss was never reported", within)
     took = time.monotonic() - since
-    assert room["last_error"] == said and took <= LOSS_WITHIN_S, (room["last_error"], took)
+    assert room["last_error"] == said and took <= within, (room["last_error"], took)
     assert room["state"] == "IDLE" and room["active"] is False
     mesh_cluster.wait_for(lambda: cluster.nodes[0].receiver._media_state == "IDLE", "the TV kept playing", 10)
     for _ in range(8):          # and it stays so while the house copy keeps retrying
@@ -199,9 +200,33 @@ def test_a_silent_only_holder_stops_with_a_plain_message(film, how):
         start(cluster, film)
         playing(cluster, cast(cluster))
         reading = decoder(cluster)
-        lost(cluster, silence(cluster, 1, how))
+        lost(cluster, silence(cluster, 1, how), SILENT_LOSS_WITHIN_S)
         released(cluster, reading)
         assert loads(cluster) == 1
+
+
+@pytest.mark.parametrize("how", ["frozen", "listed"])
+def test_an_only_holder_that_answers_after_ten_seconds_keeps_the_film(film, how):
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        playing(cluster, cast(cluster))
+        reading = decoder(cluster)
+        gone, count, back = silence(cluster, 1, how), len(segments(cluster)), None
+        while time.monotonic() < gone + 30:
+            if back is None and time.monotonic() >= gone + 10:
+                if how == "frozen":
+                    cluster.thaw(1)
+                else:
+                    cluster.proxy.stall((0, 1), STALL_AT)
+                back, carried = time.monotonic(), served(cluster, 1)
+            now = state(cluster)
+            assert now["last_error"] == "" and now["active"], (time.monotonic() - gone, now, why(cluster))
+        after = [when for when, _played in segments(cluster)[count:] if when > back]
+        assert len(after) >= 5, after
+        print(f"{how}: silent for {back - gone:.2f} s, film moving again {after[0] - back:.2f} s later")
+        assert served(cluster, 1) > carried
+        assert loads(cluster) == 1 and decoder(cluster) == reading, "playback was started again"
+        stop(cluster, reading)
 
 
 @pytest.mark.parametrize("how", ["killed", "frozen", "listed"])
