@@ -102,8 +102,9 @@ def test_only_a_fast_preview_uses_one_decoder_thread(tmp_path, fast):
 
     with mock.patch.object(screenshot.subprocess, "run", fake_run):
         screenshot.preview_frame(movie, 61.5, fast=fast)
-    before_input = ran[0][:ran[0].index("-i")]
-    assert ("-threads" in before_input) is fast
+    assert ("-threads" in ran[0]) is fast
+    if fast:  # before the input, so that it limits the decoder
+        assert ran[0].index("-threads") < ran[0].index("-i")
 
 
 
