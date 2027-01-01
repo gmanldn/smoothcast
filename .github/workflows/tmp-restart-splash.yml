@@ -1,0 +1,49 @@
+# Temporary: focused evidence for #8352 on its own branch. Removed before review.
+name: Temporary restart splash
+on:
+  push:
+    branches: ['sc/issue-8352-*']
+permissions:
+  contents: read
+jobs:
+  focused:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [develop, branch, with-10784]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SMOOTHCAST_BROWSER_SMOKE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Choose the code
+        run: |
+          git config user.name ci && git config user.email ci@example.invalid
+          if [ "${{ matrix.side }}" = develop ]; then git checkout -q "$(git merge-base HEAD origin/develop)"; fi
+          if [ "${{ matrix.side }}" = with-10784 ]; then git merge -q --no-edit origin/sc/issue-10652-5ffc637ccd; fi
+          git log -1 --oneline
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: |
+          python -m pip install -e . 'pytest>=8,<10' 'hypothesis>=6,<7' playwright pillow 'ruff==0.16.9'
+          python -m playwright install --with-deps chromium
+          python scripts/ci/ensure_ffmpeg.py || sudo apt-get install -y -q ffmpeg
+      - name: The layout test five times
+        if: always()
+        run: |
+          set +e
+          T=tests/test_portal_live_first_paint.py::test_browser_live_renders_snapshot_then_reconciles_without_layout_shift
+          for round in 1 2 3 4 5; do python -m pytest -q -rA -p no:cacheprovider $T 2>&1 | grep -E "^(PASSED|FAILED|SKIPPED)"; done
+          true
+      - name: Restarts
+        if: always() && matrix.side != 'develop'
+        run: python -m pytest -v -rA -p no:cacheprovider tests/test_major_browser_journeys_restart_splash.py
+      - name: Updates and page script
+        if: always() && matrix.side != 'develop'
+        run: |
+          ruff check src tests
+          python -m pytest -q -rs -p no:cacheprovider tests/test_portal_silent_roll.py tests/test_room_events_client.py tests/test_major_browser_journeys_update.py tests/test_major_browser_journeys_update_reload.py tests/test_major_browser_journeys_update_search.py tests/test_major_browser_journeys_find_refresh.py

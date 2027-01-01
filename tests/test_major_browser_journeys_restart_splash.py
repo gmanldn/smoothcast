@@ -178,6 +178,33 @@ def test_a_change_to_the_pane_on_screen_arrives_by_itself(tmp_path):
         assert visit.page.locator("#videoPanel").get_by_text("New in this version").count() == 1
 
 
+def test_a_change_to_the_pane_on_screen_waits_for_a_link_that_was_not_sent(tmp_path):
+    link = "https://example.invalid/not-sent-yet"
+    with _visit(tmp_path, "homePanel") as visit:
+        visit.page.locator("#liveLinkInput").fill(link)
+        visit.restart("shared")
+        button = visit.page.locator("#updateBtn").filter(has_text="Refresh pending")
+        button.wait_for(timeout=45000)
+        visit.hold(5)
+        assert visit.page.evaluate("window.sameDocument === true"), "the page reloaded over an unsent link"
+        assert visit.page.locator("#liveLinkInput").input_value() == link
+        _nothing_covered(visit.frames())
+        visit.page.locator("#liveLinkInput").fill("")
+        visit.live_again(new_build=True)
+        assert not [f for f in visit.frames() if f["login"]], visit.frames()
+
+
+def test_a_change_to_the_pane_on_screen_keeps_the_words_being_typed(tmp_path):
+    with _visit(tmp_path, "findPanel") as visit:
+        _type_in_find(visit.page)
+        visit.restart("shared")
+        visit.live_again(new_build=True)
+        frames = visit.frames()
+        print("painted:", frames)
+        assert not [f for f in frames if f["login"]], frames
+        assert visit.page.url.endswith("#findPanel") and visit.page.locator("#findInput").input_value() == WORDS
+
+
 @pytest.mark.parametrize("change", ["none", "audio"])
 def test_a_press_while_the_service_is_away_says_so_and_is_never_sent_later(tmp_path, change):
     with _visit(tmp_path, "homePanel") as visit:
