@@ -20,7 +20,7 @@ from test_portal import PortalRig, decode, login
 NODE = pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 
 HARNESS = r"""
-const assert=require("node:assert/strict");
+const see=value=>console.log(JSON.stringify(value));
 let now=0,timers=[],csrf="room",stalePage=false;
 Date.now=()=>now;
 globalThis.setTimeout=(fn,ms=0)=>{const id={fn,at:now+ms};timers.push(id);return id};
@@ -46,142 +46,168 @@ for(const name of states){
 }
 const type=(text,extra={})=>{input.value=text;input.dispatchEvent({type:"input",...extra})};
 const smartFind=()=>{input.dispatchEvent(new Event("sc-find-submit"));input.dispatchEvent(new Event("sc-find-external"))};
-const both=q=>["magnet:"+q,"youtube:"+q];
 """
 
 
-def _node(checks: str) -> None:
+def _node(steps: str) -> list:
+    """Run ``steps`` against the served script; return every value they pass to ``see``, in order."""
     from portal_find_online_js import JS
 
-    result = subprocess.run(["node", "-"], input=HARNESS + JS + WIRES + "(async()=>{" + checks
+    result = subprocess.run(["node", "-"], input=HARNESS + JS + WIRES + "(async()=>{" + steps
                             + "})().catch(e=>{console.error(e);process.exitCode=1});",
                             text=True, capture_output=True, timeout=30)
     assert result.returncode == 0, result.stderr
+    return [json.loads(shown) for shown in result.stdout.splitlines()]
+
+
+def _both(words: str) -> list[str]:
+    return [f"magnet:{words}", f"youtube:{words}"]
 
 
 @NODE
 def test_a_pause_in_typing_sends_only_the_finished_words_once():
-    _node("""
-type("the");pass(600);type("the mat");pass(600);type("the matrix");pass(900);
-assert.deepEqual(sent,[]);assert.equal(line.textContent,"Searching online in a moment…");
-pass(200);assert.deepEqual(sent,both("the matrix"));
-pass(60000);type("the matrix ");pass(5000);type("the matrix");pass(5000);
-assert.deepEqual(sent,both("the matrix"),"the same words are not sent again");
-type("the matrix 2");pass(1100);assert.deepEqual(sent.slice(2),both("the matrix 2"));
+    typing, waiting, paused, same_words, changed = _node("""
+type("the");pass(600);type("the mat");pass(600);type("the matrix");pass(900);see(sent);see(line.textContent);
+pass(200);see(sent);
+pass(60000);type("the matrix ");pass(5000);type("the matrix");pass(5000);see(sent);
+type("the matrix 2");pass(1100);see(sent);
 """)
+    assert typing == [] and waiting == "Searching online in a moment…"
+    assert paused == _both("the matrix")
+    assert same_words == _both("the matrix"), "the same words are not sent again"
+    assert changed == _both("the matrix") + _both("the matrix 2")
 
 
 @NODE
 def test_smartfind_is_immediate_and_joins_a_search_already_running():
-    _node("""
-type("the matrix");smartFind();assert.deepEqual(sent,both("the matrix"));
-pass(5000);smartFind();assert.equal(sent.length,2,"a running search is not thrown away");
-scFindSource("magnet","done",3);scFindSource("youtube","done",0);
-smartFind();assert.equal(sent.length,4,"a finished one is refreshed");
+    at_once, pressed_again, refreshed = _node("""
+type("the matrix");smartFind();see(sent);
+pass(5000);smartFind();see(sent);
+scFindSource("magnet","done",3);scFindSource("youtube","done",0);smartFind();see(sent);
 """)
+    assert at_once == _both("the matrix")
+    assert pressed_again == _both("the matrix"), "a running search is not thrown away"
+    assert refreshed == _both("the matrix") * 2, "a finished one is refreshed"
 
 
 @NODE
 @pytest.mark.parametrize("text", [
     "ab", "artist:local", "https://example.invalid/private", "magnet:?xt=urn:btih:example",
     "www.example.invalid", "example.invalid/watch?v=1", "look at example.invalid/abc",
-    "name@example.invalid", "/home/someone/film.mkv", "\\\\\\\\nas\\\\films\\\\a.mkv", "a" * 40,
+    "name@example.invalid", "/home/someone/film.mkv", r"\\nas\films\a.mkv", "a" * 40,
 ], ids=["short", "filter", "link", "magnet", "www", "bare-link", "link-in-words", "mail", "path", "share", "hash"])
 def test_links_paths_and_filters_are_never_sent_by_themselves(text):
-    _node(f'type("{text}");pass(9000);assert.deepEqual(sent,[]);')
+    # A title typed afterwards is sent, so silence was the rule at work and not a script that stopped.
+    typed, sent, later = _node(f"type({json.dumps(text)});pass(9000);see(input.value);see(sent);"
+                               'type("the matrix");pass(1100);see(sent);')
+    assert typed == text
+    assert sent == []
+    assert later == _both("the matrix")
 
 
 @NODE
 @pytest.mark.parametrize("text", ["AC/DC", "Face/Off", "Mission: Impossible", "1917", "Se7en", "S.W.A.T. 2"])
 def test_titles_that_look_unusual_are_searched(text):
-    _node(f"type({json.dumps(text)});pass(1100);assert.deepEqual(sent,both({json.dumps(text)}));")
+    assert _node(f"type({json.dumps(text)});pass(1100);see(sent);") == [_both(text)]
 
 
 @NODE
 def test_a_word_being_composed_waits_until_it_is_finished():
-    _node("""
-input.dispatchEvent({type:"compositionstart"});type("まとり",{isComposing:true});pass(5000);assert.deepEqual(sent,[]);
+    composing, finished = _node("""
+input.dispatchEvent({type:"compositionstart"});type("まとり",{isComposing:true});pass(5000);see(sent);
 input.value="マトリックス";input.dispatchEvent({type:"input",isComposing:true});input.dispatchEvent({type:"compositionend"});
-pass(1100);assert.deepEqual(sent,both("マトリックス"));
+pass(1100);see(sent);
 """)
+    assert composing == []
+    assert finished == _both("マトリックス")
 
 
 @NODE
 def test_the_host_switch_the_source_pills_and_the_session_are_respected():
-    _node("""
-linkCapabilities.auto_search=false;type("the matrix");pass(9000);assert.deepEqual(sent,[]);
-assert.equal(line.textContent,"Press SmartFind to search online.");
-smartFind();assert.deepEqual(sent,both("the matrix"),"the button still searches");sent.length=0;
-linkCapabilities.auto_search=true;off.add("youtube");type("other film");pass(1100);
-assert.deepEqual(sent,["magnet:other film"]);sent.length=0;
-off.add("magnet");type("third film");pass(9000);assert.deepEqual(sent,[]);
-assert.match(line.textContent,/switched off in this browser/);
-off.clear();csrf="";type("fourth film");pass(9000);assert.deepEqual(sent,[]);
-csrf="room";stalePage=true;type("fifth film");pass(9000);assert.deepEqual(sent,[]);
+    switched_off, hint, button, one_source, no_source, why, signed_out, old_page = _node("""
+const taken=()=>see(sent.splice(0));
+linkCapabilities.auto_search=false;type("the matrix");pass(9000);taken();see(line.textContent);
+smartFind();taken();
+linkCapabilities.auto_search=true;off.add("youtube");type("other film");pass(1100);taken();
+off.add("magnet");type("third film");pass(9000);taken();see(line.textContent);
+off.clear();csrf="";type("fourth film");pass(9000);taken();
+csrf="room";stalePage=true;type("fifth film");pass(9000);taken();
 """)
+    assert switched_off == [] and hint == "Press SmartFind to search online."
+    assert button == _both("the matrix"), "the button still searches"
+    assert one_source == ["magnet:other film"]
+    assert no_source == [] and "switched off in this browser" in why
+    assert signed_out == [] and old_page == []
 
 
 @NODE
 def test_only_words_typed_in_the_box_start_a_search():
-    _node("""
-document.activeElement=null;type("restored words");pass(9000);assert.deepEqual(sent,[]);
-assert.equal(line.textContent,"Press SmartFind to search online.");
-document.activeElement=input;type("the matrix");document.activeElement=null;input.value="";pass(9000);
-assert.deepEqual(sent,[]);
+    restored, hint, cleared, typed = _node("""
+document.activeElement=null;type("restored words");pass(9000);see(sent);see(line.textContent);
+document.activeElement=input;type("the matrix");document.activeElement=null;input.value="";pass(9000);see(sent);
+document.activeElement=input;type("the matrix");pass(1100);see(sent);
 """)
+    assert restored == [] and hint == "Press SmartFind to search online."
+    assert cleared == []
+    assert typed == _both("the matrix")
 
 
 @NODE
 def test_the_line_says_what_is_searched_found_and_still_to_do():
-    _node("""
-type("the matrix");pass(1100);
-assert.equal(line.textContent,"Searching magnets and YouTube…");
-scFindSource("magnet","done",50);
-assert.equal(line.textContent,"Found 50 magnet results. Still searching YouTube…");
-scFindSource("youtube","done",1);
-assert.equal(line.textContent,"Found 50 magnet results and 1 YouTube result.");
-scFindSource("youtube","failed");
-assert.equal(line.textContent,"Found 50 magnet results. Search of YouTube did not finish. Press SmartFind to try again.");
-scFindSource("magnet","done",0);scFindSource("youtube","done",0);
-assert.equal(line.textContent,"Nothing found online. Try another title.");
-type("another");scFindSource("youtube","done",2);
-assert.equal(line.textContent,"Found 2 YouTube results. Press SmartFind to search magnets too.");
-type("");assert.equal(line.hidden,true);
-linkCapabilities={youtube_search:true,auto_search:true};type("no magnets");pass(1100);scFindSource("magnet","failed");
-assert.equal(line.textContent,"Searching YouTube…","a source this computer lacks is not an unfinished search");
+    *lines, hidden, lacking, unavailable, library = _node("""
+const tell=(name,state,count)=>{scFindSource(name,state,count);see(line.textContent)};
+type("the matrix");pass(1100);see(line.textContent);
+tell("magnet","done",50);tell("youtube","done",1);tell("youtube","failed");
+scFindSource("magnet","done",0);tell("youtube","done",0);
+type("another");tell("youtube","done",2);
+type("");see(line.hidden);
+linkCapabilities={youtube_search:true,auto_search:true};type("no magnets");pass(1100);tell("magnet","failed");
 linkCapabilities={auto_search:true};type("no helper");pass(1100);smartFind();scFindSource("magnet","failed");
-scFindSource("youtube","idle");library.textContent=scFindNotInLibrary();
-assert.equal(line.textContent,"Online search is not available on the SmoothCast computer.");
-assert.equal(library.textContent,'No shared library matches "no helper".');
+tell("youtube","idle");library.textContent=scFindNotInLibrary();see(library.textContent);
 """)
+    assert lines == [
+        "Searching magnets and YouTube…",
+        "Found 50 magnet results. Still searching YouTube…",
+        "Found 50 magnet results and 1 YouTube result.",
+        "Found 50 magnet results. Search of YouTube did not finish. Press SmartFind to try again.",
+        "Nothing found online. Try another title.",
+        "Found 2 YouTube results. Press SmartFind to search magnets too.",
+    ]
+    assert hidden is True, "an empty box needs no line"
+    assert lacking == "Searching YouTube…", "a source this computer lacks is not an unfinished search"
+    assert unavailable == "Online search is not available on the SmoothCast computer."
+    assert library == 'No shared library matches "no helper".'
 
 
 @NODE
 def test_no_match_is_said_only_when_nothing_online_is_left():
-    _node("""
-const quiet="Not in your shared libraries.",none='No shared library matches "the matrix".';
-type("the matrix");library.textContent=scFindNotInLibrary();assert.equal(library.textContent,quiet,"not asked yet");
-pass(1100);assert.equal(library.textContent,quiet,"running");
-scFindSource("magnet","done",50);assert.equal(library.textContent,quiet,"has results");
-scFindSource("magnet","done",0);assert.equal(library.textContent,quiet,"YouTube is still running");
-scFindSource("youtube","failed");assert.equal(library.textContent,quiet,"YouTube did not finish");
-scFindSource("youtube","done",0);assert.equal(library.textContent,none);
-library.textContent="3 results";scFindSource("youtube","done",4);
-assert.equal(library.textContent,"3 results","another library message is left alone");
+    *early, over, other = _node("""
+const tell=(name,state,count)=>{scFindSource(name,state,count);see(library.textContent)};
+type("the matrix");library.textContent=scFindNotInLibrary();see(library.textContent);
+pass(1100);see(library.textContent);
+tell("magnet","done",50);tell("magnet","done",0);tell("youtube","failed");tell("youtube","done",0);
+library.textContent="3 results";tell("youtube","done",4);
 """)
+    # Not asked yet, running, with results, YouTube still running, YouTube not finished.
+    assert early == ["Not in your shared libraries."] * 5
+    assert over == 'No shared library matches "the matrix".'
+    assert other == "3 results", "another library message is left alone"
 
 
 @NODE
 def test_a_busy_host_is_asked_again_and_a_newer_search_ends_the_wait():
-    _node("""
+    free, waited, newer, other_error, too_often = _node("""
 const real=()=>new Promise(setImmediate),wait=async done=>{for(let n=0;n<200&&!done();n++){await real();pass(150)}};
-let over=null,job={};
-scFindTurn({status:429},job,()=>true).then(v=>over=v);await wait(()=>over!==null);assert.equal(over,true);
-let live=true;over=null;scFindTurn({status:429},job,()=>live).then(v=>over=v);live=false;await wait(()=>over!==null);
-assert.equal(over,false);
-assert.equal(await scFindTurn({status:503},{},()=>true),false,"only a busy answer is repeated");
-assert.equal(await scFindTurn({status:429},{turns:8},()=>true),false,"and not for ever");
+let over=null,job={};const began=now;
+scFindTurn({status:429},job,()=>true).then(v=>over=v);await wait(()=>over!==null);see(over);see(now-began);
+let live=true;over=null;scFindTurn({status:429},job,()=>live).then(v=>over=v);live=false;await wait(()=>over!==null);see(over);
+see(await scFindTurn({status:503},{},()=>true));
+see(await scFindTurn({status:429},{turns:8},()=>true));
 """)
+    assert free is True and waited >= 1500, "it asks again, after a pause"
+    assert newer is False
+    assert other_error is False, "only a busy answer is repeated"
+    assert too_often is False, "and not for ever"
 
 
 class _Provider:

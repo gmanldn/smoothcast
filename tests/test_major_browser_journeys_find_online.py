@@ -124,8 +124,10 @@ def test_a_search_waits_for_its_turn_while_someone_else_is_searching():
             _type(page, "Sintel")
             page.locator("#youtubeSearchStatus").filter(has_text="Waiting for another search").wait_for(timeout=15000)
             page.locator("#findOnlineStatus").filter(has_text="Searching magnets and YouTube").wait_for(timeout=5000)
+            assert searches.asked == [], "the other person's searches still hold both places"
         page.locator("#findOnlineStatus").filter(
             has_text="Found 3 magnet results and 1 YouTube result.").wait_for(timeout=20000)
+        assert sorted(searches.asked) == [("magnet", "Sintel"), ("youtube", "Sintel")]
 
 
 def test_a_host_who_turned_automatic_search_off_keeps_the_button():
