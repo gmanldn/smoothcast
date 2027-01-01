@@ -315,12 +315,21 @@ class PartialFile:
         if pos >= received:
             # Far ahead of the frontier: ask the uploader for exactly this block,
             # or refuse at once so the demuxer continues without it.
-            if not self._index_serving():
-                raise NotYetArrived()
             bounds = self.index_bounds
             if bounds is not None and bounds[0] <= pos < bounds[1]:
                 n = min(n, bounds[1] - pos)
-            return self.index.read(pos, n, wait=wait, stall=stall)
+            try:
+                if not self._index_serving():
+                    raise NotYetArrived()
+                return self.index.read(pos, n, wait=wait, stall=stall)
+            except (Cancelled, Stalled):
+                # Completion retires the browser channel even with a range in
+                # flight. Only the fully arrived local source can take over.
+                if self._cancelled():
+                    raise Cancelled() from None
+                if not self.complete():
+                    raise
+                n = min(n, self.total - pos)
         with open(self.path, "rb") as f:
             f.seek(pos)
             return f.read(n)
