@@ -23,8 +23,6 @@ def installation(monkeypatch, tmp_path):
     # The host's own /usr/sbin must never answer for a tool the test left out.
     monkeypatch.setattr(link_provision, "_ADMIN_DIRS", (str(tmp_path / "sbin"),), raising=False)
     monkeypatch.setattr(link_provision.shutil, "which", lambda name: str(bwrap) if bwrap.is_file() else None)
-    # A computer that SmoothCast has no programs of its own for; test_link_tools.py covers the others.
-    monkeypatch.setattr(link_provision.link_tools, "_row", lambda _name: {})
     return wrapper, script, egress, bwrap
 
 

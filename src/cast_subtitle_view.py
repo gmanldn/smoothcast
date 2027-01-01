@@ -4,6 +4,7 @@ Nothing here reads a file or changes a cast; ``cast_receiver_subtitles`` does bo
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from cast_subtitle_beside import file_label
@@ -41,7 +42,18 @@ class CastSubtitleViewMixin:
 
     def takes_subtitles(self, media: str) -> bool:
         """Whether *media* is the film on the receiver, ready for a change."""
+        loaded = self._subtitle_loaded
+        if loaded is not None and loaded.get("awaits_copy") is not None:
+            return loaded["media"] == media and not self._awaits_copy(loaded)
         return self.preview_media(media) is not None
+
+    def _awaits_copy(self, loaded: dict) -> bool:
+        """Whether *loaded* is a film still read from another computer with no complete copy here.
+
+        The copy appears under its name only when it is whole; the LOAD that follows a choice verifies it.
+        """
+        info = loaded.get("awaits_copy")
+        return info is not None and (info is not getattr(self, "_loaded_media", None) or not Path(info.path).is_file())
 
     def subtitle_view(self, media: str) -> dict | None:
         """Cached picker facts for the loaded film; None when it cannot take subtitles. No I/O."""
