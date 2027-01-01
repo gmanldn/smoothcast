@@ -283,6 +283,8 @@ class ScreenRegistry:
         self._screens: dict[str, Screen] = {}
         self._ids = 0
         self.apps: Apps | None = None
+        # Told of every report, with the lock held, so it must not wait. A sentence means the film did not end but was lost.
+        self.watch: Callable[[str, int, str, str, float, float], str] | None = None
 
     # -- lifecycle -----------------------------------------------------------
     def _expire(self, now: float) -> None:
@@ -502,7 +504,7 @@ class ScreenRegistry:
                  and about == screen.play_seq)
                 or ("play_seq" not in report and screen.play_seq == 0)
             )
-            advance = ""
+            advance = lost = ""
             if current:
                 screen.position = _number(report.get("position")) or 0.0
                 duration = _number(report.get("duration"))
@@ -514,13 +516,17 @@ class ScreenRegistry:
                         and screen.ack >= screen.volume_seq):
                     screen.volume, screen.volume_known = volume, True
                 error = report.get("error")
+                lost = "" if self.watch is None else self.watch(
+                    screen.id, screen.play_seq, screen.item, state, screen.position, screen.duration)
+                if lost:
+                    state, error = "error", lost
                 screen.error = clean_text(error, 120) if state == "error" else ""
                 screen.state = state
                 screen.karaoke.report(report.get("karaoke"))
                 if state == "ended" and previous != "ended" and screen.follow \
                         and screen.item:
                     advance = screen.item
-            return {"advance": advance, "play_seq": screen.play_seq}
+            return {"advance": advance, "play_seq": screen.play_seq, "lost": lost}
 
     # -- app side ------------------------------------------------------------
     def take(self, screen_id: str) -> list[dict]:

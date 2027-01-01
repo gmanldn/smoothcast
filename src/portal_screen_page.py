@@ -388,7 +388,7 @@ async function flushReports(slot){
     const body=slot.terminal.length?slot.terminal.shift():slot.pending;
     if(body===slot.pending)slot.pending=null;
     if(slot.ack)body.ack=slot.ack;
-    try{await api("POST","/api/screens/"+slot.id+"/report",body)}
+    try{const said=await api("POST","/api/screens/"+slot.id+"/report",body);if(said.lost&&slot===reportSlot&&said.play_seq===playSeq)banner(said.lost)}
     catch(err){if(slot===reportSlot&&(err.status===401||err.status===403))relogin()}
   }
   slot.sending=false;
@@ -610,7 +610,7 @@ _PANEL_HTML = r"""
         });
         return button;
       };
-      group.append(press(rule.labels[0],-rule.step),shown,press(rule.labels[1],rule.step));if(name==="key")group.append(el("p","muted"));box.append(group);
+      group.append(press(rule.labels[0],-rule.step),shown,press(rule.labels[1],rule.step));if(name==="key"||name==="voice")group.append(el("p","muted"));box.append(group);
     }
     return box;
   }
@@ -624,11 +624,11 @@ _PANEL_HTML = r"""
     row.children[0].setAttribute("aria-label","Start again on "+sc.name);
     row.children[1].disabled=!songAfter(key);row.children[1].setAttribute("aria-label","Play the next song on "+sc.name);
     for(const group of groups){
-      const name=group.dataset.setting,rule=KARAOKE[name];able=can.includes(name),note=name==="key"&&!able&&sc.karaoke.key_note||"";group.hidden=!able&&!note;
+      const name=group.dataset.setting,rule=KARAOKE[name];able=can.includes(name),note=!able&&sc.karaoke[name+"_note"]||"";group.hidden=!able&&!note;
       group.children[0].disabled=group.children[2].disabled=!able;
       group.setAttribute("aria-label",rule.labels.join(" or ")+" on "+sc.name);
       const text=rule.say(songValue(key,name));if(group.children[1].textContent!==text)group.children[1].textContent=text;
-      if(name==="key"&&group.children[3].textContent!==note)group.children[3].textContent=note;
+      if(group.children[3]&&group.children[3].textContent!==note)group.children[3].textContent=note;
     }
   }
   function updateScreenPlayButton(play,pick,ready){play.disabled=!ready||!pick.value}

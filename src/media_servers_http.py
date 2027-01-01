@@ -22,6 +22,10 @@ CONNECT_TIMEOUT = 2.0                           # a server that is off must not 
 MAX_JSON = 2 * 1024 * 1024
 MAX_IMAGE = 1024 * 1024
 ID = re.compile(r"[0-9A-Za-z-]{1,64}")
+_RANGE = re.compile(r"bytes (\d{1,18})-(\d{1,18})/(\d{1,18})")
+_CONTAINERS = {"mp4": ".mp4", "m4v": ".mp4", "mov": ".mov", "mkv": ".mkv", "matroska": ".mkv", "webm": ".webm",
+               "avi": ".avi", "ts": ".ts", "mpegts": ".ts", "m2ts": ".ts", "wmv": ".wmv", "asf": ".wmv",
+               "flv": ".flv", "mpg": ".mpg", "mpeg": ".mpg", "vob": ".mpg", "3gp": ".3gp", "ogv": ".ogv", "ogg": ".ogv"}
 _IMAGES = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"))
 
 
@@ -30,7 +34,7 @@ class ServerError(Exception):
 
     def __init__(self, message: str, *, status: int = 502, down: bool = False) -> None:
         super().__init__(message)
-        self.status, self.down = status, down
+        self.message, self.status, self.down = message, status, down
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,27 @@ class Player:
     paused: bool = False
 
 
+@dataclass(frozen=True)
+class Words:
+    """One subtitle track the server can hand over as text."""
+    number: int
+    language: str
+    title: str
+    default: bool = False
+    forced: bool = False
+    hearing: bool = False
+    form: str = "subrip"                        # or ass, webvtt
+
+
+@dataclass(frozen=True)
+class Copy:
+    """The film's own file on that server, as far as playing it needs to know."""
+    film: Film
+    part: str                                   # what the server calls this file
+    suffix: str                                 # ".mkv"
+    words: tuple[Words, ...] = ()
+
+
 def address(typed: object, port: int) -> str:
     """``http://host:port/path`` from what the host typed; *port* when only a name was given."""
     text = typed.strip().rstrip("/") if isinstance(typed, str) else ""
@@ -98,6 +123,23 @@ def call(base: str, method: str, path: str, query: dict[str, Any] | None = None,
          headers: dict[str, str] | None = None, body: dict | None = None,
          limit: int = MAX_JSON, timeout: float = TIMEOUT) -> bytes:
     """One bounded exchange with the server at *base*; its body, or a ServerError."""
+    return _exchange(base, method, path, query, headers, body, limit, timeout)[1]
+
+
+def piece(base: str, path: str, query: dict[str, Any], first: int, count: int, *,
+          headers: dict[str, str], timeout: float) -> tuple[bytes, int]:
+    """*count* bytes of a file from *first*, and the whole file's size. Nothing else is accepted as the answer."""
+    wanted = {**headers, "Accept": "*/*", "Range": f"bytes={first}-{first + count - 1}"}
+    told, data = _exchange(base, "GET", path, query, wanted, None, count, timeout)
+    found = _RANGE.fullmatch(told or "")
+    if found is None or int(found[1]) != first or int(found[2]) - first + 1 != len(data):
+        raise ServerError("That server did not send the part of the film that was asked for.")
+    return data, int(found[3])
+
+
+def _exchange(base: str, method: str, path: str, query: dict[str, Any] | None, headers: dict[str, str] | None,
+              body: dict | None, limit: int, timeout: float) -> tuple[str | None, bytes]:
+    """The answer's ``Content-Range`` and body."""
     end = time.monotonic() + timeout
     url = base + path + ("?" + urlencode(query) if query else "")
     try:
@@ -129,7 +171,7 @@ def call(base: str, method: str, path: str, query: dict[str, Any] | None = None,
                 raise TimeoutError
         if response.length:                     # read1 ends quietly when the connection is cut
             raise ServerError("That server stopped in the middle of its answer.", down=True)
-        return bytes(data)
+        return response.getheader("Content-Range"), bytes(data)
     except (OSError, http.client.HTTPException):
         raise ServerError("That server is not answering. Check that it is on.", down=True) from None
     finally:
@@ -189,6 +231,11 @@ def film_id(value: object) -> str:
 def text(value: object, limit: int = 200) -> str:
     """One printable line out of a server's answer."""
     return "".join(c if c.isprintable() else " " for c in value).strip()[:limit] if isinstance(value, str) else ""
+
+
+def suffix(container: str) -> str:
+    """The file ending for what a server calls a container; "" when the room cannot read it."""
+    return next((_CONTAINERS[name] for name in container.lower().split(",") if name in _CONTAINERS), "")
 
 
 def number(value: object) -> int | None:

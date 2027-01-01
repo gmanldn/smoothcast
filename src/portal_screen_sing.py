@@ -104,7 +104,9 @@ function singLines(lines,delay,melody){
   const step=t=>Math.max(0,Math.min(melody.hz.length,Math.round((t+delay)/melody.hop))),found=[];
   lines.forEach((line,i)=>{
     if(!line.text)return;
-    const after=lines.slice(i+1).find(next=>next.t>line.t),from=step(line.t-.1);
+    // A line whose place in the song was not found is only on show early: it counts as not judged.
+    if(line.loose){found.push({text:line.text,from:0,to:0,notes:0});return}
+    const after=lines.slice(i+1).find(next=>next.t>line.t&&!next.loose),from=step(line.t-.1);
     const to=step(Math.min(after?after.t-.1:Infinity,Number.isFinite(line.end)?line.end+.3:Infinity,line.t+30));
     let notes=0;for(let k=from;k<to;k++)if(melody.hz[k]>0)notes++;
     found.push({text:line.text,from,to,notes});
@@ -163,7 +165,8 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
 (()=>{
   const mic=$("singMic"),status=$("singStatus"),lane=$("singLane"),nowText=$("singNow");
   if(!mic||!lane||!lane.getContext)return;
-  const CLICKS=[.3,1,1.8,2.45,3.25],KEEP="sc_sing";
+  // The first click waits until the end of the song, which was just paused, has left the room and the microphone.
+  const CLICKS=[1,1.7,2.5,3.15,3.95],KEEP="sc_sing";
   let run=null,own=singOwn(),asking=0,song=null,melody=null,rows=[],marks=null,rowsKey="",trace=[],key=0,before=null,entries=[],quietSince=0;
   let kept={};try{kept=JSON.parse(store.get(KEEP))||{}}catch(_){}
   const keep=change=>{kept={...kept,...change};store.set(KEEP,JSON.stringify(kept))};
@@ -522,7 +525,8 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
   video.addEventListener("loadedmetadata",sync);
   const sounding=()=>globalThis.scSound?.element()||video;     // the film, or its sound in another key
   video.addEventListener("playing",hearSong);
-  document.addEventListener("sc-sound",()=>{hearSong();own=singOwn()});
+  let inKey=0;
+  document.addEventListener("sc-sound",()=>{hearSong();if(inKey!==songKey()){inKey=songKey();own=singOwn()}});
   // Back at the beginning is a new try.
   video.addEventListener("seeked",()=>{if(marks&&position()<1){marks.fill(-1);marks.ahead=-1;entries=[];before=null;own=singOwn()}});
   video.addEventListener("ended",()=>{sync();if(run&&marks)card()});

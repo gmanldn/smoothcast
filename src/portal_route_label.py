@@ -28,7 +28,7 @@ _GROUPS = {
                "share_create", "share_pull", "share_pull_pause", "share_pull_status",
                "survey", "survey_prefs", "settings", "settings_shared", "settings_update", "magnet_settings",
                "magnet_settings_update", "find_watch", "find_suggest", "find_playlist", "find_links", "tmdb_settings", "tmdb_settings_update", "state_import",
-               "media_server_films", "media_server_players", "media_server_play", "media_server_settings",
+               "media_server_films", "media_server_players", "media_server_play", "media_server_queue", "media_server_progress", "media_server_settings",
                "export_bundle", "update_status",
                "update_apply", "screens", "screen_create", "screen", "screen_command",
                "screen_delete", "sender", "sender_session", "external_identify",
