@@ -140,7 +140,7 @@ function follow(){
 function statusText(){
   if(refusal||info.error)return refusal||info.error;
   if(token&&info.token!==token&&cues.length)return "Transcription has stopped. This is the copy kept on this page.";
-  if(info.doubt)return "People speak here, but hardly anything is clear in "+languageName(info.asked)+". Perhaps it is another language.";
+  if(info.doubt)return "People speak here, but hardly anything is clear in "+languageName(info.asked||info.language)+". Perhaps it is another language.";
   if(info.state==="waiting")return "Waiting: "+(info.place===1?"one film is":info.place+" films are")+" read before this one.";
   if(film&&info.state==="running"&&info.live)return "Being transcribed as it plays.";
   if(film&&info.state==="running"&&info.why)return (info.slow?"":cues.length?"Paused. ":"Waiting. ")+info.why;
@@ -208,7 +208,7 @@ function draw(){
   get("transcriptViewStart").hidden=!host||!canStart;
   get("transcriptViewStart").disabled=starting||!film&&(!casting()||!Number.isInteger(info.cast_session));
   get("transcriptViewEstimate").textContent=estimateText();
-  get("transcriptViewStop").hidden=!host||!running;get("transcriptRecognise").hidden=!host||!info.doubt;
+  get("transcriptViewStop").hidden=!host||!running;get("transcriptRecognise").hidden=!host||!info.doubt||!info.asked;
   get("transcriptViewStop").textContent=info.state==="waiting"?"Cancel":"Stop transcription";
   get("transcriptForget").hidden=!host||!info.keeps||!(running||cues.length);
   get("transcriptKept").textContent=info.keeps?info.unkept?"This transcript could not be written to the SmoothCast computer's disk. It is here until this film leaves the room or SmoothCast closes.":"Kept on this computer until the host deletes it."

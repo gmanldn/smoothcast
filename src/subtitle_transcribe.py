@@ -31,6 +31,7 @@ import wave
 import model_files
 import speaker_voices
 import speech_models
+import spoken_language
 import subtitle_asr
 import subtitle_lines
 import task_runtime
@@ -270,7 +271,7 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
         language: "str | None" = None, joined: bool = False, surest: float = 0.0) -> None:
     """``surest``: lines the model is less sure of are left out; not those of the ``smaller`` one. ``joined``: all before ``start`` was read earlier. ``smaller()`` loads a quicker model, used once ``model`` cannot keep ahead. ``language``: when somebody said it."""
     position, ahead, silent = start, AHEAD, None  # silent: until some sound has been measured
-    heard, slow, warm = time.monotonic(), 0, False
+    heard, slow, warm, ear = time.monotonic(), 0, False, spoken_language.Ear(language)
     read = functools.partial(extract, sound=sound) if sound else extract
     with tempfile.TemporaryDirectory(prefix="sc-asr-") as folder:
         wav = str(pathlib.Path(folder) / "chunk.wav")
@@ -318,23 +319,22 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
             if whole and len(samples) >= (wanted - 0.5) * RATE:  # not the short last chunk
                 end = silence_cut(samples, window)
                 samples, length = samples[:end], end / RATE
-            began = time.monotonic()
-            # Word times keep a line where it is spoken; without them it stretches over the pauses.
-            segments, info = model.transcribe(samples, language=language, vad_filter=True, beam_size=1,
+            began = time.monotonic()  # word times keep a line where it is spoken, not stretched over the pauses
+            segments, info = model.transcribe(samples, language=ear.language, vad_filter=True, beam_size=1,
                                               condition_on_previous_text=False, word_timestamps=True)
-            # Too little speech in a short chunk to fix the language for the film.
-            if language is None and wanted >= CHUNK and info.language_probability >= 0.5:
-                language = info.language
+            ear.piece(info, full=wanted >= CHUNK)
             for cue in cues(segments, at, info.language, functools.partial(voice_of, voices, samples)):
                 if cue["confidence"] >= surest:
                     emit(cue=cue)
+                    ear.line(cue)
             cut(unread, at, at + length)
+            unread[:] = sorted(unread + ear.read(at, at + length))
             # Report actual decoded sample coverage, never the requested chunk length.
             actual = min(length, len(samples) / RATE)
             if actual > 0:
                 emit(analysis={"start": at, "end": at + actual,
                                "elapsed": time.monotonic() - chunk_began})
-            emit(done=at + length, **({"heard": info.duration_after_vad} if hasattr(info, "duration_after_vad") else {}))
+            emit(done=at + length, **({"heard": ear.speech} if ear.speech else {}))
             # The first chunk also warms the model up, so it says nothing about speed.
             if whole:  # a sliver between two read parts says nothing about speed
                 slow = slow + 1 if warm and length < SLOWEST * (time.monotonic() - began) else 0

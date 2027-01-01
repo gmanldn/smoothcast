@@ -16,14 +16,13 @@ import time
 from typing import Any
 
 import error_log
+import spoken_language
 import subtitle_lines
 
 NO_LINES = 60.0  # seconds with hardly a line before a chosen language is doubted
 # Characters for each second of speech; a Chinese or Japanese one says more and counts twice. 120 readings in the
 # right language, with the three models, had 4.2 or more for each second of the whole recording. Of fourteen in a
 # wrong one, with the standard model, twelve had fewer than 3.
-HARDLY = 3.0
-ENOUGH = 30.0  # seconds of speech, before a few lines say anything
 LINE = 42       # characters of a subtitle line; the usual measure for Latin writing
 WIDE_LINE = 18  # of one written without spaces between words, whose characters are twice as wide
 
@@ -53,11 +52,11 @@ class Text:
 
     @property
     def doubt(self) -> bool:
-        """Read as a language somebody chose, and next to nothing comes of what is said."""
+        """Next to nothing comes of what is said, in the language chosen or recognised."""
         cues = list(self.session.cues)
-        said = sum(2 if ord(char) >= 0x2E80 else 1 for cue in cues for char in cue.text)
-        few = said < HARDLY * self.heard and self.heard >= (ENOUGH if cues else 0.1)
-        return bool(self.asked and few and (self.finished or time.monotonic() - self.began > NO_LINES))
+        said = sum(spoken_language.characters(cue.text) for cue in cues)
+        few = said < spoken_language.HARDLY * self.heard and self.heard >= (spoken_language.ENOUGH if cues else 0.1)
+        return bool((self.asked or cues) and few and (self.finished or time.monotonic() - self.began > NO_LINES))
 
     def one_script(self, cue: dict[str, Any]) -> None:
         """Chinese the way somebody chose, else as the first line that shows a way of writing."""

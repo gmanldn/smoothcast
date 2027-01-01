@@ -1,0 +1,124 @@
+"""The language of a film: fixed when it is sure, looked at again when nothing comes of it, never to and fro (#8530)."""
+from __future__ import annotations
+
+import json
+import math
+import queue
+import shutil
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+import portal_transcript_view
+import subtitle_asr
+import subtitle_transcribe
+import transcript_track
+
+SPEECH = 15.0  # seconds of it in each piece of 20
+
+
+class Film:
+    """Read by the real loop. ``spoken(at)``: the true language; ``taken(at)``: what one piece is taken for and how
+    surely. ``nonsense``: characters that come of a piece read in a wrong language, ``unsure``: how sure of them."""
+
+    def __init__(self, monkeypatch, capsys, spoken, taken, *, pieces=12, nonsense=0, unsure=0.8, chosen=None):
+        self.read = []  # (where, the language told to the model)
+        at = [0.0]
+
+        def extract(_ffmpeg, _source, start, _target, _seconds):
+            at[0] = start
+            return start < 20.0 * pieces
+
+        def transcribe(_samples, language, **_how):
+            self.read.append((round(at[0]), language))
+            found, sure = (language, 1.0) if language else taken(at[0])
+            text = ("word " * 40).strip() if found == spoken(at[0]) else "x" * nonsense
+            line = SimpleNamespace(start=0.5, end=6.0, text=text, avg_logprob=math.log(0.8 if "word" in text else unsure), no_speech_prob=0.0, words=None)
+            return iter([line] if text else []), SimpleNamespace(language=found, language_probability=sure, duration_after_vad=SPEECH)
+
+        monkeypatch.setattr(subtitle_transcribe, "extract", extract)
+        monkeypatch.setattr(subtitle_transcribe, "load", lambda _path: bytes(20 * 16000))
+        monkeypatch.setattr(subtitle_transcribe, "silence_cut", lambda samples, _window: len(samples))
+        monkeypatch.setattr(subtitle_transcribe, "SHORT_CHUNK", 20.0)
+        positions = queue.Queue()
+        positions.put(math.inf)
+        subtitle_transcribe.run(SimpleNamespace(transcribe=transcribe), "film", 0.0, "ffmpeg", positions, language=chosen)
+        rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        self.lines = [(round(row["cue"]["start"]) // 20 * 20, row["cue"]["language"]) for row in rows
+                      if "cue" in row and row["cue"]["confidence"] >= subtitle_asr.MIN_CONFIDENCE]
+        self.heard = sum(row.get("heard", 0.0) for row in rows)
+        assert rows[-1].get("finished") is True
+        told = [language for _at, language in self.read if language]
+        self.fixed = [language for n, language in enumerate(told) if n == 0 or language != told[n - 1]]
+
+
+def test_one_unsure_piece_does_not_decide_for_the_film(monkeypatch, capsys):
+    film = Film(monkeypatch, capsys, lambda _at: "en", lambda at: ("tl", 0.7) if at < 20 else ("en", 0.8))
+    assert film.fixed == ["en"] and [language for _at, language in film.read[:4]] == [None, None, None, "en"]
+    assert all(language == "en" for at, language in film.lines if at >= 20)
+
+
+def test_a_sure_piece_decides_at_once(monkeypatch, capsys):
+    film = Film(monkeypatch, capsys, lambda _at: "fr", lambda _at: ("fr", 0.97))
+    assert [language for _at, language in film.read[:2]] == [None, "fr"] and film.fixed == ["fr"]
+
+
+@pytest.mark.parametrize("nonsense", [0, 200])  # nothing at all, or lines too unsure to be shown
+def test_a_wrong_choice_is_found_out_and_what_it_lost_is_read_again(monkeypatch, capsys, nonsense):
+    """A real English meeting was taken for Welsh from one early piece and lost to its end."""
+    film = Film(monkeypatch, capsys, lambda _at: "en", lambda at: ("cy", 0.95) if at < 20 else ("en", 0.8),
+                nonsense=nonsense, unsure=0.2)
+    assert film.fixed == ["cy", "en"]
+    assert sorted(set(film.lines)) == [(at, "en") for at in range(0, 240, 20)]  # every piece
+    assert len(film.read) == 12 + 2  # only the two that gave nothing are read twice
+    assert film.heard == 12 * SPEECH  # speech is counted once
+
+
+def test_a_film_that_changes_its_language_does_not_go_to_and_fro(monkeypatch, capsys):
+    def turns(at):
+        return "en" if at // 80 % 2 == 0 else "de"
+    film = Film(monkeypatch, capsys, turns, lambda at: (turns(at), 0.95), pieces=40)
+    assert film.fixed == ["en", "de"]  # once; a language given up is not taken again
+    film = Film(monkeypatch, capsys, turns, lambda at: (turns(at), 0.95), pieces=40, nonsense=200)
+    assert film.fixed == ["en"] and film.read.count((240, "en")) == 1
+
+
+def test_a_film_of_which_little_is_clear_is_looked_at_again_ever_more_rarely(monkeypatch, capsys):
+    film = Film(monkeypatch, capsys, lambda _at: "xx", lambda at: ("en", 0.95) if at < 20 else (f"l{at:.0f}", 0.4), pieces=180)
+    assert film.fixed == ["en"]  # and nothing better was found
+    looked = [at for at, language in film.read if language is None]
+    assert len(film.read) == 180 and 6 <= len(looked) <= 20
+
+
+def test_what_somebody_chose_stays(monkeypatch, capsys):
+    film = Film(monkeypatch, capsys, lambda _at: "en", lambda _at: ("en", 0.95), chosen="cy")
+    assert {language for _at, language in film.read} == {"cy"} and len(film.read) == 12
+
+
+@pytest.mark.parametrize("asked", ["", "cy"])
+def test_little_that_is_clear_is_said_for_a_recognised_language_too(asked):
+    def doubt(text):
+        cue = SimpleNamespace(text=text, language="cy")
+        made = transcript_track.Text("film", 0, SimpleNamespace(cues=[cue], fixes=[]), 1, asked=asked)
+        made.heard, made.finished = 100.0, True
+        return made.doubt
+    assert doubt("a" * 290) is True and doubt("a" * 310) is False
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_the_page_names_the_language_it_doubts_and_offers_to_recognise_only_a_chosen_one():
+    from test_transcript_people import _PEOPLE
+    steps = r"""
+  const see=()=>[get("transcriptViewStatus").textContent,!get("transcriptRecognise").hidden],out={};
+  Object.assign(about,{doubt:true,asked:"",language:"cy"});await scTranscript("film-1","A film");out.recognised=see();
+  Object.assign(about,{asked:"de"});await scTranscript("film-1","A film");out.chosen=see();
+  console.log(JSON.stringify(out));
+})();
+"""
+    first, _rest = _PEOPLE.split("  const out={", 1)
+    done = subprocess.run(["node", "-e", f"const SCRIPT={json.dumps(portal_transcript_view._SCRIPT)};\n{first}{steps}"],
+                          capture_output=True, text=True, timeout=30, check=False)
+    assert done.returncode == 0, done.stderr[-2000:]
+    said = "People speak here, but hardly anything is clear in {}. Perhaps it is another language."
+    assert json.loads(done.stdout) == {"recognised": [said.format("Welsh"), False], "chosen": [said.format("German"), True]}

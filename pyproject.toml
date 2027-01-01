@@ -821,6 +821,7 @@ py-modules = [
     "speech_enhance",
     "speech_install",
     "speech_models",
+    "spoken_language",
     "sqlite_backup",
     "sqlite_backup_restore",
     "sqlite_busy",
