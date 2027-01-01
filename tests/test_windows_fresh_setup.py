@@ -14,6 +14,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "setup"), str(ROOT / "src")]
 import bootstrap  # noqa: E402
+import core_process  # noqa: E402
+import daemon_default  # noqa: E402
 import daemon_launch  # noqa: E402
 import daemon_service  # noqa: E402
 import ipc_platform  # noqa: E402
@@ -162,3 +164,33 @@ def test_a_real_venv_python_is_recognised_by_the_process_we_started(tmp_path):
     finally:
         child.kill()
         child.wait(10)
+
+
+@pytest.mark.parametrize("reply, expected", [
+    ([True, ["python", "sc_core_daemon.py"]], True), ([False, ["python", "sc_core_daemon.py"]], False),
+    ([True, ["python", "other.py"]], False), (None, False), ("nonsense", False)])
+def test_a_second_start_without_psutil_asks_smoothcasts_own_python(monkeypatch, tmp_path, reply, expected):
+    asked, given = [], {}
+
+    def run(command, **_kwargs):
+        asked.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(reply).encode())
+    real_is_dir, real_find = Path.is_dir, daemon_default.importlib.util.find_spec
+    monkeypatch.setattr(Path, "is_dir", lambda path: path != Path("/proc") and real_is_dir(path))
+    monkeypatch.setattr(daemon_default.importlib.util, "find_spec",
+                        lambda name, *a: None if name == "psutil" else real_find(name, *a))
+    monkeypatch.setattr(core_process.subprocess, "run", run)
+
+    def attach(**kwargs):
+        given.update(kwargs)
+        return 0
+    assert daemon_default.run([daemon_default.BOOT_FLAG], python="venv-python", root=tmp_path, env={},
+                              running=lambda: True, attach=attach) == 0
+    assert given["verify"](77) is expected
+    assert asked[0][0] == "venv-python" and asked[0][-1] == "77"
+
+
+def test_smoothcasts_own_python_answers_for_a_real_process():
+    pytest.importorskip("psutil")
+    owned, argv = core_process.runtime_process_info(sys.executable, dict(os.environ))(os.getpid())
+    assert owned is True and argv

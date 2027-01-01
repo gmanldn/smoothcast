@@ -7,6 +7,7 @@ ignored. ``--boot`` starts only the service, with no browser.
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import sys
 from collections.abc import Callable, Mapping
@@ -53,7 +54,13 @@ def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
             print("SmoothCast: a daemon already owns this profile; the service has nothing to "
                   "supervise.", file=sys.stderr, flush=True)
             return daemon_launch.ALREADY_RUNNING
-        return attach(opener=opener, quiet=quiet)
+        extra = {}
+        if python and not Path("/proc").is_dir() and importlib.util.find_spec("psutil") is None:
+            # This Python cannot tell whose process the daemon is; SmoothCast's own can.
+            import core_process
+            info = core_process.runtime_process_info(python, environment)
+            extra["verify"] = lambda pid: core_process.is_core_process(pid, process_info=info)
+        return attach(opener=opener, quiet=quiet, **extra)
     # Preserve the actual owner mode across updater children, even before the
     # global GTK cutover. Boot must not turn back into a local window on restart.
     environment[MODE_ENV] = "daemon"
