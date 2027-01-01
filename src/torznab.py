@@ -22,6 +22,7 @@ from xml.etree import ElementTree
 
 import egress
 import find_schema
+import tls_trust
 import tracker_book
 from lan_address import _unwrap, is_wrapper_or_metadata
 from link_egress import is_public_address
@@ -229,7 +230,7 @@ def _connect(address: Address, check, resolver, dial, tls):
                 raise Fault("address")
             if address.scheme == "https":
                 sock.settimeout(min(CONNECT_SECONDS, check()))
-                sock = (tls or ssl.create_default_context()).wrap_socket(sock, server_hostname=address.host)
+                sock = (tls or tls_trust.default_context()).wrap_socket(sock, server_hostname=address.host)
             return sock
         except ssl.SSLError:
             sock.close()
