@@ -214,11 +214,11 @@ def test_a_package_uses_only_its_own_yt_dlp(package, monkeypatch, tmp_path):
 
 
 def test_only_linux_builds_carry_the_yt_dlp_program():
-    """Other systems have no isolated worker to run it, and Windows checks its payload file by file."""
+    """Linux and, since #10727, Windows: macOS has no isolated worker to run it."""
     text = SPEC.read_text(encoding="utf-8")
     tree = ast.parse(text)
     linux = next(node for node in tree.body if isinstance(node, ast.If)
-                 and ast.unparse(node.test) == "sys.platform.startswith('linux')")
+                 and ast.unparse(node.test) == "sys.platform.startswith(('linux', 'win32'))")
 
     def programs(root):
         return [node for node in ast.walk(root) if isinstance(node, ast.keyword)

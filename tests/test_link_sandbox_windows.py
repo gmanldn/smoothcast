@@ -38,6 +38,7 @@ def package(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(app / "SmoothCast.exe"))
     monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    monkeypatch.setattr(links.shutil, "which", lambda name, **_: None)  # as on a new computer
     monkeypatch.setattr(links.media_tools, "find_media_tool", lambda name: str(app / "ffmpeg" / f"{name}.exe"))
     monkeypatch.setattr(probe, "cache_path", lambda: tmp_path / "receipt.json")
     return app
