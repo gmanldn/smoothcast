@@ -114,6 +114,19 @@ def test_a_python_outside_the_system_folders_adds_its_programs_and_libraries(bwr
         str(system / "usr"), str(system / "etc" / "certs"), str(base / "bin"), str(base / "lib"), str(system / "stage")]
 
 
+def test_an_environment_with_a_copied_python_uses_the_real_one(bwrap, system, monkeypatch):
+    real = system / "usr" / "bin" / f"python{sys.version_info[0]}.{sys.version_info[1]}"
+    real.write_bytes(b"")
+    environment = system / "home" / "app" / ".venv"
+    (environment / "bin").mkdir(parents=True)
+    (environment / "bin" / "python").write_bytes(b"")
+    monkeypatch.setattr(sys, "prefix", str(environment))
+    monkeypatch.setattr(sys, "executable", str(environment / "bin" / "python"))
+    built = command(bwrap, system, sys.executable, "-c", "pass")
+    assert built[built.index("--") + 1] == str(real) and built[-3:] == [str(real), "-c", "pass"]
+    assert str(environment) not in " ".join(built)
+
+
 @pytest.mark.parametrize("place", ["home/python", "odd"])
 def test_a_python_that_cannot_be_shown_is_refused_with_the_reason(bwrap, system, monkeypatch, capsys, place):
     base = system / place

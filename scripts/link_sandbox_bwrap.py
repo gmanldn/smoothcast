@@ -275,6 +275,14 @@ def library_links(folder: Path = ALTERNATIVES, runtime=SYSTEM_FOLDERS) -> list[s
     return links
 
 
+def base_interpreter() -> Path:
+    """The real Python, also when a virtual environment holds a copy of its program instead of a link."""
+    found = Path(sys.executable).resolve()
+    if sys.prefix != sys.base_prefix and found.is_relative_to(Path(sys.prefix).resolve()):
+        found = (Path(sys.base_prefix) / "bin" / f"python{sys.version_info[0]}.{sys.version_info[1]}").resolve()
+    return found
+
+
 def interpreter_mounts(interpreter: Path, home: Path) -> list[str]:
     """The programs and libraries of a Python outside the system folders, and nothing beside them."""
     if in_system(interpreter):
@@ -308,7 +316,7 @@ def tool_mounts(argv: list[str], home: Path, staging: Path) -> list[str]:
 
 def sandbox_command(bwrap: str, argv: list[str], home: Path, staging: Path, egress: int, helped: bool) -> list[str]:
     """Everything starts from an empty root: a folder that is not named here does not exist inside."""
-    interpreter = Path(sys.executable).resolve()  # the relay needs only its standard library
+    interpreter = base_interpreter()  # the relay needs only its standard library
     if Path(argv[0]) == Path(sys.executable):
         argv = [str(interpreter), *argv[1:]]  # the probe does too
     command = [bwrap, *system_mounts(), *library_links(), "--tmpfs", str(home), "--tmpfs", "/tmp", "--tmpfs", "/run",
