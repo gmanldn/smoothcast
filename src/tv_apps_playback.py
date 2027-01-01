@@ -2,7 +2,8 @@
 
 A stream address must work in players that send no header, so the apps put their sign-in in the
 address. The reference server lets plain files out with no sign-in at all; here such a request
-must at least carry the play session id a signed-in app was given for that same film.
+must at least carry the play session id a signed-in app was given for that same film. Android TV
+sends no such id, but does send the film's tag: so the tag in an answer about playing is that id.
 """
 from __future__ import annotations
 
@@ -76,7 +77,7 @@ class Playback:
         """Signed in, or holding the id of a play a still signed-in app began for this item."""
         if request.session is not None:
             return True
-        play_id = request.q("playsessionid")
+        play_id = request.q("playsessionid") or request.q("tag")
         with self._lock:
             play = self._plays.get(play_id)
             if play is None or play.item != item or self._clock() - play.used > PLAY_SECONDS:
@@ -187,7 +188,7 @@ def playback_info(service: Any, request: web.Request) -> web.Response:
         # Nobody asked this app for that track: better the untouched film without it than none, or a worse copy.
         subtitle = -1
         choice = tv_apps_decide.decide(found, body, audio, subtitle)
-    source = dict(found.source)
+    source = {**found.source, "ETag": play_id}  # see the top: Android TV shows nothing else when it asks for the file
     source["SupportsDirectPlay"] = source["SupportsDirectStream"] = choice.direct
     target = choice.target or {}
     source["SupportsTranscoding"] = choice.target is not None
