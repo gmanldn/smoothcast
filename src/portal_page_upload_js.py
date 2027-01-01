@@ -850,7 +850,7 @@ function chooseQueueUpload(){
   return true;
 }
 $("homeUpload").addEventListener("click",event=>{if(!chooseQueueUpload())event.preventDefault();else if(!$("videoFile").files?.length)$("videoFile").click?.()});
-$("queueAddNext")?.addEventListener("click",event=>{closeQueueAddDialog();if(!chooseQueueUpload())event.preventDefault();else if(!$("videoFile").files?.length)$("videoFile").click()});
+$("openUploadEntry").addEventListener("click",()=>{if(stalePage||!chooseQueueUpload())return;location.hash="#uploadCard";if(!$("videoFile").files?.length)$("videoFile").click()});
 function recoverUnstartedCast(error){
   // A target fence can fail after confirmation but before the first upload
   // is created. Retain the file input, discard only the obsolete cast intent.

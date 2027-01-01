@@ -82,16 +82,9 @@ def test_core_controls_are_reachable_without_mutating_the_room(browser, joined_r
         guest.open("queuePanel")
         opener = page.locator("#openUploadEntry")
         _trial(opener)
-        opener.click()
-        dialog = page.locator("#queueAddDialog")
-        expect(dialog).to_be_visible()
-        page.locator("#queueAddCancel").click()
-        expect(dialog).to_be_hidden()
-        expect(opener).to_be_focused()
-        opener.click()
-        expect(dialog).to_be_visible()
-        page.locator("#queueAddCancel").click()
-        expect(dialog).to_be_hidden()
+        with page.expect_file_chooser():
+            opener.click()
+        expect(page.locator("dialog[open]")).to_have_count(0)
         check_host(room, guest, before, cursor)
 
         # Resize the same joined session rather than creating a fresh one.

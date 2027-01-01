@@ -128,6 +128,7 @@ let submitted=0,live=0;const feedback={};
 const elements={linkInput:{value:"",dispatchEvent(){},scrollIntoView(){}},linkSubmit:{disabled:true,focus(){}},
   linkForm:{requestSubmit(button){assert.equal(button,elements.linkSubmit);submitted++}},
   linkAvailability:{textContent:"Worker setup required."},
+  dashboard:{getAttribute:()=>"queuePanel"},
   liveLinkInput:{value:"",dispatchEvent(){}},liveLinkForm:{requestSubmit(){live++}},findInput:{value:"open film"}};
 const $=id=>elements[id];
 let csrf="s",stalePage=false,linkPosting=false;const on={};
@@ -137,7 +138,7 @@ const post=()=>assert.fail("no torrent file here"),sendLink=()=>assert.fail("no 
 const document={addEventListener:(n,f)=>{on[n]=f}},window={addEventListener:(n,f)=>{on[n]=f}};
 """
     checks = """
-const magnet="magnet:?xt=urn:btih:"+"a".repeat(40);
+delete on.hashchange;const magnet="magnet:?xt=urn:btih:"+"a".repeat(40);
 const run=(name,data,target)=>{
   let stopped=false;
   const transfer={types:Object.keys(data),getData:t=>data[t]||""};

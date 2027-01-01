@@ -19,10 +19,10 @@ import bootstrap
 NAME = "msys2-x86_64-20261118.exe"
 BINARY = b"checksum-verified MSYS2 fixture"
 SHA = hashlib.sha256(BINARY).hexdigest()
-ASSETS = json.dumps({"assets": [
+ASSETS = json.dumps([{"tag_name": "2026-11-18", "assets": [
     {"name": NAME, "browser_download_url": "https://github.com/msys2/installer"},
     {"name": NAME + ".sha256", "browser_download_url": "https://github.com/msys2/checksum"},
-]}).encode()
+]}]).encode()
 
 
 def fake_url(request, timeout=None, *, payload=BINARY, expected=SHA, barrier=None,

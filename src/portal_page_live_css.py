@@ -195,8 +195,8 @@ LIVE_CSS += r"""
 #dashboard #homePanel #playback #quickCastCard{display:grid;grid-template-columns:minmax(0,1fr);align-items:center;row-gap:var(--sc-space-xs);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border:0;border-bottom:var(--hair);border-radius:0;background:transparent;box-shadow:none}
 #dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--sc-space-sm);margin:0}
 #dashboard #homePanel #playback #quickCastCard>p{grid-column:1/-1;font-size:.76rem}
-/* Phones keep play/pause on the first screen: there the row follows the transport, as it did before. */
-@media(max-width:760px){#dashboard #homePanel #playback{display:flex;flex-direction:column}#dashboard #homePanel #playback>#recoverCast{align-self:flex-start}#dashboard #homePanel #playback #quickCastCard,#dashboard #homePanel #playback>#homeActions{order:1}#dashboard #homePanel #playback>#livePlaybackExtras{order:2}#dashboard #homePanel #playback #quickCastCard{grid-template-columns:minmax(0,1fr);margin:var(--sc-space-md) 0 0;padding:var(--sc-space-sm) 0 0;border-bottom:0;border-top:var(--hair)}#dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(2,minmax(0,1fr))}#dashboard #homePanel #playback>#homeActions{margin:var(--sc-space-xs) 0 0}}
+/* Phones: the paste box stays above the preview (#10652); the other choices follow the transport, so play/pause keeps the first screen. */
+@media(max-width:760px){#dashboard #homePanel #playback{display:flex;flex-direction:column}#dashboard #homePanel #playback>#recoverCast{align-self:flex-start}#dashboard #homePanel #playback #quickCastCard>*,#dashboard #homePanel #playback>#homeActions{order:1}#dashboard #homePanel #playback #quickCastCard>#liveLinkForm{order:0;margin-bottom:var(--sc-space-xs)}#dashboard #homePanel #playback>#livePlaybackExtras{order:2}#dashboard #homePanel #playback #quickCastCard{display:contents}#dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(2,minmax(0,1fr));margin:var(--sc-space-md) 0 0;padding:var(--sc-space-sm) 0 0;border-top:var(--hair)}#dashboard #homePanel #playback>#homeActions{margin:var(--sc-space-xs) 0 0}}
 /* #5490: the first-open Companion offer is a slim strip under the player, not a second hero card. */
 #dashboard #homePanel #companionOffer{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:center;gap:var(--sc-space-xs) var(--sc-space-lg);margin:0;padding:var(--sc-space-sm) var(--sc-space-md);border-radius:var(--sc-radius-sm);background:var(--card);border-color:var(--line);box-shadow:none}
 #dashboard #homePanel #companionOffer h2{grid-column:1;margin:0;font-size:1rem;font-weight:700;line-height:1.3;letter-spacing:0;text-transform:none}
@@ -270,7 +270,7 @@ html[data-sc-reduce-motion] #scBoot>strong{animation:none;background:none;-webki
 #dashboard #homePanel #playback #liveLinkForm{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:var(--sc-space-sm);min-width:0;margin:0}
 #dashboard #homePanel #playback #liveLinkInput{min-width:0;width:100%;min-height:44px;margin:0;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input);color:var(--text);font-size:.9rem}
 #dashboard #homePanel #playback #liveLinkInput[aria-invalid="true"]{border-color:var(--danger)}
-#dashboard #homePanel #playback #liveLinkForm #liveLinkGo{width:auto;min-width:44px;min-height:44px;margin:0;background:var(--input);color:var(--text);border:var(--hair);border-radius:var(--sc-radius-sm);box-shadow:none;font-size:.9rem}
+#dashboard #homePanel #playback #liveLinkForm #liveLinkGo{width:auto;min-width:88px;min-height:56px;margin:0}
 #dashboard #homePanel #playback #subtitlesOpen.secondary[data-entry-action]{min-width:max-content;overflow-wrap:normal}
 #dashboard #homePanel #playback #liveLinkFeedback{grid-column:1/-1;display:flex;align-items:baseline;flex-wrap:wrap;gap:0 var(--sc-space-sm);min-width:0;margin:var(--sc-space-xs) 0 0;font-size:.8rem}
 #dashboard #homePanel #playback #liveLinkFeedback[hidden],#dashboard #homePanel #playback #liveLinkDetails[hidden],#dashboard #homePanel #playback #liveLinkStatus[hidden]{display:none}
@@ -282,7 +282,15 @@ html[data-sc-reduce-motion] #scBoot>strong{animation:none;background:none;-webki
 #dashboard #homePanel #playback #liveLinkDetails>p{margin:var(--sc-space-xs) 0 0;overflow-wrap:anywhere}
 #dashboard #homePanel #playback #quickCastCard>#liveLinkForm{grid-column:1/-1}
 #dashboard #homePanel #playback #quickCastCard>#quickCastStatus{margin:0}
-@media(min-width:761px){#dashboard #homePanel #playback #quickCastCard:has(#liveLinkFeedback[hidden]){grid-template-columns:minmax(0,1fr) fit-content(22rem);column-gap:var(--sc-space-md)}#dashboard #homePanel #playback #quickCastCard:has(#liveLinkFeedback[hidden])>*{grid-column:1/-1}#dashboard #homePanel #playback #quickCastCard:has(#liveLinkFeedback[hidden])>#liveLinkForm{grid-column:1;grid-row:3}#dashboard #homePanel #playback #quickCastCard:has(#liveLinkFeedback[hidden])>#quickCastStatus{grid-column:2;grid-row:3}}
+#dashboard #homePanel #playback #liveLinkForm #liveLinkInput{min-height:56px;border:2px solid var(--info);background:var(--card);font-size:1.1rem}
+#dashboard #homePanel #playback #liveLinkForm #liveLinkInput[aria-invalid="true"]{border-color:var(--danger)}
+/* Phones: the room name and "Joined as" share one line and the paste box is slightly lower, so Play stays on the first screen. */
+@media(max-width:760px){#dashboard #homePanel #playback #liveLinkForm :is(#liveLinkInput,#liveLinkGo){min-height:48px}
+#dashboard #homePanel>.room-heading{flex-wrap:nowrap}#dashboard #homePanel #roomIdentityBox{flex:0 1 auto}#dashboard #homePanel>.room-heading>.home-lead{flex:1 1 8rem;min-width:0;margin:0;font-size:.75rem;line-height:1.3;text-align:end}#dashboard #homePanel>.room-heading>.home-lead a{display:inline;min-height:0;padding:0}}
+@media(max-width:360px){#dashboard #homePanel #playback #liveLinkForm :is(#liveLinkInput,#liveLinkGo){min-height:44px}#dashboard #homePanel>.room-heading>.home-lead{line-height:1.2}}
+#dashboard #homePanel #playback #quickCastCard#quickCastCard>.actions>:is(button,a)[data-entry-action]{background:var(--card);color:var(--text);border:2px solid var(--border);box-shadow:none;text-shadow:none}
+#dashboard #homePanel #playback #quickCastCard#quickCastCard>.actions>:is(button,a)[data-entry-action]:is(:disabled,[aria-disabled="true"]){background:transparent;color:var(--muted);border-style:dashed}
+#dashboard #homePanel #playback #quickCastCard#quickCastCard>.actions>:is(button,a)[data-entry-action]:is(:hover,:focus-visible){border-color:var(--info)}
 
 #playback .np-control-deck .np-move{display:grid;gap:6px;min-width:0}#playback .np-control-deck .np-skip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sc-space-sm);margin:0}
 #dashboard #homePanel #playback .np-skip button{min-width:0;min-height:44px;margin:0}
