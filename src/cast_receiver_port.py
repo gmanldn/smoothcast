@@ -510,7 +510,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             else:
                 _log_load_failure(cancel)
                 # Never a second URL once one was offered: the watch binds one per LOAD.
-                retry = (not self._load_offered and recovery_guard is None and captions_suspected(exc)
+                # Nor are captions to blame when the film's own source went away: it clears on_lost to say so.
+                lost = mesh_source is not None and self.on_source_lost is not None and mesh_source.on_lost is None
+                retry = (not self._load_offered and recovery_guard is None and not lost and captions_suspected(exc)
                          and not (cancel is not None and cancel.is_set()))
             # Startup may have created an encoder, HLS server or helper before
             # raising. Retire that candidate while this LOAD still owns cleanup;
