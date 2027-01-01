@@ -144,10 +144,20 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            pyproject.toml
+            .github/workflows/pr-identity.yml
       - name: Reject newly added weak tests
         run: python3 scripts/ci/weak_test_delta.py --base "$(git rev-parse HEAD^1)" --head "$(git rev-parse HEAD)"
       - name: Install the pinned test tools
         run: python -m pip install 'pytest>=8,<10' 'ruff==0.16.9' 'setuptools>=77' 'PyYAML>=6,<7'
       - name: Hold the PR on a new ratchet hit
         run: python3 scripts/ci/pr_ratchets.py --base "$(git rev-parse HEAD^1)"
+      # The version and settings of verify.yml's type check (#10773). Its own environment, as there:
+      # the test tools above would change what mypy sees. Runs after a red ratchet too, to show both.
+      - name: Hold the PR on a new type error
+        if: ${{ !cancelled() }}
+        run: |
+          python -m venv "$RUNNER_TEMP/types"
+          "$RUNNER_TEMP/types/bin/python" -m pip install -q 'mypy==2.3.1'
+          "$RUNNER_TEMP/types/bin/python" scripts/ci/pr_types.py --base "$(git rev-parse HEAD^1)"
