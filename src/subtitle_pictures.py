@@ -18,6 +18,7 @@ import subprocess
 import threading
 
 import font_attachments
+import media_probe_runner
 import media_tools
 import process_identity
 import process_priority
@@ -35,7 +36,7 @@ _FEW = 20                           # up to here they are drawn at full size, be
 _NICE = 12           # just below the conversion of a film, which must keep pace with somebody watching
 _BEFORE = 120.0                     # a broadcast or Blu-ray picture can build on one sent earlier
 _NO_END = 8.0                       # for a last picture that nothing ends
-_COPY_SECONDS, _DRAW_SECONDS = 900.0, 60.0
+_COPY_SECONDS, _TIMES_SECONDS, _DRAW_SECONDS = 900.0, 180.0, 60.0
 _MOST_BYTES = 200 * 1024 * 1024
 _EDGE = (1920, 1080)
 _FRAME = re.compile(rb"pts_time:([0-9.]+)")
@@ -55,8 +56,10 @@ class Programs:
         self._change = threading.Lock()
         self._running: set[subprocess.Popen] = set()
         self._closed = False
+        self._stop = threading.Event()
 
     def close(self) -> None:
+        self._stop.set()
         with self._change:
             self._closed = True
             for proc in self._running:
@@ -85,6 +88,18 @@ class Programs:
         if proc.returncode:
             raise CannotDraw(said.decode("utf-8", "replace")[-300:])
         return out, said
+
+    def probe(self, args: list[str], folder: Path) -> str:
+        """What ffprobe says of something taken out of a film, within the limits every probe has (#10331)."""
+        try:
+            done = media_probe_runner.in_background(
+                media_probe_runner._ffprobe_cancellable, [media_tools.resolve_media_tool("ffprobe"), "-v", "error", *args],
+                self._stop, timeout=_TIMES_SECONDS, cwd=folder, wait=_DRAW_SECONDS, stop=self._stop)
+        except media_probe_runner.StreamError as exc:
+            raise CannotDraw(str(exc)) from None
+        if done.returncode:
+            raise CannotDraw(done.stderr[-300:])
+        return done.stdout
 
 
 class Pictures(Programs):
@@ -121,12 +136,11 @@ class Pictures(Programs):
                    "-map", f"0:{track.inside}", "-c", "copy", "-fs", str(_MOST_BYTES), "-f", "matroska", "track.mks",
                    # FFmpeg counts a broadcast's zero from the streams it is asked for, so the picture and sound take part.
                    *([] if beside else ["-map", "0:v:0?", "-map", "0:a?", "-c", "copy", "-f", "null", "-"])], into, _COPY_SECONDS)
-        found, _said = self.run([media_tools.resolve_media_tool("ffprobe"), "-v", "error", "-show_entries",
-                                  "subtitle=pts_time,start_display_time,end_display_time,num_rects", "-of", "json", "track.mks"],
-                                 into, _COPY_SECONDS)
+        found = self.probe(["-show_entries", "subtitle=pts_time,start_display_time,end_display_time,num_rects",
+                            "-of", "json", "track.mks"], into)
         size = _SIZE.search((into / "track.mks").read_bytes()) if track.codec == "DVBSUB" else None
         store.replace_bytes(into / "times.json", json.dumps({
-            "spans": spans(json.loads(found or b"{}").get("frames") or []),
+            "spans": spans(json.loads(found or "{}").get("frames") or []),
             "canvas": [int.from_bytes(side, "big") + 1 for side in size.groups()] if size else None}).encode(), durable=False)
 
     def _shown(self, folder: Path, start: float) -> list[tuple[float, float, bytes]]:
