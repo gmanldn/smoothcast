@@ -34,6 +34,7 @@ class PersistentStageRunner:
         self._settle, self._advance_lock = settle, threading.Lock()
         self._restart_required, self._release_bounce = restart_required, release_bounce
         self._restart_proven_tip = None
+        self._proven_key = None  # candidate and baseline of the last positive restart proof
         self._step_diagnostic_failed = False
         # A click during a cast arms the restart for when casting stops (#3987).
         self._restarting = self._armed = False
@@ -159,6 +160,10 @@ class PersistentStageRunner:
             return self._refuse("no_candidate")
         if not self._ready_tip(tip):
             return False
+        if self._proven_while_busy(tip):
+            self._restart_proven_tip = tip
+            return self._refuse("admission_busy" if self._prepare is None or self._prepared == self._proven_key
+                                else "prepare_busy")
         settlement_failed = False
         try:
             if self._settle is not None and self._settle(tip) is True:
@@ -185,12 +190,18 @@ class PersistentStageRunner:
                   or proof_key != update_admission.prepared_key(tip, self._baseline)):
                 return self._refuse("candidate_changed")
             else:
-                self._restart_proven_tip = tip
+                self._restart_proven_tip, self._proven_key = tip, proof_key
         except Exception as exc:  # noqa: BLE001 - failed proof cannot authorise restart
             self._step_diagnostic_failed = not update_admission.log_failure("update_settle", exc)
             return self._refuse("restart_unproven")
         self._try_bounce(tip, proof_key, asked or self._armed)
         return False
+
+    def _proven_while_busy(self, tip) -> bool:
+        """This restart is already known to be needed and cannot happen yet, so do not
+        compare both builds again beside a film (#10730). An idle check always does."""
+        return (self._proven_key is not None and self._proven_key[0] == tip and self._casting()
+                and self._proven_key == update_admission.prepared_key(tip, self._baseline))
 
     def _prepare_ahead(self, tip) -> bool:
         """Run the pre-bounce work once per candidate and baseline; never while casting, never raising."""
