@@ -141,7 +141,8 @@ class Swarm:
         return self
 
     def start(self) -> None:
-        for line in (f"ip netns add {NETNS}", f"ip link add {LINK} type veth peer name {LINK}p",
+        # The first route stays for good: with the link gone, the address leads nowhere.
+        for line in (f"ip route replace unreachable {SEEDER}/32 metric 4000", f"ip netns add {NETNS}", f"ip link add {LINK} type veth peer name {LINK}p",
                      f"ip link set {LINK}p netns {NETNS}", f"ip address add {NEAR}/30 dev {LINK}",
                      f"ip link set {LINK} up", f"ip -n {NETNS} address add {FAR}/30 dev {LINK}p",
                      f"ip -n {NETNS} address add {SEEDER}/32 dev lo", f"ip -n {NETNS} link set lo up",
@@ -193,62 +194,66 @@ def acquire(app: str, work: Path) -> dict:
     (folder / "seed").mkdir(parents=True)
     film = make_film(folder / "seed" / "controlled-swarm-film.mkv")
     expected = hashlib.sha256(film.read_bytes()).hexdigest()
-    sandbox, process = e2e.Sandbox(), None
     try:
         with Swarm(folder, film) as swarm:
-            tracker = f"http://{SEEDER}:{TRACKER_PORT}/announce"
-            config = sandbox.root / "config" / paths.APP_DIR / "config.json"
-            # The owner's own choices, as the settings page would save them.
-            config.write_text(json.dumps({**json.loads(config.read_text(encoding="utf-8")),
-                                          "portal_link_magnet": True}), encoding="utf-8")
-            state = sandbox.root / "state" / paths.APP_DIR
-            state.mkdir(parents=True, exist_ok=True)
-            (state / "magnet-discovery.json").write_text(json.dumps(
-                {"dht": False, "webtorrent": False, "result_limit": 1, "trackers": [tracker]}), encoding="utf-8")
-            env = {**sandbox.service_env(e2e.free_port()), "PATH": "/usr/local/bin:/usr/bin:/bin"}
-            setup = subprocess.run([app, "--link-check", "--setup-peer"], env=env, cwd=sandbox.root,
-                                   capture_output=True, text=True, timeout=300, check=False)
-            need(json.loads(setup.stdout or "{}").get("isolation_verified") is True,
-                 f"the new profile's worker did not qualify: {(setup.stdout or setup.stderr)[-600:]}")
-            errors = sandbox.root / "service.err"
-            with errors.open("wb") as log:
-                process = subprocess.Popen([app, "--core"], cwd=sandbox.root, env=env, stdin=subprocess.DEVNULL,
-                                           stdout=log, stderr=log, start_new_session=True)
-            need(e2e.wait_for_socket(sandbox, process, 90), "the installed service did not start")
-            before = swarm.sent()
-            room = e2e.PortalClient(sandbox.portal_port)
-            room.login()
-            need(not room.queue_ids(), "the new room's queue is not empty")
-            status, reply, _ = room.request("POST", "/api/link-jobs", {
-                "url": "magnet:?xt=urn:btih:" + swarm.digest, "request_id": "controlled-swarm"})
-            need(status in (200, 201, 202), f"the room refused the magnet: {status} {reply}")
-            deadline, rows, state_now = time.monotonic() + WAIT, [], {}
-            while time.monotonic() < deadline:
-                state_now = room.state()
-                rows = state_now.get("link_jobs") or []
-                if rows and rows[0]["stage"] in ("ready", "failed", "cancelled", "delivery_uncertain"):
-                    break
-                time.sleep(1)
-            ready = bool(rows) and rows[0]["stage"] == "ready" and len(state_now["queue"]) == 1
-            copies = [path for path in sandbox.root.rglob("*") if path.is_file() and not path.is_symlink()
-                      and path.stat().st_size == film.stat().st_size]
-            found = {hashlib.sha256(path.read_bytes()).hexdigest() for path in copies}
-            seen, sent = swarm.seen(), swarm.sent() - before
-            receipt = {"expected_sha256": expected, "actual_sha256": expected if found == {expected} else None,
-                       "queue_ready": ready, "peer_payload_bytes": sent, "film_bytes": film.stat().st_size,
-                       "tracker_announces": seen["announces"],
-                       "denied_peer_connections": seen["denied_peer_connections"]}
-            if not ready:
-                receipt["log"] = errors.read_text(encoding="utf-8", errors="replace")[-1500:]
-                receipt["jobs"] = [{key: row.get(key) for key in ("stage", "error", "received", "total")} for row in rows]
-            need(ready and found == {expected} and sent >= film.stat().st_size
-                 and seen["info_hashes"] == [swarm.digest] and seen["denied_peer_connections"] == 0,
-                 f"controlled swarm: {json.dumps(receipt)}")
-            return receipt
+            # The app and its profile end first: nothing may look for the seeder once its network is gone.
+            sandbox, process = e2e.Sandbox(), None
+            try:
+                tracker = f"http://{SEEDER}:{TRACKER_PORT}/announce"
+                config = sandbox.root / "config" / paths.APP_DIR / "config.json"
+                # The owner's own choices, as the settings page would save them.
+                config.write_text(json.dumps({**json.loads(config.read_text(encoding="utf-8")),
+                                              "portal_link_magnet": True}), encoding="utf-8")
+                state = sandbox.root / "state" / paths.APP_DIR
+                state.mkdir(parents=True, exist_ok=True)
+                (state / "magnet-discovery.json").write_text(json.dumps(
+                    {"dht": False, "webtorrent": False, "result_limit": 1, "trackers": [tracker]}), encoding="utf-8")
+                env = {**sandbox.service_env(e2e.free_port()), "PATH": "/usr/local/bin:/usr/bin:/bin"}
+                setup = subprocess.run([app, "--link-check", "--setup-peer"], env=env, cwd=sandbox.root,
+                                       capture_output=True, text=True, timeout=300, check=False)
+                need(json.loads(setup.stdout or "{}").get("isolation_verified") is True,
+                     f"the new profile's worker did not qualify: {(setup.stdout or setup.stderr)[-600:]}")
+                errors = sandbox.root / "service.err"
+                with errors.open("wb") as log:
+                    process = subprocess.Popen([app, "--core"], cwd=sandbox.root, env=env, stdin=subprocess.DEVNULL,
+                                               stdout=log, stderr=log, start_new_session=True)
+                need(e2e.wait_for_socket(sandbox, process, 90), "the installed service did not start")
+                began, before = time.monotonic(), swarm.sent()
+                room = e2e.PortalClient(sandbox.portal_port)
+                room.login()
+                need(not room.queue_ids(), "the new room's queue is not empty")
+                status, reply, _ = room.request("POST", "/api/link-jobs", {
+                    "url": "magnet:?xt=urn:btih:" + swarm.digest, "request_id": "controlled-swarm"})
+                need(status in (200, 201, 202), f"the room refused the magnet: {status} {reply}")
+                deadline, rows, state_now = time.monotonic() + WAIT, [], {}
+                while time.monotonic() < deadline:
+                    state_now = room.state()
+                    rows = state_now.get("link_jobs") or []
+                    if rows and rows[0]["stage"] in ("ready", "failed", "cancelled", "delivery_uncertain"):
+                        break
+                    time.sleep(1)
+                ready = bool(rows) and rows[0]["stage"] == "ready" and len(state_now["queue"]) == 1
+                copies = [path for path in sandbox.root.rglob("*") if path.is_file() and not path.is_symlink()
+                          and path.stat().st_size == film.stat().st_size]
+                found = {hashlib.sha256(path.read_bytes()).hexdigest() for path in copies}
+                seen, sent = swarm.seen(), swarm.sent() - before
+                receipt = {"expected_sha256": expected, "actual_sha256": found.pop() if len(found) == 1 else None,
+                           "queue_ready": ready, "peer_payload_bytes": sent, "film_bytes": film.stat().st_size,
+                           "tracker_announces": seen["announces"],
+                           "denied_peer_connections": seen["denied_peer_connections"],
+                           "seconds": round(time.monotonic() - began, 1)}
+                if not ready:
+                    receipt["log"] = errors.read_text(encoding="utf-8", errors="replace")[-1500:]
+                    receipt["jobs"] = [{key: row.get(key) for key in ("stage", "error", "received", "total")} for row in rows]
+                need(ready and receipt["actual_sha256"] == expected and sent >= film.stat().st_size
+                     and seen["info_hashes"] == [swarm.digest] and seen["denied_peer_connections"] == 0,
+                     f"controlled swarm: {json.dumps(receipt)}")
+                return receipt
+            finally:
+                if process is not None:
+                    e2e.stop_process(process)
+                sandbox.close()
     finally:
-        if process is not None:
-            e2e.stop_process(process)
-        sandbox.close()
         shutil.rmtree(folder, ignore_errors=True)
 
 

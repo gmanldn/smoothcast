@@ -30,14 +30,12 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import controlled_swarm
 from build_debian_deb import LINK_HELPER_FLAGS
 from deb_lifecycle import LifecycleError, require_disposable, run_command
-from deb_link_worker import APP, LIMIT, SANDBOX, STEPS, TARGET_STEPS, LinkWorker, kernel_facts
+from deb_link_worker import HELPER, LIMIT, SANDBOX, STEPS, TARGET_STEPS, LinkWorker, kernel_facts
 
 SCHEMA = "smoothcast-link-namespace-check/1"
 ROOT = Path(__file__).resolve().parents[2]
-HELPER = "/usr/lib/smoothcast/link-namespace"
 SCRIPT = SANDBOX / "scripts" / "link_sandbox_peer.py"
 PYTHON, CURL, FFPROBE = "/usr/bin/python3", "/usr/bin/curl", "/usr/bin/ffprobe"
 NO_RIGHTS, UNPROTECTED = "not started with the installed file's own rights", "a program file is not protected"
@@ -656,12 +654,6 @@ class Qualification(LinkWorker):
     def __init__(self, package: Path, work: Path):
         super().__init__(package, work, target="debian-13")  # full qualification, as Debian must pass
         self.used: dict[str, str] = {}
-        self.swarm: dict[str, object] = {}
-
-    def authorised_swarm_acquisition(self) -> None:
-        started = time.monotonic()
-        self.swarm = controlled_swarm.acquire(APP, self.work)
-        self.swarm["seconds"] = round(time.monotonic() - started, 1)
 
     def qualified(self, mode: str, engines: tuple[str, ...]) -> None:
         super().qualified(mode, engines)

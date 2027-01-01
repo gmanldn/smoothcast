@@ -160,9 +160,11 @@ anything, names Ubuntu's limit, and keeps a working search launcher. Passing
 that test only allows setup to go on: the isolation test still decides.
 Do not turn the setting off to get round it.
 
-The installer check (`scripts/ci/deb_link_worker.py`) requires full qualification
-on Debian 13. On Ubuntu it requires exactly this refusal, the app's explanation
-and a cast that still works; any other failure, or a success, fails it.
+The installer check (`scripts/ci/deb_link_worker.py`) requires full qualification on
+Debian 13 and on both Ubuntu versions. On Ubuntu the setting must still be on. The check
+also needs a controlled swarm download into Up Next and a working cast, and it takes the helper's
+rights away for a moment: the app must then give exactly this refusal. A refusal
+alone never passes, here or in the release gate (`scripts/ci/ubuntu_link_evidence.py`).
 
 Windows and macOS have no bundled launcher, so magnet search and downloads are
 not available there yet.
@@ -206,7 +208,7 @@ loads only after giving up root.
    `/usr/bin/ffprobe`, or `http|peer isolation-test JSON`. The second form runs one packaged file,
    `link_isolation_test.py`, which treats the JSON as plain data.
 3. Refuses a root caller, a caller outside the initial user namespace, an effective user other
-   than root, and more than 32 runs at once for one user. Refuses if anything that runs is not
+   than root, and a start while 32 launchers run for that user. Refuses if anything that runs is not
    root-owned, is writable by others, or has such a parent folder: the launchers, their modules,
    the isolation test, `python3`, the tool, `bwrap`, `unshare`, `nft`, `ip` and `slirp4netns`.
 4. Creates one user namespace while still root, so **root owns it**. It maps only the
@@ -228,16 +230,16 @@ that contains it, a shared temporary folder or a system folder.
 
 Any local user can call the helper, with any arguments for a listed tool. **The boundary is the
 inner sandbox, not the caller's identity and not the tool list.** The list and the file check
-make the helper smaller to reason about. A listed tool may still have a fault that lets its
-input run code, so the sandbox must hold for any code: no capabilities, and no new namespace.
+make the helper smaller to reason about. Listed tools such as `aria2c` have ordinary options that
+run a command, so the sandbox must hold for any code: no capabilities, and no new namespace.
 
 - Calling it runs a listed tool as themselves, in a stricter sandbox than they already have.
-- Each call counts against root's limit on user namespaces, not the caller's. The limit of 32 runs
-  keeps one user from using that up. Each run holds a lock in `/run/smoothcast-link`, which only
-  root can open; the kernel releases it when the launcher ends. Without a lock, it refuses.
+- Each call counts against root's limit on user namespaces, not the caller's. The limit of 32 per user
+  eases that. It counts running launchers, not every process that may be left over. Each launcher
+  holds a lock in `/run/smoothcast-link`, which only root can open. Without a lock, it refuses.
 - The launcher keeps the caller's own extra groups; the kernel blocks changing them inside.
 - Tracing it, or `no_new_privs`, makes the kernel ignore setuid, so it refuses to run.
-- `LD_PRELOAD` and similar settings are ignored for a setuid program, and step 3 removes them.
+- `LD_PRELOAD` and similar settings are ignored for a setuid program, and step 1 removes them.
 - They cannot join or trace the namespace: that needs capabilities over it, and root owns it.
 - **Cost: a memory or logic fault before step 4 finishes could give root.** This is a
   worse failure than a fault in an AppArmor-granted helper, and is what the owner must accept.
@@ -272,7 +274,7 @@ input run code, so the sandbox must hold for any code: no capabilities, and no n
 - Source installs: unsupported on Ubuntu. They must not install a setuid file. The
   source daemon unit also sets `NoNewPrivileges=true`, which disables one.
 
-### Proof needed before `TARGET_STEPS` changes
+### Proof required on every change
 
 On hosted 24.04 and 26.04 with the setting at 1: both launchers qualified, the
 local-file step, and a controlled swarm download through the queue. Refusals to show:

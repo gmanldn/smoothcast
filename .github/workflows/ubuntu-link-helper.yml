@@ -14,6 +14,7 @@ on:
       - 'scripts/link_isolation_test.py'
       - 'scripts/ci/deb_link_worker.py'
       - 'scripts/ci/controlled_swarm.py'
+      - 'scripts/ci/ubuntu_link_evidence.py'
       - 'src/link_egress.py'
       - 'src/link_provision.py'
       - 'src/link_sandbox_probe.py'
@@ -112,3 +113,65 @@ jobs:
           path: link-namespace-check.json
           if-no-files-found: warn
           retention-days: 30
+  # The release lane's own check, run as ubuntu-test-deb.yml runs it; that lane accepts develop only.
+  link-worker:
+    name: Release check on ${{ matrix.target }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [ubuntu-26.04, ubuntu-24.04]
+    runs-on: ${{ matrix.target }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: link-helper-package-${{ matrix.target }}
+          path: package
+      - name: Check the installed link worker with the system's own settings
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y python3-venv
+          /usr/bin/python3 -m venv .cast-venv
+          .cast-venv/bin/python -m pip install -e .
+          .cast-venv/bin/python scripts/ci/deb_link_worker.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report deb-link-worker.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: link-worker-${{ matrix.target }}-${{ github.event.pull_request.head.sha }}
+          path: deb-link-worker.json
+          if-no-files-found: warn
+          retention-days: 30
+  gate:
+    name: Release gate on both real reports
+    needs: link-worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+      - name: Feed the reports to the unchanged release gate
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, pathlib
+          from scripts.ci import ubuntu_link_evidence as gate
+          folder = pathlib.Path("artifacts")
+          digests = {}
+          for target in gate.TARGETS:
+              (package,) = (folder / f"link-helper-package-{target}").glob("*.deb")
+              digests[target] = {"sha256": hashlib.sha256(package.read_bytes()).hexdigest()}
+          gate.require_all(folder, {"source_sha": os.environ["SOURCE_SHA"], "targets": digests})
+          print("accepted", digests)
+          PY
