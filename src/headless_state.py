@@ -28,6 +28,7 @@ import native_youtube
 import queue_core
 import room_checkpoint
 import room_journal
+import server_films
 
 
 def checkpoint_file() -> Path:
@@ -163,7 +164,7 @@ class QueueCheckpoint:
         state = self.owner.room.snapshot()["playback"]
         if (state["status"] != "idle" or item not in self.queue
                 or (time.time() if now is None else now) - saved_at > RESUME_MAX_AGE
-                or not Path(item).is_file()):
+                or not (server_films.parts(item) or Path(item).is_file())):
             self.save()  # drop the marker
             return False
         self._console("Resuming your cast after a restart")

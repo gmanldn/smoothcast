@@ -19,6 +19,7 @@ import heavy_model
 import native_youtube
 from portal_errors import PortalRequestError
 import queue_metadata
+import server_films
 import subtitle_engine
 import task_runtime
 import transcript_sound
@@ -40,6 +41,7 @@ NO_FILE = "This film is not a file on the SmoothCast computer, so it cannot be t
 NOT_READ = "This film's soundtracks could not be read."
 STOPPED = "Speech recognition stopped before the end of the film. Start it again."
 YOUTUBE_WAITS = "A YouTube video brings its own captions. Play it to read them here."
+SERVER_FILM = "A transcript needs the film's file on this computer. The media server's own subtitles are in the player."
 FULL = f"At most {MAX_JOBS} films can wait for a transcript."
 
 
@@ -283,6 +285,8 @@ def asked(w, payload: dict) -> dict:
         raise PortalRequestError(404, "That queue item is no longer here")
     if native_youtube.video_id(film) is not None:
         raise PortalRequestError(409, YOUTUBE_WAITS)
+    if server_films.parts(film) is not None:
+        raise PortalRequestError(409, SERVER_FILM)
     reader = w.transcripts
     import transcript_words  # with the first transcript, not at daemon start (import budget)
     asked = transcript_words.language(payload)

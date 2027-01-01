@@ -756,10 +756,78 @@
         ],
         "type": "object"
       },
+      "ServerProgress": {
+        "properties": {
+          "item": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "play": {
+            "description": "A number the page picks for each viewing",
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "position": {
+            "description": "Seconds",
+            "maximum": 604800,
+            "minimum": 0,
+            "type": "number"
+          },
+          "state": {
+            "enum": [
+              "playing",
+              "paused",
+              "ended",
+              "error",
+              "idle"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "item",
+          "play",
+          "state",
+          "position"
+        ],
+        "type": "object"
+      },
+      "ServerQueue": {
+        "properties": {
+          "film": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "server": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "start": {
+            "description": "0 plays from the start; left out, where the server saw it stop",
+            "enum": [
+              0
+            ],
+            "type": "integer"
+          }
+        },
+        "required": [
+          "server",
+          "film"
+        ],
+        "type": "object"
+      },
       "ServerSettings": {
         "properties": {
           "address": {
             "maxLength": 200,
+            "type": "string"
+          },
+          "kind": {
+            "description": "Left out for Jellyfin and Emby",
+            "enum": [
+              "plex"
+            ],
             "type": "string"
           },
           "name": {
@@ -4040,6 +4108,94 @@
         "summary": "Apps signed in to one media server that can be told to play",
         "tags": [
           "search"
+        ]
+      }
+    },
+    "/api/servers/progress": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerProgress"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Say how far a server's film is on the device that plays it by itself",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/servers/queue": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerQueue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Add a server's film to Up Next, to play on the room's own screens",
+        "tags": [
+          "control"
         ]
       }
     },

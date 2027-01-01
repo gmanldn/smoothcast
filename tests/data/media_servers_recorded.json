@@ -1,5 +1,5 @@
 {
- "note": "Answers of a genuine Jellyfin 12.4.0 and Emby 4.10.3.0, 2026-12-31. Tokens, codes, addresses and device ids are replaced; other sessions and long fields nothing here reads are left out.",
+ "note": "Answers of a genuine Jellyfin 12.4.0, Emby 4.10.3.0 and unclaimed Plex 1.43.6.11212, 2026-12-31. Tokens, codes, addresses and device ids are replaced; other sessions and long fields nothing here reads are left out.",
  "jellyfin": {
   "info": {
    "LocalAddress": "http://127.0.0.1:18096",
@@ -445,7 +445,102 @@
      },
      "LocationType": "FileSystem",
      "MediaType": "Video",
-     "OriginalLanguage": "en"
+     "OriginalLanguage": "en",
+     "MediaSources": [
+      {
+       "Id": "7352d077a7fc5f62afaf9fe27ac05389",
+       "Container": "mov",
+       "Size": 372178639,
+       "Protocol": "File",
+       "RunTimeTicks": 7341666670,
+       "MediaStreams": [
+        {
+         "Index": 0,
+         "Type": "Subtitle",
+         "Codec": "subrip",
+         "Language": "deu",
+         "DisplayTitle": "German - SUBRIP - External",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 1,
+         "Type": "Subtitle",
+         "Codec": "subrip",
+         "Language": "eng",
+         "DisplayTitle": "English - SUBRIP - External",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 2,
+         "Type": "Subtitle",
+         "Codec": "subrip",
+         "Language": "spa",
+         "DisplayTitle": "Spanish - SUBRIP - External",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 3,
+         "Type": "Subtitle",
+         "Codec": "subrip",
+         "Language": "fra",
+         "DisplayTitle": "French - SUBRIP - External",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 4,
+         "Type": "Subtitle",
+         "Codec": "subrip",
+         "Language": "heb",
+         "DisplayTitle": "Hebrew - SUBRIP - External",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 5,
+         "Type": "Video",
+         "Codec": "h264",
+         "Language": "eng",
+         "DisplayTitle": "720p H264 SDR",
+         "IsDefault": true,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": false,
+         "IsTextSubtitleStream": false
+        },
+        {
+         "Index": 6,
+         "Type": "Audio",
+         "Codec": "mp3",
+         "Language": "eng",
+         "DisplayTitle": "English - MP3 - Stereo - Default",
+         "IsDefault": true,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": false,
+         "IsTextSubtitleStream": false
+        }
+       ]
+      }
+     ]
     }
    ],
    "TotalRecordCount": 1,
@@ -1053,7 +1148,102 @@
       "Played": false
      },
      "ImageTags": {},
-     "MediaType": "Video"
+     "MediaType": "Video",
+     "MediaSources": [
+      {
+       "Id": "mediasource_8",
+       "Container": "mov",
+       "Size": 372178639,
+       "Protocol": "File",
+       "RunTimeTicks": 7341670000,
+       "MediaStreams": [
+        {
+         "Index": 0,
+         "Type": "Video",
+         "Codec": "h264",
+         "Language": "eng",
+         "DisplayTitle": "720p H264",
+         "IsDefault": true,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": false,
+         "IsTextSubtitleStream": false
+        },
+        {
+         "Index": 1,
+         "Type": "Audio",
+         "Codec": "mp3",
+         "Language": "eng",
+         "DisplayTitle": "English MP3 stereo (Default)",
+         "IsDefault": true,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": false,
+         "IsTextSubtitleStream": false
+        },
+        {
+         "Index": 2,
+         "Type": "Subtitle",
+         "Codec": "srt",
+         "Language": "de",
+         "DisplayTitle": "German (SRT)",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 3,
+         "Type": "Subtitle",
+         "Codec": "srt",
+         "Language": "en",
+         "DisplayTitle": "English (SRT)",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 4,
+         "Type": "Subtitle",
+         "Codec": "srt",
+         "Language": "es",
+         "DisplayTitle": "Spanish (SRT)",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 5,
+         "Type": "Subtitle",
+         "Codec": "srt",
+         "Language": "fr",
+         "DisplayTitle": "French (SRT)",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 6,
+         "Type": "Subtitle",
+         "Codec": "srt",
+         "Language": "he",
+         "DisplayTitle": "Hebrew (SRT)",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        }
+       ]
+      }
+     ]
     }
    ],
    "TotalRecordCount": 0
@@ -1194,5 +1384,502 @@
     "SupportsRemoteControl": true
    }
   ]
+ },
+ "plex": {
+  "identity": {
+   "MediaContainer": {
+    "size": 0,
+    "claimed": false,
+    "machineIdentifier": "c1c5a998328a4d1eebf4b0f02d5eb48e9c974bd5",
+    "version": "1.43.6.11212-fa660d0cd",
+    "apiVersion": "1.2.5"
+   }
+  },
+  "root": {
+   "MediaContainer": {
+    "size": 25,
+    "friendlyName": "Home films",
+    "machineIdentifier": "c1c5a998328a4d1eebf4b0f02d5eb48e9c974bd5",
+    "version": "1.43.6.11212-fa660d0cd",
+    "apiVersion": "1.2.5"
+   }
+  },
+  "sections": {
+   "MediaContainer": {
+    "size": 2,
+    "title1": "Plex Library",
+    "Directory": [
+     {
+      "key": "1",
+      "type": "movie",
+      "title": "Movies"
+     },
+     {
+      "key": "2",
+      "type": "show",
+      "title": "Shows"
+     }
+    ]
+   }
+  },
+  "everything": {
+   "MediaContainer": {
+    "size": 9,
+    "totalSize": 9,
+    "offset": 0,
+    "identifier": "com.plexapp.plugins.library",
+    "Metadata": [
+     {
+      "ratingKey": "1",
+      "key": "/library/metadata/1",
+      "type": "movie",
+      "title": "Amélie Près",
+      "year": 2001,
+      "thumb": "/library/metadata/1/thumb/1798748497",
+      "duration": 330023,
+      "viewOffset": 300000,
+      "addedAt": 1798737879
+     },
+     {
+      "ratingKey": "2",
+      "key": "/library/metadata/2",
+      "type": "movie",
+      "title": "Big Buck Bunny",
+      "year": 2008,
+      "thumb": "/library/metadata/2/thumb/1798748497",
+      "duration": 596462,
+      "addedAt": 1798737835
+     },
+     {
+      "ratingKey": "4",
+      "key": "/library/metadata/4",
+      "type": "movie",
+      "title": "Colour Bars",
+      "year": 2020,
+      "thumb": "/library/metadata/4/thumb/1798748498",
+      "duration": 29950,
+      "addedAt": 1798737835
+     },
+     {
+      "ratingKey": "3",
+      "key": "/library/metadata/3",
+      "type": "movie",
+      "title": "Colour Bars AV1",
+      "year": 2021,
+      "thumb": "/library/metadata/3/thumb/1798748498",
+      "duration": 29950,
+      "addedAt": 1798737835
+     },
+     {
+      "ratingKey": "5",
+      "key": "/library/metadata/5",
+      "type": "movie",
+      "title": "Sample Film",
+      "year": 2015,
+      "thumb": "/library/metadata/5/thumb/1798748498",
+      "duration": 400000,
+      "addedAt": 1798737849
+     },
+     {
+      "ratingKey": "6",
+      "key": "/library/metadata/6",
+      "type": "movie",
+      "title": "Sample Film",
+      "year": 2015,
+      "thumb": "/library/metadata/6/thumb/1798748498",
+      "duration": 400023,
+      "addedAt": 1798737844
+     },
+     {
+      "ratingKey": "7",
+      "key": "/library/metadata/7",
+      "type": "movie",
+      "title": "Sintel",
+      "year": 2010,
+      "thumb": "/library/metadata/7/thumb/1798754236",
+      "duration": 888032,
+      "addedAt": 1798737835
+     },
+     {
+      "ratingKey": "8",
+      "key": "/library/metadata/8",
+      "type": "movie",
+      "title": "Tears of Steel",
+      "year": 2012,
+      "thumb": "/library/metadata/8/thumb/1798754328",
+      "duration": 734167,
+      "addedAt": 1798737836
+     },
+     {
+      "ratingKey": "9",
+      "key": "/library/metadata/9/children",
+      "type": "show",
+      "title": "Test Show",
+      "index": 1,
+      "addedAt": 1798754208,
+      "leafCount": 3,
+      "viewedLeafCount": 0
+     }
+    ]
+   }
+  },
+  "latest": {
+   "MediaContainer": {
+    "size": 8,
+    "totalSize": 8,
+    "offset": 0,
+    "identifier": "com.plexapp.plugins.library",
+    "Metadata": [
+     {
+      "ratingKey": "1",
+      "key": "/library/metadata/1",
+      "type": "movie",
+      "title": "Amélie Près",
+      "year": 2001,
+      "thumb": "/library/metadata/1/thumb/1798748497",
+      "duration": 330023,
+      "viewOffset": 300000,
+      "addedAt": 1798737879
+     },
+     {
+      "ratingKey": "5",
+      "key": "/library/metadata/5",
+      "type": "movie",
+      "title": "Sample Film",
+      "year": 2015,
+      "thumb": "/library/metadata/5/thumb/1798748498",
+      "duration": 400000,
+      "addedAt": 1798737849
+     },
+     {
+      "ratingKey": "6",
+      "key": "/library/metadata/6",
+      "type": "movie",
+      "title": "Sample Film",
+      "year": 2015,
+      "thumb": "/library/metadata/6/thumb/1798748498",
+      "duration": 400023,
+      "addedAt": 1798737844
+     },
+     {
+      "ratingKey": "8",
+      "key": "/library/metadata/8",
+      "type": "movie",
+      "title": "Tears of Steel",
+      "year": 2012,
+      "thumb": "/library/metadata/8/thumb/1798754328",
+      "duration": 734167,
+      "addedAt": 1798737836
+     },
+     {
+      "ratingKey": "2",
+      "key": "/library/metadata/2",
+      "type": "movie",
+      "title": "Big Buck Bunny",
+      "year": 2008,
+      "thumb": "/library/metadata/2/thumb/1798748497",
+      "duration": 596462,
+      "addedAt": 1798737835
+     },
+     {
+      "ratingKey": "4",
+      "key": "/library/metadata/4",
+      "type": "movie",
+      "title": "Colour Bars",
+      "year": 2020,
+      "thumb": "/library/metadata/4/thumb/1798748498",
+      "duration": 29950,
+      "addedAt": 1798737835
+     },
+     {
+      "ratingKey": "3",
+      "key": "/library/metadata/3",
+      "type": "movie",
+      "title": "Colour Bars AV1",
+      "year": 2021,
+      "thumb": "/library/metadata/3/thumb/1798748498",
+      "duration": 29950,
+      "addedAt": 1798737835
+     },
+     {
+      "ratingKey": "7",
+      "key": "/library/metadata/7",
+      "type": "movie",
+      "title": "Sintel",
+      "year": 2010,
+      "thumb": "/library/metadata/7/thumb/1798754236",
+      "duration": 888032,
+      "addedAt": 1798737835
+     }
+    ]
+   }
+  },
+  "unfinished": {
+   "MediaContainer": {
+    "size": 2,
+    "totalSize": 2,
+    "offset": 0,
+    "identifier": "com.plexapp.plugins.library",
+    "Metadata": [
+     {
+      "ratingKey": "11",
+      "key": "/library/metadata/11",
+      "type": "episode",
+      "title": "Episode 1",
+      "grandparentTitle": "Test Show",
+      "parentTitle": "Season 1",
+      "grandparentRatingKey": "9",
+      "index": 1,
+      "parentIndex": 1,
+      "thumb": "/library/metadata/11/thumb/1798754210",
+      "duration": 90023,
+      "viewOffset": 70000,
+      "addedAt": 1798754115
+     },
+     {
+      "ratingKey": "1",
+      "key": "/library/metadata/1",
+      "type": "movie",
+      "title": "Amélie Près",
+      "year": 2001,
+      "thumb": "/library/metadata/1/thumb/1798748497",
+      "duration": 330023,
+      "viewOffset": 300000,
+      "addedAt": 1798737879
+     }
+    ]
+   }
+  },
+  "episodes": {
+   "MediaContainer": {
+    "size": 3,
+    "totalSize": 3,
+    "offset": 0,
+    "identifier": "com.plexapp.plugins.library",
+    "title1": "Shows",
+    "Metadata": [
+     {
+      "ratingKey": "11",
+      "key": "/library/metadata/11",
+      "type": "episode",
+      "title": "Episode 1",
+      "grandparentTitle": "Test Show",
+      "parentTitle": "Season 1",
+      "grandparentRatingKey": "9",
+      "index": 1,
+      "parentIndex": 1,
+      "thumb": "/library/metadata/11/thumb/1798754210",
+      "duration": 90023,
+      "addedAt": 1798754115
+     },
+     {
+      "ratingKey": "12",
+      "key": "/library/metadata/12",
+      "type": "episode",
+      "title": "Episode 2",
+      "grandparentTitle": "Test Show",
+      "parentTitle": "Season 1",
+      "grandparentRatingKey": "9",
+      "index": 2,
+      "parentIndex": 1,
+      "thumb": "/library/metadata/12/thumb/1798754210",
+      "duration": 90023,
+      "addedAt": 1798754122
+     },
+     {
+      "ratingKey": "13",
+      "key": "/library/metadata/13",
+      "type": "episode",
+      "title": "Episode 3",
+      "grandparentTitle": "Test Show",
+      "parentTitle": "Season 1",
+      "grandparentRatingKey": "9",
+      "index": 3,
+      "parentIndex": 1,
+      "thumb": "/library/metadata/13/thumb/1798754210",
+      "duration": 90023,
+      "addedAt": 1798754127
+     }
+    ]
+   }
+  },
+  "search": {
+   "MediaContainer": {
+    "size": 1,
+    "SearchResult": [
+     {
+      "score": 0.33,
+      "Metadata": {
+       "ratingKey": "8",
+       "key": "/library/metadata/8",
+       "type": "movie",
+       "title": "Tears of Steel",
+       "year": 2012,
+       "thumb": "/library/metadata/8/thumb/1798754328",
+       "duration": 734167,
+       "addedAt": 1798737836
+      }
+     }
+    ]
+   }
+  },
+  "film": {
+   "MediaContainer": {
+    "size": 1,
+    "identifier": "com.plexapp.plugins.library",
+    "Metadata": [
+     {
+      "ratingKey": "8",
+      "key": "/library/metadata/8",
+      "type": "movie",
+      "title": "Tears of Steel",
+      "year": 2012,
+      "thumb": "/library/metadata/8/thumb/1798754328",
+      "duration": 734167,
+      "addedAt": 1798737836,
+      "Media": [
+       {
+        "id": 8,
+        "duration": 734167,
+        "bitrate": 4056,
+        "width": 1280,
+        "height": 534,
+        "aspectRatio": 2.35,
+        "audioChannels": 2,
+        "audioCodec": "mp3",
+        "videoCodec": "h264",
+        "videoResolution": "720",
+        "container": "mov",
+        "videoFrameRate": "24p",
+        "optimizedForStreaming": 0,
+        "has64bitOffsets": false,
+        "videoProfile": "main",
+        "Part": [
+         {
+          "id": 8,
+          "key": "/library/parts/8/1798737836/file.mov",
+          "duration": 734167,
+          "file": "/media/Movies/Tears of Steel (2012)/Tears of Steel (2012).mov",
+          "size": 372178639,
+          "container": "mov",
+          "has64bitOffsets": false,
+          "optimizedForStreaming": false,
+          "videoProfile": "main",
+          "Stream": [
+           {
+            "id": 30,
+            "streamType": 1,
+            "default": true,
+            "codec": "h264",
+            "index": 0,
+            "bitrate": 3857,
+            "language": "English",
+            "languageTag": "en",
+            "languageCode": "eng",
+            "codedHeight": 544,
+            "codedWidth": 1280,
+            "frameRate": 24.0,
+            "hasScalingMatrix": false,
+            "height": 534,
+            "level": 31,
+            "profile": "main",
+            "refFrames": 1,
+            "scanType": "progressive",
+            "streamIdentifier": "1",
+            "width": 1280,
+            "displayTitle": "720p (H.264)",
+            "extendedDisplayTitle": "720p (H.264)"
+           },
+           {
+            "id": 31,
+            "streamType": 2,
+            "selected": true,
+            "default": true,
+            "codec": "mp3",
+            "index": 1,
+            "channels": 2,
+            "bitrate": 192,
+            "language": "English",
+            "languageTag": "en",
+            "languageCode": "eng",
+            "samplingRate": 44100,
+            "streamIdentifier": "2",
+            "displayTitle": "English (MP3 Stereo)",
+            "extendedDisplayTitle": "English (MP3 Stereo)"
+           },
+           {
+            "id": 28,
+            "key": "/library/streams/28",
+            "streamType": 3,
+            "file": "/media/Movies/Tears of Steel (2012)/Tears of Steel (2012).de.srt",
+            "codec": "srt",
+            "language": "Deutsch",
+            "languageTag": "de",
+            "languageCode": "deu",
+            "format": "srt",
+            "displayTitle": "Deutsch (SRT External)",
+            "extendedDisplayTitle": "Deutsch (SRT External)"
+           },
+           {
+            "id": 27,
+            "key": "/library/streams/27",
+            "streamType": 3,
+            "file": "/media/Movies/Tears of Steel (2012)/Tears of Steel (2012).en.srt",
+            "codec": "srt",
+            "language": "English",
+            "languageTag": "en",
+            "languageCode": "eng",
+            "format": "srt",
+            "displayTitle": "English (SRT External)",
+            "extendedDisplayTitle": "English (SRT External)"
+           },
+           {
+            "id": 26,
+            "key": "/library/streams/26",
+            "streamType": 3,
+            "file": "/media/Movies/Tears of Steel (2012)/Tears of Steel (2012).es.srt",
+            "codec": "srt",
+            "language": "Español",
+            "languageTag": "es",
+            "languageCode": "spa",
+            "format": "srt",
+            "displayTitle": "Español (SRT External)",
+            "extendedDisplayTitle": "Español (SRT External)"
+           },
+           {
+            "id": 29,
+            "key": "/library/streams/29",
+            "streamType": 3,
+            "file": "/media/Movies/Tears of Steel (2012)/Tears of Steel (2012).fr.srt",
+            "codec": "srt",
+            "language": "Français",
+            "languageTag": "fr",
+            "languageCode": "fra",
+            "format": "srt",
+            "displayTitle": "Français (SRT External)",
+            "extendedDisplayTitle": "Français (SRT External)"
+           },
+           {
+            "id": 25,
+            "key": "/library/streams/25",
+            "streamType": 3,
+            "file": "/media/Movies/Tears of Steel (2012)/Tears of Steel (2012).he.srt",
+            "codec": "srt",
+            "language": "עברית",
+            "languageTag": "he",
+            "languageCode": "heb",
+            "format": "srt",
+            "displayTitle": "עברית (SRT External)",
+            "extendedDisplayTitle": "עברית (SRT External)"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
  }
 }

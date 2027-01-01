@@ -20,6 +20,7 @@ import time
 import settings
 from portal_errors import PortalRequestError, QUEUE_NOT_SAVED
 import room_store
+import server_films
 import portal_queue_http
 import portal_uploads
 from queue_component import QueueComponent
@@ -274,6 +275,7 @@ class PortalQueueController:
                 # duration/start/end and scrub-still progress; absent when idle.
                 **({"crawl": crawl} if crawl else {}),
                 **provenance.get(path, {}),
+                **({"source_kind": "server"} if server_films.parts(path) else {}),
             })
         w._portal_observe_queue()
         self._queue_status_rows_by_path = {path: row for path, row in zip(visible, rows)}
@@ -601,10 +603,10 @@ class PortalQueueController:
             raise PortalRequestError(409, "This video uses the YouTube player, not a local media stream.")
         path = pathlib.Path(w.queue[index])
         try:
-            info = path.stat()
+            info = path.stat() if server_films.parts(path) is None else None
         except OSError:
             raise PortalRequestError(404, "That media is no longer available") from None
-        if not stat.S_ISREG(info.st_mode) or not os.access(path, os.R_OK):
+        if info is not None and (not stat.S_ISREG(info.st_mode) or not os.access(path, os.R_OK)):
             raise PortalRequestError(404, "That media is no longer available")
         display_names = getattr(w, "_portal_queue_display_names", {})
         return {"path": str(path),
@@ -616,6 +618,8 @@ class PortalQueueController:
         w = self.w
         if operation == "media_path":
             return w._portal_media_info(payload)
+        if operation == "queue_server_film":
+            return server_films.add(self, payload)
         if operation == "queue_clear":
             revision = w._portal_check_queue_revision(payload)
             if getattr(w, "_room_service", None) is not None:

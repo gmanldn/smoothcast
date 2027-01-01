@@ -388,7 +388,7 @@ async function flushReports(slot){
     const body=slot.terminal.length?slot.terminal.shift():slot.pending;
     if(body===slot.pending)slot.pending=null;
     if(slot.ack)body.ack=slot.ack;
-    try{await api("POST","/api/screens/"+slot.id+"/report",body)}
+    try{const said=await api("POST","/api/screens/"+slot.id+"/report",body);if(said.lost&&slot===reportSlot&&said.play_seq===playSeq)banner(said.lost)}
     catch(err){if(slot===reportSlot&&(err.status===401||err.status===403))relogin()}
   }
   slot.sending=false;
