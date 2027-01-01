@@ -276,7 +276,7 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
             display = getattr(port, "playback_display", lambda _media: None)(media)
             if display is not None and display[0] is not None:
                 position = display[0]
-            if not port.pace.step_down(media):
+            if not port.pace.step_down(media, require_slow=True):
                 return
             self._restart_play(port, media, position)
         if self.on_change is not None:

@@ -133,6 +133,23 @@ def test_the_check_plays_a_film_to_the_fake_receiver(tmp_path):
     assert ".m3u8" in packaged_cast.cast(program(tmp_path))
 
 
+@needs_proc
+def test_a_helper_started_while_the_first_look_was_under_way_is_found(tmp_path, monkeypatch):
+    monkeypatch.setattr(packaged_cast, "QUIT_WAIT", 1.0)
+    real, looks = packaged_cast.running, []
+
+    def running(*args):  # the first look listed the programs just before the helper started
+        looks.append(args)
+        if len(looks) > 1:
+            return real(*args)
+        assert packaged_cast.wait(lambda: args[2] not in real(*args), 10)  # it ends with the service gone
+        return {}
+
+    monkeypatch.setattr(packaged_cast, "running", running)
+    with pytest.raises(packaged_cast.CastFailed, match="still running after it was quit"):
+        packaged_cast.open_twice_and_quit(app(tmp_path, "leaves a helper"))
+
+
 @needs_tools
 def test_a_missing_cast_helper_fails_the_check(tmp_path, monkeypatch):
     monkeypatch.setattr(packaged_cast, "CAST_WAIT", 20.0)

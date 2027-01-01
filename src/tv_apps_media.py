@@ -111,6 +111,32 @@ class _Probes:
 _PROBES = _Probes()
 
 
+def _begins(stream: dict[str, Any]) -> float | None:
+    try:
+        return float(str(stream.get("start_time")))
+    except ValueError:
+        return None
+
+
+def zero(facts: dict[str, Any]) -> float | None:
+    """What a broadcast's or disc's own clock says when the film begins: at its picture or first sound, whichever track."""
+    streams = [s for s in facts.get("streams") or () if s.get("codec_type") in ("video", "audio")]
+    video = next((s for s in streams if s["codec_type"] == "video"), None)
+    return min((at for s in streams if (s is video or s["codec_type"] == "audio") and (at := _begins(s)) is not None), default=None)
+
+
+def clock(film: Path) -> float | None:
+    """``zero`` of a file nobody has looked at yet."""
+    return zero(_PROBES.get(film, run=True) or {})
+
+
+def words_first(media: Media, track: Track) -> float:
+    """Seconds this subtitle begins before the film does: FFmpeg counts a broadcast from its first stream in use, so from there."""
+    film = zero(media.facts) if media.facts.get("format_name") in ("mpegts", "mpeg") else None
+    words = next((_begins(s) for s in media.facts.get("streams") or () if s.get("index") == track.inside), None)
+    return max(0.0, film - words) if film is not None and words is not None else 0.0
+
+
 def _probe(path: Path) -> dict | None:
     args = [media_tools.resolve_media_tool("ffprobe"), "-v", "error", "-print_format", "json",
             "-show_format", "-show_streams", "-show_chapters", str(path)]

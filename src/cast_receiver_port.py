@@ -145,6 +145,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._session: Any = None
         self._retired: tuple[Any, str] | None = None  # replaced stream the TV may still play
         self._load_superseded = False  # the owner refused this LOAD's URL: a newer one has the TV
+        self.own_url = ""  # the stream last offered to the TV: while it shows this, it is ours
         self._load_offered = False  # this attempt's URL reached the LOAD step; the watch holds it
         self._mesh_source = None  # exact source owned by the active LOAD
         self._mesh_resolver = None  # trusted worker-side admission, never a browser URL
@@ -392,6 +393,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
 
     def _observe_hls(self, observer: Callable[[str], bool] | None, url: str) -> bool:
         self._load_offered = True
+        self.own_url = url
         accepted = observer is None or observer(url)
         self._load_superseded = not accepted
         if accepted:
@@ -724,8 +726,22 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
 
     def starving(self) -> bool:
         """The receiver never started, is buffering or has nearly played all that is encoded."""
-        progress = getattr(self._session, "progress", None)
-        return self.clock.starving(getattr(progress(), "out_time", None) if callable(progress) else None)
+        with self._lock:
+            session = self._session if self._loaded.is_set() else None
+        progress = getattr(session, "progress", None)
+        if not callable(progress):
+            return False
+        try:
+            snapshot = progress()
+            encoded = getattr(snapshot, "out_time", None)
+            if (getattr(snapshot, "done", False) is True or type(encoded) not in (int, float)
+                    or not math.isfinite(encoded) or encoded < 0):
+                return False
+        except Exception:  # noqa: BLE001 - unavailable lead is not proof of starvation
+            return False
+        with self._lock:
+            return (self._loaded.is_set() and self._session is session
+                    and self.clock.starving(encoded))
 
     def duration(self) -> float | None:
         """Source runtime of the current stream, or None."""

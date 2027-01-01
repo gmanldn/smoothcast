@@ -11,12 +11,16 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 import install_location
 
 UNIT = "smoothcast-core.service"
 ROOT = Path(__file__).resolve().parents[1]
 MARKER = b"smoothcast-core-service-v1\n"
+# A planned update restart: systemd starts the service again without calling it a
+# failure. Units written before #10731 do not know it and restart as on any failure.
+UPDATE_RESTART_STATUS = 76
 _ROOT_PREFIX = "# SmoothCast boot service root: "
 
 
@@ -40,6 +44,7 @@ def unit_text(root: Path, python: str) -> str:
         # The existing service bounce claim/rollback fences prevent repeated
         # attempts at the same candidate; no extra 15-second dead time.
         "Restart=on-failure\nRestartSec=2s\nRestartPreventExitStatus=3\n"
+        f"SuccessExitStatus={UPDATE_RESTART_STATUS}\nRestartForceExitStatus={UPDATE_RESTART_STATUS}\n"
         "KillMode=mixed\nTimeoutStopSec=150s\nUMask=0077\n"
         "StandardOutput=journal\nStandardError=journal\n\n"
         "[Install]\nWantedBy=default.target\n"
@@ -199,6 +204,19 @@ def _settle_dead_start(root: Path) -> None:
               file=sys.stderr, flush=True)
 
 
+def _explained(status: int, since: float) -> int:
+    """Name a planned update restart; every other exit keeps its status."""
+    from auto_update import claimed_restart
+    from daemon_service import RESTART_STATUS
+
+    commit = claimed_restart(since) if status == RESTART_STATUS else None
+    if commit is None:
+        return status
+    print(f"SmoothCast: that stop was planned; restarting for update {commit[:12]}.",
+          file=sys.stderr, flush=True)
+    return UPDATE_RESTART_STATUS
+
+
 def run_service(root: Path, *, start=None) -> int:
     root = root.resolve()
     validate_root(root)
@@ -221,7 +239,8 @@ def run_service(root: Path, *, start=None) -> int:
         previous = os.environ.get("SMOOTHCAST_PNODE_STAGE_OWNER")
         os.environ["SMOOTHCAST_PNODE_STAGE_OWNER"] = "1"
         try:
-            return start(["--boot"])
+            since = time.time()
+            return _explained(start(["--boot"]), since)
         finally:
             if previous is None:
                 os.environ.pop("SMOOTHCAST_PNODE_STAGE_OWNER", None)

@@ -23,6 +23,7 @@ import media_tools
 import process_identity
 import process_priority
 import store
+import tv_apps_media
 import tv_apps_subtitles
 from tv_apps_media import Media, Track
 
@@ -141,10 +142,13 @@ class Pictures(Programs):
         size = _SIZE.search((into / "track.mks").read_bytes()) if track.codec == "DVBSUB" else None
         store.replace_bytes(into / "times.json", json.dumps({
             "spans": spans(json.loads(found or "{}").get("frames") or []),
+            "before": 0.0 if beside else tv_apps_media.words_first(media, track),
             "canvas": [int.from_bytes(side, "big") + 1 for side in size.groups()] if size else None}).encode(), durable=False)
 
     def _shown(self, folder: Path, start: float) -> list[tuple[float, float, bytes]]:
         known = json.loads((folder / "times.json").read_bytes())
+        before = known.get("before", 0.0)
+        start += before
         end = start + WINDOW
         wanted = [(a, b) for a, b in known["spans"] if b > start and a < end]
         if not wanted:
@@ -163,7 +167,7 @@ class Pictures(Programs):
             at = bisect.bisect_right(times, a + 0.0015) - 1
             if 0 <= at < len(frames):
                 rows.append((a, b, frames[at]))
-        return _joined(rows, start, end)
+        return [(a - before, b - before, png) for a, b, png in _joined(rows, start, end)]
 
     # -- text with a look of its own ---------------------------------------------------
     def _drawn(self, folder: Path, start: float, media: Media) -> list[tuple[float, float, bytes]]:

@@ -177,7 +177,7 @@ function create(video,prefix,say,stage=null){
     }
     const box=video.offsetTop+video.offsetHeight;
     if(want)pictures.draw(video.currentTime-delay,video.paused?box-72:box);
-    else{clearInterval(ticking);ticking=0}
+    else if(!byRoom(entry)){clearInterval(ticking);ticking=0}     // a film that is being opened again comes back
   }
   function sync(){
     const track=showing(),entry=entryOf(track),drawn=byRoom(entry);

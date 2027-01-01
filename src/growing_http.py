@@ -179,6 +179,8 @@ class _Handler(BaseHTTPRequestHandler):
                             raise TimeoutError("reader stopped") from None
                         selector.select(min(remaining, SEND_RETRY_SECONDS))
                     else:
+                        if sent <= 0:
+                            raise ConnectionError("reader stopped accepting bytes")
                         view = view[sent:]
                         self._accepted += sent
                         self._recent.append(sent)
@@ -270,6 +272,7 @@ class PartialFile:
         # Optional on-demand range server for far-ahead reads: has ``serving()``
         # and ``read(pos, n, *, wait, stall)`` (browser_range_transport.RangeSession).
         self.index = None
+        self.index_bounds: tuple[int, int] | None = None  # validated moov interval, end exclusive
 
     def read(self, pos: int, n: int, *, wait: float = 10.0, stall: float = 30.0) -> bytes:
         n = max(1, min(int(n), 8 * 1024 * 1024))
@@ -284,7 +287,7 @@ class PartialFile:
                 if pos < received:
                     n = min(n, received - pos)
                     break
-                if pos - received > FAR_AHEAD_BYTES:
+                if pos - received > FAR_AHEAD_BYTES or self._near_index_ready(pos):
                     break  # decided below, outside the producer's lock
                 remaining = min(deadline - time.monotonic(),
                                 self._stall_bound(stall) - (self._clock() - last))
@@ -304,7 +307,7 @@ class PartialFile:
                 if pos < received:
                     n = min(n, received - pos)
                     break
-                if pos - received > FAR_AHEAD_BYTES:
+                if pos - received > FAR_AHEAD_BYTES or self._near_index_ready(pos):
                     break  # decided below, outside the producer's lock
                 remaining = min(deadline - time.monotonic(),
                                 self._stall_bound(stall) - (self._clock() - last))
@@ -314,12 +317,35 @@ class PartialFile:
         if pos >= received:
             # Far ahead of the frontier: ask the uploader for exactly this block,
             # or refuse at once so the demuxer continues without it.
-            if not self._index_serving():
-                raise NotYetArrived()
-            return self.index.read(pos, n, wait=wait, stall=stall)
+            bounds = self.index_bounds
+            if bounds is not None and bounds[0] <= pos < bounds[1]:
+                n = min(n, bounds[1] - pos)
+            try:
+                if not self._index_serving():
+                    raise NotYetArrived()
+                return self.index.read(pos, n, wait=wait, stall=stall)
+            except (Cancelled, Stalled):
+                # Completion retires the browser channel even with a range in
+                # flight. Only the fully arrived local source can take over.
+                if self._cancelled():
+                    raise Cancelled() from None
+                if not self.complete():
+                    raise
+                n = min(n, self.total - pos)
         with open(self.path, "rb") as f:
             f.seek(pos)
             return f.read(n)
+
+    def _near_index_ready(self, pos: int) -> bool:
+        # Only the admitted index may bypass the sequential frontier. The
+        # heartbeat is nonblocking; actual range I/O stays outside the lock.
+        bounds, index = self.index_bounds, self.index
+        if bounds is None or not bounds[0] <= pos < bounds[1] or index is None:
+            return False
+        try:
+            return bool(index.is_serving())
+        except Exception:  # noqa: BLE001 - continue normal sequential buffering
+            return False
 
     def _stall_bound(self, stall: float) -> float:
         """Shorter stall once the guest that fed the far-ahead index has gone."""
