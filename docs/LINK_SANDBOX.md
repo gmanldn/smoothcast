@@ -73,7 +73,12 @@ smoothcast --link-check --tools-only --qualify
 ```
 
 (`SMOOTHCAST_LINK_SANDBOX` must be an executable absolute path, hence the
-wrapper.) The tool runs with an empty home and `/tmp`, write access only to
+wrapper.) The sandbox starts empty. Both launchers add the same system folders and the same few
+entries of `/etc`, read-only (`SYSTEM_FOLDERS` and `ETC` in `scripts/link_sandbox_bwrap.py`). This one
+then adds the tool, a file the tool is given by name, and the staging folder. Nothing else of this computer
+exists inside. A Python outside the system folders works if it is outside your home folder: its own
+`bin` and `lib` folders are added. One inside your home folder is refused, with that reason; use the
+system's Python, or a virtual environment made with it. The tool runs with an empty home and `/tmp`, write access only to
 its staging directory, a private PID/IPC namespace that dies with the launcher,
 and file-size and CPU limits. It has **no network at all** except HTTP(S)
 through a filtering proxy on a private UNIX socket:
@@ -147,8 +152,9 @@ The package carries `yt-dlp` as a program of its own, `/usr/lib/smoothcast/yt-dl
 matching `yt-dlp-ejs` scripts. The packaged app uses only that copy, never one from `PATH`. It
 is separate because the qualification refuses a program over 16 MiB. YouTube's own script also
 needs a JavaScript runtime: the app names the system's `/usr/bin/qjs` (QuickJS) to `yt-dlp`, which
-starts it inside the same sandbox. Ubuntu 24.04's QuickJS is too old for that. Without one,
-YouTube offers fewer formats. YouTube search and links need no setup: the app installs and
+starts it inside the same sandbox. Ubuntu 24.04's QuickJS is too old for that, so that package carries
+`/usr/lib/smoothcast/qjs`, built from the source named in `packaging/quickjs.lock.json` (MIT).
+Without one, YouTube offers fewer formats. YouTube search and links need no setup: the app installs and
 tests its launcher when the room starts. `scripts/ci/packaged_youtube.py` checks that with a
 freshly installed package and a local stand-in for YouTube.
 
@@ -164,12 +170,12 @@ launchers need. The Ubuntu packages carry a small helper that works with that se
 
 | | Magnet search | Magnet downloads | YouTube |
 | --- | --- | --- | --- |
-| 26.04, `.deb` | yes | yes | only while the peer launcher is not set up |
-| 24.04, `.deb` | yes | yes | no |
+| 26.04, `.deb` | yes | yes | yes |
+| 24.04, `.deb` | yes | yes | yes |
 | 26.04, source install | yes | no | yes |
 | 24.04, source install | no | no | no |
 
-The helper does not start `yt-dlp`. Hosted runs use Ubuntu's 7.0 kernel. The 6.8 kernel that
+Hosted runs use Ubuntu's 7.0 kernel. The 6.8 kernel that
 24.04 was released with is not tested.
 
 Without the helper, the app tries one harmless `bwrap` and one harmless
@@ -224,21 +230,27 @@ loads only after giving up root.
 1. Clears the environment before anything else, closes every descriptor above 2, and resets
    signals and the umask. Later it sets a few fixed values (`HOME` from the account database,
    read after step 4).
-2. Accepts `http|peer TOOL ARGS...`, where `TOOL` is `/usr/bin/aria2c`, `/usr/bin/curl` or
-   `/usr/bin/ffprobe`, or `http|peer isolation-test JSON`. The second form runs one packaged file,
+2. Accepts `http|peer TOOL ARGS...`, where `TOOL` is `/usr/bin/aria2c`, `/usr/bin/curl`,
+   `/usr/bin/ffprobe` or `/usr/lib/smoothcast/yt-dlp`, or `http|peer isolation-test JSON`. The second form runs one packaged file,
    `link_isolation_test.py`, which treats the JSON as plain data.
 3. Refuses a root caller, a caller outside the initial user namespace, an effective user other
    than root, and a start while 32 launchers run for that user. Refuses if one of these is not
    root-owned, is writable by others, or has such a parent folder: the launchers, their modules,
    the isolation test, `python3`, the tool, `bwrap`, `unshare`, `nft`, `ip` and `slirp4netns`.
    Python's standard library and shared libraries are not checked. They belong to the system.
+   Nor are QuickJS and the library files `yt-dlp` loads from `/usr/lib/smoothcast/_internal`. Both
+   start only inside the sandbox, with no capabilities, and neither runs before it. They read
+   YouTube's pages and scripts, so the sandbox must hold whatever they do, whoever owns their
+   files. The check protects what runs before the sandbox exists. The packages install both as
+   root, and `_internal` is also checked as a parent of the launchers.
 4. Creates one user namespace while still root, so **root owns it**. It maps only the
    caller's own user and group, then gives up root for good. All IDs become the caller's.
 5. Moves to `/` and runs the packaged launcher for that mode, `/usr/bin/python3 -EsBS <fixed path>`,
    with the caller's folder passed by name. Only the confined tool runs in that folder. With `-S`
    Python runs no start-up file (`.pth`, `sitecustomize`, `usercustomize`), wherever it lies.
    That launcher and its isolation policy are the ones Debian uses.
-6. The launcher then accepts only the calls the app makes (next section), and refuses anything else
+6. The launcher reads how it was started. If it runs as user 0 and cannot tell, it refuses, with
+   that reason. It then accepts only the calls the app makes (next section), and refuses anything else
    before a sandbox or a network starts.
 
 Holding `CAP_SYS_ADMIN` only inside that namespace, the launcher is exempt and can
@@ -262,6 +274,13 @@ started them. Everyone else may still run any tool.
   `/tmp`, and a caller could start in `/tmp/.aria2`.
 - One thing to read, of the app's kind: a v1 magnet or `.torrent` file, an `https` address, or a file.
 - The version checks and the isolation test are whole fixed calls.
+- `yt-dlp` can run other programs (`--exec`, `--downloader`, `--netrc-cmd`, `--js-runtimes`) and load
+  settings, plugins and code. So `YTDLP_CALLS` holds its calls word for word, in order: a search, one
+  video (also used for captions and length) and a download. Only the search text, the video's ID,
+  the size limit and the speed limit vary, each with a fixed form. Every call starts with
+  `--ignore-config --no-plugin-dirs --no-remote-components --no-js-runtimes`. Then only
+  `/usr/bin/qjs` or the package's own `/usr/lib/smoothcast/qjs` may be named. The packaged program itself also reads no settings file and loads no
+  plugin, whoever calls it.
 
 `tests/test_link_app_calls.py` runs the app's real code and puts each call it makes through this
 list, so a new option fails there until it is listed.
@@ -325,8 +344,8 @@ CVE-2026-41163.
   reports Ubuntu's limit. `scripts/ci/deb_lifecycle.py` checks this, and `root:root 4755` after an
   upgrade, a failed upgrade and a repair.
 - `/run/smoothcast-link` holds empty files and goes at the next restart.
-- `yt-dlp` is not on the tool list, so there is no YouTube on 24.04, nor on 26.04 once the
-  peer launcher is set up. `smoothcast --link-check --setup-http` goes back.
+- `yt-dlp` on the tool list (#10703) came after that review. It needs a review and the owner's
+  approval of its own.
 - A failed user change is refused. The group was the caller's all along, so that call cannot leave root's.
 - A service with `NoNewPrivileges=true` cannot use the helper; the app then reports Ubuntu's limit.
 - Source installs: unsupported on Ubuntu. They must not install a setuid file. The
@@ -343,6 +362,11 @@ option, an option hidden in a value), Python start-up files, hostile environment
 files, unsuitable start folders, a traced start, `no_new_privs`, a root caller, a caller in another
 namespace, too many runs, and a second process failing to join or trace the namespace, also
 during start-up. Very low resource limits and a killed part must never leave a tool running unfiltered.
+
+On every target, `scripts/ci/hostile_link_tools.py` exchanges the installed `yt-dlp` for a hostile
+stand-in, which also gives the installed QuickJS a hostile script. Under both launchers neither
+may read a file of the user's, in the home folder, a temporary folder or on another drive, write outside the staging folder, reach a private or loopback
+address, directly or through the proxy, or go on after a cancel.
 
 Checks that need code of their own in the sandbox use a test build of the helper with another
 isolation test. It is made on the hosted machine and never packaged.
