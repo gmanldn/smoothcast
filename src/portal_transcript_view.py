@@ -363,7 +363,7 @@ DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeadin
 <p id="transcriptSpoken" class="field-hint"></p>
 <p id="transcriptAdvice" class="field-hint"></p>
 <button type="button" data-entry-action="true" id="transcriptBetter" class="secondary" hidden>Transcribe again</button>
-<p id="transcriptOneLanguage" class="field-hint" hidden>Only one language is read; anything spoken in another comes out wrong.</p>
+<p id="transcriptOneLanguage" class="field-hint" hidden>Only one language is read at a time; anything spoken in another may come out wrong.</p>
 <p id="transcriptCopyStatus" role="status"></p>
 </details>
 <textarea id="transcriptFull" readonly aria-label="Transcript text" hidden></textarea>
