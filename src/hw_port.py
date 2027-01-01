@@ -40,6 +40,10 @@ class Vaapi:
         return ["-hwaccel", "vaapi", "-hwaccel_device", self.node or render_nodes.FALLBACK,
                 "-hwaccel_output_format", "vaapi"]
 
+    def encode_only_args(self) -> list[str]:
+        """Input args when the processor decodes and only the encoding uses the chip."""
+        return ["-vaapi_device", self.node or render_nodes.FALLBACK]
+
     def encoder(self):
         return "h264_vaapi"
 
