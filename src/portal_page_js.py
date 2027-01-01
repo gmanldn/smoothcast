@@ -8,8 +8,10 @@ JS = r"""
 const PAGE_BUILD="__SC_BUILD__",PAGE_PANES=__SC_PANES__,CLIENT_SCHEMA=Number("__SC_SCHEMA__");
 const SHORTCUTS=typeof __SC_SHORTCUTS__==="undefined"?[]:__SC_SHORTCUTS__,shortcutMap=new Map(SHORTCUTS.map(entry=>[entry.key,entry]));
 let stalePage=false,shortcutState=null,rejoining=false;
-function showUpdateNotice(){
+function showUpdateNotice(refusal=null){
   if(stalePage)return;
+  // #8352: a refused request can be the first news of an update. It names the changed panes too.
+  if(refusal&&typeof paneUnchanged==="function"&&paneUnchanged(refusal)){rollSilently();return}
   stalePage=true;
   // The native chooser occupies the top layer; recovery controls outside it
   // cannot be focused until it closes. Preserve all file/link drafts.
@@ -148,7 +150,7 @@ async function post(path,body,repeat=false){
     const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
     const d=await r.json();
     if(updating&&(updateSession!==csrf||stalePage))throw Error("Update response belongs to an earlier room session. Check current update status.");
-    if(d.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice();throw Error(d.error||STALE_PAGE_COPY)}
+    if(d.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice(d);throw Error(d.error||STALE_PAGE_COPY)}
     if(r.status===429){const retryAfter=retryAfterSeconds(r);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error((path==="/api/action"?"Too many controls at once. ":"Too many requests at once. ")+waitCopy(retryAfter)),{status:429,retryAfter})}
     // Never replay an action here: recover the room and let the person decide to repeat it.
     // A dead session refuses a change with 403 (and some routes with 401).
@@ -187,7 +189,7 @@ async function postMagnetStream(body,signal,onSource,repeat=false){
   if(!response.ok){
     let data={};
     try{data=await response.json()}catch(_){}
-    if(data.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice();throw Error(STALE_PAGE_COPY)}
+    if(data.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice(data);throw Error(STALE_PAGE_COPY)}
     if(response.status===429){const seconds=retryAfterSeconds(response);rateDelayUntil=Date.now()+seconds*1000;throw Error("Too many requests at once. "+waitCopy(seconds))}
     throw Object.assign(Error(data.error||FAILED_REQUEST_COPY),{status:response.status});
   }

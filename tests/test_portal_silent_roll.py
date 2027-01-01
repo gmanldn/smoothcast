@@ -147,6 +147,21 @@ assert.equal(stalePage,true);assert.equal(flag,"sc_silent_roll=1");
 """)
 
 
+def test_a_refused_request_that_is_the_first_news_of_an_update_looks_at_the_pane_too():
+    """An open page posts within a second of the restart, often before it polls (#8352)."""
+    _run_checked(r"""
+blade="videoPanel";
+const refusal={code:"client_reload_required",build:"new",client_schema:1,pane_builds:{"*":"c1",audioPanel:"CHANGED",videoPanel:"v1"}};
+showUpdateNotice(refusal);
+assert.equal(reloads,1);assert.equal(stored.get("sc_same_pane"),"yes");assert.equal(stalePage,false);
+""")
+    _run_checked(r"""
+blade="audioPanel";
+showUpdateNotice({code:"client_reload_required",build:"new",client_schema:1,pane_builds:{"*":"c1",audioPanel:"CHANGED"}});
+assert.equal(reloads,1);assert.equal(stored.has("sc_same_pane"),false);assert.equal(stalePage,true);
+""")
+
+
 def test_missing_or_partial_fingerprints_are_treated_as_changed():
     _run_checked(r"""
 blade="videoPanel";

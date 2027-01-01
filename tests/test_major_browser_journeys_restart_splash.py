@@ -170,7 +170,7 @@ def test_a_change_to_the_pane_on_screen_arrives_by_itself(tmp_path):
         visit.restart("video")
         visit.live_again(new_build=True)
         frames = visit.frames()
-        print("painted:", frames, "blank for ms:", _blank_ms(frames))
+        print("painted:", frames, "blank for ms:", _blank_ms(frames), visit.page.evaluate(TIMINGS))
         # The control for the two tests above: a page load that covers the room is seen here.
         assert [f for f in frames if f["splash"]], frames
         assert not [f for f in frames if f["login"]], frames
