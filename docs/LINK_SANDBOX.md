@@ -233,15 +233,19 @@ loads only after giving up root.
    root-owned, is writable by others, or has such a parent folder: the launchers, their modules,
    the isolation test, `python3`, the tool, `bwrap`, `unshare`, `nft`, `ip` and `slirp4netns`.
    Python's standard library and shared libraries are not checked. They belong to the system.
-   Nor are the library files `yt-dlp` loads from `/usr/lib/smoothcast/_internal`: it starts only
-   after it is confined, and that folder is checked as a parent of the launchers.
+   Nor are QuickJS and the library files `yt-dlp` loads from `/usr/lib/smoothcast/_internal`. Both
+   start only inside the sandbox, with no capabilities, and neither runs before it. They read
+   YouTube's pages and scripts, so the sandbox must hold whatever they do, whoever owns their
+   files. The check protects what runs before the sandbox exists. The packages install both as
+   root, and `_internal` is also checked as a parent of the launchers.
 4. Creates one user namespace while still root, so **root owns it**. It maps only the
    caller's own user and group, then gives up root for good. All IDs become the caller's.
 5. Moves to `/` and runs the packaged launcher for that mode, `/usr/bin/python3 -EsBS <fixed path>`,
    with the caller's folder passed by name. Only the confined tool runs in that folder. With `-S`
    Python runs no start-up file (`.pth`, `sitecustomize`, `usercustomize`), wherever it lies.
    That launcher and its isolation policy are the ones Debian uses.
-6. The launcher then accepts only the calls the app makes (next section), and refuses anything else
+6. The launcher reads how it was started. If it runs as user 0 and cannot tell, it refuses, with
+   that reason. It then accepts only the calls the app makes (next section), and refuses anything else
    before a sandbox or a network starts.
 
 Holding `CAP_SYS_ADMIN` only inside that namespace, the launcher is exempt and can
@@ -353,6 +357,11 @@ option, an option hidden in a value), Python start-up files, hostile environment
 files, unsuitable start folders, a traced start, `no_new_privs`, a root caller, a caller in another
 namespace, too many runs, and a second process failing to join or trace the namespace, also
 during start-up. Very low resource limits and a killed part must never leave a tool running unfiltered.
+
+On every target, `scripts/ci/hostile_link_tools.py` exchanges the installed `yt-dlp` for a hostile
+stand-in, which also gives the installed QuickJS a hostile script. Under both launchers neither
+may read a file in the home or temporary folder, write outside the staging folder, reach a private or loopback
+address, directly or through the proxy, or go on after a cancel.
 
 Checks that need code of their own in the sandbox use a test build of the helper with another
 isolation test. It is made on the hosted machine and never packaged.

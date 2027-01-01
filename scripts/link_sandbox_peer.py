@@ -19,8 +19,8 @@ import signal
 import subprocess
 import sys
 
-from link_sandbox_bwrap import (SYSTEM_FOLDERS, _venv_tool_mounts, foreign_call, in_one_user_namespace,
-                                staging_folder)
+from link_sandbox_bwrap import (SYSTEM_FOLDERS, StartUnknown, _venv_tool_mounts, foreign_call,
+                                in_one_user_namespace, staging_folder)
 
 # Conservative IPv4-only public unicast policy. IPv6 is entirely disabled here.
 # Include transition, documentation, benchmarking, multicast and reserved ranges.
@@ -243,6 +243,14 @@ def run(argv, tools, staging, resolver, networks):
 
 
 def main(argv):
+    try:
+        return launch(argv)
+    except StartUnknown:
+        print("Peer isolation refused: cannot tell how it was started", file=sys.stderr)
+        return 2
+
+
+def launch(argv):
     if (not argv or not sys.platform.startswith("linux")
             or (os.geteuid() == 0 and not in_one_user_namespace())):
         print("Peer isolation needs Linux and an unprivileged owner account.", file=sys.stderr)

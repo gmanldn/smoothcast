@@ -72,6 +72,10 @@ sys.exit(subprocess.call(sys.argv[1:], env=env, preexec_fn=limits))
 """ % {"port": PROXY_PORT}
 
 
+class StartUnknown(Exception):
+    """As user 0, a launcher that cannot tell how it was started refuses; ``main`` says so."""
+
+
 def in_one_user_namespace() -> bool:
     """Started by the Ubuntu packages' helper: "root" here is only the caller's own account.
 
@@ -80,7 +84,9 @@ def in_one_user_namespace() -> bool:
     try:
         fields = Path("/proc/self/uid_map").read_text(encoding="ascii").split()
     except (OSError, UnicodeError):
-        return False
+        if os.geteuid() == 0:
+            raise StartUnknown from None
+        return False  # never the helper's: it makes its caller user 0
     return len(fields) == 3 and fields[0] == "0" and fields[1] != "0" and fields[2] == "1"
 
 
@@ -232,6 +238,15 @@ def _venv_tool_mounts(exe: Path, home: Path) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
+    try:
+        return launch(argv)
+    except StartUnknown:
+        print("link_sandbox_bwrap: refused: cannot tell how it was started", file=sys.stderr)
+        return 2
+
+
+def launch(argv: list[str]) -> int:
+    helped = os.geteuid() == 0 and in_one_user_namespace()  # asked first: nothing may start without an answer
     home = Path.home().resolve()
     if argv:
         try:
@@ -262,7 +277,7 @@ def main(argv: list[str]) -> int:
     command = [bwrap, "--ro-bind", "/", "/", "--tmpfs", str(home), "--tmpfs", "/tmp", "--tmpfs", "/run",
                "--dev", "/dev", "--proc", "/proc", "--unshare-net", "--unshare-pid", "--unshare-ipc",
                "--die-with-parent", "--new-session", "--bind", str(staging), str(staging), "--chdir", str(staging)]
-    if os.geteuid() == 0 and in_one_user_namespace():
+    if helped:
         # bwrap lets a root caller's tool keep every capability; here that is the helper's namespace.
         command += ["--unshare-user", "--disable-userns", "--cap-drop", "ALL"]
     for folder in {exe.parent.resolve(), *(Path(a).parent.resolve() for a in argv[1:]

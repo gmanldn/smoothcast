@@ -310,6 +310,37 @@ def test_anything_else_is_refused_before_a_program_starts(monkeypatch, capsys, t
     assert capsys.readouterr().err.count("refused: not a call SmoothCast makes\n") == 2
 
 
+@pytest.mark.parametrize("call", [
+    ["/usr/bin/curl", "--version"], ["/usr/bin/curl", "--config", "x"], ["/home/someone/bin/yt-dlp", "--anything"], []])
+@pytest.mark.parametrize("failure", [OSError(24, "x"), PermissionError(), UnicodeDecodeError("ascii", b"x", 0, 1, "x")])
+def test_user_0_is_refused_when_its_start_cannot_be_read(monkeypatch, capsys, tmp_path, failure, call):
+    """Whatever the folder: the answer must not depend on where it was started (#10703)."""
+    real = Path.read_text
+
+    def read_text(path, *args, **kwargs):
+        if str(path) == "/proc/self/uid_map":
+            raise failure
+        return real(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    assert bwrap.in_one_user_namespace() is False  # an ordinary account is never the helper's
+    assert not bwrap.foreign_call(call or ["x"])
+    for name in ("Popen", "run", "check_output"):
+        monkeypatch.setattr(subprocess, name, lambda *a, **k: pytest.fail("a program was started"))
+    monkeypatch.setattr(bwrap.link_egress, "EgressProxy", lambda *a: pytest.fail("the network was opened"))
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    assert bwrap.main(list(call)) == 2
+    assert capsys.readouterr().err == "link_sandbox_bwrap: refused: cannot tell how it was started\n"
+    if call:
+        assert peer.main(list(call)) == 2
+        assert capsys.readouterr().err == "Peer isolation refused: cannot tell how it was started\n"
+    with pytest.raises(bwrap.StartUnknown):
+        bwrap.staging_folder(["--staging", str(tmp_path), *call], tmp_path)
+    with pytest.raises(bwrap.StartUnknown):
+        bwrap.foreign_call(call or ["x"])
+
+
 @pytest.mark.parametrize("euid,nested", [(1000, False), (1000, True), (0, False)])
 def test_an_installation_without_the_helper_may_still_run_anything(monkeypatch, euid, nested):
     monkeypatch.setattr(os, "geteuid", lambda: euid)

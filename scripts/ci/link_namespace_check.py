@@ -40,6 +40,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = SANDBOX / "scripts" / "link_sandbox_peer.py"
 PYTHON, CURL, FFPROBE = "/usr/bin/python3", "/usr/bin/curl", "/usr/bin/ffprobe"
 NOT_OURS = "refused: not a call SmoothCast makes\n"
+UNKNOWN_START = {"http": "link_sandbox_bwrap: refused: cannot tell how it was started\n",
+                 "peer": "Peer isolation refused: cannot tell how it was started\n"}
 NO_RIGHTS, UNPROTECTED = "not started with the installed file's own rights", "a program file is not protected"
 TEST_ROOT = "/usr/local/lib/sc-link-test"
 TEST_BINARY = f"{TEST_ROOT}/helper"
@@ -51,7 +53,7 @@ ATTACKS = ("installed_as_reviewed", "limit_is_on", "test_build", "unlisted_calls
            "callers_own_modules_not_used", "start_up_files_not_used", "inherited_files_closed",
            "changed_files_refused", "traced_start_refused", "no_new_privs_refused", "root_and_nested_callers_refused",
            "odd_start_folders", "namespace_cannot_be_joined_or_traced", "start_up_cannot_be_joined_or_traced",
-           "tool_has_no_capabilities", "low_limits_never_loosen_it", "killed_start_up_never_runs_unfiltered",
+           "tool_has_no_capabilities", "low_limits_never_loosen_it", "unknown_start_refused", "killed_start_up_never_runs_unfiltered",
            "killed_launcher_leaves_nothing", "simultaneous_runs_are_capped", "failed_drop_never_starts_launcher",
            "limit_is_still_on")
 FAULTS = ("mkdir", "slot", "flock", "chdir", "close_range", "sigprocmask", "pipe2", "fork", "unshare", "unshare-lie",
@@ -282,7 +284,7 @@ class Attacks:
             source = SANDBOX / name
             if name in replaced:
                 source = self.work / "replaced.py"
-                source.write_text(replaced[name], encoding="ascii")
+                source.write_text(replaced[name], encoding="utf-8")
             self.sudo("install", "-m", "0644", str(source), f"{folder}/{name}")
         self.sudo("install", "-m", "4755", str(built), binary)
         return binary
@@ -665,6 +667,42 @@ class Attacks:
                         seen = json.loads(done.stdout.splitlines()[0])
                         need(not any(seen["caps"].values()) and not seen["userns"], f"{mode} limit {which}: {seen}")
         self.facts["low_limit_runs"] = {"tool_ran": ran, "stopped": 2 * len(cases) - ran}
+
+    def unknown_start_refused(self) -> None:
+        """A launcher that cannot tell how it was started refuses every call, the app's own included."""
+        folder, end = "/usr/local/lib/sc-link-unknown", 'if __name__ == "__main__":'
+        sources = {name: (SANDBOX / name).read_text(encoding="utf-8") for name in SANDBOX_FILES[:2]}
+        need(all(text.count(end) == 1 for text in sources.values()), "the launchers end in another way")
+        calls = ([CURL, "--version"], [CURL, "--config", "/etc/hostname"], [YTDLP, "--exec", "id"])
+        answers: dict[str, int] = {}
+        try:
+            for limit in (64, 3):  # the same change with room to work, then without
+                binary = self.install_test_build(folder, {name: text.replace(
+                    end, f"import resource\nresource.setrlimit(resource.RLIMIT_NOFILE, ({limit}, {limit}))\n{end}")
+                    for name, text in sources.items()})
+                for mode in ("http", "peer"):
+                    for call in calls:
+                        done = self.helper(mode, *call, binary=binary)
+                        if limit == 3:
+                            need((done.returncode, done.stdout, done.stderr) == (2, "", UNKNOWN_START[mode]), f"{mode} {call}: {done}")
+                        elif call is calls[0]:
+                            need(done.returncode == 0 and done.stdout, f"{mode}: the test build does not work: {done}")
+                        else:
+                            need(done.returncode == 2 and not done.stdout and done.stderr.endswith(NOT_OURS), f"{mode} {call}: {done}")
+        finally:
+            self.sudo("rm", "-rf", folder)
+        for mode in ("http", "peer"):  # the shipped files, whole start-up included
+            for limit in range(3, 33):
+                try:
+                    done = self.helper(mode, *calls[1], preexec_fn=lambda n=limit: resource.setrlimit(resource.RLIMIT_NOFILE, (n, n)))
+                except (OSError, subprocess.SubprocessError) as exc:
+                    need(not isinstance(exc, subprocess.TimeoutExpired), f"{mode}, {limit} files: hung")
+                    continue  # not even the helper could start
+                need(done.returncode and not done.stdout, f"{mode}, {limit} files: {done}")
+                answer = (done.stderr.strip().splitlines() or ["no answer"])[-1][:120]
+                answers[answer] = answers.get(answer, 0) + 1
+        self.facts["answers_with_few_files"] = answers
+        need(any(answer.endswith(NOT_OURS.strip()) for answer in answers), f"never reached the list: {answers}")
 
     def killed_start_up_never_runs_unfiltered(self) -> None:
         """Each part of a peer start-up killed as soon as it appears."""

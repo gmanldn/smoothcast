@@ -9,7 +9,7 @@ command, setting or other program is used. The app must prepare its own isolated
 film, download it through the sandbox and put it in Up Next.
 
 Then the host sets up BitTorrent, which moves every download to the other launcher, and it all has
-to work again.
+to work again. Last, with the app closed, hostile_link_tools.py attacks from inside the sandbox.
 
 YouTube is replaced by ``fixture_youtube.py`` in a network namespace of this machine, behind a
 route, as in ``controlled_swarm.py``. Its address is from the AS112 sink range: publicly routable,
@@ -35,6 +35,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(ROOT / "scripts"), str(ROOT / "src")]
 import fixture_youtube as fixture
+import hostile_link_tools
 from deb_lifecycle import LifecycleError, require_disposable, run_command
 
 SCHEMA = "smoothcast-packaged-youtube/1"
@@ -49,7 +50,7 @@ OWN_QUICKJS = "/usr/lib/smoothcast/qjs"  # where the system's is too old (#10703
 CERTIFICATES = Path("/usr/lib/smoothcast/_internal/certifi/cacert.pem")
 READY_WAIT, DOWNLOAD_WAIT = 120.0, 180.0
 STEPS = ("plain_install_brings_everything", "ready_without_setup", "search_finds_the_film",
-         "pasted_link_reaches_up_next", "works_after_bittorrent_setup")
+         "pasted_link_reaches_up_next", "works_after_bittorrent_setup", "hostile_tools_stay_confined")
 
 
 def need(value, problem: str):
@@ -276,6 +277,9 @@ class Check:
             self.search_finds_the_film()
             self.pasted_link_reaches_up_next()
 
+    def hostile_tools_stay_confined(self) -> None:
+        self.facts["hostile"] = hostile_link_tools.check()
+
     def execute(self) -> dict:
         steps, details = dict.fromkeys(STEPS, "not_run"), {}
 
@@ -289,12 +293,13 @@ class Check:
         if step(STEPS[0]):
             try:
                 with Stand(self.work) as stand, Room() as self.room:
-                    for name in STEPS[1:]:
+                    for name in STEPS[1:-1]:
                         if not step(name):
                             break
                     self.facts["asked"] = stand.asked()
             except (LifecycleError, OSError, AssertionError, subprocess.SubprocessError) as exc:
                 details["start"] = f"{type(exc).__name__}: {exc}"
+            step(STEPS[-1])  # the app is closed: this exchanges its yt-dlp for a while
         return {"ok": not details and set(steps.values()) == {"pass"}, "steps": steps, "details": details, **self.facts}
 
 
