@@ -147,8 +147,9 @@ The package carries `yt-dlp` as a program of its own, `/usr/lib/smoothcast/yt-dl
 matching `yt-dlp-ejs` scripts. The packaged app uses only that copy, never one from `PATH`. It
 is separate because the qualification refuses a program over 16 MiB. YouTube's own script also
 needs a JavaScript runtime: the app names the system's `/usr/bin/qjs` (QuickJS) to `yt-dlp`, which
-starts it inside the same sandbox. Ubuntu 24.04's QuickJS is too old for that. Without one,
-YouTube offers fewer formats. YouTube search and links need no setup: the app installs and
+starts it inside the same sandbox. Ubuntu 24.04's QuickJS is too old for that, so that package carries
+`/usr/lib/smoothcast/qjs`, built from the source named in `packaging/quickjs.lock.json` (MIT).
+Without one, YouTube offers fewer formats. YouTube search and links need no setup: the app installs and
 tests its launcher when the room starts. `scripts/ci/packaged_youtube.py` checks that with a
 freshly installed package and a local stand-in for YouTube.
 
@@ -165,7 +166,7 @@ launchers need. The Ubuntu packages carry a small helper that works with that se
 | | Magnet search | Magnet downloads | YouTube |
 | --- | --- | --- | --- |
 | 26.04, `.deb` | yes | yes | yes |
-| 24.04, `.deb` | yes | yes | yes, without a JavaScript runtime |
+| 24.04, `.deb` | yes | yes | yes |
 | 26.04, source install | yes | no | yes |
 | 24.04, source install | no | no | no |
 
@@ -269,7 +270,7 @@ started them. Everyone else may still run any tool.
   video (also used for captions and length) and a download. Only the search text, the video's ID,
   the size limit and the speed limit vary, each with a fixed form. Every call starts with
   `--ignore-config --no-plugin-dirs --no-remote-components --no-js-runtimes`. Then only
-  `/usr/bin/qjs` may be named. The packaged program itself also reads no settings file and loads no
+  `/usr/bin/qjs` or the package's own `/usr/lib/smoothcast/qjs` may be named. The packaged program itself also reads no settings file and loads no
   plugin, whoever calls it.
 
 `tests/test_link_app_calls.py` runs the app's real code and puts each call it makes through this

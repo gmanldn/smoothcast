@@ -124,13 +124,13 @@ SOMETIMES = {"--bt-tracker=", "--bt-tracker-connect-timeout=", "--bt-tracker-tim
 # yt-dlp can run other programs and load settings, plugins and code, so its calls are fixed word for
 # word, in this order (#10703). Only the patterns differ from call to call.
 _START = ("--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--no-js-runtimes")
-_QUICKJS = ("--js-runtimes", "quickjs:/usr/bin/qjs")
+_QUICKJS = [("--js-runtimes", "quickjs:" + path) for path in ("/usr/bin/qjs", "/usr/lib/smoothcast/qjs")]
 _LIMIT = ("--limit-rate", re.compile("[0-9]{1,12}"))
 _LOOK = ("--skip-download", "--dump-json", "--no-warnings", "--socket-timeout", "8", "--retries", "0",
          "--extractor-retries", "0", "--")
 _VIDEO = re.compile(r"https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]{11}")
 _PRIVATE = ("--no-cookies", "--no-cookies-from-browser")
-YTDLP_CALLS = [(*_START, *js, *call) for js in ((), _QUICKJS) for call in (
+YTDLP_CALLS = [(*_START, *js, *call) for js in ((), *_QUICKJS) for call in (
     ("--no-cache-dir", *_PRIVATE, "--flat-playlist", *_LOOK, re.compile(r"ytsearch[0-9]{1,4}:.+")),
     ("--no-cache-dir", *_PRIVATE, "--no-playlist", *_LOOK, _VIDEO),
     *((*limit, "--no-cache-dir", "--no-playlist", *_PRIVATE, "--match-filter", "!is_live",

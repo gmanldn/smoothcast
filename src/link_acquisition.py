@@ -753,10 +753,12 @@ def _js_runtime(tool: object) -> list[str]:
     """YouTube's own script needs a JavaScript runtime; yt-dlp looks only for Deno by itself (#10696).
 
     Only for the yt-dlp we install beside ourselves: an older one refuses the option. Like FFmpeg,
-    the system's QuickJS runs as yt-dlp's child, so inside the same sandbox.
+    QuickJS runs as yt-dlp's child, so inside the same sandbox.
     """
     ours = Path(str(tool)).parent == Path(sys.executable).parent
-    return ["--js-runtimes", f"quickjs:{_QUICKJS}"] if ours and _QUICKJS.is_file() else []
+    bundled = frozen_runtime.bundled_program("qjs") if frozen_runtime.is_frozen() else None
+    program = bundled or (_QUICKJS if _QUICKJS.is_file() else None)
+    return ["--js-runtimes", f"quickjs:{program}"] if ours and program else []
 
 
 def _youtube_start(tool: object) -> list[str]:
@@ -1160,7 +1162,7 @@ class CommandProvider:
         # The service starts an installed interpreter directly, not via venv
         # activation. Its PATH need not contain the installed console scripts.
         if frozen_runtime.is_frozen() and sys.platform.startswith("linux"):
-            youtube = frozen_runtime.bundled_ytdlp()  # never another copy from PATH (#10696)
+            youtube = frozen_runtime.bundled_program("yt-dlp")  # never another copy from PATH (#10696)
         else:
             youtube = None
             if (sys.platform.startswith("linux") and sys.prefix != sys.base_prefix

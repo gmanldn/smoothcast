@@ -118,23 +118,25 @@ def test_a_whole_magnet_download_is_accepted(app, monkeypatch, dht, trackers):
     assert refused(calls) == []
 
 
-@pytest.fixture(params=[False, True], ids=["no JavaScript", "QuickJS"])
+@pytest.fixture(params=["", "/usr/bin/qjs", "/usr/lib/smoothcast/qjs"], ids=["no JavaScript", "system QuickJS", "own QuickJS"])
 def youtube(app, monkeypatch, request):
     """The same, as the package runs it: its own yt-dlp beside the app."""
     monkeypatch.setattr(links.frozen_runtime, "is_frozen", lambda: True)
     monkeypatch.setattr(sys, "executable", str(app.stage / "bin" / "SmoothCast"))
-    monkeypatch.setattr(links, "_QUICKJS", Path("/usr/bin/qjs"))
     real = Path.is_file
-    monkeypatch.setattr(Path, "is_file", lambda path: request.param if str(path) == "/usr/bin/qjs" else real(path))
+    monkeypatch.setattr(Path, "is_file", lambda path: request.param == str(path) if path.name == "qjs" else real(path))
+    own = request.param if "smoothcast" in request.param else None
+    monkeypatch.setattr(links.frozen_runtime, "bundled_program", lambda name: own if name == "qjs" else None)
     app.provider.kinds = ("youtube",)
     app.provider.tools = {"magnet": None, "youtube": str(app.stage / "bin" / "yt-dlp")}
     return app
 
 
-def test_every_youtube_call_is_accepted(youtube, monkeypatch):
+def test_every_youtube_call_is_accepted(youtube, monkeypatch, request):
     """Search and its further pages, one video (also for captions and length), and a whole download
     with the restart at another speed limit."""
     provider, now = youtube.provider, lambda: False
+    request_path = request.node.callspec.params["youtube"]
     provider.search_youtube("-- --exec id; a 'film' \u00e9", now)
     links._youtube_search_command(provider.launcher, provider.tools["youtube"], "film", now, depth=9999)
     provider.youtube_duration("-Scfixture1", now)
@@ -154,6 +156,7 @@ def test_every_youtube_call_is_accepted(youtube, monkeypatch):
     assert refused(calls) == []
     for call in calls[:5]:
         assert call[1:5] == ["--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--no-js-runtimes"]
+        assert ("quickjs:" + request_path in call) is bool(request_path)
 
 
 def test_every_kind_of_web_request_is_accepted(app, monkeypatch):
