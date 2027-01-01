@@ -15,7 +15,7 @@ def test_the_stages_follow_each_other_and_add_up_to_the_total():
     marks = {name: index ** 2 / 10 for index, name in enumerate(names)}
     found = bench.split(marks)
     total = found.pop("total")
-    assert total == pytest.approx(6.4) and sum(found.values()) == pytest.approx(total)
+    assert total == pytest.approx(8.1) and sum(found.values()) == pytest.approx(total)
     assert list(found) == list(bench.STAGES)
 
 
