@@ -269,6 +269,29 @@ class StartupBehaviourTests(unittest.TestCase):
             session, popen, wait, error = self.run_start(Path(work), [True])
             self.assertIn("-hwaccel", popen.call_args_list[0].args[0])
 
+    def test_an_encoder_that_stops_on_an_arriving_upload_blames_neither_chip_nor_film(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            with mock.patch.object(streamer.growing_http, "input_for",
+                                   return_value="http://127.0.0.1:1/arriving"):
+                session, popen, wait, error = self.run_start(root, [False, True], exit_code=1)
+            self.assertIsNone(error)
+            self.assertFalse((root / hw.STATE_NAME).exists())
+            self.assertFalse(hw.film_refused(root / "movie.mp4"))
+
+    def test_a_copied_picture_says_nothing_about_the_chip(self):
+        # With SMOOTHCAST_HLS_COPY=1 plain H.264 is not converted, so the chip is never used.
+        for exit_code in (None, 1):
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as work, \
+                 mock.patch.dict(streamer.os.environ, {"SMOOTHCAST_HLS_COPY": "1"}), \
+                 mock.patch.object(streamer.hls_copy_plan, "video_copy_reason", return_value=""):
+                root = Path(work)
+                session, popen, wait, error = self.run_start(root, [False, True], exit_code=exit_code)
+                self.assertIsNone(error)
+                self.assertTrue(session.video_copied)
+                self.assertFalse((root / hw.STATE_NAME).exists())
+                self.assertFalse(hw.film_refused(root / "movie.mp4"))
+
     def test_a_film_no_encoder_can_read_is_not_held_against_the_chip(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

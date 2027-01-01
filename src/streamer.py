@@ -2966,7 +2966,7 @@ class Session:
                 # source must not get hardware encoding disabled. A network-backed
                 # input (arriving upload, browser ranges) may simply have starved
                 # the encoder, which says nothing about the GPU (#2347).
-                own_file = browser_input is None and self._growing_input_path is None
+                own_file = browser_input is None and self._growing_input_path is None and not copy_video
                 # Only a hang speaks against the chip. An encoder that stops by itself
                 # could not convert this film; the next one may be fine (#10715).
                 self._vaapi_stalled = own_file and exit_code is None
