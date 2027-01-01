@@ -60,8 +60,12 @@ MAX_LINK = 1500
 # Free disk space is the only size limit (owner, 26 December 2026). MAX_BYTES just rejects absurd
 # numbers; the Linux sandbox launchers hold the same per-file bound.
 MAX_BYTES = 1 << 40
-FREE_RESERVE = 512 * 1024**2     # a running download stops here
-START_RESERVE = 2 * 1024**3      # left over on top of the file before a download may start
+# In order: a running download stops when less than this is free; left over on top of the file before
+# a download may start; seconds between two looks at the disk. On hosted Windows a tool wrote up to
+# 1,056,964,608 bytes between two looks 0.25 s apart, so Windows keeps more and looks more often (#10727).
+SPACE = (512 * 1024**2, 2 * 1024**3, 0.25)
+WINDOWS_SPACE = (1536 * 1024**2, 3 * 1024**3, 0.05)
+FREE_RESERVE, START_RESERVE, LOOK_SECONDS = WINDOWS_SPACE if os.name == "nt" else SPACE
 MAX_FILES = 128
 MAX_PENDING = 4
 MAX_RECORDS = 24
@@ -1816,7 +1820,7 @@ class CommandProvider:
                         pass
                     if due:
                         raise _Relaunch(until[0])
-                time.sleep(0.25)
+                time.sleep(LOOK_SECONDS)
             if process.returncode:
                 raise LinkError(502, "The download failed, or the source is unavailable.")
             if _tree_bytes(directory) > MAX_BYTES:

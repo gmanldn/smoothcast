@@ -8,6 +8,14 @@ $name = 'Zoë Ünï'  # like the MSI check: a space and letters outside ASCII in
 $password = ConvertTo-SecureString ([guid]::NewGuid().ToString() + 'aA1!') -AsPlainText -Force
 New-LocalUser $name -Password $password | Out-Null
 Add-LocalGroupMember -SID S-1-5-32-545 -Member $name
+$other = 'sc-other'  # a second ordinary account, which must not see what the first one has
+New-LocalUser $other -Password $password | Out-Null
+Add-LocalGroupMember -SID S-1-5-32-545 -Member $other
+# A small disk of its own, which the stand-in may fill up to the app's real limit.
+Set-Content "$env:RUNNER_TEMP\small.txt" "create vdisk file=`"$env:RUNNER_TEMP\small.vhdx`" maximum=6144 type=expandable`nattach vdisk`ncreate partition primary`nformat fs=ntfs quick label=small`nassign letter=S"
+diskpart /s "$env:RUNNER_TEMP\small.txt" | Out-Null
+if ($LASTEXITCODE -or -not (Test-Path S:\)) { throw 'no small disk' }
+icacls S:\ /grant "${name}:(OI)(CI)F" /Q | Out-Null
 New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress $public -PrefixLength 32 -PolicyStore ActiveStore | Out-Null
 # Not Get-NetIPConfiguration: it fails on a machine whose connection has two adapters.
 $route = Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
@@ -54,7 +62,7 @@ $command = @"
 `$env:USERPROFILE = 'C:\Users\$name'; `$env:LOCALAPPDATA = "`$env:USERPROFILE\AppData\Local"; `$env:APPDATA = "`$env:USERPROFILE\AppData\Roaming"
 `$env:TEMP = "`$env:LOCALAPPDATA\Temp"; `$env:TMP = `$env:TEMP; New-Item -ItemType Directory -Force `$env:TEMP | Out-Null
 $youtube
-& '$python' C:\sc-src\scripts\ci\windows_link_check.py --app '$install' --hostile C:\sc-src\hostile --public $public --report C:\sc-out\report.json
+& '$python' C:\sc-src\scripts\ci\windows_link_check.py --app '$install' --hostile C:\sc-src\hostile --public $public --small S:\ --report C:\sc-out\report.json
 Set-Content C:\sc-out\code.txt `$LASTEXITCODE
 "@
 Set-Content C:\sc-src\run.ps1 $command
@@ -62,6 +70,13 @@ $user = New-Object System.Management.Automation.PSCredential(".\$name", $passwor
 $run = Start-Process pwsh -ArgumentList '-NoProfile', '-File', 'C:\sc-src\run.ps1' -Credential $user -LoadUserProfile -WorkingDirectory C:\sc-out -RedirectStandardOutput C:\sc-out\out.txt -RedirectStandardError C:\sc-out\err.txt -PassThru
 for ($i = 0; $i -lt 1500 -and -not $run.HasExited; $i++) {
   Start-Sleep 1
+  if ($Msi -and (Test-Path C:\sc-fixture\look.json) -and -not (Test-Path C:\sc-fixture\looked.json)) {
+    $second = New-Object System.Management.Automation.PSCredential(".\$other", $password)
+    Start-Process $python -ArgumentList 'C:\sc-src\scripts\ci\windows_other_account.py', 'C:\sc-fixture\look.json' -Credential $second -LoadUserProfile -WorkingDirectory C:\sc-src -RedirectStandardOutput C:\sc-out\looked.txt -RedirectStandardError C:\sc-out\looked-errors.txt -Wait
+    Get-Content C:\sc-out\looked-errors.txt
+    Copy-Item C:\sc-out\looked.txt C:\sc-fixture\looked.tmp
+    Move-Item C:\sc-fixture\looked.tmp C:\sc-fixture\looked.json
+  }
   # The attack check needs the stand-in's address for itself.
   if ($Msi -and (Test-Path C:\sc-fixture\stop) -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force }
 }

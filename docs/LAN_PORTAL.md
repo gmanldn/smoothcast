@@ -384,7 +384,7 @@ matched to the requested infohash, checked for unsafe paths and aggregate
 size, and the largest supported audio/video file is selected. Private,
 v2-only, unsafe or oversized torrents are rejected. No post-download seeding
 is requested. Free disk space is the only size limit: a download starts when the
-file fits with 2 GiB to spare, and stops if free space falls below 512 MiB.
+file fits with 2 GiB to spare, and stops if free space falls below 512 MiB (on Windows 3 GiB and 1.5 GiB).
 The time budget is 30 minutes for files up to 2 GiB and grows with the size,
 to 12 hours at most. Only completed readable audio/video is offered to Up
 Next; acquisition does not bypass DRM or access controls. Acquire only media

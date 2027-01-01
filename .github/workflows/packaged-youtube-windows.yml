@@ -9,7 +9,9 @@ on:
       - packaging/quickjs.lock.json
       - scripts/ci/build_quickjs.py
       - scripts/ci/hostile_windows_tool.py
-      - scripts/ci/windows_link_check.py
+      - scripts/ci/packaged_youtube_windows.py
+      - scripts/ci/windows_link_check.*
+      - scripts/ci/windows_other_account.py
       - scripts/link_isolation_test.py
       - scripts/link_sandbox_windows.py
       - src/frozen_runtime.py

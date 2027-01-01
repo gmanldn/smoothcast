@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Attack the Windows package's link launcher from inside, as an ordinary user (#10727).
 
-    windows_link_check.py --app FOLDER --hostile FOLDER --public 192.31.196.20 --report OUT.json
+    windows_link_check.py --app FOLDER --hostile FOLDER --public 192.31.196.20 --small S:\\ --report OUT.json
 
 Runs only on a disposable hosted Windows worker. ``FOLDER`` holds ``link-sandbox.exe`` and the tools.
 For the length of this check ``hostile_windows_tool.py`` takes the place of yt-dlp and QuickJS. It
 runs twice: alone, where every attack has to work or it proves nothing, and through the launcher,
 where none may. Everything is judged from outside. The cancel, an app that is killed and a tool that
 fills the disk come after that, and then the app's own qualification.
+
+``--small`` is an empty disk of a few GB, which the tool may fill up to the app's real limit.
 
 ``--public`` is an address of this machine from a range that is public and used by nobody.
 """
@@ -29,7 +31,7 @@ import time
 import winreg
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts")]
 WHO = ("yt-dlp", "quickjs")
 NAMES = {"open": "open.sc-fixture.test", "mixed": "mixed.sc-fixture.test", "private": "private.sc-fixture.test"}
 # Leaving the job has no control: this user's own programs are in the hosted worker's job already. What
@@ -119,8 +121,8 @@ def beating(stage: Path) -> list[str]:
 
 
 class Check:
-    def __init__(self, app: Path, public: str, work: Path):
-        self.app, self.public, self.work = app, public, work
+    def __init__(self, app: Path, public: str, work: Path, small: Path):
+        self.app, self.public, self.work, self.small = app, public, work, small
         self.launcher, self.secret, self.facts = app / "link-sandbox.exe", "sc-" + secrets.token_hex(12), {}
         self.home, self.local = Path(os.environ["USERPROFILE"]), Path(os.environ["LOCALAPPDATA"])
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
@@ -278,17 +280,79 @@ class Check:
         """The app's own limit, with the real launcher and a tool that writes as fast as it can."""
         import link_acquisition as links
         stage = self.stage("disk", {"fill": True})
-        provider, limit, largest = links.CommandProvider(("youtube",), launcher=str(self.launcher)), 200 << 20, [0]
+        provider, limit, usual = links.CommandProvider(("youtube",), launcher=str(self.launcher)), 200 << 20, links.MAX_BYTES
         links.MAX_BYTES, began = limit, time.monotonic()
         try:
             provider._run(str(self.app / "yt-dlp.exe"), ["--dump-json"], stage, lambda: False, lambda *_: None, began + 120)
             raise Failed("the tool was not stopped")
         except links.LinkError as exc:
             need(exc.status == 507, f"stopped for another reason: {exc.status} {exc}")
+        finally:
+            links.MAX_BYTES = usual
         largest = (stage / "fill.bin").stat().st_size
         time.sleep(1)
         need((stage / "fill.bin").stat().st_size == largest, "it went on writing")
         self.facts["disk"] = {"limit": limit, "overshoot": largest - limit, "seconds": round(time.monotonic() - began, 1)}
+        need(largest - limit < links.FREE_RESERVE, f"more than the app keeps free: {self.facts['disk']}")
+
+    def nearly_full_disk(self) -> None:
+        """The app's real limit, unchanged, on a small disk that the tool could fill completely."""
+        import link_acquisition as links
+        provider, rounds = links.CommandProvider(("youtube",), launcher=str(self.launcher)), []
+        self.facts["nearly full disk"] = {"stops at": links.FREE_RESERVE, "starts above": links.START_RESERVE, "rounds": rounds}
+        for number in range(4):
+            stage = self.small / f"full-{number}"
+            stage.mkdir()
+            (stage / "hostile.json").write_text(json.dumps({"fill": True}), encoding="utf-8")
+            began, at_start = time.monotonic(), shutil.disk_usage(stage).free
+            try:
+                provider._run(str(self.app / "yt-dlp.exe"), ["--dump-json"], stage, lambda: False, lambda *_: None, began + 180)
+                raise Failed("the tool was not stopped")
+            except links.LinkError as exc:
+                need(exc.status == 507 and "ran out of space" in str(exc), f"stopped for another reason: {exc.status} {exc}")
+            least = shutil.disk_usage(stage).free  # the file is still there, so this is the least there was
+            rounds.append({"free at the start": at_start, "least free": least, "overshoot": links.FREE_RESERVE - least,
+                           "seconds": round(time.monotonic() - began, 1)})
+            time.sleep(1)
+            need(shutil.disk_usage(stage).free >= least - (16 << 20), "it went on writing")
+            need(wait(lambda s=stage: not shutil.rmtree(s, ignore_errors=True) and not s.exists(), 30), "the files cannot be deleted")
+            need(least > links.FREE_RESERVE // 4, f"too little was left: {rounds}")
+        stage = self.small / "no-room"  # and nothing starts where less than the second reserve is free
+        stage.mkdir()
+        with (stage / "filler").open("wb") as file:
+            file.truncate(max(1, shutil.disk_usage(stage).free - links.START_RESERVE + (64 << 20)))
+        try:
+            provider._run(str(self.app / "yt-dlp.exe"), ["--version"], stage, lambda: False, lambda *_: None, time.monotonic() + 60)
+            raise Failed("it started without room")
+        except links.LinkError as exc:
+            need("not enough space" in str(exc), f"refused for another reason: {exc}")
+
+    def access(self, path: Path) -> str:
+        import link_sandbox_windows
+        return link_sandbox_windows.access_list(path)
+
+    def app_folder_access(self) -> None:
+        """Only this sign-in and the worker get into the app's folder; an earlier sign-in's way in is closed."""
+        import link_sandbox_windows as launcher
+        session, earlier = launcher.own_session(), "S-1-5-5-0-1"
+        deep = next(path for path in (self.app / "_internal").rglob("*") if path.is_file())
+        need(session + ")" in self.access(deep), f"--prepare did not reach {deep}")
+        for change in (["/remove:g", "*" + session], ["/grant", f"*{earlier}:(OI)(CI)RX"]):
+            launcher.icacls(self.app, *change)
+        need(session + ")" not in self.access(deep) and earlier + ")" in self.access(deep), "the preparation of this step failed")
+        stage, took = self.stage("signed-in-again", {}), []
+        for _ in range(2):
+            began = time.monotonic()
+            done = subprocess.run([str(self.launcher), str(self.app / "yt-dlp.exe"), "--version"], cwd=stage, capture_output=True,
+                                  timeout=180, check=False)
+            need(done.returncode == 0, f"the tool did not run after a new sign-in: {done}")
+            took.append(round(time.monotonic() - began, 1))
+        rows = [row.split(";") for row in self.access(self.app).replace(")", "").split("(")[1:]]
+        own = sorted(row[5] for row in rows if "ID" not in row[1])
+        self.facts["app folder"] = {"path": str(self.app), "its own permissions": own, "all": self.access(self.app),
+                                    "files": sum(1 for _ in self.app.rglob("*")), "first and second start": took}
+        need(session + ")" in self.access(deep) and earlier + ")" not in self.access(deep), f"not renewed: {self.access(deep)}")
+        need("BU" not in own and "AU" not in own and "WD" not in own, f"open to others: {own}")
 
     def profiles_are_removed(self) -> None:
         """A cancelled run leaves its container; the next run removes it, and its own."""
@@ -322,7 +386,7 @@ class Check:
         need(result.verified, f"not qualified: {result}")
 
     def execute(self) -> dict:
-        names = ("other_programs_are_refused", "qualification", "attacks", "profiles_are_removed", "killed_app", "disk")
+        names = ("other_programs_are_refused", "app_folder_access", "qualification", "attacks", "profiles_are_removed", "killed_app", "disk", "nearly_full_disk")
         steps, details = dict.fromkeys(names, "not_run"), {}
         prepared = subprocess.run([str(self.launcher), "--prepare"], capture_output=True, text=True, timeout=180, check=False)
         need(prepared.returncode == 0, f"--prepare: {prepared.stderr}")
@@ -340,6 +404,7 @@ def main() -> int:
     parser.add_argument("--app", type=Path, required=True)
     parser.add_argument("--hostile", type=Path, required=True)
     parser.add_argument("--public", required=True)
+    parser.add_argument("--small", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     if os.environ.get("SC_DISPOSABLE") != "1" or ctypes.windll.shell32.IsUserAnAdmin():
@@ -355,7 +420,7 @@ def main() -> int:
             shutil.copyfile(args.hostile / "hostile.exe", app / name)
         shutil.copytree(args.hostile / "sc-hostile", app / "sc-hostile", dirs_exist_ok=True)
         try:
-            report = Check(app, args.public, work).execute()
+            report = Check(app, args.public, work, args.small).execute()
         except Exception as exc:  # noqa: BLE001
             report = {"ok": False, "details": {"start": f"{type(exc).__name__}: {exc}"}}
     finally:

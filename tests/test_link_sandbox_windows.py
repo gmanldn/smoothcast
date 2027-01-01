@@ -154,7 +154,7 @@ def test_the_one_way_out_keeps_the_one_policy(tmp_path):
 
 @pytest.mark.skipif(os.name == "nt", reason="uses a shell-script launcher")
 def test_a_tool_that_fills_the_disk_is_stopped(monkeypatch, tmp_path):
-    """Four looks a second at the staging folder are the disk limit on every system."""
+    """Regular looks at the staging folder and the free space are the disk limit on every system."""
     passes = tmp_path / "passes"
     passes.write_text('#!/bin/sh\nexec "$@"\n', encoding="utf-8")
     passes.chmod(0o755)
@@ -170,6 +170,27 @@ def test_a_tool_that_fills_the_disk_is_stopped(monkeypatch, tmp_path):
     assert 8 << 20 < (staging / "fill").stat().st_size < 300 << 20
     with pytest.raises(ProcessLookupError):  # it ended with the refusal, not at its own last write
         os.kill(int((staging / "pid").read_text()), 0)
+
+
+def test_windows_keeps_more_free_than_a_fast_tool_wrote_between_two_looks():
+    measured = 1_056_964_608  # the largest on hosted Windows, with 0.25 s between two looks
+    stop, start, seconds = links.WINDOWS_SPACE
+    assert stop >= 1.5 * measured and seconds <= 0.05
+    assert start - stop == links.SPACE[1] - links.SPACE[0]  # as much room as elsewhere to finish in
+    assert links.SPACE == (512 * 1024**2, 2 * 1024**3, 0.25)
+    assert (links.FREE_RESERVE, links.START_RESERVE, links.LOOK_SECONDS) == (links.WINDOWS_SPACE if os.name == "nt" else links.SPACE)
+
+
+def test_only_this_sign_in_may_read_the_apps_folder():
+    worker, now, before = "S-1-15-3-1024-7", "S-1-5-5-0-22", "S-1-5-5-0-11"
+    user = "D:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;S-1-5-21-1-2-3-1001)"
+    grant = ["/grant", f"*{worker}:(OI)(CI)RX", f"*{now}:(OI)(CI)RX"]
+    assert launcher.access_change(user, worker, now) == grant
+    ours = f"(A;OICI;0x1200a9;;;{worker})"
+    assert launcher.access_change(f"{user}{ours}(A;OICI;0x1200a9;;;{now})", worker, now) == []
+    assert launcher.access_change(f"{user}{ours}(A;OICI;0x1200a9;;;{before})", worker, now) == ["/remove:g", f"*{before}", *grant]
+    # Inherited from the folder above, it is not this folder's own and icacls could not remove it.
+    assert launcher.access_change(f"{user}(A;OICIID;0x1200a9;;;{before})", worker, now) == grant
 
 
 def test_the_windows_qualification_uses_the_launchers_own_test(package):

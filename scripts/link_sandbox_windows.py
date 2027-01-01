@@ -2,7 +2,7 @@
 
     link-sandbox.exe TOOL ARGV...            # cwd = the job's staging folder
     link-sandbox.exe isolation-test JSON     # the fixed test of scripts/link_isolation_test.py
-    link-sandbox.exe --prepare               # let the worker read this app's own folder
+    link-sandbox.exe --prepare               # let this sign-in's worker read this app's own folder
 
 It needs no administrator rights and changes no system setting. The tool runs in an AppContainer
 without any network capability, inside a job that ends with this program, and with a token in which
@@ -16,10 +16,12 @@ The pipe serves only processes of this job. Inside, a small relay turns it into 
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import ctypes
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import socket
@@ -37,7 +39,7 @@ import link_isolation_test
 PREFIX = "SmoothCast.Link."
 CAPABILITY = "smoothcast.linkWorker"  # gives nothing by itself; only this app's folder names it
 TEMPORARY = ".smoothcast-tmp"
-USERS = "S-1-5-32-545"
+SESSION = "S-1-5-5-"  # every sign-in has an account of its own; its numbers start again when Windows does
 TOOLS = ("yt-dlp.exe", "ffmpeg/ffprobe.exe")
 CONTAINERS = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings"
 MAX_PROCESSES, MAX_MEMORY, CPU_SECONDS = 32, 2 << 30, 43200
@@ -127,6 +129,8 @@ def windows():
             (kernel, "InitializeProcThreadAttributeList", flag, pointer, dword, dword, ref(size)),
             (kernel, "UpdateProcThreadAttribute", flag, pointer, dword, size, pointer, size, pointer, pointer),
             (kernel, "LocalFree", pointer, pointer),
+            (kernel, "CreateMutexW", handle, pointer, flag, w.LPCWSTR),
+            (kernel, "ReleaseMutex", flag, handle),
             (advapi, "OpenProcessToken", flag, handle, dword, ref(handle)),
             (advapi, "GetTokenInformation", flag, handle, ctypes.c_int, pointer, dword, ref(dword)),
             (advapi, "SetTokenInformation", flag, handle, ctypes.c_int, pointer, dword),
@@ -136,6 +140,8 @@ def windows():
             (advapi, "ConvertSidToStringSidW", flag, pointer, ref(pointer)),
             (advapi, "ConvertStringSidToSidW", flag, w.LPCWSTR, ref(pointer)),
             (advapi, "ConvertStringSecurityDescriptorToSecurityDescriptorW", flag, w.LPCWSTR, dword, ref(pointer), pointer),
+            (advapi, "ConvertSecurityDescriptorToStringSecurityDescriptorW", flag, pointer, dword, dword, ref(pointer), pointer),
+            (advapi, "GetNamedSecurityInfoW", dword, w.LPCWSTR, ctypes.c_int, dword, pointer, pointer, pointer, pointer, ref(pointer)),
             (advapi, "GetSecurityDescriptorDacl", flag, pointer, ref(flag), ref(pointer), ref(flag)),
             (userenv, "CreateAppContainerProfile", ctypes.c_long, w.LPCWSTR, w.LPCWSTR, w.LPCWSTR, pointer, dword, ref(pointer)),
             (userenv, "DeleteAppContainerProfile", ctypes.c_long, w.LPCWSTR),
@@ -252,14 +258,65 @@ def icacls(folder: Path, *change: str) -> None:
         raise Refused(f"could not set access to {folder.name}: {done.stdout[-200:] + done.stderr[-200:]!r}")
 
 
+def own_session() -> str:
+    """The account of this sign-in: in the token of every program the user runs, and in nobody else's."""
+    api, token = windows(), windows().handle()
+    good(api.OpenProcessToken(api.GetCurrentProcess(), 0x8, ctypes.byref(token)), "token")
+    try:
+        return token_sid(token, 28, 8)
+    finally:
+        api.CloseHandle(token)
+
+
+def access_list(folder: Path) -> str:
+    api, found, text = windows(), ctypes.c_void_p(), ctypes.c_void_p()
+    worked(api.GetNamedSecurityInfoW(str(folder), 1, 4, None, None, None, None, ctypes.byref(found)), "access list")
+    try:
+        good(api.ConvertSecurityDescriptorToStringSecurityDescriptorW(found, 1, 4, ctypes.byref(text), None), "access list")
+        try:
+            return ctypes.wstring_at(text)
+        finally:
+            api.LocalFree(text)
+    finally:
+        api.LocalFree(found)
+
+
+def access_change(rows: str, capability: str, session: str) -> list[str]:
+    """What icacls has to change so that only this sign-in's worker can read the app's folder; or nothing.
+
+    The worker's token has the user's own identity for refusals only, so the folder names the sign-in.
+    An earlier sign-in's permission is taken away again.
+    """
+    named = {row.split(";")[5] for row in re.findall(r"\(([^()]*)\)", rows) if "ID" not in row.split(";")[1]}
+    old = sorted(sid for sid in named if sid.startswith(SESSION) and sid != session)
+    if {capability, session} <= named and not old:
+        return []
+    remove = ["/remove:g", *(f"*{sid}" for sid in old)] if old else []
+    return [*remove, "/grant", f"*{capability}:(OI)(CI)RX", f"*{session}:(OI)(CI)RX"]
+
+
+@contextmanager
+def one_at_a_time():
+    """Two runs that start together must not read the folder's access while one changes it."""
+    api = windows()
+    mutex = good(api.CreateMutexW(None, False, "Local\\SmoothCast.Link.Access"), "lock")
+    try:
+        if api.WaitForSingleObject(mutex, 130_000) not in (0, 0x80):  # 0x80: its last holder was cancelled
+            raise Refused("another start is still setting access")
+        try:
+            yield
+        finally:
+            api.ReleaseMutex(mutex)
+    finally:
+        api.CloseHandle(mutex)
+
+
 def prepare() -> None:
-    """Let the worker read this app's folder. Every new file in it inherits that, so once is enough."""
-    capability = sid_text(capability_sid())
-    done = subprocess.run([str(system_folder() / "icacls.exe"), str(app_folder())], stdin=subprocess.DEVNULL,
-                          capture_output=True, timeout=120, check=False, creationflags=0x08000000)
-    if capability.encode("ascii") in done.stdout:
-        return
-    icacls(app_folder(), "/grant", f"*{capability}:(OI)(CI)RX", f"*{USERS}:(OI)(CI)RX")
+    """Let this sign-in's worker read the app's folder. Every file in it inherits that."""
+    with one_at_a_time():
+        change = access_change(access_list(app_folder()), sid_text(capability_sid()), own_session())
+        if change:
+            icacls(app_folder(), *change)
 
 
 def alive(pid: int) -> bool:
@@ -457,6 +514,7 @@ def launch(argv: list[str]) -> int:
     api, app, home = windows(), app_folder(), Path.home().resolve()
     inside, staging = inside_command(argv, app), staging_folder(home, app)
     parent = parent_process()
+    prepare()  # the user may have signed in again since the app did this
     with Profile() as profile:
         token, session = restricted_token(profile.text)
         icacls(staging, "/grant", f"*{profile.text}:(OI)(CI)M", f"*{session}:(OI)(CI)M")
