@@ -37,6 +37,13 @@ def test_the_committed_baseline_is_complete():
     assert baseline["writers"]["8"]["edits_per_commit"] >= qjb.MIN_EDITS_PER_COMMIT
 
 
+def test_the_committed_baseline_is_hosted_and_within_every_budget():
+    """The ratchet compares like runners only, so a local baseline guards nothing on hosted runs."""
+    baseline = json.loads(qjb.BASELINE.read_text(encoding="utf-8"))
+    assert baseline["runner"] == "github-hosted"
+    assert qjb.evaluate(baseline) == []
+
+
 def test_the_benchmark_counts_edits_and_shared_syncs(tmp_path, monkeypatch):
     monkeypatch.setenv("SMOOTHCAST_BENCHMARK_DIR", str(tmp_path))
     row = qjb.measure(8, 80)
