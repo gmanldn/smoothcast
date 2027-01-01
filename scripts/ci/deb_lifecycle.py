@@ -47,8 +47,20 @@ def require_disposable(environ: dict[str, str]) -> None:
         raise LifecycleError("package changes are allowed only on a disposable hosted Linux worker")
 
 
-def run_command(args: list[str], *, env: dict[str, str] | None = None) -> "subprocess.CompletedProcess[str]":
-    return subprocess.run(args, env=env, capture_output=True, text=True, timeout=600, check=False)
+class Hung(subprocess.TimeoutExpired):
+    """Ended at the limit. It says what the command had written until then, such as apt's last step."""
+
+    def __str__(self) -> str:
+        said = [part.decode("utf-8", "replace") if isinstance(part, bytes) else part or "" for part in (self.stdout, self.stderr)]
+        return f"{super().__str__()}; its last output: {said[0][-2000:]!r}; its last errors: {said[1][-2000:]!r}"
+
+
+def run_command(args: list[str], *, env: dict[str, str] | None = None,
+                seconds: float = 600) -> "subprocess.CompletedProcess[str]":
+    try:
+        return subprocess.run(args, env=env, capture_output=True, text=True, timeout=seconds, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise Hung(exc.cmd, exc.timeout, exc.stdout, exc.stderr) from None
 
 
 def neighbours(version: str) -> tuple[str, str]:

@@ -72,7 +72,7 @@ jobs:
           set -euo pipefail
           .packaging-venv/bin/python scripts/build_release.py --debian --debian-target "$TARGET" --debian-dependencies "$DEPENDS" --debian-maintainer "SmoothCast test build <test@example.invalid>" --debian-output dist/link-helper
       - name: Unit tests that need a C compiler
-        run: .packaging-venv/bin/python -m pytest -q tests/test_link_namespace_helper.py tests/test_build_debian_deb.py
+        run: .packaging-venv/bin/python -m pytest -q tests/test_link_namespace_helper.py tests/test_build_debian_deb.py tests/test_deb_lifecycle.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: link-helper-package-${{ matrix.target }}
