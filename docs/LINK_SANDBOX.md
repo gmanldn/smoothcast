@@ -210,6 +210,25 @@ program sees the system's own read-only folders and settings, like any program o
 Hosted proof: `.github/workflows/packaged-youtube-windows.yml` runs `scripts/ci/windows_link_check.py`.
 Magnets, and Windows installs from source, have no launcher.
 
+## The Flatpak's own launcher
+
+`/app/share/smoothcast/scripts/link-sandbox` (`scripts/link_sandbox_flatpak.py`) needs no extra
+permission and no setup. Each run gets a second sandbox from Flatpak itself:
+- no network, no session bus, and none of the files that the app sees;
+- only the staging folder is writable. Landlock refuses everything else, also the sandbox's own
+  home and `/tmp` in memory, so a tool cannot fill the memory there. On a system without Landlock
+  the tool does not start;
+- its only way out is the proxy of `src/link_egress.py`, over a descriptor it gets at the start;
+- a watcher outside ends the sandbox's first process, and with it all others, as soon as the
+  launcher ends in any way. The launcher checks first that it can see that process
+  (`flatpak-spawn --expose-pids`), and refuses to start the tool when it cannot.
+
+It runs only the Flatpak's own `yt-dlp` and `ffprobe`. Magnet search and downloads are not
+available in the Flatpak. The app's temporary folder is `/var/tmp`, because Flatpak cannot share
+the app's `/tmp` with a second sandbox.
+Hosted proof: `.github/workflows/packaged-youtube-flatpak.yml` runs
+`scripts/ci/packaged_youtube_flatpak.py`.
+
 ## Ubuntu launcher design and threat review (#10498)
 
 Status: reviewed independently. On 1 January 2027 the owner accepted a setuid-root helper in the

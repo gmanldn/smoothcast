@@ -28,6 +28,8 @@ def _sandbox_root() -> Path:
     A package carries its own copy in ``sandbox`` (SmoothCast.spec), away from
     the bundled Python modules, so the launchers never import those.
     """
+    if frozen_runtime.in_flatpak():
+        return frozen_runtime.FLATPAK_ROOT
     bundle = getattr(sys, "_MEIPASS", None)
     if frozen_runtime.is_frozen() and bundle:
         return Path(bundle) / "sandbox"

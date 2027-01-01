@@ -753,11 +753,12 @@ def _js_runtime(tool: object) -> list[str]:
     """YouTube's own script needs a JavaScript runtime; yt-dlp looks only for Deno by itself (#10696).
 
     Only for the yt-dlp we install beside ourselves: an older one refuses the option. Like FFmpeg,
-    the system's QuickJS runs as yt-dlp's child, so inside the same sandbox. Windows has none of its
-    own, so its package carries one.
+    the system's QuickJS runs as yt-dlp's child, so inside the same sandbox. Windows and Flatpak have
+    none of their own, so their packages carry one.
     """
     folder = Path(sys.executable).parent
-    engine = folder / "qjs.exe" if sys.platform == "win32" else _QUICKJS
+    engine = (folder / "qjs.exe" if sys.platform == "win32"
+              else folder / "qjs" if frozen_runtime.in_flatpak() else _QUICKJS)
     return ["--js-runtimes", f"quickjs:{engine}"] if Path(str(tool)).parent == folder and engine.is_file() else []
 
 
