@@ -174,6 +174,7 @@ def test_every_kind_of_web_request_is_accepted(app, monkeypatch):
 
 
 def test_every_version_check_is_accepted(app, monkeypatch, capsys):
+    app.provider.tools["youtube"] = str(app.stage / "bin" / "yt-dlp")
     monkeypatch.setattr(links, "CommandProvider", lambda *a: app.provider)
     links.diagnostics_main(["--tools-only"])
     monkeypatch.setattr(probe, "is_verified", lambda *a: False)
