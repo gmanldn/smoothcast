@@ -93,6 +93,49 @@ def test_resume_retries_a_peer_that_appears_late(tmp_path):
     assert len(calls) == 3  # started copies are not started twice
 
 
+def _waiting_resume(tmp_path, monkeypatch, back_after=None, each_time=lambda: None):
+    """Resume one copy whose computer is away; returns (seconds passed, attempts, whether it started)."""
+    import cast_portal_queue
+    from portal_errors import PortalRequestError
+
+    clock, timers, attempts = [1_000_000.0], [], []
+    began = clock[0]
+    monkeypatch.setattr(pending_copies, "time", SimpleNamespace(time=lambda: clock[0]))
+    pending_copies.add(tmp_path, "qh:" + "a" * 32, "next", "Alex")
+    room = SimpleNamespace(_mesh_library=SimpleNamespace(cache_dir=tmp_path), _closing=False)
+    controller = cast_portal_queue.PortalQueueController(room)
+
+    def fetch(key, who, session, placement):
+        attempts.append(clock[0] - began)
+        each_time()
+        if back_after is None or clock[0] - began < back_after:
+            raise PortalRequestError(404, "asleep")
+
+    controller._portal_fetch_remote = fetch
+    controller.resume_pending_copies(schedule=timers.append)
+    while timers:
+        clock[0] += controller.RESUME_RETRY_SECONDS
+        timers.pop()()
+    return clock[0] - began, len(attempts), bool(controller.__dict__.get("_resumed"))
+
+
+def test_after_a_restart_a_computer_back_within_the_hour_still_finishes_its_copy(tmp_path, monkeypatch):
+    """A restart must not cut the hour a waiting copy has anyway down to two minutes (#10748)."""
+    passed, _attempts, started = _waiting_resume(tmp_path, monkeypatch, back_after=50 * 60)
+    assert started and passed == 50 * 60
+
+
+def test_after_a_restart_waiting_ends_with_the_entry(tmp_path, monkeypatch):
+    passed, attempts, started = _waiting_resume(tmp_path, monkeypatch)
+    assert not started and passed == pending_copies.MAX_AGE_S and attempts == 180
+
+
+def test_after_a_restart_waiting_ends_once_the_copy_is_no_longer_wanted(tmp_path, monkeypatch):
+    passed, attempts, started = _waiting_resume(
+        tmp_path, monkeypatch, each_time=lambda: pending_copies.remove(tmp_path, "qh:" + "a" * 32))
+    assert not started and attempts == 1 and passed == 20
+
+
 def test_resume_never_replays_old_cast_now_even_when_idle(tmp_path):
     from cast_portal_queue import PortalQueueController
     host = Host(tmp_path)
