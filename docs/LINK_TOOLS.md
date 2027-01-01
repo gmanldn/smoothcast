@@ -20,6 +20,8 @@ file from one exact commit, and refuses it unless its size and SHA-256 match.
    the one the project publishes.
 2. Open a pull request. **Linux download tools** builds for both processor types, without network and
    twice, and fails if the two results differ.
+   If an address no longer gives the pinned archive, the build takes the copy on the branch `link-tools`,
+   which must have the same SHA-256. Never change a SHA-256 only to make a build pass.
 3. Download both results (`gh run download RUN -D builds`) and make the branch's files:
 
    ```sh

@@ -30,6 +30,7 @@ RECIPE = ROOT / "packaging" / "link-tools"
 MANIFEST = ROOT / "scripts" / "link_tools.json"
 PROGRAMS = {"aria2c": "aria2", "slirp4netns": "slirp4netns", "bwrap": "bubblewrap"}
 MACHINES = ("x86_64", "aarch64")
+KEPT = "https://raw.githubusercontent.com/gmanldn/smoothcast/{commit}/sources/{archive}"
 MAX_PROGRAM = 16 * 1024 * 1024  # the app's identity check reads no larger file
 MAX_PAGE = 8 * 1024 * 1024
 
@@ -63,13 +64,29 @@ def _read(url: str, limit: int) -> bytes:
         return reply.read(limit + 1)
 
 
+def _kept(source: dict) -> str:
+    """Where the archive that the published programs were built from is kept."""
+    return KEPT.format(commit=json.loads(MANIFEST.read_text(encoding="utf-8"))["commit"], archive=archive_name(source))
+
+
 def fetch(source: dict, folder: Path, read=_read) -> Path:
-    data = read(source["url"], source["size"])
-    if len(data) != source["size"] or hashlib.sha256(data).hexdigest() != source["sha256"]:
-        raise ToolError(f"{source['url']} is not the pinned archive")
-    path = folder / archive_name(source)
-    path.write_bytes(data)
-    return path
+    """The pinned archive, from its authors or else from our own copy. Both must match the same SHA-256.
+
+    An address can die, and GitLab writes its archives anew: the same files got another top folder in 2027.
+    """
+    for address in (lambda: source["url"], lambda: _kept(source)):
+        try:
+            url = address()
+            data = read(url, source["size"])
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"{archive_name(source)}: {type(exc).__name__}", file=sys.stderr)
+            continue
+        if len(data) == source["size"] and hashlib.sha256(data).hexdigest() == source["sha256"]:
+            path = folder / archive_name(source)
+            path.write_bytes(data)
+            return path
+        print(f"{url} is not the pinned archive ({len(data)} bytes)", file=sys.stderr)
+    raise ToolError(f"{archive_name(source)}: not the pinned archive, neither from its authors nor from our own copy")
 
 
 def build(out: Path) -> None:
