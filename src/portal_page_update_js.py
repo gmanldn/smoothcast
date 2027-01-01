@@ -370,29 +370,9 @@ JS = r"""(function(){
         if(Array.isArray(value.again?.from))resume={q:find.value.trim(),at:value.again.at,from:SOURCES.filter(name=>value.again.from.includes(name))}}
     }catch(_){}
   };
-  // #8352: left by a press that the host refused just before this refresh. Read and removed once.
-  let lostPress=false;
-  try{
-    const at=/^at:(\d+)$/.exec(sessionStorage.getItem("sc_press_lost")||"");sessionStorage.removeItem("sc_press_lost");
-    lostPress=!!at&&Math.abs(Date.now()-at[1])<30000;
-  }catch(_){}
-  window.scSayLostPress=()=>{
-    if(!lostPress)return;
-    lostPress=false;showError("errorDash","The page was refreshed. Your last press was not sent.");
-  };
   window.scRestoreScroll=()=>{
     const top=restored&&Number.isFinite(restored.scroll)?Math.max(0,restored.scroll):-1;
-    restored=null;if(top<0)return;
-    window.scrollTo({top,behavior:"auto"});
-    if(!top||typeof ResizeObserver!=="function"||window.scrollY>=top-1)return;
-    // #8352: the pane is still filling in and is too short yet. Follow it until the place is
-    // reached; the person's own first move, or five seconds, ends it.
-    const moves=["wheel","touchstart","pointerdown","keydown","hashchange"];
-    const end=()=>{follow.disconnect();clearTimeout(limit);for(const name of moves)window.removeEventListener(name,end,true)};
-    const follow=new ResizeObserver(()=>{window.scrollTo({top,behavior:"auto"});if(window.scrollY>=top-1)end()});
-    const limit=setTimeout(end,5000);
-    for(const name of moves)window.addEventListener(name,end,true);
-    follow.observe(document.body);
+    restored=null;if(top>=0){window.scrollTo({top,behavior:"auto"});window.scFollowScroll?.(top)}
   };
 })();
 """

@@ -10,7 +10,7 @@ const SHORTCUTS=typeof __SC_SHORTCUTS__==="undefined"?[]:__SC_SHORTCUTS__,shortc
 let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
   const refusal=arguments[0],path=arguments[1];
-  if(path)noteLostPress(path); // first: the page's own request may have been refused a moment earlier
+  if(path&&typeof noteLostPress==="function")noteLostPress(path); // first: the page's own request may have been refused a moment earlier
   if(stalePage)return;
   // #8352: a refused request can be the first news of an update. It names the changed panes too.
   // Something unsent holds the refresh back, and then the person is told so below.
@@ -44,15 +44,6 @@ function retainedLocalFile(){
 }
 function localWatching(){return !!window.scLocalPreview?.active?.()||retainedLocalFile()}
 function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
-// #8352: the refresh can come before anyone reads that their press was refused, so the next
-// document says it once. Only a change that someone just pressed counts: never a search, a
-// lookup or the page's own work. When something unsent holds the refresh, the error stays.
-function noteLostPress(path){
-  const changes=/^\/api\/(?:action|profile|import|receivers|subtitles\/open|room\/(?:rename|access)|settings(?:\/[a-z]+)?|link-jobs(?:\/(?:playback|cancel|retry|remove))?)$/;
-  const pressed=typeof navigator==="undefined"||navigator.userActivation?.isActive!==false;
-  if(!pressed||!changes.test(path)||reloadBlocked())return;
-  try{sessionStorage.setItem("sc_press_lost","at:"+Date.now())}catch(_){}
-}
 function reloadWithGrace(){
   const samePane=arguments[0]===true;
   window.scSaveDrafts?.(true);
@@ -77,6 +68,7 @@ window.scRequestPageReload=()=>{
 };
 document.getElementById("reloadNow")?.addEventListener("click",window.scRequestPageReload);
 @@PANE_FINGERPRINT_JS@@
+@@REFRESH_CARRY_JS@@
 let silentRoll=false;
 function rollSilently(){
   if(silentRoll||stalePage)return;silentRoll=true;
@@ -6319,6 +6311,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
 from portal_pane_fingerprint_js import SCRIPT as PANE_FINGERPRINT_JS
 
 JS = JS.replace("@@PANE_FINGERPRINT_JS@@\n", PANE_FINGERPRINT_JS, 1)  # #8237
+
+from portal_page_refresh_carry_js import SCRIPT as REFRESH_CARRY_JS
+
+JS = JS.replace("@@REFRESH_CARRY_JS@@\n", REFRESH_CARRY_JS, 1)  # #8352
 
 from portal_page_build_js import SCRIPT as PAGE_BUILD_JS
 
