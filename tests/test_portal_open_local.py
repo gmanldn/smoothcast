@@ -216,7 +216,7 @@ def test_all_five_quick_cast_entry_actions_opt_in_to_shared_brand(page):
 
 def test_queue_and_media_entry_actions_opt_in_without_promoting_transfer_controls(page):
     html, _headers = page
-    for ident in ("openUploadEntry", "queueAddNext", "openLinkAcquisition",
+    for ident in ("openUploadEntry", "linkSubmit",
                   "openFindEntry", "queueShareFolder", "smartUploadStart"):
         tag = re.search(r'<(?:button|a)\b[^>]*\bid="' + ident + r'"[^>]*>', html).group(0)
         assert 'data-entry-action="true"' in tag, ident

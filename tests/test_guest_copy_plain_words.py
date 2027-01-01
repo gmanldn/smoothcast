@@ -111,7 +111,7 @@ def test_queue_contribution_dialog_uses_plain_guest_copy():
         def handle_starttag(self, tag, attrs):
             attrs = dict(attrs)
             key = attrs.get("id")
-            if key in {"openLinkAcquisition", "queueAddLinkHelp"}:
+            if key in {"openUploadEntry", "linkSubmit", "linkPermission"}:
                 assert key not in self.values, f"duplicate contribution control: {key}"
                 self.current = key
                 self.values[key] = attrs.get("title", "")
@@ -121,12 +121,12 @@ def test_queue_contribution_dialog_uses_plain_guest_copy():
                 self.values[self.current] += data
 
         def handle_endtag(self, tag):
-            if tag in {"a", "p"}:
+            if tag in {"button", "p"}:
                 self.current = None
 
     copy = Copy()
     copy.feed(portal._page().decode("utf-8"))
-    assert set(copy.values) == {"openLinkAcquisition", "queueAddLinkHelp"}
+    assert set(copy.values) == {"openUploadEntry", "linkSubmit", "linkPermission"}
     jargon = re.compile(r"\b(receivers?|hosts?|acquisitions?|acquire|worker|chunk|offset|advertised)\b", re.I)
     assert not [value for value in copy.values.values() if jargon.search(value)]
-    assert "permission" in copy.values["queueAddLinkHelp"]
+    assert "permission" in copy.values["linkPermission"]

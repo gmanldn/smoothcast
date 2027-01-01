@@ -386,7 +386,7 @@ _DISPATCH = """([kind, text]) => {
 
 @pytest.mark.parametrize("pane", ["", "#findPanel"], ids=["home", "find"])
 @pytest.mark.parametrize("how", ["paste", "drop", "file"])
-def test_a_magnet_staged_from_another_pane_lands_on_the_queue_box(room_page, pane, how):
+def test_a_magnet_added_from_another_pane_is_sent_once_and_says_where_it_went(room_page, pane, how):
     page, net = room_page
     magnet = "magnet:?xt=urn:btih:" + MAGNET_ID
     net.reply("/api/link-jobs", {"message": "Download requested; follow Queue."})
@@ -406,13 +406,17 @@ def test_a_magnet_staged_from_another_pane_lands_on_the_queue_box(room_page, pan
         assert net.calls[-1][1]["url"] == magnet
     else:
         page.evaluate(_DISPATCH, [how, magnet])
-        expect(page.locator("#dashboard")).to_have_attribute("data-room-blade", "queuePanel")
-        expect(page.locator("#linkInput")).to_be_visible()
-        # Owner, 1 January 2027: one step everywhere, no second press.
-        expect(page.locator("#linkFeedback")).to_have_text("Download requested; follow Queue.")
+        # Owner, 1 January 2027: one step everywhere, and you stay where you are (#10652).
+        expect(page.locator("#pasteNoticeText")).to_have_text("Download requested; follow Queue.")
+        expect(page.locator("#pasteNotice")).to_be_visible()
+        expect(page.locator(pane or "#homePanel")).to_be_visible()
+        expect(page.locator("#queuePanel")).to_be_hidden()
         expect(page.locator("#linkInput")).to_have_value("")
         assert net.count("/api/link-jobs") == 1
         assert net.calls[-1][1]["url"] == magnet
+        page.locator("#pasteNotice a").click()
+        expect(page.locator("#dashboard")).to_have_attribute("data-room-blade", "queuePanel")
+        expect(page.locator("#pasteNotice")).to_be_hidden()
 
 
 _PASTE_INTO = """([id, text]) => {
@@ -431,7 +435,7 @@ def test_pasting_into_any_link_or_find_box_adds_once_without_a_second_press(room
     page.evaluate("() => { renderLinkJobs = () => {}; linkCapabilities = {youtube: true, magnet: true};"
                   " linkStorageAvailable = true; }")
     assert page.evaluate(_PASTE_INTO, [field, url]) is False    # handled, so the text is not also inserted
-    told = "#liveLinkStatus" if field == "liveLinkInput" else "#linkFeedback"
+    told = {"liveLinkInput": "#liveLinkStatus", "findInput": "#pasteNoticeText"}.get(field, "#linkFeedback")
     expect(page.locator(told)).to_have_text("Download requested; follow Queue.")
     assert [(path, body["url"]) for path, body in net.calls if path == "/api/link-jobs"] == [("/api/link-jobs", url)]
 
