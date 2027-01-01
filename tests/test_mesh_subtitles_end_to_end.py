@@ -89,11 +89,16 @@ def picture_film(tmp_path_factory) -> Path:
     return path
 
 
+def ask_for_the_films_own(cluster) -> None:
+    """Start the first computer with the saved setting "embedded"."""
+    config = cluster.nodes[0].sandbox.root / "config" / mesh_cluster.e2e.paths.APP_DIR / "config.json"
+    config.write_text(json.dumps({**json.loads(config.read_text("utf-8")), "subs": "embedded"}), encoding="utf-8")
+    cluster.start(0)
+
+
 def test_picture_subtitles_are_there_from_the_start_when_the_setting_asks(picture_film):
     with mesh_cluster.Cluster(2, seed=SEED, deferred=(0,)) as cluster:
-        config = cluster.nodes[0].sandbox.root / "config" / mesh_cluster.e2e.paths.APP_DIR / "config.json"
-        config.write_text(json.dumps({**json.loads(config.read_text("utf-8")), "subs": "embedded"}), encoding="utf-8")
-        cluster.start(0)
+        ask_for_the_films_own(cluster)
         play.start(cluster, picture_film)
         play.playing(cluster, play.cast(cluster))
         drawn = encoder(cluster)
@@ -108,3 +113,30 @@ def test_picture_subtitles_are_there_from_the_start_when_the_setting_asks(pictur
                               and play.state(cluster)["state"] == "PLAYING", "they were not turned off", 30)
         assert play.relay_status(reading[1]) == 404
         play.stop(cluster, play.decoder(cluster))
+
+
+@pytest.mark.parametrize("how", ["killed", "silent"])
+def test_a_holder_that_goes_away_while_they_are_prepared_ends_the_start(picture_film, how):
+    with mesh_cluster.Cluster(2, seed=SEED, deferred=(0,)) as cluster:
+        ask_for_the_films_own(cluster)
+        play.start(cluster, picture_film)
+        cluster.nodes[0].client.device_target(wait=30)
+        play.cast(cluster)
+        mesh_cluster.wait_for(lambda: "overlay=" in local_encoder(cluster), f"no encoder: {play.why(cluster)}", 30)
+        reading = play.decoder(cluster)
+        if how == "killed":
+            cluster.kill(1)
+        else:
+            cluster.proxy.stall((0, 1), 0)
+        gone = mesh_cluster.time.monotonic()
+        assert play.loads(cluster) == 0, "the TV already had the film: this is not the moment under test"
+        now = mesh_cluster.wait_for(lambda: (room := play.state(cluster))["last_error"] and room,
+                                    f"the start never ended: {play.why(cluster)}", 60)
+        print(f"{how}: ended after {mesh_cluster.time.monotonic() - gone:.1f} s: {now['last_error']}")
+        assert now["state"] == "IDLE" and play.loads(cluster) == 0
+        play.released(cluster, reading)
+        if how == "silent":
+            cluster.proxy.release((0, 1))               # back again: nothing may start by itself
+        for _ in range(8):
+            assert play.state(cluster)["state"] == "IDLE"
+        assert play.loads(cluster) == 0 and local_encoder(cluster) == ""
