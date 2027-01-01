@@ -78,16 +78,17 @@ def _play(service: Any, request: Request) -> Response:
         tv_apps_browse.like(tree, item) if command == "PlayInstantMix" else _files(tree, item))]
     if not items:                               # an empty list
         raise HttpError(400)
+    asked = request.q_int("startIndex")
     more = {name: value for name, value in (
         ("SubtitleStreamIndex", request.q_int("subtitleStreamIndex")),
         ("AudioStreamIndex", request.q_int("audioStreamIndex")),
-        ("MediaSourceId", request.q("mediaSourceId") or None), ("StartIndex", request.q_int("startIndex")))
+        ("MediaSourceId", request.q("mediaSourceId") or None), ("StartIndex", asked))
         if value is not None}
     if len(found) == 1 and found[0].kind == "Episode":     # one episode means "from here on", as apps expect
         items = _onwards(service.library, items[0])
-    first = min(max(0, more.get("StartIndex", 0)), max(0, len(items) - MAX_ITEMS))
-    if first:                                   # a long list is cut around where it starts
-        more["StartIndex"] -= first
+    first = min(max(0, asked or 0), max(0, len(items) - MAX_ITEMS))
+    if asked and first:                         # a long list is cut around where it starts
+        more["StartIndex"] = asked - first
     ids = [item.id for item in items[first:first + MAX_ITEMS]]
     if command == "PlayShuffle":                # the order is settled here; apps only ever see "PlayNow"
         import random

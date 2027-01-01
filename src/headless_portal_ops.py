@@ -185,7 +185,7 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
                 portal_transcript.watch(self)
             if payload.get("key") == "tv_apps" and self._follow_tv_apps is not None:
                 runtime = task_runtime.shared()     # it opens a port and a database: not on this thread
-                runtime.submit("disk", runtime.scope(), lambda _scope: self._follow_tv_apps())
+                runtime.submit("disk", runtime.scope(60), lambda _scope: self._follow_tv_apps())
             self.owner.audio_settings_changed()
             # Other open pages learn of a sound change now (#10336). Any other save is not announced:
             # an early status would tell guests that the host had just changed something.
