@@ -155,7 +155,8 @@ def default_upload_root() -> Path:
 # Closed telemetry vocabulary for early-cast admission (#7784): never media identifiers.
 EARLY_CAST_REASONS = frozenset({
     "front_index_ready", "awaiting_range_channel", "tail_index_admitted", "no_range_session",
-    "map_invalid", "no_front_index", "receiver_declined", "below_floor", "no_rate", "too_slow"})
+    "map_invalid", "no_front_index", "receiver_declined", "below_floor", "no_rate", "too_slow",
+    "transfer_complete"})
 
 
 @dataclass
@@ -1659,6 +1660,8 @@ class UploadManager:
     def _poll_awaiting_index(self, upload: _Upload) -> bool:
         """Dispatch once the uploader's range channel serves; give up to the full copy otherwise."""
         if upload.cancelled or upload.queue_only or upload.received >= upload.size:
+            upload.early_cast = "declined"
+            upload.early_cast_reason = "transfer_complete" if upload.received >= upload.size else "no_range_session"
             return False
         index = getattr(upload.early_source, "index", None)
         try:
