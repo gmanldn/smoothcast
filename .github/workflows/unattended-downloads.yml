@@ -2,6 +2,8 @@ name: Unattended downloads
 # A source install from an older develop, without aria2c, slirp4netns and bubblewrap, updates itself and
 # then downloads a small torrent of our own (#10789). The packages have the same proof in their own lanes.
 on:
+  push:  # temporary
+    branches: ['sc/issue-10789-*']
   pull_request:
     branches: [develop]
     paths:
@@ -25,8 +27,22 @@ concurrency:
   cancel-in-progress: true
 env:
   SMOOTHCAST_TEST_CONTEXT: '1'
-  SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
+  tests:  # temporary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.10'
+      - run: pip install -q 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' -e '.[dev]'
+      - run: python -m pytest -q -rs $(grep -lE "deb_link_worker|controlled_swarm|swarm_cases|build_debian_deb|ubuntu_link_evidence|link_namespace_check|test-deb|unattended" tests/test_*.py)
+      - run: ruff check scripts tests && mypy && python scripts/ci/complexity_report.py --check
   source:
     name: Updated source install on Debian 13
     runs-on: ubuntu-24.04
@@ -36,7 +52,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: The older build that the update starts from
         run: |
           set -euo pipefail
@@ -63,7 +79,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: unattended-source-${{ github.event.pull_request.head.sha }}
+          name: unattended-source-${{ github.event.pull_request.head.sha || github.sha }}
           path: unattended.json
           if-no-files-found: warn
           retention-days: 30
