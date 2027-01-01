@@ -122,6 +122,7 @@ SETTING_WHY: dict[str, str] = {
     "music_autogain": "tracks play at very different volumes back to back.",
     "eq_bypass": "you want to hear the original sound for a moment without losing your EQ curve.",
     "external_duration_lookup": "a YouTube cast shows no length or scrubber.",
+    "transcribe_unasked": "the text is ready when a film starts.",
     "keep_transcripts": "a long film need not be transcribed again after a restart or when it comes back.",
     "external_title_duration_lookup": "casts from other apps show no poster, year or length.",
     "burn_subs": "your TV cannot show separate captions.",
@@ -443,6 +444,13 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "default": True,
         "apply_timing": "Applies to the next external video.",
     },
+    "transcribe_unasked": {
+        "group": "Captions",
+        "title": "Transcribe films in Up Next by itself",
+        "description": "Reads the speech of every film on this computer that joins Up Next, one after another, without anybody pressing Transcribe. It waits while a film is prepared for the TV. It keeps about two processor cores busy, so a laptop gets warm and its battery empties faster. Needs the speech engine, which is never installed by itself.",
+        "kind": "boolean", "default": False,
+        "apply_timing": "Applies immediately.",
+    },
     "keep_transcripts": {
         "group": "Captions",
         "title": "Keep transcripts on this computer",
@@ -735,7 +743,7 @@ HOST_ADMIN_KEYS: frozenset[str] = frozenset({
     "cache_cap_mb", "auto_shutdown", "lower_ffmpeg_priority",
     "update_channel", "check_release_updates", "release_check_verify",
     "auto_update_installed", "external_duration_lookup",
-    "external_title_duration_lookup", "prefetch_next_item", "keep_transcripts",
+    "external_title_duration_lookup", "prefetch_next_item", "keep_transcripts", "transcribe_unasked",
 }) - WITHHELD_CONTROLS.keys()
 SHARED_MEDIA_KEYS: frozenset[str] = frozenset(HOST_CONTROLS) - HOST_ADMIN_KEYS
 # The sound controls guests may also change (owner 2026-12-25). Nothing else is writable by a guest.

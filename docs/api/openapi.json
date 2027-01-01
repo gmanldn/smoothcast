@@ -273,6 +273,7 @@
               "subs",
               "subtitle_boost_db",
               "subtitle_style",
+              "transcribe_unasked",
               "tv_apps",
               "update_channel"
             ],
