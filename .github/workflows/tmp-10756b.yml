@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        part: [tests, timing, others]
+        part: [tests]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -33,8 +33,9 @@ jobs:
         run: |
           unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
           rc=0
-          python -m pytest -q -rs tests/test_initial_burst.py tests/test_streamer_growing_input.py tests/test_browser_range_transport.py tests/test_mesh_cast_routing.py tests/test_mesh_receiver_lifetime.py tests/test_ring1_headless_subtitles.py tests/test_peer_picture_subtitles.py tests/test_server_films.py tests/test_server_film_cast_end_to_end.py tests/test_cast_agent_closure.py tests/test_core_layering_closure.py tests/test_import_budget.py tests/test_dlna_subtitles.py tests/test_ring1_live_subtitles.py tests/test_subtitle_restart.py tests/test_subtitle_workflow.py tests/test_media_compatibility.py || rc=1
+          python -m pytest -q -rs tests/test_mesh_playback_source.py tests/test_initial_burst.py tests/test_streamer_growing_input.py tests/test_browser_range_transport.py tests/test_mesh_cast_routing.py tests/test_mesh_receiver_lifetime.py tests/test_ring1_headless_subtitles.py tests/test_peer_picture_subtitles.py tests/test_server_films.py tests/test_server_film_cast_end_to_end.py tests/test_cast_agent_closure.py tests/test_core_layering_closure.py tests/test_import_budget.py tests/test_dlna_subtitles.py tests/test_ring1_live_subtitles.py tests/test_subtitle_restart.py tests/test_subtitle_workflow.py tests/test_media_compatibility.py || rc=1
           python -m pytest -q -rs -s tests/test_mesh_play_end_to_end.py tests/test_mesh_subtitles_end_to_end.py || rc=1
+          SC_MESH_SEED=1 python -m pytest -q -rs -s tests/test_mesh_subtitles_end_to_end.py || rc=1
           python scripts/ci/complexity_report.py --check || rc=1
           exit $rc
       # The stop (#10767) and silent or lost holder (#10754) tests, which are not in develop yet, on this change.

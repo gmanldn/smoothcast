@@ -2,7 +2,8 @@
 
 ``house_fetch`` already resumes from ``<file>.part``; this remembers *which* copies were
 wanted and where they should land, so a restart re-queues them instead of dropping them.
-Bounded (8 entries), atomic writes, entries expire after an hour, never raises.
+Bounded (8 entries), atomic writes, entries expire an hour after
+the copy was asked for or last received anything, never raises.
 """
 from __future__ import annotations
 
@@ -10,12 +11,14 @@ import json
 from pathlib import Path
 import threading
 import time
+from typing import Callable
 
 import store
 
 NAME = "pending-copies.json"
 MAX_ENTRIES = 8
 MAX_AGE_S = 3600.0
+REFRESH_S = 300.0                 # how often a copy that is still arriving renews its entry
 _PLACEMENTS = {"append", "next", "now"}
 # The room owner is a single process, but recovery timers and completions
 # can overlap. Atomic replacement alone cannot protect read-modify-write.
@@ -88,3 +91,28 @@ def add(directory: object, key: str, placement: str, contributor: str | None) ->
 
 def remove(directory: object, key: str) -> None:
     _change(directory, key)
+
+
+def _refresh(directory: object, key: str) -> None:
+    with _MUTATIONS:
+        try:
+            rows = _read(directory)
+        except OSError:
+            return
+        for row in rows:
+            if row["key"] == key:       # one that was removed stays removed
+                row["at"] = time.time()
+                _save(directory, rows)
+
+
+def keep_alive(directory: object, key: str) -> Callable[[], None]:
+    """Call the result whenever bytes arrive: it renews the entry of ``key`` now and then (#10744)."""
+    renewed = time.monotonic()
+
+    def arriving() -> None:
+        nonlocal renewed
+        now = time.monotonic()
+        if now - renewed >= REFRESH_S:
+            renewed = now
+            _refresh(directory, key)
+    return arriving
