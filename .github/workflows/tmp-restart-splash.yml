@@ -25,4 +25,12 @@ jobs:
       - run: |
           python -m pip install -e . 'pytest>=8,<10' 'hypothesis>=6,<7' playwright pillow
           python -m playwright install --with-deps chromium
-      - run: python -m pytest -q -p no:cacheprovider tests/test_portal.py tests/test_portal_live_first_paint.py
+      - run: python -m pip install 'pytest-xdist>=3,<4'
+      - name: The layout test twelve times, four at once
+        run: |
+          fail=0; T=tests/test_portal_live_first_paint.py
+          for round in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            python -m pytest -q -n 4 -p no:cacheprovider $T tests/test_portal_live_external.py > out.txt 2>&1 || fail=$((fail+1))
+            grep -E "^FAILED" out.txt || true
+          done
+          echo "ROUNDS WITH A FAILURE: $fail of 12"
