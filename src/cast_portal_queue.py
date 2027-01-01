@@ -615,7 +615,7 @@ class PortalQueueController:
         return {"path": str(path),
                 "title": up_next_title(path, queue_metadata.cached_media(getattr(w, "_media_cache", {}), path),
                                        display_names.get(str(path))),
-                "duration": w.queue_durations.get(str(path), 0.0)}
+                "duration": cast_first_paint.known_duration(w, path)[0]}
 
     def _portal_queue_action(self, operation: str, payload: dict) -> str | dict | None:
         w = self.w
