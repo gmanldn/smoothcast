@@ -26,9 +26,9 @@ SECTION_HTML = """
 <div class="queue-actions" id="prowlarrActions">
 <a id="prowlarrLink" target="_blank" rel="noopener noreferrer" hidden></a>
 <button id="prowlarrConnect" type="button" hidden title="Why use it: search with the Prowlarr on this computer again."></button>
-<button id="prowlarrCheck" type="button" class="secondary" hidden title="Why use it: look for Prowlarr on this computer again, now.">Check again</button>
-<button id="prowlarrOff" type="button" class="secondary" hidden title="Why use it: stop searching with it. It stays off until you turn it on.">Turn off</button>
-<button id="prowlarrRemove" type="button" class="secondary" hidden title="Why use it: forget it and delete its key from SmoothCast. It is not connected again unless you ask.">Remove</button>
+<button id="prowlarrCheck" type="button" class="secondary" data-entry-skip hidden title="Why use it: look for Prowlarr on this computer again, now.">Check again</button>
+<button id="prowlarrOff" type="button" class="secondary" data-entry-skip hidden title="Why use it: stop searching with it. It stays off until you turn it on.">Turn off</button>
+<button id="prowlarrRemove" type="button" class="secondary" data-entry-skip hidden title="Why use it: forget it and delete its key from SmoothCast. It is not connected again unless you ask.">Remove</button>
 </div>
 <p id="indexerStatus" class="setup-result" role="status" aria-live="polite"></p>
 <ul id="indexerRows" aria-label="Connected apps"></ul>

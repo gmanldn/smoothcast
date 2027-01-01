@@ -14,7 +14,7 @@ An install link can carry its owner's own key. Addresses are therefore host-only
 
 Owner decision, 29 December 2026 (#10479): a host can connect their own indexers again, reversing the addon-only part of the 26 December decision (#9462). The rest of it stands: SmoothCast ships knowing no indexer, site list or managed tracker list.
 
-Owner decision, 1 January 2027 (#10779): the host's own Prowlarr on the SmoothCast computer is connected automatically. This changes the earlier "nothing is enrolled by itself" for that one case only. SmoothCast still does not scan the network, download Prowlarr, or choose or add torrent sites.
+Owner decision, 1 January 2027 (#10779): the host's own Prowlarr on the SmoothCast computer is connected automatically. This changes the earlier rule of no automatic enrolment (30 December 2026, #10479) for that one case only. SmoothCast still does not scan the network, download Prowlarr, or choose or add torrent sites.
 
 **Prowlarr on this computer** (`src/prowlarr_local.py`). The port, the path ("URL base") and the key come from Prowlarr's own `config.xml`, in the folders its wiki documents: `%ProgramData%\Prowlarr`; `~/Library/Application Support/Prowlarr` or `~/.config/Prowlarr` on macOS; `$XDG_CONFIG_HOME/Prowlarr`, `~/.config/Prowlarr` or `/var/lib/prowlarr` on Linux. A folder moved with `-data` is not searched for.
 
@@ -22,7 +22,7 @@ Owner decision, 1 January 2027 (#10779): the host's own Prowlarr on the SmoothCa
 - **Connecting** uses "Test and save", so nothing is kept unless Prowlarr answered and has a torrent site. An entry typed for this computer is the same one, not a second. A new key or port replaces the old only once it has answered.
 - **When.** When the Settings page comes into view, when the host presses a button, and every 15 minutes. While all is well the slow check reads the file and asks Prowlarr nothing.
 - **Off and removed stick.** `private-indexers/automatic.json` holds the entry's number and whether the host removed it, no key or address. It is written before the entry goes. If it cannot be read, nothing is connected.
-- **Without a readable file** (a container, a tightened folder) Prowlarr is recognised by its sign-in page at `localhost:9696`, without sending a key, and the page asks only for the key. The page cannot say where the key goes.
+- **Without a readable file** (a container, a tightened folder) Prowlarr is recognised by its sign-in page at `localhost:9696`, without sending a key, and the page asks only for the key. The page cannot choose where that key is sent.
 
 **Prowlarr** (owner request, 30 December 2026) needs only the address the browser shows and the API key. `src/prowlarr.py` reads the sites from `GET /api/v1/indexer`, keeps their number, name and capabilities and drops the rest, because that answer also holds each site's sign-in settings. Each ticked site is then asked at `/{id}/api`. The key goes in the `X-Api-Key` header, never in a URL. Prowlarr's own `/api/v1/search` is not used: it answers a failed site with an empty list.
 

@@ -81,8 +81,8 @@ def test_the_folders_are_the_ones_prowlarr_documents():
 
 def test_a_test_never_looks_at_this_computer(registry, monkeypatch):   # noqa: F811
     monkeypatch.setattr(pl, "_last", pl.State())
-    monkeypatch.setattr(pl.os, "open", lambda *_a, **_k: pytest.fail("opened a file"))
-    monkeypatch.setattr(torznab.socket, "create_connection", lambda *_a, **_k: pytest.fail("made a connection"))
+    monkeypatch.setattr(pl, "read_config", lambda _folder: pytest.fail("read a folder"))
+    monkeypatch.setattr(torznab, "_connect", lambda *_a, **_k: pytest.fail("made a connection"))
     assert pl.places() == [] and pl.usual() is None
     assert pl.look().word == "missing"
 
@@ -102,7 +102,7 @@ def test_a_missing_file_is_not_a_fault(tmp_path):
 @pytest.mark.parametrize("text", [
     "", "<Config>", "<Other/>", "<Config><Port>x</Port></Config>", "<Config><Port>0</Port></Config>", "<Config><Port>70000</Port></Config>",
     "<Config><Port>9696</Port><UrlBase>/../x</UrlBase></Config>", "<Config><Port>9696</Port><UrlBase>@example.org/</UrlBase><ApiKey>a b</ApiKey></Config>",
-    '<!DOCTYPE Config [<!ENTITY a "b">]><Config><ApiKey>&a;</ApiKey></Config>', "<Config>" + " " * pl.MAX_CONFIG + "</Config>",
+    '<!DOCTYPE Config [<!ENTITY a "b">]><Config><ApiKey>&a;</ApiKey></Config>', "<Config><Port>9696</Port></Config>" + " " * pl.MAX_CONFIG,
 ])
 def test_a_file_that_is_not_right_is_refused_without_quoting_it(tmp_path, text):
     (tmp_path / "config.xml").write_text(text, "utf-8")

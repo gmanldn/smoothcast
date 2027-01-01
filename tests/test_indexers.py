@@ -421,7 +421,8 @@ def test_only_the_host_reaches_indexer_settings_and_no_reply_holds_the_key(rig, 
     assert all(KEY not in str(decode(one)) for one in replies)
     for route in ("/api/find/links", "/api/status"):
         shown = json.dumps(decode(rig.request("GET", route, cookie=guest)[1]))
-        assert KEY not in shown and str(app.server_port) not in shown and "Mine" not in shown
+        # With its colon: the bare digits can turn up by chance in a timestamp.
+        assert KEY not in shown and f":{app.server_port}" not in shown and "Mine" not in shown
 
 
 def test_a_guest_searches_and_picks_a_torrent_only_result_through_the_real_routes(rig, app, provider, tmp_path):

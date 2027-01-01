@@ -311,7 +311,7 @@ def test_a_guest_reply_never_names_the_prowlarr_or_its_sites(app, registry, rig)
     assert rig.request("POST", "/api/settings/magnets", body, **with_guest)[0] == 403
     for route in ("/api/find/links", "/api/status"):
         shown = json.dumps(decode(rig.request("GET", route, cookie=with_guest["cookie"])[1]))
-        assert not any(one in shown for one in (KEY, "Private Name", "Site 1", str(app.server_port)))
+        assert not any(one in shown for one in (KEY, "Private Name", "Site 1", f":{app.server_port}"))
 
 
 # ---------------------------------------------------------------- the page

@@ -342,7 +342,7 @@ def view(entries: list[indexers.Indexer], rows: list[dict]) -> dict:
         last = State("removed") if removed else State()
     if last.word == "removed":
         last = replace(last, text="Prowlarr is on this computer, but you removed it here.", step="Press Connect to use it again.")
-    tone = {"connected": "good", "": "idle", "removed": "idle", "missing": "idle"}.get(last.word, "bad")
+    tone = {"connected": "good", "": "idle", "removed": "idle", "missing": "idle", "trouble": "bad"}.get(last.word, "todo")
     if entry is not None:
         row = next(one for one in rows if one["id"] == entry.id)
         last, tone = _connected(entry, row), row["tone"]
