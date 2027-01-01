@@ -315,3 +315,18 @@ def test_recovery_position_uses_exact_loaded_hls_url_and_source_timeline():
     state.stream_url = evidence.content_id
     port.begin_load()
     assert port.recovery_position("film.mp4", evidence) is None
+
+
+@pytest.mark.parametrize("rate,delta", [(0.5, 2.5), (0, 0), (True, 0), ("unknown", 0)])
+def test_return_to_normal_speed_does_not_report_false_rebuffer(rig, rate, delta):
+    r = rig({})
+    assert r.port.load("a.mp4")
+    play(r, 5, 10)
+    for position in (10 + delta, 10 + 2 * delta):
+        r.now += 5
+        r.port.observe({"player_state": "PLAYING", "current_time": position,
+                        "playback_rate": rate, "status_stamp": r.now}, True)
+    play(r, 15 + 2 * delta, 20 + 2 * delta)
+    r.port.stop()
+    assert r.records[0]["rebuffer_count"] == 0
+    assert r.records[0]["buffering_ms"] == 0
