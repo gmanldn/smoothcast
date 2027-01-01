@@ -6,11 +6,14 @@ from types import SimpleNamespace
 
 import pytest
 
+import headless_owner
+import headless_portal
 import paths
 import portal_screens
 import settings
 import task_runtime
 import tv_apps
+from media_servers_fake import until
 
 
 @pytest.fixture
@@ -54,3 +57,50 @@ def test_a_busy_port_leaves_the_room_alone(hosted):
         taken.listen()
         env = {"SMOOTHCAST_TV_APPS_PORT": str(taken.getsockname()[1])}
         assert tv_apps.attach(hosted, env) is None
+
+
+def test_a_busy_port_is_said_in_the_room(hosted):
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = str(taken.getsockname()[1])
+        tv_apps.attach(hosted, {"SMOOTHCAST_TV_APPS_PORT": port})
+        assert f"already uses port {port}" in hosted.server.tv_apps_trouble
+    service = tv_apps.attach(hosted, {"SMOOTHCAST_TV_APPS_PORT": port})
+    assert hosted.server.tv_apps_trouble == "" and service is not None
+    service.close()
+
+
+def test_the_switch_in_settings_works_without_a_restart(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "state_dir", lambda: tmp_path)
+    monkeypatch.setenv("SMOOTHCAST_TV_APPS_PORT", "0")
+    monkeypatch.delenv("SMOOTHCAST_TV_APPS", raising=False)
+    host = headless_portal.HeadlessPortalHost(headless_owner.HeadlessOwner(), cfg={}, save=lambda cfg: None)
+    room = headless_portal.HostedPortal(host, ("127.0.0.1", 0), "246810")
+    monkeypatch.setattr(room.server, "session_key_is_host", lambda _key: True)
+    monkeypatch.setattr(room.server, "session_key_active", lambda _key: True)
+
+    def switch(on):
+        host._portal_handle("settings_update", {"key": "tv_apps", "value": on, "_portal_auth_key": "host"})
+
+    def started():
+        switch(True)
+        return until(lambda: room.server.tv_apps).port
+
+    try:
+        assert room.server.tv_apps is None
+        port = started()
+        assert answers(port) == 404 and room.server.tv_apps_trouble == ""
+        switch(False)
+        until(lambda: room.server.tv_apps is None and answers(port) is None)
+        with monkeypatch.context() as busy:             # other work holds the lane: the room says it is coming
+            waiting = []
+            busy.setattr(host, "_follow_tv_apps", lambda: waiting.append(1))
+            switch(True)
+            assert "starting" in room.server.tv_apps_trouble
+            until(lambda: waiting)
+        port = started()
+        assert answers(port) == 404
+    finally:
+        room.close()
+    assert answers(port) is None, "the apps stop with the room"

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import media_tools
 import paths
+import portal_server_films
 from portal_errors import PortalRequestError
 import subtitle_delay
 import task_runtime
@@ -111,6 +112,8 @@ class HeadlessSubtitlesMixin:
         """The Live card's subtitle facts; a restart of the same film keeps the last ones."""
         read = getattr(self.owner, "subtitle_summary", None)
         info = read(item) if item and read is not None else None
+        if info is None and item:
+            info = portal_server_films.cast_subtitles(self, item)
         kept = self._subtitle_facts
         if info is None and kept is not None and kept[0] == item and self.owner.loading():
             info = kept[1]

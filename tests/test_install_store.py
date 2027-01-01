@@ -13,6 +13,12 @@ import pytest
 import install_store
 
 
+@pytest.fixture
+def ordinary_user(monkeypatch):
+    """Root may not write the default store: act as an ordinary user whoever runs the tests."""
+    monkeypatch.setattr(install_store, "_privileged_owner", lambda: None)
+
+
 def _v1_database(path, *, install_id="fixed-install-id", first_seen="1000000000.0"):
     connection = sqlite3.connect(path)
     try:
@@ -361,6 +367,7 @@ def test_read_only_store_fails_without_replacing_it(tmp_path):
         os.chmod(target, 0o600)
     assert target.read_bytes() == original
 
+@pytest.mark.usefixtures("ordinary_user")
 def test_confirmed_switch_is_recorded_from_the_activation_ready_path(tmp_path, monkeypatch):
     import daemon_launch
     import version
@@ -404,6 +411,7 @@ def test_record_start_false_still_creates_and_migrates_the_store(tmp_path):
     assert _starts(target) == 0
 
 
+@pytest.mark.usefixtures("ordinary_user")
 def test_activation_in_a_launched_process_keeps_one_start_per_stop(tmp_path, monkeypatch):
     """Launch, confirm two activations, stop: one start and one stop (#2351)."""
     import daemon_launch
@@ -656,6 +664,7 @@ def _on_disk_bytes(target):
     return total
 
 
+@pytest.mark.usefixtures("ordinary_user")
 def test_sustained_rollover_keeps_the_store_within_the_on_disk_budget(tmp_path, monkeypatch):
     """#822: the row cap and retention bound the database plus its journal sidecars."""
     target = tmp_path / "install.sqlite3"

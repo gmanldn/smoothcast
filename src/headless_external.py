@@ -588,8 +588,10 @@ class ExternalPlayback:
             harvester = self._harvester
         harvester.observe(info)
 
-    def observe(self, receiver: str, info: dict | None, *, ours: bool, label: str = "") -> bool:
-        """Feed one sample of the bound receiver; True when the published contract changed."""
+    def observe(self, receiver: str, info: dict | None, *, ours: bool, label: str = "", own: str = "") -> bool:
+        """Feed one sample of the bound receiver; True when the published contract changed.
+
+        ``own`` is the stream we last sent it: one that ended between two samples was never seen playing."""
         now = self._clock()
         with self._lock:
             if ours:
@@ -611,6 +613,8 @@ class ExternalPlayback:
                 return had_media or previous != self._app_presence
             content = info.get("content_id")
             content = content if isinstance(content, str) and content else None
+            if content is not None and content == own:
+                self._own_content = own
             if (self._own_content is not None and content == self._own_content) or (
                     content is None and now < self._own_until):
                 return self.clear()  # still our stream, seen after our own stop or finish
@@ -1021,7 +1025,7 @@ class ExternalWatch:
             # our stream's content id; a DLNA renderer is already polled by its own poller.
             info = (None if ours and not getattr(port, "EXTERNAL_READ_IS_CACHED", False)
                     else self._read(port))
-            changed = self.model.observe(bound, info, ours=ours)
+            changed = self.model.observe(bound, info, ours=ours, own=getattr(port, "own_url", ""))
             if ours:
                 self.devices.forget(bound)  # our own stream is never an external device
             else:

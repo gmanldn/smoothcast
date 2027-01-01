@@ -154,7 +154,7 @@ jobs:
   link-worker:
     needs: ubuntu
     runs-on: ${{ inputs.target == 'ubuntu-24.04' && 'ubuntu-24.04' || 'ubuntu-26.04' }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,7 +164,7 @@ jobs:
         with:
           name: smoothcast-${{ inputs.target }}-amd64-test-${{ inputs.expected_sha }}
           path: package
-      # Ubuntu's AppArmor setting is left as users have it; the check requires its known refusal.
+      # Ubuntu's AppArmor setting is left as users have it; the check requires full qualification with it on.
       - name: Check the installed link worker with the system's own settings
         run: |
           set -euo pipefail

@@ -2273,7 +2273,7 @@ class LinkJobs:
                     and (self._worker is not None or self._working()))
 
     def rebind_idle_provider(self, provider) -> bool:
-        """Publish a qualified capability gain without replacing the journal.
+        """Publish a newly qualified or installed worker without replacing the journal.
 
         Admission and the worker lifecycle share this lock. A pending or
         delivering job must finish on its original provider; never cancel it.
@@ -2289,12 +2289,25 @@ class LinkJobs:
             fresh = provider.capabilities()
             if any(ok and not fresh.get(kind) for kind, ok in current.items()):
                 return False
-            if not any(ok and not current.get(kind) for kind, ok in fresh.items()):
+            if not self._assets(provider) - self._assets(self.provider):
                 return False
             self.provider = provider
             self._revision += 1
             self._start_blocked()
             return True
+
+    @staticmethod
+    def _assets(provider) -> set[str]:
+        """What a provider can do or has installed: downloads, search and local tools."""
+        found = {kind for kind, ok in provider.capabilities().items() if ok}
+        for name in ("search_available", "magnet_search_available"):
+            check = getattr(provider, name, None)
+            if callable(check) and check():
+                found.add(name)
+        tools = getattr(provider, "tools", None) or {}
+        found.update("tool:" + name for name, path in tools.items() if path)
+        found.update(name for name in ("probe", "search_curl", "launcher") if getattr(provider, name, None))
+        return found
 
     def _working(self) -> bool:
         """Caller holds _lock. A job in, or queued for, the worker; blocked rows are neither."""
@@ -3028,7 +3041,8 @@ class LinkJobs:
                         self._change(job, stage="cancelled", error=guest_messages.ACCESS_REMOVED)
             self._save()
 
-    def close(self):
+    def close(self, *, wait: float = 0.0) -> None:
+        """Stop everything. ``wait``: seconds a running download may take to clear up, for a process about to exit."""
         with self._lock:
             self._closed = True
             if self._worker_scope is not None:
@@ -3038,7 +3052,8 @@ class LinkJobs:
             for job in self._jobs.values():
                 if job.stage not in TERMINAL | {"queueing", "blocked"}:  # blocked rows are kept
                     # A user's Cancel or a revoke already set the event: those stay plain cancels.
-                    job.interrupted = not job.cancel.is_set()
+                    # So did an earlier close(): the daemon closes the room's links, then its server.
+                    job.interrupted = job.interrupted or not job.cancel.is_set()
                     job.cancel.set()
                     if job.stage == "pending":
                         self._change(job, stage="cancelled",
@@ -3049,6 +3064,9 @@ class LinkJobs:
                 self._worker_scope = None
                 self._worker_started = False
                 self._release_journal()
+            worker = self._worker
+        if wait and worker is not None:
+            worker.join(wait)  # it ends the tool, records why it stopped and removes the part-file
 
 
 def peer_engine_preflight(provider) -> str:

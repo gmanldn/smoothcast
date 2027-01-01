@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import math
 import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 
@@ -39,6 +40,7 @@ from receiver_status_feed import (
 )
 
 FINISHED, FAILED, LOST = "finished", "failed", "lost"
+NO_MEDIA_S = 12.0       # our app saying "no media" this long, asked every few seconds, is over (#10658)
 MISS_LIMIT = 3          # consecutive unavailable reads before the receiver counts as lost
 
 
@@ -108,8 +110,10 @@ class ReceiverWatch(HeldEndMixin):
     """Classify status for one armed item; reports each outcome at most once."""
 
     def __init__(self, on_event: Callable[[WatchEvent], None], *,
-                 miss_limit: int = MISS_LIMIT) -> None:
+                 miss_limit: int = MISS_LIMIT,
+                 clock: Callable[[], float] = time.monotonic) -> None:
         self._on_event = on_event
+        self._clock = clock
         # ``on_sample(info, active)`` sees only our stream's samples: active ones carry a
         # position, inactive ones (idle, offline, an outcome) freeze it (#3631).
         self.on_sample: Callable[[dict | None, bool], None] | None = None
@@ -145,12 +149,20 @@ class ReceiverWatch(HeldEndMixin):
         self._confirmed_receiver_app: str | None = None
         self._confirmed_receiver_session: str | None = None
         self._misses = 0
+        self._no_media: tuple[float, int] | None = None  # (since, answers) while our app has no media
         self._standby: bool | None = None
         self._active_input: bool | None = None
 
     @property
     def item(self) -> str | None:
         return self._item
+
+    @property
+    def playing_ours(self) -> bool:
+        """Our exact stream was last reported playing or buffering, or has just gone missing."""
+        return (self._item is not None and self._require_content and bool(self._ours)
+                and self._last is not None
+                and (self._last[0] in ("PLAYING", "BUFFERING") or self._no_media is not None))
 
     def arm(self, item: str, *, generation: int | None = None,
             require_content_identity: bool = False) -> None:
@@ -290,8 +302,11 @@ class ReceiverWatch(HeldEndMixin):
             if self._require_content and self._ours and isinstance(info, dict):
                 if self._other_app(info):
                     return WatchEvent(LOST, item, "The receiver app or session changed.", allow_recovery=False)
+                if self._media_gone(info):
+                    return WatchEvent(LOST, item, "The TV is no longer playing this.", allow_recovery=False)
             return None  # an otherwise partial payload proves neither life nor an outcome
         self._misses = 0
+        self._no_media = None
         content = str((info or {}).get("content_id") or "")
         if self._ours is None:
             if self._require_content:
@@ -377,6 +392,19 @@ class ReceiverWatch(HeldEndMixin):
                 or (self._confirmed_receiver_session is not None
                     and isinstance(session, str) and 0 < len(session) <= 128
                     and session != self._confirmed_receiver_session))
+
+    def _media_gone(self, info: dict) -> bool:
+        """Our app is still open but keeps answering that it has no media.
+
+        A TV says IDLE once, when the film ends. If that one message is lost, this is all
+        it ever says again. A single empty answer can also come while it plays (#9599),
+        so only a run of them over ``NO_MEDIA_S`` counts."""
+        if not info.get("app_id") or info.get("content_id"):
+            return False
+        now = self._clock()
+        since, answers = self._no_media or (now, 0)
+        self._no_media = (since, answers + 1)
+        return answers + 1 >= 3 and now - since >= NO_MEDIA_S
 
     def _idle_event(self, info: dict | None) -> WatchEvent | None:
         item = self._item

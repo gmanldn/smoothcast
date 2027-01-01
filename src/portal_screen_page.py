@@ -9,9 +9,6 @@ import re
 
 import design_tokens
 import portal_reduce_motion
-import portal_screen_captions
-import portal_screen_karaoke_js
-import portal_screen_prepare_js
 import smoothcast_assets
 import ui_tokens
 import version
@@ -63,7 +60,10 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
     """The standalone screen page. ``client_schema`` and ``client_build`` are the room's
     current page identity: joining is a browser write, and the room refuses browser
     writes that do not say which build they came from."""
-    import portal_screen_sing  # first use: keep these off the start-up import path
+    import portal_screen_captions  # first use: keep these off the start-up import path
+    import portal_screen_karaoke_js
+    import portal_screen_prepare_js
+    import portal_screen_sing
     import portal_screen_song
     import portal_screen_sound
     return (_SCREEN_HTML.replace("/*KARAOKE_JS*/\n", portal_screen_karaoke_js.KARAOKE_JS)
@@ -556,9 +556,11 @@ _PANEL_HTML = r"""
 <section id="screensPanel" aria-labelledby="screensPanelHeading"><div class="row"><h2 id="screensPanelHeading" class="pane-title" tabindex="-1">Screens</h2><span id="screensCount" class="muted"></span></div>
 <p>Any browser can be a screen or speaker for this room — no app, no account. Open <a href="/screen" target="_blank" rel="noopener">this room's screen page</a> on a TV, tablet or laptop and enter the House PIN only if one has been set. Tap Start screen once to allow sound.</p>
 <ul id="screensList"><li class="empty">No screens yet. Open the screen page on a TV, tablet or laptop to add one.</li></ul>
+<p id="tvAppsTrouble" role="status" hidden></p>
 <form id="tvCodeForm" hidden><h3>Sign in a Jellyfin app</h3>
 <p id="tvCodeHelp">On the TV, open the Jellyfin app, choose this room and then Quick Connect. Type the six digits it shows. The app signs in as you. It then appears in the list above and can play queue items that are in your shared library folders.</p>
 <p id="tvCodeAddress" hidden>If the app does not find this room, add a server and type <strong></strong></p>
+<p id="tvCodeEmpty" hidden>No library folder is shared yet, so the app will have nothing to show. The host can share one in Settings, under Library and folders.</p>
 <p id="tvCodeWaiting" class="muted"></p>
 <label for="tvCode">Quick Connect code</label><div class="queue-actions"><input id="tvCode" inputmode="numeric" autocomplete="off" maxlength="11" required aria-describedby="tvCodeHelp"><button id="tvCodeSend" type="submit" class="secondary tiny">Sign in this TV</button></div>
 <p id="tvCodeMsg" role="status" aria-live="polite"></p></form>
@@ -762,7 +764,7 @@ _PANEL_HTML = r"""
   const tvForm=document.getElementById("tvCodeForm");
   if(tvForm){
     const tvCode=document.getElementById("tvCode"),tvMsg=document.getElementById("tvCodeMsg"),tvWaiting=document.getElementById("tvCodeWaiting");
-    const TV_EVERY=5000,TV_STAYS=400;let tvShown=false,tvTimer=0,tvAsking=false,tvSending=false;
+    const TV_EVERY=5000,TV_STAYS=400,tvTrouble=document.getElementById("tvAppsTrouble");let tvShown=false,tvTimer=0,tvAsking=false,tvSending=false;
     const askTvCodes=async()=>{
       clearTimeout(tvTimer);
       if(!tvShown||tvAsking)return;
@@ -772,6 +774,8 @@ _PANEL_HTML = r"""
           const r=await fetch("/api/screens/quick-connect",{credentials:"same-origin",signal:AbortSignal.timeout(COMMAND_TIMEOUT)});
           const d=r.ok?await r.json():{};
           tvForm.hidden=!d.on;
+          tvTrouble.hidden=!d.trouble;tvTrouble.textContent=d.trouble||"";
+          document.getElementById("tvCodeEmpty").hidden=!d.empty;
           const tvAddress=document.getElementById("tvCodeAddress");
           tvAddress.hidden=!d.address;tvAddress.lastElementChild.textContent=d.address||"";
           const waiting=d.on?d.waiting.map(w=>w.device+" ("+w.app+")").join(", "):"";
@@ -779,7 +783,7 @@ _PANEL_HTML = r"""
         }
       }catch(_){}
       finally{tvAsking=false}
-      if(tvShown&&!tvForm.hidden)tvTimer=setTimeout(askTvCodes,TV_EVERY);
+      if(tvShown&&!(tvForm.hidden&&tvTrouble.hidden))tvTimer=setTimeout(askTvCodes,TV_EVERY);
     };
     new IntersectionObserver(seen=>{tvShown=seen[seen.length-1].isIntersecting;clearTimeout(tvTimer);if(tvShown)tvTimer=setTimeout(askTvCodes,TV_STAYS)}).observe(document.getElementById("screensPanel"));
     tvForm.addEventListener("submit",async event=>{

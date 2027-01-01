@@ -28,6 +28,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.ci import rolling_installers as ri
+from scripts.ci import ubuntu_link_evidence as link_evidence
 
 REPO = "gmanldn/smoothcast"
 EVIDENCE_WORKFLOW = "native-installer-candidate.yml"
@@ -145,6 +146,7 @@ def verified_debs(artifacts: Path, *, version: str, sha: str, run_url: str, now:
         if (found := fields(package)) != wanted:
             raise ri.Refused(f"{target}: package describes itself as {found}")
         files[entry["asset"]] = package
+    link_evidence.require_all(artifacts, manifest)
     return files
 
 
@@ -152,7 +154,8 @@ def fetch_debs(github: Any, *, tag: str, sha: str, out: Path, now: datetime,
                fields: Any = deb_fields) -> list[Path]:
     version = tag_version(tag)
     run = tested_run(github.runs(), ri._sha(sha))
-    names = [f"installer-evidence-{sha}", *(ri.artifact_dir(t, sha) for t in ri.DEB_TARGETS)]
+    names = [f"installer-evidence-{sha}", *(ri.artifact_dir(t, sha) for t in ri.DEB_TARGETS),
+             *(f"link-worker-{t}-{sha}" for t in link_evidence.TARGETS)]
     written = []
     with tempfile.TemporaryDirectory(prefix="sc-release-debs-") as scratch:
         for name in names:

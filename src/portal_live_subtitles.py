@@ -30,6 +30,7 @@ function line(s){
     return {text:tracks.length===1?"This film has 1 subtitle track.":"This film has "+tracks.length+" subtitle tracks.",
       label:"Choose subtitles…",target:"subtitlesOpen"};
   }
+  if(info.state==="elsewhere")return {text:info.text,label:"",target:""};
   if(info.state==="on")return {text:"Subtitles on: "+info.showing,label:"Change subtitles…",target:"subtitlesOpen"};
   if(info.state==="available"){
     const found=info.count===1?"1 subtitle choice":info.count+" subtitle choices";
@@ -43,7 +44,7 @@ function line(s){
 function paint(view,stale){
   const row=get("liveSubtitles"),text=get("liveSubtitlesText"),go=get("liveSubtitlesGo");
   if(!row||!text||!go)return;
-  row.hidden=!view;go.disabled=Boolean(stale);
+  row.hidden=!view;go.hidden=!view?.label;go.disabled=Boolean(stale);
   target=view&&view.target||"";
   // Written only on a change: the text is a live region.
   if(view&&text.textContent!==view.text)text.textContent=view.text;
@@ -57,7 +58,7 @@ get("liveSubtitlesGo").addEventListener("click",()=>{
 });
 // Only the background room's own film publishes subtitle facts, and only it can take a file.
 function openers(s){
-  const can=Boolean(s&&s.active&&!s.external_view&&s.subtitle_info&&s.session_id);
+  const can=Boolean(s&&s.active&&!s.external_view&&s.subtitle_info&&s.subtitle_info.state!=="elsewhere"&&s.session_id);
   get("liveSubtitlesOpen").hidden=!can||s.subtitle_info.state!=="none";
   get("subtitleFileOpen").hidden=!can;
   for(const id of ["liveSubtitlesOpen","subtitleFileOpen"])get(id).disabled=sending||!can||Boolean(s.starting);

@@ -145,6 +145,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._session: Any = None
         self._retired: tuple[Any, str] | None = None  # replaced stream the TV may still play
         self._load_superseded = False  # the owner refused this LOAD's URL: a newer one has the TV
+        self.own_url = ""  # the stream last offered to the TV: while it shows this, it is ours
         self._load_offered = False  # this attempt's URL reached the LOAD step; the watch holds it
         self._mesh_source = None  # exact source owned by the active LOAD
         self._mesh_resolver = None  # trusted worker-side admission, never a browser URL
@@ -392,6 +393,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
 
     def _observe_hls(self, observer: Callable[[str], bool] | None, url: str) -> bool:
         self._load_offered = True
+        self.own_url = url
         accepted = observer is None or observer(url)
         self._load_superseded = not accepted
         if accepted:
@@ -610,6 +612,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         ok = stream is not None and self._command("seek", str(stream))
         if ok:
             self.clock.transport(self.clock.display()[2], position)
+            metrics = self._metrics
+            if metrics is not None:
+                metrics.forget_position()
         return ok
 
     def reload_at_seek(self, position: float) -> bool:
@@ -654,7 +659,14 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._note_audio(info)
         metrics = self._metrics
         if active and metrics is not None:
-            metrics.observe_state(castctl.player_state(info), now=self._metrics_clock())
+            report, rate = info or {}, (info or {}).get("playback_rate")
+            # The position is only comparable with the clock at normal speed.
+            stamp = report.get("status_stamp") if rate in (None, 0, 1) else None
+            if metrics.observe_state(castctl.player_state(info), now=self._metrics_clock(),
+                                     position=report.get("current_time"), stamp=stamp):
+                # The time of each stall, to compare with what people in the room saw.
+                error_log.log("The TV stopped to buffer during playback "
+                              f"(it reported {castctl.player_state(info).lower()}).")
 
     def position(self) -> float | None:
         """Last confirmed source second of the current stream, or None."""

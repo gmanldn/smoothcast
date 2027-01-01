@@ -780,6 +780,16 @@ def test_a_tv_starts_at_the_servers_place_and_tells_it_how_far(room, fake, serve
     assert [said[0] for said in fake.heard()].count("Playing") == 1
 
 
+def test_a_tv_without_the_films_subtitles_says_where_they_can_be_seen(room, fake, server, tv):
+    room.add(server, fake)
+    fake.words[1] = SRT
+    cast(room, tv)
+    path, = room.host.queue
+    assert room.servers.here.has_words(path)
+    assert room.host._subtitle_info(path) == {"subtitle_info": {"state": "elsewhere", "text": server_films.NO_SUBTITLES}}
+    assert room.host._subtitle_info(str(room.host.cfg)) == {}
+
+
 def test_a_look_on_the_tv_writes_nothing(room, fake, server, tv):
     room.add(server, fake)
     cast(room, tv)
