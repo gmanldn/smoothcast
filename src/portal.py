@@ -2288,7 +2288,7 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "cover":
             portal_cover.route(self, "POST", path)
             return
-        if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "transcript", "settings_update", "state_import",
+        if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "transcript", "subtitle_open", "settings_update", "state_import",
                              "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "link_jobs_inspect", "magnet_settings_update", "find_watch", "find_playlist", "tmdb_settings_update",
                              "search_youtube", "search_magnets", "search_magnets_stream"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
@@ -2316,6 +2316,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, **target})
             except PortalRequestError as exc:
                 return self._exception_error(exc)
+        if handler_name == "subtitle_open":
+            import subtitle_open  # larger body than the generic parse allows
+            return subtitle_open.respond(self)
         if handler_name == "share_create":
             try:
                 return portal_share_http.create(self, self._body())
@@ -3397,7 +3400,8 @@ __SC_PROJECT_PANEL__
 <h2 id="subtitlesHeading">Smart Subtitles</h2>
 <p id="subtitleAvailability" class="field-hint" role="status">Caption controls depend on the current playback destination.</p>
 <div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose subtitles for the current film"></select></div>
-<p class="field-hint">YouTube videos on the TV can turn captions on or off here. A film cast from this computer offers its embedded tracks and a subtitle file next to it; they are drawn into the picture, so a change restarts it at the same point. Uploading a subtitle file and changing caption appearance are not available from this dialog yet.</p>
+<p class="field-hint">YouTube videos on the TV can turn captions on or off here. A film cast from this computer offers its embedded tracks and a subtitle file next to it; they are drawn into the picture, so a change restarts it at the same point. You can also open an .srt or .vtt file from this device. Changing caption appearance is not available from this dialog yet.</p>
+<div class="actions"><button data-entry-action="true" id="subtitleFileOpen" type="button" hidden>Open subtitle file…</button></div>
 <div class="actions"><button data-entry-action="true" id="subtitlesToggle" type="button" disabled>Toggle captions</button><button data-entry-action="true" id="captionsOn" type="button" hidden disabled>Captions on</button><button data-entry-action="true" id="captionsOff" type="button" hidden disabled>Captions off</button></div>
 <p>Adjust subtitle timing in 100 ms steps.</p>
 <div class="actions"><button data-entry-action="true" type="button" data-subtitle-delay="-1" disabled>Earlier</button><button data-entry-action="true" type="button" data-subtitle-delay="1" disabled>Later</button><button data-entry-action="true" type="button" data-subtitle-delay="0" disabled>Reset timing</button></div>

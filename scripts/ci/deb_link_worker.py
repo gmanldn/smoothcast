@@ -85,6 +85,7 @@ class LinkWorker:
         self.env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LC_ALL": "C.UTF-8",  # no sbin, as on a desktop
                     "HOME": str(Path.home()), "SMOOTHCAST_TEST_CONTEXT": "1"}
         self.reports: dict[str, object] = {}
+        self.missing_dependency_reports: dict[str, object] = {}
         self.launcher = ""
         self.refusals: dict[str, str] = {}
 
@@ -97,13 +98,16 @@ class LinkWorker:
         done = self.run(["dpkg-query", "-W", "-f=${Status}", name])
         return done.returncode == 0 and done.stdout.strip() == "install ok installed"
 
-    def link_check(self, mode: str) -> tuple[int, dict]:
+    def link_check(self, mode: str, *, missing_dependencies: bool = False) -> tuple[int, dict]:
         done = self.run([APP, "--link-check", mode], env=self.env)
         try:
             report = json.loads(done.stdout)
         except ValueError:
             raise LifecycleError(f"{mode} printed no report: {(done.stderr or done.stdout)[-600:]}") from None
-        self.reports[mode] = {"exit": done.returncode, **report}
+        if not isinstance(report, dict):
+            raise LifecycleError(f"{mode} printed a non-object report")
+        receipts = self.missing_dependency_reports if missing_dependencies else self.reports
+        receipts[mode] = {**report, "exit": done.returncode}
         return done.returncode, report
 
     def without_recommends(self) -> None:
@@ -113,7 +117,7 @@ class LinkWorker:
             if self.run(["/usr/lib/smoothcast/SmoothCastCLI", probe], env=self.env).returncode:
                 raise LifecycleError(f"{probe} failed without the Recommends")
         for mode in ("--setup-http", "--setup-peer"):
-            code, report = self.link_check(mode)
+            code, report = self.link_check(mode, missing_dependencies=True)
             repair = str(report.get("repair", ""))
             if mode == "--setup-peer" and self.ubuntu:
                 bwrap = self.installed("bubblewrap")
@@ -148,6 +152,8 @@ class LinkWorker:
 
     def qualified(self, mode: str, engines: tuple[str, ...]) -> None:
         code, report = self.link_check(mode)
+        if code or not report.get("setup_launcher"):
+            raise LifecycleError(f"{mode} setup exit {code} or missing launcher")
         checks = report.get("isolation_checks", {})
         failed = {name: value for name, value in checks.items() if value != "pass"}
         through = report.get("engines_via_launcher", {})
@@ -158,10 +164,11 @@ class LinkWorker:
                 if done.returncode:
                     self.refusals[f"{mode} {name}"] = f"exit {done.returncode}: {done.stderr[-400:]}"
         refused = [name for name in engines if through.get(name) != "executable"]
-        if report.get("isolation_verified") is not True or not checks or failed or refused:
+        staged_refused = [name for name in engines if f"{mode} {name}" in self.refusals]
+        if report.get("isolation_verified") is not True or not checks or failed or refused or staged_refused:
             raise LifecycleError(f"not qualified: {report.get('isolation_detail') or report.get('repair')}; "
-                                 f"checks {failed}; engines refused {refused}")
-        if mode == "--setup-peer" and (code or "peer_namespace_distinct" not in checks):
+                                 f"checks {failed}; engines refused {refused}; staged engines refused {staged_refused}")
+        if mode == "--setup-peer" and "peer_namespace_distinct" not in checks:
             raise LifecycleError(f"peer setup exit {code} without the peer checks")
 
     def ubuntu_limit_is_the_known_one(self) -> None:
@@ -263,7 +270,8 @@ class LinkWorker:
             except (LifecycleError, OSError, KeyError, subprocess.SubprocessError) as exc:
                 steps[name], details[name] = "fail", f"{type(exc).__name__}: {exc}"
         return {"ok": all(value == "pass" for value in steps.values()),
-                "steps": steps, "details": details, "refusals": self.refusals, "link_check": self.reports}
+                "steps": steps, "details": details, "refusals": self.refusals, "link_check": self.reports,
+                "without_recommends_link_check": self.missing_dependency_reports}
 
 
 def kernel_facts(root: Path = Path("/proc/sys")) -> dict[str, str]:

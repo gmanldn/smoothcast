@@ -589,7 +589,7 @@ def test_a_guest_signs_a_tv_in_with_the_code_it_shows_and_sees_no_form_while_tv_
             ann.page.locator("#screensPanelHeading").scroll_into_view_if_needed()
             ann.page.locator("#tvCodeWaiting").filter(has_text="<b>Den</b> (Jellyfin)").wait_for(timeout=8000)
             ann.page.get_by_label("Quick Connect code").fill(tv.code)
-            form.get_by_role("button", name="Sign in this TV").click()
+            form.locator("#tvCodeSend", has_text="Sign in this TV").click()
             ann.page.locator("#tvCodeMsg").filter(has_text="is signing in as Ann.").wait_for(timeout=8000)
             assert codes.take(tv.secret).name == "Ann"
             assert ann.page.evaluate("document.documentElement.scrollWidth") <= 390

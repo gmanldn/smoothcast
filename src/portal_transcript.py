@@ -7,6 +7,7 @@ import unicodedata
 import error_log
 import native_youtube
 from portal_errors import PortalRequestError
+from settings import PlaybackSettings
 
 # Starting, stopping and TV captions reload the film: the host's alone. Guests read the text.
 OPS = {"status": "room:read", "cues": "room:read", "whole": "room:host", "rename": "room:host", "start": "room:host", "start_full": "room:host", "stop": "room:host", "install": "room:host",
@@ -99,8 +100,8 @@ def apply(w, payload: dict) -> dict:
         engine.rename(w.owner.cast_session, payload.get("speaker"),
                       _speaker_name(payload.get("speaker"), payload.get("name")))
     elif op == "stop":
+        engine.held = (item, w.owner.cast_session)  # first: an automatic start checks it
         engine.stop()
-        engine.held = (item, w.owner.cast_session)
     elif op in ("start", "start_full"):
         if op == "start_full" and (not settled or type(payload.get("cast_session")) is not int
                 or payload["cast_session"] != cast_session or cast_session != w.owner.cast_session):
@@ -136,7 +137,8 @@ def apply(w, payload: dict) -> dict:
                 "can_control": host, "source_duration": duration,
                 "cast_session": cast_session if cast_session == w.owner.cast_session else None}
     tv = engine.tv.tick(w, engine, item, position, host)
-    return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"], "can_control": host}
+    auto = PlaybackSettings.from_config(getattr(w, "cfg", None) or {}).auto_transcript
+    return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"], "can_control": host, "auto": auto}
 
 
 def _page(w, engine, payload: dict, position: float | None) -> dict:
@@ -212,12 +214,13 @@ _PANEL = r"""<section id="transcriptPanel" aria-labelledby="transcriptHeading">
 <button type="button" data-entry-action="true" id="transcriptStop" hidden>Stop transcript</button>
 <button type="button" data-entry-action="true" id="transcriptTvOn" hidden>Show on TV</button>
 <button type="button" data-entry-action="true" id="transcriptTvOff" hidden>Stop updating TV captions</button></div>
+<label id="transcriptAutoRow" class="toggle" hidden><input type="checkbox" id="transcriptAuto"><span>Transcribe film files automatically when they play</span></label>
 <p id="transcriptStatus" role="status"></p>
 <p id="transcriptTvStatus" role="status"></p>
 <script type="text/javascript">
 (()=>{
 const get=id=>document.getElementById(id);
-let running=false,asking=false,follow=false,probed=false,refusal="",state="",idle=0;
+let saving=false,running=false,asking=false,follow=false,probed=false,refusal="",state="",idle=0;
 const words={missing:"The speech engine is not installed. Installing downloads it and a small model on the SmoothCast computer (a few hundred MB).",
   unavailable:"Speech recognition cannot be installed into this copy of SmoothCast.",
   installing:"Installing the speech engine. This can take several minutes.",ready:"Ready.",
@@ -246,6 +249,8 @@ function show(d){
   const host=!!d.can_control,offer=host&&!!d.upgrade;
   get("transcriptInstall").hidden=!(offer||host&&d.state==="missing");
   get("transcriptInstall").textContent=offer?"Install better speech models":"Install speech engine";
+  get("transcriptAutoRow").hidden=!host;
+  if(!saving)get("transcriptAuto").checked=!!d.auto;
   get("transcriptStart").hidden=!host||running;
   get("transcriptStart").disabled=!(d.state==="ready"||d.state==="finished");
   get("transcriptStop").hidden=!host||!(running||(yt&&d.state!=="ready"));
@@ -264,6 +269,12 @@ async function ask(op){
 }
 for(const [id,op] of [["transcriptInstall","install"],["transcriptStart","start"],["transcriptStop","stop"],["transcriptTvOn","tv_on"],["transcriptTvOff","tv_off"]])
   get(id).addEventListener("click",()=>{refusal="";return ask(op)});
+get("transcriptAuto").addEventListener("change",async()=>{
+  const box=get("transcriptAuto");refusal="";saving=box.disabled=true;
+  try{await post("/api/settings",{key:"auto_transcript",value:box.checked})}
+  catch(error){box.checked=!box.checked;refusal=error.message||"The setting could not be saved.";get("transcriptStatus").textContent=refusal}
+  finally{saving=box.disabled=false}
+});
 // Every second while the dialog is open or text is ahead of playback. Otherwise every fifth
 // while the room casts or a line is up, so someone already here sees a transcript start and end.
 setInterval(async()=>{
