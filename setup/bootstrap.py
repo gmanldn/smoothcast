@@ -639,38 +639,50 @@ def initialize_install_state(python: Path | str, env: dict[str, str] | None = No
     return True
 
 
-# Run by MSYS2's own Python: where its packaged psutil is, and the folders that make it up.
-NATIVE_PSUTIL = (
-    "import importlib.metadata as m,json,sysconfig; d=m.distribution('psutil'); "
-    "print(json.dumps([sysconfig.get_platform(), str(d.locate_file('')), "
-    "sorted({f.parts[0] for f in d.files or () if f.parts[0].startswith('psutil')})]))"
+# Importable is not enough: a copy cut off half-way, or one outside the accepted range, sends pip to the compiler.
+PSUTIL_CHECK = (
+    "import importlib.metadata as m,sys; import psutil; "
+    "sys.exit(0 if (5,9) <= tuple(map(int,m.version('psutil').split('.')[:2])) < (8,0) else 1)"
 )
-VENV_PLATLIB = "import json,sysconfig; print(json.dumps(sysconfig.get_path('platlib')))"
+# Which build of Python this is, and where its packages live. A compiled package fits only the same build.
+PYTHON_BUILD = (
+    "import json,sys,sysconfig; print(json.dumps([[sysconfig.get_platform(), *sys.version_info[:2]], "
+    "sysconfig.get_path('platlib')]))"
+)
 
 
 def copy_native_psutil(python: Path, installed: Path, env: dict[str, str]) -> bool:
     """Give the Windows venv MSYS2's ready-built psutil, so that pip does not compile it.
 
     The venv cannot see system packages, and psutil's source does not build against every
-    release of the MSYS2 headers. Anything unexpected leaves the venv alone: pip then tries.
+    release of the MSYS2 headers. A copy that does not work is removed again: pip then tries.
     """
-    if works(installed, "import psutil", env=env):
+    if works(installed, PSUTIL_CHECK, env=env):
         return False
+
+    def folders(site: Path) -> list[Path]:
+        return [path for path in (site / "psutil", *sorted(site.glob("psutil-*.dist-info"))) if path.is_dir()]
+
     try:
-        answers = [json.loads(subprocess.run(
-            [str(exe), "-c", code], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, timeout=60, check=True).stdout)
-            for exe, code in ((python, NATIVE_PSUTIL), (installed, VENV_PLATLIB))]
-        (system, source, folders), target = answers
-        if not system.startswith("mingw") or "psutil" not in folders:
+        (build, source), (wanted, target) = (json.loads(subprocess.run(
+            [str(exe), "-c", PYTHON_BUILD], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=60, check=True).stdout) for exe in (python, installed))
+        packaged = folders(Path(source))
+        if build != wanted or not str(build[0]).startswith("mingw") or len(packaged) != 2:
             return False
-        for name in folders:
-            shutil.copytree(Path(source) / name, Path(target) / name, dirs_exist_ok=True)
-    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
-        say(f"MSYS2's psutil could not be copied; pip will build it instead: {exc}")
-        return False
-    say("Using MSYS2's ready-built psutil.")
-    return True
+        for old in folders(Path(target)):
+            shutil.rmtree(old)
+        for folder in packaged:
+            shutil.copytree(folder, Path(target) / folder.name)
+        if works(installed, PSUTIL_CHECK, env=env):
+            say("Using MSYS2's ready-built psutil.")
+            return True
+        for copied in folders(Path(target)):
+            shutil.rmtree(copied)
+        say("MSYS2's psutil does not work in this environment; pip will install it instead.")
+    except (OSError, ValueError, TypeError, LookupError, subprocess.SubprocessError) as exc:
+        say(f"MSYS2's psutil could not be copied; pip will install it instead: {exc}")
+    return False
 
 
 def ensure_venv(python: Path, env: dict[str, str], *,

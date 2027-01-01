@@ -329,7 +329,7 @@ def spawn(command: list[str], *, cwd: Path, env: dict[str, str]) -> tuple[subpro
 
 def start(command: list[str], *, cwd: Path, env: dict[str, str], quiet: bool = False,
           out: TextIO | None = None, opener: Callable[[str], bool] | None = None,
-          timeout: float = READY_TIMEOUT_S, popen=spawn,
+          timeout: float = READY_TIMEOUT_S, popen=spawn, verify: Callable[[int], bool] | None = None,
           on_started: Callable[[subprocess.Popen], None] | None = None) -> int:
     """Start the daemon, wait for its endpoint, announce it. 0 on success, else an error code."""
     stream = out or sys.stderr
@@ -351,7 +351,7 @@ def start(command: list[str], *, cwd: Path, env: dict[str, str], quiet: bool = F
         return 0
     code = process.poll()
     if code == ALREADY_RUNNING:  # lost a start race: the winner's endpoint is the answer
-        return attach(quiet=quiet, out=stream, opener=opener)
+        return attach(quiet=quiet, out=stream, opener=opener, verify=verify)
     if code is None:  # alive but never served: do not leave an invisible daemon behind
         process.terminate()
         try:

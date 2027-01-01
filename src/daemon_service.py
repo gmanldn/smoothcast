@@ -170,6 +170,10 @@ def run_foreground(start: Callable[..., int], command: list[str], *, cwd: Path, 
                    **supervise_options) -> int:
     """Run *start* (the normal launch, including any exact activation receipt) with an
     attached child, then stay alive supervising it. Returns the service exit status."""
+    try:  # a request left by a killed service could name a process ID Windows now gives this one
+        stop_request_path().unlink(missing_ok=True)
+    except OSError:
+        pass  # it still acts only on a matching ID
     requested = StopFlag()
     children: list[subprocess.Popen] = []
     restore = install(requested.set)

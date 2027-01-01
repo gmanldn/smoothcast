@@ -49,17 +49,17 @@ def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
     foreground = (BOOT_FLAG in args and (FOREGROUND_FLAG in args or bool(
         environment.pop(daemon_service.FOREGROUND_ENV, ""))))
     environment.pop(daemon_service.FOREGROUND_ENV, None)
+    extra = {}
+    if python and not Path("/proc").is_dir() and importlib.util.find_spec("psutil") is None:
+        # This Python cannot tell whose process a running daemon is; SmoothCast's own can.
+        import core_process
+        info = core_process.runtime_process_info(python, environment)
+        extra["verify"] = lambda pid: core_process.is_core_process(pid, process_info=info)
     if running():
         if foreground:  # never wait on a daemon this service did not spawn
             print("SmoothCast: a daemon already owns this profile; the service has nothing to "
                   "supervise.", file=sys.stderr, flush=True)
             return daemon_launch.ALREADY_RUNNING
-        extra = {}
-        if python and not Path("/proc").is_dir() and importlib.util.find_spec("psutil") is None:
-            # This Python cannot tell whose process the daemon is; SmoothCast's own can.
-            import core_process
-            info = core_process.runtime_process_info(python, environment)
-            extra["verify"] = lambda pid: core_process.is_core_process(pid, process_info=info)
         return attach(opener=opener, quiet=quiet, **extra)
     # Preserve the actual owner mode across updater children, even before the
     # global GTK cutover. Boot must not turn back into a local window on restart.
@@ -71,4 +71,4 @@ def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
     if foreground:
         return daemon_service.run_foreground(start, command, cwd=source_root, env=environment,
                                             opener=opener, quiet=quiet)
-    return start(command, cwd=source_root, env=environment, opener=opener, quiet=quiet)
+    return start(command, cwd=source_root, env=environment, opener=opener, quiet=quiet, **extra)

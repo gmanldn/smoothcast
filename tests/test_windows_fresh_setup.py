@@ -13,12 +13,13 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "setup"), str(ROOT / "src")]
-import bootstrap  # noqa: E402
-import core_process  # noqa: E402
-import daemon_default  # noqa: E402
-import daemon_launch  # noqa: E402
-import daemon_service  # noqa: E402
-import ipc_platform  # noqa: E402
+import bootstrap
+import core_process
+import daemon_default
+import daemon_launch
+import daemon_service
+import ipc_platform
+import launch
 
 
 def release(tag, *names, **extra):
@@ -52,18 +53,25 @@ def test_no_dated_release_is_a_clear_refusal(releases):
         bootstrap.newest_msys2_assets(releases)
 
 
+MINGW = ["mingw_x86_64_ucrt_gnu", 3, 14]
+
+
 @pytest.fixture
 def native(tmp_path, monkeypatch):
-    """MSYS2's packages and an empty venv; ``answer`` is what the two Pythons print."""
+    """MSYS2's packages and a venv; ``answer`` is what the two Pythons say about themselves."""
     source, target = tmp_path / "msys2", tmp_path / "venv"
     for name, text in (("psutil/__init__.py", "ready-built"), ("psutil-7.2.2.dist-info/METADATA", "Version: 7.2.2"),
                        ("zeroconf/__init__.py", "")):
         (source / name).parent.mkdir(parents=True)
         (source / name).write_text(text)
     target.mkdir()
-    answer = {"native": ["mingw_x86_64_ucrt_gnu", str(source), ["psutil", "psutil-7.2.2.dist-info"]], "venv": str(target)}
-    have = []
-    monkeypatch.setattr(bootstrap, "works", lambda python, code, *, env=None: bool(have))
+    answer = {"native": [MINGW, str(source)], "venv": [MINGW, str(target)], "loads": True}
+
+    def works(_python, _code, *, env=None):
+        """What PSUTIL_CHECK finds: both folders, a build that loads, and an accepted version."""
+        found = list(target.glob("psutil-7.*.dist-info"))
+        return bool(answer["loads"] and (target / "psutil/__init__.py").is_file() and found)
+    monkeypatch.setattr(bootstrap, "works", works)
 
     def run(command, **_kwargs):
         value = answer[command[0]]
@@ -71,31 +79,61 @@ def native(tmp_path, monkeypatch):
             raise value
         return subprocess.CompletedProcess(command, 0, stdout=json.dumps(value).encode())
     monkeypatch.setattr(bootstrap.subprocess, "run", run)
-    return source, target, answer, have
+    return source, target, answer
+
+
+def copy():
+    return bootstrap.copy_native_psutil(Path("native"), Path("venv"), {})
 
 
 def test_the_venv_gets_msys2s_ready_built_psutil_and_nothing_else(native):
-    _source, target, _answer, _have = native
-    assert bootstrap.copy_native_psutil(Path("native"), Path("venv"), {}) is True
+    _source, target, _answer = native
+    assert copy() is True
     assert sorted(p.name for p in target.iterdir()) == ["psutil", "psutil-7.2.2.dist-info"]
     assert (target / "psutil/__init__.py").read_text() == "ready-built"
 
 
 def test_a_venv_that_has_psutil_is_left_alone(native):
-    _source, target, _answer, have = native
-    have.append(True)
-    assert bootstrap.copy_native_psutil(Path("native"), Path("venv"), {}) is False
-    assert list(target.iterdir()) == []
+    _source, target, _answer = native
+    for name in ("psutil/__init__.py", "psutil-7.0.0.dist-info/METADATA"):
+        (target / name).parent.mkdir()
+        (target / name).write_text("the venv's own")
+    assert copy() is False
+    assert (target / "psutil/__init__.py").read_text() == "the venv's own"
+
+
+@pytest.mark.parametrize("left", [["psutil/__init__.py"], ["psutil/__init__.py", "psutil-5.0.0.dist-info/METADATA"]],
+                         ids=["cut off half-way", "too old"])
+def test_a_half_copied_or_too_old_psutil_is_replaced(native, left):
+    _source, target, _answer = native
+    for name in left:
+        (target / name).parent.mkdir()
+        (target / name).write_text("old")
+    assert copy() is True
+    assert sorted(p.name for p in target.iterdir()) == ["psutil", "psutil-7.2.2.dist-info"]
+    assert (target / "psutil/__init__.py").read_text() == "ready-built"
+
+
+def test_a_copy_that_does_not_load_is_removed_so_pip_can_install_one(native):
+    _source, target, answer = native
+    answer["loads"] = False
+    assert copy() is False and list(target.iterdir()) == []
+
+
+@pytest.mark.parametrize("venv_build", [["win-amd64", 3, 14], ["mingw_x86_64_ucrt_gnu", 3, 13]])
+def test_a_venv_of_another_python_never_gets_msys2s_build(native, venv_build):
+    _source, target, answer = native
+    answer["venv"][0] = venv_build
+    assert copy() is False and list(target.iterdir()) == []
 
 
 @pytest.mark.parametrize("reply", [
-    ["win-amd64", "x", ["psutil"]], ["mingw_x86_64_ucrt_gnu", "x", []],
-    ["mingw_x86_64_ucrt_gnu", "no-such-folder", ["psutil"]], None, subprocess.CalledProcessError(1, "python")])
+    [["win-amd64", 3, 14], "x"], [MINGW, "no-such-folder"], [], None, [None, None],
+    subprocess.CalledProcessError(1, "python")])
 def test_anything_unexpected_leaves_psutil_to_pip(native, reply):
-    _source, target, answer, _have = native
+    _source, target, answer = native
     answer["native"] = reply
-    assert bootstrap.copy_native_psutil(Path("native"), Path("venv"), {}) is False
-    assert not (target / "psutil").exists()
+    assert copy() is False and list(target.iterdir()) == []
 
 
 @pytest.mark.parametrize("windows, pid, expected", [
@@ -194,3 +232,52 @@ def test_smoothcasts_own_python_answers_for_a_real_process():
     pytest.importorskip("psutil")
     owned, argv = core_process.runtime_process_info(sys.executable, dict(os.environ))(os.getpid())
     assert owned is True and argv
+
+
+def test_an_unproven_process_is_not_asked_about_ten_times_a_second(monkeypatch):
+    asked, now = [], [100.0]
+    monkeypatch.setattr(core_process.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(core_process.subprocess, "run", lambda command, **_k: asked.append(command) or
+                        subprocess.CompletedProcess(command, 0, stdout=b"null"))
+    ask = core_process.runtime_process_info("venv-python")
+    for _ in range(300):  # thirty seconds of polling
+        assert ask(77) is None
+        now[0] += 0.1
+    assert len(asked) <= 16
+
+
+def test_the_loser_of_a_start_race_uses_the_same_check(monkeypatch, tmp_path):
+    """Two quick starts: the second's own daemon leaves, and it must still find the first."""
+    class Lost:
+        pid = 1
+
+        def poll(self):
+            return daemon_launch.ALREADY_RUNNING
+    monkeypatch.setattr(daemon_launch, "launch_environment", dict)
+    monkeypatch.setattr(daemon_launch, "core_running", lambda: True)
+    monkeypatch.setattr(daemon_launch, "read_endpoint", lambda: {"pid": 77, "url": "http://127.0.0.1:50000/"})
+    monkeypatch.setattr(core_process, "is_core_process", lambda _pid: False)  # this Python cannot tell
+    out = io.StringIO()
+    assert daemon_launch.start(["x"], cwd=tmp_path, env={}, quiet=True, out=out, verify=lambda pid: pid == 77,
+                               popen=lambda *a, **k: (Lost(), tmp_path / "log")) == 0, out.getvalue()
+
+
+def test_a_service_start_drops_a_stop_request_left_by_a_killed_one(monkeypatch, tmp_path):
+    target = tmp_path / "core.stop"
+    daemon_service.request_stop(os.getpid(), path=target)
+    monkeypatch.setattr(daemon_service, "stop_request_path", lambda: target)
+    seen = []
+    daemon_service.run_foreground(lambda *a, **k: seen.append(target.exists()) or 5, ["d"], cwd=tmp_path, env={},
+                                  opener=None, quiet=True, install=lambda _cb: lambda: None)
+    assert seen == [False]
+
+
+def test_the_start_after_an_update_passes_the_check_on(monkeypatch, tmp_path):
+    given = {}
+    monkeypatch.setattr(launch.managed_startup, "adopt_pending", lambda *_a: False)
+    monkeypatch.setattr(daemon_launch, "start",
+                        lambda *_a, **kwargs: given.update(kwargs) or daemon_launch.ALREADY_RUNNING)
+    check = object()
+    assert launch.start_managed_daemon(["x"], cwd=tmp_path, env={}, opener=None, quiet=True, pending=("t", "c"),
+                                       verify=check) == daemon_launch.ALREADY_RUNNING
+    assert given["verify"] is check

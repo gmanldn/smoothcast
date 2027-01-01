@@ -5,7 +5,10 @@ name: Fresh Windows setup
 on:
   pull_request:
     paths:
+      - 'pyproject.toml'
+      - 'sc.py'
       - 'setup/bootstrap.py'
+      - 'setup/launch.py'
       - 'setup/daemon_default.py'
       - 'src/core_process.py'
       - 'src/daemon_launch.py'
