@@ -158,7 +158,7 @@ def seed_media(env: dict, media: Path = MEDIA) -> bool:
     return True
 
 
-def plan(env: dict, detect=lan_address, media: Path = MEDIA, private=own_network) -> dict:
+def plan(env: dict, detect=lan_address, media: Path = MEDIA) -> dict:
     """Everything decided before the room starts: the environment to run with and what to say."""
     if os.geteuid() == 0:
         raise SystemExit("Run this container as its own user, not root: SmoothCast refuses to keep its "
@@ -171,8 +171,8 @@ def plan(env: dict, detect=lan_address, media: Path = MEDIA, private=own_network
     if ipaddress.IPv4Address(host).is_loopback:
         lines.append("Only this computer can open that address. For the whole house, use host networking or set "
                      "SMOOTHCAST_PORTAL_BIND to this computer's own network address.")
-    alone = private()
-    if alone:
+    private = own_network()
+    if private:
         lines.append("This container has a network of its own, so other devices cannot open that address and no TV or "
                      "speaker will be found. Start it with host networking (--network host, or network_mode: host).")
     pin = (env.get("SMOOTHCAST_PIN") or "").strip()
@@ -186,7 +186,7 @@ def plan(env: dict, detect=lan_address, media: Path = MEDIA, private=own_network
     problem = media_problem(media)
     if problem:
         lines.append(problem)
-    lines += tv_apps_lines(env, host, port, alone)
+    lines += tv_apps_lines(env, host, port, private)
     return {"env": out, "argv": ["smoothcast", "--core"], "lines": lines}
 
 
