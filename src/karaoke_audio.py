@@ -1,4 +1,4 @@
-"""The sound work of preparing a song: take the voice out of the mix and follow its melody.
+"""The sound work of preparing a song: take the voice out of the mix.
 
 Runs only in the preparation child: numpy and onnxruntime come with the speech engine the host
 installed and are imported on first use. Songs are read in blocks, so length costs no memory.
@@ -14,13 +14,6 @@ VOICE_RATE = 16000
 WINDOW, STEP, BLOCK, BINS = 4096, 1024, 512, 1024  # what the Spleeter models were trained on
 CHANNELS = 2
 THREADS = 2  # playback and its encoder come first
-
-MELODY_STEP = 320  # 20 ms, the same grid as the words
-MELODY_WINDOW = 1024
-LOWEST, HIGHEST = 75.0, 1000.0
-APERIODIC = 0.25  # above this a frame has no pitch
-QUIET = 0.02  # of the voice's own loud level: what separation leaves between the lines
-CANDIDATES = 4
 
 
 def session(path: Path):
@@ -125,70 +118,3 @@ def load(path: Path):
     import numpy as np
     with wave.open(str(path), "rb") as audio:
         return np.frombuffer(audio.readframes(audio.getnframes()), "<i2").astype(np.float32) / 32768.0
-
-
-def _candidates(samples, loud: float):
-    """Per frame: the best few pitches and how unlike a pitch each is (YIN)."""
-    import numpy as np
-    shortest, longest = int(VOICE_RATE / HIGHEST), int(VOICE_RATE / LOWEST) + 1
-    span = MELODY_WINDOW - longest
-    count = max(0, 1 + (len(samples) - MELODY_WINDOW) // MELODY_STEP)
-    pitch = np.zeros((count, CANDIDATES), np.float32)
-    cost = np.full((count, CANDIDATES), 1.0, np.float32)
-    lags = np.arange(longest + 1)
-    for first in range(0, count, 500):
-        at = np.arange(first, min(first + 500, count))
-        frame = samples[at[:, None] * MELODY_STEP + np.arange(MELODY_WINDOW)[None]].astype(np.float64)
-        size = 2 * MELODY_WINDOW
-        head = np.fft.rfft(frame[:, :span], size)
-        cross = np.fft.irfft(np.conj(head) * np.fft.rfft(frame, size), size)[:, :longest + 1]
-        power = np.concatenate([np.zeros((len(at), 1)), np.cumsum(frame ** 2, axis=1)], axis=1)
-        moved = power[:, lags + span] - power[:, lags]
-        gap = np.maximum(moved[:, :1] + moved - 2 * cross, 0)
-        gap[:, 0] = 0
-        even = np.ones_like(gap)
-        even[:, 1:] = gap[:, 1:] * lags[1:] / np.maximum(np.cumsum(gap[:, 1:], axis=1), 1e-12)
-        inner = even[:, shortest:longest]
-        dip = (inner < even[:, shortest - 1:longest - 1]) & (inner <= even[:, shortest + 1:longest + 1])
-        score = np.where(dip, inner, 1.0)
-        # A longer period repeats every shorter one, so equal dips mean the shorter is the note.
-        order = np.argsort(score + 0.05 * np.log2(lags[shortest:longest] / shortest), axis=1)[:, :CANDIDATES]
-        rows = np.arange(len(at))[:, None]
-        lag = order + shortest
-        before, here, after = even[rows, lag - 1], even[rows, lag], even[rows, lag + 1]
-        bend = before - 2 * here + after
-        shift = np.where(bend > 1e-9, np.clip(0.5 * (before - after) / np.maximum(bend, 1e-9), -0.5, 0.5), 0)
-        pitch[at] = VOICE_RATE / (lag + shift)
-        cost[at] = score[rows, order]
-        cost[at[np.sqrt((frame ** 2).mean(axis=1)) < loud * QUIET]] = 1.0
-    return pitch, cost
-
-
-def melody(samples) -> dict:
-    """``{hop, hz, sure}``: the sung pitch every 20 ms, 0 where nobody sings, and its confidence."""
-    import numpy as np
-    level = np.sqrt((samples[:len(samples) // MELODY_STEP * MELODY_STEP].reshape(-1, MELODY_STEP) ** 2).mean(axis=1))
-    loud = float(np.percentile(level, 95)) if len(level) else 0.0
-    if loud < 1e-3:
-        return {"hop": MELODY_STEP / VOICE_RATE, "hz": [], "sure": []}
-    half = MELODY_WINDOW // 2  # so that a value belongs to the middle of what was listened to
-    pitch, cost = _candidates(np.pad(samples, (half, half)), loud)
-    note = np.log2(np.maximum(pitch, 1.0))
-    # The cheapest path; the last state is "no pitch". Jumps cost more than small steps.
-    states = np.concatenate([cost, np.full((len(cost), 1), APERIODIC, np.float32)], axis=1)
-    total, back = states[:1].copy()[0], np.zeros(states.shape, np.int8)
-    for at in range(1, len(states)):
-        move = np.full((CANDIDATES + 1, CANDIDATES + 1), 0.12)
-        move[:-1, :-1] = np.minimum(np.abs(note[at - 1][:, None] - note[at][None]) * 1.5, 0.6)
-        move[-1, -1] = 0.0
-        reach = total[:, None] + move
-        back[at] = reach.argmin(axis=0)
-        total = reach.min(axis=0) + states[at]
-    state = int(total.argmin()) if len(states) else 0
-    hz, sure = [0.0] * len(states), [0.0] * len(states)
-    for at in range(len(states) - 1, -1, -1):
-        if state < CANDIDATES and cost[at, state] < 1.0:
-            hz[at] = round(float(pitch[at, state]), 1)
-            sure[at] = round(float(max(0.0, 1.0 - cost[at, state])), 2)
-        state = int(back[at, state])
-    return {"hop": MELODY_STEP / VOICE_RATE, "hz": hz, "sure": sure}

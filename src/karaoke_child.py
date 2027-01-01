@@ -16,6 +16,8 @@ import traceback
 
 import karaoke_align
 import karaoke_audio
+import karaoke_document
+import karaoke_melody
 import model_files
 from model_files import Pinned
 import store
@@ -28,12 +30,16 @@ LISTENER = "csukuangfj/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-
 LISTENER_REVISION = "6abf1ece20cd2308bdb7d13cd78ec1c44fa4c094"
 WORDS = "Zoont/faster-whisper-large-v3-turbo-int8-ct2"  # OpenAI's Whisper large-v3-turbo, MIT
 WORDS_REVISION = "846f74797293e5f605d509a6ab5395a1f2f2874e"
+PITCH = "Scicom-intl/rmvpe-onnx"  # RMVPE for singing voices; the RVC project's weights, MIT
+PITCH_REVISION = "df25b8a1296f183d0bd8ddabeb616f0dcbf26d54"
 SPEECH = "speech"  # the word model's own folder: its files have common names
 FILES = (
     Pinned(SEPARATOR, SEPARATOR_REVISION, "vocals.onnx",
      "bdc16ab6bf6117ddd4842c19e80e40e2be188fc555295064d424616b0224ac97"),
     Pinned(SEPARATOR, SEPARATOR_REVISION, "accompaniment.onnx",
      "671ace17acd3720674a2bc14de32ac6292453dec20d9eb0ba4255d4ad8e3d8c0"),
+    Pinned(PITCH, PITCH_REVISION, "rmvpe.onnx",
+     "648e1a7bf3795f39498841d35c2a100ab4997c045e7d5ed555b02aef0f3dfa32"),
     Pinned(LISTENER, LISTENER_REVISION, "model.int8.onnx",
      "e7c4e54ee4c4c47829cc6667d5d00ed8ea7bef1dcfeef0fce766f77752a2726c"),
     Pinned(LISTENER, LISTENER_REVISION, "tokens.txt",
@@ -76,6 +82,7 @@ def check(folder: Path) -> None:
         model = karaoke_audio.session(folder / name)
         model.run(None, {model.get_inputs()[0].name:
                          np.zeros((2, 1, karaoke_audio.BLOCK, karaoke_audio.BINS), np.float32)})
+    karaoke_melody.notes(karaoke_audio.session(folder / "rmvpe.onnx"), tone)
     listen(tone, folder / SPEECH, lambda _seconds: None)
 
 
@@ -101,9 +108,9 @@ def prepare(order: dict) -> dict:
     length = len(samples) / karaoke_audio.VOICE_RATE
 
     melody = kept.get("melody")
-    if melody is None:
+    if melody is None or melody.get("by") != karaoke_document.MELODY:
         emit(step="melody", seconds=0, length=length)
-        melody = karaoke_audio.melody(samples)
+        melody = karaoke_melody.melody(karaoke_audio.session(models / "rmvpe.onnx"), samples)
         steps.update(lambda now: now.update(melody=melody))
 
     rows = order["rows"]
