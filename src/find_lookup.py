@@ -407,35 +407,64 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
                 break
         shows = found_by_kind.get("show", [])
         for alias in aliases:
-            if cancelled() or time.monotonic() >= deadline:
-                break
-            request_state = {"succeeded": False, "failed": False}
+            def related_work(worker_scope, alias=alias):
+                def stopped():
+                    return worker_scope.cancelled or cancelled()
 
-            def observed_fetch(url, state=request_state):
-                if cancelled() or time.monotonic() >= deadline:
-                    state["failed"] = True
-                    return None
+                succeeded = failed = False
+
+                def observed_fetch(url):
+                    nonlocal succeeded, failed
+                    if stopped():
+                        failed = True
+                        return None
+                    valid = False
+                    try:
+                        result = fetch(url)
+                        valid = external_identify.valid_catalogue(url, result)
+                        return result if valid and not stopped() else None
+                    finally:
+                        succeeded = succeeded or valid
+                        failed = failed or not valid
+
+                related = external_identify.find_title_candidates(alias, "show", observed_fetch, stopped)
+                if stopped():
+                    return [], "unavailable"
+                return related, ("partial" if failed else "searched") if succeeded else (
+                    "unavailable" if failed else "not_searched")
+
+            # Related-title enrichment shares the same bounded TV lane and absolute
+            # deadline. It must never hold or erase already identified works.
+            slot = _KIND_SLOTS["show"]
+            outcome = None
+            if not cancelled() and not scope.cancelled and slot.acquire(blocking=False):
+                future = None
                 try:
-                    result = fetch(url)
-                except Exception:  # noqa: BLE001 - a related metadata lane is optional
-                    state["failed"] = True
-                    return None
-                if external_identify.valid_catalogue(url, result):
-                    state["succeeded"] = True
-                    return result
-                state["failed"] = True
-                return None
-
-            related = external_identify.find_title_candidates(
-                alias, "show", observed_fetch, cancelled)
+                    future = runtime.submit("find_metadata", scope, related_work)
+                    if future is not None:
+                        future.add_done_callback(lambda _, slot=slot: slot.release())
+                        try:
+                            outcome = future.result(timeout=max(0.0, deadline - time.monotonic() - 0.05))
+                        except TimeoutError:
+                            pass
+                finally:
+                    if future is None:
+                        slot.release()
+            if cancelled():
+                return []
+            if outcome is None or scope.cancelled:
+                related, status = [], "unavailable"
+            else:
+                related, status = outcome
             for show in related:
                 if any(_book_supports_show_alias(book, show, alias)
                        for book in found_by_kind.get("book", [])):
                     show = {**show, "query_match": True}
                     shows.append(show)
-            if request_state["failed"] and coverage.get("show") == "searched":
+            previous = coverage.get("show")
+            if status != "searched" and previous == "searched":
                 coverage["show"] = "partial"
-            elif request_state["succeeded"] and coverage.get("show") in ("unavailable", "not_searched"):
+            elif status in ("searched", "partial") and previous in ("unavailable", "not_searched"):
                 coverage["show"] = "partial"
         found_by_kind["show"] = shows[:LIVE_LIMIT]
         rows = [row for kind in _FIND_KINDS for row in found_by_kind.get(kind, [])]
