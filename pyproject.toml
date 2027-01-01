@@ -131,6 +131,7 @@ py-modules = [
     "cast_stop_verdict",
     "cast_subtitle_beside",
     "cast_subtitle_files",
+    "cast_subtitle_view",
     "cast_subtitles",
     "cast_takeover",
     "cast_targets",
