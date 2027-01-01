@@ -509,7 +509,8 @@ SCHEMAS = {
         "id": {"type": "string", "maxLength": 128}}},
     "Transcript": {"type": "object", "required": ["op"], "properties": {
         "op": {"type": "string", "enum": ["status", "cues", "whole", "rename", "correct", "start", "start_full", "stop", "install", "install_cancel",
-                                          "tv_on", "tv_off"]},
+                                          "tv_on", "tv_off", "forget", "kept", "forget_all", "model", "model_get"]},
+        "again": {"type": "boolean", "description": "start_full: read a finished recording once more; its text goes"},
         "film": {"type": "string", "maxLength": 64, "description": "cues, correct, start_full and stop: a queue item's id, for its transcript instead of the one of what is playing"},
         "cast_session": {"type": "integer", "description": "required by start_full of what is playing: the cast the host reviewed"},
         "sound": {"type": "integer", "minimum": 0, "description": "start_full: the soundtrack to read; without it, the one the TV plays"},

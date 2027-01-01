@@ -31,7 +31,7 @@ class HeadlessSubtitlesMixin:
         """The optional local speech engine; constructing it loads and installs nothing."""
         if self._speech is None:
             import subtitle_engine  # first use: not at daemon import (import budget)
-            self._speech = subtitle_engine.SpeechEngine()
+            self._speech = subtitle_engine.SpeechEngine(wanted=self._larger_model)
         return self._speech
 
     _transcripts: transcript_queue.Reader | None = None
@@ -41,9 +41,10 @@ class HeadlessSubtitlesMixin:
         """Transcripts of films in the queue; made on first use, it installs and starts nothing."""
         if self._transcripts is None:
             import transcript_kept  # first use: not at daemon import (import budget)
+            import subtitle_engine
             import transcript_queue
             self._transcripts = transcript_queue.Reader(self._before_transcripts, self.speech_ffmpeg,
-                                                          installer=self.speech, waiting=self._transcripts_waiting, unasked=self._transcribe_unasked,
+                                                          installer=self.speech, engine=subtitle_engine.SpeechEngine(keep=True, wanted=self._larger_model), waiting=self._transcripts_waiting, unasked=self._transcribe_unasked,
                                                           kept=transcript_kept.Kept(self._keep_transcripts, self._upload_folder))
         return self._transcripts
 
@@ -56,6 +57,13 @@ class HeadlessSubtitlesMixin:
     def _transcribe_unasked(self) -> bool:
         import settings
         return settings.TranscriptSettings.from_config(self.cfg).unasked
+
+    def _larger_model(self) -> str:
+        """The larger speech model the host chose, or ""; whether it is here is not asked."""
+        import settings
+        import speech_models
+        name = settings.TranscriptSettings.from_config(self.cfg).model
+        return name if name in speech_models.LARGER else ""
 
     def _upload_folder(self) -> Path | None:
         return getattr(getattr(getattr(self._portal, "server", None), "uploads", None), "root", None)

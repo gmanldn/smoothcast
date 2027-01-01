@@ -71,6 +71,7 @@ class Installer:
         self._closed = False
         self._installing = self._cancelled = False
         self._step, self._fetched = "", 0  # of the install: what it is at, bytes of the models here
+        self._larger = ""  # the one larger model being fetched, if that is what is installed
         self._error = ""
 
     def _program(self) -> bool:
@@ -86,7 +87,7 @@ class Installer:
 
     def available(self) -> str:
         """Whether films can be read here, whatever is being read now."""
-        return ("installing" if self._installing else "ready" if self.ready() else
+        return ("installing" if self._installing and not self._larger else "ready" if self.ready() else
                 "missing" if self._present() or self._can_install() else "unavailable")
 
     def upgradable(self) -> bool:
@@ -105,7 +106,25 @@ class Installer:
                 self._error = f"There is not enough free disk space: this needs {round((need + SPARE_DISK) / 1e6)} MB."
                 return False
             self._installing, self._cancelled, self._error = True, False, ""
-            self._step, self._fetched = "program", 0
+            self._step, self._fetched, self._larger = "program", 0, ""
+        self._spawn("speech-install", "sc-speech-install", self._install)
+        return True
+
+    def has_larger(self, name: str) -> bool:
+        return self.ready() and (self._folder() / name / "ready").is_file()
+
+    def install_larger(self, name: str) -> bool:
+        """Fetch one larger model for the engine that is here; films can be read meanwhile."""
+        import speech_models  # loaded with the page
+        size = speech_models.LARGER[name].model.size
+        with self._lock:
+            if self._closed or self._installing or not self.ready() or self.has_larger(name):
+                return False
+            if self._free_disk() < size + SPARE_DISK:
+                self._error = f"There is not enough free disk space: this needs {round((size + SPARE_DISK) / 1e6)} MB."
+                return False
+            self._installing, self._cancelled, self._error = True, False, ""
+            self._step, self._fetched, self._larger = "models", 0, name
         self._spawn("speech-install", "sc-speech-install", self._install)
         return True
 
@@ -127,7 +146,7 @@ class Installer:
         if not self._installing:
             return None
         import speech_models  # loaded with the page
-        total = speech_models.models_bytes()
+        total = speech_models.LARGER[self._larger].model.size if self._larger else speech_models.models_bytes()
         return {"step": self._step, "done": int(min(self._fetched, total) / 1e6), "total": round(total / 1e6)}
 
     @staticmethod
@@ -149,7 +168,7 @@ class Installer:
                     out, err = process.communicate(timeout=1.0)
                     break
                 except subprocess.TimeoutExpired:
-                    self._fetched = _bytes_in(self._folder())
+                    self._fetched = _bytes_in(self._folder() / self._larger)
                     if time.monotonic() > until or self._closed or self._cancelled:  # a child of it may keep the pipe
                         raise
         finally:
@@ -168,9 +187,20 @@ class Installer:
             return False
         return True
 
+    def _fetch_larger(self, folder: pathlib.Path) -> None:
+        self._run([sys.executable, CHILD, "--download", str(folder), self._larger],
+                  check=True, capture_output=True, timeout=MODELS_TIMEOUT)
+        self._step = "check"
+        self._run([sys.executable, CHILD, "--check", str(folder / self._larger)],
+                  check=True, capture_output=True, timeout=300)
+        if not self._closed and not self._cancelled:
+            (folder / self._larger / "ready").touch()
+
     def _install(self) -> None:
         folder = self._folder()
         try:
+            if self._larger:
+                return self._fetch_larger(folder)
             while not PACKAGES.acquire(timeout=0.5):
                 if self._closed or self._cancelled:
                     return
@@ -199,7 +229,7 @@ class Installer:
                 return  # killed by us, not a failure
             error_log.log(f"Speech engine install failed: {_tail(getattr(exc, 'stderr', None))}",
                           exc_info=True, code="cast.backend_failure")
-            if self._step != "program" and not self._loads():
+            if self._step != "program" and not self._larger and not self._loads():
                 (folder / "ready").unlink(missing_ok=True)
                 (folder / "repair").touch()  # the next press installs the program again, not only the models
             self._error = "Installation failed. Check the internet connection and free disk space, then try again."

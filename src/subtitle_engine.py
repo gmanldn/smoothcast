@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 
 import error_log
 import native_youtube
@@ -84,9 +85,12 @@ class SpeechEngine(speech_install.Installer):
     """Thread-safe owner of the single transcription child, and of the install."""
 
     def __init__(self, *, run=None, popen=subprocess.Popen, present=_package_present,
-                 can_install=_can_install, folder=model_dir, free_bytes=_free_bytes, keep: bool = False) -> None:
-        """``keep``: a finished text outlives this engine's next film (the queue's reader)."""
+                 can_install=_can_install, folder=model_dir, free_bytes=_free_bytes, keep: bool = False,
+                 wanted: Callable[[], str] = str) -> None:
+        """``keep``: a finished text outlives this engine's next film (the queue's reader). ``wanted``: the larger
+        model the host chose, or ""."""
         super().__init__(run=run, present=present, can_install=can_install, folder=folder)
+        self._wanted = wanted
         self._keep, self._text = keep, None  # the text now being made, as players are offered it
         self._popen, self._free = popen, free_bytes
         self._temp = ""  # the child's scratch directory: it holds the film's audio
@@ -116,8 +120,21 @@ class SpeechEngine(speech_install.Installer):
         import transcript_tv  # with the engine, not at daemon start (import budget)
         self.tv = transcript_tv.TvCaptions()
 
-    def short_of_memory(self) -> bool:
-        return self._free() < MIN_FREE_BYTES
+    def larger(self) -> str:
+        """The larger model films are read with: the chosen one, once it is here."""
+        name = self._wanted()
+        return name if name and self.has_larger(name) else ""
+
+    def short_of_memory(self) -> str:
+        """Why no film can be begun now, or ""."""
+        free, name = self._free(), self.larger()
+        if name:
+            import speech_models  # loaded with the page
+            larger = speech_models.LARGER[name]
+            if free < (need := larger.needs):
+                return (f"The {larger.title} speech model needs {need / 1e9:.1f} GB of free memory and this computer has "
+                        f"{free / 1e9:.1f} GB. Close other programs, or choose the standard model in Settings.")
+        return "Not enough free memory to run speech recognition now." if free < MIN_FREE_BYTES else ""
 
     def close(self) -> None:
         """Daemon shutdown: end the transcript and any running install."""
@@ -139,14 +156,15 @@ class SpeechEngine(speech_install.Installer):
                 return "The speech engine is not installed."
             if not pathlib.Path(item).is_file():
                 return "Only a film stored on this computer can be transcribed."
-            if self.short_of_memory():
-                return "Not enough free memory to run speech recognition now."
+            if lacking := self.short_of_memory():
+                return lacking
+            larger = self.larger()
             subtitle_asr.validate(subtitle_asr.AsrRequest(enabled=True), ())
             errors = tempfile.TemporaryFile()  # a file, so a chatty child can never block
             # Ours to delete: a killed child cannot remove the film audio it extracted.
             temp = tempfile.mkdtemp(prefix="sc-asr-")
             try:
-                child = self._popen([sys.executable, CHILD, "--run", str(self._folder()), item,
+                child = self._popen([sys.executable, CHILD, f"--run={larger}" if larger else "--run", str(self._folder()), item,
                                      f"{max(0.0, position):.3f}", ffmpeg, str(sound), *([LOWEST if self._keep else LOW, earlier.read_as if earlier else asked] if self._keep or asked else []), *(["joined"] if earlier else [])],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=errors, text=True, **_priority(self._keep),
@@ -190,6 +208,8 @@ class SpeechEngine(speech_install.Installer):
                 with self._lock:
                     if child is not self._child:
                         break
+                    if "model" in row and self._text is not None:
+                        self._text.model = str(row["model"])
                     if "cue" in row:
                         if row["cue"].get("speaker") is not None:
                             row["cue"]["speaker"] += self._voices
@@ -342,6 +362,7 @@ class SpeechEngine(speech_install.Installer):
         with self._lock:
             serial = self._serial if self._cues is not None else 0
             return {**cue_page(self._cues, serial, token, since, fixes), "asked": self._asked,
+                    "model": self._text.model if self._text is not None else "", "better": self.larger(),
                     "doubt": self._text is not None and self._text.doubt,
                     "language": transcript_track.spoken(self._cues) if self._cues is not None and not self._label else "", "begins": self._began, "covered": self._covered, "whole": self._full,
                     "earlier": self._ended and not self._finished and self._began > 0}

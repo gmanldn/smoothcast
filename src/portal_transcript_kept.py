@@ -1,7 +1,9 @@
 """Beside the setting that keeps transcripts: how many there are, and the button that deletes them (#8530)."""
 from __future__ import annotations
 
-_PANEL = """<div id="keptTranscripts"><p id="keptTranscriptsCount" class="field-hint" role="status"></p>
+from typing import Any
+
+_PANEL = """<div id="keptTranscripts" style="grid-column:1/-1"><p id="keptTranscriptsCount" class="field-hint" role="status"></p>
 <div class="actions"><button type="button" data-entry-action="true" id="keptTranscriptsDelete" class="secondary" hidden>Delete all kept transcripts</button></div>
 <script type="text/javascript">
 (()=>{
@@ -35,3 +37,15 @@ new IntersectionObserver(rows=>{if(rows.some(row=>row.isIntersecting))ask("kept"
 
 def panel_html() -> str:
     return _PANEL
+
+
+def answer(w: Any, engine: Any, op: str) -> dict[str, Any]:
+    """What the settings say about kept transcripts, and their one button."""
+    import transcript_kept  # first use: not at daemon import (import budget)
+
+    def count() -> dict:
+        if op == "forget_all":
+            engine.stop(discard=True)
+            w.transcripts.forget_all()
+        return {"count": transcript_kept.count(), "stuck": w.transcripts.kept.stuck}
+    return {"_answer": count}

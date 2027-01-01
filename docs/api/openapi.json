@@ -265,6 +265,7 @@
               "show_cover_art",
               "skip_intro_auto",
               "sleep_fade_seconds",
+              "speech_model",
               "strip_bass",
               "strip_mid",
               "strip_mode",
@@ -1087,6 +1088,10 @@
       },
       "Transcript": {
         "properties": {
+          "again": {
+            "description": "start_full: read a finished recording once more; its text goes",
+            "type": "boolean"
+          },
           "cast_session": {
             "description": "required by start_full of what is playing: the cast the host reviewed",
             "type": "integer"
@@ -1128,7 +1133,12 @@
               "install",
               "install_cancel",
               "tv_on",
-              "tv_off"
+              "tv_off",
+              "forget",
+              "kept",
+              "forget_all",
+              "model",
+              "model_get"
             ],
             "type": "string"
           },

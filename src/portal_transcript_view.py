@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from portal_transcript_fix_js import FIX_JS
 from portal_transcript_style import SPEAKER_COLOURS, STYLE
+import portal_speech_model
 import speech_models
 import transcript_words
 
@@ -187,7 +188,7 @@ function drawLanguage(host){
   if(!drawLanguage.done){drawLanguage.done=true;select.append(...[["","Recognise it"],...languages].map(([code,name])=>{const o=el("option",name);o.value=code;return o}))}
   if(spoken===null)select.value=info.asked||"";
   get("transcriptOneLanguage").hidden=!info.language||!cues.length||Boolean(info.asked);
-  get("transcriptSpoken").textContent=info.language&&cues.length?"Language: "+languageName(info.language)+(info.asked?", chosen by the host.":", recognised."):"";
+  get("transcriptSpoken").textContent=info.language&&cues.length?"Language: "+languageName(info.language)+(info.asked?", chosen by the host.":", recognised.")+readWith(info.model):"";drawModel(host);
 }
 const startable=()=>info.state==="ready"||(info.state==="finished"&&(info.youtube||otherSound()))||(info.state==="running"&&!film&&(!info.whole||otherSound()))||(Boolean(film)&&!info.live&&["running","waiting"].includes(info.state)&&otherLanguage());
 function drawSounds(host){
@@ -296,6 +297,7 @@ get("transcriptViewStart").addEventListener("click",begin);
 get("transcriptSound").addEventListener("change",()=>{picked=Number(get("transcriptSound").value);draw()});
 get("transcriptLanguage").addEventListener("change",()=>{spoken=get("transcriptLanguage").value;draw()});
 get("transcriptRecognise").addEventListener("click",()=>{spoken="";return begin()});
+__MODEL__
 get("transcriptFix").addEventListener("click",()=>{fixing=!fixing;redraw([]);draw()});
 get("transcriptUndo").addEventListener("click",()=>{const back=undo;undo=null;return correct(back.cue,back.text)});
 get("transcriptViewStop").addEventListener("click",()=>control("stop"));
@@ -331,7 +333,7 @@ setInterval(()=>{
   if(!get("playback")?.dataset?.stale){const open=get("transcriptOpen");open.hidden=!casting()&&(film!==""||!cues.length);open.disabled=false}
   return poll();
 },1000);
-})();""".replace("__FIX__", FIX_JS).replace("__COLOURS__", str(len(SPEAKER_COLOURS))).replace("__LANGUAGES__", " ".join(transcript_words.LANGUAGES)).replace("__SC_SPEECH_SIZE__", speech_models.SUMMARY).replace(
+})();""".replace("__FIX__", FIX_JS).replace("__MODEL__", portal_speech_model.TRANSCRIPT_JS).replace("__COLOURS__", str(len(SPEAKER_COLOURS))).replace("__LANGUAGES__", " ".join(transcript_words.LANGUAGES)).replace("__SC_SPEECH_SIZE__", speech_models.SUMMARY).replace(
     "__SC_SPEECH_UPGRADE__", speech_models.UPGRADE).replace("__SC_INSTALL_TEXT__", speech_models.INSTALL_TEXT)
 
 DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeading">
@@ -358,6 +360,8 @@ DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeadin
 <button type="button" data-entry-action="true" id="transcriptForget" class="secondary" hidden>Delete this transcript</button></div>
 <p id="transcriptFixHint" class="field-hint" hidden>Everyone in the room sees a corrected line, and so do downloads. Leave a line empty to remove it. Corrections go when the transcript goes, so download it to keep them.</p>
 <p id="transcriptSpoken" class="field-hint"></p>
+<p id="transcriptAdvice" class="field-hint"></p>
+<button type="button" data-entry-action="true" id="transcriptBetter" class="secondary" hidden></button>
 <p id="transcriptOneLanguage" class="field-hint" hidden>Only one language is read; anything spoken in another comes out wrong.</p>
 <p id="transcriptCopyStatus" role="status"></p>
 </details>

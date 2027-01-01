@@ -149,16 +149,18 @@ LOUDNESS_MODES = ("off", "programme", "album", "streaming")
 
 @dataclass(frozen=True)
 class TranscriptSettings:
-    """The host's choices: keep transcripts on this computer's disk, and read films without a press."""
+    """The host's choices: keep transcripts on this computer's disk, read films without a press, and with which model."""
 
     keep: bool
     unasked: bool
+    model: str  # a larger speech model by its name, or "standard"
 
     @classmethod
     def from_config(cls, cfg: dict) -> "TranscriptSettings":
         from config_defaults import DEFAULTS
         return cls(keep=cfg.get("keep_transcripts", DEFAULTS["keep_transcripts"]) is True,
-                   unasked=cfg.get("transcribe_unasked", DEFAULTS["transcribe_unasked"]) is True)
+                   unasked=cfg.get("transcribe_unasked", DEFAULTS["transcribe_unasked"]) is True,
+                   model=str(cfg.get("speech_model", DEFAULTS["speech_model"])))
 
 
 @dataclass(frozen=True)

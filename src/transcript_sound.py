@@ -44,11 +44,12 @@ def start(w: Any, engine: Any, payload: dict[str, Any], item: str, position: flo
         sound = engine.sound if engine.holds(item, engine.sound) else heard(media)
     elif sound not in [row["index"] for row in known]:
         return UNKNOWN
-    if engine.holds(item, sound, asked):
+    again = payload.get("again") is True
+    if engine.holds(item, sound, asked) and not again:
         return ""
     read = transcript_track.find(item, sound)
-    if read is not None and asked not in (None, read.asked):
-        transcript_track.drop(read)  # read again as another language
+    if read is not None and (again or asked not in (None, read.asked)):
+        transcript_track.drop(read)  # read again, perhaps as another language
     elif read is not None and read.finished:  # while the film was waiting in the queue
         engine.load(read)
         return ""

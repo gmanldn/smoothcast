@@ -662,6 +662,7 @@ py-modules = [
     "portal_service",
     "portal_share_files",
     "portal_share_http",
+    "portal_speech_model",
     "portal_status",
     "portal_status_view",
     "portal_superquiz_http",

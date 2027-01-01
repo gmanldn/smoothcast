@@ -42,6 +42,7 @@ class Text:
         self.queued = False   # read from the queue, so from its beginning on and without gaps
         self.reached = self.joined = 0.0  # film time read so far; where the reading went on after a restart
         self.read_as = asked  # the language to go on in
+        self.model = ""       # the larger speech model that read it; "" for the standard ones
         self.content = ""     # SHA-256 of the file, worked out only when it could match another
 
     @property
