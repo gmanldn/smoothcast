@@ -6,8 +6,10 @@ JS = portal_page_js.JS
 
 
 def test_no_worker_greys_out_add_and_cast_but_leaves_the_layout():
-    assert "if(linkCapabilities.magnet===false){add.disabled=cast.disabled=true;" in JS
-    assert "pickBar.add.disabled=pickBar.cast.disabled=linkCapabilities.magnet===false;" in JS
+    """Since #10581 Add stays on when its link can wait in Up Next; Cast is greyed out as before."""
+    # The row's own buttons are driven in test_find_portal.py; the selection bar follows the same rule.
+    assert "pickBar.cast.disabled=linkCapabilities.magnet===false;" in JS
+    assert 'pickBar.add.disabled=pickBar.cast.disabled&&!linkWaitsForWorker("magnet");' in JS
 
 
 def test_catalogue_cards_have_their_own_heading():
