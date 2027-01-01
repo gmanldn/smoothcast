@@ -48,6 +48,7 @@ TOKEN_BYTES = 32
 _STILL_ACTIVE = 259
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _ERROR_ACCESS_DENIED = 5
+_TH32CS_SNAPPROCESS = 0x2
 
 
 class AlreadyRunning(RuntimeError):
@@ -203,3 +204,53 @@ def pid_alive(pid: int) -> bool:
             kernel32.CloseHandle(handle)
     except (OSError, AttributeError, ValueError):
         return True  # cannot tell: do not invent a dead owner
+
+
+def _windows_parents() -> dict[int, int]:  # pragma: no cover - only a real Windows host reaches this
+    """Every process's parent, from the system's own list (no psutil, no handle to the process)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                    ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG),
+                    ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    for call in (k32.Process32FirstW, k32.Process32NextW):
+        call.restype = wintypes.BOOL
+        call.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    snapshot = k32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
+    if snapshot in (None, wintypes.HANDLE(-1).value):
+        raise OSError(ctypes.get_last_error(), "the process list could not be read")
+    try:
+        entry, parents = Entry(), {}
+        entry.dwSize = ctypes.sizeof(Entry)
+        more = k32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            parents[int(entry.th32ProcessID)] = int(entry.th32ParentProcessID)
+            more = k32.Process32NextW(snapshot, ctypes.byref(entry))
+        return parents
+    finally:
+        k32.CloseHandle(snapshot)
+
+
+def started_as(pid: int, started: int) -> bool:
+    """Is ``pid`` the process that starting ``started`` gave us?
+
+    On Windows a virtual environment's ``python.exe`` only starts the real Python as its
+    child and waits for it, so the program's own pid is not the one ``Popen`` returned.
+    """
+    if pid == started:
+        return True
+    if not is_windows():
+        return False
+    try:
+        return _windows_parents().get(pid) == started
+    except (OSError, AttributeError, ValueError):
+        return False  # unproven

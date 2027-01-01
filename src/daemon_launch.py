@@ -267,7 +267,10 @@ def wait_endpoint(*, timeout: float, sleep: Callable[[float], None] = time.sleep
                   alive: Callable[[], bool] = lambda: True,
                   expect_pid: int | None = None,
                   verify: Callable[[int], bool] | None = None) -> dict | None:
-    """The live endpoint; ``verify(pid)`` additionally vets an endpoint we did not spawn (#5567)."""
+    """The live endpoint; ``verify(pid)`` additionally vets an endpoint we did not spawn (#5567).
+
+    ``expect_pid`` is the process we started; on Windows the daemon may be its child.
+    """
     def current() -> dict | None:
         found = read_endpoint()
         if found is not None and verify is not None and not verify(found["pid"]):
@@ -277,7 +280,7 @@ def wait_endpoint(*, timeout: float, sleep: Callable[[float], None] = time.sleep
     deadline = clock() + timeout
     while True:
         found = current()
-        if found is not None and (expect_pid is None or found["pid"] == expect_pid):
+        if found is not None and (expect_pid is None or ipc_platform.started_as(found["pid"], expect_pid)):
             return found
         if clock() >= deadline or not alive():
             return current() if expect_pid is None else None

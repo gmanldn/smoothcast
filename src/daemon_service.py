@@ -21,6 +21,7 @@ from typing import TextIO
 import boot_telemetry
 import daemon_launch
 import daemon_spawn
+import ipc_platform
 import store
 
 FOREGROUND_ENV = "SMOOTHCAST_BOOT_FOREGROUND"  # an OS service manager owns the daemon
@@ -56,7 +57,9 @@ def consume_stop_request(path: Path | None = None, *, pid: int | None = None) ->
         data = json.loads(target.read_bytes()[:MAX_REQUEST_BYTES])
     except (OSError, ValueError):
         return False
-    if not isinstance(data, dict) or data.get("pid") != (os.getpid() if pid is None else pid):
+    asked = data.get("pid") if isinstance(data, dict) else None
+    if (isinstance(asked, bool) or not isinstance(asked, int)
+            or not ipc_platform.started_as(os.getpid() if pid is None else pid, asked)):
         return False  # someone else's request; never act on it
     try:
         target.unlink()
