@@ -27,6 +27,10 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+if __name__ == "__main__":  # before any src import: they fix config and log paths (#9813)
+    sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts")]
+    import isolated_state
+    isolated_state.isolate()
 BUDGET_S = 4.0                  # docs/VISION.md: a converted film, p95
 STALL_AT = 1024 * 1024          # above a playback block, so only the whole copy is held
 FIXTURE = "h264_high40_1080p30_aac.mp4"
@@ -77,15 +81,6 @@ def _segments(self, playlist, count=2):
         _mark("one_segment")
     return _ready(self, playlist, count)
 streamer.Session._first_segments_ready = _segments
-# EXPERIMENT ONLY: what the change proposed for src/streamer.py would do. Not product code.
-import ffmpeg_compat
-_encoder_input = streamer._browser_encoder_input
-def _proposed(media):
-    args = _encoder_input(media)
-    if _o.path.exists(_o.path.join(_o.path.dirname(_log.name), "proposed")) and streamer._is_mesh_source(media.browser_source):
-        return ffmpeg_compat.initial_burst_args() + args
-    return args
-streamer._browser_encoder_input = _proposed
 '''
 
 
@@ -181,8 +176,6 @@ def play(cluster, wait_for, film: Path, arm: str, cold: bool = False) -> dict:
     target = room.device_target(wait=30)
     revision = room.state()["queue_revision"]
     before = len(receiver.segments_played)
-    flag = node.sandbox.root / "proposed"
-    flag.touch() if arm == "proposed" else flag.unlink(missing_ok=True)
     if cold:
         subprocess.run(["sudo", "-n", "sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"], check=True)
     if arm == "local":
@@ -255,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("needs Linux loopback aliases")
     burners = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(args.busy)]
     try:
-        rows = measure(args.runs, ["mesh", "proposed", "local"], f".{args.container}",
+        rows = measure(args.runs, ["mesh", "local"], f".{args.container}",
                        cold=args.cold, delay_ms=args.delay_ms)
     finally:
         for burner in burners:
