@@ -147,6 +147,22 @@ def test_a_plex_server_is_connected_with_a_token(home, size):
         plex.close()
 
 
+def test_find_offers_to_ask_a_server_again_that_was_off(home):
+    room, fake = home
+    room.server.media_servers.add(fake.address, "host", PASSWORD)
+    fake.odd = lambda handler: handler.reply(500) or True
+    with chromium() as browser:
+        guest = _join(browser, room, "Guest", (390, 844), host=False)
+        guest.open("findPanel")
+        again = guest.page.locator("#serverFilms").get_by_role("button", name="Try again")
+        again.wait_for()
+        fake.odd = None
+        again.click()
+        says(guest.page, "#serverFilms", "Tears of Steel")
+        assert again.count() == 0 and fits(guest.page)
+        guest.assert_clean()
+
+
 def test_quick_connect_shows_the_code_and_finishes_by_itself(home):
     room, fake = home
     with chromium() as browser:

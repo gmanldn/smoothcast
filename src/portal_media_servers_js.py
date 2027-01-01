@@ -178,6 +178,7 @@ JS = r"""
       list.append(...(d.films||[]).map(film=>row(server,film)));
       more.dataset.offset=String(Number(more.dataset.offset)+12);more.hidden=!d.more;more.disabled=false;
       say(note,d.error||(list.children.length?"":body.q?"Nothing on "+server.name+" matches.":which==="unfinished"&&!body.show?"Nothing was left unfinished.":"No films here yet."));
+      if(d.error)note.after(action("Try again",()=>load(body),"Why use it: ask "+server.name+" again once it is on."));
     }
     fill(server);return box;
   }

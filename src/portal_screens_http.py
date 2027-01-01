@@ -64,6 +64,7 @@ def attach(server) -> None:
     server.screens = portal_screens.ScreenRegistry(
         clock=server.clock, can_transcode=portal_media.can_transcode)
     server.tv_apps = None       # set by tv_apps.attach, which only runs when the host switched it on
+    server.tv_apps_trouble = ""     # why it could not start, for the Screens pane
     server.songs = None         # made by _songs on first use
     server.preparer = None      # made by portal_screen_preparation on first use
     server.sung = None          # karaoke_ready.Ready, once a song was prepared here
@@ -206,10 +207,11 @@ def _tv_codes(handler) -> None:
     """Whether Jellyfin apps can sign in here, and which TVs show a code. Never the codes."""
     apps = handler.server.tv_apps
     if apps is None:
-        handler._send(200, {"ok": True, "on": False, "waiting": []})
+        trouble = handler.server.tv_apps_trouble
+        handler._send(200, {"ok": True, "on": False, "waiting": [], **({"trouble": trouble} if trouble else {})})
         return
     handler._send(200, {"ok": True, "on": True, "waiting": apps.sessions.quick_connect.pending(),
-                        "address": apps.address_for(handler.client_address[0])})
+                        "address": apps.address_for(handler.client_address[0]), "empty": apps.empty()})
 
 
 def _tv_code(handler) -> None:

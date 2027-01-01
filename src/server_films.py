@@ -26,6 +26,8 @@ NOT_AS_IT_ARRIVES = ("A TV cannot be sent this kind of file from the home's medi
                      "or in the server's own app.")
 NEEDS_THE_FILE = ("Music autogain, cropping black bars and deinterlacing need the film's file on this computer; switch them "
                   "off to send a film from the home's media server to the TV, or play it on a room screen.")
+NO_SUBTITLES = ("This film's subtitles stay on your media server: a TV cannot show them yet. Play the film on a room screen "
+                "or on your own device to see them.")
 
 
 def refusal(path: object, port: object = None, where: str = "The chosen TV or speaker", cfg: dict | None = None) -> str:

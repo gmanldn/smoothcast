@@ -609,7 +609,8 @@ def test_a_guest_signs_a_tv_in_with_the_code_it_shows_and_sees_no_form_while_tv_
             assert form.is_hidden()
 
             room.server.tv_apps = SimpleNamespace(
-                sessions=SimpleNamespace(quick_connect=codes), address_for=lambda _peer: "http://192.168.1.20:8096")
+                sessions=SimpleNamespace(quick_connect=codes), address_for=lambda _peer: "http://192.168.1.20:8096",
+                empty=lambda: True)
             tv = codes.ask({"client": "Jellyfin", "device": "<b>Den</b>", "deviceid": "1", "version": "1", "token": ""}, "tv")
             ann.page.locator("#dashboard > nav a[href='#queuePanel']").click()
             ann.page.locator("#screensPanel").wait_for(state="hidden")
@@ -618,11 +619,33 @@ def test_a_guest_signs_a_tv_in_with_the_code_it_shows_and_sees_no_form_while_tv_
             ann.page.locator("#screensPanelHeading").scroll_into_view_if_needed()
             ann.page.locator("#tvCodeWaiting").filter(has_text="<b>Den</b> (Jellyfin)").wait_for(timeout=8000)
             assert form.locator("#tvCodeAddress").inner_text().endswith("type http://192.168.1.20:8096")
+            assert "nothing to show" in form.locator("#tvCodeEmpty").inner_text()
             ann.page.get_by_label("Quick Connect code").fill(tv.code)
             form.locator("#tvCodeSend", has_text="Sign in this TV").click()
             ann.page.locator("#tvCodeMsg").filter(has_text="is signing in as Ann.").wait_for(timeout=8000)
             assert codes.take(tv.secret).name == "Ann"
             assert ann.page.evaluate("document.documentElement.scrollWidth") <= 390
+            ann.assert_clean()
+    finally:
+        room.close()
+
+
+def test_the_screens_pane_says_why_jellyfin_apps_cannot_come_in():
+    import tv_apps_quickconnect
+    room = Room(TRACKS[:2])
+    room.server.tv_apps_trouble = "Another program already uses port 8096."
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (390, 844))
+            ann.open("meshPanel")
+            ann.page.locator("#screensPanelHeading").scroll_into_view_if_needed()
+            ann.page.locator("#tvAppsTrouble").filter(has_text="already uses port 8096").wait_for(timeout=8000)
+            assert ann.page.locator("#tvCodeForm").is_hidden()
+            room.server.tv_apps = SimpleNamespace(
+                sessions=SimpleNamespace(quick_connect=tv_apps_quickconnect.QuickConnect()),
+                address_for=lambda _peer: None, empty=lambda: False)
+            ann.page.locator("#tvCodeForm").wait_for(timeout=12000)     # mended: the open pane finds out by itself
+            assert ann.page.locator("#tvAppsTrouble").is_hidden()
             ann.assert_clean()
     finally:
         room.close()

@@ -248,6 +248,16 @@ def test_a_page_dressed_as_a_picture_is_not_passed_on(room, jellyfin):
     assert room.poster(server, jellyfin.film)[0] == 404
 
 
+@pytest.mark.parametrize(("typed", "meant"), [
+    ("http://192.168.1.20:8096/web/index.html#/home.html?a=1", "http://192.168.1.20:8096"),
+    ("http://192.168.1.20:8096/web/", "http://192.168.1.20:8096"),
+    ("192.168.1.20:8096/jellyfin/web/#/login.html", "http://192.168.1.20:8096/jellyfin"),
+    ("http://192.168.1.20:32400/web/index.html#!/", "http://192.168.1.20:32400"),
+    ("http://web/", "http://web:80"), ("192.168.1.20/webmedia", "http://192.168.1.20:8096/webmedia")])
+def test_the_address_may_be_copied_from_the_servers_web_page(typed, meant):
+    assert web.address(typed, 8096) == meant
+
+
 @pytest.mark.parametrize("typed", ["8.8.8.8", "http://169.254.169.254", "https://192.168.1.2", "ftp://192.168.1.2",
                                    "http://user:secret@127.0.0.1", "", "127.0.0.1/?a", "127.0.0.1/\u00e9", "file:///etc/passwd"])
 def test_only_addresses_in_the_home_are_accepted(room, jellyfin, typed):
@@ -312,12 +322,14 @@ def test_a_silent_server_is_left_alone_and_the_room_goes_on(room, jellyfin, monk
         assert silent["error"] and not silent["films"]
         assert well["films"] and "error" not in well         # the other server's films still come
         asked, began = len(jellyfin.asked), time.monotonic()
-        assert "not answering" in room.films(list="latest")[0]["error"]
+        assert "asks it again in 20 seconds." in room.films(list="latest")[0]["error"]
+        room.now += media_servers.REST - 0.5
+        assert "asks it again in 1 second." in room.films(list="latest")[0]["error"]
         assert len(jellyfin.asked) == asked and time.monotonic() - began < 0.5
         cookie, _csrf = room.guest
         assert room.rig.request("GET", "/api/status", cookie=cookie)[0] == 200
         jellyfin.odd = None
-        room.now += media_servers.REST + 1
+        room.now += 1
         assert room.films(list="latest")[0]["films"]         # and it is asked again later
     finally:
         other.close()
