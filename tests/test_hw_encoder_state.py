@@ -175,15 +175,18 @@ class StateTests(unittest.TestCase):
 class StartupBehaviourTests(unittest.TestCase):
     """Drive the real start_transcode with a mocked ffmpeg/catt, as the retry test does."""
 
-    def run_start(self, root: Path, waits: list[bool], *, record=False, exit_code=None):
+    def run_start(self, root: Path, waits: list[bool], *, record=False, exit_code=None, **film):
+        """*exit_code* is what every encoder reports, or a tuple with one value per attempt."""
         movie = root / "movie.mp4"
         if not movie.exists():  # a second start in the same folder casts the same film
             movie.write_bytes(b"x")
-        media = streamer.MediaInfo(path=movie, duration=120.0)
+        media = streamer.MediaInfo(path=movie, duration=120.0, **film)
         session = streamer.Session()
         session.used_software_fallback = False   # as on a Linux host
-        proc = mock.MagicMock(pid=4242)
-        proc.poll.return_value = exit_code
+        codes = exit_code if isinstance(exit_code, tuple) else (exit_code,) * len(waits)
+        procs = [mock.MagicMock(pid=4242 + n) for n in range(len(codes))]
+        for proc, code in zip(procs, codes):
+            proc.poll.return_value = code
         if record:
             hw.record_failure(root / hw.STATE_NAME, KEY)
         with mock.patch.object(streamer, "ROOT", root), \
@@ -197,7 +200,7 @@ class StartupBehaviourTests(unittest.TestCase):
              mock.patch.object(streamer, "_save_session"), \
              mock.patch.object(streamer.time, "sleep"), \
              mock.patch.object(session, "_await_receiver"), \
-             mock.patch.object(streamer.subprocess, "Popen", return_value=proc) as popen:
+             mock.patch.object(streamer.subprocess, "Popen", side_effect=procs) as popen:
             try:
                 session.start_transcode(
                     media, 0.0, device="TV", device_ip="192.168.1.42", quality="balanced",
@@ -255,16 +258,16 @@ class StartupBehaviourTests(unittest.TestCase):
             root = Path(work)
             session, popen, wait, error = self.run_start(root, [False, True], exit_code=218)
             self.assertIsNone(error)
-            self.assertIn("libx264", popen.call_args_list[1].args[0])
+            self.assert_chip_only_encodes(popen.call_args_list[1].args[0])
             self.assertFalse((root / hw.STATE_NAME).exists())
             outcome, reason = ended.call_args_list[0].args
-            self.assertEqual(outcome, "stalled-retry-software")
+            self.assertEqual(outcome, "failed-retry-software-decode")
             self.assertIn("stopped with code 218", reason)
             self.assertNotIn("no media segments within", reason)
-            # A seek is a new session: the same film goes straight to software ...
+            # A seek is a new session: the same film starts at the step that worked ...
             session, popen, wait, error = self.run_start(root, [True])
-            self.assertIn("libx264", popen.call_args_list[0].args[0])
-            self.assertIn("this film", session._hardware_fallback_reason)
+            self.assert_chip_only_encodes(popen.call_args_list[0].args[0])
+            self.assertIn("software decode, hardware encode", session._hardware_fallback_reason)
         with tempfile.TemporaryDirectory() as work:   # ... and another film uses the chip
             session, popen, wait, error = self.run_start(Path(work), [True])
             self.assertIn("-hwaccel", popen.call_args_list[0].args[0])
@@ -292,10 +295,81 @@ class StartupBehaviourTests(unittest.TestCase):
                 self.assertFalse((root / hw.STATE_NAME).exists())
                 self.assertFalse(hw.film_refused(root / "movie.mp4"))
 
+    def assert_chip_only_encodes(self, argv):
+        self.assertIn("h264_vaapi", argv)
+        self.assertNotIn("-hwaccel", argv)
+        self.assertLess(argv.index("-vaapi_device"), argv.index("-i"))
+        self.assertTrue(argv[argv.index("-vf") + 1].endswith("format=nv12,hwupload"))
+        self.assertNotIn("hwdownload", argv[argv.index("-vf") + 1])
+
+    def test_a_film_the_chip_can_neither_read_nor_write_ends_in_software(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            session, popen, wait, error = self.run_start(root, [False, False, True], exit_code=(218, 1, None))
+            self.assertIsNone(error)
+            commands = [call.args[0] for call in popen.call_args_list]
+            self.assertIn("-hwaccel", commands[0])
+            self.assert_chip_only_encodes(commands[1])
+            self.assertIn("libx264", commands[2])
+            self.assertTrue(session.used_software_fallback)
+            self.assertFalse((root / hw.STATE_NAME).exists())
+            session, popen, wait, error = self.run_start(root, [True])   # a seek skips both steps
+            self.assertIn("libx264", popen.call_args_list[0].args[0])
+            self.assertIn("this film", session._hardware_fallback_reason)
+
+    def test_a_chip_that_hangs_while_it_only_encodes_is_recorded(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            session, popen, wait, error = self.run_start(root, [False, False, True], exit_code=(218, None, None))
+            self.assertIsNone(error)
+            self.assertIn("libx264", popen.call_args_list[2].args[0])
+            self.assertEqual([c.args[0] for c in wait.call_args_list], [15, 15, 30])
+            self.assertTrue(hw.is_known_bad(root / hw.STATE_NAME, KEY))
+
+    def test_a_hang_goes_straight_to_software(self):
+        with tempfile.TemporaryDirectory() as work:
+            session, popen, wait, error = self.run_start(Path(work), [False, True])
+            self.assertEqual(len(popen.call_args_list), 2)
+            self.assertIn("libx264", popen.call_args_list[1].args[0])
+
+    def test_a_chip_that_encodes_again_clears_its_record_and_the_session_flag(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            hw.record_failure(root / hw.STATE_NAME, KEY, now=time.time() - hw.RETRY_AFTER[0] - 5)
+            session, popen, wait, error = self.run_start(root, [False, True], exit_code=(218, None))
+            self.assertIsNone(error)
+            self.assertFalse((root / hw.STATE_NAME).exists())
+            self.assertFalse(session.used_software_fallback)
+            self.assertFalse(session._software_decode)
+
+    def test_a_failed_film_leaves_no_flag_for_the_next_one(self):
+        with tempfile.TemporaryDirectory() as work:
+            session, popen, wait, error = self.run_start(Path(work), [False, False, False], exit_code=1)
+            self.assertIsNotNone(error)
+            self.assertFalse(session._software_decode)
+
+    def test_filters_when_the_processor_reads_and_the_chip_encodes(self):
+        def chain(**options):
+            speed = options.pop("speed", 1.0)
+            return streamer.Session()._filter_args(
+                options.pop("burn_subs", False), options.pop("staged", None), False, speed,
+                options.pop("rotation", 0), software_decode=True, **options)
+        upload = "format=nv12,hwupload"
+        self.assertEqual(chain(video_size=(640, 480)), ["-vf", upload])
+        self.assertEqual(chain(video_size=(1920, 1080), ten_bit=True), ["-vf", upload])
+        self.assertEqual(chain(video_size=(641, 479)),
+                         ["-vf", "scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2," + upload])
+        self.assertEqual(chain(video_size=(640, 480), speed=1.5), ["-vf", "setpts=PTS/1.5," + upload])
+        rotated = chain(video_size=(1280, 720), rotation=90)[1]
+        self.assertTrue(rotated.startswith("transpose=") and rotated.endswith("," + upload))
+        captions = chain(video_size=(640, 480), burn_subs=True, staged=Path("captions.srt"))[1]
+        self.assertTrue(captions.startswith("subtitles=filename=captions.srt") or "subtitles=filename=captions.srt" in captions)
+        self.assertTrue(captions.endswith("," + upload))
+
     def test_a_film_no_encoder_can_read_is_not_held_against_the_chip(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
-            session, popen, wait, error = self.run_start(root, [False, False], exit_code=1)
+            session, popen, wait, error = self.run_start(root, [False, False, False], exit_code=1)
             self.assertIsNotNone(error)
             session, popen, wait, error = self.run_start(root, [True])
             self.assertIn("-hwaccel", popen.call_args_list[0].args[0])
