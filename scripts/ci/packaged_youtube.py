@@ -8,9 +8,12 @@ what a new user does: a plain ``apt install``, open the app, search in Find, pas
 command, setting or other program is used. The app must prepare its own isolated worker, find the
 film, download it through the sandbox and put it in Up Next.
 
-YouTube is replaced by ``fixture_youtube.py`` on this machine. Its address is from the AS112 sink
-range: publicly routable, so the worker's egress policy stays exactly as shipped, and used by
-nobody as a host. The names are pointed at it in /etc/hosts and its throwaway certificate is added
+Then the host sets up BitTorrent, which moves every download to the other launcher, and it all has
+to work again.
+
+YouTube is replaced by ``fixture_youtube.py`` in a network namespace of this machine, behind a
+route, as in ``controlled_swarm.py``. Its address is from the AS112 sink range: publicly routable,
+so the worker's egress policy stays exactly as shipped, and used by nobody as a host. The names are pointed at it in /etc/hosts and its throwaway certificate is added
 to the installed certificate list; both are put back. Real YouTube is never contacted, so this
 proves the packages and not what YouTube answers today.
 
@@ -36,7 +39,8 @@ import fixture_youtube as fixture
 from deb_lifecycle import LifecycleError, require_disposable, run_command
 
 SCHEMA = "smoothcast-packaged-youtube/1"
-ADDRESS = "192.31.196.20"
+ADDRESS, NETNS, LINK = "192.31.196.20", "sc-youtube", "sc-youtube0"
+NEAR, FAR = "10.231.8.1", "10.231.8.2"
 APP = "/usr/bin/smoothcast"
 YTDLP = "/usr/lib/smoothcast/yt-dlp"
 QUICKJS = "/usr/bin/qjs"
@@ -45,6 +49,8 @@ REFUSED = "ubuntu-24.04"
 READY_WAIT, DOWNLOAD_WAIT = 120.0, 180.0
 STEPS = ("plain_install_brings_everything", "ready_without_setup", "search_finds_the_film",
          "pasted_link_reaches_up_next")
+AFTER_TORRENTS = "works_after_bittorrent_setup"
+HELPED = ("ubuntu-26.04",)  # there BitTorrent needs the package's helper, which does not start yt-dlp
 REFUSED_STEPS = ("plain_install_brings_everything", "offers_nothing_that_cannot_work")
 
 
@@ -88,12 +94,17 @@ class Stand:
         for path, copy in self.kept.items():
             shutil.copyfile(path, copy)
         try:
-            command("sudo", "ip", "address", "add", f"{ADDRESS}/32", "dev", "lo")
+            for line in (f"ip netns add {NETNS}", f"ip link add {LINK} type veth peer name {LINK}p",
+                         f"ip link set {LINK}p netns {NETNS}", f"ip address add {NEAR}/30 dev {LINK}",
+                         f"ip link set {LINK} up", f"ip -n {NETNS} address add {FAR}/30 dev {LINK}p",
+                         f"ip -n {NETNS} address add {ADDRESS}/32 dev lo", f"ip -n {NETNS} link set lo up",
+                         f"ip -n {NETNS} link set {LINK}p up", f"ip route add {ADDRESS}/32 via {FAR}"):
+                command("sudo", *line.split())
             self.append(Path("/etc/hosts"), "".join(f"{ADDRESS} {name}\n" for name in fixture.HOSTS))
             self.append(CERTIFICATES, (self.folder / "cert.pem").read_text(encoding="ascii"))
             with (self.folder / "server.log").open("wb") as log:
                 self.process = subprocess.Popen(
-                    ["sudo", sys.executable, str(Path(fixture.__file__)), "--address", ADDRESS,
+                    ["sudo", "ip", "netns", "exec", NETNS, sys.executable, str(Path(fixture.__file__)), "--address", ADDRESS,
                      "--folder", str(self.folder)], stdin=subprocess.DEVNULL, stdout=log, stderr=log)
             need(wait((self.folder / "ready").exists, 15), "the stand-in for YouTube did not start: "
                  + (self.folder / "server.log").read_text(errors="replace")[-600:])
@@ -111,7 +122,8 @@ class Stand:
         if self.process is not None:
             run_command(["sudo", "pkill", "-f", str(Path(fixture.__file__))])
             self.process.wait(15)
-        run_command(["sudo", "ip", "address", "del", f"{ADDRESS}/32", "dev", "lo"])
+        for line in (f"ip link del {LINK}", f"ip netns del {NETNS}"):
+            run_command(["sudo", *line.split()])
         for path, copy in self.kept.items():
             run_command(["sudo", "cp", "--no-preserve=mode,ownership", str(copy), str(path)])
 
@@ -123,8 +135,9 @@ class Stand:
 class Room:
     """The installed app in a profile of its own, started as its launcher starts it."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, torrents: bool = False) -> None:
         import headless_e2e as e2e
+        self.torrents = torrents
         self.e2e, self.sandbox, self.process = e2e, e2e.Sandbox(), None
         self.errors = self.sandbox.root / "service.err"
 
@@ -136,6 +149,10 @@ class Room:
         env = {**self.sandbox.service_env(self.e2e.free_port()), "PATH": "/usr/local/bin:/usr/bin:/bin"}
         del env["SMOOTHCAST_TEST_CONTEXT"], env["SMOOTHCAST_RECEIVER"]  # with the first, nothing prepares itself
         try:
+            if self.torrents:  # what the button in Settings does
+                done = subprocess.run([APP, "--link-check", "--setup-peer"], env=env, cwd=self.sandbox.root, text=True,
+                                      stdin=subprocess.DEVNULL, capture_output=True, timeout=180, check=False)
+                need(done.returncode == 0, f"BitTorrent setup: {done.stdout[-1200:]}")
             with self.errors.open("wb") as log:
                 self.process = subprocess.Popen([APP, "--core"], cwd=self.sandbox.root, env=env,
                                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log,
@@ -165,7 +182,7 @@ class Room:
 class Check:
     def __init__(self, package: Path, target: str, work: Path):
         self.package, self.target, self.work = package, target, work
-        self.steps = REFUSED_STEPS if target == REFUSED else STEPS
+        self.steps = REFUSED_STEPS if target == REFUSED else STEPS if target in HELPED else (*STEPS, AFTER_TORRENTS)
         self.facts: dict[str, object] = {}
 
     def plain_install_brings_everything(self) -> None:
@@ -217,6 +234,13 @@ class Check:
                         str(*films.values())).split()
         need(sorted(kinds) == ["aac", "h264"], f"the film has {kinds}")
         self.facts["film_streams"] = sorted(kinds)
+
+    def works_after_bittorrent_setup(self) -> None:
+        self.room.__exit__()
+        with Room(torrents=True) as self.room:
+            self.ready_without_setup()
+            self.search_finds_the_film()
+            self.pasted_link_reaches_up_next()
 
     def offers_nothing_that_cannot_work(self) -> None:
         state = self.room.client.state()

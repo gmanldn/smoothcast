@@ -134,6 +134,7 @@ jobs:
           /usr/bin/python3 -m venv .cast-venv
           .cast-venv/bin/python -m pip install -e .
           .cast-venv/bin/python scripts/ci/packaged_youtube.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report packaged-youtube.json
+          sudo apt-get purge -y smoothcast  # the next check starts from a new installation too
           .cast-venv/bin/python scripts/ci/deb_link_worker.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report deb-link-worker.json
       # As the release lane does: the container borrows this Ubuntu kernel, and Debian 13 has no such limit.
       - name: Debian
@@ -146,12 +147,17 @@ jobs:
             -e GITHUB_ACTIONS -e RUNNER_ENVIRONMENT -e RUNNER_OS -e SMOOTHCAST_TEST_CONTEXT -e SOURCE_SHA -e TARGET \
             debian:13 bash -euo pipefail -c '
               apt-get update
-              apt-get install -y --no-install-recommends python3 sudo procps openssl iproute2
+              apt-get install -y --no-install-recommends python3 sudo procps openssl iproute2 dnsmasq-base
+              # BitTorrent downloads ask the system resolver, which on a desktop also knows /etc/hosts.
+              dnsmasq --no-resolv --server="$(sed -n "s/^nameserver //p" /etc/resolv.conf | head -n 1)" \
+                --listen-address=127.0.0.1 --bind-interfaces
+              echo "nameserver 127.0.0.1" > /etc/resolv.conf
               useradd --create-home --uid "$(stat -c %u /work)" guest
               echo "guest ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/guest
               test "$(dpkg-deb -f package/*.deb Source-Sha)" = "$SOURCE_SHA"
               as_guest() { sudo -u guest --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS,SMOOTHCAST_TEST_CONTEXT "$@"; }
               as_guest python3 scripts/ci/packaged_youtube.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report packaged-youtube.json
+              apt-get purge -y smoothcast
               as_guest python3 scripts/ci/deb_link_worker.py --package package/*.deb --target "$TARGET" --commit "$SOURCE_SHA" --report deb-link-worker.json'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
