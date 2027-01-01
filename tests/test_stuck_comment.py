@@ -124,6 +124,26 @@ def test_github_reports_the_conflict_of_a_pr_nobody_queued():
     assert GitHub(mergeable="CONFLICTING").look() == ""  # expected noise once the coordinator has it
 
 
+def test_a_conflict_github_is_still_working_out_changes_nothing():
+    hub = GitHub(labels=[], mergeable="CONFLICTING")
+    first = hub.look()
+    for after, state in ((600, "UNKNOWN"), (1200, "CONFLICTING"), (1800, "UNKNOWN")):
+        hub.row["mergeable"] = state
+        assert hub.look(after) == first
+    assert hub.writes() == ["POST"]
+    assert GitHub(labels=[], mergeable="UNKNOWN").look() == ""
+
+
+def test_a_deleted_comment_is_written_again_once():
+    hub = GitHub(labels=[])
+    hub.look()
+    hub.comments.clear()
+    hub.row["isDraft"], hub.broken = True, ("PATCH",)
+    assert hub.look(600) == ""
+    hub.broken = ()
+    assert "still a draft" in hub.look(1200) and len(hub.comments) == 1
+
+
 def test_one_comment_is_edited_when_the_reason_changes_and_never_repeated():
     hub = GitHub(labels=[])
     first = hub.look()
@@ -211,6 +231,10 @@ def test_the_coordinator_writes_the_comment_within_its_own_time_limit(coordinato
     assert "queue it" in hub.comments[0]["body"]
     assert limits and max(limits) <= q.STUCK_COMMENT_BUDGET and q._advisory_deadline.get() is None
     assert json.loads((coordinator / "sc-integration-stuck-comments.json").read_text())["7"]["id"] == 900
+    hub.calls.clear()
+    monkeypatch.setattr(q, "_stuck_due", float("-inf"))
+    assert q.watch_stuck("holder") is True  # the stored record is enough: one list, nothing else
+    assert [args[:2] for args in hub.calls] == [("pr", "list")]
 
 
 @pytest.mark.parametrize("error", [q.Refused("offline"), KeyError("number"), subprocess.TimeoutExpired("gh", 1)])
@@ -221,6 +245,13 @@ def test_no_comment_failure_reaches_the_merge_loop(coordinator, monkeypatch, cap
     assert q.watch_stuck("holder") is True
     assert q._advisory_deadline.get() is None and "stuck PR comments deferred" in capsys.readouterr().out
     assert (coordinator / "sc-integration-stuck.json").is_file()  # the older notice still worked
+
+
+def test_a_broken_helper_cannot_stop_the_coordinator(coordinator, monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "stuck_comment", None)  # importing it now raises ImportError
+    assert q.watch_stuck("holder") is True
+    assert "stuck PR comments deferred: ModuleNotFoundError" in capsys.readouterr().out
+    assert "\nimport stuck_comment" not in Path(q.__file__).read_text(encoding="utf-8")
 
 
 def test_the_coordinator_starts_the_way_its_service_starts_it():

@@ -21,7 +21,6 @@ import uuid
 
 import conflict_resolver
 import dependabot_adopt
-import stuck_comment
 import stuck_prs
 import promotion_boundary
 import visual_approval
@@ -1748,6 +1747,7 @@ def comment_stuck(state):
     deadline = time.monotonic() + STUCK_COMMENT_BUDGET
     token = _advisory_deadline.set(deadline)
     try:
+        import stuck_comment  # here, so that a broken helper cannot stop the coordinator from starting
         stuck_comment.update(
             gh=lambda *args: run("gh", *args), repo=REPO, label=LABEL, conflicts=conflicts_load(),
             approvals=conflicts_load(state.with_name("sc-integration-visual-approval-notices.json")),

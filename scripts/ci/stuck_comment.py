@@ -83,14 +83,15 @@ def _find(gh, repo: str, number: int) -> dict:
 
 
 def _publish(gh, repo: str, number: int, body: str, entry: dict) -> None:
-    if "id" not in entry:
+    if entry.get("id") is None:
         entry.update(_find(gh, repo, number))
-    if "id" not in entry:
+    if entry.get("id") is None:
         made = json.loads(gh("api", "-X", "POST", f"repos/{repo}/issues/{number}/comments", "-f", f"body={body}"))
         entry.update(id=made["id"], body=body)
     elif entry.get("body") != body:
-        gh("api", "-X", "PATCH", f"repos/{repo}/issues/comments/{entry['id']}", "-f", f"body={body}")
-        entry["body"] = body
+        known, entry["id"] = entry["id"], None  # if it was deleted, the next pass searches again
+        gh("api", "-X", "PATCH", f"repos/{repo}/issues/comments/{known}", "-f", f"body={body}")
+        entry.update(id=known, body=body)
 
 
 def update(*, gh, repo: str, label: str, conflicts: dict, approvals: dict, holds: dict, memo: dict,
@@ -110,8 +111,11 @@ def update(*, gh, repo: str, label: str, conflicts: dict, approvals: dict, holds
                 or not stuck_prs._TICKET.match(row["headRefName"])):
             continue
         queued = label in {entry.get("name") for entry in row.get("labels") or []}
+        if not queued and row.get("mergeable") not in ("MERGEABLE", "CONFLICTING"):
+            continue  # GitHub is still working it out after develop moved: keep what is there
         reason = stuck_prs.reason_for(row["number"], row["headRefOid"], conflicts, approvals, holds)
-        key = [row["headRefOid"], queued, bool(row.get("isDraft")), row.get("mergeable") == "CONFLICTING", reason]
+        conflict = not queued and row["mergeable"] == "CONFLICTING"
+        key = [row["headRefOid"], queued, bool(row.get("isDraft")), conflict, reason]
         entry = memo.get(number) if isinstance(memo.get(number), dict) else {}
         if entry.get("key") != key or now - entry["looked"] >= LOOK_AGAIN:
             due.append((entry.get("looked", 0), row["number"], row, queued, reason, key, entry))
