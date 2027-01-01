@@ -4,9 +4,10 @@ param([string]$App, [string]$Msi, [Parameter(Mandatory)][string]$Hostile)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'only on a hosted worker' }
 $public = $env:PUBLIC_ADDRESS
+$name = 'Zoë Ünï'  # like the MSI check: a space and letters outside ASCII in every path
 $password = ConvertTo-SecureString ([guid]::NewGuid().ToString() + 'aA1!') -AsPlainText -Force
-New-LocalUser sc-plain -Password $password | Out-Null
-Add-LocalGroupMember -SID S-1-5-32-545 -Member sc-plain
+New-LocalUser $name -Password $password | Out-Null
+Add-LocalGroupMember -SID S-1-5-32-545 -Member $name
 New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress $public -PrefixLength 32 -PolicyStore ActiveStore | Out-Null
 $lan = (Get-NetIPConfiguration | Where-Object IPv4DefaultGateway | Select-Object -First 1).IPv4Address.IPAddress
 Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`n$public open.sc-fixture.test`n$public mixed.sc-fixture.test`n$lan mixed.sc-fixture.test`n$lan private.sc-fixture.test"
@@ -19,7 +20,7 @@ $python = (Get-Command python).Source
 $install = 'C:\sc-app'
 $youtube = ''
 if ($Msi) {
-  $install = 'C:\Users\sc-plain\AppData\Local\Programs\smoothcast'
+  $install = "C:\Users\$name\AppData\Local\Programs\smoothcast"
   Copy-Item $Msi C:\sc-src\package.msi
   # Windows Server allows no package of an ordinary user; Windows 10 and 11 do.
   New-Item -Force HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer | Out-Null
@@ -38,24 +39,24 @@ if ($Msi) {
   $youtube = @"
 `$p = Start-Process msiexec.exe -ArgumentList '/i', 'C:\sc-src\package.msi', '/qn', '/norestart', '/L*v', 'C:\sc-out\install.log' -Wait -PassThru
 if (`$p.ExitCode) { "msiexec `$(`$p.ExitCode)"; Get-Content C:\sc-out\install.log -Tail 40; exit 1 }
-& '$python' C:\sc-src\scripts\ci\packaged_youtube_windows.py --app $install --fixture C:\sc-fixture --report C:\sc-out\youtube.json
+& '$python' C:\sc-src\scripts\ci\packaged_youtube_windows.py --app '$install' --fixture C:\sc-fixture --report C:\sc-out\youtube.json
 Set-Content C:\sc-out\youtube.txt `$LASTEXITCODE
 New-Item C:\sc-fixture\stop | Out-Null
 Start-Sleep 5
 "@
 } else { Copy-Item -Recurse "$App\*" C:\sc-app }
-foreach ($folder in 'C:\sc-out', 'C:\sc-shared', 'C:\sc-app', 'C:\sc-fixture') { icacls $folder /grant 'sc-plain:(OI)(CI)F' /T /Q | Out-Null }
-icacls C:\sc-app /setowner sc-plain /T /Q | Out-Null
+foreach ($folder in 'C:\sc-out', 'C:\sc-shared', 'C:\sc-app', 'C:\sc-fixture') { icacls $folder /grant "${name}:(OI)(CI)F" /T /Q | Out-Null }
+icacls C:\sc-app /setowner $name /T /Q | Out-Null
 $command = @"
 `$env:SC_DISPOSABLE = '1'
-`$env:USERPROFILE = 'C:\Users\sc-plain'; `$env:LOCALAPPDATA = "`$env:USERPROFILE\AppData\Local"; `$env:APPDATA = "`$env:USERPROFILE\AppData\Roaming"
+`$env:USERPROFILE = 'C:\Users\$name'; `$env:LOCALAPPDATA = "`$env:USERPROFILE\AppData\Local"; `$env:APPDATA = "`$env:USERPROFILE\AppData\Roaming"
 `$env:TEMP = "`$env:LOCALAPPDATA\Temp"; `$env:TMP = `$env:TEMP; New-Item -ItemType Directory -Force `$env:TEMP | Out-Null
 $youtube
-& '$python' C:\sc-src\scripts\ci\windows_link_check.py --app $install --hostile C:\sc-src\hostile --public $public --report C:\sc-out\report.json
+& '$python' C:\sc-src\scripts\ci\windows_link_check.py --app '$install' --hostile C:\sc-src\hostile --public $public --report C:\sc-out\report.json
 Set-Content C:\sc-out\code.txt `$LASTEXITCODE
 "@
 Set-Content C:\sc-src\run.ps1 $command
-$user = New-Object System.Management.Automation.PSCredential('sc-plain', $password)
+$user = New-Object System.Management.Automation.PSCredential(".\$name", $password)
 $run = Start-Process pwsh -ArgumentList '-NoProfile', '-File', 'C:\sc-src\run.ps1' -Credential $user -LoadUserProfile -WorkingDirectory C:\sc-out -RedirectStandardOutput C:\sc-out\out.txt -RedirectStandardError C:\sc-out\err.txt -PassThru
 for ($i = 0; $i -lt 1500 -and -not $run.HasExited; $i++) {
   Start-Sleep 1

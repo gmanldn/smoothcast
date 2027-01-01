@@ -26,8 +26,8 @@ import headless_e2e as e2e
 import packaged_youtube
 from packaged_youtube import need, wait
 
-STEPS = ("plain_install_brings_everything", "ready_without_setup", "search_finds_the_film", "pasted_link_reaches_up_next",
-         "cancel_ends_everything", "magnets_are_not_offered")
+STEPS = ("plain_install_brings_everything", "ready_without_setup", "search_finds_the_film", "cancel_ends_everything",
+         "pasted_link_reaches_up_next", "magnets_are_not_offered")
 
 
 class Room(packaged_youtube.Room):
@@ -95,7 +95,7 @@ class Check(packaged_youtube.Check):
         """Cancel a real download while the stand-in holds its answer back."""
         (self.fixture / "hold").write_text("1", encoding="ascii")
         try:
-            job = self.room.post("/api/link-jobs", {"url": f"https://www.youtube.com/watch?v={fixture.VIDEO}&t=3",
+            job = self.room.post("/api/link-jobs", {"url": f"https://www.youtube.com/watch?v={fixture.VIDEO}",
                                                     "request_id": "packaged-youtube-cancel"})["id"]
             need(wait(lambda: "yt-dlp.exe" in self.images(), 60), f"no download ran: {self.room.client.state().get('link_jobs')}")
             self.room.post("/api/link-jobs/cancel", {"id": job})
