@@ -539,11 +539,13 @@ class ScreenRegistry:
                     screen.conversion, screen.broke_off = ticket, None
         return ticket
 
-    def broke(self, conversion: object) -> None:
+    def broke(self, conversion: object, length: float = 0.0) -> None:
+        """The conversion broke off. *length* of the film, for when nobody has told it yet."""
         with self._lock:
             for screen in self._screens.values():
                 if screen.conversion is conversion:
                     screen.broke_off = conversion
+                    screen.duration = screen.duration or length
 
     # -- app side ------------------------------------------------------------
     def take(self, screen_id: str) -> list[dict]:

@@ -29,6 +29,15 @@ def prepare_stream(handler) -> None:
     handler.close_connection = True
 
 
+def _length(path: str) -> float:
+    import media_index  # first use: keep it off the start-up import path
+    try:
+        found = media_index.run_probe(path)
+    except (OSError, ValueError, RuntimeError):
+        return 0.0
+    return found.duration if found is not None else 0.0
+
+
 def send(handler, item: str, info: dict, query: dict, local: bool, head: bool) -> None:
     path = info["path"]
     suffix = portal_media.safe_suffix(path)
@@ -55,7 +64,7 @@ def send(handler, item: str, info: dict, query: dict, local: bool, head: bool) -
             screens, viewer = handler.server.screens, handler.server._session_key(handler._cookie_token() or "")
             conversion = None if head else screens.converting(viewer, item)
             if portal_media.serve_transcode(handler, path, kind, start, mime, write_headers=write_headers, head=head):
-                screens.broke(conversion)
+                screens.broke(conversion, _length(path))    # the viewer's connection closes only after this
             return
         mime = portal_screens.direct_mime(suffix)
         if not mime:
