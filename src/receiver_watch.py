@@ -152,6 +152,12 @@ class ReceiverWatch(HeldEndMixin):
     def item(self) -> str | None:
         return self._item
 
+    @property
+    def playing_ours(self) -> bool:
+        """Our exact stream was last reported playing or buffering."""
+        return (self._item is not None and self._require_content and bool(self._ours)
+                and self._last is not None and self._last[0] in ("PLAYING", "BUFFERING"))
+
     def arm(self, item: str, *, generation: int | None = None,
             require_content_identity: bool = False) -> None:
         """Watch the exact LOAD generation, not just the media path."""
