@@ -9,12 +9,12 @@ from typing import Any
 from cast_subtitle_beside import file_label
 import closed_captions
 import streamer
-import subtitle_open
+import subtitle_opened_files
 
 SIDECAR = 4096  # picker index of the sidecar file; embedded tracks keep their own index
 OFF = 8191      # picker index of "Subtitles off"
 GENERATED = 8190  # picker index of speech-recognised captions, offered only on request (#8530)
-OPENED = subtitle_open.PICKER_INDEX  # picker index of a file opened from the room page (#8528)
+OPENED = subtitle_opened_files.PICKER_INDEX  # picker index of a file opened from the room page (#8528)
 HIDDEN = 7000         # and up: closed captions inside the picture, by service
 KEPT = "kept"         # the film goes on as it is, for now or for good
 PICTURE_FILE = "a file of subtitle pictures can be shown in the browser, not on this TV"
