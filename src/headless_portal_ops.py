@@ -21,6 +21,7 @@ import portal_host_receivers
 import portal_sender_http
 import portal_transcript
 import settings_catalog
+import task_runtime
 from cast_portal_queue import PortalQueueController
 from portal_errors import PortalRequestError
 from settings import RoomSettings
@@ -182,6 +183,9 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
             values = portal_host_ops.settings_update(self.cfg, payload, save=self._save)
             if payload.get("key") in ("keep_transcripts", "transcribe_unasked"):  # no project changes these
                 portal_transcript.watch(self)
+            if payload.get("key") == "tv_apps" and self._follow_tv_apps is not None:
+                runtime = task_runtime.shared()     # it opens a port and a database: not on this thread
+                runtime.submit("disk", runtime.scope(), lambda _scope: self._follow_tv_apps())
             self.owner.audio_settings_changed()
             # Other open pages learn of a sound change now (#10336). Any other save is not announced:
             # an early status would tell guests that the host had just changed something.

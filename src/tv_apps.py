@@ -5,6 +5,7 @@ uses. Off unless the host turns it on. Every route module exposes ``register(rou
 """
 from __future__ import annotations
 
+import errno
 import functools
 import secrets
 import sqlite3
@@ -21,6 +22,11 @@ import tv_apps_http
 import tv_apps_store
 
 DEFAULT_PORT = 8096                             # what every Jellyfin app tries first
+IN_USE = ("Jellyfin apps cannot use this room: another program on the SmoothCast computer, often a Jellyfin "
+          "server, already uses port {}. Stop that program, then switch Answer Jellyfin apps on TVs off and "
+          "on again in Settings.")
+NOT_STARTED = ("Jellyfin apps cannot use this room: it could not start answering them. Switch Answer Jellyfin "
+               "apps on TVs off and on again in Settings.")
 
 
 def router() -> tv_apps_http.Router:
@@ -49,6 +55,7 @@ class TvApps:
         self.server_id = self.store.meta("server_id", lambda: secrets.token_hex(16))
         self.auth = tv_apps_auth.Auth(self.store, check_pin, pin_required)
         self.room_name = room_name
+        self._indexer = indexer
         self.library = tv_apps_library.Library(indexer)
         self.playback = tv_apps_playback.Playback(self)
         self.sessions = tv_apps_sessions.Sessions(self)
@@ -71,6 +78,11 @@ class TvApps:
             raise RuntimeError("task runtime is shut down; TV apps not started")
         import tv_apps_discovery
         self.discovery = tv_apps_discovery.start(self)
+
+    def empty(self) -> bool:
+        """Whether the host shares no folder yet, so that an app has nothing to show."""
+        indexer = self._indexer()
+        return indexer is None or not indexer.shared_roots()
 
     def address_for(self, peer: str) -> str | None:
         import tv_apps_discovery
@@ -95,18 +107,20 @@ def attach(hosted: Any, env: Mapping[str, str]) -> TvApps | None:
     A busy port or an unreadable database must never stop the room: it is logged, and None returned.
     """
     room = hosted.server
-    port = env.get("SMOOTHCAST_TV_APPS_PORT", "").strip()
+    asked = env.get("SMOOTHCAST_TV_APPS_PORT", "").strip()
+    port = int(asked) if asked.isdigit() else DEFAULT_PORT
     try:
-        service = TvApps((str(room.server_address[0]), int(port) if port.isdigit() else DEFAULT_PORT),
+        service = TvApps((str(room.server_address[0]), port),
                          paths.state_dir(), lambda: getattr(hosted.host, "_library_indexer", None),
                          check_pin=room.pin_allowed, pin_required=lambda: room.pin_required,
                          room_name=lambda: settings.RoomSettings.from_config(hosted.host.cfg).name)
         service.start()
         import tv_apps_room
         service.room = tv_apps_room.RoomApps(service, room)
-        room.tv_apps = service                   # where the room's own pages find it; None while off
+        room.tv_apps, room.tv_apps_trouble = service, ""        # where the room's own pages find it; None while off
         return service
-    except (OSError, RuntimeError, sqlite3.Error):
+    except (OSError, RuntimeError, sqlite3.Error) as exc:
+        room.tv_apps_trouble = IN_USE.format(port) if getattr(exc, "errno", None) == errno.EADDRINUSE else NOT_STARTED
         error_log.log(error_log.site_tag("other") + "TV apps could not start; the room is unaffected",
                       exc_info=True, code="runtime.background_job_failed")
         return None

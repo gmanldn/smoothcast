@@ -589,9 +589,10 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "tv_apps": {
         "group": "Shared room",
         "title": "Answer Jellyfin apps on TVs",
-        "description": "Jellyfin apps on this network can sign in, browse your shared library folders and play from them.",
+        "description": "Jellyfin apps on this network can sign in, browse your shared library folders and play from them. "
+                       "Once it is on, the Mesh tab shows what to do on the TV, under Screens.",
         "kind": "boolean", "default": False,
-        "apply_timing": "Applies after a room restart.",
+        "apply_timing": "Applies within a few seconds.",
     },
     "portal_https": {
         "group": "Shared room",
