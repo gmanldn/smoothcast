@@ -15,7 +15,7 @@ from tests.test_swarm_cases import proved
 
 ROOT = Path(__file__).resolve().parents[1]
 GOOD = {"isolation_verified": True, "isolation_checks": {"loopback_denied": "pass", "peer_namespace_distinct": "pass"},
-        "engines_via_launcher": dict.fromkeys(("aria2c", "curl", "ffprobe"), "executable"),
+        "engines_via_launcher": dict.fromkeys(("aria2c", "curl", "ffprobe", "yt-dlp"), "executable"),
         "setup_launcher": "/home/x/link-sandbox"}
 
 
@@ -277,6 +277,7 @@ def test_the_check_looks_for_the_files_the_app_really_writes(monkeypatch):
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)  # as in the check's own environment
     names = {link_provision.wrapper_path().name, link_sandbox_probe.cache_path().name}
     assert names == set(worker.LAUNCHER_FILES)
+    monkeypatch.setattr(paths.sys, "platform", "linux")  # the check runs on Ubuntu and Debian only
     assert paths.config_dir(Path("/home/x")).is_relative_to("/home/x/.config")
 
 
@@ -332,6 +333,20 @@ def test_missing_launcher_is_not_qualification(tmp_path):
         check.http_worker_qualified()
 
 
+def test_the_packages_own_ytdlp_must_run_through_both_launchers(tmp_path):
+    check, calls = fake(tmp_path)
+    check.http_worker_qualified()
+    check.peer_worker_qualified()
+    assert sum("/usr/lib/smoothcast/yt-dlp" in call for call in calls) == 2
+    assert not any("/usr/bin/yt-dlp" in call for call in calls)
+    engines = {**GOOD["engines_via_launcher"], "yt-dlp": "launcher_refused"}
+    (tmp_path / "other").mkdir()
+    check, _ = fake(tmp_path / "other", qualified={**GOOD, "engines_via_launcher": engines})
+    for step in (check.http_worker_qualified, check.peer_worker_qualified):
+        with pytest.raises(worker.LifecycleError, match="yt-dlp"):
+            step()
+
+
 @pytest.mark.parametrize("payload", ["[]", "null", "42"])
 def test_non_object_setup_receipt_is_rejected(tmp_path, payload):
     check, _ = fake(tmp_path)
@@ -345,7 +360,7 @@ YTDLP_ONLY = {"tools": {"aria2c": "executable", "curl": "executable", "ffprobe":
 
 
 def test_search_worker_qualifies_when_only_the_unpackaged_ytdlp_is_missing(tmp_path):
-    """Exactly what Debian 13 and Ubuntu 26.04 reported in the builds this check refused (#10659)."""
+    """What the packages reported while they left yt-dlp out (#10659). They carry it now, so it is refused (#10696)."""
     check, _ = fake(tmp_path)
     original = check.run
 
@@ -355,7 +370,8 @@ def test_search_worker_qualifies_when_only_the_unpackaged_ytdlp_is_missing(tmp_p
         return original(args, env=env)
 
     check.run = run
-    check.http_worker_qualified()
+    with pytest.raises(worker.LifecycleError, match="setup exit 1"):
+        check.http_worker_qualified()
     assert check.reports["--setup-http"]["exit"] == 1  # recorded as it was, not tidied up
     with pytest.raises(worker.LifecycleError, match="setup exit 1"):
         check.qualified("--setup-peer", ("aria2c", "curl", "ffprobe"))

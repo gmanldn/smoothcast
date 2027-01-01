@@ -226,12 +226,14 @@ CSS += r"""
 #queuePanel #linkAcquisition #linkForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-sm);align-items:center;margin:0}
 #queuePanel #linkAcquisition #linkForm>#linkInput{grid-column:1;width:100%;min-width:0;min-height:56px;margin:0;border:2px solid var(--info);border-radius:var(--sc-radius-sm);background:var(--card);color:var(--text);font-size:1.1rem}
 #queuePanel #linkAcquisition #linkForm>#linkSubmit{grid-column:2;width:auto;min-width:88px;min-height:56px;margin:0}
+/* Add keeps its bright paint while the box is empty: it marks where to start. */
+#dashboard #queuePanel #linkAcquisition #linkForm>#linkSubmit:disabled{background:linear-gradient(135deg,var(--entry-fill),var(--entry-fill-end));color:var(--entry-text);box-shadow:0 0 0 1px color-mix(in srgb,var(--button-glow) 45%,transparent),0 0 14px 1px color-mix(in srgb,var(--button-glow) 55%,transparent)}
+@media(prefers-contrast:more),(forced-colors:active),(prefers-reduced-transparency:reduce){#dashboard #queuePanel #linkAcquisition #linkForm>#linkSubmit:disabled{background:var(--entry-fill);box-shadow:none}}
 #queuePanel #linkAcquisition :is(#linkPermission,#linkAvailability,#linkFeedback){margin-top:var(--sc-space-sm)}
 #queuePanel #linkAcquisition #linkFeedback:empty{display:none}
 #queuePanel #linkAcquisition #linkFeedback{font-weight:650;color:var(--text)}
-#dashboard #queuePanel #queueAddToolbar#queueAddToolbar .queue-add-links>:is(button,a)[data-entry-action]{background:var(--card);color:var(--text);border:2px solid var(--border);box-shadow:none;text-shadow:none}
-#dashboard #queuePanel #queueAddToolbar#queueAddToolbar .queue-add-links>:is(button,a)[data-entry-action]:is(:disabled,[aria-disabled="true"]){background:transparent;color:var(--muted);border-style:dashed}
-#dashboard #queuePanel #queueAddToolbar#queueAddToolbar .queue-add-links>:is(button,a)[data-entry-action]:is(:hover,:focus-visible){border-color:var(--info)}
+#dashboard #queuePanel #queueAddToolbar#queueAddToolbar .queue-add-links>:is(button,a)[data-entry-action]:not(:disabled,[aria-disabled="true"]){background:var(--card);color:var(--text);border:2px solid var(--border);box-shadow:none;text-shadow:none}
+#dashboard #queuePanel #queueAddToolbar#queueAddToolbar .queue-add-links>:is(button,a)[data-entry-action]:not(:disabled,[aria-disabled="true"]):is(:hover,:focus-visible){border-color:var(--info)}
 #pasteNotice{position:fixed;left:50%;bottom:calc(var(--sc-space-lg) + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:45;box-sizing:border-box;width:max-content;max-width:min(calc(100vw - 2*var(--sc-space-md)),40rem);padding:var(--sc-space-sm) var(--sc-space-md);border:2px solid var(--accent);border-radius:var(--r-md);background:var(--card);color:var(--text);font-weight:650;overflow-wrap:anywhere;box-shadow:0 8px 28px rgb(0 0 0/.3)}
 #pasteNotice[hidden]{display:none}
 #pasteNotice[data-tone="error"]{border-color:var(--danger)}

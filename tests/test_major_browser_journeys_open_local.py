@@ -510,11 +510,9 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                 assert all(style == first for style in result["styles"]), result
                 assert first[0] == "none" and first[3] == "2px" and first[5] == "none"
                 assert all(height >= 44 for height in result["heights"])
-                assert result["wasDisabled"], result
-                assert result["disabledAppearance"] == ["none", "1", "rgba(0, 0, 0, 0)", "none"]
-                resting_glow = next(control["disabled"][3] for control in result["category"]
-                                    if control["selector"] == "#seekBackTen")
-                assert _blue_glow(resting_glow), result
+                resting_glow = result["disabledAppearance"][0]
+                assert result["wasDisabled"] and _blue_glow(resting_glow), result
+                assert result["disabledAppearance"][1:] == ["1", "rgb(40, 93, 140)", "none"]
                 disabled_blue = ["none", "rgb(40, 93, 140)", "rgb(244, 247, 251)", resting_glow, "1", "12px"]
                 quiet = {"#uploadCastNow", "#openLocalNow", "#homeChooseScreen", "#homeAddToggle", "#identifyExternal"}
                 assert len(result["category"]) == 14
@@ -525,8 +523,9 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                     paint = control["enabled"]
                     if control["selector"] in quiet:
                         assert paint[0] == "none" and paint[3:] == ["none", "1", "12px"], control
-                        if control["disabled"] is not None:    # off must never look the same as on
-                            assert control["disabled"][1] != paint[1] and control["disabled"][2] != paint[2], control
+                        assert paint[1] not in ("rgba(0, 0, 0, 0)", disabled_blue[1]), control
+                        if control["disabled"] is not None:    # greyed out looks like every other button
+                            assert control["disabled"] == disabled_blue, control
                         assert control["restored"] == paint, control
                         continue
                     assert "linear-gradient(135deg" in paint[0], control
@@ -543,8 +542,8 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
             assert page.locator("#openLocalNow").evaluate("(el) => getComputedStyle(el).boxShadow") == "none"
             page.emulate_media(forced_colors="none")
             greyed = page.locator("#openLocalNow").evaluate(
-                "(el) => {const on=getComputedStyle(el).color;el.disabled=true;return [on,getComputedStyle(el).color]}")
-            assert greyed[0] != greyed[1], greyed
+                "(el) => {el.disabled=true;return getComputedStyle(el).boxShadow}")
+            assert _blue_glow(greyed), greyed
             page.locator("#openLocalNow").evaluate("(el) => {el.disabled=false}")
             page.locator("#uploadCastNow").focus()
             page.keyboard.press("Tab")
