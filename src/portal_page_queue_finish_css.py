@@ -232,9 +232,8 @@ CSS += r"""
 #queuePanel #linkAcquisition :is(#linkPermission,#linkAvailability,#linkFeedback){margin-top:var(--sc-space-sm)}
 #queuePanel #linkAcquisition #linkFeedback:empty{display:none}
 #queuePanel #linkAcquisition #linkFeedback{font-weight:650;color:var(--text)}
-#dashboard #queuePanel #queueAddToolbar#queueAddToolbar .queue-add-links>:is(button,a)[data-entry-action]{background:var(--card);color:var(--text);border:2px solid var(--border);box-shadow:none;text-shadow:none}
-#dashboard #queuePanel #queueAddToolbar#queueAddToolbar .queue-add-links>:is(button,a)[data-entry-action]:is(:disabled,[aria-disabled="true"]){background:transparent;color:var(--muted);border-style:dashed}
-#dashboard #queuePanel #queueAddToolbar#queueAddToolbar .queue-add-links>:is(button,a)[data-entry-action]:is(:hover,:focus-visible){border-color:var(--info)}
+#dashboard #queuePanel #queueAddToolbar#queueAddToolbar .queue-add-links>:is(button,a)[data-entry-action]:not(:disabled,[aria-disabled="true"]){background:var(--card);color:var(--text);border:2px solid var(--border);box-shadow:none;text-shadow:none}
+#dashboard #queuePanel #queueAddToolbar#queueAddToolbar .queue-add-links>:is(button,a)[data-entry-action]:not(:disabled,[aria-disabled="true"]):is(:hover,:focus-visible){border-color:var(--info)}
 #pasteNotice{position:fixed;left:50%;bottom:calc(var(--sc-space-lg) + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:45;box-sizing:border-box;width:max-content;max-width:min(calc(100vw - 2*var(--sc-space-md)),40rem);padding:var(--sc-space-sm) var(--sc-space-md);border:2px solid var(--accent);border-radius:var(--r-md);background:var(--card);color:var(--text);font-weight:650;overflow-wrap:anywhere;box-shadow:0 8px 28px rgb(0 0 0/.3)}
 #pasteNotice[hidden]{display:none}
 #pasteNotice[data-tone="error"]{border-color:var(--danger)}

@@ -1165,13 +1165,16 @@ def test_external_id_paint_follows_real_status_reconciliation(external_page, sch
                 const s = getComputedStyle(el);
                 return [s.backgroundImage,s.backgroundColor,s.color,s.boxShadow,s.opacity,s.borderRadius,s.borderTopStyle];
             }""")
-            # Quiet since #10652 (owner, 1 January 2027): flat in both states, and off still looks off.
-            assert paint[0] == "none" and paint[3] == "none", (scheme, width, available, paint)
             assert paint[4:6] == ["1", "12px"], (scheme, width, available, paint)
-            assert paint[6] == ("solid" if available else "dashed"), (scheme, width, available, paint)
-            assert (paint[1] == "rgba(0, 0, 0, 0)") is not available, (scheme, width, available, paint)
+            if available:  # quiet since #10652 (owner, 1 January 2027): flat, with a solid outline
+                assert paint[0] == "none" and paint[3] == "none", paint
+                assert paint[1] != "rgba(0, 0, 0, 0)" and paint[6] == "solid", paint
+            else:
+                # Greyed out keeps the fill flat but still carries the shared resting glow (#9978).
+                assert paint[:3] == ["none", "rgb(40, 93, 140)", "rgb(244, 247, 251)"], paint
+                assert _resting_glow(paint[3]), paint
             seen[available] = paint
-        assert seen[True][2] != seen[False][2], (scheme, width, seen)   # the label greys out too
+        assert seen[True][1:3] != seen[False][1:3], (scheme, width, seen)
     assert room.actions == [], "observing status must not control playback"
 
 
@@ -1185,9 +1188,6 @@ def test_live_button_palette_refreshes_across_two_css_only_generations(external_
     page.evaluate("refresh()")
     identify = page.locator("#identifyExternal")
     expect(identify).to_be_disabled()
-    # The shared greyed-out colour; "ID Stream" has its own quiet look since #10652.
-    greyed = page.locator("#seekBackTen")
-    expect(greyed).to_be_disabled()
     page.evaluate("location.hash = '#homePanel'")
     template = portal._page_template()
     original_build = portal.page_build()
@@ -1223,10 +1223,10 @@ def test_live_button_palette_refreshes_across_two_css_only_generations(external_
         expect(page.locator("#updateNotice")).to_be_hidden()
         assert page.url.endswith("#homePanel")
         assert page.evaluate("PAGE_PANES") == initial_panes
-        assert greyed.evaluate("el => getComputedStyle(el).backgroundColor") == colour
-        assert _resting_glow(greyed.evaluate("el => getComputedStyle(el).boxShadow"))
+        assert identify.evaluate("el => getComputedStyle(el).backgroundColor") == colour
+        assert _resting_glow(identify.evaluate("el => getComputedStyle(el).boxShadow"))
 
-    assert greyed.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(40, 93, 140)"
+    assert identify.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(40, 93, 140)"
     try:
         with monkeypatch.context() as patch:
             patch.setattr(portal, "_HTML_BUILT", altered)

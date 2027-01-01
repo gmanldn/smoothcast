@@ -288,9 +288,8 @@ html[data-sc-reduce-motion] #scBoot>strong{animation:none;background:none;-webki
 @media(max-width:760px){#dashboard #homePanel #playback #liveLinkForm :is(#liveLinkInput,#liveLinkGo){min-height:48px}
 #dashboard #homePanel>.room-heading>.home-lead{flex:1 1 5rem;min-width:0;margin:0;font-size:.75rem;line-height:1.3;text-align:end}#dashboard #homePanel>.room-heading>.home-lead a{display:inline-block;min-height:0;padding:15px 0;margin:-15px 0}}
 @media(max-width:360px){#dashboard #homePanel #playback #liveLinkForm :is(#liveLinkInput,#liveLinkGo){min-height:44px}#dashboard #homePanel>.room-heading>.home-lead{line-height:1.2}}
-#dashboard #homePanel #playback #quickCastCard#quickCastCard>.actions>:is(button,a)[data-entry-action]{background:var(--card);color:var(--text);border:2px solid var(--border);box-shadow:none;text-shadow:none}
-#dashboard #homePanel #playback #quickCastCard#quickCastCard>.actions>:is(button,a)[data-entry-action]:is(:disabled,[aria-disabled="true"]){background:transparent;color:var(--muted);border-style:dashed}
-#dashboard #homePanel #playback #quickCastCard#quickCastCard>.actions>:is(button,a)[data-entry-action]:is(:hover,:focus-visible){border-color:var(--info)}
+#dashboard #homePanel #playback #quickCastCard#quickCastCard>.actions>:is(button,a)[data-entry-action]:not(:disabled,[aria-disabled="true"]){background:var(--card);color:var(--text);border:2px solid var(--border);box-shadow:none;text-shadow:none}
+#dashboard #homePanel #playback #quickCastCard#quickCastCard>.actions>:is(button,a)[data-entry-action]:not(:disabled,[aria-disabled="true"]):is(:hover,:focus-visible){border-color:var(--info)}
 
 #playback .np-control-deck .np-move{display:grid;gap:6px;min-width:0}#playback .np-control-deck .np-skip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sc-space-sm);margin:0}
 #dashboard #homePanel #playback .np-skip button{min-width:0;min-height:44px;margin:0}
