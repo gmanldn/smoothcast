@@ -84,11 +84,11 @@ def test_a_conversion_that_broke_off_is_told_from_one_that_is_done(room, monkeyp
     browser, _said = room.watch()
     browser.settimeout(20)
     assert browser.recv(4) == b"film" and browser.recv(4) == b""
-    assert until(lambda: room.answers == [broke_off])
+    assert until(lambda: [bool(rest) for rest in room.answers] == [broke_off])
 
 
 def test_a_viewer_who_left_is_not_a_conversion_that_broke_off(room):
     browser, _said = room.watch()
     assert browser.recv(4) == b"film"
     browser.close()
-    assert until(lambda: room.answers == [False])
+    assert until(lambda: room.answers == [0])

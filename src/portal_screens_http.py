@@ -281,7 +281,7 @@ def _report(handler, screen_id: str) -> None:
     item = result["advance"]
     if item:
         _advance(handler, screen_id, item, result["play_seq"])
-    handler._send(200, {"ok": True, "play_seq": result["play_seq"], **({"again": True} if result["again"] else {})})
+    handler._send(200, {"ok": True, **{name: result[name] for name in ("play_seq", "again", "lost")}})
 
 
 def _queue_rows(handler) -> list[dict]:
@@ -438,8 +438,8 @@ def _play(handler, screen_id: str, item: str, *, follow: bool, start: float = 0.
     duration = row.get("duration") or duration
     return _order(
         handler, screen_id, "play", command_id=command_id, item=item, title=title,
-        duration=duration if isinstance(duration, (int, float)) else 0.0,
-        suffix=portal_media.safe_suffix(info["path"]), follow=follow, start=start,
+        duration=(duration if isinstance(duration, (int, float)) else 0.0) or portal_media.of_server(handler, info["path"], "length"),
+        suffix=portal_media.safe_suffix(info["path"]), follow=follow, start=start or portal_media.of_server(handler, info["path"], "begin"),
         expected_play_seq=expected_play_seq, media=media)
 
 

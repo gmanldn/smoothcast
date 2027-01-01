@@ -281,7 +281,7 @@ def test_a_film_whose_conversion_broke_off_goes_on_and_says_so_when_it_cannot():
 
     harness = _player() + r"""
 let whole=false;
-api=async(method,path,body)=>{reports.push(body);return body.state==="ended"&&!whole?{ok:true,again:true}:{ok:true}};
+api=async(method,path,body)=>{reports.push(body);return body.state==="ended"&&!whole?{ok:true,again:4}:{ok:true}};
 const end=async()=>{video.ended=true;emit("ended");await drain()};
 video.load=function(){this.currentTime=0;this.error=null;this.ended=false;loads.push(this.src)};
 const refused=()=>{video.error={code:4};emit("error");emit("pause")};     // in this order, as Chromium does

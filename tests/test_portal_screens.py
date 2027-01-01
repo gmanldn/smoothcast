@@ -461,7 +461,7 @@ def broken_off(registry, screen, *, at, length):
 def test_a_conversion_that_broke_off_is_not_the_end_of_the_film(registry):
     screen = make(registry)
     play(registry, screen, item="one", follow=True)
-    registry.broke(registry.converting("k1", "one"))
+    registry.broke(registry.converting("k1", "one"), 4.0)
     reply = broken_off(registry, screen, at=26.9, length=600)
     assert reply["again"] and reply["advance"] == "" and registry.snapshot()[0]["state"] == "buffering"
     assert broken_off(registry, screen, at=26.9, length=0)["again"]         # also when the length is not known
@@ -473,14 +473,14 @@ def test_a_conversion_that_broke_off_is_not_the_end_of_the_film(registry):
 def test_a_conversion_that_breaks_in_the_last_seconds_has_ended(registry):
     screen = make(registry)
     play(registry, screen, item="one", follow=True)
-    registry.broke(registry.converting("k1", "one"))
+    registry.broke(registry.converting("k1", "one"), 4.0)
     assert broken_off(registry, screen, at=598, length=600)["advance"] == "one"
 
 
 def test_the_last_seconds_are_known_from_the_file_when_nobody_told_the_length(registry):
     screen = make(registry)
-    play(registry, screen, item="one", follow=True)
-    registry.broke(registry.converting("k1", "one"), 34.0)
+    registry.command(screen.id, "play", item="one", title="Film", duration=0.0, suffix=".mp4", follow=True)
+    registry.broke(registry.converting("k1", "one"), 4.0, 34.0)
     assert broken_off(registry, screen, at=12, length=0)["again"]
     assert broken_off(registry, screen, at=32, length=0)["advance"] == "one"
 
@@ -490,7 +490,7 @@ def test_an_older_conversion_that_breaks_off_says_nothing_about_the_film(registr
     play(registry, screen, item="one", follow=True)
     left_behind = registry.converting("k1", "one")                          # the browser asked again since
     registry.converting("k1", "one")
-    registry.broke(left_behind)
+    registry.broke(left_behind, 4.0)
     assert broken_off(registry, screen, at=300, length=600)["advance"] == "one"
 
 

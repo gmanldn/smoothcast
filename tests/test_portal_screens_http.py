@@ -516,11 +516,11 @@ def test_the_queue_does_not_move_on_when_a_conversion_breaks_off(rig, monkeypatc
     rig.json("POST", url + "/command", {"action": "play", "item": first, "follow": True}, cookie=cookie, csrf=csrf)
     assert rig.request("GET", f"/api/media/{first}?mode=transcode&start=0", cookie=cookie)[1] == b"film"
     ended = {"state": "ended", "play_seq": 1, "position": 3.0}
-    assert rig.json("POST", url + "/report", ended, cookie=cookie, csrf=csrf)[1]["again"] is True
+    assert rig.json("POST", url + "/report", ended, cookie=cookie, csrf=csrf)[1]["again"] == 4
     assert rig.json("GET", url + "/poll?since=1", cookie=cookie)[1]["orders"] == []
     program.write_text(program.read_text().replace("SystemExit(1)", "SystemExit(0)"))
     assert rig.request("GET", f"/api/media/{first}?mode=transcode&start=3", cookie=cookie)[1] == b"film"
-    assert "again" not in rig.json("POST", url + "/report", ended, cookie=cookie, csrf=csrf)[1]
+    assert rig.json("POST", url + "/report", ended, cookie=cookie, csrf=csrf)[1]["again"] == 0
     assert [o["item"] for o in rig.json("GET", url + "/poll?since=1", cookie=cookie)[1]["orders"]] == [second]
 
 

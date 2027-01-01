@@ -1,13 +1,18 @@
 """The home's own media server on the real page: the host connects it, a guest picks and steers a film (#493)."""
 from __future__ import annotations
 
+import socket
+import subprocess
 import time
+from types import SimpleNamespace
 
 import pytest
 
 import media_servers
-from browser_journeys import SKIP_UNLESS_BROWSER_SMOKE, Room, chromium
-from media_servers_fake import PASSWORD, FakeServer
+import media_tools
+import test_server_films
+from browser_journeys import SKIP_UNLESS_BROWSER_SMOKE, Guest, Room, chromium
+from media_servers_fake import PASSWORD, FakePlex, FakeServer, until
 from test_major_browser_journeys_settings import _join, _select_group
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser, SKIP_UNLESS_BROWSER_SMOKE]
@@ -109,6 +114,39 @@ def test_a_guest_reads_why_there_are_no_films_and_the_host_can_mend_it(home):
         assert not guest.errors + guest.console_errors
 
 
+@pytest.mark.parametrize("size", [(1366, 800), (390, 844)])
+def test_a_plex_server_is_connected_with_a_token(home, size):
+    room, _jellyfin = home
+    plex = FakePlex()
+    try:
+        with chromium() as browser:
+            host = _join(browser, room, "Host", size, host=True)
+            host.open("advancedPanel")
+            page = host.page
+            _select_group(page, "mediaServersPanel")
+            page.locator("#mediaServersKind").select_option("plex")
+            assert page.locator("#mediaServersPlexHint").is_visible() and fits(page)
+            assert not page.locator("#mediaServersName").is_visible() and not page.locator("#mediaServersCode").is_visible()
+            page.locator("#mediaServersAddress").fill(plex.address)
+            page.locator("#mediaServersAdd").click()
+            says(page, "#mediaServersStatus", "wants a token")
+            page.locator("#mediaServersPassword").fill(plex.TOKEN)
+            page.locator("#mediaServersAdd").click()
+            says(page, "#mediaServersList", "Plex at " + plex.address)
+            assert page.locator("#mediaServersPassword").input_value() == "" and plex.TOKEN not in page.content()
+
+            guest = _join(browser, room, "Guest", size, host=False)
+            page = guest.page
+            guest.open("findPanel")
+            page.locator("#findInput").fill("steel")
+            page.wait_for_function("() => document.querySelectorAll('#serverFilms li').length === 1")
+            assert [button.inner_text() for button in page.locator("#serverFilms li button").all()] == ["Add to Up Next"]
+            assert page.get_by_role("button", name="Add to Up Next: Tears of Steel").is_visible() and fits(page)
+            guest.assert_clean()
+    finally:
+        plex.close()
+
+
 def test_quick_connect_shows_the_code_and_finishes_by_itself(home):
     room, fake = home
     with chromium() as browser:
@@ -121,3 +159,111 @@ def test_quick_connect_shows_the_code_and_finishes_by_itself(home):
         fake.code_typed = True
         says(host.page, "#mediaServersList", fake.address)
         host.assert_clean()
+
+
+@pytest.fixture
+def own(tmp_path, monkeypatch):
+    """The real room, with a server whose film this browser opens by itself."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    film = tmp_path / "film.webm"
+    subprocess.run([media_tools.resolve_media_tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "color=navy:s=320x180:r=10:d=60",
+                    "-c:v", "libvpx", "-b:v", "200k", "-g", "10", str(film)], check=True, timeout=60)
+    room, fake = test_server_films.Room(tmp_path), FakeServer()
+    try:
+        fake.bytes, fake.words[1] = film.read_bytes(), test_server_films.SRT
+        row = fake.said["film"]["Items"][0]
+        row["MediaSources"][0]["Container"], row["RunTimeTicks"] = "webm", 60 * 10**7
+        row["UserData"]["PlaybackPositionTicks"] = 5 * 10**7
+        fake.ident = room.connect(fake)
+        yield room, fake
+    finally:
+        room.close()
+        fake.close()
+
+
+def test_a_guest_adds_a_film_and_it_plays_on_a_room_screen(own):
+    room, fake = own
+    with chromium() as browser:
+        origin = f"http://127.0.0.1:{room.served.port}"
+        joined = Guest(browser, SimpleNamespace(origin=origin), "Bo", (390, 844))
+        joined.open("findPanel")
+        guest, errors = joined.page, joined.errors
+        guest.locator("#findInput").fill("tears")
+        guest.get_by_role("button", name="Add to Up Next: Tears of Steel").click()
+        says(guest, "#serverFilms li", "Added to Up Next")
+        assert fits(guest)
+
+        fake.words.clear()
+        joined.open("homePanel")
+        guest.locator("#localPreviewDisclosure").click()
+        guest.locator("#localPreviewPlay").click()
+        guest.wait_for_function("()=>{const v=document.getElementById('localPreviewVideo');return v.videoWidth===320&&v.currentTime>5&&v.currentTime<20}")
+        guest.locator("#localPreviewStop").click()
+        fake.words[1] = test_server_films.SRT
+        screen = browser.new_context().new_page()
+        screen.on("pageerror", lambda error: errors.append(str(error)))
+        screen.goto(origin + "/screen")
+        screen.locator("#name").fill("Den")
+        screen.locator("#loginSubmit").click()
+        screen.locator("#startButton").click()
+        screen.locator("#slate").wait_for()
+        row, = room.ask("/api/screens")[1]["screens"]
+        item, = room.queue()
+
+        def order(action, **more):
+            assert room.ask(f"/api/screens/{row['id']}/command", {"action": action, **more})[0] == 202
+        order("play", item=item["id"])
+        screen.wait_for_function("()=>video.videoWidth===320&&position()>5&&position()<20")
+        order("seek", value=40)
+        screen.wait_for_function("()=>position()>40.5&&captionTrack.options.length>1")
+        order("pause")
+        screen.wait_for_function("()=>video.paused")
+        order("stop")
+        screen.locator("#slate").wait_for()
+        assert errors == [] and test_server_films.TOKEN not in screen.content() + guest.content()
+        until(lambda: not room.servers.here._outbox)
+
+
+@pytest.mark.parametrize("comes_back", [True, False])
+def test_a_converted_film_whose_server_drops_out_goes_on_or_says_why(own, tmp_path, monkeypatch, comes_back):
+    room, fake = own
+    monkeypatch.setattr(test_server_films.server_film_play, "READ", 0.3)
+    monkeypatch.setattr(media_servers, "REST", 2.0)
+    film = tmp_path / "film.mkv"                # MPEG-2, which no browser opens by itself
+    subprocess.run([media_tools.resolve_media_tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=25:d=16",
+                    "-c:v", "mpeg2video", "-b:v", "6M", "-g", "25", str(film)], check=True, timeout=60)
+    fake.bytes, row = film.read_bytes(), fake.said["film"]["Items"][0]
+    row["MediaSources"][0]["Container"], row["RunTimeTicks"] = "mkv", 16 * 10**7
+    row["UserData"]["PlaybackPositionTicks"] = 0
+    away, asked = [], []
+
+    def odd(handler):
+        if handler.path.partition("?")[0] == fake.film_path and not asked:
+            if int(handler.headers["Range"].removeprefix("bytes=").split("-")[0]) > len(fake.bytes) * 0.4:
+                away.append(1)
+        if away and not (comes_back and asked):
+            handler.connection.shutdown(socket.SHUT_RDWR)
+            return True
+        return False
+    fake.odd = odd
+    item = room.add(fake.ident, fake)
+    # After a failure the room leaves a server alone for some seconds, and the test room's clock stands still.
+    monkeypatch.setattr(test_server_films.Room, "now", property(lambda _room: time.monotonic(), lambda _room, _now: None), raising=False)
+    with chromium() as browser:
+        screen = browser.new_context().new_page()
+        screen.goto(f"http://127.0.0.1:{room.served.port}/screen")
+        screen.locator("#name").fill("Den")
+        screen.locator("#loginSubmit").click()
+        screen.locator("#startButton").click()
+        screen.locator("#slate").wait_for()
+        row, = room.ask("/api/screens")[1]["screens"]
+        screen.on("request", lambda request: away and "mode=transcode" in request.url and asked.append(request.url))
+        assert room.ask(f"/api/screens/{row['id']}/command", {"action": "play", "item": item})[0] == 202
+        if comes_back:
+            screen.wait_for_function("()=>video.ended&&position()>15", timeout=45000)
+            assert screen.locator("#banner").is_hidden() and len(asked) <= 2
+        else:
+            says(screen, "#banner", "media server stopped answering")
+            row, = room.ask("/api/screens")[1]["screens"]
+            assert row["state"] == "error" and row["item"] == item and 1 < row["position"] < 15
+            assert len(asked) <= 3
