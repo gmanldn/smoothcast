@@ -455,7 +455,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "speech_model": {
         "group": "Captions",
         "title": "Speech model for transcripts",
-        "description": "A more accurate model makes fewer mistakes, most of all outside English; for several people talking in English the difference is small. The more accurate one takes about two to four times as long and needs 1.7 GB of free memory, the most accurate about five times and 2.7 GB. Each is a separate download, made only when you press its button. Texts that are finished stay as they are.",
+        "description": "A more accurate model makes fewer mistakes, most of all outside English; for several people talking in English the difference is small. The more accurate one takes about two to four times as long and needs 1.7 GB of free memory, the most accurate about five times and 2.7 GB; it can write a line where nobody speaks. Each is a separate download, made only when you press its button. Texts that are finished stay as they are.",
         "kind": "choice", "default": "standard",
         "choices": (("Standard", "standard"), ("More accurate, slower", "small"), ("Most accurate, slowest", "turbo")),
         "apply_timing": "Applies to the next film that is transcribed.",

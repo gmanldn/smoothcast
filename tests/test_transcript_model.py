@@ -62,6 +62,9 @@ def test_nothing_is_fetched_before_the_press_and_films_can_be_read_meanwhile(eng
     told = ask(engine, "model")
     assert (told["name"], told["here"], told["fetching"], told["megabytes"]) == ("Whisper small", False, None, 486)
     assert "huggingface.co/Systran/faster-whisper-small" in told["about"] and "MIT" in told["about"]
+    assert "nobody speaks" not in told["about"]
+    assert "can write a line where nobody speaks. It comes from" in portal_speech_model.answer(
+        SimpleNamespace(_larger_model=lambda: "turbo"), engine, "model")["about"]
     assert engine.steps == [] and engine.larger() == ""
     (engine.model / "small").mkdir()
     with (engine.model / "small" / "model.bin").open("wb") as file:

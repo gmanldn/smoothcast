@@ -48,6 +48,7 @@ class Larger(NamedTuple):
     files: tuple[Pinned, ...]
     needs: int  # bytes of memory that must be free before it starts
     surest: float  # a line it is less sure of is left out
+    beware: str = ""  # what to know before choosing it
 
 
 _TURBO = "Zoont/faster-whisper-large-v3-turbo-int8-ct2", "846f74797293e5f605d509a6ab5395a1f2f2874e"
@@ -64,6 +65,7 @@ LARGER = {
          Pinned(*_SMALL, "model.bin", "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671", "small")),
         1_700_000_000, 0.5),
     # The one karaoke listens to songs with. It hears words in music more readily than the others: hence the limit.
+    # In noise alone it is as sure as in speech; a stricter voice detection lost real French and Spanish sentences.
     "turbo": Larger(
         "most accurate", "five times",
         Model("Whisper large-v3-turbo", "speech to text, the most accurate, slowest", 817_887_676, "MIT",
@@ -74,7 +76,7 @@ LARGER = {
          Pinned(*_TURBO, "tokenizer.json", "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd", "turbo"),
          Pinned(*_TURBO, "vocabulary.json", "697ee5a65726e46b4d294d1a243d98e1878f5d81caba17891b1c5ebab7a912a9", "turbo"),
          Pinned(*_TURBO, "model.bin", "7482f978f9493b93b3d0bf68a148a1a62ca02547e8ee981358ff8ef2de8a9418", "turbo")),
-        2_700_000_000, 0.55),
+        2_700_000_000, 0.55, "It can write a line where nobody speaks."),
 }
 
 
