@@ -16,8 +16,18 @@ import subtitle_charset
 MAX_SUBTITLE_BYTES = 16 * 1024 * 1024
 
 
+_FEW = 20        # good letters for each damaged one, before damaged text still counts as UTF-8
+
+
 class SubtitleEncodingError(ValueError):
     """Subtitle data is unreadable, unsafe or exceeds the staging limit."""
+
+
+def _mended(data: bytes) -> str | None:
+    """Text that is plainly UTF-8, with a mark in place of each damaged letter; None when there are too many."""
+    text = data.decode("utf-8", "replace")
+    damaged = text.count("\ufffd")
+    return text if sum(ch > "\x7f" for ch in text) - damaged >= _FEW * damaged else None
 
 
 def decode_text(data: bytes, language: str = "") -> tuple[str, str]:
@@ -27,8 +37,14 @@ def decode_text(data: bytes, language: str = "") -> tuple[str, str]:
     UTF-16 without a BOM. Otherwise prefer strict UTF-8. Anything else is a
     legacy code page: ``subtitle_charset`` recognises the common regional ones
     and keeps Windows-1252 unless another is clearly better. ``language`` is
-    an optional ISO 639-2/T hint. Undecodable characters are never replaced.
+    an optional ISO 639-2/T hint. Undecodable characters are never replaced,
+    except a stray one in text that is plainly UTF-8: editors cut a letter in
+    half, and the whole film would go without its subtitles. What DOS programs
+    write behind the last line is left out.
     """
+    words = data.rstrip(b"\x1a\0")
+    if b"\0" not in words[:256]:           # with any in between it is UTF-16, where the last one is half a letter
+        data = words
     if data.startswith(b"\xef\xbb\xbf"):
         codec = "utf-8-sig"
     elif data.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -45,10 +61,14 @@ def decode_text(data: bytes, language: str = "") -> tuple[str, str]:
             try:
                 return data.decode("utf-8"), "utf-8"
             except UnicodeDecodeError:
+                if (mended := _mended(data)) is not None:
+                    return mended, "utf-8"
                 codec = subtitle_charset.detect(data, language)
     try:
         return data.decode(codec, errors="strict").lstrip("\ufeff"), codec
     except UnicodeError as exc:
+        if codec == "utf-8-sig" and (mended := _mended(data[3:])) is not None:
+            return mended, codec
         if codec not in subtitle_charset.CODECS or codec == subtitle_charset.DEFAULT:
             raise SubtitleEncodingError("Unsupported or damaged subtitle text encoding") from exc
     try:  # the sample looked regional but the file is not: keep the old reading
