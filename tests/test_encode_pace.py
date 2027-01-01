@@ -435,3 +435,41 @@ def test_automatic_step_down_rechecks_current_pace_under_lock(monkeypatch, chang
         port.pace._current = (current[0], "another film", *current[2:])
     assert port.pace.step_down(MEDIA, require_slow=True) is False
     assert port.pace.quality(MEDIA, "high") == "high"
+
+
+@pytest.mark.parametrize("encoded", [None, True, "2", float("nan"), float("inf"), -1, 10**400],
+                         ids=["missing", "boolean", "text", "nan", "inf", "negative", "overflow"])
+def test_unknown_encoder_lead_does_not_authorise_adaptive_restart(monkeypatch, encoded):
+    port, _log = make_port(monkeypatch)
+    port.load(MEDIA)
+    monkeypatch.setattr(port._session, "progress",
+                        lambda: SimpleNamespace(out_time=encoded, done=False))
+    assert not port.starving()
+
+
+@pytest.mark.parametrize("mode", ["done", "unloaded", "replaced", "exception", "no_reader"])
+def test_unusable_encoder_snapshot_does_not_authorise_adaptive_restart(monkeypatch, mode):
+    port, _log = make_port(monkeypatch)
+    port.load(MEDIA)
+    session = port._session
+
+    def progress():
+        if mode == "exception":
+            raise OSError("progress missing")
+        if mode == "replaced":
+            port._session = object()
+        return SimpleNamespace(out_time=2.0, done=mode == "done")
+
+    monkeypatch.setattr(session, "progress", None if mode == "no_reader" else progress)
+    if mode == "unloaded":
+        port._loaded.clear()
+    assert not port.starving()
+
+
+@pytest.mark.parametrize(("encoded", "starving"), [(2.0, True), (60.0, False)])
+def test_current_encoder_lead_still_distinguishes_starvation(monkeypatch, clock, encoded, starving):
+    port, _log = make_port(monkeypatch)
+    port.load(MEDIA)
+    port.observe({"player_state": "PLAYING", "current_time": 5.0}, True)
+    port._session.out = encoded
+    assert port.starving() is starving
