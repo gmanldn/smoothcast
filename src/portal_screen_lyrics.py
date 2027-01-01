@@ -56,6 +56,7 @@ def _beside(media: str, suffix: str) -> str:
 
 def _tags(media: str) -> tuple[list[dict], list[str]]:
     """The file's own timed frame and its lyric texts; unreadable tags are no lyrics."""
+    import karaoke_audio
     from media_probe_runner import _run_ffprobe_json
     timed: list[dict] = []
     try:
@@ -65,7 +66,7 @@ def _tags(media: str) -> tuple[list[dict], list[str]]:
             size = lyric_tags.id3_size(head)
             if size:
                 timed = lyric_tags.timed_frame(head + raw.read(size - len(head)))
-        return timed, lyric_tags.texts(_run_ffprobe_json(media, cancel=None))
+        return timed, lyric_tags.texts(_run_ffprobe_json(media, cancel=None, formats=karaoke_audio.FORMATS))
     except Exception as exc:  # noqa: BLE001 - damaged media has many errors, all meaning "no tag lyrics"
         error_log.log(f"Lyric tags unreadable: {type(exc).__name__}")
         return timed, []
@@ -101,6 +102,8 @@ class Songs:
         return in_the_house(media, recording)
 
     def lyrics(self, media: str) -> dict:
+        if not Path(media).is_file():  # a film of the home's own server has no file here to read
+            return {"state": "missing"}
         beside = local_lyrics(media)
         recording = self.recording(media)
         if recording is None:

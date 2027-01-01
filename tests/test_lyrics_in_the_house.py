@@ -89,6 +89,21 @@ def test_untimed_words_are_offered_as_words_and_never_get_times(tmp_path):
     assert songs.lyrics(str(song)) == {"state": "untimed", "text": "Ho ho\nZoë sings"}
 
 
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="ffmpeg unavailable")
+def test_a_song_that_is_really_a_list_of_other_files_does_not_show_their_lyrics(tmp_path):
+    other, song = tmp_path / "private.ogg", tmp_path / "song.mp3"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=440:duration=1", "-metadata",
+                    "lyrics=words of another file", str(other)], check=True, timeout=60)
+    assert portal_screen_lyrics._tags(str(other)) == ([], ["words of another file"])
+    song.write_text("ffconcat version 1.0\nfile private.ogg\n", encoding="utf-8")
+    assert portal_screen_lyrics._tags(str(song)) == ([], [])
+
+
+def test_an_item_that_is_no_file_here_has_no_lyrics_and_nobody_waits_for_it(tmp_path):
+    songs = portal_screen_lyrics.Songs(karaoke_profiles.Profiles(lambda: tmp_path / "kept"))
+    assert songs.lyrics(str(tmp_path / "a film of the home's own server.mkv")) == {"state": "missing"}
+
+
 def test_a_kept_profile_is_used_first_and_a_damaged_one_is_ignored(tmp_path):
     kept = karaoke_profiles.Profiles(lambda: tmp_path / "kept")
     song = tmp_path / "song.mp3"
