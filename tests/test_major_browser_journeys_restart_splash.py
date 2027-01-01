@@ -198,7 +198,8 @@ def test_a_press_refused_just_before_the_refresh_is_owned_up_to_once(tmp_path, c
         visit.room.start(change)
         play.click(timeout=3000)
         visit.live_again(new_build=True)
-        assert [url.rsplit("/", 1)[1] for url in refused] == ["action"], refused
+        # The page's own requests may be refused as well; the press itself was, once.
+        assert [url.rsplit("/", 1)[1] for url in refused].count("action") == 1, refused
         assert page.locator("#errorDash").inner_text() == LOST_PRESS and page.locator("#errorDash").is_visible()
         visit.hold(5)
         assert visit.room.actions() == [], "the refused press was sent after the refresh"

@@ -10,8 +10,8 @@ const SHORTCUTS=typeof __SC_SHORTCUTS__==="undefined"?[]:__SC_SHORTCUTS__,shortc
 let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
   const refusal=arguments[0],path=arguments[1];
+  if(path)noteLostPress(path); // first: the page's own request may have been refused a moment earlier
   if(stalePage)return;
-  if(path)noteLostPress(path);
   // #8352: a refused request can be the first news of an update. It names the changed panes too.
   // Something unsent holds the refresh back, and then the person is told so below.
   if(refusal&&typeof paneUnchanged==="function"&&paneUnchanged(refusal)&&!reloadBlocked()){rollSilently();return}

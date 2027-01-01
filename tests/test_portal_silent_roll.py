@@ -183,6 +183,8 @@ const before=reloads;
 for(const path of ["/api/search/youtube","/api/link-jobs/inspect","/api/find/watch","/api/find/playlist","/api/login","/api/transcript",undefined])
   assert.equal(refused("v1",path),false,String(path));
 assert.ok(reloads>before);               // those refresh as well, and say nothing
+stored.clear();stalePage=true;           // the page's own request was refused first; the refresh is on its way
+showUpdateNotice({code:"client_reload_required"},"/api/action");assert.equal(stored.has("sc_press_lost"),true);
 active(false);assert.equal(refused("v1","/api/action"),false); // the page's own request, not a press
 active(true);window.scHasDrafts=()=>true;
 assert.equal(refused("v1","/api/action"),false);               // no refresh now: the error stays readable
