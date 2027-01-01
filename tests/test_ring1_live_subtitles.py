@@ -131,6 +131,37 @@ def test_the_line_and_its_button():
     assert done.returncode == 0, done.stderr
 
 
+FILE_CASES = r"""
+const live=window.scLiveSubtitles,$=id=>document.getElementById(id),sent=[];let answer=()=>({message:"Opened."});
+globalThis.post=async(path,body)=>{sent.push([path,body]);return answer()};
+globalThis.FileReader=class{readAsDataURL(file){this.result="data:;base64,"+file.data;queueMicrotask(()=>this.onload())}};
+const film=(session,more)=>({active:true,session_id:session,subtitle_info:{state:"none"},...more});
+const choose=async file=>{$("subtitleFile").files=file?[file]:[];await $("subtitleFile").handlers.change()};
+const srt={name:"Mine.SRT",size:4,data:"QUJD"};
+(async()=>{
+  live.update(film("one"));assert.equal($("liveSubtitlesOpen").hidden,false);assert.equal($("subtitleFileOpen").disabled,false);
+  $("liveSubtitlesOpen").handlers.click();assert.equal($("subtitleFile").clicks,1);
+  live.update(film("two"));   // the film changed while the person was choosing: the room must be able to refuse
+  await choose(srt);
+  assert.deepEqual(sent,[["/api/subtitles/open",{name:"Mine.SRT",data:"QUJD",expected_session_id:"one"}]]);
+  assert.equal($("liveSubtitlesNote").textContent,"Opened.");assert.equal($("liveSubtitlesOpen").disabled,false);
+  for(const bad of [null,{...srt,name:"film.ass"},{...srt,size:0},{...srt,size:5*1024*1024+1}])await choose(bad);
+  assert.equal(sent.length,1);assert.match($("liveSubtitlesNote").textContent,/up to 5 MB/);
+  answer=()=>{throw Error("Playback changed.")};await choose(srt);
+  assert.equal($("liveSubtitlesNote").textContent,"Playback changed.");assert.equal($("subtitleFileOpen").disabled,false);
+  for(const s of [film("",{}),film("x",{external_view:true}),{active:false}]){live.update(s);assert.equal($("subtitleFileOpen").hidden,true)}
+  live.update(film("x",{starting:true}));assert.equal($("subtitleFileOpen").disabled,true);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
+def test_a_subtitle_file_goes_to_the_film_that_was_playing_when_it_was_asked_for():
+    script = DOM.replace("__SCRIPT__", portal_live_subtitles._SCRIPT) + FILE_CASES
+    done = subprocess.run(["node", "-"], input=script, text=True, capture_output=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+
+
 def test_the_page_has_one_line_and_wakes_open_pages():
     page = portal._HTML
     assert page.count('id="liveSubtitles"') == 1 and "__SC_LIVE_SUBTITLES__" not in page

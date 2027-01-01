@@ -1,0 +1,80 @@
+"""Release-only gate for native Ubuntu acquisition evidence (#10498).
+
+Rolling installer diagnostics can still report known limitations; a release
+candidate cannot. The installed worker must produce the positive steps and
+swarm receipt below on both Ubuntu targets without changing AppArmor.
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import re
+
+from scripts.ci import rolling_installers as ri
+from scripts.ci.deb_link_worker import only_ytdlp_missing
+
+TARGETS = ("ubuntu-26.04", "ubuntu-24.04")
+LIMIT = "kernel/apparmor_restrict_unprivileged_userns"
+REQUIRED_STEPS = ("recommends_by_default", "files_are_root_owned", "http_worker_qualified",
+                  "peer_worker_qualified", "local_files_through_peer_worker",
+                  "authorised_swarm_acquisition", "without_recommends")
+
+
+def require_target(report: dict, target: str, sha: str, digest: str) -> None:
+    label = f"{target} link worker"
+    ri._bound(report, label, schema="smoothcast-deb-link-worker/1", target=target,
+              commit=sha, sha256=digest)
+    kernel = report.get("kernel")
+    if report.get("ok") is not True or not isinstance(kernel, dict) or kernel.get(LIMIT) != "1":
+        raise ri.Refused(f"{label}: qualification failed or Ubuntu's namespace restriction is not enabled")
+    steps = report.get("steps")
+    ri._passed(steps, REQUIRED_STEPS, label)
+    if any(value != "pass" or "refused_by_ubuntu" in name for name, value in steps.items()):
+        raise ri.Refused(f"{label}: failed or refusal-only step")
+    modes = report.get("link_check")
+    for mode, engines in (("--setup-http", ("curl", "ffprobe")),
+                          ("--setup-peer", ("aria2c", "curl", "ffprobe"))):
+        setup = modes.get(mode) if isinstance(modes, dict) else None
+        if not isinstance(setup, dict) or type(setup.get("exit")) is not int \
+                or not (setup["exit"] == 0 or (setup["exit"] == 1 and only_ytdlp_missing(mode, setup))) \
+                or setup.get("isolation_verified") is not True:
+            raise ri.Refused(f"{label}: {mode} not qualified")
+        checks, through = setup.get("isolation_checks"), setup.get("engines_via_launcher")
+        if not isinstance(checks, dict) or not checks or any(v != "pass" for v in checks.values()) \
+                or (mode == "--setup-peer" and checks.get("peer_namespace_distinct") != "pass"):
+            raise ri.Refused(f"{label}: {mode} missing or failed isolation checks")
+        if not isinstance(through, dict) or any(through.get(engine) != "executable" for engine in engines):
+            raise ri.Refused(f"{label}: {mode} required engine missing")
+    swarm = report.get("swarm")
+    expected = swarm.get("expected_sha256") if isinstance(swarm, dict) else None
+    if (not isinstance(expected, str) or re.fullmatch(r"[0-9a-f]{64}", expected) is None
+            or swarm.get("actual_sha256") != expected or swarm.get("queue_ready") is not True
+            or type(swarm.get("peer_payload_bytes")) is not int or swarm["peer_payload_bytes"] <= 0):
+        raise ri.Refused(f"{label}: no verified controlled-swarm queue completion")
+
+
+def require_all(artifacts: Path, manifest: dict) -> None:
+    sha = manifest["source_sha"]
+    for target in TARGETS:
+        report = ri.load(artifacts / f"link-worker-{target}-{sha}" / "deb-link-worker.json")
+        require_target(report, target, sha, manifest["targets"][target]["sha256"])
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--artifacts", required=True, type=Path)
+    parser.add_argument("--manifest", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        manifest = ri.validate(ri.load(args.manifest))
+        if manifest["channel"] != ri.EVIDENCE:
+            raise ri.Refused("Ubuntu acquisition gate requires candidate evidence")
+        require_all(args.artifacts, manifest)
+    except ri.Refused as exc:
+        parser.exit(1, f"Ubuntu acquisition refused: {exc}\n")
+    print("Both Ubuntu installed link-worker receipts passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

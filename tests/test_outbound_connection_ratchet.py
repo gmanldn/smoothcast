@@ -21,6 +21,7 @@ ALLOWED = {
     ("house_cli.py", "HTTPConnection"): 1,            # loopback control of the local node
     ("lan_entry_check.py", "HTTPConnection"): 3,      # probes the node's own LAN entry URL
     ("local_api_transport.py", "create_connection"): 1,  # loopback daemon API
+    ("media_servers_http.py", "HTTPConnection"): 1,   # the host's own media server, home addresses only
     ("mesh_acquisition_fetch.py", "HTTPConnection"): 1,  # trusted mesh peer
     ("mesh_http.py", "HTTPConnection"): 1,            # trusted mesh peer
     ("mesh_library.py", "HTTPConnection"): 1,         # trusted mesh peer

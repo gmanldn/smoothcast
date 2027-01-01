@@ -88,7 +88,7 @@ class Request:
         raw = self.headers.get("authorization", "")
         if not raw.lower().startswith(("mediabrowser", "emby")):
             raw = self.headers.get("x-emby-authorization", "")
-        found = {k.lower(): urllib.parse.unquote(quoted or plain.strip())[:256]
+        found = {k.lower(): urllib.parse.unquote_plus(quoted or plain.strip())[:256]
                  for k, quoted, plain in _AUTH_PAIR.findall(raw[:4096])}
         token = (found.get("token") or self.headers.get("x-emby-token")
                  or self.headers.get("x-mediabrowser-token") or self.q("api_key") or self.q("apikey"))

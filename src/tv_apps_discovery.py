@@ -75,6 +75,15 @@ def describe(service: Any, peer: str) -> dict[str, Any]:
             "EndpointAddress": None}
 
 
+def address_to_type(service: Any, peer: str) -> str | None:
+    """What to type in an app that did not find the room, or None where no TV could reach it (#10689)."""
+    try:                                        # from this computer itself, take the way out to the network
+        told = describe(service, peer if room_presence.is_lan_address(peer) else "192.0.2.1")["Address"]
+    except OSError:                             # no network at all
+        return None
+    return told if room_presence.is_lan_address(told.removeprefix("http://").rpartition(":")[0]) else None
+
+
 def start(service: Any) -> Discovery | None:
     """Listen, or None where there is nobody to tell. A busy port only means apps need the address typed."""
     host = str(service.server.server_address[0])

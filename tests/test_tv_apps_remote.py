@@ -1,6 +1,11 @@
 """TV apps: one app controlling another. Every expected message was recorded from the reference server."""
+import json
+
 import pytest
 import tv_apps_client
+
+import plex_library_import
+import tv_apps_library
 
 NOBODY = "0" * 32
 
@@ -50,6 +55,34 @@ def test_one_episode_means_from_here_on(house, pair):
     tv, phone, link = pair
     phone.call("POST", f"/Sessions/{tv.id}/Playing?playCommand=PlayNow&itemIds={ids(house, 'two')[0]}")
     assert link.hear("Play")["Data"]["ItemIds"] == ids(house, "two", "three")
+
+
+def keep(house, kind, name, owner, *names):
+    """Write a list the way a move from Plex does."""
+    ident = tv_apps_library.item_id(kind, owner + name)
+    with house.service.store.transaction() as db:
+        for statement in plex_library_import.SCHEMA:
+            db.execute(statement)
+        db.execute("INSERT INTO lists VALUES (?,?,?,?,?,'')", (ident, owner, kind, name, json.dumps(ids(house, *names))))
+    return ident
+
+
+def test_a_list_arrives_as_the_files_in_it(house, pair):
+    """The TV is signed in as somebody else, who cannot open this person's playlist. This is the room's own
+    rule, not a recorded answer."""
+    tv, phone, link = pair
+    ben, ana = phone.session.user.id, tv.session.user.id
+    order = ("Other", "two", "Film", "Other")
+
+    def send(*wanted):
+        return phone.call("POST", f"/Sessions/{tv.id}/Playing?playCommand=PlayNow&itemIds={','.join(wanted)}")[0]
+    mine, one = keep(house, "Playlist", "Mine", ben, *order), keep(house, "Playlist", "One", ben, "two")
+    for ident, names in ((mine, order), (one, ("two",)), (keep(house, "BoxSet", "Best", "", "Show"), ("one", "two", "three"))):
+        assert send(ident) == 204
+        assert link.hear("Play")["Data"]["ItemIds"] == ids(house, *names)
+    hers = keep(house, "Playlist", "Hers", ana, "Film")
+    assert send(hers) == send("f" * 32) == send(mine, hers) == 400          # the same for hers as for none
+    assert send(keep(house, "Playlist", "Empty", ben)) == 400
 
 
 def test_pause_seek_and_commands_reach_the_app(house, pair):

@@ -256,15 +256,32 @@ def test_a_year_in_brackets_picks_the_edition_and_is_not_searched_as_part_of_the
     assert asked[0].endswith("/search=%282008%29.json")
 
 
-def test_an_imdb_id_skips_the_catalogue(tmp_path):
+@pytest.mark.parametrize("query", ["tt1254207", "TT1254207", "Tt1254207"])
+def test_an_imdb_id_skips_the_catalogue(tmp_path, query):
     asked = []
 
     def fetch(url, limit):
         asked.append(url)
         return streams({"infoHash": A, "title": "x"}) if "/movie/" in url else streams()
 
-    rows, complete = sa.search("tt1254207", installed(tmp_path).active(), fetch)
+    rows, complete = sa.search(query, installed(tmp_path).active(), fetch)
     assert complete and [r["id"] for r in rows] == [A] and not any("/catalog/" in url for url in asked)
+    assert any(url.endswith("/stream/movie/tt1254207.json") for url in asked)
+    assert any(url.endswith("/stream/series/tt1254207%3A1%3A1.json") for url in asked)
+
+
+@pytest.mark.parametrize("query", ["tt１２５４２０７", "tt١٢٥٤٢٠٧", "tt1234", "tt12345678901"])
+def test_noncanonical_imdb_digits_are_not_forwarded_as_stream_ids(tmp_path, query):
+    asked = []
+
+    def fetch(url, limit):
+        asked.append(url)
+        return metas()
+
+    rows, complete = sa.search(query, installed(tmp_path).active(), fetch)
+    assert not rows and complete
+    assert asked and all("/catalog/" in url for url in asked)
+
 
 
 def test_no_stream_addon_means_no_request_at_all(tmp_path):
@@ -451,3 +468,39 @@ def test_a_system_error_while_fetching_names_no_file_on_this_computer(tmp_path, 
         shown = str(exc)
     assert "/usr/bin" not in shown and "Errno" not in shown
     assert shown.endswith("That addon could not be fetched on this computer. Try again shortly.")
+
+@pytest.mark.parametrize("error", ["private provider failure", {"message": "secret address"}, True])
+@pytest.mark.parametrize("key", ["metas", "streams"])
+def test_error_envelope_is_not_a_successful_empty_answer(key, error):
+    raw = json.dumps({key: [], "error": error}).encode()
+    with pytest.raises(ValueError, match="answer could not be read") as failure:
+        if key == "metas":
+            sa.parse_titles(raw, "movie")
+        else:
+            sa.parse_streams(raw, sa.Title("tt1254207", "movie", "Synthetic"), "fixture")
+    assert "private provider" not in str(failure.value)
+    assert "secret address" not in str(failure.value)
+
+
+@pytest.mark.parametrize("stage", ["catalog", "stream"])
+def test_error_envelope_preserves_independent_addon_results(tmp_path, stage):
+    reg = installed(tmp_path)
+    manifest = json.loads(STREAM_MANIFEST)
+    manifest["catalogs"] = [{"type": "movie", "id": "top", "extraSupported": ["search"]}]
+    reg.install("https://broken.example.org/manifest.json",
+                sa.parse_manifest(json.dumps(manifest).encode()))
+
+    def fetch(url, limit):
+        if "broken.example.org" in url and f"/{stage}/" in url:
+            key = "metas" if stage == "catalog" else "streams"
+            return json.dumps({key: [], "error": "private provider failure"}).encode()
+        if "/catalog/" in url:
+            return metas(("tt1254207", "movie", "Big Buck Bunny", "2008")) if "/movie/" in url else metas()
+        return streams({"infoHash": A, "title": "Synthetic"})
+
+    rows, complete = sa.search("big buck bunny", reg.active(), fetch)
+    assert [row["id"] for row in rows] == [A]
+    assert complete is False
+    assert rows.coverage == "partial"
+    prefix = "title" if stage == "catalog" else "torrent"
+    assert rows.attempts[prefix + "_answers"] < rows.attempts[prefix + "_lookups"]

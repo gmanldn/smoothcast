@@ -358,3 +358,83 @@ def test_screen_pin_keeps_native_editing_and_tab_navigation(spatial_page):
     page.locator("#center").focus()
     page.keyboard.press("Tab")
     assert page.evaluate("document.activeElement.id") == "below"
+
+
+@pytest.mark.parametrize("width", [390, 900, 1280, 1700, 1920])
+def test_every_lyric_button_can_be_pressed_beside_home_and_the_version(spatial_browser, width):
+    """Home and the version label once lay over "+¼ s": people could see it but not press it."""
+    context = spatial_browser.new_context(viewport={"width": width, "height": 800}, service_workers="block")
+    page = context.new_page()
+    page.route("**/*", lambda route: route.abort())
+    page.set_content(portal_screen_page.screen_page().decode())
+    covered = page.evaluate("""() => {
+      for (const view of ["loginView", "startView", "slate"]) document.getElementById(view).hidden = true;
+      for (const id of ["player", "karaokeControls", "pipButton", "karaokeStatus"]) document.getElementById(id).hidden = false;
+      document.getElementById("karaokeStatus").textContent = "Local lyric timing loaded · not independently verified.";
+      return [...document.querySelectorAll("#tools button")].filter(b => b.getClientRects().length).filter(b => {
+        const r = b.getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) !== b
+          || document.elementFromPoint(r.left + 4, r.top + r.height / 2) !== b;
+      }).map(b => b.id);
+    }""")
+    context.close()
+    assert covered == []
+
+
+def test_a_song_is_prepared_from_the_page_and_its_lyrics_come_up_by_themselves(spatial_browser):
+    context = spatial_browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
+    page = context.new_page()
+    page.route("**/*", lambda route: route.abort())
+    page.set_content(portal_screen_page.screen_page().decode())
+    page.evaluate("""() => {
+      for (const view of ["loginView", "startView", "slate"]) document.getElementById(view).hidden = true;
+      document.getElementById("player").hidden = false;
+      csrf = "token"; screenId = "abcdef01"; current = {item: "one", seq: 4};
+      globalThis.asked = [];
+      globalThis.view = {state: "missing", download_mb: 600, licences: "MIT", can_control: true, waiting: 0};
+      globalThis.found = {state: "missing", item: "one", play_seq: 4};
+      globalThis.made = {state: "candidate", item: "one", play_seq: 4, revision: "sha256:r", delay: null, document: {
+        recording: "sha256:x", source: "aligned", kind: "word", checked: true,
+        lines: [{t: 0, end: 5, text: "Ho ho", words: [{t: 0, text: "Ho "}, {t: 1, text: "ho"}]}]}};
+      api = async (method, path, body) => {
+        asked.push([method, path, body && body.op].join(" "));
+        return path.includes("/lyrics") ? found : view;
+      };
+    }""")
+    page.click("#karaokeOpen")
+    page.click("#karaokePrepare")
+    text = page.locator("#karaokeWorkText")
+    text.filter(has_text="one-time download of about 600 MB. MIT").wait_for()
+    page.evaluate("view = {...view, can_control: false}")
+    page.click("#karaokePrepare")
+    page.click("#karaokePrepare")
+    text.filter(has_text="Only the SmoothCast computer can start this").wait_for()
+    assert not page.locator("#karaokeWork button:visible").count()
+    page.evaluate("view = {...view, state: 'ready', can_control: true}")
+    page.click("#karaokePrepare")
+    page.click("#karaokePrepare")
+    page.get_by_role("button", name="Prepare this song").wait_for()
+    page.evaluate("view = {...view, song: {state: 'running', step: 'timing', part: 0.42}}")
+    page.click("#karaokeWorkGo")
+    text.filter(has_text="Finding when each word is sung… 42 %").wait_for()
+    assert page.locator("#karaokeWorkBar").evaluate("bar => bar.value") == 0.42
+    assert page.locator("#karaokeWorkStop").is_visible()
+    page.locator("#karaokeStatus", has_text="No lyrics beside this song").wait_for()  # it looked first
+    page.evaluate("found = made; view = {...view, song: {state: 'done', result: {outcome: 'partly'}}}")
+    text.filter(has_text="not sure when every line is sung").wait_for()
+    page.locator("#karaokeLine", has_text="Ho ho").wait_for()
+    assert "POST /api/screens/preparation start" in page.evaluate("asked")
+    # Made earlier: opening the panel shows them, unless other lyrics are on show already.
+    page.evaluate("view = {...view, song: {state: 'done', result: {outcome: 'word', heard: true}}}; asked.length = 0")
+    page.click("#karaokePrepare")
+    page.click("#karaokePrepare")
+    text.filter(has_text="wrote the words down by ear").wait_for()
+    assert not [call for call in page.evaluate("asked") if "/lyrics" in call]
+    page.click("#karaokeClear")
+    page.evaluate("view = {...view, song: undefined}")  # and a restart has forgotten what it did
+    page.click("#karaokePrepare")
+    page.click("#karaokePrepare")
+    page.locator("#karaokeLine", has_text="Ho ho").wait_for()
+    asked = page.evaluate("asked")
+    context.close()
+    assert asked[-1].startswith("GET /api/screens/abcdef01/lyrics?item=one&play_seq=4")

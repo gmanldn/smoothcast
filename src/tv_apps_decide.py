@@ -7,9 +7,11 @@ recorded answers are in the tests.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+import language_prefs
 from tv_apps_media import Media, Track
 
 ENCODE_VIDEO = ("h264",)                        # what this computer can make while the film plays
@@ -17,7 +19,7 @@ ENCODE_AUDIO = ("aac", "mp3", "ac3", "opus", "flac")
 HLS_VIDEO = {"ts": ("h264", "hevc", "mpeg2video"), "mp4": ("h264", "hevc", "av1", "vp9")}
 HLS_AUDIO = {"ts": ("aac", "mp3", "mp2", "ac3", "eac3", "dts"), "mp4": ("aac", "mp3", "ac3", "eac3", "opus", "flac", "alac")}
 SAME_CODEC = {"h265": "hevc", "avc": "h264", "dca": "dts", "mpeg2": "mpeg2video", "srt": "subrip", "vtt": "webvtt",
-              "pgs": "pgssub", "hdmv_pgs_subtitle": "pgssub", "dvd_subtitle": "dvdsub", "dvb_subtitle": "dvbsub"}
+              "pgs": "pgssub", "sup": "pgssub", "hdmv_pgs_subtitle": "pgssub", "dvd_subtitle": "dvdsub", "dvb_subtitle": "dvbsub"}
 SAME_CONTAINER = {"matroska": "mkv", "mpegts": "ts", "m2ts": "ts", "mts": "ts"}
 MP4_FAMILY = frozenset({"mp4", "m4v", "mov", "m4a", "3gp", "3g2", "mj2"})      # one reader, one answer
 SIMPLE_TEXT = frozenset({"subrip", "webvtt"})   # what any text subtitle can be turned into
@@ -139,6 +141,37 @@ def _failures(rows: list[dict], kinds: tuple[str, ...], codec_name: str, contain
     return broken
 
 
+# -- which tracks play when nobody chose ------------------------------------------
+def usual_audio(tracks: Sequence[Track], wishes: dict[str, Any]) -> Track | None:
+    """The language set in the app, unless the file's own default is to win. By what the reference server answers."""
+    first = next((t for t in tracks if t.info["IsDefault"]), None)
+    liked = language_prefs.normalize(str(wishes.get("AudioLanguagePreference") or ""))
+    if first is None or wishes.get("PlayDefaultAudioTrack") is False:
+        first = next((t for t in tracks if liked and _speaks(t, liked)), first)
+    return first or next(iter(tracks), None)
+
+
+def _speaks(track: Track, language: str) -> bool:
+    return not language or language_prefs.normalize(str(track.info.get("Language") or "")) == language
+
+
+def usual_subtitle(tracks: Sequence[Track], audio: Track | None, wishes: dict[str, Any]) -> Track | None:
+    """By the app's subtitle mode and language, or the file's own flags. By what the reference server answers."""
+    mode, liked = wishes.get("SubtitleMode"), language_prefs.normalize(str(wishes.get("SubtitleLanguagePreference") or ""))
+    if mode == "None":
+        return None
+    forced = [t for t in tracks if t.info["IsForced"]]
+    if mode not in ("Always", "Smart", "OnlyForced"):
+        flagged = [t for t in tracks if t.info["IsDefault"]]
+        return min(flagged, key=lambda t: not (_speaks(t, liked) and not t.info["IsForced"]), default=None) \
+            or next(iter(forced), None)
+    understood = mode == "Smart" and bool(liked) and audio is not None and _speaks(audio, liked)
+    those = [t for t in (forced if mode == "OnlyForced" or understood else tracks) if _speaks(t, liked)]
+    if not those and (mode != "Smart" or understood):
+        those = [t for t in forced if not t.info.get("Language")]       # signs and foreign lines, most likely
+    return min(those, key=lambda t: (t.info["IsForced"], not t.info["IsDefault"]), default=None)
+
+
 def _why(broken: list[dict]) -> list[str]:
     return [REASONS[c["Property"]] for c in broken if c.get("Property") in REASONS]
 
@@ -152,7 +185,7 @@ def _subtitle_way(rows: list[dict], track: Track, *, embed: bool, hls: bool) -> 
         offers = [str(r.get("Format") or "").lower() for r in rows if r.get("Method") == method]
         exact = next((o for o in offers if codec(o) == names), "")
         easy = next((o for o in offers if track.text and codec(o) in SIMPLE_TEXT), "")
-        if (exact or easy) and (track.text or method == "Embed"):
+        if (exact or easy) and (track.text or method == "Embed" or (method == "External" and names == "pgssub")):
             return method, exact or easy
     return "Encode", ""
 

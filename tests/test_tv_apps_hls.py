@@ -47,7 +47,7 @@ def films(clips, tmp_path, monkeypatch):
     for name in ("CONFIG", "CACHE"):
         monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
     known = {f"{n:032x}": (Item(f"{n:032x}", "Movie", path.stem, key=path.name), path)
-             for n, path in enumerate(sorted(clips.iterdir()), 1)}
+             for n, path in enumerate(sorted(p for p in clips.iterdir() if p.suffix not in (".idx", ".sub")), 1)}
     library = SimpleNamespace(item=lambda value: known.get(clean_id(value), (None,))[0], facts=lambda _item: {},
                               path=lambda item: known[item.id][1])
     store = Store(tmp_path / "tv.sqlite3")
@@ -61,9 +61,15 @@ def films(clips, tmp_path, monkeypatch):
     blank = web.Request("POST", "/", {}, {}, b"", "127.0.0.1")
     token, _session = service.auth.grant(blank, "Ana", {"client": "t", "device": "tv", "deviceid": "tv1", "version": "1"})
     call = SimpleNamespace(service=SimpleNamespace(port=server.server_address[1]), token=token, user="")
+    items = {item.name: item for item, _path in known.values()}
+
+    def add(path):
+        item = Item(f"{len(known) + 1:032x}", "Movie", path.stem, key=path.name)
+        known[item.id], items[item.name] = (item, path), item
+
     yield SimpleNamespace(
-        call=lambda method, path, body=None, token=token: House.call(call, method, path, body, token=token),
-        items={item.name: item for item, _path in known.values()}, service=service, cache=tmp_path / "cache",
+        add=add, call=lambda method, path, body=None, token=token: House.call(call, method, path, body, token=token),
+        items=items, service=service, cache=tmp_path / "cache",
         clips=clips, origin=f"http://127.0.0.1:{server.server_address[1]}", conversions=service.playback.conversions)
     service.playback.close()
     server.shutdown()
@@ -134,6 +140,25 @@ def test_every_segment_starts_where_the_playlist_says_wherever_the_app_jumps(fil
     source = subprocess.run(["ffprobe", "-v", "error", "-count_packets", "-select_streams", "v", "-show_entries", "stream=nb_read_packets",
                              "-of", "csv=p=0", str(film.path)], capture_output=True, text=True, check=True, timeout=30).stdout
     assert sum(len(seen["video"]) for seen in whole.values()) == int(source.split()[0].strip(","))
+
+
+@pytest.mark.parametrize("name, container, copy", [("ac3", "mp4", True), ("plain", "mp4", False), ("mp3", "mp4", True), ("ac3", "ts", True)])
+def test_no_sound_is_lost_at_the_beginning(films, name, container, copy):
+    """Players built on FFmpeg can read an edit list as sound to skip."""
+    _, url = start(films, name, container, AllowVideoStreamCopy=copy)
+    head, links, _lengths = playlist(films, url)
+    data = (fetch(films, head) if head else b"") + fetch(films, links[0])
+
+    def loud(args, given=None):
+        sound = subprocess.run(["ffmpeg", "-v", "error", *args, "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], input=given,
+                               capture_output=True, check=True, timeout=30).stdout
+        samples = memoryview(sound).cast("h")
+        return next(at for at, value in enumerate(samples) if abs(value) > 500) / 8000, len(samples) / 8000
+
+    begins, _length = loud(["-i", str(next(films.clips.glob(name + ".*")))])
+    heard, length = loud(["-i", "-"], data)
+    seen = packets(data)["audio"]
+    assert heard == pytest.approx(begins, abs=0.03) and length == pytest.approx(seen[-1][0] - seen[0][0], abs=0.08)
 
 
 def test_transport_stream_segments_join_into_the_whole_film(films):

@@ -113,9 +113,11 @@ class PlexLibrary:
     lists: list[ItemList] = field(default_factory=list)
 
 
-def read(source: Path) -> PlexLibrary:
-    """Everything worth moving, from a database file, a zip, or a folder that holds one."""
-    with _opened(Path(source)) as (db, name):
+def read(source: Path, scratch: Path | None = None) -> PlexLibrary:
+    """Everything worth moving, from a database file, a zip, or a folder that holds one.
+
+    ``scratch`` is where a temporary copy goes when one is needed, instead of the system's own place."""
+    with _opened(Path(source), scratch) as (db, name):
         library = PlexLibrary(name)
         try:
             _read_all(db, library)
@@ -127,9 +129,9 @@ def read(source: Path) -> PlexLibrary:
 
 # -- finding and opening the file ----------------------------------------
 @contextlib.contextmanager
-def _opened(source: Path) -> Iterator[tuple[sqlite3.Connection, str]]:
+def _opened(source: Path, room: Path | None) -> Iterator[tuple[sqlite3.Connection, str]]:
     try:
-        with tempfile.TemporaryDirectory(prefix="sc-plex-") as scratch:
+        with tempfile.TemporaryDirectory(prefix="sc-plex-", dir=room) as scratch:
             original = path = _locate(source, Path(scratch))
             before = _signature(original)
             pending = [end for end in SIDECARS if (before[end] or (0, 0))[0]]

@@ -1,0 +1,24 @@
+# SmoothCast on TrueNAS: Apps, Discover, the menu with three dots, Install via YAML; paste this file.
+# Steps: docs/CONTAINER.md#truenas. Checked against the TrueNAS documentation only, not on a TrueNAS machine.
+name: smoothcast
+services:
+  smoothcast:
+    build:                               # no image is published: the first start builds it, for several minutes
+      context: https://github.com/gmanldn/smoothcast.git#develop
+      dockerfile: packaging/container/Containerfile
+    image: smoothcast:local
+    network_mode: host                   # TVs are found, and find this room, only this way
+    restart: unless-stopped
+    stop_grace_period: 30s
+    user: "568:568"                      # the TrueNAS "apps" user; it must be able to read your films
+    environment:
+      SMOOTHCAST_PIN: ""                 # six digits of your own; empty: a new PIN in the log at each start
+      SMOOTHCAST_TV_APPS: ""             # "1": play your films from the Jellyfin app on your TVs
+      SMOOTHCAST_TV_APPS_PORT: "8096"    # use another, such as "8097", when a real Jellyfin runs here
+    volumes:
+      - smoothcast-config:/config
+      - smoothcast-cache:/cache
+      - /mnt/tank/media:/media:ro           # change the part before :/media to your folder
+volumes:
+  smoothcast-config:
+  smoothcast-cache:

@@ -43,14 +43,14 @@ _PANEL = r"""
 #meshLanSurvey #meshSurveyFilter{flex:1;min-width:0;width:100%;min-height:44px;box-sizing:border-box;margin:0}
 #meshLanSurvey #meshSurveyClear{flex:none;min-width:44px;min-height:44px;margin:0}
 #meshPanel #meshLanSurvey{margin:8px 0 4px;padding-top:10px;border-top:1px solid var(--line)}
-#meshPanel .mesh-survey-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#meshPanel .mesh-survey-head{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sc-space-sm);flex-wrap:wrap}
 #meshPanel .mesh-survey-head h3{margin:0;font-size:.9rem;color:var(--text)}
 #meshPanel .mesh-survey-state{font-size:.72rem;color:var(--muted)}
 #meshPanel .mesh-survey-summary{margin:4px 0 7px;font-size:.76rem;color:var(--muted)}
 #meshPanel .mesh-survey-groups{display:grid;grid-template-columns:minmax(0,1fr);gap:4px 14px}
 #meshPanel .mesh-survey-group{min-width:0;margin:2px 0}
 #meshPanel .mesh-survey-group h4{margin:3px 0;font-size:.67rem;letter-spacing:.04em;color:var(--muted);text-transform:uppercase}
-#meshPanel .mesh-survey-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:4px;margin:0;padding:0;list-style:none}
+#meshPanel .mesh-survey-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:var(--sc-space-xs);margin:0;padding:0;list-style:none}
 #meshPanel .mesh-survey-node{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:2px 6px;align-items:center;padding:4px 6px;border:1px solid var(--line);border-radius:var(--sc-radius-sm);min-width:0;background:var(--input)}
 #meshPanel .mesh-survey-dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
 #meshPanel .mesh-survey-dot.away{background:transparent;border:1px dashed var(--muted)}

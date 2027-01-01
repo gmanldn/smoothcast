@@ -33,7 +33,7 @@ const projectPosition=s=>s.position;
 const film={active:true,state:"BUFFERING",source_start:1800,position:1800,duration:7200,can_seek:false,length_label:""};
 '''
 _NODE = r'''
-const assert=require("node:assert/strict"),nodes={};
+const assert=require("node:assert/strict"),nodes={},window={};
 const $=id=>nodes[id]??={style:{},hidden:true,value:0,max:1,textContent:"",title:""};
 '''
 

@@ -110,6 +110,36 @@ def test_namespace_startup_failure_cleans_all_launched_processes(peer, monkeypat
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux trusted bootstrap")
+def test_bootstrap_python_uses_only_its_own_standard_library(peer, monkeypatch, tmp_path):
+    """#10664: nothing in the staging folder or a per-user package folder is part of the bootstrap."""
+    launched = []
+    monkeypatch.setattr(peer, "worker_command", lambda *a: ["/usr/bin/bwrap", "--", "/usr/bin/aria2c"])
+
+    with monkeypatch.context() as patched:
+        patched.setattr(peer.subprocess, "Popen", lambda command, **kwargs: launched.append(command))
+        patched.setattr(peer, "_ready", lambda fd: (_ for _ in ()).throw(RuntimeError("fixture stop")))
+        patched.setattr(peer, "_stop", lambda process: None)
+        with pytest.raises(RuntimeError, match="fixture stop"):
+            peer.run(["/usr/bin/aria2c"], {name: "/usr/bin/" + name for name in peer.REQUIRED}, tmp_path,
+                     tmp_path / "resolver", [ipaddress.ip_network("192.168.1.0/24")])
+    command = launched[0]
+    python = command[command.index("--") + 1:command.index(peer.BOOTSTRAP)]
+    version = subprocess.run([python[0], "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+                             capture_output=True, text=True, check=True, timeout=30).stdout.strip()
+    stage, home, marker = tmp_path / "stage", tmp_path / "home", tmp_path / "loaded"
+    packages = home / ".local" / "lib" / f"python{version}" / "site-packages"
+    stage.mkdir()
+    packages.mkdir(parents=True)
+    note = f"open({str(marker)!r}, 'a').write(__name__)\n"
+    for path in (stage / "resource.py", stage / "ctypes.py", packages / "usercustomize.py"):
+        path.write_text(note, encoding="utf-8")
+    env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "PYTHONPATH": str(stage)}
+    code = "import ctypes, os, resource, signal, subprocess, sys"
+    subprocess.run([*python, code], cwd=stage, env=env, check=True, timeout=30)
+    assert not marker.exists(), marker.read_text()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux trusted bootstrap")
 def test_firewall_bootstrap_fails_closed(peer, monkeypatch):
     import ctypes
     import resource

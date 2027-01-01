@@ -35,7 +35,7 @@ See [what makes SmoothCast different](docs/PRODUCT.md) for the roles and guarant
 - **Remote media and acquisition** — direct HTTP(S) media and explicitly supported YouTube/magnet workflows use separate validated routes; external acquisition requires applicable policy and worker qualification. See [LAN portal](docs/LAN_PORTAL.md#youtube-and-bittorrent-link-acquisition-587). Only acquire media you are entitled to.
 - **YouTube in Find and on the TV** — **More YouTube results** goes up to 600 ranked entries (YouTube usually runs out first). After a video loads, SmoothCast asks the TV's YouTube app to switch autoplay off; it never switches it back on, so it may stay off.
 - **Live transcript for YouTube casts** — the host presses **Start transcript** under Smart Subtitles and YouTube's own caption text appears on the web page. The fetch is unofficial and may stop working; it needs link isolation, yt-dlp and the external video lookup setting.
-- **Magnet results from addons** — Find gets magnet results from the Stremio-protocol addons the host installs by pasting an install link. SmoothCast ships no torrent source of its own and does not check what an addon lists.
+- **Magnet results from addons** — Find gets magnet results from the Stremio-protocol addons the host installs by pasting an install link. The host can also connect one or more Prowlarr apps by address and API key, or Jackett and other Torznab apps. SmoothCast ships no torrent source of its own and does not check what an addon lists.
 - **SuperQuiz** — a quiz easter egg in Settings. It may fetch questions from public services; only a browser on the SmoothCast computer can switch that off or on.
 - **Speaker voices in the speech transcript (optional)** — installing the speech engine also fetches the more accurate Whisper `base` model (about 145 MB, MIT; it gives way to `tiny` if this computer cannot keep ahead) and [WeSpeaker ResNet34-LM](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM) (about 27 MB, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), trained on VoxCeleb2), pinned by revision and SHA-256. It numbers different voices on this computer; it does not name anyone and keeps no voice data.
 - **Subtitle support** — load an explicit .srt/.vtt/.ttml file, auto-match sidecars, choose an embedded MKV text track, or burn captions into H.264 video
@@ -215,6 +215,17 @@ stream restarts at the current position. A non-zero delay needs a transcode
 value is used on your next cast. The FFmpeg arguments are covered by
 `tests/test_audio_delay.py`; it has **not** been verified on a physical
 receiver yet.
+
+**Subtitles in the web players:** `/screen`, **Play Locally** and **Open & Play Locally** have a **Subtitles**
+control for the track, timing in quarter seconds, size, place, background and, for a file in an old writing,
+the letters. `/screen` and **Play Locally** show the film's own tracks and the files beside it: text,
+styled .ass, Blu-ray, DVD and broadcast pictures, and closed captions inside the picture (CEA-608 only).
+Pictures and styled text are drawn by the SmoothCast computer; when it is too busy, styled text falls back
+to plain letters. The choice is kept on that device for the next film.
+
+**Subtitles on a DLNA TV:** only tracks inside the film, never by themselves. The whole film is prepared
+first while the TV plays on, and the page says about how long that takes. Checked with fake receivers only,
+**not** on a physical TV.
 
 **Subtitle delay:** if captions run early or late, use the subtitle delay
 buttons on the web page, or press **G** (100 ms earlier) / **H** (100 ms later).
