@@ -90,7 +90,7 @@ def test_a_refused_list_switch_write_restores_the_previous_policy(tmp_path):
 def test_the_host_view_has_addons_and_the_guest_view_has_neither_addons_nor_trackers(tmp_path, monkeypatch):
     monkeypatch.setattr(ms.paths, "state_dir", lambda: tmp_path)
     host, guest = ms.settings_snapshot(), ms.shared_snapshot()
-    assert set(host) == {"policy", "addons", "find_features", "find_daily", "defaults", "tracker_limit",
+    assert set(host) == {"policy", "addons", "indexers", "find_features", "find_daily", "defaults", "tracker_limit",
                          "owner_trackers", "tracker_testing", "tracker_test_since"}
     assert [a["name"] for a in host["addons"]["addons"]] == ["Cinemeta"]
     assert set(guest) == {"find_features", "find_daily"} and "health" not in guest["find_features"]
