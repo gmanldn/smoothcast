@@ -312,12 +312,14 @@ def test_a_silent_server_is_left_alone_and_the_room_goes_on(room, jellyfin, monk
         assert silent["error"] and not silent["films"]
         assert well["films"] and "error" not in well         # the other server's films still come
         asked, began = len(jellyfin.asked), time.monotonic()
-        assert "not answering" in room.films(list="latest")[0]["error"]
+        assert "asks it again in 20 seconds." in room.films(list="latest")[0]["error"]
+        room.now += media_servers.REST - 0.5
+        assert "asks it again in 1 second." in room.films(list="latest")[0]["error"]
         assert len(jellyfin.asked) == asked and time.monotonic() - began < 0.5
         cookie, _csrf = room.guest
         assert room.rig.request("GET", "/api/status", cookie=cookie)[0] == 200
         jellyfin.odd = None
-        room.now += media_servers.REST + 1
+        room.now += 1
         assert room.films(list="latest")[0]["films"]         # and it is asked again later
     finally:
         other.close()
