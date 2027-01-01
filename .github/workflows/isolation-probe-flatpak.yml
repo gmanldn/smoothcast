@@ -1,0 +1,28 @@
+name: Isolation probe (Flatpak)
+# Experiment for #10718. It lives on its own branch and is not for merging.
+on:
+  push:
+    branches: ['sc/issue-10718-*']
+    paths: ['.github/workflows/isolation-probe-flatpak.yml', 'scripts/ci/isolation_probe/flatpak.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the published test bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q flatpak dbus-daemon xdg-user-dirs
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08
+          gh run download 47984414230 --repo "$GITHUB_REPOSITORY" -n SmoothCast-flatpak-bundle -D "$RUNNER_TEMP/bundle"
+          flatpak install --user -y --noninteractive "$RUNNER_TEMP"/bundle/*.flatpak
+      - run: dbus-run-session -- python3 scripts/ci/isolation_probe/flatpak.py
