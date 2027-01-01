@@ -187,6 +187,12 @@ class StartupBehaviourTests(unittest.TestCase):
         procs = [mock.MagicMock(pid=4242 + n) for n in range(len(codes))]
         for proc, code in zip(procs, codes):
             proc.poll.return_value = code
+        encoders = iter(procs)
+        caster = mock.MagicMock(pid=4300)   # the program that sends the LOAD to the TV
+        caster.poll.return_value = None
+
+        def launch(args, **_kwargs):
+            return next(encoders) if "hls" in args else caster
         if record:
             hw.record_failure(root / hw.STATE_NAME, KEY)
         with mock.patch.object(streamer, "ROOT", root), \
@@ -200,7 +206,7 @@ class StartupBehaviourTests(unittest.TestCase):
              mock.patch.object(streamer, "_save_session"), \
              mock.patch.object(streamer.time, "sleep"), \
              mock.patch.object(session, "_await_receiver"), \
-             mock.patch.object(streamer.subprocess, "Popen", side_effect=procs) as popen:
+             mock.patch.object(streamer.subprocess, "Popen", side_effect=launch) as popen:
             try:
                 session.start_transcode(
                     media, 0.0, device="TV", device_ip="192.168.1.42", quality="balanced",
