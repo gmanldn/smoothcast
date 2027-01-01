@@ -3394,11 +3394,13 @@ __SC_PAGE_CSS__
     // A live room or an explicit sign-in must not be covered by background work.
     if(routed&&(node("dashboard")?.hidden===false||node("login")?.hidden===false))return;
     pending=true;clear();root.classList.add("sc-boot");paint();
-    if(quiet)revealTimer=setTimeout(()=>{
+    const reveal=()=>{
       if(!pending)return;
       endQuiet();
       const splash=node("scBoot");if(splash)splash.hidden=false;
-    },samePane?SAME_PANE_GRACE_MS:UPDATE_SPLASH_GRACE_MS);
+    };
+    if(quiet&&samePane)revealTimer=setTimeout(reveal,SAME_PANE_GRACE_MS);
+    else if(quiet)revealTimer=setTimeout(()=>{reveal()},UPDATE_SPLASH_GRACE_MS);
     noticeTimer=setTimeout(()=>{
       if(!pending||tickTimer)return;
       const hint=node("scBootHint");

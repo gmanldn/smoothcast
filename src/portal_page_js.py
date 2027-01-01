@@ -1332,6 +1332,8 @@ function makeRoomEvents(env){
   function start(){
     if(!env.EventSource||source||retry!==null||!env.canRun())return;
     const es=new env.EventSource("/api/events");source=es;last=env.now();
+    // Said once, as an update closes the room: an expected gap, not a fault (#8352).
+    es.addEventListener("restarting",()=>{if(source===es)env.restarting?.()});
     es.addEventListener("state",e=>{
       if(source!==es||!env.canRun())return;
       let d;try{d=JSON.parse(e.data)}catch(_){return}
@@ -1341,8 +1343,6 @@ function makeRoomEvents(env){
       if(source!==es)return;
       last=env.now();healthy=true;failures=0;
     });
-    // Said once, as an update closes the room: an expected gap, not a fault (#8352).
-    es.addEventListener("restarting",()=>{if(source===es)env.restarting?.()});
     es.onerror=()=>fail(es);
     watch=env.setInterval(()=>{if(source===es&&env.now()-last>30000)fail(es)},5000);
   }
