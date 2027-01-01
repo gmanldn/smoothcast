@@ -61,6 +61,7 @@ DEFAULTS: dict = {
     "acquisition_defaults_applied": True,
     "portal_link_youtube": True,
     "keep_transcripts": False,  # finished transcripts on this computer's disk; the host's choice (#8530)
+    "transcribe_unasked": False,  # read films of Up Next without a press; the host's choice (#10178)
     "external_duration_lookup": True,  # public video metadata lookup; owner can disable
     "external_title_duration_lookup": True,  # recognised titles only; separate owner switch
     "portal_link_magnet": True,

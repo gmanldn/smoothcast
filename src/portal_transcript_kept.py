@@ -10,8 +10,9 @@ get("hostSetting-keep_transcripts")?.closest("label").after(box);
 async function ask(op){
   if(typeof csrf==="undefined"||!csrf)return;
   try{
-    const {count}=await post("/api/transcript",{op});
+    const {count,stuck}=await post("/api/transcript",{op});
     status.textContent=count?count+(count===1?" transcript is":" transcripts are")+" kept on this computer.":"No transcript is kept on this computer.";
+    if(stuck)status.textContent=stuck+(stuck===1?" file":" files")+" could not be deleted. SmoothCast can no longer read "+(stuck===1?"it":"them")+" and tries again when it starts next.";
     button.hidden=!count;
   }catch(error){status.textContent=error.message||"The kept transcripts could not be counted."}
 }
