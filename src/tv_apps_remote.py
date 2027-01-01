@@ -72,9 +72,8 @@ def _play(service: Any, request: Request) -> Response:
     found = [item for value in wanted if (item := tree.items.get(tv_apps_library.clean_id(value)))]
     if not found or len(found) < len(wanted):
         raise HttpError(400)
-    # The other app may be somebody's who cannot open this person's list, so it is told the files in it.
-    items = [one for item in found for one in (
-        (item,) if service.library.item(item.id) else tree.files(item))][:MAX_ITEMS]
+    # As the real server does: the other app is told the files to play, never the series, album or list they are in.
+    items = [file for item in found for file in _files(tree, item)]
     if not items:                               # an empty list
         raise HttpError(400)
     more = {name: value for name, value in (
@@ -84,7 +83,10 @@ def _play(service: Any, request: Request) -> Response:
         if value is not None}
     if len(found) == 1 and found[0].kind == "Episode":     # one episode means "from here on", as apps expect
         items = _onwards(service.library, items[0])
-    ids = [item.id for item in items]
+    first = min(max(0, more.get("StartIndex", 0)), max(0, len(items) - MAX_ITEMS))
+    if first:                                   # a long list is cut around where it starts
+        more["StartIndex"] -= first
+    ids = [item.id for item in items[first:first + MAX_ITEMS]]
     if command == "PlayShuffle":                # the order is settled here; apps only ever see "PlayNow"
         import random
         random.shuffle(ids)
@@ -92,6 +94,14 @@ def _play(service: Any, request: Request) -> Response:
     start = max(0, min(request.q_int("startPositionTicks") or 0, 1 << 50)) / 10_000_000
     play(service.sessions, target, ids, by=request.session.user.id, command=command, start=start, **more)
     return empty()
+
+
+def _files(tree: tv_apps_library.Snapshot, item: tv_apps_library.Item) -> list[tv_apps_library.Item]:
+    if item.kind == "MusicArtist" and not tree.children.get(item.id):       # a guest on other people's albums
+        named = tv_apps_library.same(item.name)
+        return [song for song in tree.listed if any(tv_apps_library.same(one) == named for one in song.artists)
+                and song.kind == "Audio"]
+    return list(tree.files(item))
 
 
 def _onwards(library: Any, episode: tv_apps_library.Item) -> list[tv_apps_library.Item]:

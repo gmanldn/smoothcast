@@ -6,6 +6,7 @@ import tv_apps_client
 
 import plex_library_import
 import tv_apps_library
+import tv_apps_remote
 
 NOBODY = "0" * 32
 
@@ -55,6 +56,36 @@ def test_one_episode_means_from_here_on(house, pair):
     tv, phone, link = pair
     phone.call("POST", f"/Sessions/{tv.id}/Playing?playCommand=PlayNow&itemIds={ids(house, 'two')[0]}")
     assert link.hear("Play")["Data"]["ItemIds"] == ids(house, "two", "three")
+
+
+def test_a_series_season_album_or_artist_arrives_as_its_files_in_order(house, pair):
+    """An app that is handed the id of a series or an album has nothing to play."""
+    tv, phone, link = pair
+    house.films.add_album("First", "Ana Band", ["Opening", "Middle", "Closing"], guests={"Middle": "Cy"})
+    episodes, songs = ids(house, "one", "two", "three"), ids(house, "Opening", "Middle", "Closing")
+    first, second = ids(house, "Show 1", "Show 2")
+    show = house.films.named("Show").id
+
+    def told(ident, more="", command="PlayNow"):
+        assert phone.call("POST", f"/Sessions/{tv.id}/Playing?playCommand={command}&itemIds={ident}{more}")[0] == 204
+        return link.hear("Play")["Data"]
+    for ident, expected in ((show, episodes), (first, episodes[:2]), (second, episodes[2:]),
+                            (*ids(house, "First"), songs),
+                            (*ids(house, "Ana Band"), songs), (*ids(house, "Cy"), songs[1:2])):
+        assert told(ident)["ItemIds"] == expected
+    started = told(ids(house, "First")[0], "&startIndex=2")
+    assert (started["ItemIds"], started["StartIndex"]) == (songs, 2)
+    assert sorted(told(show, command="PlayShuffle")["ItemIds"]) == sorted(episodes)
+
+
+def test_a_list_too_long_to_send_keeps_the_place_it_starts_at(house, pair, monkeypatch):
+    tv, phone, link = pair
+    monkeypatch.setattr(tv_apps_remote, "MAX_ITEMS", 2)
+    show = house.films.named("Show").id
+    for start, names, place in ((0, ("one", "two"), 0), (1, ("two", "three"), 0), (2, ("two", "three"), 1)):
+        phone.call("POST", f"/Sessions/{tv.id}/Playing?playCommand=PlayNow&itemIds={show}&startIndex={start}")
+        told = link.hear("Play")["Data"]
+        assert (told["ItemIds"], told["StartIndex"]) == (ids(house, *names), place)
 
 
 def keep(house, kind, name, owner, *names):
