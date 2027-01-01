@@ -437,3 +437,45 @@ def test_every_knowledge_connection_uses_the_shared_interactive_budget(tmp_path,
     assert len(budgets) >= 2  # one writer connection and one read-only connection
     assert set(budgets) == {"interactive"}
     assert len(raw) == len(budgets)
+
+
+def test_delayed_projection_preserves_newer_durable_runtime_and_expiry(tmp_path):
+    now = [1000.0]
+    path = tmp_path / "metadata.sqlite3"
+    key = "apple:movie:123"
+    cache = MediaKnowledge(path, clock=lambda: now[0])
+    cache.put(key, 5400, observed_at=900)
+    assert cache.peek(key) == 5400
+    newer = MediaKnowledge(path, clock=lambda: now[0])
+    newer.put(key, 5500, observed_at=950)
+    cache.put(key, 5300, observed_at=925)
+    assert cache.get(key) == 5500
+    cache.put(key, 9000, observed_at=1001)
+    cache.put(key, 9000, observed_at=1000-TTL)
+    assert cache.get(key) == 5500
+    now[0] = 950 + TTL
+    assert MediaKnowledge(path, clock=lambda: now[0]).get(key) is None
+
+
+def test_cached_catalogue_runtime_projection_does_not_renew_evidence(tmp_path):
+    from external_metadata_cache import MetadataCache
+
+    now = [1000.0]
+    path = tmp_path / "metadata.sqlite3"
+    query = ("film", "example", 2020, 0)
+    metadata = MetadataCache(path, clock=lambda: now[0])
+    assert metadata.put(query, {"kind": "film", "title": "Example", "year": 2020,
+                                "provider": "Apple", "provider_id": 123,
+                                "confidence": 0.99, "match_basis": "exact_title_year_unique",
+                                "runtime": 5400, "description": "Example synopsis.",
+                                "genres": ["Drama"]})
+    now[0] += TTL - 10
+    knowledge = MediaKnowledge(path, clock=lambda: now[0])
+    obs = Observation(object(), lambda work: work(), knowledge=knowledge, metadata_cache=metadata)
+    result, _ = obs.observe({"title": "Example (2020)"}, "tv", enabled=False, title_enabled=False)
+    assert result.seconds == 5400
+    assert knowledge.get("apple:movie:123") == 5400
+    now[0] += 10
+    reopened = MediaKnowledge(path, clock=lambda: now[0])
+    assert reopened.get("apple:movie:123") is None
+    assert reopened.get(identity_key(query=query)) is None
