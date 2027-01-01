@@ -267,33 +267,15 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                                   "usable": True, "ids": [
                                       "openUploadEntry", "openFindEntry", "queueShareFolder"]}, layout
                 opener = ann.page.locator("#openUploadEntry")
-                dialog = ann.page.locator("#queueAddDialog")
-                expect(dialog).to_be_hidden()
-                expect(ann.page.locator("#queueAddNext")).to_be_hidden()
-                expect(ann.page.locator("#openLinkAcquisition")).to_be_hidden()
-                opener.press("Enter")
-                expect(dialog).to_be_visible()
-                expect(dialog).to_have_accessible_name("Add To Queue")
-                expect(dialog).to_contain_text("Add to Up Next keeps current playback uninterrupted")
-                expect(dialog).to_contain_text("magnet link")
-                assert dialog.evaluate("el => el.matches(':modal') && el.scrollWidth <= el.clientWidth + 1")
-                for choice in ("queueAddNext", "openLinkAcquisition", "queueAddCancel"):
-                    target = ann.page.locator("#" + choice)
+                # Owner, 1 January 2027 (#10652): the paste box is open and first, never behind a chooser.
+                box, add = ann.page.locator("#linkInput"), ann.page.locator("#linkSubmit")
+                expect(ann.page.locator("#linkHeading")).to_have_text("Paste a YouTube or magnet link")
+                expect(ann.page.locator("#linkPermission")).to_be_visible()
+                for target in (box, add):
                     expect(target).to_be_visible()
                     assert target.bounding_box()["height"] >= 44
-                ann.page.keyboard.press("Escape")
-                expect(dialog).to_be_hidden()
-                expect(opener).to_be_focused()
-                opener.click()
-                ann.page.locator("#queueAddCancel").click()
-                expect(dialog).to_be_hidden()
-                expect(opener).to_be_focused()
-                # A browser history/hash navigation must not leave a top-layer blocker.
-                opener.click()
-                ann.page.evaluate("location.hash = '#findPanel'")
-                expect(dialog).to_be_hidden()
-                ann.open("queuePanel")
-                expect(opener).to_be_visible()
+                assert box.bounding_box()["y"] + box.bounding_box()["height"] <= opener.bounding_box()["y"]
+                expect(ann.page.locator("dialog[open]")).to_have_count(0)
                 # Static heading retains semantic focus; the keyboard focus ring is drawn on
                 # the queue it labels (#6850), never on the heading itself.
                 ann.page.keyboard.press("Tab")
@@ -387,13 +369,10 @@ def test_compact_queue_contribution_preserves_review_and_navigation():
             expect(page.locator("#uploadQueue")).to_be_hidden()
             expect(page.locator("#musicFolderPick")).to_be_hidden()
             original = list(room.app.queue)
-            # Entry opens only the explanatory modal. The explicit choice opens the native chooser.
-            page.locator("#openUploadEntry").press("Enter")
-            expect(page.locator("#queueAddDialog")).to_be_visible()
-            assert not reservations
+            # Choose Files opens the native chooser directly, and alone sends nothing.
             with page.expect_file_chooser() as chosen:
-                page.locator("#queueAddNext").press("Enter")
-            expect(page.locator("#queueAddDialog")).to_be_hidden()
+                page.locator("#openUploadEntry").press("Enter")
+            assert not reservations
             chosen.value.set_files({"name": "review.mp4", "mimeType": "video/mp4",
                                     "buffer": b"review only"})
             expect(page.locator("#uploadSelectionSummary")).to_contain_text("review.mp4")
@@ -405,8 +384,7 @@ def test_compact_queue_contribution_preserves_review_and_navigation():
             expect(page.locator("#uploadButton")).to_have_text("Upload and cast")
             # Queue entry returns to the safe default without discarding the file.
             page.locator("#openUploadEntry").click()
-            page.locator("#queueAddNext").click()
-            expect(page.locator("#queueAddDialog")).to_be_hidden()
+            expect(page.locator("#uploadSelectionSummary")).to_contain_text("review.mp4")
             expect(page.locator("#uploadQueue")).to_be_checked()
             expect(page.locator("#uploadButton")).to_have_text("Upload and add")
             guest.open("mediaPanel")
@@ -426,14 +404,10 @@ def test_compact_queue_contribution_preserves_review_and_navigation():
                 assert detail.evaluate("el => el.open")
                 summary.press("Enter")
                 expect(detail.locator(child)).to_be_hidden()
-            page.locator("#openUploadEntry").click()
-            page.locator("#openLinkAcquisition").click()
-            expect(page.locator("#queueAddDialog")).to_be_hidden()
             expect(page.locator("#linkInput")).to_be_visible()
             page.locator("#linkInput").fill("https://youtu.be/dQw4w9WgXcQ")
             expect(page.locator("#linkAuthorised")).to_have_count(0)
             expect(page.locator("#linkSubmit")).to_be_disabled()
-            expect(page.locator("#openLinkAcquisition")).to_have_attribute("aria-expanded", "true")
             # Pre-submit status lives in #linkAvailability; #linkFeedback only speaks after a submit (#7513).
             expect(page.locator("#linkAvailability")).to_contain_text("unavailable in this room")
             # A drop replaces the unsubmitted selection and forces queue intent.
@@ -473,11 +447,7 @@ def test_compact_queue_contribution_expanded_controls_remain_in_view():
             guest = Guest(browser, room, "Responsive review", (320, 800))
             page = guest.page
             guest.open("queuePanel")
-            assert page.locator("#linkAcquisition").is_hidden()
-            page.locator("#openUploadEntry").click()
-            page.locator("#openLinkAcquisition").click()
-            expect(page.locator("#queueAddDialog")).to_be_hidden()
-            assert page.locator("#linkInput").is_visible()
+            expect(page.locator("#linkInput")).to_be_visible()
             page.locator("#videoFile").set_input_files({
                 "name": "a-very-long-media-name-" * 8 + ".mp4",
                 "mimeType": "video/mp4", "buffer": b"review",
@@ -485,13 +455,14 @@ def test_compact_queue_contribution_expanded_controls_remain_in_view():
             for width in (320, 390, 640, 768, 1280, 1920):
                 page.set_viewport_size({"width": width, "height": 900})
                 layout = page.evaluate("""() => {
-                        const root=document.querySelector('#queueContribution');
+                        const root=document.querySelector('#queueContribution'), paste=document.querySelector('#linkAcquisition');
                         const shown=e=>e.getClientRects().length && getComputedStyle(e).visibility!=='hidden';
-                        const controls=[...root.querySelectorAll('button, input:not([type=checkbox]), summary')].filter(shown);
+                        const pick='button, input:not([type=checkbox]), summary';
+                        const controls=[...root.querySelectorAll(pick),...paste.querySelectorAll(pick)].filter(shown);
                         const box=root.getBoundingClientRect();
                         return {
                             overflow:document.documentElement.scrollWidth > innerWidth,
-                            workspaceOverflow:root.scrollWidth > root.clientWidth+1,
+                            workspaceOverflow:[root,paste].some(e=>e.scrollWidth > e.clientWidth+1),
                             outside:controls.filter(e=>{const r=e.getBoundingClientRect();
                                 return r.left < box.left-1 || r.right > box.right+1}).map(e=>e.id||e.textContent),
                             short:controls.filter(e=>e.getBoundingClientRect().height<44-1).map(e=>e.id||e.textContent),
@@ -554,9 +525,8 @@ def test_the_idle_review_oracle_detects_a_visible_open_help_and_an_active_review
             assert page.evaluate(IDLE_REVIEW_HIDDEN) is False
             summary.press("Enter")
             assert page.evaluate(IDLE_REVIEW_HIDDEN) is True
-            page.locator("#openUploadEntry").press("Enter")
             with page.expect_file_chooser() as chosen:  # an active review shows its summary and button
-                page.locator("#queueAddNext").press("Enter")
+                page.locator("#openUploadEntry").press("Enter")
             chosen.value.set_files({"name": "review.mp4", "mimeType": "video/mp4", "buffer": b"review"})
             page.locator("#uploadSelectionSummary").wait_for(state="visible")
             assert page.evaluate(IDLE_REVIEW_HIDDEN) is False
@@ -624,12 +594,8 @@ def test_queue_add_dialog_releases_update_recovery_focus_without_losing_selectio
             expect(page.locator("#uploadSelectionSummary")).to_contain_text("retained.mp4")
             original = list(room.app.queue)
             opener = page.locator("#openUploadEntry")
-            opener.click()
-            expect(page.locator("#queueAddDialog")).to_be_visible()
             page.evaluate("window.scReloadAfterUpdate()")
-            expect(page.locator("#queueAddDialog")).to_be_hidden()
             expect(page.locator("#updateNotice")).to_be_hidden()
-            expect(page.locator("#updateBtn")).to_be_focused()
             expect(page.locator("#updateBtn")).to_have_attribute("data-page-roll-pending", "1")
             expect(opener).to_be_disabled()
             expect(page.locator("#uploadSelectionSummary")).to_contain_text("retained.mp4")
