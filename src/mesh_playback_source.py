@@ -26,8 +26,10 @@ STALLS_BEFORE_FAILOVER = 3
 # A holder that refuses fails in milliseconds; one that went silent costs a whole
 # timeout every read. Count that waiting too, so silence is settled inside the 10 s
 # crash budget of data/mesh_basics.yml instead of after three full timeouts (#8065).
+# Loss matches the 7 s after which a silent computer leaves the mesh list; the other
+# 3 s cover the block already in hand and the decoder's reconnect.
 SILENCE_BEFORE_FAILOVER = 2.0
-SILENCE_BEFORE_LOSS = 8.0
+SILENCE_BEFORE_LOSS = 7.0
 
 
 class MeshPlaybackSource:
