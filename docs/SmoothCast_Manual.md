@@ -557,7 +557,7 @@ Compatible files are passed through untouched. An explicit audio track, playback
 
 #### Encoders
 
-Linux uses VAAPI with a bounded software fallback; macOS and Windows use software libx264. Software output is bounded to 1080p and high-frame-rate sources to 30 fps. A VAAPI stall followed by a software success is remembered per FFmpeg binary, render device, driver and kernel: hardware is tried again after 10 minutes, then after an hour, a day and at most 14 days if it keeps failing; `smoothcast --reprobe-encoder` clears it. FFmpeg runs at below-normal priority (`lower_ffmpeg_priority`).
+Linux uses VAAPI with a bounded software fallback; macOS and Windows use software libx264. Software output is bounded to 1080p and high-frame-rate sources to 30 fps. A VAAPI stall followed by a software success is remembered per FFmpeg binary, render device, driver and kernel: hardware is tried again after 10 minutes, then after an hour, then once a day if it keeps failing; `smoothcast --reprobe-encoder` clears it. FFmpeg runs at below-normal priority (`lower_ffmpeg_priority`).
 
 #### Automatic quality
 

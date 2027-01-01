@@ -43,47 +43,38 @@ class StateTests(unittest.TestCase):
         self.assertFalse(hw.is_known_bad(self.path, KEY, now=now - 1))  # clock went backwards
 
     def test_one_failure_is_retried_within_minutes_not_days(self):
-        # #10715: one slow start during a busy minute switched hardware encoding off for 14 days.
+        # #10715: one failed start switched hardware encoding off for 14 days, for every film.
         hw.record_failure(self.path, KEY, now=1000.0)
         self.assertTrue(hw.is_known_bad(self.path, KEY, now=1000.0 + 60))     # an immediate recast does not stall again
         self.assertFalse(hw.is_known_bad(self.path, KEY, now=1000.0 + 15 * 60))
 
-    def test_a_chip_that_never_works_soon_costs_one_slow_start_a_fortnight(self):
-        # #236: a cast every hour for eight weeks, every hardware start fails.
-        tried = self.simulate_hourly_casts(8 * 7 * 24, overloaded=False)
-        self.assertLessEqual(len([t for t in tried if t < 48]), 4)            # settling in
-        self.assertLessEqual(len([t for t in tried if t >= 48]), 4)           # then once per 14 days
-
-    def test_a_permanently_busy_computer_never_pays_more_than_once_a_day(self):
-        tried = self.simulate_hourly_casts(14 * 24, overloaded=True)
-        self.assertLessEqual(len(tried), 2 + 14)
-        self.assertGreaterEqual(len(tried), 10)                               # and is never written off for long
-
-    def simulate_hourly_casts(self, hours, *, overloaded):
+    def test_a_chip_that_never_works_soon_costs_one_failed_start_a_day(self):
+        # #236: a cast every hour for four weeks, and every hardware start fails.
         tried = []
-        for hour in range(hours):
+        for hour in range(28 * 24):
             now = 1000.0 + hour * 3600
             if not hw.is_known_bad(self.path, KEY, now=now):
                 tried.append(hour)
-                hw.record_failure(self.path, KEY, now=now, overloaded=overloaded)
-        return tried
+                hw.record_failure(self.path, KEY, now=now)
+        self.assertLessEqual(len([t for t in tried if t < 24]), 3)            # settling in
+        self.assertLessEqual(len([t for t in tried if t >= 24]), 27)          # then at most once a day
 
     def test_failures_far_apart_do_not_add_up(self):
         # Nothing tells this module that hardware worked in between, so age must clear the count.
         for month in range(6):
             now = 1000.0 + month * 30 * 24 * 3600
-            hw.record_failure(self.path, KEY, now=now, overloaded=False)
+            hw.record_failure(self.path, KEY, now=now)
             self.assertFalse(hw.is_known_bad(self.path, KEY, now=now + 15 * 60))
 
     def test_two_casts_failing_in_the_same_moment_count_once(self):
-        hw.record_failure(self.path, KEY, now=1000.0, overloaded=False)
-        hw.record_failure(self.path, KEY, now=1005.0, overloaded=False)
+        hw.record_failure(self.path, KEY, now=1000.0)
+        hw.record_failure(self.path, KEY, now=1005.0)
         self.assertFalse(hw.is_known_bad(self.path, KEY, now=1005.0 + 15 * 60))
 
     def test_a_changed_setup_starts_counting_again(self):
         now = self.fail_until_the_longest_wait()
         newer = {**KEY, "ffmpeg": "ffmpeg version 7.0"}
-        hw.record_failure(self.path, newer, now=now + 1, overloaded=False)
+        hw.record_failure(self.path, newer, now=now + 1)
         self.assertFalse(hw.is_known_bad(self.path, newer, now=now + 1 + 15 * 60))
 
     def test_a_record_written_before_the_count_existed_is_one_failure(self):
@@ -104,24 +95,16 @@ class StateTests(unittest.TestCase):
         self.path.parent.mkdir(parents=True)
         for stamp in ("yesterday", float("nan"), 9e12):                       # the last: a clock set back
             with self.subTest(stamp=stamp):
-                self.path.write_text(json.dumps({"_schema": 1, "schema": 1, "key": KEY, "failed_at": stamp, "failures": 4}))
-                self.assertTrue(hw.record_failure(self.path, KEY, now=1000.0, overloaded=False))
+                self.path.write_text(json.dumps({"_schema": 1, "schema": 1, "key": KEY, "failed_at": stamp, "failures": 3}))
+                self.assertTrue(hw.record_failure(self.path, KEY, now=1000.0))
                 self.assertTrue(hw.is_known_bad(self.path, KEY, now=1060.0))
                 self.assertFalse(hw.is_known_bad(self.path, KEY, now=1000.0 + 15 * 60))
-
-    def test_load_is_read_only_where_the_system_reports_it(self):
-        with mock.patch.object(hw.os, "cpu_count", return_value=4):
-            for load, busy in ((3.9, False), (4.1, True)):
-                with mock.patch.object(hw.os, "getloadavg", create=True, return_value=(load, 0.0, 0.0)):
-                    self.assertIs(hw.host_overloaded(), busy)
-            with mock.patch.object(hw.os, "getloadavg", create=True, side_effect=OSError):
-                self.assertIs(hw.host_overloaded(), False)
 
     def fail_until_the_longest_wait(self):
         """Fail each retry as soon as it is allowed; returns the time of the last failure."""
         now = 1000.0
         for _ in range(20):
-            hw.record_failure(self.path, KEY, now=now, overloaded=False)
+            hw.record_failure(self.path, KEY, now=now)
             if hw.is_known_bad(self.path, KEY, now=now + hw.MAX_AGE_SECONDS):
                 return now
             while hw.is_known_bad(self.path, KEY, now=now):
