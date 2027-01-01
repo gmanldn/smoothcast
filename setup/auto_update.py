@@ -648,8 +648,8 @@ def health_probe(stage: Path, *, installed: Path | None = None, env_ok=None, run
     if not managed_probe.entry_present(stage):
         return False
     try:
-        done = run([sys.executable, "-c", _SYNTAX_CHECK], cwd=str(stage),
-                   capture_output=True, timeout=120, check=False)
+        cmd, extra = _lower([sys.executable, "-c", _SYNTAX_CHECK])
+        done = run(cmd, cwd=str(stage), capture_output=True, timeout=120, check=False, **extra)
         if done.returncode != 0:
             return False
         if env_ok is None:
@@ -1344,6 +1344,19 @@ def release_unused_service_bounce(stage_root: Path, tip: str) -> None:
     claimed = _read_json_object(receipt) or {}
     if claimed.get("commit") == tip and claimed.get("pid") == os.getpid():
         receipt.unlink(missing_ok=True)
+
+
+def claimed_restart(since: float) -> str | None:
+    """The update a daemon started at *since* or later left for, or None (#10731).
+
+    Explains an exit in the log only; it authorises nothing."""
+    try:
+        claim = _read_json_object(service_stage_root() / "service-bounce.json") or {}
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return None
+    commit, at = claim.get("commit"), claim.get("at")
+    known = isinstance(commit, str) and _SHA.fullmatch(commit) and type(at) is int and int(since) <= at <= time.time()
+    return commit if known else None
 
 
 PREPARED_RECEIPT = "service-prepared.json"

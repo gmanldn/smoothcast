@@ -84,9 +84,9 @@ def install_root() -> Path:
     return Path(sys.executable).parent
 
 
-def bundled_ytdlp() -> str | None:
-    """The package's own yt-dlp beside the app (#10696); Linux and Windows packages carry one."""
-    program = install_root() / ("yt-dlp.exe" if sys.platform == "win32" else "yt-dlp")
+def bundled_program(name: str) -> str | None:
+    """A program of the package's own beside the app: yt-dlp (#10696), and qjs where the system's is too old."""
+    program = install_root() / (name + ".exe" if sys.platform == "win32" else name)
     return str(program) if program.is_file() and os.access(program, os.X_OK) else None
 
 

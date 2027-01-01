@@ -571,3 +571,181 @@ def test_a_withdrawn_only_holder_is_reported_without_a_known_name():
     with pytest.raises(Superseded):
         source.read(0, 1)
     assert len(said) == 1 and said[0].startswith("The other computer stopped answering")
+
+
+def silent_swarm(monkeypatch, *origins):
+    """Peer a accepts every request and never answers: each one costs its whole timeout."""
+    import mesh_playback_source
+
+    now = [100.0]
+    monkeypatch.setattr(mesh_playback_source.time, "monotonic", lambda: now[0])
+    swarm = Swarm()
+    swarm.origins = list(origins)
+    source = open_source(swarm, KEY)
+    assert source.read(0, 1) == b"x"
+    original = swarm._open
+
+    def mute(url, key, header, head, *, timeout):
+        if url == swarm.peers["a"]:
+            now[0] += timeout
+            raise TimeoutError("timed out")
+        return original(url, key, header, head, timeout=timeout)
+
+    monkeypatch.setattr(swarm, "_open", mute)
+    return swarm, source, now, original
+
+
+def test_a_silent_holder_is_replaced_within_the_read_that_met_the_silence(monkeypatch):
+    _, source, now, _ = silent_swarm(monkeypatch, "a", "b")
+    said = []
+    source.on_lost = said.append
+    assert source.read(BLOCK_BYTES, 1, wait=20.0) == b"x"
+    assert source._origin == "b" and now[0] - 100.0 <= 6.0 and said == []
+
+
+def test_a_silent_only_holder_gets_three_full_reads_before_it_is_lost(monkeypatch):
+    _, source, now, _ = silent_swarm(monkeypatch, "a")
+    said = []
+    source.on_lost = said.append
+    for waited in (5.0, 10.0, 15.0):
+        assert said == []
+        with pytest.raises(Stalled):
+            source.read(BLOCK_BYTES, 1, wait=20.0)
+        assert now[0] - 100.0 == waited
+    assert len(said) == 1
+
+
+def test_a_copy_that_appears_during_the_silence_is_used(monkeypatch):
+    swarm, source, _, _ = silent_swarm(monkeypatch, "a")
+    said = []
+    source.on_lost = said.append
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1, wait=20.0)
+    swarm.origins.append("b")
+    assert source.read(BLOCK_BYTES, 1, wait=20.0) == b"x"
+    assert source._origin == "b" and said == []
+
+
+def unlisted_after_silence(monkeypatch, event):
+    """Peer a falls silent, then leaves the mesh list; `event(swarm)` runs 2 s into the wait."""
+    swarm, source, now, original = silent_swarm(monkeypatch, "a")
+    said, began = [], []
+    source.on_lost = said.append
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1, wait=20.0)
+    address = swarm.peers.pop("a")
+    swarm.peers["a"] = None
+
+    def wait(seconds):
+        began.append(seconds)
+        now[0] += seconds
+        if len(began) == 4:
+            monkeypatch.setattr(swarm, "_open", original)
+            event(swarm, source, address)
+
+    monkeypatch.setattr(source._retired, "wait", wait)
+    return swarm, source, now, said
+
+
+def test_a_silent_holder_that_left_the_list_is_read_again_when_it_returns(monkeypatch):
+    _, source, _, said = unlisted_after_silence(
+        monkeypatch, lambda swarm, source, address: swarm.peers.update(a=address))
+    assert source.read(BLOCK_BYTES, 1, wait=20.0) == b"x"
+    assert source._origin == "a" and said == [] and source._silence == 0
+
+
+def test_another_copy_is_used_while_a_silent_holder_is_off_the_list(monkeypatch):
+    _, source, _, said = unlisted_after_silence(
+        monkeypatch, lambda swarm, source, address: swarm.origins.append("b"))
+    assert source.read(BLOCK_BYTES, 1, wait=20.0) == b"x"
+    assert source._origin == "b" and said == []
+
+
+def test_a_silent_holder_that_never_returns_to_the_list_is_lost_in_the_same_time(monkeypatch):
+    _, source, now, said = unlisted_after_silence(monkeypatch, lambda *_: None)
+    with pytest.raises(Superseded):
+        source.read(BLOCK_BYTES, 1, wait=20.0)
+    assert now[0] - 100.0 == 15.0 and len(said) == 1
+
+
+def test_stopping_ends_the_wait_for_a_silent_holder(monkeypatch):
+    _, source, now, said = unlisted_after_silence(
+        monkeypatch, lambda swarm, source, address: source.cancel())
+    with pytest.raises(Cancelled):
+        source.read(BLOCK_BYTES, 1, wait=20.0)
+    assert now[0] - 100.0 <= 7.5 and said == []
+
+
+def test_one_silent_read_from_the_only_holder_is_not_a_loss(monkeypatch):
+    swarm, source, _, original = silent_swarm(monkeypatch, "a")
+    said = []
+    source.on_lost = said.append
+    mute = swarm._open
+    for block in (1, 2, 3):               # silence never adds up across blocks that arrived
+        monkeypatch.setattr(swarm, "_open", mute)
+        with pytest.raises(Stalled):
+            source.read(block * BLOCK_BYTES, 1, wait=20.0)
+        monkeypatch.setattr(swarm, "_open", original)
+        assert source.read(block * BLOCK_BYTES, 1, wait=20.0) == b"x"
+    assert said == []
+
+
+def drip(monkeypatch, swarm, now, seconds):
+    """Peer a sends each body a sliver at a time, so no single wait ever times out."""
+    from http.client import HTTPResponse
+
+    original = swarm._open
+
+    class Dripping(HTTPResponse):
+        def __init__(self, reply, step):
+            self.reply, self.step, self.status = reply, step, reply.status
+
+        def getheader(self, name, default=None):
+            return self.reply.getheader(name)
+
+        def read1(self, n=-1):
+            now[0] += seconds / 16
+            sliver, self.reply.body = self.reply.body[:self.step], self.reply.body[self.step:]
+            return sliver
+
+        def read(self, amt=None):
+            return b"".join(iter(self.read1, b""))
+
+        def close(self):
+            pass
+
+    def slow(url, key, header, head, *, timeout):
+        conn, reply = original(url, key, header, head, timeout=timeout)
+        if url == swarm.peers["a"] and not head:
+            reply = Dripping(reply, BLOCK_BYTES // 16)
+        return conn, reply
+
+    monkeypatch.setattr(swarm, "_open", slow)
+
+
+def dripping_swarm(monkeypatch, origins, seconds):
+    swarm, source, now, original = silent_swarm(monkeypatch, *origins)
+    monkeypatch.setattr(swarm, "_open", original)
+    drip(monkeypatch, swarm, now, seconds)
+    said = []
+    source.on_lost = said.append
+    return source, now, said
+
+
+def test_a_dripping_holder_cannot_hold_a_read_past_its_deadline(monkeypatch):
+    source, now, said = dripping_swarm(monkeypatch, ["a"], 64.0)
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1, wait=20.0)
+    assert now[0] - 100.0 <= 24.0 and len(said) == 1
+
+
+def test_a_dripping_holder_leaves_time_for_another_copy_in_the_same_read(monkeypatch):
+    source, now, said = dripping_swarm(monkeypatch, ["a", "b"], 64.0)
+    assert source.read(BLOCK_BYTES, 1, wait=20.0) == b"x"
+    assert source._origin == "b" and now[0] - 100.0 <= 20.0 and said == []
+
+
+def test_a_slow_only_holder_that_finishes_in_time_still_plays(monkeypatch):
+    source, _, said = dripping_swarm(monkeypatch, ["a"], 16.0)
+    assert source.read(BLOCK_BYTES, 1, wait=20.0) == b"x"
+    assert source._origin == "a" and said == []

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from http.client import HTTPException, HTTPResponse
 import re
+import time
 from typing import Callable
 
 # Reject huge HTTP integers before conversion: a malicious LAN peer must
@@ -16,6 +17,7 @@ MAX_MEDIA_BYTES = 2**63 - 1
 _UINT = re.compile(r"[0-9]{1,19}\Z")
 KEY = re.compile(r"qh:[0-9a-f]{32}")  # content key; lives here so playback source need not import mesh_files
 _CONTENT_RANGE = re.compile(r"bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19}|\*)\Z")
+GENERATION = re.compile(r"[0-9A-Za-z._-]{1,128}")
 _SINGLE_RANGE = re.compile(r"bytes=([0-9]{0,19})-([0-9]{0,19})\Z")
 
 
@@ -70,6 +72,51 @@ def _valid_resume(reply, start: int, end: int, total: str | None,
     if generation is not None and reply.getheader("X-SmoothCast-Generation") != generation:
         return False
     return True
+
+
+def read_body(reply, length: int, started: float, timeout: float,
+              spare: Callable[[], bool] | None) -> bytes:
+    """Up to `length` bytes, cut short in time however steadily they drip in.
+
+    Half of `timeout` is kept for another copy when `spare` says one is listed.
+    """
+    if not isinstance(reply, HTTPResponse):
+        return reply.read(length)
+    parts, missing = [], length
+    while missing:
+        part = reply.read1(missing)
+        if not part:
+            break
+        parts.append(part)
+        missing -= len(part)
+        spent = time.monotonic() - started
+        if spent >= timeout / 2:
+            if spent >= timeout or (spare is not None and spare()):
+                break
+            spare = None  # asked once: this copy is the only one, so let it finish
+    return b"".join(parts)
+
+
+def probe_object(files, key: str, origin: str, *, timeout: float = 0.75):
+    """(url, total, generation) when a one-byte Range HEAD proves immutable framing."""
+    url = files.peer_url(origin)
+    if not url:
+        return None
+    try:
+        conn, reply = files._open(url, key, "bytes=0-0", True, timeout=timeout)
+        try:
+            match = _CONTENT_RANGE.fullmatch(reply.getheader("Content-Range") or "")
+            total = parse_wire_uint(match.group(3)) if match else None
+            generation = reply.getheader("X-SmoothCast-Generation")
+            if (total and isinstance(generation, str) and GENERATION.fullmatch(generation)
+                    and _valid_resume(reply, 0, 0, str(total), None, generation)
+                    and files.peer_url(origin) == url):
+                return url, total, generation
+        finally:
+            conn.close()
+    except (OSError, HTTPException, ValueError):
+        pass
+    return None
 
 
 def _matches_request(requested: str | None, status: int, start: int,
