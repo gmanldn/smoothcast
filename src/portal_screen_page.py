@@ -340,10 +340,14 @@ function cancelRecovery(){
 function resetRecovery(){
   cancelRecovery();recoverBudget=2;recoveryFailed=false;cutOff=0;recoverAt=-Infinity;pauseRequested=false;
 }
-// The room says that this was not the end of the film: its conversion broke off.
+// Whether a film that has played can still be asked for again.
+function canTry(){return !!current&&transcoded&&!pauseRequested&&!recoveryFailed&&recoverBudget>0&&position()>(current.start||0)+1}
+// The room says that this was not the end of the film: its conversion broke off, or could not begin.
 function goOn(slot,rest){
-  if(!current||!transcoded||recoveryFailed||!video.ended)return;
-  slot.ended=false;slot.lastState="";cutOff=rest*1000;if(rest>9)banner("Waiting for the rest of this film…");recover();
+  if(!current||!transcoded||recoveryFailed||!(video.ended||video.error))return;
+  slot.ended=false;slot.lastState="";cutOff=rest*1000;
+  // A media server that just went away is left alone for a while: asking at once would waste a try.
+  if(rest>9){banner("Waiting for the rest of this film…");cancelRecovery();scheduleRecovery(cutOff)}else recover();
 }
 function load(url,start,convert){
   activeUrl=url;transcoded=!!convert;baseStart=start||0;progressMark=0;cancelRecovery();
@@ -359,7 +363,7 @@ document.addEventListener("click",()=>{if(current&&video.paused&&!$("banner").hi
 function state(){
   if(!current)return"idle";if(recoveryFailed)return"error";if(pauseRequested)return"paused";
   if(video.error)return(video.error.code===2||cutOff)&&canRecover()?"buffering":"error";
-  if(video.ended)return"ended";
+  if(video.ended)return cutOff&&stallTimer!==null?"buffering":"ended";
   if(video.paused)return video.readyState<3&&video.currentTime===0?"loading":"paused";
   return video.readyState<3?"buffering":"playing"}
 let reportSlot=null;
@@ -377,7 +381,7 @@ function report(force,ack){
   if(slot.ended&&s!=="ended"&&ack===undefined)return;
   if(!force&&s===slot.lastState&&now-slot.lastReport<2000)return;
   slot.lastReport=now;slot.lastState=s;slot.ended=s==="ended";
-  const body={state:s,position:position(),duration:(current&&current.duration)||(isFinite(video.duration)&&!transcoded?video.duration:0),volume:Math.round(video.volume*100),play_seq:playSeq};
+  const body={state:s,position:position(),duration:(current&&current.duration)||(isFinite(video.duration)&&!transcoded?video.duration:0),volume:Math.round(video.volume*100),play_seq:playSeq,tries:canTry()};
   if(s==="error")body.error=errorText();
   const song=globalThis.scSongReport?.();if(song)body.karaoke=song;
   if(s==="ended"||s==="error"){
