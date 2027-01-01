@@ -582,6 +582,7 @@ py-modules = [
     "portal_identify_panel",
     "portal_invite",
     "portal_join",
+    "portal_karaoke_queue_js",
     "portal_launcher_tab",
     "portal_library_attach",
     "portal_library_http",
