@@ -136,18 +136,23 @@ def test_whatever_is_on_the_tv_is_taken_over(room, busy):
     assert tv.casts == [str(Path("/m/new.mp4"))]
 
 
-@pytest.mark.parametrize("change", ["other_device", "signed_out"])
-def test_a_changed_tv_or_a_signed_out_adder_never_casts(room, change):
+@pytest.mark.parametrize("change", ["command_in_flight", "other_device", "signed_out"])
+def test_busy_or_changed_tv_leaves_the_item_queued(room, change):
+    """What is on the TV never refuses (above); a command in flight, a changed TV or a signed-out adder does."""
     host, _owner, tv, deliver = room
-    if change == "other_device":
+    if change == "command_in_flight":
+        host.busy = True
+    elif change == "other_device":
         tv.target = "0" * 64
-        deliver("/m/new.mp4")
-        assert "/m/new.mp4" in host.queue
     else:
         tv.sessions = {"other"}
+    if change == "signed_out":
         with pytest.raises(PortalRequestError) as err:
             deliver("/m/new.mp4")
         assert err.value.status == 401
+    else:
+        deliver("/m/new.mp4")
+        assert "/m/new.mp4" in host.queue
     assert tv.casts == []
 
 
