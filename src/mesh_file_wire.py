@@ -17,6 +17,7 @@ MAX_MEDIA_BYTES = 2**63 - 1
 _UINT = re.compile(r"[0-9]{1,19}\Z")
 KEY = re.compile(r"qh:[0-9a-f]{32}")  # content key; lives here so playback source need not import mesh_files
 _CONTENT_RANGE = re.compile(r"bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19}|\*)\Z")
+GENERATION = re.compile(r"[0-9A-Za-z._-]{1,128}")
 _SINGLE_RANGE = re.compile(r"bytes=([0-9]{0,19})-([0-9]{0,19})\Z")
 
 
@@ -94,6 +95,28 @@ def read_body(reply, length: int, started: float, timeout: float,
                 break
             spare = None  # asked once: this copy is the only one, so let it finish
     return b"".join(parts)
+
+
+def probe_object(files, key: str, origin: str, *, timeout: float = 0.75):
+    """(url, total, generation) when a one-byte Range HEAD proves immutable framing."""
+    url = files.peer_url(origin)
+    if not url:
+        return None
+    try:
+        conn, reply = files._open(url, key, "bytes=0-0", True, timeout=timeout)
+        try:
+            match = _CONTENT_RANGE.fullmatch(reply.getheader("Content-Range") or "")
+            total = parse_wire_uint(match.group(3)) if match else None
+            generation = reply.getheader("X-SmoothCast-Generation")
+            if (total and isinstance(generation, str) and GENERATION.fullmatch(generation)
+                    and _valid_resume(reply, 0, 0, str(total), None, generation)
+                    and files.peer_url(origin) == url):
+                return url, total, generation
+        finally:
+            conn.close()
+    except (OSError, HTTPException, ValueError):
+        pass
+    return None
 
 
 def _matches_request(requested: str | None, status: int, start: int,
