@@ -23,6 +23,8 @@ def installation(monkeypatch, tmp_path):
     # The host's own /usr/sbin must never answer for a tool the test left out.
     monkeypatch.setattr(link_provision, "_ADMIN_DIRS", (str(tmp_path / "sbin"),), raising=False)
     monkeypatch.setattr(link_provision.shutil, "which", lambda name: str(bwrap) if bwrap.is_file() else None)
+    # A computer that SmoothCast has no programs of its own for; test_link_tools.py covers the others.
+    monkeypatch.setattr(link_provision.link_tools, "_row", lambda _name: {})
     return wrapper, script, egress, bwrap
 
 
@@ -220,6 +222,7 @@ def test_updated_install_without_aria2_gets_the_exact_command_until_it_is_there(
     _tools(monkeypatch, tools)
     notice = link_diagnostics.download_tools_notice()
     assert "sudo apt install aria2)" in notice and "Casting is not affected" in notice
+    assert "by itself" in notice and "Set up" not in notice
     assert link_diagnostics.download_tools_notice() == notice
     tools -= {"slirp4netns"}
     assert "sudo apt install aria2 slirp4netns)" in link_diagnostics.download_tools_notice()

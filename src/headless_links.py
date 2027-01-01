@@ -54,6 +54,7 @@ class DaemonLinks:
         self._closed = False
         self._catalogue_scope: task_runtime.Scope | None = None
         self._deferred_scope: task_runtime.Scope | None = None
+        self._setup_scope: task_runtime.Scope | None = None
         self.provider: Any = None
         # One feed for every provider: it holds the throttle hysteresis (#10113).
         self._playback = link_playback_feed.PlaybackFeed(playback)
@@ -78,6 +79,10 @@ class DaemonLinks:
             return
         self._start_search(provider)
         self._start_catalogue_maintenance()
+        if self._prepare is None:
+            import link_auto
+            from link_setup import prepare_room
+            self._setup_scope = link_auto.start(self, prepare_room)
 
     def _current_catalogue_provider(self):
         with self._lock:
@@ -250,8 +255,9 @@ class DaemonLinks:
         with self._lock:
             self._closed = True
             self._clear_deferred_locked()
-            if self._catalogue_scope is not None:
-                self._catalogue_scope.cancel()
+            for scope in (self._catalogue_scope, self._setup_scope):
+                if scope is not None:
+                    scope.cancel()
             jobs = getattr(self.server, "link_jobs", None)
         if jobs is not None:
             jobs.close(wait=CLOSE_SECONDS)  # the process ends next, and would cut the clean-up short

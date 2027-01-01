@@ -38,6 +38,7 @@ import unicodedata
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 from typing import Callable
+import link_tools
 import media_probe_runner
 import media_tools
 import find_extras
@@ -753,10 +754,22 @@ def _js_runtime(tool: object) -> list[str]:
     """YouTube's own script needs a JavaScript runtime; yt-dlp looks only for Deno by itself (#10696).
 
     Only for the yt-dlp we install beside ourselves: an older one refuses the option. Like FFmpeg,
-    the system's QuickJS runs as yt-dlp's child, so inside the same sandbox.
+    QuickJS runs as yt-dlp's child, so inside the same sandbox.
     """
     ours = Path(str(tool)).parent == Path(sys.executable).parent
-    return ["--js-runtimes", f"quickjs:{_QUICKJS}"] if ours and _QUICKJS.is_file() else []
+    bundled = frozen_runtime.bundled_program("qjs") if frozen_runtime.is_frozen() else None
+    program = bundled or (_QUICKJS if _QUICKJS.is_file() else None)
+    return ["--js-runtimes", f"quickjs:{program}"] if ours and program else []
+
+
+def _youtube_start(tool: object) -> list[str]:
+    """How every yt-dlp call begins: nothing from outside the program is loaded.
+
+    A package's own yt-dlp knows all of these; a source install's may be older. Ubuntu's helper
+    takes each call only word for word (``YTDLP_CALLS`` in scripts/link_sandbox_bwrap.py).
+    """
+    packaged = ("--no-plugin-dirs", "--no-remote-components", "--no-js-runtimes") if frozen_runtime.is_frozen() else ()
+    return ["--ignore-config", *packaged, *_js_runtime(tool)]
 
 
 def _youtube_search_command(launcher: str, executable: str, text: str, cancelled, *,
@@ -774,12 +787,11 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
     try:
         with tempfile.TemporaryDirectory(prefix="smoothcast-search-") as directory:
             with tempfile.TemporaryFile(dir=directory) as output:
-                command = [launcher, executable, "--ignore-config", "--no-cache-dir",
+                command = [launcher, executable, *_youtube_start(executable), "--no-cache-dir",
                            "--no-cookies", "--no-cookies-from-browser",
                            "--no-playlist" if exact_video else "--flat-playlist",
                            "--skip-download", "--dump-json", "--no-warnings",
                            "--socket-timeout", "8", "--retries", "0", "--extractor-retries", "0",
-                           *(_js_runtime(executable) if exact_video else ()),
                            "--", (f"https://www.youtube.com/watch?v={text}" if exact_video
                                   else f"ytsearch{depth}:{text}")]
                 kwargs = {"start_new_session": True} if os.name == "posix" else {}
@@ -1151,7 +1163,7 @@ class CommandProvider:
         # The service starts an installed interpreter directly, not via venv
         # activation. Its PATH need not contain the installed console scripts.
         if frozen_runtime.is_frozen() and sys.platform.startswith("linux"):
-            youtube = frozen_runtime.bundled_ytdlp()  # never another copy from PATH (#10696)
+            youtube = frozen_runtime.bundled_program("yt-dlp")  # never another copy from PATH (#10696)
         else:
             youtube = None
             if (sys.platform.startswith("linux") and sys.prefix != sys.base_prefix
@@ -1159,7 +1171,7 @@ class CommandProvider:
                 youtube = shutil.which(str(Path(sys.executable).parent / "yt-dlp"))
             youtube = youtube or shutil.which("yt-dlp")
         self.tools = {"youtube": youtube,
-                      "magnet": shutil.which("aria2c")}
+                      "magnet": link_tools.find("aria2c")}
         self.probe = media_tools.find_media_tool("ffprobe")
         self.search_curl = shutil.which("curl")
         self.kinds = frozenset(kinds)
@@ -1906,10 +1918,10 @@ class CommandProvider:
             # Unlimited unless the cast buffer is thin; yt-dlp resumes its .part file (#10137).
             live = torrent_bandwidth.LiveLimit(self.playback_state, default="")
             args = [
-                "--ignore-config", "--no-cache-dir", "--no-playlist", "--no-cookies",
+                "--no-cache-dir", "--no-playlist", "--no-cookies",
                 "--no-cookies-from-browser", "--match-filter", "!is_live",
                 "--max-filesize", str(limit), "--socket-timeout", "20",
-                "--retries", "2", *_js_runtime(tool), "--format", YOUTUBE_FORMAT,
+                "--retries", "2", "--format", YOUTUBE_FORMAT,
                 "--restrict-filenames", "--output", "%(title).100B.%(ext)s",
                 "--newline", "--progress", "--progress-template",
                 "download:SC_PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s",
@@ -1918,7 +1930,7 @@ class CommandProvider:
 
             def command():
                 rate = live.launch()
-                return ["--limit-rate", rate, *args] if rate else args
+                return [*_youtube_start(tool), *(["--limit-rate", rate] if rate else []), *args]
 
             self._run_at_live_limit(tool, command, live, directory, cancelled, progress, deadline)
             candidates = [p for p in directory.iterdir() if p.suffix.lower() in MEDIA_SUFFIXES]
@@ -3133,12 +3145,20 @@ def diagnostics_main(argv=None) -> int:
             print(json.dumps({"setup": "custom_launcher_configured",
                               "repair": "Remove the explicit launcher override before selecting a bundled launcher."}))
             return 1
+        if not (link_provision.unsupported_platform() or link_ubuntu_limit.namespace_block()):
+            try:
+                link_tools.fetch_missing(link_tools.OWN if args.setup_peer else ("bwrap",))
+            except link_tools.FetchError as exc:
+                print(json.dumps({"setup": "missing_peer_engines", "repair": str(exc)}, indent=2))
+                return 1
         if args.setup_peer and not (link_provision.unsupported_platform() or link_ubuntu_limit.namespace_block()):
             missing = peer_engine_preflight(CommandProvider())
             if missing:
                 print(json.dumps({"setup": "missing_peer_engines", "repair": missing}, indent=2))
                 return 1
         if args.setup_peer or args.setup_http:
+            import link_auto
+            link_auto.choose_http(args.setup_http)
             ok, setup_note = link_provision.install(peer=args.setup_peer)
         else:
             ok, setup_note = link_provision.install()

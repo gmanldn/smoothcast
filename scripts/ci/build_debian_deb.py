@@ -109,7 +109,8 @@ DEBIAN_13_DEPENDS = "ffmpeg, libc6 (>= 2.41), libgcc-s1, libstdc++6, zlib1g"
 # installs them by default, and casting still installs without them. The worker runs
 # on the distribution's Python, not on the frozen payload's (src/link_provision.py).
 RECOMMENDS = "aria2, bubblewrap, curl, iproute2, nftables, python3 (>= 3.10), slirp4netns"
-# YouTube needs a JavaScript runtime. Ubuntu 24.04's QuickJS is older than yt-dlp accepts.
+# YouTube needs a JavaScript runtime. Ubuntu 24.04's QuickJS is older than yt-dlp accepts, so that
+# package brings one of its own (#10703).
 QUICKJS = "quickjs (>= 2025.04.26)"
 
 
@@ -170,6 +171,9 @@ def build(payload: Path, output: Path, *, version: str, dependencies: str,
         docs = root / "usr/share/doc/smoothcast"
         docs.mkdir(parents=True)
         shutil.copyfile(copyright_notice, docs / "copyright")
+        if target == "ubuntu-24.04":
+            from . import build_quickjs  # others import this file without its package
+            build_quickjs.build(root / "usr/lib/smoothcast/qjs", docs / "QuickJS-LICENSE")
         _normalise_modes(root)
         if BUILD_TARGETS[target][0] == "ubuntu":
             # The package's only privileged file, set after every mode above was made plain.

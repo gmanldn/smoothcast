@@ -9,16 +9,14 @@ command, setting or other program is used. The app must prepare its own isolated
 film, download it through the sandbox and put it in Up Next.
 
 Then the host sets up BitTorrent, which moves every download to the other launcher, and it all has
-to work again.
+to work again. Last, with the app closed, hostile_link_tools.py attacks from inside the sandbox.
 
 YouTube is replaced by ``fixture_youtube.py`` in a network namespace of this machine, behind a
 route, as in ``controlled_swarm.py``. Its address is from the AS112 sink range: publicly routable,
-so the worker's egress policy stays exactly as shipped, and used by nobody as a host. The names are pointed at it in /etc/hosts and in a resolver of its own, and its throwaway certificate is added
-to the installed certificate list; both are put back. Real YouTube is never contacted, so this
-proves the packages and not what YouTube answers today.
-
-On Ubuntu 24.04 the isolation needs the package's helper, which does not start yt-dlp. There the
-app must offer no YouTube search or download.
+so the worker's egress policy stays exactly as shipped, and used by nobody as a host.
+The names are pointed at it in /etc/hosts and in a resolver of its own, and its throwaway certificate
+is added to the installed certificate list; all three are put back. Nothing starts unless every name
+leads to it, so YouTube is never contacted. This proves the packages, not what YouTube answers today.
 """
 from __future__ import annotations
 
@@ -37,6 +35,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(ROOT / "scripts"), str(ROOT / "src")]
 import fixture_youtube as fixture
+import hostile_link_tools
 from deb_lifecycle import LifecycleError, require_disposable, run_command
 
 SCHEMA = "smoothcast-packaged-youtube/1"
@@ -47,14 +46,11 @@ NAMES = ("youtube.com", "googleapis.com", "ytimg.com", "googlevideo.com", "ggpht
 APP = "/usr/bin/smoothcast"
 YTDLP = "/usr/lib/smoothcast/yt-dlp"
 QUICKJS = "/usr/bin/qjs"
+OWN_QUICKJS = "/usr/lib/smoothcast/qjs"  # where the system's is too old (#10703)
 CERTIFICATES = Path("/usr/lib/smoothcast/_internal/certifi/cacert.pem")
-REFUSED = "ubuntu-24.04"
 READY_WAIT, DOWNLOAD_WAIT = 120.0, 180.0
 STEPS = ("plain_install_brings_everything", "ready_without_setup", "search_finds_the_film",
-         "pasted_link_reaches_up_next")
-AFTER_TORRENTS = "works_after_bittorrent_setup"
-HELPED = ("ubuntu-26.04",)  # there BitTorrent needs the package's helper, which does not start yt-dlp
-REFUSED_STEPS = ("plain_install_brings_everything", "offers_nothing_that_cannot_work")
+         "pasted_link_reaches_up_next", "works_after_bittorrent_setup", "hostile_tools_stay_confined")
 
 
 def need(value, problem: str):
@@ -222,7 +218,6 @@ class Room:
 class Check:
     def __init__(self, package: Path, target: str, work: Path):
         self.package, self.target, self.work = package, target, work
-        self.steps = REFUSED_STEPS if target == REFUSED else STEPS if target in HELPED else (*STEPS, AFTER_TORRENTS)
         self.facts: dict[str, object] = {}
 
     def plain_install_brings_everything(self) -> None:
@@ -230,10 +225,10 @@ class Check:
         size = Path(YTDLP).stat().st_size
         self.facts.update(ytdlp_bytes=size, ytdlp_version=command(YTDLP, "--version").strip())
         need(size <= 16 << 20, f"yt-dlp has {size} bytes: the isolation check would refuse it")
-        if self.target == REFUSED:
-            return
+        quickjs = OWN_QUICKJS if self.target == "ubuntu-24.04" else QUICKJS
+        self.facts["quickjs_bytes"] = Path(quickjs).stat().st_size
         # Without a link it prints what it found and stops. This runs the real JavaScript program.
-        done = run_command([YTDLP, "--ignore-config", "-v", "--js-runtimes", "quickjs:" + QUICKJS])
+        done = run_command([YTDLP, "--ignore-config", "-v", "--js-runtimes", "quickjs:" + quickjs])
         header = [line for line in (done.stdout + done.stderr).splitlines() if line.startswith("[debug] ")]
         self.facts["ytdlp_header"] = header
         need(any("JS runtimes: quickjs-" in line for line in header), f"yt-dlp has no JavaScript: {header}")
@@ -282,15 +277,11 @@ class Check:
             self.search_finds_the_film()
             self.pasted_link_reaches_up_next()
 
-    def offers_nothing_that_cannot_work(self) -> None:
-        state = self.room.client.state()
-        self.facts["state"] = found = {key: state.get(key) for key in (
-            "link_worker_blocked", "link_search_available", "link_capabilities")}
-        need(not found["link_search_available"] and not (found["link_capabilities"] or {}).get("youtube"),
-             f"the page offers YouTube, which cannot work here: {found}")
+    def hostile_tools_stay_confined(self) -> None:
+        self.facts["hostile"] = hostile_link_tools.check()
 
     def execute(self) -> dict:
-        steps, details = dict.fromkeys(self.steps, "not_run"), {}
+        steps, details = dict.fromkeys(STEPS, "not_run"), {}
 
         def step(name: str) -> bool:
             try:
@@ -299,15 +290,16 @@ class Check:
             except (LifecycleError, OSError, KeyError, ValueError, AssertionError, subprocess.SubprocessError) as exc:
                 steps[name], details[name] = "fail", f"{type(exc).__name__}: {exc}"
             return steps[name] == "pass"
-        if step(self.steps[0]):
+        if step(STEPS[0]):
             try:
                 with Stand(self.work) as stand, Room() as self.room:
-                    for name in self.steps[1:]:
+                    for name in STEPS[1:-1]:
                         if not step(name):
                             break
                     self.facts["asked"] = stand.asked()
             except (LifecycleError, OSError, AssertionError, subprocess.SubprocessError) as exc:
                 details["start"] = f"{type(exc).__name__}: {exc}"
+            step(STEPS[-1])  # the app is closed: this exchanges its yt-dlp for a while
         return {"ok": not details and set(steps.values()) == {"pass"}, "steps": steps, "details": details, **self.facts}
 
 

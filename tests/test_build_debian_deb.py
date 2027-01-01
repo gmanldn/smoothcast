@@ -8,6 +8,7 @@ import subprocess
 
 import pytest
 
+from scripts.ci import build_quickjs
 from scripts.ci.build_debian_deb import build, recommends
 
 _OS_RELEASE = Path("/etc/os-release")
@@ -24,6 +25,16 @@ pytestmark = pytest.mark.skipif(
                         for version in ("24.04", "26.04")))),
     reason="native Debian 13 or supported Ubuntu LTS packaging fixture",
 )
+
+
+@pytest.fixture(autouse=True)
+def quickjs(monkeypatch):
+    """No test here fetches or compiles it; the hosted package build does."""
+    def build_it(program, licence):
+        program.write_bytes(b"#!/bin/sh\n")
+        program.chmod(0o755)
+        licence.write_text("MIT\n", encoding="ascii")
+    monkeypatch.setattr(build_quickjs, "build", build_it)
 
 
 @pytest.fixture
@@ -193,6 +204,9 @@ def test_only_ubuntu_packages_carry_the_one_setuid_helper(inputs, tmp_path, monk
         special = [(row[0], row[1], row[5]) for row in rows if set(row[0]) & set("sStT")]
         assert special == ([("-rwsr-xr-x", "root/root", "./usr/lib/smoothcast/link-namespace")]
                            if target.startswith("ubuntu") else [])
+        names = {row[5]: row[0] for row in rows}
+        assert names.get("./usr/lib/smoothcast/qjs") == ("-rwxr-xr-x" if target == "ubuntu-24.04" else None)
+        assert ("./usr/share/doc/smoothcast/QuickJS-LICENSE" in names) is (target == "ubuntu-24.04")
         control = tmp_path / f"control-{target}"
         subprocess.run(["dpkg-deb", "-e", str(result), str(control)], check=True)
         assert sorted(path.name for path in control.iterdir()) == ["control", "md5sums"]  # no maintainer script

@@ -31,6 +31,7 @@ import actions
 import api_spec
 import lan_guard
 import lan_interfaces
+import link_auto
 import link_provision
 import link_ubuntu_limit
 import latency_stats
@@ -1519,6 +1520,8 @@ class _Handler(BaseHTTPRequestHandler):
             state["link_worker_unsupported"] = "" if provider.launcher else link_provision.unsupported_platform()
             # What Ubuntu's AppArmor setting rules out: "", "downloads" or "all".
             state["link_worker_blocked"] = link_ubuntu_limit.namespace_block()
+            # "", "preparing", "ready" or "failed": only the word, the reason is for the host's Settings.
+            state["link_magnet_setup"] = link_auto.status()["state"]
         if host:
             deferred = getattr(self.server, "link_deferred_kinds", ())
             state["link_deferred_kinds"] = [kind for kind in ("youtube", "magnet") if kind in deferred]
