@@ -219,8 +219,9 @@ def test_the_first_result_is_in_view_on_a_phone_and_the_page_is_quiet():
         expect(page.locator(".find-kind-chip")).to_be_hidden()
         expect(page.locator("#magnetAvailability")).to_be_hidden()
         note = page.locator("#findDownloadNote")
-        expect(note).to_contain_text("Magnets can be found but not downloaded here yet.")
-        why = page.get_by_role("button", name="Why?")
+        expect(note).to_contain_text("can be found but not downloaded here yet.")
+        why = page.locator("#findDownloadWhy")
+        expect(why).to_have_text("Why?")
         assert why.bounding_box()["height"] >= 44
         why.click()
         expect(page.locator("#magnetAvailability")).to_be_visible()

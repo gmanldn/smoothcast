@@ -6166,7 +6166,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-find-external",request);
   input.addEventListener("sc-find-resume-magnet",()=>request(true));
-  input.addEventListener("sc-find-shown",syncPicks);  // Show more changes what Select all covers
+  input.addEventListener("sc-find-shown",()=>syncPicks());  // Show more changes what Select all covers
   button.addEventListener("click",()=>request());
   input.addEventListener("sc-find-source-off",event=>{if(event.detail==="magnet")invalidate()});
 })();

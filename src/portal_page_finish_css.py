@@ -475,15 +475,17 @@ CSS += r"""
 #dashboard #findPanel #findInfo{margin-inline-start:auto}
 @media(max-width:520px){#dashboard #findPanel #findSubmit{padding-inline:var(--sc-space-sm)}}
 @media(max-width:400px){#dashboard #findPanel .find-field{padding-inline-start:var(--sc-space-xs);gap:0}#dashboard #findPanel #findInput{padding-inline:var(--sc-space-xs)}}
+/* At 360 px the hint in the box needs this room beside SmartFind. */
+@media(max-width:380px){#dashboard #findPanel #findSubmit{padding-inline:6px}}
 @media(max-width:340px){#dashboard #findPanel .find-field{flex-wrap:wrap;padding-inline:var(--sc-space-xs)}#dashboard #findPanel #findSubmit{flex:1 1 100%}}
 #dashboard #findPanel #findEmpty{padding:0;border:0;background:transparent;box-shadow:none}
 /* One order of results, each with a short first set (#10772). */
 #dashboard #findPanel #findMoreKinds{display:none;min-height:44px;background:transparent;color:var(--text);border:0;box-shadow:none;text-decoration:underline}
 @media(max-width:520px){#dashboard #findPanel #findMoreKinds{display:inline-flex;align-items:center}#dashboard #findPanel #findChips:not([data-all]) :is([data-kind=book],[data-kind=audiobook],[data-kind=video],[data-available]):not([aria-pressed="true"]){display:none}}
-#dashboard #findPanel .find-later,#dashboard #findPanel .find-list .find-later{display:none}
+#dashboard #findPanel .find-later,#dashboard #findPanel .find-list .find-later{display:none!important}
 #dashboard #findPanel .find-more{margin:var(--sc-space-xs) 0 var(--sc-space-md)}
 #dashboard #findPanel .find-more[hidden],#dashboard #findPanel #findDownloadNote[hidden]{display:none}
-#dashboard #findPanel .find-more button,#dashboard #findPanel #youtubeMore{width:100%;min-height:44px;background:transparent;color:var(--text);border:1px solid var(--line);box-shadow:none}
+#dashboard #findPanel .find-more button,#dashboard #findPanel #youtubeMore{width:100%;min-height:44px}
 #dashboard #findPanel .find-more p{margin:0}
 #dashboard #findPanel #findDownloadNote{display:flex;align-items:center;gap:var(--sc-space-sm);margin:var(--sc-space-xs) 0 0}
 #dashboard #findPanel #findDownloadWhy{min-height:44px;min-width:44px;padding:0 var(--sc-space-sm);border:0;background:transparent;box-shadow:none;color:var(--text);text-decoration:underline}
