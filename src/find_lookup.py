@@ -7,7 +7,7 @@ a missing cache or any cache fault returns ``[]`` (unknown) and never raises.
 from __future__ import annotations
 
 from collections import Counter
-from concurrent.futures import wait
+from concurrent.futures import CancelledError, wait
 from html import unescape
 import re
 import threading
@@ -445,7 +445,7 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
                         future.add_done_callback(lambda _, slot=slot: slot.release())
                         try:
                             outcome = future.result(timeout=max(0.0, deadline - time.monotonic() - 0.05))
-                        except TimeoutError:
+                        except (TimeoutError, CancelledError):
                             pass
                 finally:
                     if future is None:
@@ -466,6 +466,8 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
                 coverage["show"] = "partial"
             elif status in ("searched", "partial") and previous in ("unavailable", "not_searched"):
                 coverage["show"] = "partial"
+            elif status == "unavailable" and previous == "not_searched":
+                coverage["show"] = "unavailable"
         found_by_kind["show"] = shows[:LIVE_LIMIT]
         rows = [row for kind in _FIND_KINDS for row in found_by_kind.get(kind, [])]
         return MetadataMatches(rows, coverage)
