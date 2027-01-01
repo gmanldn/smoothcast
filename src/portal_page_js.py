@@ -565,7 +565,7 @@ function renderNowIdentity(s,titleCopy){
     const rich=s.rich_metadata||{},audio=s.media_kind==="audio"||rich.kind==="music",
       video=s.media_kind==="video"||["film","series","episode"].includes(rich.kind)||!!reportedYear||!!(release&&suffix);
     // A search is a user-clicked lookup, not an asserted identity or background request.
-    const safe=v=>typeof v==="string"&&v.length<=160&&v.trim()&&!/[\/\\@:\u0000-\u001f\u007f]|[a-f0-9]{24,}/i.test(v)&&
+    const safe=v=>typeof v==="string"&&v.length<=160&&v.trim()&&!/[\/\\@\u0000-\u001f\u007f]|[a-f0-9]{24,}|:(?!\s)/i.test(v)&&!/\p{Cs}/u.test(v)&&
       !/^(?:external (?:stream|app)|media title unavailable|title unavailable|unknown|nothing playing|(?:default |styled )?media receiver|smoothcast|chrome(?: mirroring)?|youtube|netflix|live)$/i.test(v.trim());
     const named=safe(s.cover_title)?s.cover_title.trim():headline.replace(/\.(?:mkv|mp4|avi|mov|webm|m4v|mp3|flac|wav|m4a|ogg|aac|opus)$/i,"").trim();
     if((audio||video)&&safe(titleCopy)&&safe(named)&&named.toLowerCase()!==String(s.external_app||"").toLowerCase()){
@@ -573,7 +573,7 @@ function renderNowIdentity(s,titleCopy){
       if(!links.some(row=>row.label===label)){
         let query=named;
         if(audio&&safe(rich.artist))query=rich.artist+" "+(safe(rich.album)?rich.album:named);
-        else if(!audio&&reportedYear&&!query.includes(String(reportedYear)))query+=" "+reportedYear;
+        else if(!audio){const year=reportedYear||(suffix?Number(suffix[2]):null);if(year&&!query.includes(String(year)))query+=" "+year}
         const href=audio?"https://www.discogs.com/search/?q="+encodeURIComponent(query)+"&type=all":
           "https://www.imdb.com/find/?q="+encodeURIComponent(query)+"&s=tt";
         links.unshift({label:label+" search",href,search:true})
