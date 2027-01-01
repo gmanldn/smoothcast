@@ -374,11 +374,13 @@ def test_same_key_is_the_same_prowlarr_under_another_name_and_is_not_added_twice
 
 
 @pytest.mark.parametrize("action,after", [({"action": "remove"}, []), ({"action": "switch", "on": False}, [False])])
-def test_sending_away_the_same_prowlarr_under_another_name_holds(app, home, action, after):   # noqa: F811
+def test_sending_away_the_same_prowlarr_under_another_name_holds(app, home, monkeypatch, action, after):   # noqa: F811
     done = connect(app.url)
     rename(done["id"], "http://192.168.1.20:9696")
     write(home, app.server_port)
     pl.change({**action, "id": done["id"]})
+    pl.tick()
+    monkeypatch.setattr("test_prowlarr.KEY", OTHER_KEY)
     write(home, app.server_port, OTHER_KEY)   # nor does a new key in the file bring it back
     for _ in range(2):
         pl.tick()
@@ -451,12 +453,14 @@ def test_do_not_use_it_during_the_first_look_holds(app, home, held):   # noqa: F
 
 # ---------------------------------------------------------------- the host's own address is theirs
 
-def test_an_address_the_host_changed_is_not_written_back(app, home, tmp_path):   # noqa: F811
+def test_an_address_the_host_changed_is_not_written_back(app, home, monkeypatch):   # noqa: F811
     write(home, app.server_port)
     ident = find()["id"]
     typed = f"http://127.0.0.1:{app.server_port}"
     assert pl.change({"action": "save", "kind": "prowlarr", "id": ident, "name": "Mine", "address": typed, "key": KEY})["ok"]
-    write(home, 9)   # the file says something else now, and the typed address still works
+    plain = ix._check   # the file says something else now, where a Prowlarr answers too
+    monkeypatch.setattr(ix, "_check", lambda kind, _address, key: plain(kind, torznab.parse_address(app.url), key))
+    write(home, 9)
     for _ in range(2):
         pl.tick()
         find()
@@ -582,6 +586,12 @@ def test_connect_stays_on_the_page_beside_other_connections(app, home):   # noqa
 def test_every_notice_with_nothing_connected_can_be_sent_away(state):
     assert "prowlarrIgnore" in painted({"state": state, "text": "x", "step": "y", "id": ""})["shown"]
     assert "prowlarrIgnore" not in painted({"state": state, "text": "x", "step": "y", "id": "1", "on": True})["shown"]
+
+
+def test_this_computer_is_asked_on_its_ipv4_address_first():
+    """Windows takes two seconds to refuse ::1, which is half of one look."""
+    rows = [(0, 0, 0, "", (at, 9696)) for at in ("::1", "127.0.0.1")]
+    assert torznab._addresses(torznab.parse_address("http://localhost:9696"), lambda *_, **__: rows) == ["127.0.0.1", "::1"]
 
 
 # ---------------------------------------------------------------- whose file it is
