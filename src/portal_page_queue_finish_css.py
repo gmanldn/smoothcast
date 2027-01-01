@@ -227,8 +227,8 @@ CSS += r"""
 #queuePanel #linkAcquisition #linkForm>#linkInput{grid-column:1;width:100%;min-width:0;min-height:56px;margin:0;border:2px solid var(--info);border-radius:var(--sc-radius-sm);background:var(--card);color:var(--text);font-size:1.1rem}
 #queuePanel #linkAcquisition #linkForm>#linkSubmit{grid-column:2;width:auto;min-width:88px;min-height:56px;margin:0}
 /* Add keeps its bright paint while the box is empty: it marks where to start. */
-#dashboard #queuePanel #linkAcquisition #linkForm>#linkSubmit:disabled{background:linear-gradient(135deg,var(--entry-fill),var(--entry-fill-end));color:var(--entry-text)}
-@media(prefers-contrast:more),(forced-colors:active),(prefers-reduced-transparency:reduce){#dashboard #queuePanel #linkAcquisition #linkForm>#linkSubmit:disabled{background:var(--entry-fill)}}
+#dashboard #queuePanel #linkAcquisition #linkForm>#linkSubmit:disabled{background:linear-gradient(135deg,var(--entry-fill),var(--entry-fill-end));color:var(--entry-text);box-shadow:0 0 0 1px color-mix(in srgb,var(--button-glow) 45%,transparent),0 0 14px 1px color-mix(in srgb,var(--button-glow) 55%,transparent)}
+@media(prefers-contrast:more),(forced-colors:active),(prefers-reduced-transparency:reduce){#dashboard #queuePanel #linkAcquisition #linkForm>#linkSubmit:disabled{background:var(--entry-fill);box-shadow:none}}
 #queuePanel #linkAcquisition :is(#linkPermission,#linkAvailability,#linkFeedback){margin-top:var(--sc-space-sm)}
 #queuePanel #linkAcquisition #linkFeedback:empty{display:none}
 #queuePanel #linkAcquisition #linkFeedback{font-weight:650;color:var(--text)}

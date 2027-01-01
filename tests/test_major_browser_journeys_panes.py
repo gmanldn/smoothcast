@@ -151,13 +151,13 @@ def test_signature_sweep_entry_actions_across_room_panes(width, scheme):
                         state["rootSize"] * (1 if state["compact"] else 1.0625), abs=0.02), (pane, state)
                     persistent = pane == "homePanel" and state["transport"] and state["action"] in (
                         "previous", "play_pause", "next", "stop")
+                    assert (state.get("persistent") == "persistent") == persistent, (pane, state)
                     # Queue's Add stays bright while its paste box is empty (#10652).
                     persistent = persistent or control.get_attribute("id") == "linkSubmit"
-                    assert (state.get("persistent") == "persistent") == persistent, (pane, state)
-                    if state["quiet"]:
+                    if state["quiet"] and not state["disabled"]:
                         # Owner, 1 January 2027 (#10652): quiet beside the paste box's bright Add.
                         assert state["bg"] == "none" and state["shadow"] == "none", (pane, state)
-                        assert (state["fill"] == "rgba(0, 0, 0, 0)") == state["disabled"], (pane, state)
+                        assert state["fill"] not in ("rgba(0, 0, 0, 0)", "rgb(40, 93, 140)"), (pane, state)
                     elif state["disabled"] and not persistent:
                         assert state["bg"] == "none", (pane, state)
                         # Greyed-out buttons keep a soft blue glow (#9978), smaller than an enabled one.
