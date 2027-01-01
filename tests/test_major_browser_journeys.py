@@ -608,7 +608,8 @@ def test_a_guest_signs_a_tv_in_with_the_code_it_shows_and_sees_no_form_while_tv_
             wait_until(lambda: len(asked) == 1, "the pane to ask once")
             assert form.is_hidden()
 
-            room.server.tv_apps = SimpleNamespace(sessions=SimpleNamespace(quick_connect=codes))
+            room.server.tv_apps = SimpleNamespace(
+                sessions=SimpleNamespace(quick_connect=codes), address_for=lambda _peer: "http://192.168.1.20:8096")
             tv = codes.ask({"client": "Jellyfin", "device": "<b>Den</b>", "deviceid": "1", "version": "1", "token": ""}, "tv")
             ann.page.locator("#dashboard > nav a[href='#queuePanel']").click()
             ann.page.locator("#screensPanel").wait_for(state="hidden")
@@ -616,6 +617,7 @@ def test_a_guest_signs_a_tv_in_with_the_code_it_shows_and_sees_no_form_while_tv_
             ann.open("meshPanel")
             ann.page.locator("#screensPanelHeading").scroll_into_view_if_needed()
             ann.page.locator("#tvCodeWaiting").filter(has_text="<b>Den</b> (Jellyfin)").wait_for(timeout=8000)
+            assert form.locator("#tvCodeAddress").inner_text().endswith("type http://192.168.1.20:8096")
             ann.page.get_by_label("Quick Connect code").fill(tv.code)
             form.locator("#tvCodeSend", has_text="Sign in this TV").click()
             ann.page.locator("#tvCodeMsg").filter(has_text="is signing in as Ann.").wait_for(timeout=8000)

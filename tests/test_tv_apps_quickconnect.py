@@ -117,6 +117,7 @@ def test_a_guest_types_the_code_in_the_room_and_the_tv_is_theirs(room, house):
     status, seen, _ = room.request("GET", ROOM_CODES, cookie=bo.cookie)
     assert (status, seen["on"], [w["device"] for w in seen["waiting"]]) == (200, True, ["Den"])
     assert asked.code not in json.dumps(seen)
+    assert seen["address"] is None, "a room only on this computer has no address for a TV"
 
     typed = {"code": asked.code, "name": "Ana"}             # a name in the request is not who asked
     assert room.request("POST", ROOM_CODES, typed)[0] == 401
