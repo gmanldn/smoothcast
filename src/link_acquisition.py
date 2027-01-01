@@ -58,7 +58,7 @@ import update_admission
 
 MAX_LINK = 1500
 # Free disk space is the only size limit (owner, 26 December 2026). MAX_BYTES just rejects absurd
-# numbers; the sandbox launchers hold the same per-file bound.
+# numbers; the Linux sandbox launchers hold the same per-file bound.
 MAX_BYTES = 1 << 40
 FREE_RESERVE = 512 * 1024**2     # a running download stops here
 START_RESERVE = 2 * 1024**3      # left over on top of the file before a download may start

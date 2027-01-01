@@ -42,6 +42,8 @@ PEER_CHECKS = ("peer_udp_denied", "peer_capabilities_denied", "peer_namespace_di
 METADATA_ADDRESS = "169.254.169.254"
 CACHE_SCHEMA = 3
 
+# Nothing of the user's environment. Without the second no Windows program can use the network.
+_TEST_ENV = ("PATH", "SystemRoot") if sys.platform == "win32" else ("PATH",)
 _TEST = "link_isolation_test.py"  # beside the launchers; a package's copy belongs to root
 
 
@@ -288,7 +290,7 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
                 done = subprocess.run(_test_command(str(path), python, spec),
                                       cwd=staging, stdin=subprocess.DEVNULL, capture_output=True,
                                       text=True, encoding="utf-8", errors="replace",
-                                      timeout=timeout, env={"PATH": os.environ.get("PATH", "")})
+                                      timeout=timeout, env={name: os.environ[name] for name in _TEST_ENV if name in os.environ})
             except subprocess.TimeoutExpired:
                 return Qualification(False, {n: "not_run" for n in CHECKS}, "probe timed out")
             except OSError as exc:

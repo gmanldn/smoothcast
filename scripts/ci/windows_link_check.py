@@ -315,7 +315,7 @@ class Check:
             spec = {"test": "isolation", "loopback": 9, "lan": 9, "lan_ip": self.lan, "metadata": "169.254.169.254",
                     "canary": str(self.home / "none"), "tag": "smoothcast-qualify-" + "0" * 12}
             done = subprocess.run([str(self.launcher), "isolation-test", json.dumps(spec)], cwd=self.stage("again", {}),
-                                  env={"PATH": os.environ["PATH"]}, capture_output=True, text=True, errors="replace",
+                                  env={name: os.environ[name] for name in probe._TEST_ENV}, capture_output=True, text=True, errors="replace",
                                   timeout=60, check=False)
             self.facts["qualification output"] = [done.returncode, done.stdout[-500:], done.stderr[-3000:]]
         self.facts["qualification"] = {**result.as_dict(), "seconds": round(time.monotonic() - began, 1)}
