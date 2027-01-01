@@ -1,12 +1,10 @@
 """SC-025: preset subtitle styling that never overrides authored ASS styling."""
 from __future__ import annotations
 
-import ast
 import inspect
 import shutil
 import subprocess
 import sys
-import textwrap
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -14,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import config_control
+import hw_port
 import streamer
 import subtitle_style
 
@@ -111,7 +110,7 @@ class FilterGraphTests(unittest.TestCase):
 
 
 class StartTranscodeTests(unittest.TestCase):
-    def run_start(self, preset, *, subs_name=None, embedded=None, waits=(True,)):
+    def run_start(self, preset, *, subs_name=None, embedded=None, waits=(True,), second=None, **settings):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             subs = None
@@ -128,6 +127,8 @@ class StartTranscodeTests(unittest.TestCase):
             session = streamer.Session()
             session.used_software_fallback = False
             proc = mock.MagicMock(pid=1)
+            chip = hw_port.Vaapi(nodes=lambda: ["/dev/dri/renderD128"], platform="linux")
+            chip.available()
             proc.poll.return_value = None
             with mock.patch.object(streamer, "ROOT", root), \
                  mock.patch.object(streamer, "FFMPEG_LOG", root / "f.log"), \
@@ -137,14 +138,19 @@ class StartTranscodeTests(unittest.TestCase):
                  mock.patch.object(session, "_start_server"), \
                  mock.patch.object(session, "_wait_for_segments", side_effect=waits), \
                  mock.patch.object(streamer, "_save_session"), \
+                 mock.patch.object(streamer, "_terminate"), \
+                 mock.patch.object(session, "_vaapi_port", return_value=chip), \
                  mock.patch.object(streamer.time, "sleep"), \
                  mock.patch.object(session, "_await_receiver"), \
                  mock.patch.object(streamer.subprocess, "Popen", return_value=proc) as popen:
-                session.start_transcode(
+                start = session.start_transcode
+                if second is not None:   # receives the retry instead of running it
+                    session.start_transcode = second
+                start(
                     media, 0.0, device="TV", quality="balanced",
                     audio_profile="original", subs_file=subs,
                     burn_subs=bool(subs), title="Film",
-                    embedded_subtitle_index=embedded, subtitle_preset=preset,
+                    embedded_subtitle_index=embedded, subtitle_preset=preset, **settings,
                 )
             encoders = [call.args[0] for call in popen.call_args_list if "hls" in call.args[0]]
             self.assertEqual(len(encoders), len(waits))
@@ -164,14 +170,17 @@ class StartTranscodeTests(unittest.TestCase):
 
     def test_the_second_start_passes_on_every_setting(self):
         """A new option of ``start_transcode`` must not be forgotten in its own retry."""
-        function = ast.parse(textwrap.dedent(inspect.getsource(streamer.Session.start_transcode))).body[0]
-        retry, = [node for node in ast.walk(function) if isinstance(node, ast.Call)
-                  and isinstance(node.func, ast.Attribute) and node.func.attr == "start_transcode"]
-        options = {arg.arg for arg in function.args.args + function.args.kwonlyargs} - {"self"}
-        passed = {arg.id for arg in retry.args if isinstance(arg, ast.Name)}
-        passed |= {word.arg for word in retry.keywords if isinstance(word.value, ast.Name) and word.value.id == word.arg}
+        second = mock.Mock()
+        settings = {"device_ip": "192.168.1.42", "speed": 1.25, "rotation": 90, "audio_gain_db": 2.0,
+                    "subtitle_delay_ms": 250, "audio_delay_ms": 50}
+        self.run_start("large", embedded=2, waits=(False,), second=second, **settings)
+        second.assert_called_once()
+        signature = inspect.signature(streamer.Session.start_transcode)
+        passed = signature.bind(None, *second.call_args.args, **second.call_args.kwargs).arguments
         # An active picture_config converts in software from the start, so no retry ever needs it.
-        self.assertEqual(options - passed, {"picture_config"})
+        self.assertEqual(set(signature.parameters) - set(passed), {"picture_config"})
+        expected = {**settings, "subtitle_preset": "large", "embedded_subtitle_index": 2, "title": "Film"}
+        self.assertEqual({name: passed[name] for name in expected}, expected)
 
     def test_embedded_text_track_gets_the_preset(self):
         self.assertIn("si=2:force_style='FontSize=22", self.run_start("large", embedded=2))
