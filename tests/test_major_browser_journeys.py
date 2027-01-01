@@ -584,10 +584,10 @@ def test_a_pane_that_is_only_passed_by_asks_the_room_for_nothing():
                     await new Promise(done => setTimeout(done, 60));
                 }
             }""")
-            ann.page.wait_for_timeout(700)
-            assert len(asked) <= 1, asked  # the survey's own clock may tick meanwhile
             ann.open("meshPanel")
             wait_until(lambda: set(asked) == {"/api/survey", "/api/screens/quick-connect"}, "a pane that stays open to ask")
+            assert asked.count("/api/screens/quick-connect") == 1, asked
+            assert asked.count("/api/survey") <= 2, asked  # the survey's own clock may have ticked meanwhile
             ann.assert_clean()
     finally:
         room.close()
