@@ -23,7 +23,7 @@ jobs:
         run: |
           unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
           rc=0
-          python -m pytest -q -rs tests/test_ring1_headless_subtitles.py tests/test_mesh_receiver_lifetime.py || rc=1
-          python -m pytest -q -rs -s tests/test_mesh_subtitles_end_to_end.py tests/test_tmp_mesh_subtitles_start.py || rc=1
+          python -m pytest -q -rs tests/test_ring1_headless_subtitles.py tests/test_ring1_live_subtitles.py tests/test_ring1_subtitle_open.py tests/test_ring1_transcript_tv.py tests/test_mesh_receiver_lifetime.py tests/test_mesh_cast_routing.py tests/test_dlna_subtitles.py tests/test_cast_closed_captions.py tests/test_server_films.py tests/test_server_film_cast_end_to_end.py tests/test_portal_subtitle_restart.py || rc=1
+          for seed in 0 1; do SC_MESH_SEED=$seed python -m pytest -q -rs -s tests/test_mesh_subtitles_end_to_end.py || rc=1; done
           python scripts/ci/complexity_report.py --check || rc=1
           exit $rc
