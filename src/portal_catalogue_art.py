@@ -111,7 +111,7 @@ def catalogue_url(query, fetch, cancelled, *, film_fallback=None, qualified_film
                 return None
         from link_acquisition import LinkError
         params = {"term": name, "media": "movie", "entity": "movie", "limit": 50}
-        for country in (None, "GB") if kind == "film" else (None,):
+        for country in (None, "GB"):
             if cancelled():
                 return None
             if country:
@@ -121,11 +121,17 @@ def catalogue_url(query, fetch, cancelled, *, film_fallback=None, qualified_film
             except LinkError as exc:
                 if exc.status not in (502, 503, 504):
                     raise
+                if kind == "programme":
+                    return None
                 continue
             except (OSError, ValueError, TimeoutError):
+                if kind == "programme":
+                    return None
                 continue
             rows = rows.get("results") if isinstance(rows, dict) else None
             if not isinstance(rows, list) or (kind == "programme" and len(rows) >= 50):
+                if kind == "programme":
+                    return None  # incomplete evidence cannot qualify a bare title
                 continue
             matches = [r for r in rows[:50] if isinstance(r, dict)
                        and r.get("kind") == "feature-movie"
@@ -133,6 +139,8 @@ def catalogue_url(query, fetch, cancelled, *, film_fallback=None, qualified_film
                        and (kind == "programme" or (isinstance(r.get("releaseDate"), str)
                             and r["releaseDate"][:4] == str(first)))]
             if kind == "programme":
+                if not matches:
+                    continue  # complete storefront miss, not a conflicting match
                 years = {str(r.get("releaseDate", ""))[:4] for r in matches}
                 if len(years) != 1 or not re.fullmatch(r"(?:19[2-9]|20[0-4])\d", next(iter(years))):
                     return None
@@ -307,7 +315,13 @@ def resolve_with_knowledge(query, provider, cancelled, knowledge):
                 if not (0 <= age < 86400 and 0 <= art_age < 86400):
                     url = None
             if url:
-                return resolve(query, provider, cancelled, known_url=url)
+                result = resolve(query, provider, cancelled, known_url=url)
+                if cancelled():
+                    return None
+                if result is not None:
+                    return result
+                # A qualified identity can have an obsolete CDN URL. Reuse
+                # the ordinary bounded catalogue path, not an arbitrary URL.
     return resolve(query, provider, cancelled)
 
 
