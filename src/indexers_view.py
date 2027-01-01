@@ -126,7 +126,8 @@ function paintIndexers(data){
         indexerRemoving=one.id;paintIndexers(indexerShown);
         [...list.querySelectorAll("button")].find(button=>button.textContent==="Press again to remove")?.focus();
       }));
-    row.append(use,about,actions);
+    const tick=indexerNode("label","","row-tick");tick.append(use);
+    row.append(tick,about,actions);
     if(one.sites.length)row.append(indexerTicks("Sites to search","search only the sites you want.",one.sites,
       ids=>changeIndexer({action:"sites",id:one.id,sites:ids},"Saved. "+ids.length+(ids.length===1?" site is":" sites are")+" ticked for "+one.name+".")));
     if(one.offered.length>1)row.append(indexerTicks("Kinds of result","search only the kinds you want.",

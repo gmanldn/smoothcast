@@ -32,11 +32,13 @@ import time
 from typing import Any, Callable, Protocol
 
 import guest_messages
+import screen_karaoke
 import volume_ceiling
 
 MAX_SCREENS = 8
 MAX_APPS = 8                # beside the browser screens, never instead of one
 SCREEN_TTL = 30.0          # seconds without any poll/report before removal
+NEAR_END = 5.0             # seconds: a conversion that breaks this close to the end has ended
 STALE_AFTER = 12.0         # seconds without contact before "not ready"
 MAX_NAME = 32
 APP_MARK = " (Jellyfin app)"  # the app chose its own name; this says what it is wherever the name is shown
@@ -45,7 +47,7 @@ COMMAND_CACHE = 64
 MAX_POSITION = 24 * 60 * 60
 POLL_WAIT_MAX = 8.0
 
-ACTIONS = frozenset({"play", "pause", "resume", "seek", "stop", "volume", "board"})
+ACTIONS = frozenset({"play", "pause", "resume", "seek", "stop", "volume", "board", "karaoke"})
 _BOARD_ROOM = re.compile(r"^[A-Z0-9]{4,12}$")   # a SuperQuiz room code; the address is built here, never sent in
 STATES = frozenset({"idle", "loading", "playing", "paused", "buffering", "ended", "error"})
 _ID = re.compile(r"^[a-f0-9]{8}$")
@@ -184,6 +186,8 @@ def _intent(action: str, item: object, start: object, value: object,
         return (action, value if type(value) is int else None)
     if action == "board":
         return (action, value if isinstance(value, str) else None)
+    if action == "karaoke":
+        return (action, repr(value))
     return (action,)
 
 
@@ -236,6 +240,8 @@ class Screen:
     volume_known: bool = False   # reported or ordered, not just the default
     volume_seq: int = 0          # last volume order; older reports predate it
     follow: bool = False            # advance through the shared queue
+    conversion: object = None       # the newest one made for it
+    broke_off: float = 0.0          # that one broke off in the middle: seconds to wait between tries to go on
     seq: int = 0                    # last order issued
     play_seq: int = 0               # seq of the last "play" order
     ack: int = 0                    # last order the screen says it applied
@@ -243,6 +249,7 @@ class Screen:
     commands: OrderedDict = field(default_factory=OrderedDict)
     anchor: dict | None = None  # latest play/stop order, kept after the mailbox evicts it
     resume_ack: int = 0  # reclaimed: this ack proves a new document applied the resume
+    karaoke: screen_karaoke.Settings = field(default_factory=screen_karaoke.Settings)
     app: AppPlay | None = None  # set for a Jellyfin app, None for a browser
 
     def public(self, now: float) -> dict:
@@ -256,13 +263,14 @@ class Screen:
             "video": "video/mp4" in self.capabilities
                      or "video/webm" in self.capabilities,
         }
-        return row if self.app is None else {**row, "app": True}
+        return {**row, **self.karaoke.public()} if self.app is None else {**row, "app": True}
 
     def let_go(self) -> None:
         """Forget what was playing: nothing here belongs to the room any more."""
         self.follow, self.state, self.error = False, "idle", ""
         self.item = self.title = self.kind = self.mode = ""
         self.position = self.duration = 0.0
+        self.karaoke.reset()
         if self.app is not None:
             self.app = AppPlay()
 
@@ -278,6 +286,8 @@ class ScreenRegistry:
         self._screens: dict[str, Screen] = {}
         self._ids = 0
         self.apps: Apps | None = None
+        # Told of every report, with the lock held, so it must not wait. A sentence means the film did not end but was lost.
+        self.watch: Callable[[str, int, str, str, float, float], str] | None = None
 
     # -- lifecycle -----------------------------------------------------------
     def _expire(self, now: float) -> None:
@@ -434,8 +444,8 @@ class ScreenRegistry:
                         screen.orders and screen.orders[0]["seq"] > since + 1):
                     return self._resync(screen)
                 pending = [dict(o) for o in screen.orders if o["seq"] > since]
-                if pending or now >= deadline:
-                    return {"seq": screen.seq, "orders": pending}
+                if pending or screen.karaoke.news or now >= deadline:
+                    return {"seq": screen.seq, "orders": pending, "karaoke": screen.karaoke.told()}
                 screen._orders_changed.wait(timeout=deadline - now)
 
     @staticmethod
@@ -453,13 +463,13 @@ class ScreenRegistry:
         anchor = screen.anchor
         if anchor is None:
             orders = [dict(o) for o in screen.orders]
-            return {"seq": screen.seq, "orders": orders,
+            return {"seq": screen.seq, "orders": orders, "karaoke": screen.karaoke.told(),
                     "resync": {"from": orders[0]["seq"] - 1}}
         first = dict(anchor)
         if first["kind"] == "play":
             first["start"] = round(screen.position, 1)
         later = [dict(o) for o in screen.orders if o["seq"] > anchor["seq"]]
-        return {"seq": screen.seq, "orders": [first, *later],
+        return {"seq": screen.seq, "orders": [first, *later], "karaoke": screen.karaoke.told(),
                 "resync": {"from": anchor["seq"] - 1}}
 
     def report(self, screen_id: str, owner_key: str, report: dict) -> dict:
@@ -497,7 +507,7 @@ class ScreenRegistry:
                  and about == screen.play_seq)
                 or ("play_seq" not in report and screen.play_seq == 0)
             )
-            advance = ""
+            advance, again, lost = "", 0.0, ""
             if current:
                 screen.position = _number(report.get("position")) or 0.0
                 duration = _number(report.get("duration"))
@@ -508,13 +518,40 @@ class ScreenRegistry:
                         and 0 <= volume <= 100
                         and screen.ack >= screen.volume_seq):
                     screen.volume, screen.volume_known = volume, True
+                # A program that died looks like the end of the film from there. Near its end, take it for the end.
+                # A conversion that could not begin is an error there, which the page may still have tries for.
+                if screen.broke_off and (state == "ended" or state == "error" and report.get("tries") is True) \
+                        and not 0 < screen.duration - NEAR_END <= screen.position:
+                    state, again = "buffering", screen.broke_off
                 error = report.get("error")
+                lost = "" if self.watch is None else self.watch(
+                    screen.id, screen.play_seq, screen.item, state, screen.position, screen.duration)
+                if lost:
+                    state, error = "error", lost
                 screen.error = clean_text(error, 120) if state == "error" else ""
                 screen.state = state
+                screen.karaoke.report(report.get("karaoke"))
                 if state == "ended" and previous != "ended" and screen.follow \
                         and screen.item:
                     advance = screen.item
-            return {"advance": advance, "play_seq": screen.play_seq}
+            return {"advance": advance, "play_seq": screen.play_seq, "again": again, "lost": lost}
+
+    def converting(self, owner_key: str, item: str) -> object:
+        """A conversion of *item* begins for this session's screen; hand the answer to ``broke``."""
+        ticket = object()
+        with self._lock:
+            for screen in self._screens.values():
+                if screen.owner_key == owner_key and screen.item == item:
+                    screen.conversion, screen.broke_off = ticket, 0.0
+        return ticket
+
+    def broke(self, conversion: object, rest: float, length: float = 0.0) -> None:
+        """The conversion broke off: *rest* seconds between tries to go on. *length* of the film, if nobody told it yet."""
+        with self._lock:
+            for screen in self._screens.values():
+                if conversion is not None and screen.conversion is conversion:
+                    screen.broke_off = rest
+                    screen.duration = screen.duration or length
 
     # -- app side ------------------------------------------------------------
     def take(self, screen_id: str) -> list[dict]:
@@ -542,6 +579,7 @@ class ScreenRegistry:
         screen.state = "idle"
         screen.item = screen.title = screen.kind = screen.mode = ""
         screen.position = screen.duration = 0.0
+        screen.karaoke.reset()
         if screen.app is not None:
             screen.app = AppPlay()
         screen.anchor = dict(order)
@@ -551,7 +589,7 @@ class ScreenRegistry:
                 item: str = "", title: str = "", duration: float = 0.0,
                 suffix: str = "", value: object = None,
                 follow: bool = False, start: float = 0.0,
-                expected_play_seq: int | None = None, guest: bool = False, media: str = "") -> dict:
+                expected_play_seq: int | None = None, guest: bool = False, media: str = "", sung: bool = False) -> dict:
         """Issue one fenced order to a screen; identical retries are idempotent."""
         if action not in ACTIONS:
             raise ScreenError(400, "Unsupported screen action")
@@ -578,6 +616,8 @@ class ScreenRegistry:
                 return dict(stored_receipt)
             if screen.app is not None and action == "board":
                 raise ScreenError(409, "A Jellyfin app cannot show the quiz board. Open the screen page on that TV instead.")
+            if screen.app is not None and action == "karaoke":
+                raise ScreenError(409, "A Jellyfin app has no karaoke settings. Open the screen page on that TV instead.")
             if screen.app is not None and action == "play" and not media:
                 raise ScreenError(415, "A Jellyfin app can only play files from a shared library folder")
             if now - screen.last_seen > STALE_AFTER:
@@ -600,6 +640,8 @@ class ScreenRegistry:
                              # container but cannot decode its codecs.
                              fallback=convert if route.mode == "direct" else "",
                              follow=bool(follow))
+                if sung:  # its words are ready: the screen shows them unasked
+                    order["sung"] = True
             elif action == "seek":
                 position = _number(value)
                 if position is None:
@@ -623,16 +665,21 @@ class ScreenRegistry:
                 if screen.item and screen.state not in {"ended", "error", "idle"}:
                     raise ScreenError(409, "That screen is playing something. Stop it first.")
                 order["url"] = f"/superquiz/tv?room={value}&from=screen"
-            elif action in {"pause", "resume"} and not screen.item:
+            elif action in {"pause", "resume", "karaoke"} and not screen.item:
                 raise ScreenError(409, "Nothing is playing on that screen")
+            elif action == "karaoke" and (refused := screen.karaoke.order(value)):
+                raise ScreenError(*refused)
             if action == "board" and screen.item:
                 # A finished video is still loaded: stop the player before leaving it.
                 screen.seq += 1
                 self._stop(screen, {"kind": "stop", "seq": screen.seq})
-            screen.seq += 1
+            if action != "karaoke":     # settings are told with every poll, not queued
+                screen.seq += 1
             order["seq"] = screen.seq
             if action == "play":
+                screen.karaoke.reset()
                 screen.play_seq = screen.seq
+                screen.conversion, screen.broke_off = None, 0.0
                 screen.item = order["item"]
                 screen.title = order["title"]
                 screen.kind = order["route"]["kind"]
@@ -652,7 +699,7 @@ class ScreenRegistry:
                 screen.volume_seq = screen.seq
             if action == "stop":
                 self._stop(screen, order)
-            else:
+            elif action != "karaoke":
                 screen.orders.append(order)
             receipt = {"ok": True, "seq": screen.seq, "screen": screen.id}
             if command_id is not None:

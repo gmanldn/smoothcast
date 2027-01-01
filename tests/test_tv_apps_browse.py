@@ -140,6 +140,20 @@ def test_filter_choices_are_those_the_library_has(house):
     assert house.names("/Genres") == ["Jazz", "Rock"] and "1999" in house.names("/Years")
 
 
+def test_an_items_page_names_the_tracks_this_person_would_get(house):
+    """The web app starts with what this page says, not with what the answer about playing says."""
+    film = house.find("Toy Story")              # its subtitle is a file beside it
+
+    def shown():
+        source, = house.get(f"/Items/{film.id}")["MediaSources"]
+        return source.get("DefaultSubtitleStreamIndex")
+    assert shown() is None                      # neither the film nor the person asks for one
+    house.json("POST", "/Users/Configuration", {"SubtitleMode": "Always"}, expect=204)
+    assert shown() == 0
+    house.service.store.update_play(house.user, film.saved_as, subtitle=-1)
+    assert shown() == -1                        # turned off for this very film
+
+
 def test_a_list_is_brief_and_an_items_own_page_is_not(house):
     row = house.get(MOVIES + "&limit=1")["Items"][0]
     assert not {"MediaSources", "Path", "SortName", "DateCreated"} & set(row)

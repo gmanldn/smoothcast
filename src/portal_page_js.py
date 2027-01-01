@@ -297,7 +297,7 @@ function enterRoom(d){
   $("login").hidden=true;
   void syncRemoteWakeLock();
   void restoreUpload();
-  window.scExpectLiveTone?.(d.room?.can_rename===true);
+  window.scExpectLiveTone?.(d.room?.can_rename===true);window.scSongHost?.(d.room?.can_rename===true);
   // The cached card can hydrate Live, but holds no Queue or other pane data.
   const anchor=location.hash.slice(1);
   const liveRoute=!anchor||anchor==="roomTop"||$(anchor)?.closest("#homePanel");
@@ -1047,7 +1047,7 @@ function renderQueue(items,revision=queueRevision){
   const playbackState=queue.dataset?.playbackState||"";
   const delivery=queue.dataset?.deliveryNote||"";
   const key=queueLimit+"|"+playingIndex+"|"+playbackState+delivery+JSON.stringify(rows.map(item=>[
-    item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,item.transfer_receipt,item.channel,item.thumbnail,
+    item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,item.transfer_receipt,item.channel,item.thumbnail,item.singing,
   ]));
   if(key===queueRenderKey){announceQueueMove();return}
   const focused=document.activeElement;
@@ -1140,10 +1140,10 @@ function renderQueue(items,revision=queueRevision){
     }
     set(li.children[0].children[1],"textContent",[item.channel,item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
       item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
-      item.contributor?"Added by "+item.contributor:"",
-      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player"}[item.source_kind]||"",index===playingIndex?delivery:""].filter(Boolean).join(" · "));
+      item.singing?"Ready for karaoke":"",item.contributor?"Added by "+item.contributor:"",
+      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player",server:"Media server"}[item.source_kind]||"",index===playingIndex?delivery:""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
-    const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
+    const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player",server:"Media server"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
     if(item.channel)facts.push(["Channel",item.channel]);
     if(item.transfer_receipt)facts.push(...queueTransferFacts({...item.transfer_receipt,kind:item.media_kind},null,"Accepted by queue").filter(([name])=>name!=="Type"));
     appendQueueFacts(li.children[2],facts);
@@ -1200,7 +1200,7 @@ function renderQueue(items,revision=queueRevision){
       words.addEventListener("click",()=>window.scTranscript?.(id,li.children[0].children[0].textContent));
       line.append(words);li.children[2].append(line);li.children[2].className+=" with-tools";
     }
-    if(li._words)attr(li._words,"aria-label","Transcript of "+itemTitle);
+    if(li._words){attr(li._words,"aria-label","Transcript of "+itemTitle);if(item.source_kind!=="server")globalThis.scSong?.(li,id,itemTitle)}
     // Playback and preparation state are visible in the bar, not a reason to pin the inspector open.
     li.dataset.expanded="false";
     set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");
@@ -3442,6 +3442,10 @@ function renderSubtitleTracks(state){
   const hidden=!tracks.length,disabled=hidden||!valid||!state.can_select_subtitle_track||state.busy;
   if(row.hidden!==hidden)row.hidden=hidden;
   if(pick.disabled!==disabled)pick.disabled=disabled;
+  // What a choice will cost, where the TV must be sent the whole film again.
+  let note=$("subtitleTrackNote");const said=!hidden&&typeof state.subtitle_note==="string"?state.subtitle_note:"";
+  if(said&&!note){note=document.createElement("p");note.id="subtitleTrackNote";note.className="field-hint";row.append(note);pick.setAttribute("aria-describedby",note.id)}
+  if(note&&note.textContent!==said){note.textContent=said;note.hidden=!said}
   const sig=JSON.stringify([state?.session_id||"",tracks.map(t=>[t.id,t.label,t.available,t.reason])]);
   const changed=pick.dataset.sig!==sig;
   if(changed){
@@ -3633,8 +3637,27 @@ $("subtitlesToggle").addEventListener("click",()=>changeSubtitles("subtitle_togg
 $("captionsOn").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{value:true}));
 $("captionsOff").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{value:false}));
 document.querySelectorAll("[data-subtitle-delay]").forEach(button=>{
-  button.addEventListener("click",()=>changeSubtitles("subtitle_delay",{value:Number(button.dataset.subtitleDelay)}));
+  button.addEventListener("click",()=>pressDelay(Number(button.dataset.subtitleDelay)));
 });
+// Every change of timing starts the picture again, so presses in a row go out as one.
+let delaySteps=0,delayReset=false,delayTimer=0,delayUntil=0;
+function pressDelay(value){
+  if(value)delaySteps+=value;else{delaySteps=0;delayReset=true}
+  $("subtitleFeedback").textContent=(delayReset?"Reset":"")+(delayReset&&delaySteps?", then ":"")+
+    (delaySteps?`${(Math.abs(delaySteps)/10).toFixed(1)} s ${delaySteps<0?"earlier":"later"}`:delayReset?"":"No change")+"…";
+  delayUntil=Date.now()+20000;clearTimeout(delayTimer);delayTimer=setTimeout(sendDelay,value?700:0);
+}
+async function sendDelay(){
+  if(!delayReset&&!delaySteps)return;
+  if(subtitlePending||!shortcutState?.can_delay_subtitles){                 // the last change is still on its way
+    if(Date.now()<delayUntil)delayTimer=setTimeout(sendDelay,300);else{delaySteps=0;delayReset=false}
+    return;
+  }
+  const value=delayReset?0:delaySteps;
+  if(delayReset)delayReset=false;else delaySteps=0;
+  await changeSubtitles("subtitle_delay",{value});
+  if(delaySteps){clearTimeout(delayTimer);delayTimer=setTimeout(sendDelay,300)}
+}
 
 // Only a deliberate device-play action may request this confirmation.
 async function confirmDeviceTarget(session){
@@ -4865,6 +4888,11 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   let renderedCount=0,renderedPending=0;
   function renderMeshStatus(d,n,settled=false){
     const pending=(d.pending_origins||[]).length;
+    if(!n&&typeof kind==="string"&&(kind==="book"||kind==="audiobook")){
+      const name=kind==="book"?"books":"audiobooks";
+      status.textContent="Shared libraries do not list "+name+". "+(input.value.trim()?"Any titles SmartFind found online are listed below.":"Type a title or an author, then select SmartFind to look it up online.");
+      return;
+    }
     const incomplete=settled&&Boolean(d.partial||pending);
     if(incomplete){
       const count=Array.isArray(d.unavailable_origins)?d.unavailable_origins.length:pending;
@@ -5361,6 +5389,14 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(episodeGuide.seasons.some(s=>s.season===guide.season))episodeBox.season.value=String(guide.season);
     episodeBox.fill(guide.episode);episodeBox.box.hidden=false;
   }
+  // Addons list torrents by episode, so a show searched by name alone is asked for its first one (#10604).
+  function episodeNote(on){
+    let line=$("magnetEpisodeNote");
+    if(!line&&on){line=document.createElement("p");line.id="magnetEpisodeNote";line.className="field-hint";$("magnetLiveSummary")?.after(line)}
+    if(!line)return;
+    line.textContent="You named no episode, so your addons were asked for season 1, episode 1 only. "+(episodeGuide?"Pick another with Season and Episode.":"Add one to the search, for example S02E03.");
+    line.hidden=!on;
+  }
   function paintMagnetSummary(text){const line=$("magnetLiveSummary");if(line){line.textContent=text;line.title=status.textContent||""}}
   function visibleProgressCount(){
     let shown=0;
@@ -5524,7 +5560,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   // between media kinds. Long lists still start collapsed as before.
   function compactCrossMedia(records){
     if(!Array.isArray(records))return false;
-    const count=kind=>records.filter(work=>work?.kind===kind&&typeof work.title==="string"&&work.title.trim()&&work.title.length<=200).length;
+    const count=kind=>records.filter(work=>work?.kind===kind&&work.format!=="audiobook"&&typeof work.title==="string"&&work.title.trim()&&work.title.length<=200).length;
     const shows=count("show"),books=count("book");
     return shows>0&&shows<=3&&books>0&&books<=3;
   }
@@ -5562,7 +5598,13 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   // queue action until an authorised variant has been bound to its identity.
   function showWorks(works,coverage=null){
     const searched=coverage!==null&&typeof coverage==="object";
-    const records=Array.isArray(works)?works:[];
+    // An audiobook is an edition of its book; it also has a place of its own to filter by (#10604).
+    const spoken=[],records=(Array.isArray(works)?works:[]).filter(w=>{
+      if(w?.kind!=="book")return true;
+      if(w.format==="audiobook")spoken.push({...w,kind:"audiobook"});
+      else if(w.audiobook)spoken.push({...w.audiobook,kind:"audiobook",author:w.author,match_rank:w.match_rank,edition_of:w.title});
+      return w.format!=="audiobook";
+    }).concat(spoken);
     const signature=JSON.stringify([records,coverage]);
     if(workBox&&signature===workBox._workSignature){applyWorkKind();return}
     if(!records.length&&!searched){if(workBox){workBox._workSignature=signature;workBox.replaceChildren();workBox.hidden=true}return}
@@ -5574,15 +5616,16 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     }
     const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{group,open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
     const previousWorks=new Map([...workBox.querySelectorAll("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
-    const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
+    const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"],["audiobook","Audiobooks"]];
     // #8908: keep loaded posters across redraws; replies are no-store.
     const posters=new Map([...workBox.querySelectorAll("img")].map(img=>[img.getAttribute("src"),img]));
     const sections=[];
     for(const [kind,label] of categories){
-      const entries=records.slice(0,80).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
-      if(!entries.length&&!searched)continue;
-      const prior=previous.get(kind),observed=searched?coverage[kind]:null;
-      const groupSignature=JSON.stringify([entries,searched,observed]);
+      const entries=records.slice(0,100).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
+      if(!entries.length&&(!searched||kind==="audiobook"))continue;
+      const prior=previous.get(kind),observed=searched?coverage[kind==="audiobook"?"book":kind]:null;
+      const linked=entries.map(w=>workLinks(w,records));
+      const groupSignature=JSON.stringify([entries,searched,observed,linked]);
       if(prior?.group._workSignature===groupSignature){sections.push(prior.group);continue}
       const group=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
       group._workSignature=groupSignature;
@@ -5590,7 +5633,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       group.dataset.hasWorks=String(Boolean(entries.length));
       // Long Music and Books lists start closed. A small TV/book result set
       // exposes both interpretations, but never overrides a reader's choice.
-      group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&(kind!=="book"||compactCrossMedia(records));
+      group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&(!["book","audiobook"].includes(kind)||compactCrossMedia(records));
       const note=observed==="searched"?(entries.length?"":" · no matches"):
         observed==="partial"?" · partial coverage":observed==="unavailable"?" · live lookup unavailable":searched?" · live lookup not checked":"";
       head.className="find-group-head";head.textContent=label+" · recognised works ("+entries.length+")"+note;
@@ -5628,6 +5671,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
           summary.append(poster.hidden?tile():poster," ");
         }else if(kind==="film")summary.append(tile()," ");
         summary.append(title);details.append(summary,meta);
+        const relation=linked[entries.indexOf(work)];
+        if(relation){const line=document.createElement("span");line.className="find-work-link muted";line.textContent=relation;title.append(line)}
         if(work.details_source==="TMDB"&&typeof work.description==="string"){
           const synopsis=document.createElement("p");synopsis.textContent=work.description.slice(0,500);details.append(synopsis);
         }
@@ -5659,16 +5704,29 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       for(let i=0;i<sections.length;i++)if(workBox.children[i]!==sections[i])workBox.insertBefore(sections[i],workBox.children[i]||null);
       while(workBox.children.length>sections.length)workBox.lastElementChild.remove();
     }else workBox.replaceChildren(...sections);
-    workBox._workSignature=signature;applyWorkKind();
+    workBox._workSignature=signature;workBox._booksChecked=searched&&coverage.book==="searched";applyWorkKind();
+  }
+  // How a book, its audiobook and its TV series belong together: only what the host found evidence for.
+  function workLinks(work,records){
+    const name=w=>"“"+w.title+"”",ids=w=>Array.isArray(w.adapted_as)?w.adapted_as:[];
+    const listed=rows=>{const names=[...new Set(rows.map(name))];return names.slice(0,3).join(", ")+(names.length>3?" and "+(names.length-3)+" more":"")};
+    if(work.kind==="audiobook")return work.edition_of?"Audiobook edition of the book “"+work.edition_of+"”":"";
+    if(work.kind==="book"){
+      const series=records.filter(w=>w?.kind==="show"&&w.identity_id&&ids(work).includes(w.identity_id));
+      return [series.length?"Book of the TV series "+listed(series):"",work.audiobook?"Also an audiobook":""].filter(Boolean).join(" · ");
+    }
+    if(work.kind!=="show"||!work.identity_id)return "";
+    const books=records.filter(w=>w?.kind==="book"&&ids(w).includes(work.identity_id));
+    return books.length?"TV series of the "+(new Set(books.map(name)).size===1?"book ":"books ")+listed(books):"";
   }
   function workCataloguePage(work){
     if(!work||typeof work.identity_id!=="string"||typeof work.catalogue_url!=="string"||work.catalogue_url.length>1024)return "";
     if(/[^\x21-\x7e]/.test(work.identity_id)||/[^\x21-\x7e]/.test(work.catalogue_url))return "";
-    const match=/^(apple:(?:movie|song|ebook)|tvmaze:show):([1-9][0-9]{0,15})$/.exec(work.identity_id);
+    const match=/^(apple:(?:movie|song|ebook|audiobook)|tvmaze:show):([1-9][0-9]{0,15})$/.exec(work.identity_id);
     if(!match||Number(match[2])>Number.MAX_SAFE_INTEGER)return "";
     const [,kind,id]=match,page=work.catalogue_url;
     if(kind==="tvmaze:show")return new RegExp("^https://www\\.tvmaze\\.com/shows/"+id+"(?:/[A-Za-z0-9_-]+)?/?$").test(page)?page:"";
-    const rules={"apple:movie":["itunes\\.apple\\.com","movie"],"apple:song":["(?:music|itunes)\\.apple\\.com","song"],"apple:ebook":["(?:books|itunes)\\.apple\\.com","book"]};
+    const rules={"apple:movie":["itunes\\.apple\\.com","movie"],"apple:song":["(?:music|itunes)\\.apple\\.com","song"],"apple:ebook":["(?:books|itunes)\\.apple\\.com","book"],"apple:audiobook":["(?:books|itunes)\\.apple\\.com","audiobook"]};
     const [host,route]=rules[kind],prefix="^https://"+host+"/[a-z]{2}/";
     const direct=new RegExp(prefix+route+"(?:/[A-Za-z0-9_-]+)?/id"+id+"/?$");
     if(direct.test(page))return page;
@@ -5683,6 +5741,12 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(group.hidden!==hidden)group.hidden=hidden;
       shown=shown||!group.hidden;
     }
+    const none=kindFilter==="audiobook"&&!shown&&workBox.querySelectorAll("details[data-kind]").length>0;
+    let line=workBox._noAudio;
+    if(none&&!line){line=workBox._noAudio=document.createElement("p");line.className="muted find-work-empty"}
+    if(none)line.textContent=workBox._booksChecked?"No audiobooks found online for this search.":"No audiobooks found online so far. The lookup is not complete.";
+    if(line&&!none){line.remove();workBox._noAudio=null}else if(none&&!line.isConnected)workBox.append(line);
+    shown=shown||none;
     if(workBox.hidden===shown)workBox.hidden=!shown;
   }
   function boundedMagnetRows(response){
@@ -5930,7 +5994,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       // request() already reset for a first answer: forgetting again would wipe its search links (#9731).
       if(shownQuery&&(job.q!==shownQuery||job.session!==shownSession))forget();
       shownQuery=job.q;shownSession=job.session;
-      showKind(response.classification);paintEpisodes(response.episode_guide);
+      showKind(response.classification);paintEpisodes(response.episode_guide);episodeNote(response.episode_assumed===true);
       showWorks(response.works,response.metadata_coverage||{});
       // Keep the original per-query placement decision; never move results again at completion.
       placeWorks(response.works);
@@ -6015,7 +6079,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     finally{activeMagnetController=null;busy=false;if(pending)void drain();else globalThis.scFindSettled?.("magnet")}
   }
   input.addEventListener("input",invalidate);
-  input.addEventListener("input",()=>paintEpisodes(null));
+  input.addEventListener("input",()=>{paintEpisodes(null);episodeNote(false)});
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-find-external",request);
   input.addEventListener("sc-find-resume-magnet",()=>request(true));
@@ -6245,6 +6309,10 @@ JS += FIND_HOLD_JS  # #10131
 from portal_find_sources_js import JS as FIND_SOURCES_JS
 
 JS += FIND_SOURCES_JS  # #10133
+
+from portal_media_servers_js import JS as MEDIA_SERVERS_JS
+
+JS += MEDIA_SERVERS_JS  # #493
 
 from portal_page_update_js import JS as UPDATE_JS
 

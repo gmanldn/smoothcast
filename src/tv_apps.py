@@ -72,6 +72,10 @@ class TvApps:
         import tv_apps_discovery
         self.discovery = tv_apps_discovery.start(self)
 
+    def address_for(self, peer: str) -> str | None:
+        import tv_apps_discovery
+        return tv_apps_discovery.address_to_type(self, peer)
+
     def close(self, *, serving: bool = True) -> None:
         if self.discovery is not None:
             self.discovery.close()

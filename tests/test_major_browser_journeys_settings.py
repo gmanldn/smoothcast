@@ -658,7 +658,7 @@ def test_testing_an_addon_says_it_read_the_manifest_and_ran_no_search(tmp_path, 
             status, test = page.locator("#addonStatus"), page.get_by_role("button", name="Test Example")
             page.locator("#addonUrl").fill("https://x.example.org/manifest.json")
             page.locator("#addonAdd").click()
-            expect(status).to_have_text("Addon installed. It is used from the next search.")
+            expect(status).to_have_text("Add-on installed. It is used from the next search.")
             assert "does not run a search" in test.get_attribute("title")
             test.click()
             expect(status).to_have_text(

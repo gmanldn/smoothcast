@@ -20,6 +20,7 @@ import time
 import settings
 from portal_errors import PortalRequestError, QUEUE_NOT_SAVED
 import room_store
+import server_films
 import portal_queue_http
 import portal_uploads
 from queue_component import QueueComponent
@@ -219,6 +220,7 @@ class PortalQueueController:
         display_names = getattr(w, "_portal_queue_display_names", {})
         provenance = getattr(w, "_portal_queue_provenance", {})
         rows = []
+        sung = getattr(getattr(getattr(w, "_portal", None), "server", None), "sung", None)
         cache = getattr(w, "_media_cache", {})
         # Send the complete authoritative order; the browser limits DOM rows.
         visible = list(w.queue)
@@ -273,7 +275,9 @@ class PortalQueueController:
                 # Up Next crawl (#423): state ready/indexing/waiting/failed plus
                 # duration/start/end and scrub-still progress; absent when idle.
                 **({"crawl": crawl} if crawl else {}),
+                **({"singing": True} if sung and path in sung else {}),  # prepared for karaoke
                 **provenance.get(path, {}),
+                **({"source_kind": "server"} if server_films.parts(path) else {}),
             })
         w._portal_observe_queue()
         self._queue_status_rows_by_path = {path: row for path, row in zip(visible, rows)}
@@ -302,16 +306,19 @@ class PortalQueueController:
         """Resolve a search result to a readable file inside a shared library folder."""
         w = self.w
         indexer = getattr(w, "_library_indexer", None)
-        if indexer is None or indexer.entry(key) is None:
+        entry = None if indexer is None else indexer.entry(key)
+        if entry is None:
             raise PortalRequestError(
                 404, "That item isn't on this computer. Playing from other computers is coming soon.")
         path = indexer.resolve_path(key)
         if path is None:
             raise PortalRequestError(404, "That file is no longer available.")
         try:
-            return media_source.library_source(indexer.shared_roots(), path)
+            source = media_source.library_source(indexer.shared_roots(), path)
         except media_source.SourceError:
             raise PortalRequestError(404, "That file is no longer available.") from None
+        cast_first_paint.note(w, source, entry.get("duration"))     # the library has read it: Up Next can show it
+        return source
 
     def _portal_run_async(self, work, done, failed) -> None:
         w = self.w
@@ -601,21 +608,23 @@ class PortalQueueController:
             raise PortalRequestError(409, "This video uses the YouTube player, not a local media stream.")
         path = pathlib.Path(w.queue[index])
         try:
-            info = path.stat()
+            info = path.stat() if server_films.parts(path) is None else None
         except OSError:
             raise PortalRequestError(404, "That media is no longer available") from None
-        if not stat.S_ISREG(info.st_mode) or not os.access(path, os.R_OK):
+        if info is not None and (not stat.S_ISREG(info.st_mode) or not os.access(path, os.R_OK)):
             raise PortalRequestError(404, "That media is no longer available")
         display_names = getattr(w, "_portal_queue_display_names", {})
         return {"path": str(path),
                 "title": up_next_title(path, queue_metadata.cached_media(getattr(w, "_media_cache", {}), path),
                                        display_names.get(str(path))),
-                "duration": w.queue_durations.get(str(path), 0.0)}
+                "duration": cast_first_paint.known_duration(w, path)[0]}
 
     def _portal_queue_action(self, operation: str, payload: dict) -> str | dict | None:
         w = self.w
         if operation == "media_path":
             return w._portal_media_info(payload)
+        if operation == "queue_server_film":
+            return server_films.add(self, payload)
         if operation == "queue_clear":
             revision = w._portal_check_queue_revision(payload)
             if getattr(w, "_room_service", None) is not None:
