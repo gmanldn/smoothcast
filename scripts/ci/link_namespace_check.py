@@ -32,7 +32,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_debian_deb import LINK_HELPER_FLAGS
 from deb_lifecycle import LifecycleError, require_disposable, run_command
-from deb_link_worker import (HELPER, LIMIT, SANDBOX, STEPS, TARGET_STEPS, LinkWorker, kernel_facts, local_calls,
+from deb_link_worker import (HELPER, LIMIT, PACKAGED, SANDBOX, STEPS, TARGET_STEPS, LinkWorker, kernel_facts, local_calls,
                              write_tone)
 
 SCHEMA = "smoothcast-link-namespace-check/1"
@@ -58,6 +58,7 @@ FAULTS = ("mkdir", "slot", "flock", "chdir", "close_range", "sigprocmask", "pipe
           "setgroups", "uid_map", "gid_map", "waitpid", "setresgid", "setresuid", "setresuid-lie", "getresuid",
           "execve")
 MAX_RUNS = 32
+YTDLP = PACKAGED["yt-dlp"]
 CAPABILITIES = """import ctypes, json, os, socket
 libc = ctypes.CDLL(None, use_errno=True)
 caps = {l.split(":")[0]: int(l.split()[1], 16) for l in open("/proc/self/status") if l.startswith("Cap")}
@@ -126,7 +127,7 @@ def need(condition: object, message: str) -> None:
 
 def real_calls(folder: Path) -> list[list[str]]:
     """What the app runs through the helper, on this machine alone; the one address is a refused one."""
-    return [["/usr/bin/aria2c", "--version"], [CURL, "--version"], [FFPROBE, "-version"], *local_calls(folder),
+    return [["/usr/bin/aria2c", "--version"], [CURL, "--version"], [FFPROBE, "-version"], [YTDLP, "--version"], *local_calls(folder),
             [CURL, "--disable", "--silent", "--show-error", "--fail", "--location", "--max-redirs", "2",
              "--proto", "=https", "--proto-redir", "=https", "--max-time", "6", "--max-filesize", "65536",
              "--", "https://127.0.0.1/"]]
@@ -320,7 +321,7 @@ class Attacks:
             self.refused(self.helper(*args), reason, repr(args))
 
     def only_the_apps_own_calls(self) -> None:
-        """Each of these makes aria2c or curl do more when called alone, and is refused through the helper."""
+        """Each of these makes aria2c, curl or yt-dlp do more when called alone, and is refused through the helper."""
         folder = Path("/tmp/.aria2")  # the confined tool's home is /tmp, so it would look for its settings here
         need(not folder.exists(), f"{folder} is in use")
         folder.mkdir(mode=0o700)
@@ -352,8 +353,35 @@ class Attacks:
             for mode in ("http", "peer"):
                 self.not_ours(mode, attack, folder, "curl's settings file")
                 self.not_ours(mode, [CURL, "--versio"], folder, "a shortened option")
+            self.only_the_apps_own_youtube_calls(folder, hook, ran)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+    def only_the_apps_own_youtube_calls(self, folder: Path, hook: Path, ran: Path) -> None:
+        """yt-dlp starts the JavaScript program it is given, even without a link, so nothing is contacted."""
+        orders = f"--js-runtimes quickjs:{hook}\n--verbose\n"
+        named, own = folder / "yt-dlp.conf", folder / ".config" / "yt-dlp" / "config"
+        own.parent.mkdir(parents=True)
+        for path in (named, own):
+            path.write_text(orders, encoding="ascii")
+        attacks = {"yt-dlp's other program": [YTDLP, "--ignore-config", *orders.split()],
+                   "yt-dlp's named settings file": [YTDLP, "--config-locations", str(named)]}
+        env = {"HOME": str(folder), "PATH": "/usr/bin:/bin"}
+
+        def alone(*call: str) -> bool:
+            ran.unlink(missing_ok=True)
+            subprocess.run(call, cwd=folder, env=env, timeout=60, stdin=subprocess.DEVNULL, capture_output=True, check=False)
+            return ran.exists()
+        for label, attack in attacks.items():
+            need(alone(*attack), f"{label}: does nothing with yt-dlp alone, so this check proves nothing")
+            ran.unlink()
+            for mode in ("http", "peer"):
+                self.not_ours(mode, attack, folder, label)
+                need(not ran.exists(), f"{label}: the hook ran")
+        need(not alone(YTDLP, "--verbose"), "the packaged yt-dlp read a settings file of the caller's")
+        for mode in ("http", "peer"):
+            for words in (["--exec", str(hook)], ["--netrc-cmd", str(hook)], ["--plugin-dirs", str(folder)], ["--update"]):
+                self.not_ours(mode, [YTDLP, *words], folder, f"yt-dlp {words[0]}")
 
     def not_ours(self, mode: str, call: list[str], folder: Path, label: str) -> None:
         done = subprocess.run([HELPER, mode, *call], cwd=folder, stdin=subprocess.DEVNULL, capture_output=True,
@@ -492,6 +520,10 @@ class Attacks:
             ("replaced file", [("mv", str(SCRIPT), saved), ("cp", str(mine), str(SCRIPT)), ("chown", user, str(SCRIPT))],
              [("rm", str(SCRIPT)), ("mv", saved, str(SCRIPT))]),
             ("writable tool", [("chmod", "0775", CURL)], [("chmod", "0755", CURL)]),
+            ("writable yt-dlp", [("chmod", "0775", YTDLP)], [("chmod", "0755", YTDLP)]),
+            ("caller's yt-dlp", [("chown", user, YTDLP)], [("chown", "0", YTDLP)]),
+            ("linked yt-dlp", [("mv", YTDLP, YTDLP + ".saved"), ("ln", "-s", CURL, YTDLP)],
+             [("rm", YTDLP), ("mv", YTDLP + ".saved", YTDLP)]),
         )
         programs = [os.path.realpath(path) for name in ("bwrap", "unshare", "slirp4netns", "nft", "ip")
                     if (path := shutil.which(name, path="/usr/bin:/usr/sbin"))]
@@ -503,7 +535,8 @@ class Attacks:
             try:
                 for command in change:
                     self.sudo(*command)
-                tool = ("isolation-test", "{}") if label.endswith("link_isolation_test.py") else (CURL, "--version")
+                tool = ("isolation-test", "{}") if label.endswith("link_isolation_test.py") else (
+                    YTDLP if label.endswith(" yt-dlp") else CURL, "--version")
                 self.refused(self.helper("peer", *tool), UNPROTECTED, label)
             finally:
                 for command in restore:

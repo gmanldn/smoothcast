@@ -90,7 +90,8 @@ def in_one_user_namespace() -> bool:
 # The first option listed comes first and the last one last: curl obeys --disable, which keeps its
 # configuration file out, only there. tests/test_link_app_calls.py runs the app's calls through this.
 ISOLATION_TEST = Path(__file__).with_name("link_isolation_test.py")
-VERSION_CALLS = (["/usr/bin/aria2c", "--version"], ["/usr/bin/curl", "--version"], ["/usr/bin/ffprobe", "-version"])
+VERSION_CALLS = (["/usr/bin/aria2c", "--version"], ["/usr/bin/curl", "--version"], ["/usr/bin/ffprobe", "-version"],
+                 ["/usr/lib/smoothcast/yt-dlp", "--version"])
 NUMBER, RATE, PLACE = "[0-9]+", "[0-9]+[KM]?", "/.+"
 APP_CALLS = {  # tool: ({option: form of its value, "" for none}, form of the one thing it reads)
     "/usr/bin/aria2c": ({
@@ -120,11 +121,39 @@ SOMETIMES = {"--bt-tracker=", "--bt-tracker-connect-timeout=", "--bt-tracker-tim
              "--bt-save-metadata=", "--bt-prioritize-piece=", "--auto-save-interval=", "--select-file=",
              "--check-integrity=", "--write-out", "--header", "--user-agent"}
 
+# yt-dlp can run other programs and load settings, plugins and code, so its calls are fixed word for
+# word, in this order (#10703). Only the patterns differ from call to call.
+_START = ("--ignore-config", "--no-plugin-dirs", "--no-remote-components", "--no-js-runtimes")
+_QUICKJS = ("--js-runtimes", "quickjs:/usr/bin/qjs")
+_LIMIT = ("--limit-rate", re.compile("[0-9]{1,12}"))
+_LOOK = ("--skip-download", "--dump-json", "--no-warnings", "--socket-timeout", "8", "--retries", "0",
+         "--extractor-retries", "0", "--")
+_VIDEO = re.compile(r"https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]{11}")
+_PRIVATE = ("--no-cookies", "--no-cookies-from-browser")
+YTDLP_CALLS = [(*_START, *js, *call) for js in ((), _QUICKJS) for call in (
+    ("--no-cache-dir", *_PRIVATE, "--flat-playlist", *_LOOK, re.compile(r"ytsearch[0-9]{1,4}:.+")),
+    ("--no-cache-dir", *_PRIVATE, "--no-playlist", *_LOOK, _VIDEO),
+    *((*limit, "--no-cache-dir", "--no-playlist", *_PRIVATE, "--match-filter", "!is_live",
+       "--max-filesize", re.compile("[0-9]{1,15}"), "--socket-timeout", "20", "--retries", "2", "--format",
+       "best[ext=mp4]/best/bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]"
+       "/bestvideo[height<=1080]+bestaudio",
+       "--restrict-filenames", "--output", "%(title).100B.%(ext)s", "--newline", "--progress", "--progress-template",
+       "download:SC_PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s", "--", _VIDEO)
+      for limit in ((), _LIMIT)))]
+
+
+def _ytdlp_call(words: list[str]) -> bool:
+    return any(len(words) == len(call) and all(
+        word == wanted if isinstance(wanted, str) else wanted.fullmatch(word)
+        for word, wanted in zip(words, call)) for call in YTDLP_CALLS)
+
 
 def app_call(argv: list[str]) -> bool:
     """Whether the app itself makes this call, its isolation test included."""
     if argv in VERSION_CALLS or (argv[:3] == [sys.executable, "-I", str(ISOLATION_TEST)] and len(argv) == 4):
         return True
+    if argv[0] == "/usr/lib/smoothcast/yt-dlp":
+        return _ytdlp_call(argv[1:])
     options, target = APP_CALLS.get(argv[0], ({}, ""))
     if len(argv) < 3 or not re.fullmatch(target, argv[-1]):
         return False
