@@ -179,6 +179,8 @@ class _Handler(BaseHTTPRequestHandler):
                             raise TimeoutError("reader stopped") from None
                         selector.select(min(remaining, SEND_RETRY_SECONDS))
                     else:
+                        if sent <= 0:
+                            raise ConnectionError("reader stopped accepting bytes")
                         view = view[sent:]
                         self._accepted += sent
                         self._recent.append(sent)
