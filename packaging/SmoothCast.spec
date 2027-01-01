@@ -46,7 +46,7 @@ if sys.platform.startswith("linux"):
     ytdlp = Analysis(
         [str(ROOT / "packaging" / "ytdlp_entry.py")],
         datas=[*collect_data_files("yt_dlp_ejs"), *copy_metadata("yt-dlp"), *copy_metadata("yt-dlp-ejs")],
-        hiddenimports=[*ytdlp_modules, *collect_submodules("yt_dlp_ejs")],
+        hiddenimports=ytdlp_modules + collect_submodules("yt_dlp_ejs"),
         # Nothing here writes tags, draws or casts.
         excludes=["gi", "mutagen", "PIL", "psutil", "catt", "pychromecast", "tkinter"],
         noarchive=False,
