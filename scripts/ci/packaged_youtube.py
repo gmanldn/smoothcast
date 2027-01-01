@@ -26,6 +26,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -68,6 +69,27 @@ def wait(condition, seconds: float):
     return value
 
 
+def asked_by_name(name: str, kind: int) -> bytes:
+    """The system resolver's whole reply, without /etc/hosts: the BitTorrent worker knows only this way."""
+    server = next(line.split()[1] for line in Path("/etc/resolv.conf").read_text(encoding="ascii").splitlines()
+                  if line.startswith("nameserver "))
+    labels = b"".join(bytes([len(part)]) + part.encode("ascii") for part in name.split("."))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as query:
+        query.settimeout(3)
+        query.connect((server, 53))
+        query.send(b"\x10\x96\x01\0\0\x01" + bytes(6) + labels + b"\0" + kind.to_bytes(2, "big") + b"\0\x01")
+        return query.recv(4096)
+
+
+def leads_only_here(name: str) -> bool:
+    """One IPv4 answer, ours, and no IPv6 answer."""
+    try:
+        four, six = asked_by_name(name, 1), asked_by_name(name, 28)
+    except (OSError, StopIteration):
+        return False
+    return four[6:8] == b"\0\x01" and four[-4:] == socket.inet_aton(ADDRESS) and six[6:8] == b"\0\0"
+
+
 class Stand:
     """The stand-in for YouTube and the two files that lead to it, for as long as it is open."""
 
@@ -96,6 +118,9 @@ class Stand:
                          f"ip -n {NETNS} link set {LINK}p up", f"ip route add {ADDRESS}/32 via {FAR}"):
                 command("sudo", *line.split())
             self.append(Path("/etc/hosts"), "".join(f"{ADDRESS} {name}\n" for name in fixture.HOSTS))
+            run_command(["sudo", "pkill", "-HUP", "dnsmasq"])  # where it is the resolver, it reads the names again
+            # Nothing may run before this holds: otherwise the app would ask the real YouTube.
+            need(wait(lambda: all(map(leads_only_here, fixture.HOSTS)), 15), "the resolver still leads to YouTube")
             self.append(CERTIFICATES, (self.folder / "cert.pem").read_text(encoding="ascii"))
             with (self.folder / "server.log").open("wb") as log:
                 self.process = subprocess.Popen(
