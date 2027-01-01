@@ -197,12 +197,12 @@ class SpeechEngine(speech_install.Installer):
         self._spawn("speech-cues", "sc-speech-cues", lambda: self._read(child, cues, errors, temp))
         return ""
 
-    def start_auto(self, cast: tuple, item: str, position: float, duration: float, ffmpeg: str) -> None:
+    def start_auto(self, cast: tuple, begin: Callable[[], str]) -> None:
         """``start`` without a press: never over a transcript or a Stop of this cast."""
         with self._lock:  # one step, so that a Stop or Start pressed meanwhile wins
             if self._closed or self._item or self.held == cast:
                 return
-            self._error = self.start(item, position, duration, ffmpeg)  # the page says why not
+            self._error = begin()  # the page says why not
             if not self._error:
                 self._auto = self._serial
 

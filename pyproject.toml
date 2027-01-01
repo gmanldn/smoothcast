@@ -684,6 +684,7 @@ py-modules = [
     "portal_transcript",
     "portal_transcript_fix_js",
     "portal_transcript_kept",
+    "portal_transcript_panel",
     "portal_transcript_style",
     "portal_transcript_view",
     "portal_update_details",

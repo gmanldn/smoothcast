@@ -80,7 +80,4 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden&&view)look
 })();"""
 
 HTML = ('<style>#queuePanel .queue-sing{grid-column:1/-1;margin:0;font-size:.82rem;overflow-wrap:anywhere}'
-        '#queuePanel .queue-sing[hidden]{display:none}'
-        # Beside the facts, not below: a row that opens much taller moves its own middle off the bar that is dragged.
-        '@media(min-width:900px){#queuePanel #queue>.queue-item>.queue-row-inspect.with-tools'
-        '{grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:var(--sc-space-sm)}}</style><script type="text/javascript">' + _SCRIPT + "</script>")
+        '#queuePanel .queue-sing[hidden]{display:none}</style><script type="text/javascript">' + _SCRIPT + "</script>")

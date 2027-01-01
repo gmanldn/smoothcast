@@ -13,9 +13,12 @@ _DARK = "".join(f"--speaker-{n}:{dark};" for n, (_, dark) in enumerate(SPEAKER_C
 _SPEAKERS = "".join(f"#transcriptDialog .sp{n}{{background:var(--speaker-{n})}}" for n in range(len(SPEAKER_COLOURS)))
 
 # grid-column: the narrow heading is a two-column grid, where this button takes its own row.
+# with-tools: Up Next's own buttons stand beside the facts, not below. A row that opens much taller moves its
+# own middle off the bar that is dragged.
 STYLE = """#dashboard #playback #transcriptOpen{grid-column:1/-1;flex:0 0 auto;min-height:44px;max-width:100%;font-size:.8rem;white-space:normal}
 #dashboard #playback #transcriptOpen[hidden]{display:none}
 #dashboard #playback #subtitlesOpen[hidden]~#transcriptOpen{margin-inline-start:auto}
+@media(min-width:900px){#queuePanel #queue>.queue-item>.queue-row-inspect.with-tools{grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:var(--sc-space-sm)}}
 #transcriptDialog{margin:auto;box-sizing:border-box;width:min(96vw,760px);max-width:96vw;height:min(92vh,900px);max-height:92vh;overflow:auto;padding:12px;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:var(--sc-radius-md)}
 #transcriptDialog[open]{display:flex;flex-direction:column;gap:8px}
 #transcriptDialog::backdrop{background:var(--scrim)}
