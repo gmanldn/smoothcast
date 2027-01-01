@@ -19,7 +19,7 @@ pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
 
 CORE = {
     "homePanel": ("#liveLinkInput", "#liveLinkGo"),
-    "queuePanel": ("#openUploadEntry", "#openFindEntry"),
+    "queuePanel": ("#linkInput", "#openUploadEntry", "#openFindEntry"),
     "findPanel": ("#findInput", "#findSubmit"),
     "projectsPanel": ("#projectCreateName", "#projectCreateButton"),
     "advancedPanel": ("#settingsFilter",),
@@ -124,7 +124,7 @@ def test_tab_never_lands_on_something_a_person_cannot_see(browser, joined_room, 
     guest.assert_clean()
 
 
-def test_a_dialog_open_during_navigation_leaves_nothing_covering_the_next_pane(browser, joined_room):
+def test_an_add_problem_shown_during_navigation_leaves_nothing_covering_the_next_pane(browser, joined_room):
     from playwright.sync_api import expect
 
     room, guest = joined_room(browser, (390, 844), "PLAYING")
@@ -132,14 +132,14 @@ def test_a_dialog_open_during_navigation_leaves_nothing_covering_the_next_pane(b
     for leave in ("back", "address"):
         guest.open("findPanel")
         guest.open("queuePanel")
-        page.locator("#openUploadEntry").click()
-        expect(page.locator("#queueAddDialog")).to_be_visible()
+        page.evaluate("pasteNotice('That link could not be added.', true)")
+        expect(page.locator("#pasteNotice")).to_be_visible()
         if leave == "back":
             page.go_back(wait_until="domcontentloaded")
         else:
             page.evaluate("location.hash = '#findPanel'")
         expect(page.locator("#findPanel")).to_be_visible()
-        expect(page.locator("#queueAddDialog")).to_be_hidden()
+        expect(page.locator("#pasteNotice")).to_be_hidden()
         _assert_usable(page, "findPanel", "PLAYING")
     assert _snapshot(room) == before
     guest.assert_clean()

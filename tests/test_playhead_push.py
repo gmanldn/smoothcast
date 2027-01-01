@@ -369,7 +369,7 @@ const shown=()=>Number($("seek").value);
 """
 
 
-def _node(scenario: str) -> None:
+def _assert_node(scenario: str) -> None:
     if not shutil.which("node"):
         pytest.skip("node is not installed")
     result = subprocess.run(["node", "-"], input=HARNESS + _playhead_source() + _optimistic_source() + scenario,
@@ -378,7 +378,7 @@ def _node(scenario: str) -> None:
 
 
 def test_optimistic_seek_paints_at_once_and_ignores_frames_from_before_the_seek():
-    _node(r"""
+    _assert_node(r"""
 const film={title:"Film",session_id:"s",state:"PLAYING",position:10,duration:600,rate:1};
 trackPlayhead(film);
 assert.equal(frames.length,1,"frame-synced while on screen");
@@ -397,7 +397,7 @@ assert.ok(Math.abs(shown()-301.8)<1e-6,"drift glides onto the receiver clock");
 
 
 def test_a_disagreeing_receiver_wins_after_the_hold_and_failures_release_it():
-    _node(r"""
+    _assert_node(r"""
 const film={title:"Film",session_id:"s",state:"PLAYING",position:10,duration:600,rate:1};
 trackPlayhead(film);
 optimisticTransport("seek",300);
@@ -418,7 +418,7 @@ assert.equal(shown(),0,"other media is never held back");
 
 
 def test_optimistic_pause_holds_until_the_receiver_reports_it():
-    _node(r"""
+    _assert_node(r"""
 const film={title:"Film",session_id:"s",state:"PLAYING",position:10,duration:600,rate:1};
 trackPlayhead(film);
 now+=1000;optimisticTransport("play_pause");
@@ -433,7 +433,7 @@ assert.equal(playheadHold,null);assert.equal(shown(),11.3);
 
 
 def test_frame_synced_painting_stops_when_hidden_paused_or_ended():
-    _node(r"""
+    _assert_node(r"""
 const film={title:"Film",session_id:"s",state:"PLAYING",position:10,duration:600,rate:1};
 trackPlayhead(film);
 assert.equal(frames.length,1);
@@ -448,7 +448,7 @@ trackPlayhead({...film,position:600});assert.equal(frames.length,0);
 
 def test_a_seek_parked_behind_a_command_in_flight_lands_at_once_and_stays_put():
     """#5480: releasing the thumb while another control is in flight used to snap back."""
-    _node(r"""
+    _assert_node(r"""
 const film={title:"Film",session_id:"s",state:"PLAYING",position:10,duration:600,rate:1};
 trackPlayhead(film);
 optimisticTransport("seek",100);                    // first seek is in flight
@@ -489,3 +489,56 @@ def test_page_sends_seek_optimistically_and_releases_on_failure():
     assert 'if(!busy&&action==="seek")optimisticTransport(action,value);' in script
     rollback = script.split("function rollbackTransport(", 1)[1].split("function optimisticTransport(", 1)[0]
     assert "playheadHold=null;" in rollback and "if(!queueEdit)rollbackTransport();" in script
+
+
+@pytest.mark.parametrize("before,after", [
+    ({"session_id": "old"}, {"session_id": "new"}),
+    ({"receiver": "TV 1"}, {"receiver": "TV 2"}),
+    ({"external_app": "App 1"}, {"external_app": "App 2"}),
+    ({"session_id": None}, {"session_id": None}),
+    ({"duration": 601}, {"duration": 600}),
+])
+def test_drift_correction_never_crosses_timeline_identity(before, after):
+    _assert_node(r"""
+const film={title:"Film",session_id:"s",receiver:"TV",state:"PLAYING",position:50,duration:600,rate:1};
+trackPlayhead({...film,...BEFORE});
+trackPlayhead({...film,position:50.7,...AFTER});
+assert.equal(shown(),50.7,"new timeline must paint the authoritative position immediately");
+""".replace("BEFORE", json.dumps(before)).replace("AFTER", json.dumps(after)))
+
+
+def test_drift_correction_never_holds_an_old_endpoint():
+    _assert_node(r"""
+const film={title:"Film",session_id:"s",receiver:"TV",state:"PLAYING",position:600,duration:600,rate:1};
+trackPlayhead(film);
+assert.equal(frames.length,0);
+trackPlayhead({...film,position:599});
+assert.equal(shown(),599);
+assert.equal(frames.length,1,"a corrected endpoint must resume the timer");
+frame(600);
+assert.ok(Math.abs(shown()-599.6)<1e-6);
+""")
+
+
+def test_drift_correction_does_not_overshoot_a_known_end():
+    _assert_node(r"""
+const film={title:"Film",session_id:"s",receiver:"TV",state:"PLAYING",position:599.9,duration:600,rate:1};
+trackPlayhead(film);
+trackPlayhead({...film,position:599.8});
+assert.equal(shown(),599.8);
+frame(200);
+assert.equal(shown(),600);
+assert.equal($("elapsed").textContent,"600.0");
+assert.equal(frames.length,0);
+""")
+
+
+def test_small_same_timeline_drift_still_glides():
+    _assert_node(r"""
+const film={title:"Film",session_id:"s",receiver:"TV",state:"PLAYING",position:50,duration:600,rate:1};
+trackPlayhead(film);
+trackPlayhead({...film,position:50.7});
+assert.equal(shown(),50);
+frame(600);
+assert.ok(Math.abs(shown()-51.3)<1e-6);
+""")
