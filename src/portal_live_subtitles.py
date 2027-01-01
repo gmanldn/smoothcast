@@ -58,8 +58,8 @@ get("liveSubtitlesGo").addEventListener("click",()=>{
 });
 // Only the background room's own film publishes subtitle facts, and only it can take a file.
 function openers(s){
-  const can=Boolean(s&&s.active&&!s.external_view&&s.subtitle_info&&s.subtitle_info.state!=="elsewhere"&&s.session_id);
-  get("liveSubtitlesOpen").hidden=!can||s.subtitle_info.state!=="none";
+  const can=Boolean(s&&s.active&&!s.external_view&&s.session_id&&["none","available","on"].includes(s.subtitle_info?.state));
+  get("liveSubtitlesOpen").hidden=!can;
   get("subtitleFileOpen").hidden=!can;
   for(const id of ["liveSubtitlesOpen","subtitleFileOpen"])get(id).disabled=sending||!can||Boolean(s.starting);
   if(!can)say("");
@@ -90,7 +90,7 @@ function wire(){
 }
 wire();
 window.scLiveSubtitles={line,update:s=>{current=s;paint(line(s));openers(s)},
-  stale:s=>paint(s.active&&s.subtitle_line&&s.subtitle_button?{text:s.subtitle_line,label:s.subtitle_button}:null,true)};
+  stale:s=>{current=null;paint(s.active&&s.subtitle_line&&s.subtitle_button?{text:s.subtitle_line,label:s.subtitle_button}:null,true);openers(null)}};
 })();"""
 
 
