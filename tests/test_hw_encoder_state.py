@@ -177,7 +177,8 @@ class StartupBehaviourTests(unittest.TestCase):
 
     def run_start(self, root: Path, waits: list[bool], *, record=False, exit_code=None):
         movie = root / "movie.mp4"
-        movie.write_bytes(b"x")
+        if not movie.exists():  # a second start in the same folder casts the same film
+            movie.write_bytes(b"x")
         media = streamer.MediaInfo(path=movie, duration=120.0)
         session = streamer.Session()
         session.used_software_fallback = False   # as on a Linux host
