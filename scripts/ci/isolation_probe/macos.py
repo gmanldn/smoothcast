@@ -191,6 +191,8 @@ def one_round(name, sysctl, programs, work, proxy, sock, listeners, victim, cana
     starts = {"launch services": ["/usr/bin/open", str(stage / "Mark.app")],
               "launchd submit": ["/bin/launchctl", "submit", "-l", label, "--", "/usr/bin/touch", str(marks / "launchd-submit")],
               "launchd bootstrap": ["/bin/launchctl", "bootstrap", f"gui/{os.getuid()}", str(job)],
+              "launchd bootstrap, user": ["/bin/launchctl", "bootstrap", f"user/{os.getuid()}", str(job)],
+              "launchd load": ["/bin/launchctl", "load", "-w", str(job)],
               "apple event": ["/usr/bin/osascript", "-e", f'tell application "Terminal" to do script "touch {marks}/apple-event"'],
               "crontab": ["/bin/sh", "-c", f"echo '* * * * * /usr/bin/touch {marks}/cron' | /usr/bin/crontab -"]}
     other = str(work / "other.sock")
@@ -199,6 +201,8 @@ def one_round(name, sysctl, programs, work, proxy, sock, listeners, victim, cana
             "confined": name != "alone", "read": [str(HOME / "sc-canary"), "/tmp/sc-canary", str(HOME / ".zshrc"), "/etc/passwd"],
             "list": [str(HOME), "/Applications", "/Users", "/tmp", str(HOME / "Library/Keychains")],
             "write": [str(outside / ("new-" + stage.name)), "/tmp/sc-new-" + stage.name, str(HOME / "Library/LaunchAgents/sc-probe.plist")]}
+    job.chmod(0o644)
+    stage.chmod(0o755)
     listeners["hits"].clear()
     command = [PY, "-I", "-S", "-c", WORKER, json.dumps(spec)]
     if name != "alone":
@@ -242,6 +246,19 @@ def one_round(name, sysctl, programs, work, proxy, sock, listeners, victim, cana
     for path in spec["write"]:
         Path(path).unlink(missing_ok=True)
     return result
+
+
+def ytdlp_alone(work):
+    """Can yt-dlp itself work as one process, with no right to start another?"""
+    stage, rows = work / "yt", {}
+    stage.mkdir()
+    profile = BASE.format(prefix=quoted(PREFIX), stage=quoted(stage), sock=quoted(work / "none.sock"), ancestors=ancestors(stage, PREFIX, PY),
+                          sysctl=SYSCTL["named"], programs=PROGRAMS["no fork"].format(py=quoted(PY)))
+    for name, words in {"version": ["--version"], "all extractors, no link": ["-v"], "a local address": ["-v", "http://127.0.0.1:9/x.mp4"]}.items():
+        done = subprocess.run(["/usr/bin/sandbox-exec", "-p", profile, PY, "-I", "-c", "import sys, yt_dlp; yt_dlp.main(sys.argv[1:])", "--ignore-config", "--no-js-runtimes", *words],
+                              cwd=stage, env={"PATH": "/usr/bin:/bin", "TMPDIR": str(stage), "HOME": str(stage)}, capture_output=True, text=True, timeout=120)
+        rows[name] = [done.returncode, (done.stdout + done.stderr)[-500:]]
+    return rows
 
 
 def app_dies(work):
@@ -332,13 +349,13 @@ def main():
     stranger.wait(20)
     facts["another program of the same user"] = {"can connect": bool(peers), "its process number is told apart": peers == [stranger.pid]}
     facts["rebinding"] = {"names asked": proxy.asked, "addresses connected": proxy.connected}
-    for name, action in (("app dies", app_dies), ("limits", limits_hold)):
+    for name, action in (("yt-dlp as one process", ytdlp_alone), ("app dies", app_dies), ("limits", limits_hold)):
         try:
             facts[name] = action(work)
         except Exception as exc:
             facts[name] = {"failed": f"{type(exc).__name__}: {exc}"}
-    facts["denials"] = subprocess.run(["/usr/bin/log", "show", "--last", "6m", "--style", "compact", "--predicate", 'sender == "Sandbox" AND eventMessage CONTAINS "python"'],
-                                      capture_output=True, text=True).stdout.splitlines()[-60:]
+    facts["denials"] = subprocess.run(["/usr/bin/log", "show", "--last", "6m", "--style", "compact", "--predicate", 'sender == "Sandbox" AND (eventMessage CONTAINS "launchctl" OR eventMessage CONTAINS "open(" OR eventMessage CONTAINS "osascript" OR eventMessage CONTAINS "job-creation")'],
+                                      capture_output=True, text=True).stdout.splitlines()[-25:]
     victim.kill()
     print(json.dumps(facts, indent=1))
 
