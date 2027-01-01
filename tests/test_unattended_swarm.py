@@ -22,7 +22,7 @@ class Host(proof.Unattended):
     """The room's answers without an app."""
 
     def __init__(self, offered):
-        self.offered, self.asked = offered, 0
+        self.offered, self.asked, self.shown = offered, 0, []
         self.room = self
 
     def state(self):
@@ -41,7 +41,7 @@ def test_downloads_count_as_ready_only_with_youtube_beside_them(monkeypatch):
     both = {"magnet": True, "youtube": True}
     host = Host([{}, {"magnet": True, "youtube": False}, {"magnet": False, "youtube": True}, both])
     host.ready()
-    assert host.asked == 4
+    assert host.asked == 4 and [row["setup"] for row in host.shown] == ["failed"]
     with pytest.raises(proof.LifecycleError, match="a plain sentence"):
         Host([{"magnet": True}]).ready(0)
 

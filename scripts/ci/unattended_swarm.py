@@ -46,12 +46,16 @@ class Unattended(App):
         self.env.pop("SMOOTHCAST_TEST_CONTEXT")
         self.use_our_tracker()
         self.receipts: list[dict] = []
+        self.shown: list[dict] = []  # what the host could read, in order
 
     def ready(self, seconds: float = READY) -> float:
         """Wait until the room itself offers magnet downloads. YouTube must be there too."""
         began = time.monotonic()
         while True:
             state = self.room.state()
+            shown = {"setup": state.get("link_magnet_setup"), "settings_say": self.why()}
+            if not self.shown or any(self.shown[-1][key] != value for key, value in shown.items()):
+                self.shown.append({"after_seconds": round(time.monotonic() - began, 1), **shown})
             offered = state.get("link_capabilities") or {}
             if offered.get("magnet") is True and offered.get("youtube") is True:
                 return round(time.monotonic() - began, 1)
@@ -235,6 +239,7 @@ def source_install(base: Path, commit: str, work: Path) -> dict:
         step("wait for downloads, then download")
         host.download("after the update")
         receipt["downloads"], ours = host.receipts, host.copies()
+        receipt["the_host_saw"] = list(host.shown)
         need(sorted(ours) == sorted(NAMES), f"our programs are {sorted(ours)}")
         host.stop()
         swarm.__exit__()
