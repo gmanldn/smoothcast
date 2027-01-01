@@ -1,0 +1,30 @@
+# Temporary: focused evidence for #10798 on its own branch. Removed before review.
+name: Temporary restart gap
+on:
+  push:
+    branches: ['sc/issue-10798-*']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: |
+          python scripts/ci/ensure_ffmpeg.py
+          sudo apt-get install -y -q ffmpeg sqlite3
+          python -m pip install -e .
+      - name: One real managed update, timed
+        env:
+          SMOOTHCAST_NO_BROWSER: "1"
+        run: python -u scripts/ci/tmp_restart_gap.py
+      - name: The daemon's own log
+        if: always()
+        run: find ~/.local/state ~/.cache -name "*.log" -size -200k | xargs -r tail -n 60
