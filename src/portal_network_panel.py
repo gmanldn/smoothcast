@@ -33,7 +33,7 @@ _PANEL = r"""
 #netPanel .mesh-survey-name{grid-column:1;font-weight:650}
 #netPanel .mesh-survey-meta{grid-column:1/-1;color:var(--muted);font-size:.72rem}
 #netPanel .mesh-survey-badge{font-size:.7rem}
-#netPanel .mesh-survey-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px}
+#netPanel .mesh-survey-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--sc-space-xs)}
 #netPanel #meshLanSurvey :is(h3,h4,p){margin:4px 0}
 #netPanel .mesh-survey-summary,#netPanel .mesh-survey-note{font-size:.76rem}#netMapScroll:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(max-width:640px){#netMap{min-width:620px}#netMap text{font-size:14px}#netMap .sub{font-size:12px}}

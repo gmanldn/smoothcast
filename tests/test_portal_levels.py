@@ -110,7 +110,7 @@ process.stdout.write(JSON.stringify(out));
     assert out["oldHostL"] is True and out["oldHostR"] is True  # no per-channel field: fall back to overall
     assert out["nullClipL"] is False                       # unavailable never shows clipping
     assert out["nullText"] == "Metering unavailable" and out["nullLevel"] == "0%"
-    assert out["silentText"] == "Left silent, right silent" and out["silentLevel"] == "0%"
+    assert out["silentText"] == "Left ≤ −60 dBFS, right ≤ −60 dBFS" and out["silentLevel"] == "0%"
     assert out["estimated"] == "Estimated source level · Left -12 dB, right -30 dB"
     assert out["noteText"] == "No level meter for YouTube." and out["noteBars"] is True  # bars hidden
     assert out["meteredText"] == "Left -12 dB, right -30 dB" and out["meteredBars"] is False

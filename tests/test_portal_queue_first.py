@@ -125,7 +125,7 @@ def test_destination_and_link_controls_without_receiver_or_provider():
 const assert=require("node:assert/strict");
 const elements={linkInput:{value:"magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"},meshNavLink:{hidden:true},meshDetails:{hidden:true}};
 const $=id=>elements[id] ||= {};
-let linkCapabilities={},linkStorageAvailable=null,linkPosting=false,
+let linkCapabilities={},linkOwnerEnabled=null,linkStorageAvailable=null,linkPosting=false,
     youtubeSearchBusy=false;
 """
     checks = """
