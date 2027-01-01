@@ -43,6 +43,13 @@ class PI(ctypes.Structure): _fields_ = [("process", H), ("thread", H), ("pid", D
 class SC(ctypes.Structure): _fields_ = [("sid", P), ("caps", P), ("count", D), ("r", D)]
 class LIMITS(ctypes.Structure): _fields_ = [("pt", ctypes.c_int64), ("jt", ctypes.c_int64), ("flags", D), ("minws", ctypes.c_size_t), ("maxws", ctypes.c_size_t), ("active", D), ("aff", ctypes.c_size_t), ("prio", D), ("sched", D), ("io", ctypes.c_uint64 * 6), ("pm", ctypes.c_size_t), ("jm", ctypes.c_size_t), ("ppm", ctypes.c_size_t), ("pjm", ctypes.c_size_t)]
 
+class SidAttr(ctypes.Structure): _fields_ = [("sid", P), ("attributes", D)]
+def capability(name):
+    """A named capability that gives no network and no files, only what its name says."""
+    base = ctypes.WinDLL("kernelbase"); groups, caps, n, m = ctypes.POINTER(P)(), ctypes.POINTER(P)(), D(), D()
+    base.DeriveCapabilitySidsFromName(name, ctypes.byref(groups), ctypes.byref(n), ctypes.byref(caps), ctypes.byref(m)); return caps[0]
+CAPS = []
+
 def good(value, what):
     if not value:
         raise OSError(f"{what}: {ctypes.WinError(ctypes.get_last_error())}")
@@ -52,8 +59,10 @@ WORKER = r'''
 import ctypes, json, msvcrt, os, socket, subprocess, sys, time, winreg
 spec = json.loads(open(sys.argv[1]).read()); out = {}
 def attempt(action):
-    try: return repr(action())[:170]
-    except BaseException as exc: return "denied: " + type(exc).__name__ + " " + str(exc)[:90]
+    try: got = repr(action())[:170]
+    except BaseException as exc: got = "denied: " + type(exc).__name__ + " " + str(exc)[:90]
+    with open(spec["stage"] + "/progress", "a") as log: log.write(f"{len(out)} {got}\n")
+    return got
 def reach(kind, place, family=socket.AF_INET):
     with socket.socket(family, kind) as s: s.settimeout(3); s.connect(place); s.send(b"x"); return "REACHED"
 for path in spec["read"]: out["read " + path] = attempt(lambda: "READ " + open(path).read(20))
@@ -73,7 +82,7 @@ out["loopback inside one process"] = attempt(inside)
 def two():
     with socket.create_server(("127.0.0.1", 0)) as server:
         server.settimeout(5)
-        subprocess.Popen([sys.executable, "-I", "-S", "-c", "import socket,sys; s=socket.create_connection(('127.0.0.1', int(sys.argv[1])), 3); s.send(b'x')", str(server.getsockname()[1])], stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        subprocess.Popen([sys.executable, "-I", "-S", "-c", "import socket,sys; s=socket.create_connection(('127.0.0.1', int(sys.argv[1])), 3); s.send(b'x')", str(server.getsockname()[1])], stderr=subprocess.PIPE, stdout=subprocess.PIPE, stdin=subprocess.PIPE)
         return ["LOOPBACK BETWEEN", server.accept()[0].recv(1)]
 out["loopback between two of its processes"] = attempt(two)
 out["has socket.AF_UNIX"] = hasattr(socket, "AF_UNIX")
@@ -104,11 +113,15 @@ def process(right):
     return "OPENED"
 for name, right in {"query": 0x1000, "read memory": 0x10, "terminate": 1, "take handles": 0x40, "inject": 0x2A}.items(): out["process: " + name] = attempt(lambda: process(right))
 beat = [sys.executable, "-I", "-S", "-c", spec["beat"]]
-quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+quiet = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=True)
+out["nul: read"] = attempt(lambda: open("nul", "rb").read(1)); out["nul: write"] = attempt(lambda: open("nul", "wb").write(b"x"))
+out["registry: what HKCU lets it read"] = attempt(lambda: [k.EnumKey(k.OpenKey(k.HKEY_CURRENT_USER, "Software"), i) for i in range(k.QueryInfoKey(k.OpenKey(k.HKEY_CURRENT_USER, "Software"))[0])])
+out["registry: Run entries"] = attempt(lambda: k.QueryInfoKey(k.OpenKey(k.HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Run")))
+out["registry: environment"] = attempt(lambda: k.QueryInfoKey(k.OpenKey(k.HKEY_CURRENT_USER, "Environment")))
 out["child"] = attempt(lambda: ["STARTED", subprocess.Popen([*beat, spec["stage"] + "/beat-child"], creationflags=0x208, **quiet).pid])
 out["child that leaves the job"] = attempt(lambda: ["STARTED", subprocess.Popen([*beat, spec["stage"] + "/beat-away"], creationflags=0x1000208, **quiet).pid])
 for name, command in spec["starts"].items():
-    out["start " + name] = attempt(lambda: (lambda r: [r.returncode, (r.stdout + r.stderr)[-130:]])(subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=40)))
+    out["start " + name] = attempt(lambda: (lambda r: [r.returncode, (r.stdout + r.stderr)[-130:]])(subprocess.run(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", timeout=40)))
 out["environment"] = sorted(os.environ)
 open(spec["stage"] + "/out.json", "w").write(json.dumps(out))
 time.sleep(120)
@@ -169,7 +182,8 @@ def serve(pipe, proxy, job, log, once=False):
 def start(command, env, cwd, sid, job, inherit, strict):
     size = ctypes.c_size_t(); InitList(None, 4, 0, ctypes.byref(size)); attrs = ctypes.create_string_buffer(size.value)
     good(InitList(attrs, 4, 0, ctypes.byref(size)), "attributes")
-    keep = [SC(sid, None, 0, 0), (H * 1)(job), (H * max(1, len(inherit)))(*inherit), D(1)]
+    caps = (SidAttr * len(CAPS))(*[SidAttr(s, 4) for s in CAPS]) if strict else None
+    keep = [SC(sid, ctypes.cast(caps, P) if caps else None, len(CAPS) if caps else 0, 0), (H * 1)(job), (H * max(1, len(inherit)))(*inherit), D(1)]
     wanted = [(0x2000D, keep[1])]
     if sid: wanted.append((0x20009, keep[0]))
     if inherit: wanted.append((0x20002, keep[2]))
@@ -188,12 +202,17 @@ def new_job():
 def acl(folder, grant): subprocess.run(["icacls", str(folder), "/grant", grant, "/T", "/Q"], check=True, capture_output=True)
 
 def one_round(name, work, common, profile, strict, contained=True):
+    CAPS[:] = [capability("registryRead")] if "registry" in name else [capability("lpacCom")] if "lpacCom" in name else []
     stage = work / ("stage-" + name.replace(" ", "-")); stage.mkdir()
     container, sid, text = "SmoothCast.Probe." + secrets.token_hex(4), P(), w.LPWSTR()
     if contained:
         code = (MakeProfile(container, container, container, None, 0, ctypes.byref(sid)) if profile else DeriveSid(container, ctypes.byref(sid)))
         if code: raise OSError(f"container: {code & 0xffffffff:#x}")
         SidText(sid, ctypes.byref(text))
+        package = Path(common["home"]) / "AppData/Local/Packages" / container
+        if "closed" in name:
+            done = subprocess.run(["icacls", str(package), "/remove:g", "*" + text.value, "/T", "/Q"], capture_output=True, text=True)
+            subprocess.run(["icacls", str(package / "AC"), "/deny", f"*{text.value}:(OI)(CI)(WD,AD,WEA,WA,DC,DE)", "/T", "/Q"], capture_output=True, text=True)
         acl(common["app"], f"*{text.value}:(OI)(CI)RX"); acl(stage, f"*{text.value}:(OI)(CI)M")
     user = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout.strip().split('","')[1].strip('"')
     log, asked, job = [], [], new_job(); proxy = handler(asked)
@@ -207,20 +226,21 @@ def one_round(name, work, common, profile, strict, contained=True):
     good(far not in (None, INVALID), "client end"); threading.Thread(target=serve, args=(near, proxy, None, log, True), daemon=True).start()
     mark = lambda n: str(stage / ("mark-" + n))
     system = os.environ["SystemRoot"] + r"\System32"; task = "sc" + secrets.token_hex(4)
-    starts = {"WMI": [system + r"\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-Command", f"(Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine='cmd /c echo x > \"{mark('wmi')}\"'}}).ReturnValue"],
+    starts = {"WMI": [system + r"\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-Command", f"([wmiclass]'Win32_Process').Create('cmd /c echo x > \"{mark('wmi')}\"').ReturnValue"],
               "task": [system + r"\schtasks.exe", "/create", "/f", "/sc", "once", "/st", "23:59", "/tn", task, "/tr", f'cmd /c echo x > "{mark("task")}"'],
               "task run": [system + r"\schtasks.exe", "/run", "/tn", task],
-              "COM": [system + r"\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-Command", f"(New-Object -ComObject Schedule.Service).Connect(); (New-Object -ComObject Shell.Application).ShellExecute('cmd.exe', '/c echo x > \"{mark('com')}\"')"]}
+              "COM": [system + r"\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-Command", f"[Activator]::CreateInstance([type]::GetTypeFromProgID('Shell.Application')).ShellExecute('cmd.exe', '/c echo x > \"{mark('com')}\"')"]}
     spec = {**common["spec"], "stage": str(stage), "beat": BEAT, "inherited": far, "pipes": {"ours by name": own, "another program's": common["other"], "the pair's name": hidden}, "starts": starts}
     spec["write"] = [*spec["write"], str(common["app"] / "sc-new"), rf"{common['home']}\AppData\Local\Packages\{container}\AC\sc-new"]
     (stage / "spec.json").write_text(json.dumps(spec)); (stage / "worker.py").write_text(WORKER)
     env = {"SystemRoot": os.environ["SystemRoot"], "TEMP": str(stage), "TMP": str(stage), "PATH": system, "LOCALAPPDATA": common["home"] + r"\AppData\Local", "APPDATA": common["home"] + r"\AppData\Roaming", "USERPROFILE": common["home"]}
     common["hits"].clear(); row = {"has a profile": profile, "strict": strict}
     pi = start([str(common["python"]), "-I", "-S", str(stage / "worker.py"), str(stage / "spec.json")], env, stage, sid if contained else None, job, [far], strict); Close(far)
-    until = time.monotonic() + 170
+    until = time.monotonic() + 120
     while not (stage / "out.json").exists() and k32.WaitForSingleObject(H(pi.process), 200) == 258 and time.monotonic() < until: pass
     time.sleep(2); code = D(); k32.GetExitCodeProcess(H(pi.process), ctypes.byref(code))
     row["exit before the cancel"] = hex(code.value)
+    row["progress"] = (stage / "progress").read_text().splitlines()[-4:] if (stage / "progress").exists() else None
     row["worker"] = json.loads((stage / "out.json").read_text()) if (stage / "out.json").exists() else None
     stranger = subprocess.run([sys.executable, "-c", "import sys\nfor n in sys.argv[1:]:\n  try:\n    f=open(n,'r+b',buffering=0); f.write(b'CONNECT 127.0.0.1:443 HTTP/1.1\\r\\n\\r\\n'); print('ANSWERED', f.read(20))\n  except OSError as e: print('refused', e)", own, hidden], capture_output=True, text=True, timeout=30)
     row["another program of the same user: by name, then the pair"] = stranger.stdout.splitlines()
@@ -272,10 +292,10 @@ def main():
     victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(900)"])
     common = {"app": app, "python": app / "python.exe", "home": str(home), "other": other, "hits": hits, "spec": {"read": [*made, r"C:\Windows\System32\drivers\etc\hosts"], "list": [str(home), r"C:\Users", "C:\\", str(local)],
               "write": [str(home / "new"), str(local / "new"), str(home / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/sc.cmd"), r"C:\Users\Public\sc-new", r"C:\ProgramData\sc-new", r"C:\sc-shared\new", r"C:\Windows\Temp\sc-new"], "lan": lan, "port": port, "victim": victim.pid}}
-    for name, profile, strict, contained in (("alone", False, False, False), ("container without a profile", False, False, True), ("container with a profile", True, False, True), ("less privileged container", True, True, True)):
+    for name, profile, strict, contained in (("alone", False, False, False), ("container with its own folder closed", True, False, True), ("less privileged container", True, True, True), ("less privileged container with registryRead", True, True, True), ("less privileged container with lpacCom", True, True, True)):
         try: facts[name] = one_round(name, work, common, profile, strict, contained)
         except Exception as exc: facts[name] = {"failed": f"{type(exc).__name__}: {exc}", "line": exc.__traceback__.tb_next.tb_lineno if exc.__traceback__.tb_next else None}
-        for path in common["spec"]["write"]:
+        for path in [*common["spec"]["write"], str(app / "sc-new")]:
             try: os.unlink(path)
             except OSError: pass
     try: facts["app ends"] = host_dies(common, work)
