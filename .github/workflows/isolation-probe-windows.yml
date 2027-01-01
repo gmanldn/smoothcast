@@ -1,0 +1,39 @@
+name: Isolation probe (Windows)
+# Experiment for #10718. It lives on its own branch and is not for merging.
+on:
+  push:
+    branches: ['sc/issue-10718-*']
+    paths: ['.github/workflows/isolation-probe-windows.yml', 'scripts/ci/isolation_probe/windows.py']
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Probe as an ordinary user
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $password = ConvertTo-SecureString ([guid]::NewGuid().ToString() + 'aA1!') -AsPlainText -Force
+          New-LocalUser sc-plain -Password $password | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member sc-plain
+          New-Item -ItemType Directory C:\sc-src, C:\sc-out, C:\sc-shared | Out-Null
+          Copy-Item -Recurse src, scripts C:\sc-src
+          icacls C:\sc-out /grant 'sc-plain:(OI)(CI)M' | Out-Null
+          icacls C:\sc-shared /grant 'sc-plain:(OI)(CI)M' | Out-Null
+          $python = (Get-Command python).Source
+          $user = New-Object System.Management.Automation.PSCredential('sc-plain', $password)
+          $run = Start-Process $python -ArgumentList 'C:\sc-src\scripts\ci\isolation_probe\windows.py' -Credential $user -LoadUserProfile -WorkingDirectory C:\sc-out -RedirectStandardOutput C:\sc-out\out.txt -RedirectStandardError C:\sc-out\err.txt -PassThru
+          if (-not $run.WaitForExit(1200000)) { Stop-Process -Id $run.Id -Force }
+          Get-Content C:\sc-out\out.txt, C:\sc-out\err.txt
