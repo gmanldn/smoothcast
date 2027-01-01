@@ -401,6 +401,27 @@ class InstalledRunner:
         self._set("failed", message, 0, step="check")
         return self.snapshot()
 
+    def _keep_while_busy(self, tip: str, running: str) -> bool:
+        """Keep the answer about a build already proved against this running build (#10730).
+
+        Proving it again costs the film processor time, and nothing can restart until
+        the room is idle. The first idle check, and ``apply``, prove it in full."""
+        with self._lock:
+            held, resume = self._held, self._resume
+            if (held is None or resume is None or resume[0] != "available" or held["discovery_failed"]
+                    or self._held_tip != tip or resume[7] != running):
+                return False
+        try:
+            if self._busy() is False:
+                return False
+        except Exception as exc:  # noqa: BLE001 - an unreadable room cannot restart either
+            import update_admission
+            update_admission.log_failure("update_busy_probe", exc)
+        _state, message, behind, _tip, version, label, scope, *_rest = resume
+        self._set("available", message, behind, tip, version, label,
+                  restart_scope=scope, panes=held["candidate_panes"])
+        return True
+
     def _check_owned(self) -> dict:
         try:
             running = self._rev(self.root)
@@ -429,6 +450,8 @@ class InstalledRunner:
             self.latest_revision = tip
         if tip == running:
             self._set("current", "SmoothCast is up to date.", 0)
+            return self.snapshot()
+        if self._keep_while_busy(tip, running):
             return self.snapshot()
         try:
             staged = self._stage(self.stage_root, tip)

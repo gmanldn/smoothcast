@@ -611,7 +611,7 @@ def _rollback_failed_daemon(txn, commit, spawned, adopted):
               file=sys.stderr)
 
 
-def start_managed_daemon(command, *, cwd, env, opener, quiet, pending):
+def start_managed_daemon(command, *, cwd, env, opener, quiet, pending, **options):
     """A detached daemon must publish its own exact activation receipt."""
     import daemon_launch
 
@@ -624,7 +624,7 @@ def start_managed_daemon(command, *, cwd, env, opener, quiet, pending):
         spawned = []
         try:
             result = daemon_launch.start(command, cwd=cwd, env=child_env, opener=opener,
-                                         quiet=quiet, on_started=spawned.append)
+                                         quiet=quiet, on_started=spawned.append, **options)
         except (OSError, RuntimeError):
             _rollback_failed_daemon(txn, commit, spawned, adopted)
             raise
