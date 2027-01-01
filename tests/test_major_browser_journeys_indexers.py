@@ -57,7 +57,7 @@ def test_a_first_time_host_connects_prowlarr_from_an_empty_page(prowlarr_app, pr
             _open(page)
             words = _visible_words(page)
             for needed in ("Search with Prowlarr", "SmoothCast works without it", "Open Prowlarr in your browser",
-                           "Prowlarr address", "http://localhost:9696", "http://192.168.1.20:9696",
+                           "Prowlarr address", "Example: localhost:9696", "192.168.1.20:9696",
                            "open Settings, then General", "0123456789abcdef0123456789abcdef",
                            "Helps you tell them apart if you connect more than one",
                            "Living room computer", "guests never see it or the address", "Not connected."):

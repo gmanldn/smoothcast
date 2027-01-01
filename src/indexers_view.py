@@ -32,7 +32,7 @@ SECTION_HTML = """
 </ol>
 <div class="source-field">
 <label for="indexerAddress"><span data-indexer-kind="prowlarr">Prowlarr address</span><span data-indexer-kind="other" hidden>Torznab address</span></label>
-<p id="indexerAddressHelp" class="field-hint"><span data-indexer-kind="prowlarr">The address your browser shows when Prowlarr is open. Example: <code>http://localhost:9696</code>, or <code>http://192.168.1.20:9696</code> if Prowlarr is on another computer in your home.</span><span data-indexer-kind="other" hidden>The address the app gives for one site. Example: <code>http://localhost:9117/api/v2.0/indexers/example/results/…</code></span></p>
+<p id="indexerAddressHelp" class="field-hint"><span data-indexer-kind="prowlarr">The address your browser shows when Prowlarr is open. Example: <code>localhost:9696</code>, or <code>192.168.1.20:9696</code> if Prowlarr is on another computer in your home.</span><span data-indexer-kind="other" hidden>The whole address the app gives for one site, with http: or https: at the start. After that it looks like this: <code>localhost:9117/api/v2.0/indexers/example/results/…</code></span></p>
 <input id="indexerAddress" type="text" inputmode="url" maxlength="2048" required spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="indexerAddressHelp indexerAddressNote" title="Why use it: this is where SmoothCast finds the app.">
 <p id="indexerAddressNote" class="field-hint" role="status"></p>
 </div>
@@ -50,7 +50,7 @@ SECTION_HTML = """
 <div class="queue-actions"><button id="indexerSave" type="submit" title="Why use it: check the address and key, and save them only if they work.">Test and save</button><button id="indexerCancel" type="button" class="secondary" data-entry-skip hidden title="Why use it: close this without changing anything.">Cancel</button></div>
 </form>
 <p id="indexerStatus" class="setup-result" role="status" aria-live="polite"></p>
-<div class="source-second">
+<div class="source-second" id="indexerSecond">
 <p class="field-hint" data-indexer-kind="prowlarr">Using Jackett, or another app that gives you a Torznab address? You can connect that instead.</p>
 <p class="field-hint" data-indexer-kind="other" hidden>You are connecting Jackett or another app.</p>
 <div class="queue-actions"><button id="indexerOther" type="button" class="secondary" data-entry-skip title="Why use it: switch between connecting Prowlarr and connecting one site from another app.">Use Jackett or another app</button></div>
@@ -85,7 +85,7 @@ function indexerFormShown(){
   $("indexerCancel").hidden=none&&indexerKind==="prowlarr";
   for(const node of $("indexerSection").querySelectorAll("[data-indexer-kind]"))node.hidden=node.dataset.indexerKind!==(shown?indexerKind:"prowlarr");
   $("indexerOther").textContent=shown&&indexerKind==="other"?"Use Prowlarr instead":"Use Jackett or another app";
-  $("indexerOther").parentElement.parentElement.hidden=!!indexerEditing;
+  $("indexerSecond").hidden=!!indexerEditing;
   $("indexerName").required=indexerKind==="other";
 }
 function openIndexerForm(kind,one,focus){

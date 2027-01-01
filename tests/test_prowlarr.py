@@ -320,7 +320,7 @@ def test_every_instruction_is_in_view_and_not_only_in_a_placeholder():
     import indexers_view
     html = indexers_view.SECTION_HTML
     assert "placeholder=" not in html and "<details" not in html
-    for words in ("Search with Prowlarr", "SmoothCast works without it", "http://localhost:9696", "http://192.168.1.20:9696",
+    for words in ("Search with Prowlarr", "SmoothCast works without it", "localhost:9696", "192.168.1.20:9696",
                   "open Settings, then General", "0123456789abcdef0123456789abcdef", "Add another Prowlarr"):
         assert words in html
     assert html.index("Open Prowlarr in your browser") < html.index("Copy the address") < html.index("copy the <strong>API Key") \
