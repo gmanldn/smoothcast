@@ -14,6 +14,7 @@ import chapters
 import tv_apps_images as pictures
 import tv_apps_lists
 import tv_apps_media
+import tv_apps_playback
 from tv_apps_library import FOLDERS, ROOT_ID, TICKS, VIEW_KINDS, Item, Snapshot, item_id, same, sort_name
 from tv_apps_store import Play
 
@@ -196,6 +197,8 @@ class Dto:
         if self.has("mediasources") or self.has("mediastreams"):
             media = tv_apps_media.media(self.service, item, deep=self.deep)
             sources = [media.source]
+            if self.user and self.deep:         # one item's page: the web app starts with the tracks named here
+                sources = [{**media.source, **tv_apps_playback.chosen(self.service, self.shelf.session.user.id, item, media)}]
             if self.has("chapters"):
                 dto["Chapters"] = [{"StartPositionTicks": round(c.start * TICKS), "Name": c.title,
                                     "ImageDateModified": NEVER} for c in chapters.parse(media.facts)]
