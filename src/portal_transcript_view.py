@@ -142,7 +142,7 @@ function statusText(){
   if(info.doubt)return "People speak here, but hardly anything is clear in "+languageName(info.asked)+". Perhaps it is another language.";
   if(info.state==="waiting")return "Waiting: "+(info.place===1?"one film is":info.place+" films are")+" read before this one.";
   if(film&&info.state==="running"&&info.live)return "Being transcribed as it plays.";
-  if(film&&info.state==="running"&&info.why)return (cues.length?"Paused. ":"Waiting. ")+info.why;
+  if(film&&info.state==="running"&&info.why)return (info.slow?"":cues.length?"Paused. ":"Waiting. ")+info.why;
   if(film&&info.state==="ready"&&!info.can_control)return "No transcript yet. The host can start this.";
   if(info.state==="running"&&info.earlier)return "Transcribing the earlier part of the film.";
   if(info.state==="running")return info.whole?"Transcribing the full recording.":"Transcribing ahead of playback.";
@@ -186,6 +186,7 @@ function drawLanguage(host){
   get("transcriptLanguageRow").hidden=!host||Boolean(info.youtube)||["missing","unavailable","installing"].includes(info.state);
   if(!drawLanguage.done){drawLanguage.done=true;select.append(...[["","Recognise it"],...languages].map(([code,name])=>{const o=el("option",name);o.value=code;return o}))}
   if(spoken===null)select.value=info.asked||"";
+  get("transcriptOneLanguage").hidden=!info.language||!cues.length||Boolean(info.asked);
   get("transcriptSpoken").textContent=info.language&&cues.length?"Language: "+languageName(info.language)+(info.asked?", chosen by the host.":", recognised."):"";
 }
 const startable=()=>info.state==="ready"||(info.state==="finished"&&(info.youtube||otherSound()))||(info.state==="running"&&!film&&(!info.whole||otherSound()))||(Boolean(film)&&!info.live&&["running","waiting"].includes(info.state)&&otherLanguage());
@@ -207,13 +208,16 @@ function draw(){
   get("transcriptViewEstimate").textContent=estimateText();
   get("transcriptViewStop").hidden=!host||!running;get("transcriptRecognise").hidden=!host||!info.doubt;
   get("transcriptViewStop").textContent=info.state==="waiting"?"Cancel":"Stop transcription";
-  get("transcriptKept").textContent=film&&(info.state==="running"||info.state==="finished")?"Kept in memory until this film leaves Up Next or SmoothCast closes. Then it is gone.":"";
+  get("transcriptForget").hidden=!host||!info.keeps||!(running||cues.length);
+  get("transcriptKept").textContent=info.keeps?info.unkept?"This transcript could not be written to the SmoothCast computer's disk. It is here until this film leaves the room or SmoothCast closes.":"Kept on this computer until the host deletes it."
+    :film&&(info.state==="running"||info.state==="finished")?"Kept in memory until this film leaves Up Next or SmoothCast closes. Then it is gone.":"";
   get("transcriptViewInstall").hidden=!host||!(info.state==="missing"||info.upgrade||info.installing);
   if(!told&&!get("transcriptViewInstall").hidden)told=get("transcriptViewAbout").open=true;  // read before the press, not after it
   get("transcriptViewInstall").textContent=info.installing?"Cancel the install":info.upgrade?"Install better speech models":"Install speech engine";
   get("transcriptViewStatus").textContent=statusText()+upgradeText();
   get("transcriptTitle").textContent=film?filmTitle:title||get("title").textContent;
-  get("transcriptBegins").textContent=cues.length&&begins>=1?"Transcription started at "+clock(begins)+(info.state==="running"?"; the earlier part is read after the rest.":"."):"";
+  get("transcriptBegins").textContent=cues.length&&begins>=1?"Transcription started at "+clock(begins)+(info.state==="running"?"; the earlier part is read after the rest.":".")
+    :cues.length&&info.joined?"SmoothCast was restarted at "+clock(info.joined)+" of this film. After that the same person can have another speaker number.":"";
   for(const id of ["transcriptCopy","transcriptText","transcriptSrt","transcriptVtt"])get(id).disabled=!cues.length;
   const q=search.value.trim();
   get("transcriptMatches").textContent=q?rows.filter(row=>!row.node.hidden).length+" matching lines":"";
@@ -295,6 +299,7 @@ get("transcriptRecognise").addEventListener("click",()=>{spoken="";return begin(
 get("transcriptFix").addEventListener("click",()=>{fixing=!fixing;redraw([]);draw()});
 get("transcriptUndo").addEventListener("click",()=>{const back=undo;undo=null;return correct(back.cue,back.text)});
 get("transcriptViewStop").addEventListener("click",()=>control("stop"));
+get("transcriptForget").addEventListener("click",()=>{if(globalThis.confirm("Delete this transcript for everyone in the room?")){reset();token=0;return control("forget")}});
 get("transcriptViewInstall").addEventListener("click",()=>control(info.installing?"install_cancel":"install"));
 get("transcriptText").addEventListener("click",()=>save(asText(),"txt"));
 get("transcriptSrt").addEventListener("click",()=>save(asSrt(),"srt"));
@@ -349,9 +354,11 @@ DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeadin
 <button type="button" data-entry-action="true" id="transcriptSrt" class="secondary" disabled>Download SRT</button>
 <button type="button" data-entry-action="true" id="transcriptVtt" class="secondary" disabled>Download VTT</button>
 <button type="button" data-entry-action="true" id="transcriptFix" class="secondary" hidden>Correct lines</button>
-<button type="button" data-entry-action="true" id="transcriptUndo" class="secondary" hidden>Undo last correction</button></div>
+<button type="button" data-entry-action="true" id="transcriptUndo" class="secondary" hidden>Undo last correction</button>
+<button type="button" data-entry-action="true" id="transcriptForget" class="secondary" hidden>Delete this transcript</button></div>
 <p id="transcriptFixHint" class="field-hint" hidden>Everyone in the room sees a corrected line, and so do downloads. Leave a line empty to remove it. Corrections go when the transcript goes, so download it to keep them.</p>
 <p id="transcriptSpoken" class="field-hint"></p>
+<p id="transcriptOneLanguage" class="field-hint" hidden>Only one language is read; anything spoken in another comes out wrong.</p>
 <p id="transcriptCopyStatus" role="status"></p>
 </details>
 <textarea id="transcriptFull" readonly aria-label="Transcript text" hidden></textarea>

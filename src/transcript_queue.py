@@ -2,7 +2,7 @@
 
 The host asks for them; everyone in the room can read them. A cast that is starting, a cast's own live
 transcript and a conversion for the TV go first: the reader stands still until they are done and then goes on where
-it was. Beside a film converted for a browser it reads on at the lowest priority, which took nothing from
+it was; so do the copies made for Play Locally. Beside a film converted for the /screen page it reads on at the lowest priority, which took nothing from
 that film when it was measured: no pause, no later first picture. A rule to wait until the conversion is
 twenty seconds ahead was measured too and brought nothing, so there is none. It shares the turn for long model jobs with the preparation of songs.
 """
@@ -22,8 +22,10 @@ import queue_metadata
 import server_films
 import subtitle_engine
 import task_runtime
+import transcript_kept
 import transcript_sound
 import transcript_track
+import transcript_waiting
 
 WHO = "speech"
 MAX_JOBS = 50
@@ -81,13 +83,16 @@ class Reader:
     """Thread-safe. ``first`` says what else has to go first now, or ""."""
 
     def __init__(self, first: Callable[[], str], ffmpeg: Callable[[], str], *, engine=None, installer=None,
-                 probe: Callable[[Path], Any] | None = None, converting: Callable[[], bool] | None = None) -> None:
-        """``installer`` is the engine that owns the install; both read the same folder."""
+                 probe: Callable[[Path], Any] | None = None, converting: Callable[[], bool] | None = None,
+                 kept: transcript_kept.Kept | None = None, waiting: Path | None = None) -> None:
+        """``waiting``: where the films still to be read are noted, if the queue is saved. ``installer`` is the engine that owns the install; both read the same folder."""
         self._first, self._ffmpeg = first, ffmpeg
         self._engine = engine or subtitle_engine.SpeechEngine(keep=True)
         self._installer = installer or self._engine  # whose install the page shows
         self._probe, self._converting = probe or _probe, converting or Conversions()
         self._lock = threading.RLock()
+        self.kept, self._waiting = kept or transcript_kept.Kept(), waiting
+        self._here: set[str] = set()  # the films in the room
         self._jobs: list[Job] = []
         self._failed: dict[str, str] = {}
         self._known: dict[str, tuple[tuple | None, Any]] = {}
@@ -118,6 +123,7 @@ class Reader:
             text = transcript_track.find(film, sound)
             if asked is not None and text is not None and text.asked != asked and text.finished:
                 transcript_track.drop(text)  # read again as another language
+                self.kept.forget(film, sound)
                 text = None
             if job in self._jobs or (text is not None and text.finished):
                 return ""
@@ -127,6 +133,7 @@ class Reader:
                 return FULL
             self._failed.pop(film, None)
             self._jobs.append(job)
+            self._note()
             if not self._working:
                 self._working = task_runtime.shared().spawn_daemon(
                     "transcript-queue", self._scope, self._work, thread_name="sc-transcript-queue") is not None
@@ -137,17 +144,52 @@ class Reader:
         with self._lock:
             self._jobs = [job for job in self._jobs if job.film != film]
             self._failed.pop(film, None)
+            self._note()
+
+    def _note(self) -> None:
+        """Write down what is still to be read; called with every change of it, under the lock."""
+        transcript_waiting.write(self._waiting, self._jobs)
+
+    def restore(self, films: Iterable[str]) -> None:
+        """After a start: clean up, then go on with the films that were being read and are still here."""
+        films = list(films)
+        self.kept.tidy(films)
+        if self._waiting is not None:
+            for film, sound, asked in transcript_waiting.read(self._waiting, films):
+                self.start(film, sound, asked or None)
+            with self._lock:
+                self._note()
+
+    def forget(self, film: str) -> None:
+        """Delete a film's transcript everywhere, one under way included."""
+        self.cancel(film)
+        for text in transcript_track.texts():
+            if text.film == film:
+                transcript_track.drop(text)
+        self.kept.forget(film)
+
+    def forget_all(self) -> None:
+        for film in {*(job.film for job in list(self._jobs)), *(text.film for text in transcript_track.texts())}:
+            self.forget(film)
+        self.kept.purge()
 
     def keep(self, films: Iterable[str]) -> None:
         """Only these films are still in the room: work and texts of any other end."""
         wanted = set(films)
         with self._lock:
-            self._jobs = [job for job in self._jobs if job.film in wanted]
+            if any(job.film not in wanted for job in self._jobs):
+                self._jobs = [job for job in self._jobs if job.film in wanted]
+                self._note()
+            left, self._here = self._here - wanted, wanted
             for gone in [film for film in self._failed if film not in wanted]:
                 del self._failed[gone]
             for gone in [film for film in self._known if film not in wanted]:
                 del self._known[gone]
         transcript_track.keep_only(wanted)
+        if left and self.kept.on():
+            task_runtime.shared().spawn_daemon("transcript-left", self._scope, lambda _scope: self.kept.left(left),
+                                               thread_name="sc-transcript-left")
+        self.kept.look(wanted)
 
     def view(self, film: str, token: int = 0, since: int = 0, fixes: int = 0, *, sounds: bool = False) -> dict:
         """How far this film is and its lines from ``since`` on, in the words of the cast's transcript."""
@@ -162,12 +204,13 @@ class Reader:
         analysis = self._engine.view(film, None, discard=False)["analysis"] if ahead == 0 else None
         cues = list(text.session.cues) if text else []
         ending = transcript_sound.ending(text.silent, text.others) if text and text.finished and not cues else ""
-        return {"state": state, "place": ahead, "why": why if ahead == 0 else "", "error": error or (self._installer.install_error if state == "missing" else ""), "ending": ending,
+        return {"state": state, "place": ahead, "why": why if ahead == 0 else "", "slow": ahead == 0 and why == BUSY, "error": error or (self._installer.install_error if state == "missing" else ""), "ending": ending,
                 "line": "", "live": live, "follow": live or ahead is not None, "analysis": analysis, "whole": True, "queued": True,
                 "upgrade": not self._installer.install_view() and self._installer.upgradable(),
                 "installing": bool(self._installer.install_view()), "install": self._installer.install_view(),
                 **subtitle_engine.cue_page(text.session if text else None, text.serial if text else 0, token, since, fixes),
                 "asked": text.asked if text else job.asked if job else "", "language": text.language if text else "", "doubt": text is not None and text.doubt,
+                "joined": text.joined if text else 0.0, "keeps": self.kept.on(), "unkept": self.kept.failed,
                 "begins": 0.0, "covered": cues[-1].end if cues else 0.0, "earlier": False,
                 "position": None, "names": {}, "stopped": False, "sounds": transcript_sound.rows(media),
                 "sound": text.sound if text else job.sound if job else transcript_sound.heard(media),
@@ -211,9 +254,16 @@ class Reader:
             finally:
                 self._engine.stop()  # a finished text stays with its film
                 heavy_model.release(WHO)
+            if not scope.cancelled:  # else this film is gone on with after the next start
+                text = transcript_track.find(job.film, job.sound)
+                if text is None or not text.finished:
+                    self.kept.forget(job.film, job.sound, unfinished=True)
+                self.kept.look(self._here)
             with self._lock:
                 if job in self._jobs:
                     self._jobs.remove(job)
+                    if not scope.cancelled:
+                        self._note()
                     if problem:
                         self._failed[job.film] = problem
 
@@ -237,6 +287,10 @@ class Reader:
         """Read one film to its end; returns "" or what went wrong, in plain words."""
         if transcript_track.same_recording(job.film, job.sound, scope, job.asked) is not None:
             return ""
+        part = self.kept.part(job.film, job.sound, job.asked)
+        if part is not None and part.finished:
+            transcript_track.add(part)
+            return ""
         quiet = QUIET_LOOKS  # nothing was heard to be at work before the first look
         started = standing = False
         reached, since = None, time.monotonic()
@@ -248,8 +302,8 @@ class Reader:
                     why = MEMORY
                     heavy_model.release(WHO)
                 else:
-                    problem = self._engine.start(job.film, 0.0, job.duration, self._ffmpeg(), sound=job.sound,
-                                                 others=job.others, label=job.label, asked=job.asked)
+                    problem = self._engine.start(job.film, part.reached if part else 0.0, job.duration, self._ffmpeg(), sound=job.sound,
+                                                 others=job.others, label=job.label, asked=job.asked, earlier=part)
                     if problem:
                         return problem
                     self._engine.keep_whole()
@@ -269,6 +323,7 @@ class Reader:
             waits = why or (self._why if standing or not started else "")
             with self._lock:
                 self._why = waits or (BUSY if self._starved(since) else "")
+            self.kept.look(self._here)
             scope.wait(LOOK)
         return ""
 
@@ -278,7 +333,7 @@ def asked(w, payload: dict) -> dict:
 
     Looking into the file is left to the request's own thread."""
     op, host = payload.get("op"), payload.get("_portal_host") is True
-    if op not in ("cues", "start_full", "stop", "correct"):
+    if op not in ("cues", "start_full", "stop", "correct", "forget"):
         raise PortalRequestError(400, "Unknown transcript action.")
     film = next((path for path in w.queue if queue_metadata.portal_queue_id(path) == payload["film"]), None)
     if film is None:
@@ -297,8 +352,11 @@ def asked(w, payload: dict) -> dict:
             text = transcript_track.find(film)
             if text is None or text.serial != token or not transcript_track.correct(text.session, line, words):
                 raise PortalRequestError(409, transcript_words.GONE)
+            reader.kept.look(w.held_items())
         if op == "stop":
             reader.cancel(film)
+        elif op == "forget":
+            reader.forget(film)
         elif op == "start_full" and (reason := reader.start(film, payload.get("sound"), asked)):
             raise PortalRequestError(409, reason)
         display = w.owner.playback_display(film)  # None unless this very film is on the TV

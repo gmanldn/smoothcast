@@ -122,6 +122,7 @@ SETTING_WHY: dict[str, str] = {
     "music_autogain": "tracks play at very different volumes back to back.",
     "eq_bypass": "you want to hear the original sound for a moment without losing your EQ curve.",
     "external_duration_lookup": "a YouTube cast shows no length or scrubber.",
+    "keep_transcripts": "a long film need not be transcribed again after a restart or when it comes back.",
     "external_title_duration_lookup": "casts from other apps show no poster, year or length.",
     "burn_subs": "your TV cannot show separate captions.",
     "auto_theme": "you want a light screen by day and a dark one at night without switching.",
@@ -442,6 +443,13 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "default": True,
         "apply_timing": "Applies to the next external video.",
     },
+    "keep_transcripts": {
+        "group": "Captions",
+        "title": "Keep transcripts on this computer",
+        "description": "Keeps the text of transcribed films in a private folder on this computer, so it is there again after a restart and when a film comes back. Everyone in the room can read it while its film is there. Sound is not kept and nothing is sent anywhere. Switching this off deletes every kept transcript.",
+        "kind": "boolean", "default": False,
+        "apply_timing": "Applies immediately.",
+    },
     "external_title_duration_lookup": {
         "group": "Shared room",
         "title": "Look up media details and artwork",
@@ -727,7 +735,7 @@ HOST_ADMIN_KEYS: frozenset[str] = frozenset({
     "cache_cap_mb", "auto_shutdown", "lower_ffmpeg_priority",
     "update_channel", "check_release_updates", "release_check_verify",
     "auto_update_installed", "external_duration_lookup",
-    "external_title_duration_lookup", "prefetch_next_item",
+    "external_title_duration_lookup", "prefetch_next_item", "keep_transcripts",
 }) - WITHHELD_CONTROLS.keys()
 SHARED_MEDIA_KEYS: frozenset[str] = frozenset(HOST_CONTROLS) - HOST_ADMIN_KEYS
 # The sound controls guests may also change (owner 2026-12-25). Nothing else is writable by a guest.
@@ -1175,6 +1183,7 @@ def web_overview_html() -> str:
     import portal_host_folders_panel  # deferred: keeps this module import-light
     import portal_host_maintenance
     import portal_host_transfer_panel
+    import portal_transcript_kept
     return ("".join(sections) + host_controls_html() + portal_host_folders_panel.panel_html()
-            + portal_host_maintenance.panel_html() + portal_host_transfer_panel.panel_html()
+            + portal_transcript_kept.panel_html() + portal_host_maintenance.panel_html() + portal_host_transfer_panel.panel_html()
             + host_local_html())
