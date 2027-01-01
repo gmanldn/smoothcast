@@ -3,8 +3,6 @@ name: Linux download tools
 # Builds our own aria2c, slirp4netns and bwrap from pinned sources (#9905). It publishes nothing: a
 # person puts the result on the branch link-tools, as docs/LINK_TOOLS.md describes.
 on:
-  push:  # temporary, for the first builds
-    branches: ['sc/issue-9905-*']
   pull_request:
     paths:
       - 'packaging/link-tools/**'

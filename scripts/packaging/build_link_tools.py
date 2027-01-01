@@ -148,13 +148,14 @@ def pack(tree: Path, builds: list[Path]) -> dict:
     if set(programs) != set(MACHINES):
         raise ToolError("a build for every processor is required")
     shutil.copytree(builds[0] / "licences", tree / "licences")
+    shutil.copytree(RECIPE / "licences", tree / "licences", dirs_exist_ok=True)  # the compiler's own libraries
     (tree / "sources").mkdir()
     for source in wanted["sources"]:
         data = (builds[0] / "sources" / archive_name(source)).read_bytes()
         if hashlib.sha256(data).hexdigest() != source["sha256"]:
             raise ToolError(f"{archive_name(source)} is not the pinned archive")
         (tree / "sources" / archive_name(source)).write_bytes(data)
-    shutil.copytree(RECIPE, tree / "recipe")
+    shutil.copytree(RECIPE, tree / "recipe", ignore=shutil.ignore_patterns("licences"))
     (tree / "README.md").write_text(_readme(wanted), encoding="utf-8")
     return {"commit": "", "recipe": recipe_digest(), "programs": programs}
 

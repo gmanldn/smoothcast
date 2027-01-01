@@ -77,6 +77,7 @@ def test_the_branch_holds_programs_sources_recipe_and_licences(tmp_path, builds)
             assert (len(data), hashlib.sha256(data).hexdigest()) == (row["size"], row["sha256"])
     assert len(list((tree / "sources").iterdir())) == len(link_tools.PROGRAMS)
     assert (tree / "licences" / "aria2-COPYING").is_file() and (tree / "recipe" / "build.sh").is_file()
+    assert {"musl-COPYRIGHT", "gcc-COPYING.RUNTIME", "gcc-COPYING3"} <= {path.name for path in (tree / "licences").iterdir()}
     assert "| aria2 | 1 | GPL |" in (tree / "README.md").read_text(encoding="utf-8")
 
 
