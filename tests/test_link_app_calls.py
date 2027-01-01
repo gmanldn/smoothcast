@@ -10,7 +10,7 @@ import hashlib
 import inspect
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 import time
@@ -221,9 +221,9 @@ def test_no_other_code_starts_a_launcher():
                      "link_acquisition._youtube_search_command"}
 
 
-ARIA2 = next(call for call in deb_link_worker.local_calls(Path("/stage")) if call[0].endswith("aria2c"))
-PROBE = next(call for call in deb_link_worker.local_calls(Path("/stage")) if call[0].endswith("ffprobe"))
-FETCH = next(call for call in link_namespace_check.real_calls(Path("/stage")) if "--max-time" in call)
+ARIA2 = next(call for call in deb_link_worker.local_calls(PurePosixPath("/stage")) if call[0].endswith("aria2c"))
+PROBE = next(call for call in deb_link_worker.local_calls(PurePosixPath("/stage")) if call[0].endswith("ffprobe"))
+FETCH = next(call for call in link_namespace_check.real_calls(PurePosixPath("/stage")) if "--max-time" in call)
 SEARCH, VIDEO, FILM = ([YTDLP, *(word if isinstance(word, str) else {
     "ytsearch": "ytsearch9:film", "https": "https://www.youtube.com/watch?v=scFixture01"}.get(word.pattern.split("[")[0].split(":")[0], "1000")
     for word in call)] for call in bwrap.YTDLP_CALLS[:3])

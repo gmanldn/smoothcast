@@ -19,7 +19,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import resource
 import shlex
 import shutil
 import signal
@@ -28,6 +27,8 @@ import subprocess
 import sys
 import tempfile
 import time
+if sys.platform != "win32":  # the tests load this file there too, but it runs on Linux only
+    import resource
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_debian_deb import LINK_HELPER_FLAGS
@@ -118,8 +119,9 @@ raise ImportError("a caller's own module was used")
 """
 MODULES = ("json", "socket", "subprocess", "ctypes", "resource", "signal", "re", "threading", "sitecustomize",
            "usercustomize")
-libc = ctypes.CDLL(None, use_errno=True)
-libc.ptrace.argtypes = (ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p)
+if sys.platform != "win32":
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.ptrace.argtypes = (ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p)
 
 
 def need(condition: object, message: str) -> None:
