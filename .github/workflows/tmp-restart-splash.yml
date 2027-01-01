@@ -25,12 +25,9 @@ jobs:
       - run: |
           python -m pip install -e . 'pytest>=8,<10' 'hypothesis>=6,<7' playwright pillow
           python -m playwright install --with-deps chromium
-      - run: python -m pip install 'pytest-xdist>=3,<4'
-      - name: The layout test twelve times, four at once
+      - name: The layout test three times, really run
+        env:
+          SMOOTHCAST_BROWSER_SMOKE: "1"
         run: |
-          fail=0; T=tests/test_portal_live_first_paint.py
-          for round in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            python -m pytest -q -n 4 -p no:cacheprovider $T tests/test_portal_live_external.py > out.txt 2>&1 || fail=$((fail+1))
-            grep -E "^FAILED" out.txt || true
-          done
-          echo "ROUNDS WITH A FAILURE: $fail of 12"
+          T=tests/test_portal_live_first_paint.py::test_browser_live_renders_snapshot_then_reconciles_without_layout_shift
+          for round in 1 2 3; do python -m pytest -q -rA -p no:cacheprovider $T 2>&1 | grep -E "^(PASSED|FAILED|SKIPPED)|AssertionError"; done
