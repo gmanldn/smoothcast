@@ -6,13 +6,15 @@ subtitle conversion and file sorting are tested directly; ``SCRIPT`` is the play
 """
 from __future__ import annotations
 
+import portal_caption_tools
+
 BUTTON = (
     '<button id="openLocalNow" data-entry-action="true" class="primary-action" type="button" aria-describedby="quickCastStatus" '
     'aria-controls="openLocal" title="Choose a video or audio file and play it here, on this device. '
     'Nothing is uploaded and the TV is unchanged.">Open &amp; Play Locally</button>'
 )
 
-MEDIA_ACCEPT = "video/*,audio/*,.mkv,.mp4,.m4v,.mov,.webm,.avi,.mp3,.m4a,.flac,.ogg,.opus,.wav,.srt,.vtt"
+MEDIA_ACCEPT = "video/*,audio/*,.mkv,.mp4,.m4v,.mov,.webm,.avi,.mp3,.m4a,.flac,.ogg,.opus,.wav,.srt,.vtt,.ass,.ssa"
 
 CSS = """
 #openLocal{display:grid;gap:8px;min-width:0;margin:0 0 var(--sc-space-sm,8px);padding:10px;border:1px solid var(--sc-border,#364454);border-radius:var(--r-md,14px);background:var(--card,transparent)}
@@ -68,7 +70,7 @@ HTML = f"""
 <button id="openLocalViewSwitch" type="button" class="secondary" aria-controls="openLocal" title="Switch the visible playback controls without stopping either device">Show TV / speaker</button>
 <div id="openLocal" role="region" hidden aria-labelledby="openLocalTitle">
 <input id="openLocalFile" type="file" accept="{MEDIA_ACCEPT}" multiple hidden tabindex="-1" aria-hidden="true">
-<input id="openLocalSubFile" type="file" accept=".srt,.vtt,text/vtt" multiple hidden tabindex="-1" aria-hidden="true">
+<input id="openLocalSubFile" type="file" accept=".srt,.vtt,.ass,.ssa,text/vtt" multiple hidden tabindex="-1" aria-hidden="true">
 <div class="open-local-head"><h3 id="openLocalTitle" tabindex="-1">Playing on this device</h3><span class="open-local-badge" title="This file plays in your browser only. It is not uploaded and the TV is unchanged.">This device only</span>
 <button id="openLocalAnother" type="button" class="secondary" title="Choose a different file from this device">Open another</button>
 <button id="openLocalClose" type="button" class="secondary" aria-label="Close the local player" title="Close the local player. The file stays on this device.">Close</button></div>
@@ -91,12 +93,13 @@ HTML = f"""
 </div>
 <dialog id="openLocalSubtitleDialog" aria-labelledby="openLocalSubtitleHeading">
 <h3 id="openLocalSubtitleHeading">Smart Subtitles</h3>
-<p class="field-hint">This device only. Subtitle files never leave your browser.</p>
+<p class="field-hint">This device only. A subtitle file in an old writing, or an .ass file, is read by the SmoothCast computer and not kept there; others never leave your browser.</p>
 <div class="actions"><button id="openLocalSubs" data-entry-action="true" type="button" class="secondary" aria-pressed="false" title="Subtitles (C): add a subtitle file, then press again to switch between subtitles and off">Add subtitles…</button>
-<button id="openLocalSubAdd" data-entry-action="true" type="button" class="secondary" title="Add another .srt or .vtt subtitle file from this device" hidden>Add subtitle file</button></div>
+<button id="openLocalSubAdd" data-entry-action="true" type="button" class="secondary" title="Add another subtitle file (.srt, .vtt or .ass) from this device" hidden>Add subtitle file</button></div>
 <div class="subtitle-style-grid"><label for="openLocalSubPosition">Position<select id="openLocalSubPosition"><option value="original">Original</option><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
 <label for="openLocalSubSize">Size<select id="openLocalSubSize"><option value="small">Small</option><option value="normal" selected>Normal</option><option value="large">Large</option></select></label>
 <label for="openLocalSubBackground">Background<select id="openLocalSubBackground"><option value="shaded">Shaded</option><option value="transparent">Transparent</option></select></label></div>
+{portal_caption_tools.html("openLocal")}
 <p id="openLocalSubtitleStatus" class="field-hint" role="status" aria-live="polite"></p>
 <p class="field-hint">Appearance changes are live on this device and do not alter the file. Burn-in and automatic speech transcription are not available here yet.</p>
 <form method="dialog"><button type="submit" class="secondary">Done</button></form>
@@ -112,7 +115,7 @@ const OpenLocalHelpers=(function(){
 "use strict";
 const MEDIA_EXT=new Set(["mkv","mp4","m4v","mov","webm","avi","mp3","m4a","flac","ogg","oga","ogv","opus","wav","aac"]);
 const AUDIO_EXT=new Set(["mp3","m4a","flac","ogg","oga","opus","wav","aac"]);
-const SUB_EXT=new Set(["srt","vtt"]);
+const SUB_EXT=new Set(["srt","vtt","ass","ssa"]);
 const MAX_SUB_BYTES=5*1024*1024,MAX_SUBS=8;
 function ext(name){const m=/\.([A-Za-z0-9]{1,5})$/.exec(String(name||""));return m?m[1].toLowerCase():""}
 function stem(name){return String(name||"").replace(/\.[A-Za-z0-9]{1,5}$/,"")}
@@ -211,12 +214,13 @@ function toVtt(text,offset){
   if(!cues)return null;
   return out.join("\n").replace(/\n+$/,"")+"\n";
 }
-function decode(buffer){
+// Text in Unicode, or null: an old writing is not guessed here, the room's computer recognises it.
+function unicode(buffer){
   const bytes=new Uint8Array(buffer);
   if(bytes.length>=2&&(bytes[0]===0xFF&&bytes[1]===0xFE||bytes[0]===0xFE&&bytes[1]===0xFF))
     return new TextDecoder(bytes[0]===0xFF?"utf-16le":"utf-16be").decode(bytes);
   try{return new TextDecoder("utf-8",{fatal:true}).decode(bytes)}
-  catch(_){return new TextDecoder("windows-1252").decode(bytes)}
+  catch(_){return null}
 }
 function clock(seconds){
   if(!Number.isFinite(seconds)||seconds<0)return "0:00";
@@ -275,7 +279,7 @@ function movePlayer(parent,player,before=null){
   // document; do not call load(), pause() or play() as part of relocation.
   parent.insertBefore(player,before);
 }
-return {isMedia,isSubtitle,kindOf,sortFiles,languageOf,subtitleLabel,toVtt,clampOffset,OFFSET_MAX,decode,clock,spoken,
+return {isMedia,isSubtitle,kindOf,sortFiles,languageOf,subtitleLabel,toVtt,clampOffset,OFFSET_MAX,unicode,clock,spoken,
         nextSubtitle,captionAppearance,positionCue,resumeKey,resumeAt,movePlayer,MAX_SUB_BYTES,MAX_SUBS};
 })();
 """
@@ -327,7 +331,7 @@ window.scRestoreOpenLocal=()=>{
   return true;
 };
 const RESUME_STORE="sc-open-local-resume",RESUME_MAX=24;
-let file=null,url="",kind="video",scrubbing=false,failed=false,trackUrls=[],epoch=0,savedAt=0,resumed=false,chosen=null;
+let file=null,url="",kind="video",scrubbing=false,failed=false,epoch=0,savedAt=0,resumed=false,chosen=null;
 const set=(element,property,value)=>{if(element[property]!==value)element[property]=value};
 function note(text,tone){
   if(status.textContent!==text)status.textContent=text;
@@ -424,11 +428,8 @@ function saveResume(force){
     localStorage.setItem(RESUME_STORE,JSON.stringify(data));
   }catch(_){}
 }
-function dropTracks(){
-  for(const track of Array.from(video.querySelectorAll("track")))track.remove();
-  for(const old of trackUrls)URL.revokeObjectURL(old);
-  trackUrls=[];chosen=null;
-}
+const tools=CaptionTools.create(video,"openLocal",text=>{if(text)note(text)});
+function dropTracks(){tools.clear();chosen=null}
 function release(){
   saveResume(true);epoch++;
   if(subDialog.open)subDialog.close();
@@ -458,23 +459,20 @@ function cycleSubtitles(){
   note(next<0?"Subtitles off.":"Subtitles: "+(tracks[next].label||"on")+".");
 }
 async function addSubtitles(files,show){
-  const token=epoch,owner=file;
+  const visit=epoch,owner=file;
   if(!owner||!files.length)return 0;
-  let added=0,refused=0;
+  let added=0,refused=0,why="";
+  const token=typeof csrf==="string"?csrf:"";
   for(const item of files){
     if(video.querySelectorAll("track").length>=H.MAX_SUBS){refused++;continue}
     if(!H.isSubtitle(item)||item.size>H.MAX_SUB_BYTES){refused++;continue}
     let text=null;
-    try{text=H.toVtt(H.decode(await item.arrayBuffer()))}catch(_){text=null}
-    if(token!==epoch||file!==owner)return added;
+    try{text=await CaptionTools.read(item,token)}catch(err){why=err.message}
+    if(visit!==epoch||file!==owner)return added;
     if(!text||video.querySelectorAll("track").length>=H.MAX_SUBS){refused++;continue}
     const index=video.querySelectorAll("track").length;
-    const track=document.createElement("track"),code=H.languageOf(item.name,owner.name);
-    const blob=URL.createObjectURL(new Blob([text],{type:"text/vtt"}));
-    trackUrls.push(blob);
-    track.kind="subtitles";track.label=H.subtitleLabel(item.name,owner.name,index,displayName);
-    if(/^[a-z]{2,3}$/.test(code))track.srclang=code;
-    track.src=blob;video.append(track);
+    tools.add({label:H.subtitleLabel(item.name,owner.name,index,displayName),language:H.languageOf(item.name,owner.name),
+      text,lettered:true,load:code=>CaptionTools.read(item,typeof csrf==="string"?csrf:"",code)});
     enforceSubtitles();
     added++;
   }
@@ -486,7 +484,7 @@ async function addSubtitles(files,show){
     showSubtitle(pick);
     note("Subtitles: "+(tracks[pick].label||"on")+(refused?" · "+refused+" subtitle file"+(refused===1?" was":"s were")+" not readable.":"."));
   }else if(refused&&!added){
-    note("That subtitle file could not be read. Choose an .srt or .vtt file under 5 MB.","error");
+    note(why||"That subtitle file could not be read. Choose an .srt, .vtt or .ass file under 5 MB.","error");
   }
   sync();
   return added;
@@ -635,4 +633,4 @@ sync();
 
 def panel_html() -> str:
     return (f"<style>{CSS}</style>{HTML}"
-            f'<script type="text/javascript">{HELPERS}{SCRIPT}</script>')
+            f'<script type="text/javascript">{HELPERS}{portal_caption_tools.JS}{SCRIPT}</script>')
