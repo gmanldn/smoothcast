@@ -31,8 +31,8 @@ import time
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     sys.path.insert(1, str(Path(__file__).resolve().parent))
-import link_egress  # noqa: E402
-import link_isolation_test  # noqa: E402
+import link_egress
+import link_isolation_test
 
 PREFIX = "SmoothCast.Link."
 CAPABILITY = "smoothcast.linkWorker"  # gives nothing by itself; only this app's folder names it

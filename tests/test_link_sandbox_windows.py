@@ -17,14 +17,14 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import frozen_runtime  # noqa: E402
-import link_acquisition as links  # noqa: E402
-import link_diagnostics  # noqa: E402
-import link_egress  # noqa: E402
-import link_provision  # noqa: E402
-import link_sandbox_probe as probe  # noqa: E402
-import link_sandbox_windows as launcher  # noqa: E402
-import link_setup  # noqa: E402
+import frozen_runtime
+import link_acquisition as links
+import link_diagnostics
+import link_egress
+import link_provision
+import link_sandbox_probe as probe
+import link_sandbox_windows as launcher
+import link_setup
 
 
 @pytest.fixture
