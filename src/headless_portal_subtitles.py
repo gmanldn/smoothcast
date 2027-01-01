@@ -1,11 +1,19 @@
 """The room page's subtitle controls for a film on the headless cast (#8526)."""
 from __future__ import annotations
 
+from pathlib import Path
+from typing import TYPE_CHECKING
+
 import media_tools
+import paths
 from portal_errors import PortalRequestError
 import subtitle_delay
-import subtitle_engine
+import task_runtime
 import track_choices
+
+if TYPE_CHECKING:
+    import subtitle_engine
+    import transcript_queue
 
 SUBTITLE_OPERATIONS = frozenset({"subtitle_track", "subtitle_delay"})
 RESTARTING = "The picture restarts at this point with the new subtitle setting."
@@ -22,8 +30,63 @@ class HeadlessSubtitlesMixin:
     def speech(self) -> subtitle_engine.SpeechEngine:
         """The optional local speech engine; constructing it loads and installs nothing."""
         if self._speech is None:
-            self._speech = subtitle_engine.SpeechEngine()
+            import subtitle_engine  # first use: not at daemon import (import budget)
+            self._speech = subtitle_engine.SpeechEngine(wanted=self._larger_model)
         return self._speech
+
+    _transcripts: transcript_queue.Reader | None = None
+
+    @property
+    def transcripts(self) -> transcript_queue.Reader:
+        """Transcripts of films in the queue; made on first use, it installs and starts nothing."""
+        if self._transcripts is None:
+            import transcript_kept  # first use: not at daemon import (import budget)
+            import subtitle_engine
+            import transcript_queue
+            self._transcripts = transcript_queue.Reader(self._before_transcripts, self.speech_ffmpeg,
+                                                          installer=self.speech, engine=subtitle_engine.SpeechEngine(keep=True, wanted=self._larger_model), waiting=self._transcripts_waiting, unasked=self._transcribe_unasked,
+                                                          kept=transcript_kept.Kept(self._keep_transcripts, self._upload_folder))
+        return self._transcripts
+
+    _transcripts_waiting: Path | None = None  # set while this room saves its queue
+
+    def _keep_transcripts(self) -> bool:
+        import settings
+        return settings.TranscriptSettings.from_config(self.cfg).keep
+
+    def _transcribe_unasked(self) -> bool:
+        import settings
+        return settings.TranscriptSettings.from_config(self.cfg).unasked
+
+    def _larger_model(self) -> str:
+        """The larger speech model the host chose, or ""; whether it is here is not asked."""
+        import settings
+        import speech_models
+        name = settings.TranscriptSettings.from_config(self.cfg).model
+        return name if name in speech_models.LARGER else ""
+
+    def _upload_folder(self) -> Path | None:
+        return getattr(getattr(getattr(self._portal, "server", None), "uploads", None), "root", None)
+
+    def restore_transcripts(self, beside: Path) -> None:
+        """Once the saved queue ``beside`` is back: go on with what was being read, and tidy what is kept."""
+        self._transcripts_waiting = waiting = beside.with_name("room-transcripts.json")  # transcript_waiting.NAME
+        if self.transcripts_wanted() or waiting.exists() or (paths.data_dir() / "transcripts").exists():
+            films, reader = self.held_items(), self.transcripts
+            runtime = task_runtime.shared()  # it looks into each film
+            runtime.spawn_daemon("transcript-restore", runtime.scope(), lambda _scope: reader.restore(films),
+                                 thread_name="sc-transcript-restore")
+
+    def transcripts_wanted(self) -> bool:
+        """Whether the reader is needed before anybody asks for a transcript."""
+        return self._keep_transcripts() or self._transcribe_unasked()
+
+    def _before_transcripts(self) -> str:
+        """What a queued film's transcript has to wait for. Asked off the owner thread; changes nothing."""
+        import transcript_queue
+        if self.owner.loading():
+            return transcript_queue.CASTING
+        return transcript_queue.LIVE if self._speech is not None and self._speech.reading else ""
 
     def speech_ffmpeg(self) -> str:
         return str(media_tools.resolve_media_tool("ffmpeg"))
