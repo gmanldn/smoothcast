@@ -186,7 +186,7 @@ def test_missing_worker_details_are_disclosed_without_a_tall_error_column(room_p
     _open_live(page, width, youtube=False, magnet=False)
     page.evaluate("""() => {
       linkCapabilities.magnet = false;
-      linkStorageAvailable = true;
+      linkStorageAvailable = null;  // no job store: an add cannot be kept as a waiting row (#10581)
       linkOwnerEnabled = {magnet: true};
       linkLocalPrerequisites = {magnet: {engine: false, probe: true, isolation: true}};
       const input = document.getElementById('liveLinkInput');

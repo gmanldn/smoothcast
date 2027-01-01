@@ -543,6 +543,11 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         read = getattr(self._port, "subtitle_view", None)
         return read(media) if read is not None and self.own_playback() else None
 
+    def subtitle_summary(self, media: str) -> dict | None:
+        """Whether the loaded film has subtitles; None when that is not known."""
+        read = getattr(self._port, "subtitle_summary", None)
+        return read(media) if read is not None and self.own_playback() else None
+
     def offer_generated_subtitles(self, media: str, path) -> bool:
         """Offer a generated subtitle file to the loaded film; False when it cannot take one."""
         offer = getattr(self._port, "offer_generated", None)

@@ -23,6 +23,7 @@ class HiddenCaptions:
     def __init__(self, film: Path, codec: str, length: float, position: Callable[[], float | None]) -> None:
         self.film, self._codec, self._length, self._position = film, codec, length, position
         self.services: list[int] = []       # what it has; only closed_captions.UNREAD when nothing here can read them
+        self.looking = closed_captions.possible(codec)      # nobody knows yet whether it has any
         self.wanted = 0                     # the one being taken out for somebody
         self.failed = self._taken = False
         self._folder = tempfile.TemporaryDirectory(prefix="sc-captions-", ignore_cleanup_errors=True)
@@ -58,6 +59,7 @@ class HiddenCaptions:
                 self.services = closed_captions.found(self._programs.run, self.film, self._codec, self._length, Path(folder), gently=True)
         except (subtitle_pictures.CannotDraw, OSError, ValueError):
             pass                            # a film that cannot be read this way has none to offer
+        self.looking = False
 
     def _take_out(self) -> None:
         try:

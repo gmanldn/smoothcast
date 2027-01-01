@@ -105,7 +105,8 @@ class CastReceiverSubtitlesMixin:
             sidecar = find_sidecar(info.path, cfg)
             hidden = self._hidden_in(info)
             files = other_files(info.path, sidecar)
-            tracks = [t for t in getattr(info, "subtitle_tracks", ()) if t.is_supported]
+            every = list(getattr(info, "subtitle_tracks", ()))
+            tracks = [t for t in every if t.is_supported]
             if index is None and not self.ONLY_WHEN_ASKED:  # no request from the room: the saved subtitle setting
                 before = TrackSettings.from_config(cfg).subtitle_by_file.get(media)  # picked in the room the last time
                 if before in [t.index for t in tracks]:
@@ -127,7 +128,8 @@ class CastReceiverSubtitlesMixin:
             selected = OFF if index is None else index
             self._subtitle_loaded = {"media": media, "selected": selected, "delay": delay,
                                      "sidecar": sidecar, "tracks": tracks,
-                                     "generated": generated, "files": files, "hidden": hidden}
+                                     "generated": generated, "files": files, "hidden": hidden,
+                                     "unsupported": len(every) - len(tracks)}
             if selected == OFF:
                 return plain
             # Recognised captions are already in film time: the film's delay stays for its own tracks.
@@ -220,6 +222,25 @@ class CastReceiverSubtitlesMixin:
         elif hidden is not None and hidden.failed:
             view["note"] = NOT_TAKEN_OUT
         return view
+
+    def subtitle_summary(self, media: str) -> dict | None:
+        """What the loaded film has, for the Live card. None means unknown, never "none". No I/O."""
+        loaded = self._subtitle_loaded
+        if loaded is None or loaded["media"] != media or self.preview_media(media) is None:
+            return None
+        found = [row for row in (self.subtitle_view(media) or {"rows": []})["rows"] if row["index"] != OFF]
+        rows = [row for row in found if not row.get("reason")]
+        unsupported = loaded["unsupported"] + len(found) - len(rows)
+        hidden = loaded.get("hidden")
+        if not rows and hidden is not None and hidden.looking:
+            return None
+        if not rows:
+            return {"state": "none", "count": 0, "unsupported": unsupported}
+        # What the picture has now: captions still on their way out of the film are not on yet.
+        showing = next((row["label"] for row in rows if row["index"] == loaded["selected"]), "")
+        return {"state": "on" if showing else "available", "count": len(rows),
+                "unsupported": unsupported, "showing": showing,
+                "failed": self._captions_blamed == media and not showing}
 
     def choose_subtitle(self, media: str, *, index: int | None = None,
                         delay_ms: int | None = None, toggle: bool = False) -> bool | str:

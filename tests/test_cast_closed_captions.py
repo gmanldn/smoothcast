@@ -61,6 +61,38 @@ def test_they_are_offered_and_drawn_once_taken_out(cast):
     assert not folder.exists()
 
 
+def test_the_live_card_waits_for_the_look_and_says_on_only_when_they_are_drawn(cast):
+    told = lambda: cast.subtitle_summary(cast.film)     # noqa: E731
+    assert until(lambda: told() is not None)
+    assert (told()["state"], told()["count"], told()["showing"]) == ("available", 1, "")     # never "none" before
+    cast.choose_subtitle(cast.film, index=WANTED)
+    assert told()["state"] == "available"       # still on their way
+    assert until(lambda: cast.ready)
+    cast.choose_subtitle(cast.film, index=WANTED)
+    cast.load()
+    assert (told()["state"], told()["showing"]) == ("on", "Closed captions")
+
+
+def test_nobody_says_none_while_the_look_goes_on(cast, monkeypatch):
+    assert until(lambda: cast.subtitle_summary(cast.film) is not None)
+    cast.close_subtitles()
+    go = []
+    monkeypatch.setattr(closed_captions, "found", lambda *_args, **_kw: until(lambda: go) and [])
+    cast.load()
+    assert cast.subtitle_summary(cast.film) is None
+    go.append(True)
+    assert until(lambda: cast.subtitle_summary(cast.film) is not None)
+    assert cast.subtitle_summary(cast.film) == {"state": "none", "count": 0, "unsupported": 0}
+
+
+def test_captions_nothing_here_can_read_are_not_a_choice(cast, monkeypatch):
+    cast.close_subtitles()
+    monkeypatch.setattr(closed_captions, "found", lambda *_args, **_kw: [closed_captions.UNREAD])
+    cast.load()
+    assert until(lambda: cast.subtitle_summary(cast.film) is not None)
+    assert cast.subtitle_summary(cast.film) == {"state": "none", "count": 0, "unsupported": 1}
+
+
 def test_another_choice_meanwhile_is_not_undone_and_a_failure_is_told(cast, monkeypatch):
     assert until(lambda: cast.subtitle_view(cast.film) is not None)
     go = []

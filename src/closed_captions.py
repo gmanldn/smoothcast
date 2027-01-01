@@ -31,13 +31,18 @@ _TIME_BASE = re.compile(r"^#tb 0: (\d+)/(\d+)", re.MULTILINE)
 Run = Callable[[list[str], Path, float], tuple[bytes, bytes]]
 
 
+def possible(codec: str) -> bool:
+    """Whether a picture of this kind can carry captions that are looked for here."""
+    return codec in _UNITS
+
+
 def found(run: Run, film: Path, codec: str, duration: float, folder: Path, *, gently: bool = False) -> list[int]:
     """The services that hold letters in the first minutes, or in the middle, of the film.
 
     *gently* is for a film that is being played, perhaps from a slow disk, and nobody waits for the answer.
     Only ``UNREAD`` when it has nothing but the newer kind of captions (CEA-708), which FFmpeg cannot read.
     """
-    if codec not in _UNITS:
+    if not possible(codec):
         return []
     starts = [0.0, duration / 2] if duration > 4 * _LOOK else [0.0]
     seen: set[int] = set()
