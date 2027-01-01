@@ -341,3 +341,22 @@ def test_another_copy_takes_over_from_a_lost_or_silent_holder(film, how):
         assert served(cluster, spare) > carried + STALL_AT, "the other copy never served the film"
         assert loads(cluster) == 1 and decoder(cluster) == reading, "playback was started again"
         stop(cluster, reading)
+
+
+def test_cast_now_plays_a_film_that_is_being_copied_into_up_next(film):
+    """Pressing it used to answer "Already fetching" and play nothing (#10809)."""
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        room = cluster.nodes[0].client
+        room.device_target(wait=30)
+        key, = {key for _origin, title, key in cluster.shared_items(0) if title == TITLE}
+        assert "Copying" in str(room.queue_edit("queue_add_key", key=key))
+        playing(cluster, cast(cluster))
+        assert loads(cluster) == 1 and len(room.queue_ids()) == 1
+
+        cluster.proxy.release((0, 1))
+        mesh_cluster.wait_for(lambda: list(cluster.nodes[0].sandbox.root.glob("cache/*/house/*.mp4")),
+                              "the copy never finished", 60)
+        for _ in range(8):
+            assert state(cluster)["state"] == "PLAYING"
+        assert loads(cluster) == 1 and len(room.queue_ids()) == 1

@@ -1,0 +1,37 @@
+name: Temporary peer start 10809
+on:
+  push:
+    branches: ["sc/issue-10809-0dd33393fa"]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        part: [tests, daemons]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: |
+          python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' -e '.[dev]'
+          python scripts/ci/ensure_ffmpeg.py
+      - env:
+          SMOOTHCAST_TEST_CONTEXT: "1"
+          PART: ${{ matrix.part }}
+        run: |
+          unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+          rc=0
+          if [ "$PART" = tests ]; then
+            python -m pytest -q -rs tests/test_mesh_cast_routing.py tests/test_portal_remote_copy_status.py tests/test_pending_copies.py tests/test_house_fetch.py tests/test_ring1_queue_actions.py || rc=1
+          else
+            python -m pytest -q -rs -s tests/test_mesh_play_end_to_end.py -k "${ONLY:-cast_now}" || rc=1
+          fi
+          exit $rc
