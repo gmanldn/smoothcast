@@ -7,6 +7,7 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -174,14 +175,14 @@ class StateTests(unittest.TestCase):
 class StartupBehaviourTests(unittest.TestCase):
     """Drive the real start_transcode with a mocked ffmpeg/catt, as the retry test does."""
 
-    def run_start(self, root: Path, waits: list[bool], *, record=False):
+    def run_start(self, root: Path, waits: list[bool], *, record=False, exit_code=None):
         movie = root / "movie.mp4"
         movie.write_bytes(b"x")
         media = streamer.MediaInfo(path=movie, duration=120.0)
         session = streamer.Session()
         session.used_software_fallback = False   # as on a Linux host
         proc = mock.MagicMock(pid=4242)
-        proc.poll.return_value = None
+        proc.poll.return_value = exit_code
         if record:
             hw.record_failure(root / hw.STATE_NAME, KEY)
         with mock.patch.object(streamer, "ROOT", root), \
@@ -244,6 +245,50 @@ class StartupBehaviourTests(unittest.TestCase):
             session, popen, wait, error = self.run_start(root, [False, False])
             self.assertIsNotNone(error)   # the source is the problem
             self.assertFalse((root / hw.STATE_NAME).exists())
+
+    def test_an_encoder_that_stops_by_itself_does_not_blame_the_chip(self):
+        # #10715: an old .avi the chip cannot decode ended the start after 1.7 s, and
+        # hardware was then off for every other film.
+        with tempfile.TemporaryDirectory() as work, \
+             mock.patch.object(streamer.Session, "_end_attempt") as ended:
+            root = Path(work)
+            session, popen, wait, error = self.run_start(root, [False, True], exit_code=218)
+            self.assertIsNone(error)
+            self.assertIn("libx264", popen.call_args_list[1].args[0])
+            self.assertFalse((root / hw.STATE_NAME).exists())
+            outcome, reason = ended.call_args_list[0].args
+            self.assertEqual(outcome, "stalled-retry-software")
+            self.assertIn("stopped with code 218", reason)
+            self.assertNotIn("no media segments within", reason)
+            # A seek is a new session: the same film goes straight to software ...
+            session, popen, wait, error = self.run_start(root, [True])
+            self.assertIn("libx264", popen.call_args_list[0].args[0])
+            self.assertIn("this film", session._hardware_fallback_reason)
+        with tempfile.TemporaryDirectory() as work:   # ... and another film uses the chip
+            session, popen, wait, error = self.run_start(Path(work), [True])
+            self.assertIn("-hwaccel", popen.call_args_list[0].args[0])
+
+    def test_a_film_no_encoder_can_read_is_not_held_against_the_chip(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            session, popen, wait, error = self.run_start(root, [False, False], exit_code=1)
+            self.assertIsNotNone(error)
+            session, popen, wait, error = self.run_start(root, [True])
+            self.assertIn("-hwaccel", popen.call_args_list[0].args[0])
+
+    def test_a_hardware_start_that_works_clears_earlier_failures(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            hw.record_failure(root / hw.STATE_NAME, KEY, now=time.time() - hw.RETRY_AFTER[0] - 5)
+            session, popen, wait, error = self.run_start(root, [True])
+            self.assertIn("-hwaccel", popen.call_args_list[0].args[0])
+            self.assertFalse((root / hw.STATE_NAME).exists())
+
+    def test_a_software_start_keeps_the_record(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            self.run_start(root, [True], record=True)
+            self.assertTrue(hw.is_known_bad(root / hw.STATE_NAME, KEY))
 
     def test_changed_environment_probes_hardware_again(self):
         with tempfile.TemporaryDirectory() as work:
