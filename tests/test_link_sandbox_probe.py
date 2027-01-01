@@ -344,3 +344,52 @@ def test_the_isolation_test_runs_fixed_code_with_plain_data(monkeypatch, tmp_pat
     for data in (json.dumps(hostile), json.dumps({"test": "__import__"}), "print('RAN')"):
         done = subprocess.run([sys.executable, "-I", str(source), data], capture_output=True, text=True, timeout=30)
         assert done.returncode != 0 and "QUALIFY" not in done.stdout and "RAN" not in done.stdout
+
+
+def test_a_tool_one_byte_over_the_limit_is_refused(tmp_path, monkeypatch):
+    assert 110_374_912 < probe.TOOL_LIMIT <= 112 << 20  # FFprobe 9.1 for Windows is the largest
+    tool = tmp_path / "ffprobe"
+    with tool.open("wb") as handle:
+        handle.truncate(probe.TOOL_LIMIT + 1)
+    assert probe._identity(str(tool)) is None
+    monkeypatch.setattr(probe, "TOOL_LIMIT", 64)
+    tool.write_bytes(b"x" * 64)
+    assert probe._identity(str(tool))["size"] == 64
+    tool.write_bytes(b"x" * 65)
+    assert probe._identity(str(tool)) is None
+
+
+def test_a_large_tool_is_hashed_whole_and_again_after_any_change(tmp_path, monkeypatch):
+    import hashlib
+    import os
+    monkeypatch.setattr(probe, "_HASH_EACH_TIME", 1 << 20)
+    tool, data = tmp_path / "ffprobe", bytearray(3 << 20)
+    tool.write_bytes(data)
+    first = probe._identity(str(tool))
+    assert first["sha256"] == hashlib.sha256(data).hexdigest() and probe._identity(str(tool)) == first
+    times = tool.stat()
+    time.sleep(0.05)
+    data[-1] = 1  # the last byte only; the same size and the old time
+    with tool.open("r+b") as handle:
+        handle.seek(-1, 2)
+        handle.write(b"\x01")
+    os.utime(tool, ns=(times.st_atime_ns, times.st_mtime_ns))
+    second = probe._identity(str(tool))
+    assert second["mtime_ns"] == first["mtime_ns"] and second["sha256"] == hashlib.sha256(data).hexdigest()
+
+
+def test_earlier_receipts_stay_valid(tmp_path, monkeypatch):
+    """The larger limit changes no field of a receipt, so nobody has to qualify again."""
+    import hashlib
+    import json
+    monkeypatch.setattr(probe, "cache_path", lambda: tmp_path / "receipt.json")
+
+    def written_before(path):
+        found, data = Path(path).stat(), Path(path).read_bytes()
+        return {"path": str(path), "size": len(data), "mtime_ns": found.st_mtime_ns,
+                "sha256": hashlib.sha256(data).hexdigest()}
+    launcher, tool = script(tmp_path, "exit 0"), script(tmp_path, "exit 0", "yt-dlp")
+    probe.cache_path().write_text(json.dumps({
+        "schema": 3, "launcher": written_before(launcher), "engines": {"yt-dlp": written_before(tool)},
+        "verified": True, "checks": {name: "pass" for name in probe.CHECKS}, "detail": ""}))
+    assert probe.is_verified(launcher, {"yt-dlp": tool})

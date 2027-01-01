@@ -327,6 +327,26 @@ def cache_path() -> Path:
     return paths.config_dir() / "link-qualification.json"
 
 
+# Just above the largest tool a package carries: FFprobe 9.1 for Windows, 110,374,912 bytes.
+TOOL_LIMIT = 112 << 20
+_HASH_EACH_TIME = 16 << 20  # a larger file is hashed again only once the system says it changed
+_hashed: dict[str, tuple[tuple, str]] = {}
+
+
+def _changed_at(handle) -> int:
+    """When the file last changed in any way. Windows keeps that apart: its ctime is the creation."""
+    if os.name != "nt":
+        return os.fstat(handle.fileno()).st_ctime_ns
+    import ctypes
+    import msvcrt
+    times = (ctypes.c_int64 * 5)()  # created, read, written, changed, attributes
+    call = ctypes.WinDLL("kernel32", use_last_error=True).GetFileInformationByHandleEx
+    call.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    if not call(msvcrt.get_osfhandle(handle.fileno()), 0, times, ctypes.sizeof(times)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return times[3]
+
+
 def _identity(launcher: str) -> dict | None:
     # A same-size edit with a preserved mtime must invalidate qualification.
     # Bound the read; a launcher should never require hashing a huge file.
@@ -336,22 +356,34 @@ def _identity(launcher: str) -> dict | None:
         flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
         with os.fdopen(os.open(launcher, flags), "rb") as handle:
             before = os.fstat(handle.fileno())
-            if not stat.S_ISREG(before.st_mode) or before.st_size > 16 << 20:
+            if not stat.S_ISREG(before.st_mode) or before.st_size > TOOL_LIMIT:
                 return None
-            payload = handle.read((16 << 20) + 1)
+            facts = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, _changed_at(handle))
+            kept = _hashed.get(str(launcher))
+            if before.st_size > _HASH_EACH_TIME and kept is not None and kept[0] == facts:
+                length, digest = before.st_size, kept[1]
+            else:
+                length, hasher = 0, hashlib.sha256()
+                while length <= TOOL_LIMIT and (block := handle.read(1 << 20)):
+                    length += len(block)
+                    hasher.update(block)
+                digest = hasher.hexdigest()
             after = os.fstat(handle.fileno())
+            unchanged = facts[-1] == _changed_at(handle)
         current = Path(launcher).stat()
         full = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)  # noqa: E731
         # Path-based stat on Windows can report device/inode differently from an open
         # handle, so against the path compare only what both views agree on there.
         same_path = (full(after) == full(current) if os.name != "nt"
                      else (after.st_size, after.st_mtime_ns) == (current.st_size, current.st_mtime_ns))
-        if len(payload) != before.st_size or full(before) != full(after) or not same_path:
+        if length != before.st_size or full(before) != full(after) or not unchanged or not same_path:
             return None
     except OSError:
         return None
+    if length > _HASH_EACH_TIME:
+        _hashed[str(launcher)] = (facts, digest)
     return {"path": str(launcher), "size": before.st_size, "mtime_ns": before.st_mtime_ns,
-            "sha256": hashlib.sha256(payload).hexdigest()}
+            "sha256": digest}
 
 
 def save(launcher: str, result: Qualification,
