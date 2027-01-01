@@ -824,3 +824,42 @@ def test_sparse_retry_cancellation_does_not_poison_retry_or_write(tmp_path):
         query, cache=cache, lookup=lambda q, c: record | {"description": "Verified description.", "genres": ["Comedy"]},
         cancelled=lambda: stopped[0], network=True)
     assert result["description"] == "Verified description." and result["genres"] == ["Comedy"]
+
+
+def test_search_limit_counts_valid_records_not_corrupt_candidates(tmp_path):
+    path = tmp_path / "metadata.sqlite3"
+    cache = MetadataCache(path, clock=lambda: NOW)
+    assert cache.put_identity(_film(801, "Night Crossing"))
+    assert cache.put_identity(_film(802, "Night Crossing") | {"confidence": 0.93})
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE external_metadata_v2 SET metadata=? WHERE identity_id=?",
+                   ("{invalid", "apple:movie:801"))
+    assert [row["identity_id"] for row in cache.search("night", limit=1)] == ["apple:movie:802"]
+
+
+def test_expired_fts_candidate_does_not_hide_live_description_match(tmp_path):
+    now = [NOW]
+    path = tmp_path / "metadata.sqlite3"
+    cache = MetadataCache(path, clock=lambda: now[0])
+    query = ("film", "Night Crossing", 2024, 0)
+    assert cache.put(query, _film(801, "Night Crossing", description="An alpine lantern."))
+    now[0] += TTL - 10
+    assert cache.put(query, _film(801, "Night Crossing", description=None))
+    assert cache.put_identity(_film(802, "Other Film", description="Another alpine lantern.") |
+                              {"confidence": 0.93})
+    now[0] += 10
+    with sqlite3.connect(path) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='external_metadata_fts'").fetchone():
+            return  # this SQLite build supports only title-prefix search
+    assert [row["identity_id"] for row in cache.search("alpine lantern", limit=1)] == ["apple:movie:802"]
+
+
+def test_non_fts_search_checks_all_tokens_before_applying_limit(tmp_path):
+    path = tmp_path / "metadata.sqlite3"
+    cache = MetadataCache(path, clock=lambda: NOW)
+    assert cache.put_identity(_film(801, "Night Crossing"))
+    assert cache.put_identity(_film(802, "Night Garden") | {"confidence": 0.93})
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TABLE IF EXISTS external_metadata_fts")
+    assert [row["identity_id"] for row in cache.search("night garden", limit=1)] == ["apple:movie:802"]
+    assert cache.search("night impossible") == []
