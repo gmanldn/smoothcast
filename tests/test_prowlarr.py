@@ -317,10 +317,16 @@ def test_a_guest_reply_never_names_the_prowlarr_or_its_sites(app, registry, rig)
 # ---------------------------------------------------------------- the page
 
 def test_every_instruction_is_in_view_and_not_only_in_a_placeholder():
+    """Connecting one elsewhere is one folded part (#10779). Nothing inside it is folded again."""
     import indexers_view
+    import prowlarr_local
     html = indexers_view.SECTION_HTML
-    assert "placeholder=" not in html and "<details" not in html
-    for words in ("Search with Prowlarr", "SmoothCast works without it", "localhost:9696", "192.168.1.20:9696",
+    assert "placeholder=" not in html and html.count("<details") == 1
+    first, elsewhere = html.split("<details", 1)
+    assert "Prowlarr is on another computer, or you use Jackett</summary>" in elsewhere
+    assert 'id="prowlarrStep"' in first and 'id="indexerForm"' in elsewhere and 'id="indexerStatus"' in first
+    assert "SmoothCast works without it" in prowlarr_local._missing().step
+    for words in ("Search with Prowlarr", "192.168.1.20:9696",
                   "open Settings, then General", "a1b2c3d4e5f60718293a4b5c6d7e8f90", "Add another Prowlarr"):
         assert words in html
     assert html.index("Open Prowlarr in your browser") < html.index("Copy the address") < html.index("copy the <strong>API Key") \
