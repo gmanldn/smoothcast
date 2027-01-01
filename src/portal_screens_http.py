@@ -66,12 +66,14 @@ def attach(server) -> None:
     server.tv_apps = None       # set by tv_apps.attach, which only runs when the host switched it on
     server.songs = None         # made by _songs on first use
     server.preparer = None      # made by portal_screen_preparation on first use
+    server.sung = None          # karaoke_ready.Ready, once a song was prepared here
     server.media_paths = _PathCache(clock=server.clock)
     server.local_renditions = portal_local_preview_http.Renditions()
     server.local_progressive = portal_local_preview_http.Progressive()
-    if (paths.data_dir() / "karaoke" / "jobs.json").is_file():  # songs a restart interrupted
+    made = paths.data_dir() / "karaoke"
+    if (made / "jobs.json").is_file() or (made / "ready.json").is_file():
         import portal_screen_preparation
-        portal_screen_preparation.resume(server, _songs)
+        portal_screen_preparation.resume(server, _songs, going_on=(made / "jobs.json").is_file())
 
 
 def route(handler, method: str, path: str) -> bool:

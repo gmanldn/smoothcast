@@ -113,7 +113,7 @@ class Songs:
             document, words = in_the_house(media, recording)
         if document is not None:
             delay = self.profiles.delay(recording, document)
-            if isinstance(kept.get("melody"), dict):
+            if isinstance(kept.get("melody"), dict) and kept["melody"].get("by") == karaoke_document.MELODY:
                 document = {**document, "reference": kept["melody"]}  # the sung notes, for the pitch lane
             return {"state": "candidate", "source": document["source"], "document": document,
                     "revision": karaoke_profiles.revision(document), "delay": delay,

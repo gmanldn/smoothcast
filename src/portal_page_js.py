@@ -297,7 +297,7 @@ function enterRoom(d){
   $("login").hidden=true;
   void syncRemoteWakeLock();
   void restoreUpload();
-  window.scExpectLiveTone?.(d.room?.can_rename===true);
+  window.scExpectLiveTone?.(d.room?.can_rename===true);window.scSongHost?.(d.room?.can_rename===true);
   // The cached card can hydrate Live, but holds no Queue or other pane data.
   const anchor=location.hash.slice(1);
   const liveRoute=!anchor||anchor==="roomTop"||$(anchor)?.closest("#homePanel");
@@ -1047,7 +1047,7 @@ function renderQueue(items,revision=queueRevision){
   const playbackState=queue.dataset?.playbackState||"";
   const delivery=queue.dataset?.deliveryNote||"";
   const key=queueLimit+"|"+playingIndex+"|"+playbackState+delivery+JSON.stringify(rows.map(item=>[
-    item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,item.transfer_receipt,item.channel,item.thumbnail,
+    item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,item.transfer_receipt,item.channel,item.thumbnail,item.singing,
   ]));
   if(key===queueRenderKey){announceQueueMove();return}
   const focused=document.activeElement;
@@ -1140,7 +1140,7 @@ function renderQueue(items,revision=queueRevision){
     }
     set(li.children[0].children[1],"textContent",[item.channel,item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
       item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
-      item.contributor?"Added by "+item.contributor:"",
+      item.singing?"Ready for karaoke":"",item.contributor?"Added by "+item.contributor:"",
       {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player"}[item.source_kind]||"",index===playingIndex?delivery:""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
     const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
@@ -1200,7 +1200,7 @@ function renderQueue(items,revision=queueRevision){
       words.addEventListener("click",()=>window.scTranscript?.(id,li.children[0].children[0].textContent));
       line.append(words);li.children[2].append(line);
     }
-    if(li._words)attr(li._words,"aria-label","Transcript of "+itemTitle);
+    if(li._words){attr(li._words,"aria-label","Transcript of "+itemTitle);window.scSong?.(li,id,itemTitle)}
     // Playback and preparation state are visible in the bar, not a reason to pin the inspector open.
     li.dataset.expanded="false";
     set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");

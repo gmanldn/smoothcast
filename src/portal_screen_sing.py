@@ -164,7 +164,7 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
   const mic=$("singMic"),status=$("singStatus"),lane=$("singLane"),nowText=$("singNow");
   if(!mic||!lane||!lane.getContext)return;
   const CLICKS=[.3,1,1.8,2.45,3.25],KEEP="sc_sing";
-  let run=null,own=singOwn(),asking=0,song=null,melody=null,rows=[],marks=null,rowsKey="",trace=[],key=0,before=null,entries=[],quietSince=0;
+  let run=null,own=singOwn(),asking=0,song=null,melody=null,rows=[],marks=null,rowsKey="",trace=[],key=0,before=null,entries=[],quietSince=0,unclear=false;
   let kept={};try{kept=JSON.parse(store.get(KEEP))||{}}catch(_){}
   const keep=change=>{kept={...kept,...change};store.set(KEEP,JSON.stringify(kept))};
   const say=text=>{status.textContent=text;status.hidden=!text};
@@ -323,7 +323,8 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
   function sync(){
     const now=globalThis.scSinging?.()||{lines:[],delay:0,melody:null};
     if(song!==current){if(song&&marks&&run)card();song=current;melody=null;marks=null;trace=[];rowsKey="";before=null;entries=[];own=singOwn()}
-    if(now.melody!==melody){melody=now.melody;marks=melody?new Int8Array(melody.hz.length).fill(-1):null;rowsKey=""}
+    const notes=now.melody?.unfit?null:now.melody;unclear=now.melody?.unfit===true;
+    if(notes!==melody){melody=notes;marks=melody?new Int8Array(melody.hz.length).fill(-1):null;rowsKey=""}
     if(melody&&(rowsKey!==String(now.delay)||rows.of!==now.lines)){rowsKey=String(now.delay);rows=singLines(now.lines,now.delay,melody);rows.of=now.lines}
     $("singScore").hidden=!marks||!marks.some(mark=>mark>=0);
     lane.hidden=!run||!melody;nowText.hidden=!run;document.documentElement.toggleAttribute("data-sc-lane",!lane.hidden);
@@ -345,13 +346,13 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
     const played=run.played.reduce((most,one)=>Math.abs(one[0]-(wall-late))<.09?Math.max(most,one[1]):most,0);
     // The middle of what was just heard belongs to this moment of the song.
     const sung=at-rate*(late+samples.length/2/context.sampleRate),step=melody?Math.round(sung/melody.hop):-1;
-    if(melody&&moving&&step>=0&&!melody.hz.slice(Math.max(0,step-20),step+21).some(hz=>hz>0))run.leak.learn(level,played);
+    if(melody&&moving&&step>=0&&!melody.hz.slice(Math.max(0,step-20),step+21).some(hz=>hz!==0))run.leak.learn(level,played);
     const only=moving&&run.leak.only(level,played),unsure=moving&&played>.002&&run.leak.share()===null;
     const hz=only?0:karaokeVoice(samples,context.sampleRate,Math.max(SING_SMALLEST,run.noise*1.8))?.hz||0;
     if(moving&&!unsure&&marks&&step>=0&&step<marks.length)judge(step,hz,wall,rate);else before=null;
     const want=melody&&step>=0?singWanted(melody,step,hz,shift()):0;
     trace.push({t:sung,hz,want});while(trace.length>400||trace[0].t<sung-12||trace[0].t>sung+1)trace.shift();
-    if(wall-run.shown>.16){run.shown=wall;describe(hz,want,only,moving,unsure)}
+    if(wall-run.shown>.16){run.shown=wall;describe(hz,want,only,moving,unsure,melody?.hz[step]<0)}
   }
   // The song's own key moves the melody; the singer's choice moves only what is wanted from the singer.
   const songKey=()=>globalThis.scSongKey||0,shift=()=>key+songKey();
@@ -374,12 +375,13 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
     }
   }
   function tell(text){if(nowText.textContent!==text)nowText.textContent=text}
-  function describe(hz,want,only,moving,unsure){
+  function describe(hz,want,only,moving,unsure,vague){
     const note=hz?karaokePitchNote(hz):null,name=note?note.note:"";
     if(only&&want)return tell("Mic on · only the loudspeaker is heard");
     if(unsure&&want)return tell("Listening to the room · the score starts after the next music without singing");
     if(!note)return tell(want?"Mic on · no clear note":"Mic on");
-    if(!melody)return tell(name+" · "+singNoteWords(note.cents)+" · no melody for this song, so no score");
+    if(!melody)return tell(name+" · "+singNoteWords(note.cents)+(unclear?" · the notes of this song are not clear enough, so no score":" · no melody for this song, so no score"));
+    if(vague&&moving)return tell(name+" · the notes of this line are not clear, so it is not judged");
     if(!moving||!want)return tell(name+(moving?" · music":" · "+singNoteWords(note.cents)));
     const cents=singCents(hz,want);
     tell(name+" · "+(Math.abs(cents)<=300?singNoteWords(cents):cents>0?"too high ↑":"too low ↓"));
@@ -444,7 +446,7 @@ function singNoteWords(cents){return Math.abs(cents)<=25?"in tune":Math.abs(Math
     $("singCardText").textContent=(now.percent?"of the points for singing in tune, in any octave."+rhythm():"The microphone heard no singing in tune.")+
       (Math.abs(off)>25?" On held notes you were about "+Math.abs(off)+" cents too "+(off>0?"high.":"low.")+(Math.abs(off)>80?" If you sing in another key, set it under Karaoke….":""):"");
     $("singCardLines").textContent=(2*judged.length<now.lines.length?"Only "+judged.length+" of "+now.lines.length+" lines were judged, so this is not a score for the whole song.":
-      "Lines judged: "+judged.length+" of "+now.lines.length+".")+(best.percent?" Best line, "+best.percent+" %: “"+best.text+"”":"");
+      "Lines judged: "+judged.length+" of "+now.lines.length+".")+(melody?.unsure?" Left out because their notes are not clear in this recording: "+melody.unsure+".":"")+(best.percent?" Best line, "+best.percent+" %: “"+best.text+"”":"");
     $("singCard").hidden=false;
   }
 

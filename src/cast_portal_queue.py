@@ -219,6 +219,7 @@ class PortalQueueController:
         display_names = getattr(w, "_portal_queue_display_names", {})
         provenance = getattr(w, "_portal_queue_provenance", {})
         rows = []
+        sung = getattr(getattr(getattr(w, "_portal", None), "server", None), "sung", None)
         cache = getattr(w, "_media_cache", {})
         # Send the complete authoritative order; the browser limits DOM rows.
         visible = list(w.queue)
@@ -273,6 +274,7 @@ class PortalQueueController:
                 # Up Next crawl (#423): state ready/indexing/waiting/failed plus
                 # duration/start/end and scrub-still progress; absent when idle.
                 **({"crawl": crawl} if crawl else {}),
+                **({"singing": True} if sung and path in sung else {}),  # prepared for karaoke
                 **provenance.get(path, {}),
             })
         w._portal_observe_queue()

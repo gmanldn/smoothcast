@@ -41,10 +41,13 @@ FAKE = r"""(()=>{
 SUNG = [(3, 6), (7, 10), (13, 17)]
 
 
-def document(melody=True):
+def document(melody=True, **unclear):
     lines = [{"t": start, "end": end, "text": f"Line {n}", "words": []} for n, (start, end) in enumerate(SUNG, 1)]
     hz = [220.0 if any(a <= k * .02 < b for a, b in SUNG) else 0 for k in range(1000)]
-    return {"source": "aligned", "kind": "line", "lines": lines, **({"reference": {"hop": .02, "hz": hz}} if melody else {})}
+    if unclear:  # the second line, or the whole song
+        hz = [-1 if hz[k] and (6 < k * .02 < 11 or unclear.get("unfit")) else hz[k] for k in range(1000)]
+    return {"source": "aligned", "kind": "line", "lines": lines,
+            **({"reference": {"hop": .02, "hz": hz, **unclear}} if melody else {})}
 
 
 @pytest.fixture(scope="module")
@@ -66,12 +69,12 @@ def screen(tmp_path, film):
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.add_init_script(FAKE)
             page.add_init_script(f"fake.lines={json.dumps(SUNG)}")
-            page.melody = True
+            page.melody, page.unclear = True, {}
 
             def lyrics(route):
                 item, seq = (route.request.url.split(name + "=")[1].split("&")[0] for name in ("item", "play_seq"))
                 route.fulfill(json={"ok": True, "item": item, "play_seq": int(seq), "state": "candidate", "source": "aligned",
-                                    "document": document(page.melody), "revision": "r", "delay": 0})
+                                    "document": document(page.melody, **page.unclear), "revision": "r", "delay": 0})
 
             page.route("**/lyrics?*", lyrics)
 
@@ -251,6 +254,30 @@ def test_without_a_melody_there_is_a_tuner_and_no_score(screen):
     screen.locator("#singNow", has_text="no melody for this song, so no score").wait_for()
     assert not screen.locator("#singLane").is_visible()
     assert not screen.locator("#singScore").is_visible()
+    assert screen.evaluate("scSingReport()") == {"lines": [], "percent": None}
+
+
+def test_a_line_with_unclear_notes_is_left_out_and_the_page_says_so(screen):
+    screen.unclear = {"unsure": 1}
+    screen.sing()
+    screen.mic_on()
+    screen.played(0, 7.5)
+    screen.locator("#singNow", has_text="the notes of this line are not clear, so it is not judged").wait_for()
+    screen.wait_for_function("()=>video.currentTime>17.6")
+    scores = [line["percent"] for line in screen.evaluate("scSingReport().lines")]
+    assert scores[0] >= 90 and scores[1] is None and scores[2] >= 90  # the singer there was not taken for the loudspeaker
+    screen.locator("#singScore").click()
+    assert ("Lines judged: 2 of 3. Left out because their notes are not clear in this recording: 1."
+            in screen.locator("#singCardLines").inner_text())
+
+
+def test_a_song_with_mostly_unclear_notes_gets_no_score_and_a_reason(screen):
+    screen.unclear = {"unsure": 2, "unfit": True}
+    screen.sing()
+    screen.mic_on()
+    screen.played(.5, 4)
+    screen.locator("#singNow", has_text="the notes of this song are not clear enough, so no score").wait_for()
+    assert not screen.locator("#singLane").is_visible() and not screen.locator("#singScore").is_visible()
     assert screen.evaluate("scSingReport()") == {"lines": [], "percent": None}
 
 

@@ -3,12 +3,17 @@
 Also answers a screen's ``music``: its loaded song without the voice."""
 from __future__ import annotations
 
+from pathlib import Path
 import threading
 from urllib.parse import parse_qs, urlsplit
 
+import karaoke_ready
+import media_names
+import paths
 import portal_media
 import portal_screen_media
 import portal_screens
+from queue_metadata import portal_queue_id
 import task_runtime
 
 HOST_ONLY = "Only the SmoothCast computer can prepare songs"
@@ -23,12 +28,17 @@ def preparer(server, songs):
     with _making:
         if server.preparer is None:
             import karaoke_prepare
-            server.preparer = karaoke_prepare.Preparer(songs, closing=server.stopping)
+            server.preparer = karaoke_prepare.Preparer(songs, closing=server.stopping, ready=server.sung,
+                                                       changed=lambda: server.after_command and server.after_command())
+            server.sung = server.preparer.sung
         return server.preparer
 
 
-def resume(server, songs) -> None:
-    """Go on, in the background, with the songs a restart interrupted."""
+def resume(server, songs, *, going_on: bool) -> None:
+    """What a restart left: the queue knows which songs are ready; an interrupted one goes on, in the background."""
+    server.sung = karaoke_ready.Ready(paths.data_dir() / "karaoke")
+    if not going_on:
+        return
     runtime = task_runtime.shared()
     runtime.spawn_daemon("karaoke-resume", runtime.scope(), lambda _scope: preparer(server, songs(server)),
                          thread_name="sc-karaoke-resume")
@@ -53,8 +63,8 @@ def respond(handler, method: str, *, songs, key, rows, resolve) -> None:
     if method == "POST" and not host:
         raise portal_screens.ScreenError(403, HOST_ONLY)
     body = handler._body() if method == "POST" else {}
-    item = (body.get("item") if method == "POST" else
-            next(iter(parse_qs(urlsplit(handler.path).query, max_num_fields=4).get("item", [])), None))
+    asked = parse_qs(urlsplit(handler.path).query, max_num_fields=4)
+    item = body.get("item") if method == "POST" else next(iter(asked.get("item", [])), None)
 
     def path(row: str) -> str:
         return resolve(handler, row, allow_cached=False, cache_result=False)["path"]
@@ -63,14 +73,27 @@ def respond(handler, method: str, *, songs, key, rows, resolve) -> None:
     owner = preparer(server, songs(server))
     if method == "POST":
         op = body.get("op")
+        if op == "news":
+            handler._send(200, {"ok": True, "news": [{"id": portal_queue_id(song), "title": _title(song)}
+                                                   for song in owner.sung.tell()]})
+            return
         apply(owner, op, media, songs_waiting(rows(handler), path) if op == "start_queue" else [])
+    if "queue" in asked and host:
+        handler._send(200, {"ok": True, "can_control": True, **owner.view(), "news": owner.sung.waiting(),
+                            "songs": {portal_queue_id(song): now for song, now in owner.overview().items()}})
+        return
     handler._send(200, {"ok": True, "can_control": host, **owner.view(media)})
+
+
+def _title(media: str) -> str:
+    return media_names.clean_title(Path(media).name) or Path(media).stem
 
 
 def apply(owner, op: object, media: str | None, waiting: list[str]) -> None:
     """One order from the host; ``waiting`` are the songs of the room's queue, resolved by the host."""
     if op == "install":
-        owner.install()
+        if owner.install() and media:
+            owner.start([media])  # the song it was asked for
     elif op == "cancel" and media:
         owner.cancel(media)
     elif op == "cancel_all":

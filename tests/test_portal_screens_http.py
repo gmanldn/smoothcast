@@ -274,8 +274,8 @@ def test_a_room_that_starts_goes_on_with_unfinished_songs_by_itself(tmp_path, mo
     made = threading.Event()
 
     class Owner:
-        def __init__(self, songs, *, closing):
-            self.closing = closing
+        def __init__(self, songs, *, closing, ready, changed):
+            self.closing, self.sung = closing, ready
             made.set()
 
     monkeypatch.setattr(karaoke_prepare, "Preparer", Owner)

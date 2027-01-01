@@ -66,6 +66,31 @@ def test_a_persons_own_word_times_stay_when_the_voice_agrees():
     assert document["source"] == "aligned" and said["shift"] == -3.05
 
 
+def _melody(*agreeing):
+    """Four seconds of one note per line, of which the given share is confirmed by the second way."""
+    same = [int(at < share * 200) for share in agreeing for at in range(200)]
+    return {"by": "rmvpe", "hop": 0.02, "hz": [220.0] * len(same), "same": same}
+
+
+def _sung(count):
+    return [{"t": 0.1 + 4 * n, "text": f"line {n}"} for n in range(count)]
+
+
+def test_a_line_whose_notes_are_doubtful_is_not_judged():
+    fit = karaoke_check.judge_by(_melody(1, 0.4, 0.5), _sung(3))
+    assert fit["hz"] == [220.0] * 200 + [-1] * 200 + [220.0] * 200
+    assert fit["unsure"] == 1 and "unfit" not in fit and "same" not in fit
+    loose = [{"t": 0.0, "end": 4.0, "text": "somewhere here", "loose": True}, *_sung(1)]
+    assert karaoke_check.judge_by(_melody(0, 0), loose)["unsure"] == 1  # only the line with a time
+    short = {**_melody(0), "hz": [220.0] * 19 + [0.0] * 181}
+    assert karaoke_check.judge_by(short, _sung(1))["unsure"] == 0  # too little melody to judge anyway
+
+
+def test_a_song_with_mostly_doubtful_lines_gets_no_score_at_all():
+    assert karaoke_check.judge_by(_melody(0, 0, 1), _sung(3))["unfit"] is True
+    assert "unfit" not in karaoke_check.judge_by(_melody(0, 1), _sung(2))
+
+
 class _Child:
     """Stands in for the model process: does its work only when the test lets it."""
 
@@ -97,18 +122,18 @@ class _Room:
     def __init__(self, tmp_path) -> None:
         self.folder, self.models = tmp_path / "karaoke", tmp_path / "models"
         self.models.mkdir()
-        (self.models / "ready").write_text("1")
+        (self.models / "ready").write_text(karaoke_prepare.MODELS)
         self.children, self.orders, self.let = [], [], threading.Event()
-        self.result = {"melody": {"hop": 0.02, "hz": [220.0], "sure": [0.9]}, "placed": _placed(-1, -1, -1)}
-        self.closing, self.free = threading.Event(), 8 << 30
+        self.result = {"melody": {"by": "rmvpe", "hop": 0.02, "hz": [220.0], "same": [1]}, "placed": _placed(-1, -1, -1)}
+        self.closing, self.free, self.total = threading.Event(), 8 << 30, 16 << 30
         self.songs = portal_screen_lyrics.Songs(karaoke_profiles.Profiles(lambda: self.folder))
 
-    def start(self):
+    def start(self, **given):
         self.closing = threading.Event()
         return karaoke_prepare.Preparer(
             self.songs, folder=lambda: self.folder, models=lambda: self.models,
             popen=lambda command, **given: _Child(self, command, **given), present=lambda: True,
-            can_install=lambda: True, free_bytes=lambda: self.free, ffmpeg=lambda: "ffmpeg", closing=self.closing)
+            can_install=lambda: True, free_bytes=lambda: self.free, total_bytes=lambda: self.total, ffmpeg=lambda: "ffmpeg", closing=self.closing, **given)
 
 
 def _until(check, seconds=10.0):
@@ -154,6 +179,83 @@ def test_a_prepared_song_is_used_at_once_and_after_a_restart(room, tmp_path):
         room.songs = portal_screen_lyrics.Songs(karaoke_profiles.Profiles(lambda: room.folder))
     assert not list((room.folder / "work").iterdir())
     assert not (room.folder / "jobs.json").exists()  # nothing to go on with at the next start
+
+
+def test_what_an_older_version_installed_and_measured_is_not_relied_on(room, tmp_path):
+    (room.models / "ready").write_text("1\n")  # the models of before the pitch model was one of them
+    assert room.start().view()["state"] == "missing"
+    song = _song(tmp_path)
+    recording = room.songs.recording(song)
+    document = karaoke_check.settle(recording, _placed(-1, -1, -1), None, True)[0]
+    room.songs.profiles.save(recording, document=document, melody={"hop": 0.02, "hz": [220.0], "sure": [0.9]})
+    shown = room.songs.lyrics(song)["document"]
+    assert shown["lines"] and "reference" not in shown
+
+
+def test_the_host_is_told_once_that_a_song_is_ready_also_after_a_restart(room, tmp_path):
+    owner, song, odd = room.start(), _song(tmp_path), _song(tmp_path, "odd.mp3")
+    room.let.set()
+    owner.start([song])
+    _until(lambda: _state(owner, song) == "done")
+    room.result = {**room.result, "placed": _placed(-6, -6, -6)}
+    owner.start([odd])
+    _until(lambda: _state(owner, odd) == "done")
+    assert song in owner.sung and odd not in owner.sung
+    later = room.start().sung
+    assert song in later and later.waiting() == 1
+    assert later.tell() == [song] and later.tell() == [] and later.waiting() == 0
+    assert room.start().sung.tell() == []
+
+
+def test_a_song_asked_for_with_the_download_waits_for_it_and_ends_when_it_fails(room, tmp_path):
+    (room.models / "ready").unlink()
+    owner, song, hold = room.start(), _song(tmp_path), threading.Event()
+
+    def download(*_command, **_given):
+        hold.wait(10)
+        raise OSError("offline")
+
+    owner._run = download
+    assert owner.start([song]) != ""  # not without the download
+    assert owner.install() and owner.start([song]) == ""
+    assert owner.overview() == {song: {"state": "waiting", "ahead": 0}}
+    hold.set()
+    _until(lambda: _state(owner, song) == "failed")
+    assert owner.view(song)["song"]["problem"] == karaoke_prepare.INSTALL_FAILED and not room.children
+
+
+def _with_gigabytes(room, total, free):
+    room.total, room.free = int(total * 2**30), int(free * 2**30)
+    return room.start()
+
+
+def test_a_computer_that_can_never_hold_the_models_is_told_so_beforehand(room, tmp_path):
+    owner, song = _with_gigabytes(room, 1.9, 1.5), _song(tmp_path)
+    assert owner.view()["state"] == "unavailable" and owner.view()["error"].startswith("This computer has 1.9 GB of memory in all.")
+    assert owner.start([song]) == owner.view()["error"]
+    (room.models / "ready").unlink()
+    assert not owner.install()  # nor is anything downloaded in vain
+    assert not room.children
+
+
+def test_a_small_computer_prepares_songs_whose_words_are_known(room, tmp_path):
+    owner = _with_gigabytes(room, 3, 1.5)
+    known, unknown = _song(tmp_path), _song(tmp_path, "two.mp3", words="")
+    room.let.set()
+    assert owner.start([unknown, known]) == ""
+    _until(lambda: _state(owner, known) == "done")
+    said = owner.view(unknown)["song"]
+    assert said["state"] == "failed" and said["problem"].endswith(karaoke_prepare.BY_EAR) and len(room.children) == 1
+
+
+def test_memory_that_does_not_come_ends_the_wait_with_a_reason(room, tmp_path, monkeypatch):
+    monkeypatch.setattr(karaoke_prepare, "WAIT_FOR_TURN", 0.01)
+    monkeypatch.setattr(karaoke_prepare, "WAIT_FOR_MEMORY", 0.1)
+    owner, song = _with_gigabytes(room, 3.8, 1.2), _song(tmp_path)  # 4 GB, and a browser is open
+    owner.start([song])
+    _until(lambda: _state(owner, song) == "failed")
+    assert "needs 1.4 GB of free memory and this computer has 1.2 GB free. Close other programs" in owner.view(song)["song"]["problem"]
+    assert not room.children and not karaoke_prepare.heavy_model.holder()
 
 
 def test_an_interrupted_song_goes_on_after_a_restart_and_a_cancelled_one_does_not(room, tmp_path):
