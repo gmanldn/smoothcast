@@ -308,6 +308,35 @@ console.log(JSON.stringify({goesOn,gaveUp,ended:[loads.at(-1),reports.at(-1).sta
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_a_film_played_as_it_is_waits_for_its_server_only_once_it_has_played():
+    import json
+
+    harness = _player() + r"""
+api=async(method,path,body)=>{reports.push(body);return body.state==="error"&&body.tries?{ok:true,again:21}:{ok:true,lost:"GONE"}};
+video.load=function(){this.currentTime=0;this.error=null;this.ended=false;loads.push(this.src)};
+const refused=()=>{video.error={code:4};emit("error");emit("pause")};
+const direct=seq=>apply({kind:"play",seq,item:String(seq),url:"/file?item="+seq,fallback:"/play?item="+seq,start:0,route:{mode:"direct"}});
+(async()=>{
+direct(1);refused();refused();await drain();                            // the server was off from the start
+const off=[loads.slice(),banners.at(-1)];
+loads.length=0;direct(2);video.currentTime=30;refused();refused();await drain();
+const waits=[banners.at(-1),state()];refused();advance(20000);
+const early=loads.length;advance(1000);
+const again=loads.slice();
+refused();await drain();                                                // still away
+console.log(JSON.stringify({off,waits,early,again,end:[banners.at(-1),state(),loads.length]}));
+})().catch(err=>{console.error(err);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["off"] == [["/file?item=1", "/play?item=1&start=0"], "GONE"]
+    assert data["waits"] == ["Waiting for the rest of this film…", "buffering"]
+    assert data["early"] == 3 and data["again"] == ["/file?item=2"] + ["/play?item=2&start=30"] * 3
+    assert data["end"] == ["GONE", "error", 4]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
 def test_screen_reports_coalesce_preserve_end_and_drop_the_old_registration():
     import json
     from portal_screens import ScreenRegistry
@@ -328,6 +357,7 @@ const textNode={textContent:"TV"};
 function $(id){return textNode}
 function state(){return status}
 function position(){return point}
+function canTry(){return false}
 function relogin(){throw Error("unexpected re-login")}
 async function api(method,path,body){
   if(path==="/api/screens")return {screen:{id:"new",seq:0,play_seq:0,name:"TV"}};

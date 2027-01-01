@@ -123,11 +123,11 @@ class Screen:
         self.seq = order["seq"]
         return order
 
-    def says(self, state, position=0.0, after=2.0):
+    def says(self, state, position=0.0, after=2.0, **more):
         self.room.now += after
         self.room.ask(f"/api/screens/{self.id}/report", {
             "state": state, "position": position, "duration": LENGTH, "volume": 50, "play_seq": self.seq,
-            "ack": self.seq}, self.who)
+            "ack": self.seq, **more}, self.who)
         self.told = json.loads(self.room.sent[-1])
         return next(row for row in self.room.ask("/api/screens")[1]["screens"] if row["id"] == self.id)
 
@@ -569,6 +569,19 @@ def test_a_conversion_whose_server_is_lost_does_not_look_finished(room, fake, se
     assert converted() in (502, 503)
     assert "media server stopped answering" in screen.says("error", 4)["error"]
     assert (screen.told["again"], screen.told["lost"]) == (0, server_film_play.LOST)
+
+
+def test_a_film_played_as_it_is_goes_on_by_conversion_when_its_server_comes_back(room, fake, server, monkeypatch):
+    monkeypatch.setattr(server_film_play, "READ", 0.3)
+    item, screen = room.add(server, fake), room.screen()
+    screen.order("play", item=item, follow=True)
+    screen.says("playing", 100)
+    fake.switch(on=False)
+    assert room.get(f"/api/media/{item}?mode=transcode&start=100", Cookie=screen.who[0])[0].status == 503
+    shown = screen.says("error", 100, tries=True)           # the page has played it and can still try
+    assert (screen.told["again"], screen.told["lost"], shown["state"]) == (media_servers.REST + 1, "", "buffering")
+    shown = screen.says("error", 100, tries=False)
+    assert (screen.told["again"], screen.told["lost"], shown["error"]) == (0, server_film_play.LOST, server_film_play.LOST)
 
 
 def test_a_film_that_is_really_a_playlist_leads_ffmpeg_nowhere(room, fake, server):

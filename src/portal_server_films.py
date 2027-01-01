@@ -27,7 +27,7 @@ def here(handler) -> Any:
 
 
 def of_server(handler, path: str, what: str) -> float:
-    """``begin`` or ``length`` of a film on the home's media server; 0 for a file of this computer."""
+    """``begin``, ``length`` or ``away`` of a film on the home's media server; 0 for a file of this computer."""
     return getattr(here(handler), what)(path) if server_films.parts(path) else 0.0
 
 
