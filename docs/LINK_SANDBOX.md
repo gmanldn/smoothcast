@@ -200,6 +200,9 @@ no setup. Each run gets:
 - a named pipe as its only way out. The launcher answers it with the policy of
   `src/link_egress.py`, and only for processes of this job.
 
+The first setup gives the worker, and the ordinary users of this computer, permission to read the
+app's folder. That permission stays until SmoothCast is removed.
+
 It runs only the package's own `yt-dlp.exe` and `ffprobe.exe`. FFmpeg and QuickJS run as children of
 `yt-dlp`, so inside the same container. The app stops a job that fills the disk, as on Linux. Each
 program sees the system's own read-only folders and settings, like any program on Windows.

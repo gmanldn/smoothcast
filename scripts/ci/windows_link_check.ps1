@@ -9,7 +9,9 @@ $password = ConvertTo-SecureString ([guid]::NewGuid().ToString() + 'aA1!') -AsPl
 New-LocalUser $name -Password $password | Out-Null
 Add-LocalGroupMember -SID S-1-5-32-545 -Member $name
 New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress $public -PrefixLength 32 -PolicyStore ActiveStore | Out-Null
-$lan = (Get-NetIPConfiguration | Where-Object IPv4DefaultGateway | Select-Object -First 1).IPv4Address.IPAddress
+# Not Get-NetIPConfiguration: it fails on a machine whose connection has two adapters.
+$route = Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+$lan = (Get-NetIPAddress -InterfaceIndex $route.ifIndex -AddressFamily IPv4 | Select-Object -First 1).IPAddress
 Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`n$public open.sc-fixture.test`n$public mixed.sc-fixture.test`n$lan mixed.sc-fixture.test`n$lan private.sc-fixture.test"
 Clear-DnsClientCache
 New-NetFirewallRule -DisplayName sc-fixture -Direction Inbound -Action Allow -Profile Any | Out-Null

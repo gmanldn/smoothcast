@@ -57,17 +57,12 @@ def test_leaked_child_process_is_cleaned_up_after_detection(tmp_path):
         tmp_path, f'for arg; do last="$arg"; done; printf %s "$last" > "{spec}"; exec "$@"'))
     assert result.checks["process_tree_terminated"] == "FAIL"
     mine = f"time.sleep(60)  # {json.loads(spec.read_text())['tag']}".encode()
-
-    def left():
-        return [p for p in Path("/proc").iterdir() if p.name.isdigit()
-                and mine in _cmdline(p)
-                and b"python" in _cmdline(p).split(b"\0")[0]]
-
-    # nothing the probe spawned survives the qualifier; a killed process may need a moment to go
-    until = time.monotonic() + 5
-    while left() and time.monotonic() < until:
-        time.sleep(0.02)
-    assert not left()
+    time.sleep(0.1)
+    # nothing the probe spawned survives the qualifier
+    left = [p for p in Path("/proc").iterdir() if p.name.isdigit()
+            and mine in _cmdline(p)
+            and b"python" in _cmdline(p).split(b"\0")[0]]
+    assert not left
 
 
 def _cmdline(path):
@@ -373,9 +368,15 @@ def test_a_large_tool_is_hashed_whole_and_again_after_any_change(tmp_path, monke
     first = probe._identity(str(tool))
     assert first["sha256"] == hashlib.sha256(data).hexdigest() and probe._identity(str(tool)) == first
     times = tool.stat()
+
+    def changed():
+        with tool.open("rb") as handle:
+            return probe._changed_at(handle)
+
+    before = changed()
     data[-1] = 1  # the last byte only; the same size and the old time
     until = time.monotonic() + 5
-    while tool.stat().st_ctime_ns == times.st_ctime_ns and time.monotonic() < until:  # a coarse clock
+    while changed() == before and time.monotonic() < until:  # a coarse clock
         with tool.open("r+b") as handle:
             handle.seek(-1, 2)
             handle.write(b"\x01")
