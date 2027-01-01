@@ -51,7 +51,7 @@ jobs:
           set -euo pipefail
           {
             grep -lE 'linkPlatformGap|linkSystemGap|linkWorkerExplanation|portal_link_youtube|settings_catalog|YOUTUBE_OFF|link_acquisition|build_debian_deb|deb_link_worker' tests/test_*.py
-            ls tests/test_*youtube*.py tests/test_*link*.py tests/test_*frozen*.py tests/test_*packag*.py tests/test_*workflow*.py tests/test_ci_*.py tests/test_actions_sha_pinning.py tests/test_gtk_free_build_contract.py
+            ls tests/test_*youtube*.py tests/test_*link*.py tests/test_*frozen*.py tests/test_*packag*.py tests/test_*workflow*.py tests/test_ci_*.py tests/test_actions_sha_pinning.py tests/test_*_build_contract.py
           } | sort -u > related-tests.txt
           wc -l < related-tests.txt
           xargs python -m pytest -q -n 4 --tb=short < related-tests.txt
