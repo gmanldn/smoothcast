@@ -182,3 +182,34 @@ def test_losing_the_only_holder_stops_with_a_plain_message(film):
         lost(cluster, time.monotonic())
         released(cluster, reading)
         assert loads(cluster) == 1
+
+
+def test_a_jump_and_another_film_start_at_full_speed_and_leave_nothing_behind(film):
+    """A jump starts the encoder again at the new place; the next film replaces it (#10756)."""
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        room = cluster.nodes[0].client
+        playing(cluster, cast(cluster))
+        first = decoder(cluster)
+
+        before, jumped = len(segments(cluster)), time.monotonic()
+        room.action("seek", value=60)
+        mesh_cluster.wait_for(lambda: loads(cluster) == 2 and len(segments(cluster)) > before, "the jump never played", 30)
+        print(f"first segment {segments(cluster)[before][0] - jumped:.2f} s after a jump")
+        second = decoder(cluster)
+        argv = Path(f"/proc/{second[0]}/cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+        assert float(argv[argv.index("-ss") + 1]) == pytest.approx(60, abs=1)
+        assert "-readrate_initial_burst" in argv
+        assert second[0] != first[0] and not Path(f"/proc/{first[0]}").exists()
+        mesh_cluster.wait_for(lambda: state(cluster)["state"] == "PLAYING" and state(cluster)["position"] >= 60,
+                              "the place was lost", 20)
+
+        own = cluster.nodes[0].sandbox.media / "Own Film.mp4"
+        mesh_cluster.shutil.copy(film, own)
+        assert cluster.cast(0, own)["ok"]
+        mesh_cluster.wait_for(lambda: loads(cluster) == 3, "the next film never reached the TV", 30)
+        mesh_cluster.wait_for(lambda: not Path(f"/proc/{second[0]}").exists(), "the old encoder stayed", 15)
+        for _pid, url in (first, second):
+            assert relay_status(url) == 404, "the relay still serves the film"
+        cluster.nodes[0].client.action("stop")
+        mesh_cluster.wait_for(lambda: state(cluster)["state"] == "IDLE", "Stop left the room playing", 15)
