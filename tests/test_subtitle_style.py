@@ -171,7 +171,7 @@ class StartTranscodeTests(unittest.TestCase):
     def test_the_second_start_passes_on_every_setting(self):
         """A new option of ``start_transcode`` must not be forgotten in its own retry."""
         second = mock.Mock()
-        settings = {"device_ip": "192.168.1.42", "speed": 1.25, "rotation": 90, "audio_gain_db": 2.0,
+        settings = {"device_ip": "192.168.1.42", "speed": 1.25, "rotation": 180, "audio_gain_db": 2.0,
                     "subtitle_delay_ms": 250, "audio_delay_ms": 50}
         self.run_start("large", embedded=2, waits=(False,), second=second, **settings)
         second.assert_called_once()
