@@ -25,7 +25,7 @@ def run(command, *, cwd=None, env=None, check=True):
 
 
 @pytest.fixture
-def signed_repo(tmp_path):
+def signed_repo(tmp_path, short_ipc_path):
     control = tmp_path / "payload/DEBIAN"
     control.mkdir(parents=True)
     (control / "control").write_text(
@@ -38,7 +38,7 @@ def signed_repo(tmp_path):
     repo = tmp_path / "repo"
     release = stage(package, repo, version="2.8.0", digest=sha256(package),
                     suite="test", now=datetime.now(timezone.utc))
-    home = tmp_path / "gnupg"
+    home = short_ipc_path / "gnupg"  # gpg-agent listens under it, and a socket path has a length limit
     home.mkdir(mode=0o700)
     gpg = ["gpg", "--homedir", str(home), "--batch", "--no-tty"]
     key = "SmoothCast test <fixture@example.invalid>"
