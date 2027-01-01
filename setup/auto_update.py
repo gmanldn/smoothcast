@@ -1346,6 +1346,19 @@ def release_unused_service_bounce(stage_root: Path, tip: str) -> None:
         receipt.unlink(missing_ok=True)
 
 
+def claimed_restart(since: float) -> str | None:
+    """The update a daemon started at *since* or later left for, or None (#10731).
+
+    Explains an exit in the log only; it authorises nothing."""
+    try:
+        claim = _read_json_object(service_stage_root() / "service-bounce.json") or {}
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return None
+    commit, at = claim.get("commit"), claim.get("at")
+    known = isinstance(commit, str) and _SHA.fullmatch(commit) and type(at) is int and int(since) <= at <= time.time()
+    return commit if known else None
+
+
 PREPARED_RECEIPT = "service-prepared.json"
 
 
