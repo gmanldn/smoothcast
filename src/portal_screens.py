@@ -589,7 +589,7 @@ class ScreenRegistry:
                 item: str = "", title: str = "", duration: float = 0.0,
                 suffix: str = "", value: object = None,
                 follow: bool = False, start: float = 0.0,
-                expected_play_seq: int | None = None, guest: bool = False, media: str = "") -> dict:
+                expected_play_seq: int | None = None, guest: bool = False, media: str = "", sung: bool = False) -> dict:
         """Issue one fenced order to a screen; identical retries are idempotent."""
         if action not in ACTIONS:
             raise ScreenError(400, "Unsupported screen action")
@@ -640,6 +640,8 @@ class ScreenRegistry:
                              # container but cannot decode its codecs.
                              fallback=convert if route.mode == "direct" else "",
                              follow=bool(follow))
+                if sung:  # its words are ready: the screen shows them unasked
+                    order["sung"] = True
             elif action == "seek":
                 position = _number(value)
                 if position is None:
