@@ -365,8 +365,11 @@ Next; acquisition does not bypass DRM or access controls. Acquire only media
 you are entitled to download.
 
 A `.torrent` file (up to 2 MiB) chosen or dropped in the existing file picker,
-or a magnet dropped or pasted onto the page, fills the add-link box; nothing
-downloads until the existing add button is pressed. The file is reduced to its
+or a magnet dropped onto the page, is added to Up Next in one step. So is a
+YouTube or magnet link pasted anywhere on the page, including the Live, Queue and
+Find boxes, with the same checks as the add-link box. Other text fields keep what
+is pasted into them, and the clipboard is never read except on a paste. If the
+link cannot be added it stays in the box with the reason. The file is reduced to its
 bare v1 infohash, so its trackers and webseeds are never used and metadata is
 fetched again exactly as for a pasted magnet.
 

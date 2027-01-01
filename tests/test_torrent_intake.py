@@ -117,17 +117,19 @@ def test_mutated_torrent_files_only_raise_linkerror():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
-def test_only_dropped_links_and_pasted_magnets_outside_fields_are_staged():
+def test_a_pasted_link_or_dropped_magnet_is_added_in_one_step_and_other_fields_keep_theirs():
     html = portal._HTML
-    script = html[html.index("function magnetFromText("):html.index("async function checkUnjoinedBuild(")]
+    script = js_slice.functions(html, "classifyLink") + html[html.index("function magnetFromText("):html.index("async function checkUnjoinedBuild(")]
     harness = """
 const assert=require("node:assert/strict");
-let submitted=0;const feedback={};
+globalThis.Event??=class{constructor(type){this.type=type}};
+let submitted=0,live=0;const feedback={};
 const elements={linkInput:{value:"",dispatchEvent(){},scrollIntoView(){}},linkSubmit:{disabled:true,focus(){}},
   linkForm:{requestSubmit(button){assert.equal(button,elements.linkSubmit);submitted++}},
-  linkAvailability:{textContent:"Worker setup required."}};
+  linkAvailability:{textContent:"Worker setup required."},
+  liveLinkInput:{value:"",dispatchEvent(){}},liveLinkForm:{requestSubmit(){live++}},findInput:{value:"open film"}};
 const $=id=>elements[id];
-let csrf="s",stalePage=false;const on={};
+let csrf="s",stalePage=false,linkPosting=false;const on={};
 const showError=(id,text)=>{feedback[id]=text},openLinkAcquisition=()=>{};
 const location={hash:"#linkAcquisition"},addEventListener=()=>{};
 const post=()=>assert.fail("no torrent file here"),sendLink=()=>assert.fail("no torrent file here"),fileUnits=()=>"",endQuickCastFlow=()=>{};
@@ -160,7 +162,27 @@ assert.equal(submitted,1);
 assert.deepEqual(run("paste",{"text/plain":magnet+"&tr="+"x".repeat(1600)},box),[magnet,true]);
 assert.equal(submitted,2);
 assert.deepEqual(run("paste",{"text/plain":magnet},body),[magnet,true]);
-assert.equal(submitted,2); // unrelated panes stage, never auto-submit
+assert.equal(submitted,3); // owner, 1 January 2027: one step everywhere
+assert.deepEqual(run("drop",{"text/uri-list":magnet},body),[magnet,true]);
+assert.equal(submitted,4);
+const video="https://youtu.be/dQw4w9WgXcQ",find=$("findInput"),liveBox=$("liveLinkInput");
+find.closest=()=>find;liveBox.closest=()=>liveBox;
+assert.deepEqual(run("paste",{"text/plain":" "+video+"\\n"},body),[video,true]);
+assert.deepEqual(run("paste",{"text/plain":video},find),[video,true]);
+assert.equal(submitted,6);assert.equal(find.value,"open film"); // the search is left alone
+assert.deepEqual(run("paste",{"text/plain":magnet+"&tr="+"x".repeat(1600)},liveBox),["",true]);
+assert.equal(liveBox.value,magnet);assert.equal(live,1);assert.equal(submitted,6);
+// Ordinary text, a link inside a sentence, and any other field are ordinary pastes.
+for(const text of ["Open film 2021","see "+magnet,"see "+video,"https://example.org/"])
+  assert.deepEqual(run("paste",{"text/plain":text},body),["",false]);
+assert.deepEqual(run("paste",{"text/plain":video},field),["",false]);
+linkPosting=true; // the link being sent must not be replaced: its reply clears the box
+assert.deepEqual(run("paste",{"text/plain":magnet},body),["",true]);
+assert.match(feedback.linkFeedback,/Still sending the last link/);
+linkPosting=false;$("linkSubmit").disabled=true; // downloads switched off: kept, with the reason
+assert.deepEqual(run("paste",{"text/plain":video},body),[video,true]);
+assert.match(feedback.linkFeedback,/Link kept here. Worker setup required/);
+assert.equal(submitted,6);$("linkSubmit").disabled=false;submitted=2;
 csrf="";
 assert.deepEqual(run("paste",{"text/plain":magnet},box),["",false]);
 assert.equal(submitted,2);

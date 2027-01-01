@@ -4260,12 +4260,17 @@ $("cancelUpload").addEventListener("click",async()=>{
   finally{finishUpload()}
 });
 // #9125: a picked/dropped .torrent uses the same admission route as a pasted magnet.
-// Magnets pasted or dropped outside the dedicated Queue field remain staged for review.
+// Owner, 1 January 2027 (#10581): pasting a link anywhere adds it in one step; dropping a magnet does too.
 function magnetFromText(text){
   const match=/^magnet:\?([^#\s]+)$/i.exec(String(text||"").trim());
   if(!match)return null;
   const xt=new URLSearchParams(match[1]).getAll("xt");
   return xt.length===1&&/^urn:btih:(?:[0-9a-f]{40}|[a-z2-7]{32})$/i.test(xt[0])?"magnet:?xt="+xt[0]:null;
+}
+// The one supported link in a paste, as it should be sent; null for ordinary text.
+function linkFromPaste(text){
+  const url=String(text||"").trim();
+  return magnetFromText(url)||(classifyLink(url).kind==="youtube"?url:null);
 }
 // Panes switch on the hash, so act only once the box's pane is on screen.
 function revealLinkBox(then){
@@ -4283,6 +4288,20 @@ function stageMagnet(url,message){
     input.scrollIntoView({block:"nearest"});
     if(!button.disabled)button.focus({preventScroll:true});
   });
+}
+// Uses the link form's own checks. Where it cannot submit, the link stays in the box with the reason.
+function addPageLink(url){
+  if(linkPosting){  // never replace the link being sent: its reply clears the box
+    revealLinkBox(()=>{});showError("linkFeedback","Still sending the last link. Paste or drop this one again in a moment.");
+    return;
+  }
+  stageMagnet(url,"");
+  submitLinkBox();
+}
+function submitLinkBox(){
+  const button=$("linkSubmit");
+  if(!button.disabled)$("linkForm").requestSubmit(button); // existing readiness, idempotency and server checks
+  else showError("linkFeedback","Link kept here. "+($("linkAvailability")?.textContent||"Downloads are not ready."));
 }
 async function stageTorrentFiles(files){
   const session=csrf,accepted=[];
@@ -4341,25 +4360,16 @@ function magnetIntakeAllowed(event){
   return !!csrf&&!stalePage&&!event.defaultPrevented&&!event.target?.closest?.("input,textarea,[contenteditable]");
 }
 document.addEventListener("paste",event=>{
-  const url=magnetFromText(event.clipboardData?.getData("text/plain"));
-  if(!url)return;
-  // Pasting into the dedicated queue link field is an explicit add action.
-  // Canonicalise before the browser truncates a long magnet's tracker list.
-  if(event.target===$("linkInput")){
-    const input=$("linkInput"),button=$("linkSubmit");
-    if(!csrf||stalePage||event.defaultPrevented||input.disabled)return;
-    event.preventDefault();
-    input.value=url;input.dispatchEvent(new Event("input"));
-    if(!button.disabled){
-      $("linkForm").requestSubmit(button); // existing readiness, idempotency and server checks
-    }else{
-      showError("linkFeedback","Magnet kept here. "+($("linkAvailability")?.textContent||"Downloads are not ready."));
-    }
-    return;
-  }
-  if(!magnetIntakeAllowed(event))return;
-  event.preventDefault();
-  stageMagnet(url,"Magnet recognised. Choose Add torrent media to Up Next.");
+  const url=linkFromPaste(event.clipboardData?.getData("text/plain"));
+  if(!url||!csrf||stalePage||event.defaultPrevented)return;
+  const field=event.target,box=field===$("linkInput"),live=field===$("liveLinkInput");
+  // Link and Find boxes add at once. Any other text field (a name, a setting) keeps what is pasted into it.
+  if(!box&&!live&&field!==$("findInput")&&!magnetIntakeAllowed(event))return;
+  if(box&&field.disabled)return;
+  event.preventDefault();   // also keeps a long magnet's tracker list from being cut short
+  if(!box&&!live){addPageLink(url);return}
+  field.value=url;field.dispatchEvent(new Event("input"));
+  if(live)$("liveLinkForm").requestSubmit();else submitLinkBox();
 });
 // Only text/uri-list: the queue's own reorder drag carries plain text. A dragged
 // file may carry a uri-list too, and stays with the file drop handlers.
@@ -4376,7 +4386,7 @@ window.addEventListener("drop",event=>{
   const url=magnetFromText(event.dataTransfer.getData("text/uri-list").split(/\r?\n/).find(line=>line&&line[0]!=="#"));
   if(!url)return;
   event.preventDefault();
-  stageMagnet(url,"Magnet recognised. Choose Add torrent media to Up Next.");
+  addPageLink(url);
 });
 async function checkUnjoinedBuild(){
   // A tab may already have lost its session before the update completed.
