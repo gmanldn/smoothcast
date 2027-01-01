@@ -708,3 +708,81 @@ def test_cancelled_near_tail_source_never_requests_browser_bytes(tmp_path, chang
     source.index = object()
     with pytest.raises(Cancelled):
         source.read(80, 8, wait=0)
+
+
+@pytest.mark.parametrize("changed", [False, True])
+@pytest.mark.parametrize("mode", ["closed", "timeout", "not_serving"])
+def test_index_read_hands_off_to_completed_upload(tmp_path, changed, mode):
+    from growing_http import PartialFile
+    from growing_file import Cancelled, Stalled
+
+    data = bytes(range(100))
+    path = tmp_path / "handoff.partial"
+    path.write_bytes(data[:4])
+    state = {"received": 4}
+    condition = threading.Condition() if changed else None
+    source = PartialFile(path, len(data), lambda: (state["received"], time.time()), changed=condition)
+    source.index_bounds = (80, 92)
+
+    def finish():
+        path.write_bytes(data)
+        state["received"] = len(data)
+
+    class Index:
+        def is_serving(self):
+            return True
+
+        def serving(self):
+            if mode == "not_serving":
+                finish()
+                return False
+            return True
+
+        def read(self, pos, n, **kwargs):
+            assert (pos, n) == (80, 12)
+            finish()
+            raise Cancelled() if mode == "closed" else Stalled()
+
+    source.index = Index()
+    assert source.read(80, 100, wait=0) == data[80:92]
+    assert source.complete()
+    assert source.read(92, 8, wait=0) == data[92:]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+@pytest.mark.parametrize("mode", ["incomplete", "cancelled", "superseded"])
+def test_index_read_does_not_mask_source_failure(tmp_path, changed, mode):
+    from growing_http import PartialFile
+    from growing_file import Cancelled, Stalled, Superseded
+
+    data = bytes(range(100))
+    path = tmp_path / "failed.partial"
+    path.write_bytes(data[:4])
+    state = {"received": 4, "cancelled": False}
+    condition = threading.Condition() if changed else None
+    source = PartialFile(path, len(data), lambda: (state["received"], time.time()),
+                         lambda: state["cancelled"], changed=condition)
+    source.index_bounds = (80, 92)
+
+    class Index:
+        def is_serving(self):
+            return True
+
+        def serving(self):
+            return True
+
+        def read(self, pos, n, **kwargs):
+            if mode != "incomplete":
+                path.write_bytes(data)
+                state["received"] = len(data)
+            if mode == "cancelled":
+                state["cancelled"] = True
+                raise Cancelled()
+            if mode == "superseded":
+                raise Superseded()
+            raise Stalled()
+
+    source.index = Index()
+    expected = {"incomplete": Stalled, "cancelled": Cancelled, "superseded": Superseded}[mode]
+    with pytest.raises(expected):
+        source.read(80, 12, wait=0)
