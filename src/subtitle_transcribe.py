@@ -324,7 +324,7 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
                                      condition_on_previous_text=False, word_timestamps=True)
             segments, info = hear(language=ear.language)
             if (spoken := ear.piece(info, full=wanted >= CHUNK)) != info.language:
-                segments, info = hear(language=spoken)  # so far its language was guessed and no word was read
+                began, (segments, info) = time.monotonic(), hear(language=spoken)  # no word of it was read yet
             for cue in cues(segments, at, info.language, functools.partial(voice_of, voices, samples)):
                 if cue["confidence"] >= surest:
                     emit(cue=cue)
@@ -405,7 +405,7 @@ def main(argv: list[str]) -> int:
         sound = int(argv[5]) if len(argv) > 5 else 0
         run(model, source, float(start), ffmpeg, positions, speaker_voices.open_voices(folder),
             # Nobody waits for a film in the queue, so it is read well however long that takes.
-            None if chosen == folder or nobody_waits else functools.partial(load_model, choose(folder) if larger else folder), sound, argv[7] or None if len(argv) > 7 else None, **sure, **({"joined": True} if argv[8:] else {}))
+            None if chosen == folder or nobody_waits else functools.partial(load_model, choose(folder) if larger else folder), sound, spoken_language.told(argv[7:]), **sure, **({"joined": True} if argv[8:] else {}))
         return 0
     except Exception as exc:  # noqa: BLE001 - the parent reads an exit status and logs stderr
         traceback.print_exc()

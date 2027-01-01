@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 import portal_transcript_view
+import spoken_language
 import subtitle_asr
 import subtitle_transcribe
 import transcript_track
@@ -68,12 +69,14 @@ def test_a_reader_taken_now_for_one_and_now_for_another_language_is_read_as_the_
     heard = [{"tl": 0.55, "en": 0.43}, {"en": 0.55, "tl": 0.44}, {"en": 0.76, "tl": 0.22}, {"tl": 0.68, "en": 0.31}]
     film = Film(monkeypatch, capsys, lambda _at: "en", lambda at: heard[int(at // 20)], pieces=4)
     assert sorted(set(film.lines)) == [(40, "en"), (60, "en")]
-    assert film.read == [(0, None), (20, None), (20, "tl"), (40, None), (60, None), (60, "en")]
+    assert film.read[:5] == [(0, None), (20, None), (20, "tl"), (40, None), (60, None)] and film.read[5] == (60, "en")
 
 
 def test_music_before_the_first_word_does_not_decide(monkeypatch, capsys):
     film = Film(monkeypatch, capsys, lambda _at: "de", lambda at: ("en", 0.95) if at < 100 else ("de", 0.95), music=100.0)
-    assert film.fixed == ["de"]
+    assert film.fixed == ["de"] and len(film.read) == 12  # nor is it read twice
+    film = Film(monkeypatch, capsys, lambda _at: "en", lambda at: ("cy", 0.95) if at < 20 else ("en", 0.8), chosen="?cy", music=80.0)
+    assert film.fixed == ["cy", "en"]
 
 
 def test_a_sure_piece_decides_at_once(monkeypatch, capsys):
@@ -83,7 +86,7 @@ def test_a_sure_piece_decides_at_once(monkeypatch, capsys):
 
 def test_the_short_piece_read_first_does_not_decide(monkeypatch, capsys):
     film = Film(monkeypatch, capsys, lambda _at: "en", lambda at: ("tl", 0.97) if at < 10 else ("en", 0.97), short=10.0)
-    assert film.read[:3] == [(0, None), (10, None), (30, "en")] and film.fixed == ["en"]
+    assert film.read[:4] == [(0, None), (10, None), (0, "en"), (30, "en")] and film.fixed == ["en"]
 
 
 @pytest.mark.parametrize("nonsense", [0, 200])  # nothing at all, or lines too unsure to be shown
@@ -97,13 +100,42 @@ def test_a_wrong_choice_is_found_out_and_what_it_lost_is_read_again(monkeypatch,
     assert film.heard == 12 * SPEECH  # speech is counted once
 
 
-def test_a_film_that_changes_its_language_does_not_go_to_and_fro(monkeypatch, capsys):
+OTHERS = {f"l{n}": 0.0005 for n in range(97)}  # the model always names a hundred languages
+
+
+def test_a_scene_in_another_language_is_read_and_the_rest_of_the_film_is_not_lost(monkeypatch, capsys):
+    def spoken(at):
+        return "fr" if 180 <= at < 280 else "en"
+    film = Film(monkeypatch, capsys, spoken, lambda at: {spoken(at): 0.95, **OTHERS}, pieces=40)
+    assert film.fixed == ["en", "fr", "en"]
+    assert sorted(set(film.lines)) == [(at, spoken(at)) for at in range(0, 800, 20)]
+    assert film.heard == 40 * SPEECH
+
+
+def test_a_film_of_two_languages_changes_ever_more_rarely(monkeypatch, capsys):
     def turns(at):
         return "en" if at // 80 % 2 == 0 else "de"
-    film = Film(monkeypatch, capsys, turns, lambda at: (turns(at), 0.95), pieces=40)
-    assert film.fixed == ["en", "de"]  # once; a language given up is not taken again
-    film = Film(monkeypatch, capsys, turns, lambda at: (turns(at), 0.95), pieces=40, nonsense=200)
-    assert film.fixed == ["en"] and film.read.count((240, "en")) == 1
+    film = Film(monkeypatch, capsys, turns, lambda at: {turns(at): 0.95, **OTHERS}, pieces=360)  # two hours
+    assert set(film.fixed) == {"en", "de"} and len(film.fixed) <= 8 and film.heard == 360 * SPEECH
+    film = Film(monkeypatch, capsys, turns, lambda at: {turns(at): 0.95, **OTHERS}, pieces=40, nonsense=200)
+    assert film.fixed == ["en"] and len(film.read) == 40  # something comes of it: left alone
+
+
+def test_a_piece_that_gave_nothing_while_undecided_is_read_again_once_it_is_decided(monkeypatch, capsys):
+    """A real reader: 16 seconds were lost in the language that led at that moment."""
+    heard = [{"tl": 0.55, "en": 0.43}, {"tl": 0.50, "en": 0.49}, {"en": 0.97}, {"en": 0.97}]
+    film = Film(monkeypatch, capsys, lambda _at: "en", lambda at: heard[int(at // 20)], pieces=4)
+    assert film.fixed == ["en"] and sorted(set(film.lines)) == [(at, "en") for at in (0, 20, 40, 60)]
+    assert film.heard == 4 * SPEECH
+
+
+@pytest.mark.parametrize("words, chosen, after", [
+    (["cy"], True, "cy"), (["cy", "chosen"], True, "cy"), (["cy", "joined"], False, "en"), (["", "joined"], False, "en"), ([""], False, "en")])
+def test_after_a_restart_only_a_chosen_language_is_beyond_doubt(monkeypatch, capsys, words, chosen, after):
+    told = spoken_language.told(words)
+    film = Film(monkeypatch, capsys, lambda _at: "en", lambda _at: ("en", 0.95), chosen=told)
+    assert film.read[0][1] == (words[0] or None) and film.fixed[-1] == after
+    assert spoken_language.told([]) is None and (len(film.read) == 12 and not film.lines) is chosen
 
 
 def test_a_film_of_which_little_is_clear_is_looked_at_again_ever_more_rarely(monkeypatch, capsys):
@@ -111,7 +143,7 @@ def test_a_film_of_which_little_is_clear_is_looked_at_again_ever_more_rarely(mon
     assert film.fixed == ["en"]  # and nothing better was found
     looked = [at for at, language in film.read if language is None]
     assert len({at for at, _language in film.read}) == 180 and 6 <= len(looked) <= 20
-    assert len(film.read) - 180 <= len(looked)  # at most one more reading for each piece looked at
+    assert len(film.read) - 180 <= 2 * len(looked)  # one in the language that led, one in the old one again
 
 
 def test_what_somebody_chose_stays(monkeypatch, capsys):

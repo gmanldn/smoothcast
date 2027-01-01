@@ -167,6 +167,20 @@ def test_reading_goes_on_where_it_was_after_a_restart(room, home):
     assert texts(home)[0]["joined"] == 20.0
 
 
+def test_a_language_somebody_chose_is_still_theirs_after_a_restart(room, home):
+    film = room.films[0]
+    room.reader.keep(room.films)
+    room.reader.start(film, None, "cy")
+    settle(lambda: room.children)
+    room.children[0].say(cue={"start": 1.0, "end": 3.0, "text": "before", "language": "cy"}, done=20.0, heard=9.0)
+    settle(lambda: texts(home) and texts(home)[0]["reached"] == 20.0)
+    room.again()
+    room.reader.restore(room.films)
+    room.reader.keep(room.films)
+    settle(lambda: room.children)
+    assert room.children[0].command[8:] == ["19", "cy", "chosen"]
+
+
 def test_with_the_setting_off_it_starts_again_from_the_beginning(room, home):
     room.on = False
     a, b, c = room.films

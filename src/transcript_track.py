@@ -20,9 +20,6 @@ import spoken_language
 import subtitle_lines
 
 NO_LINES = 60.0  # seconds with hardly a line before a chosen language is doubted
-# Characters for each second of speech; a Chinese or Japanese one says more and counts twice. 120 readings in the
-# right language, with the three models, had 4.2 or more for each second of the whole recording. Of fourteen in a
-# wrong one, with the standard model, twelve had fewer than 3.
 LINE = 42       # characters of a subtitle line; the usual measure for Latin writing
 WIDE_LINE = 18  # of one written without spaces between words, whose characters are twice as wide
 

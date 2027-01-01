@@ -12,8 +12,12 @@ import subtitle_asr
 
 PLENTY = 10.0  # seconds of speech that say as much about the language as a whole piece
 LEAD = 0.8     # the chances of the pieces heard so far are added up; the first language this far ahead is fixed
-HARDLY = 3.0   # characters for each second of speech; fewer and it is hardly the right language (see transcript_track)
+# Characters for each second of speech; a Chinese or Japanese one says more and counts twice. 120 readings in the
+# right language, with the three models, had 4.2 or more for each second of the whole recording. Of fourteen in a
+# wrong one, with the standard model, twelve had fewer than 3.
+HARDLY = 3.0
 ENOUGH = 30.0  # seconds of speech before that is asked
+HEARD = "?"    # before a language that was recognised, when a reading goes on after a restart
 LOOKS = 3      # pieces to look at again before the old choice stays
 
 
@@ -22,34 +26,45 @@ def characters(text: str) -> int:
     return sum(2 if ord(char) >= 0x2E80 else 1 for char in text)
 
 
-class Ear:
-    """``language`` is what the next piece is read as; None lets the model say. One somebody chose is never doubted here."""
+def told(words: list[str]) -> str | None:
+    """From the end of the reader's command: the language, and for a film gone on with who it is from."""
+    return (HEARD if words[1:] == ["joined"] else "") + words[0] if words and words[0] else None
 
-    def __init__(self, chosen: str | None) -> None:
-        self.language, self._chosen = chosen, chosen is not None
+
+class Ear:
+    """``language`` is what the next piece is read as; None lets the model say. One somebody chose is never doubted here,
+    one marked with ``HEARD`` is where an earlier reading of the same film had got to."""
+
+    def __init__(self, language: str | None) -> None:
+        self._chosen = bool(language) and not language.startswith(HEARD)
+        self.language = (language or "").removeprefix(HEARD) or None
+        self._open = self.language is None  # not fixed when the last piece was done
         self._chances: dict[str, float] = {}
         self._before = ""  # what it was read as until it was looked at again
-        self._gone: set[str] = set()  # given up, and never taken again: so a film does not change to and fro
         self._looks, self._enough = 0, ENOUGH
-        self.speech, self._said = 0.0, 0  # of the piece being read
-        self._forget()
+        self.speech, self._said, self._tongue = 0.0, 0, ""  # of the piece being read
+        self._empty: list[tuple[str, float, float, float]] = []  # (read as, from, to, speech) of pieces without a line
+        self._forget(0)
 
-    def _forget(self) -> None:
+    def _forget(self, empty: int) -> None:
+        """Judge anew; the last ``empty`` pieces may be the beginning of a scene in another language."""
         self._all_speech = self._all_said = 0.0  # of the pieces judged together
-        self._empty: list[tuple[float, float, float]] = []  # (from, to, speech) of those that gave no line
+        self._empty = self._empty[len(self._empty) - empty:]
+        self._last_empty = empty
 
     def piece(self, info: Any, full: bool) -> str:
         """The language to read this piece in; only a ``full`` one holds enough speech to go by."""
         self.speech, self._said = float(getattr(info, "duration_after_vad", 0.0)), 0
-        if self.language is not None or not full:
-            return self.language or info.language
+        self._tongue = self.language or (self._likeliest(info) if full else info.language)
+        return self._tongue
+
+    def _likeliest(self, info: Any) -> str:
         weight = min(1.0, self.speech / PLENTY) if hasattr(info, "duration_after_vad") else 1.0  # music has a guess too
         for language, chance in getattr(info, "all_language_probs", None) or [(info.language, info.language_probability)]:
-            if language not in self._gone:
-                self._chances[language] = self._chances.get(language, 0.0) + weight * chance
-        best, *others = sorted(self._chances, key=lambda language: -self._chances[language]) or [info.language]
-        self._looks -= 1
-        if self._chances.get(best, 0.0) - (self._chances[others[0]] if others else 0.0) >= LEAD:
+            self._chances[language] = self._chances.get(language, 0.0) + weight * chance
+        best, *others = sorted(self._chances, key=lambda language: -self._chances[language])
+        self._looks -= bool(weight)  # nothing was heard: look at the next one
+        if self._chances[best] - (self._chances[others[0]] if others else 0.0) >= LEAD:
             self.language = best
         elif self._before and not self._looks:
             self.language = best = self._before
@@ -62,27 +77,30 @@ class Ear:
             self._said += characters(cue["text"])
 
     def read(self, start: float, end: float) -> list[list[float]]:
-        """The piece is done. Returns the empty ones to be read again, now that the language is another; their
-        speech is taken off ``speech``, so that it is counted once."""
+        """The piece is done. Once a language is fixed, returns the pieces that gave nothing in another one, to be read
+        again; their speech is taken off ``speech``, so that it is counted once."""
         if self._chosen:
             return []
-        if self._before and self.language:  # it was looked at again
-            again, other = self._empty, self.language != self._before
-            self._enough = ENOUGH if other else 2 * self._enough
-            if other:
-                self._gone.add(self._before)
-            self._before = ""
-            self._forget()
-            if not other:
-                return []
-            self.speech -= sum(speech for _from, _to, speech in again)
-            return [[first, last] for first, last, _speech in again]
+        again: list[tuple[str, float, float, float]] = []
+        if self._open and self.language:
+            self._open = False
+            again = [row for row in self._empty if row[0] != self.language]
+            self._empty = [row for row in self._empty if row[0] == self.language]
+            self._last_empty = min(self._last_empty, len(self._empty))
+            self._all_speech -= sum(row[3] for row in again)
+            if self._before:  # twice as much speech before the next look, so a film of two languages does not flicker
+                self._before, self._enough = "", 2 * self._enough
+                self._forget(0)
         self._all_speech, self._all_said = self._all_speech + self.speech, self._all_said + self._said
-        if not self._said:
-            self._empty.append((start, end, self.speech))
+        if self._said:
+            self._last_empty = 0
+        elif self.speech:  # not music or silence
+            self._empty.append((self._tongue, start, end, self.speech))
+            self._last_empty += 1
         if self.language and self._all_speech >= self._enough:
             if self._all_said < HARDLY * self._all_speech:
-                self._before, self.language, self._looks = self.language, None, LOOKS
+                self._before, self.language, self._open, self._looks = self.language, None, True, LOOKS
             else:
-                self._forget()
-        return []
+                self._forget(self._last_empty)
+        self.speech -= sum(row[3] for row in again)
+        return [[row[1], row[2]] for row in again]
