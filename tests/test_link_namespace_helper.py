@@ -57,9 +57,11 @@ def run(binary, *args, env=None, **kwargs):
                           stdin=subprocess.DEVNULL, timeout=30, check=False, **kwargs)
 
 
-def refused(done, reason):
-    assert done.returncode == 2 and not done.stdout
-    assert done.stderr == f"link-namespace: refused: {reason}\n"
+def refusal(done):
+    """The reason given by a clean refusal; anything else comes back whole, so the test shows it."""
+    prefix = "link-namespace: refused: "
+    clean = done.returncode == 2 and not done.stdout and done.stderr.startswith(prefix)
+    return done.stderr[len(prefix):-1] if clean and done.stderr.endswith("\n") else done
 
 
 def namespaces_work():
@@ -78,13 +80,13 @@ def namespaces_work():
     (("http", "/tmp/usr/bin/curl"), "unknown tool"),
 ])
 def test_only_the_two_modes_and_listed_tools_are_accepted(shipped, args, reason):
-    refused(run(shipped, *args), reason)
+    assert refusal(run(shipped, *args)) == reason
 
 
 def test_without_its_installed_rights_it_does_nothing(shipped):
     """The same state a traced start or no_new_privs leaves it in."""
     for mode in ("http", "peer"):
-        refused(run(shipped, mode, TOOL, "--version"), "not started with the installed file's own rights")
+        assert refusal(run(shipped, mode, TOOL, "--version")) == "not started with the installed file's own rights"
 
 
 def test_a_closed_standard_stream_is_refused(shipped):
@@ -98,7 +100,7 @@ def test_root_and_callers_in_another_namespace_are_refused(staged):
                             ([f"--map-user={os.getuid()}"], "already inside another namespace")):
         done = subprocess.run(["unshare", "--user", *options, str(binary), "peer", TOOL],
                               capture_output=True, text=True, timeout=30, check=False)
-        refused(done, reason)
+        assert refusal(done) == reason
 
 
 @pytest.mark.skipif(not namespaces_work(), reason="this computer allows no user namespace")
@@ -132,7 +134,7 @@ def test_the_launcher_gets_one_mapped_user_and_nothing_from_the_caller(staged, t
     ("getresuid", "root was not given up"), ("execve", "cannot start the launcher"),
 ])
 def test_a_failed_step_never_reaches_the_launcher(staged, fault, reason):
-    refused(run(staged[0], "peer", TOOL, env={"FAULT": fault}), reason)
+    assert refusal(run(staged[0], "peer", TOOL, env={"FAULT": fault})) == reason
 
 
 @pytest.mark.skipif(not namespaces_work(), reason="this computer allows no user namespace")
@@ -160,7 +162,7 @@ def test_replaced_linked_or_writable_program_files_are_refused(staged, tmp_path,
         script.unlink()
     else:
         env["STRANGER"] = str(script)  # this account's, not root's
-    refused(run(binary, "peer", TOOL, env=env), "a program file is not protected")
+    assert refusal(run(binary, "peer", TOOL, env=env)) == "a program file is not protected"
 
 
 def test_the_source_has_no_shell_and_gives_up_root_before_reading_accounts():

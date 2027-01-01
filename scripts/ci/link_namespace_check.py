@@ -38,9 +38,9 @@ ATTACKS = ("installed_as_reviewed", "limit_is_on", "unlisted_calls_refused", "ho
            "inherited_files_closed", "changed_files_refused", "traced_start_refused", "no_new_privs_refused",
            "root_and_nested_callers_refused", "namespace_cannot_be_joined_or_traced", "tool_has_no_capabilities",
            "killed_launcher_leaves_nothing", "failed_drop_never_starts_launcher", "limit_is_still_on")
-# Each fault, and whether the helper is still root when it happens.
+# The caller's group is never changed, so a setresgid that lies has nothing to get wrong: tested apart.
 FAULTS = ("close_range", "sigprocmask", "pipe2", "fork", "unshare", "unshare-lie", "setgroups", "uid_map", "gid_map",
-          "waitpid", "setresgid", "setresgid-lie", "setresuid", "setresuid-lie", "getresuid", "execve")
+          "waitpid", "setresgid", "setresuid", "setresuid-lie", "getresuid", "execve")
 CAPABILITIES = """import ctypes, json, os, socket
 libc = ctypes.CDLL(None, use_errno=True)
 caps = {l.split(":")[0]: int(l.split()[1], 16) for l in open("/proc/self/status") if l.startswith("Cap")}
@@ -291,7 +291,8 @@ class Attacks:
         built, folder = self.work / "faults", "/usr/local/lib/sc-link-faults"
         script, binary = f"{folder}/link_sandbox_peer.py", f"{folder}/helper"
         mark = self.work / "print.py"
-        mark.write_text("import os; print('LAUNCHED', os.getresuid())\n", encoding="ascii")
+        mark.write_text("import os; print('LAUNCHED', os.getresuid(), os.getresgid(), "
+                        "open('/proc/self/gid_map').read().split()[1])\n", encoding="ascii")
         subprocess.run(["cc", *LINK_HELPER_FLAGS, f'-DSCRIPTS="{folder}"', "-o", str(built),
                         str(ROOT / "tests/fixtures/link_namespace_faults.c")], check=True, timeout=60)
         try:
@@ -299,7 +300,9 @@ class Attacks:
             self.sudo("install", "-m", "0644", str(mark), script)
             self.sudo("install", "-m", "4755", str(built), binary)
             good = self.helper("peer", CURL, binary=binary, env={})
-            need(good.stdout == "LAUNCHED (0, 0, 0)\n", f"the test build does not work: {good.stderr[-300:]}")
+            need(good.stdout == f"LAUNCHED (0, 0, 0) (0, 0, 0) {os.getgid()}\n", f"the test build does not work: {good.stderr[-300:]}")
+            lied = self.helper("peer", CURL, binary=binary, env={"FAULT": "setresgid-lie"})
+            need(lied.stdout == f"LAUNCHED (0, 0, 0) (0, 0, 0) {os.getgid()}\n", f"setresgid-lie: {lied.stdout!r}")
             for fault in FAULTS:
                 done = self.helper("peer", CURL, binary=binary, env={"FAULT": fault})
                 need(done.returncode == 2 and not done.stdout and "refused: " in done.stderr,
@@ -324,6 +327,20 @@ class Qualification(LinkWorker):
     def __init__(self, package: Path, work: Path):
         super().__init__(package, work, target="debian-13")  # full qualification, as Debian must pass
         self.used: dict[str, str] = {}
+
+    def link_check(self, mode: str, *, missing_dependencies: bool = False) -> tuple[int, dict]:
+        """The app also exits 1 when yt-dlp is not installed, which no package brings.
+
+        That one reason is set aside here and written in the report; everything else still counts.
+        """
+        code, report = super().link_check(mode, missing_dependencies=missing_dependencies)
+        tools = report.get("tools", {})
+        absent = sorted(name for name, state in tools.items() if state != "executable")
+        if mode == "--setup-http" and code == 1 and report.get("isolation_verified") is True and absent == ["yt-dlp"] \
+                and tools["yt-dlp"] == "missing" and report.get("qualification_saved") is True:
+            self.used["http_exit_1_only_because"] = "yt-dlp is not installed"
+            return 0, report
+        return code, report
 
     def qualified(self, mode: str, engines: tuple[str, ...]) -> None:
         super().qualified(mode, engines)
@@ -370,8 +387,13 @@ def main(argv: list[str] | None = None) -> int:
         last = worker.execute()
         steps.update(last["steps"])
         details.update(last["details"])
-        worker.apt("purge", "-y", "smoothcast")
-        steps["purge_removes_helper"] = "fail" if os.path.lexists(HELPER) else "pass"
+        try:
+            need(os.path.lexists(HELPER), "the helper was already gone, so the purge proves nothing")
+            worker.apt("purge", "-y", "smoothcast")
+            need(not os.path.lexists(HELPER), "the purge left the helper behind")
+            steps["purge_removes_helper"] = "pass"
+        except (LifecycleError, OSError, subprocess.SubprocessError) as exc:
+            steps["purge_removes_helper"], details["purge_removes_helper"] = "fail", f"{type(exc).__name__}: {exc}"
         report = {"schema": SCHEMA, "target": args.target, "commit": args.commit,
                   "sha256": hashlib.sha256(args.package.read_bytes()).hexdigest(), "kernel": kernel,
                   "ok": all(value == "pass" for value in steps.values()), "steps": steps, "details": details,
