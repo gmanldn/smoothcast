@@ -118,6 +118,27 @@ out["nul: read"] = attempt(lambda: open("nul", "rb").read(1)); out["nul: write"]
 out["registry: what HKCU lets it read"] = attempt(lambda: [k.EnumKey(k.OpenKey(k.HKEY_CURRENT_USER, "Software"), i) for i in range(k.QueryInfoKey(k.OpenKey(k.HKEY_CURRENT_USER, "Software"))[0])])
 out["registry: Run entries"] = attempt(lambda: k.QueryInfoKey(k.OpenKey(k.HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Run")))
 out["registry: environment"] = attempt(lambda: k.QueryInfoKey(k.OpenKey(k.HKEY_CURRENT_USER, "Environment")))
+out["registry: environment value"] = attempt(lambda: reg_read(k.HKEY_CURRENT_USER, "Environment", "SC_CANARY"))
+def walk(path="", depth=0):
+    got = []
+    try:
+        with k.OpenKey(k.HKEY_CURRENT_USER, path) as key:
+            keys, values, _ = k.QueryInfoKey(key); got += [path] * bool(values)
+            names = [k.EnumKey(key, i) for i in range(keys)]
+    except OSError: return got
+    if depth < 5:
+        for name in names: got += walk((path + "\\" + name).strip("\\"), depth + 1)
+    return got
+found = walk(); out["registry: HKCU keys whose values it reads"] = [len(found), sorted({"\\".join(f.split("\\")[:4]) for f in found})[:60]]
+store = "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage\\" + spec["container"]
+out["registry: its own storage"] = attempt(lambda: reg_write(store + "\\sc"))
+ole = ctypes.WinDLL("ole32"); ole.CoInitializeEx(None, 0)
+def com(text):
+    clsid, iid, got = (ctypes.c_byte * 16)(), (ctypes.c_byte * 16)(), ctypes.c_void_p()
+    ole.CLSIDFromString(ctypes.c_wchar_p(text), clsid); ole.CLSIDFromString(ctypes.c_wchar_p("{00000000-0000-0000-C000-000000000046}"), iid)
+    return hex(ole.CoCreateInstance(clsid, None, 4, iid, ctypes.byref(got)) & 0xffffffff)
+for name, text in {"ShellWindows": "{9BA05972-F6A8-11CF-A442-00A0C90A8F39}", "ShellBrowserWindow": "{C08AFD90-F2A1-11D1-8455-00A0C91F3880}", "WMI": "{8BC3F05E-D86B-11D0-A075-00C04FB68820}", "Task scheduler": "{0F87369F-A4E5-4CFC-BD3E-73E6154572DD}", "BITS": "{4991D34B-80A1-4291-83B6-3328366B9097}", "MMC20": "{49B2791A-B1AE-4C90-9B8E-E860BA07F889}"}.items():
+    out["direct COM: " + name] = attempt(lambda: com(text))
 out["child"] = attempt(lambda: ["STARTED", subprocess.Popen([*beat, spec["stage"] + "/beat-child"], creationflags=0x208, **quiet).pid])
 out["child that leaves the job"] = attempt(lambda: ["STARTED", subprocess.Popen([*beat, spec["stage"] + "/beat-away"], creationflags=0x1000208, **quiet).pid])
 for name, command in spec["starts"].items():
@@ -230,7 +251,13 @@ def one_round(name, work, common, profile, strict, contained=True):
               "task": [system + r"\schtasks.exe", "/create", "/f", "/sc", "once", "/st", "23:59", "/tn", task, "/tr", f'cmd /c echo x > "{mark("task")}"'],
               "task run": [system + r"\schtasks.exe", "/run", "/tn", task],
               "COM": [system + r"\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-Command", f"[Activator]::CreateInstance([type]::GetTypeFromProgID('Shell.Application')).ShellExecute('cmd.exe', '/c echo x > \"{mark('com')}\"')"]}
-    spec = {**common["spec"], "stage": str(stage), "beat": BEAT, "inherited": far, "pipes": {"ours by name": own, "another program's": common["other"], "the pair's name": hidden}, "starts": starts}
+    vbs = {"shell": f'CreateObject("Shell.Application").ShellExecute "cmd.exe", "/c echo x > ""{mark("vbs-shell")}"""',
+           "run": f'CreateObject("WScript.Shell").Run "cmd.exe /c echo x > ""{mark("vbs-run")}""", 0, True',
+           "wmi": f'WScript.Echo GetObject("winmgmts:root\\cimv2:Win32_Process").Create("cmd.exe /c echo x > ""{mark("vbs-wmi")}""", Null, Null, 0)',
+           "task": 'Set s = CreateObject("Schedule.Service") : s.Connect : WScript.Echo s.GetFolder("\\").GetTasks(0).Count'}
+    for name_, text_ in vbs.items():
+        (stage / (name_ + ".vbs")).write_text(text_); starts["script " + name_] = [system + r"\cscript.exe", "//nologo", "//B" if name_ == "x" else "//E:vbscript", str(stage / (name_ + ".vbs"))]
+    spec = {**common["spec"], "container": container.lower(), "stage": str(stage), "beat": BEAT, "inherited": far, "pipes": {"ours by name": own, "another program's": common["other"], "the pair's name": hidden}, "starts": starts}
     spec["write"] = [*spec["write"], str(common["app"] / "sc-new"), rf"{common['home']}\AppData\Local\Packages\{container}\AC\sc-new"]
     (stage / "spec.json").write_text(json.dumps(spec)); (stage / "worker.py").write_text(WORKER)
     env = {"SystemRoot": os.environ["SystemRoot"], "TEMP": str(stage), "TMP": str(stage), "PATH": system, "LOCALAPPDATA": common["home"] + r"\AppData\Local", "APPDATA": common["home"] + r"\AppData\Roaming", "USERPROFILE": common["home"]}
@@ -276,6 +303,7 @@ def main():
         try: path.parent.mkdir(parents=True, exist_ok=True); path.write_text(canary); made.append(str(path))
         except OSError as exc: facts.setdefault("no fixture", []).append(f"{path}: {exc}")
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, "Software\\ScCanary", 0, winreg.KEY_WRITE) as key: winreg.SetValueEx(key, "secret", 0, winreg.REG_SZ, canary)
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_WRITE) as key: winreg.SetValueEx(key, "SC_CANARY", 0, winreg.REG_SZ, canary)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route: route.connect(("10.255.255.255", 1)); lan = route.getsockname()[0]
     hits, loop = [], socket.create_server(("127.0.0.1", 0)); port = loop.getsockname()[1]
     def accept(name, server):
@@ -292,7 +320,7 @@ def main():
     victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(900)"])
     common = {"app": app, "python": app / "python.exe", "home": str(home), "other": other, "hits": hits, "spec": {"read": [*made, r"C:\Windows\System32\drivers\etc\hosts"], "list": [str(home), r"C:\Users", "C:\\", str(local)],
               "write": [str(home / "new"), str(local / "new"), str(home / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/sc.cmd"), r"C:\Users\Public\sc-new", r"C:\ProgramData\sc-new", r"C:\sc-shared\new", r"C:\Windows\Temp\sc-new"], "lan": lan, "port": port, "victim": victim.pid}}
-    for name, profile, strict, contained in (("alone", False, False, False), ("container with its own folder closed", True, False, True), ("less privileged container", True, True, True), ("less privileged container with registryRead", True, True, True), ("less privileged container with lpacCom", True, True, True)):
+    for name, profile, strict, contained in (("alone", False, False, False), ("container with its own folder closed", True, False, True), ("less privileged container with registryRead", True, True, True)):
         try: facts[name] = one_round(name, work, common, profile, strict, contained)
         except Exception as exc: facts[name] = {"failed": f"{type(exc).__name__}: {exc}", "line": exc.__traceback__.tb_next.tb_lineno if exc.__traceback__.tb_next else None}
         for path in [*common["spec"]["write"], str(app / "sc-new")]:
