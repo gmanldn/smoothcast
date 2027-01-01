@@ -256,15 +256,32 @@ def test_a_year_in_brackets_picks_the_edition_and_is_not_searched_as_part_of_the
     assert asked[0].endswith("/search=%282008%29.json")
 
 
-def test_an_imdb_id_skips_the_catalogue(tmp_path):
+@pytest.mark.parametrize("query", ["tt1254207", "TT1254207", "Tt1254207"])
+def test_an_imdb_id_skips_the_catalogue(tmp_path, query):
     asked = []
 
     def fetch(url, limit):
         asked.append(url)
         return streams({"infoHash": A, "title": "x"}) if "/movie/" in url else streams()
 
-    rows, complete = sa.search("tt1254207", installed(tmp_path).active(), fetch)
+    rows, complete = sa.search(query, installed(tmp_path).active(), fetch)
     assert complete and [r["id"] for r in rows] == [A] and not any("/catalog/" in url for url in asked)
+    assert any(url.endswith("/stream/movie/tt1254207.json") for url in asked)
+    assert any(url.endswith("/stream/series/tt1254207%3A1%3A1.json") for url in asked)
+
+
+@pytest.mark.parametrize("query", ["tt１２５４２０７", "tt١٢٥٤٢٠٧", "tt1234", "tt12345678901"])
+def test_noncanonical_imdb_digits_are_not_forwarded_as_stream_ids(tmp_path, query):
+    asked = []
+
+    def fetch(url, limit):
+        asked.append(url)
+        return metas()
+
+    rows, complete = sa.search(query, installed(tmp_path).active(), fetch)
+    assert not rows and complete
+    assert asked and all("/catalog/" in url for url in asked)
+
 
 
 def test_no_stream_addon_means_no_request_at_all(tmp_path):

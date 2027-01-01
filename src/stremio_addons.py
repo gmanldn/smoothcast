@@ -44,7 +44,7 @@ _PRIVATE = (".local", ".localhost", ".internal", ".lan", ".home", ".onion", ".i2
 _TYPE = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z")
 _EPISODE = re.compile(r"\b(?:s(\d{1,2})\s?e(\d{1,3})|(\d{1,2})x(\d{2,3}))\b", re.I)
-_IMDB = re.compile(r"\btt\d{5,10}\b")
+_IMDB = re.compile(r"\btt[0-9]{5,10}\b", re.I)
 _SEEDS = re.compile(r"\N{BUST IN SILHOUETTE}\s*(\d{1,7})\b")
 _SIZE = re.compile(r"\N{FLOPPY DISK}\s*(\d{1,5}(?:\.\d{1,2})?)\s*([KMGT])i?B\b", re.I)
 _UNITS = {"K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
@@ -444,7 +444,7 @@ def _titles(text: str, named, addons, fetch, at_once, stopped) -> tuple[list[Tit
     wanted, year = find_query.split_year(named[0] if named else text)   # catalogues keep the year apart (#10463)
     direct = _IMDB.search(text)
     if direct:
-        return [Title(direct.group(), kind, direct.group())
+        return [Title(direct.group().lower(), kind, direct.group().lower())
                 for kind in (("series",) if named else ("movie", "series"))], []
     asks = [(addon, kind, catalog) for addon in addons for kind, catalog in addon["manifest"]["search"]
             if not named or kind == "series"]
