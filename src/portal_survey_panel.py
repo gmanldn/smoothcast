@@ -56,7 +56,7 @@ _PANEL = r"""
   const notes=el("div"),body=el("div"),scanBox=el("div","sv-note");scanBox.hidden=true;body.setAttribute("aria-live","polite");
   const scanText=el("span"),scanBtn=el("button","secondary","");scanBtn.type="button";scanBox.append(scanText," ",scanBtn);
   slot.replaceChildren(head,intro,scanBox,notes,body);
-  let timer=null,request=null,failures=0,retryAt=0,last=null,host=false,surveySession=null;
+  let timer=null,opened=0,request=null,failures=0,retryAt=0,last=null,host=false,surveySession=null;
   const visible=()=>!document.hidden&&!dash.hidden&&[slot,meshSlot].some(target=>target&&target.offsetParent!==null);
   const ago=s=>s<10?"just now":s<90?s+" s ago":Math.round(s/60)+" min ago";
   const plural=(n,word)=>n+" "+word+(n===1?"":"s");
@@ -204,7 +204,8 @@ _PANEL = r"""
     poll();
   });
   function sync(){clearInterval(timer);timer=setInterval(poll,15000);poll()}
-  new MutationObserver(()=>poll()).observe(dash,{attributes:true,attributeFilter:["data-room-blade","hidden"]});
+  // A pane that is only passed by asks for nothing new; the first list does not wait.
+  new MutationObserver(()=>{clearTimeout(opened);if(last)opened=setTimeout(poll,400);else poll()}).observe(dash,{attributes:true,attributeFilter:["data-room-blade","hidden"]});
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll()});
   sync();
 })();

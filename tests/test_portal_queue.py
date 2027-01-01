@@ -291,6 +291,24 @@ def test_two_guests_see_the_same_queue_next_and_replay_is_idempotent():
         room.close()
 
 
+@pytest.mark.parametrize(("known", "shown"), [(34.0, 34.0), (None, 0.0)])
+def test_a_library_film_in_up_next_has_the_length_the_library_knows(tmp_path, known, shown):
+    film = tmp_path / "film.mp4"
+    film.write_bytes(b"shared")
+    host = QueueHost()
+    host._library_indexer = SimpleNamespace(entry=lambda _key: {"duration": known}, resolve_path=lambda _key: film,
+                                            shared_roots=lambda: [tmp_path])
+    host._portal_contributor = lambda payload: "Guest"
+    host.cfg = {}
+    host._enqueue = host.queue.extend
+    host._portal_queue_action("queue_add_key", {"key": "opaque"})
+    assert [row["duration"] for row in host._portal_queue_rows()] == [0.0, 0.0, shown]
+    on_screen = host._portal_media_info({"id": portal_queue_id(str(film.resolve()))})
+    assert on_screen["duration"] == shown
+    host.queue_durations[str(film.resolve())] = 35.0                       # what the room read itself counts more
+    assert host._portal_queue_rows()[-1]["duration"] == 35.0
+
+
 @pytest.mark.parametrize("busy", [False, True])
 @pytest.mark.parametrize("accept", [False, True])
 def test_local_library_queue_add_preserves_receiver_and_reports_real_acceptance(busy, accept):

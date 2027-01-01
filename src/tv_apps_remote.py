@@ -7,8 +7,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import tv_apps_browse
 import tv_apps_http
 import tv_apps_library
+import tv_apps_lists
 import volume_ceiling
 from tv_apps_http import HttpError, Request, Response, empty
 
@@ -67,24 +69,43 @@ def _one_of(known: dict[str, str], value: object) -> str:
 def _play(service: Any, request: Request) -> Response:
     target, command = _target(service, request), _one_of(PLAYS, request.q("playCommand"))
     wanted = request.q_list("itemIds")[:MAX_ITEMS]
-    items = [service.library.item(value) for value in wanted]
-    if not items or None in items:
+    tree = tv_apps_lists.lay(service, request.session.user.id)
+    found = [item for value in wanted if (item := tree.items.get(tv_apps_library.clean_id(value)))]
+    if not found or len(found) < len(wanted):
         raise HttpError(400)
+    # As the real server does: the other app is told the files to play, never the series, album or list they are in.
+    items = [file for item in found for file in (
+        tv_apps_browse.like(tree, item) if command == "PlayInstantMix" else _files(tree, item))]
+    if not items:                               # an empty list
+        raise HttpError(400)
+    asked = request.q_int("startIndex")
     more = {name: value for name, value in (
         ("SubtitleStreamIndex", request.q_int("subtitleStreamIndex")),
         ("AudioStreamIndex", request.q_int("audioStreamIndex")),
-        ("MediaSourceId", request.q("mediaSourceId") or None), ("StartIndex", request.q_int("startIndex")))
+        ("MediaSourceId", request.q("mediaSourceId") or None), ("StartIndex", asked))
         if value is not None}
-    if len(items) == 1 and items[0].kind == "Episode":     # one episode means "from here on", as apps expect
+    if len(found) == 1 and found[0].kind == "Episode":     # one episode means "from here on", as apps expect
         items = _onwards(service.library, items[0])
-    ids = [item.id for item in items]
+    first = min(max(0, asked or 0), max(0, len(items) - MAX_ITEMS))
+    if asked and first:                         # a long list is cut around where it starts
+        more["StartIndex"] = asked - first
+    ids = [item.id for item in items[first:first + MAX_ITEMS]]
     if command == "PlayShuffle":                # the order is settled here; apps only ever see "PlayNow"
         import random
         random.shuffle(ids)
+    if command in ("PlayShuffle", "PlayInstantMix"):
         command = "PlayNow"
     start = max(0, min(request.q_int("startPositionTicks") or 0, 1 << 50)) / 10_000_000
     play(service.sessions, target, ids, by=request.session.user.id, command=command, start=start, **more)
     return empty()
+
+
+def _files(tree: tv_apps_library.Snapshot, item: tv_apps_library.Item) -> list[tv_apps_library.Item]:
+    if item.kind == "MusicArtist" and not tree.children.get(item.id):       # a guest on other people's albums
+        named = tv_apps_library.same(item.name)
+        return [song for song in tree.listed if any(tv_apps_library.same(one) == named for one in song.artists)
+                and song.kind == "Audio"]
+    return list(tree.files(item))
 
 
 def _onwards(library: Any, episode: tv_apps_library.Item) -> list[tv_apps_library.Item]:
@@ -150,7 +171,8 @@ def _message(service: Any, request: Request) -> Response:
 
 
 def _show(service: Any, request: Request) -> Response:
-    target, item = _target(service, request), service.library.item(request.q("itemId"))
+    target = _target(service, request)          # a list of this person's own is theirs to show, another's is not
+    item = tv_apps_lists.lay(service, request.session.user.id).items.get(tv_apps_library.clean_id(request.q("itemId")))
     if item is None:
         raise HttpError(400)
     tell(service.sessions, target, "DisplayContent", {

@@ -684,6 +684,24 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
 - Try:
   1. Open the SuperQuiz address without a port, or set up the LAN listener.
 
+<a id="errors-portal-server-unavailable"></a>
+## `portal.server_unavailable`
+
+- Severity: warning; retryable: yes
+- Message: A media server in this home did not do what the room asked.
+- Try:
+  1. Check that the server is on and on the home network.
+  2. If its password changed, the host signs in again under Settings, Media servers in this home.
+
+<a id="errors-portal-server-request"></a>
+## `portal.server_request`
+
+- Severity: info; retryable: yes
+- Message: The room could not send that to the media server.
+- Try:
+  1. Open the server's app on the TV.
+  2. Choose the film and the app again.
+
 <a id="errors-portal-external-none"></a>
 ## `portal.external_none`
 

@@ -308,7 +308,14 @@ ACTIONS = {
     "threads": "threads_response",
     "failures": "failures_response",
     "store_notice": "store_notice_response",
+    "plex_move": "plex_move_response",
 }
+
+
+def plex_move_response(handler) -> None:
+    """``POST /api/update {action: plex_move, op}``: host-only move from a Plex database (#10591)."""
+    import portal_plex_move
+    portal_plex_move.respond(handler)
 
 
 def store_notice_response(handler) -> None:

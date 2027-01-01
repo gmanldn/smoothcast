@@ -25,10 +25,10 @@ ALLOWED = {
     ("link_acquisition.py", "fdopen"): 1,
     ("link_provision.py", "read_text"): 1,
     ("link_provision.py", "read_bytes"): 1,
-    ("link_ubuntu_limit.py", "read_text"): 1,  # one fixed kernel setting under /proc/sys
+    ("link_ubuntu_limit.py", "read_text"): 3,  # a /proc/sys setting, /proc/self/status, the host's launcher
     ("link_sandbox_probe.py", "open"): 2,    # host-side sandbox self-test, no request data
     ("link_sandbox_probe.py", "fdopen"): 2,
-    ("link_sandbox_probe.py", "read_text"): 2,
+    ("link_sandbox_probe.py", "read_text"): 3,  # the third is the fixed test beside the launchers
     ("link_sandbox_probe.py", "read_bytes"): 1,
     # One left: the node's own stored identity file. load_settings now reads config.json
     # through config_read.read_config (bounded, BOM-tolerant; #5759), which is not a
@@ -40,7 +40,9 @@ ALLOWED = {
     ("portal_media.py", "open"): 1,          # os.open(O_NOFOLLOW) inside open_regular
     ("portal_media.py", "fdopen"): 1,
     # The .lrc beside the screen's own current item: host-resolved, size-bounded, hardened opener.
-    ("portal_screen_lyrics.py", "open_regular"): 1,
+    ("portal_screen_lyrics.py", "open_regular"): 2,  # the queue item's own tags, and the text beside it
+    # The host's own Plex database (#10591): a fixed name in a random private folder, made O_EXCL.
+    ("portal_plex_move.py", "open"): 2,
     ("portal_upload_mp4.py", "open"): 2,  # incremental index scan + tail-index layout probe (#7784) of the upload partial
     # Sampled fingerprint moved here unchanged from portal_uploads (#5543): O_NOFOLLOW,
     # O_BINARY, regular fstat; the path is the upload manager's own stored file.

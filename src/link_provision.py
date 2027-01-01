@@ -108,7 +108,7 @@ def _wrapper_body(*, peer=False) -> str:
     if frozen_runtime.is_frozen():
         # Every new package must qualify again, even with identical launchers.
         policy.update((frozen_runtime.build_commit() or "").encode("ascii"))
-        sources += [modules / "task_runtime.py", Path(python)]
+        sources += [modules / "task_runtime.py", _SCRIPT.with_name("link_isolation_test.py"), Path(python)]
         # The bundle's private libraries must not reach system tools, nor the
         # user's PYTHON* settings and site folder the launcher.
         prepare = "unset LD_LIBRARY_PATH\n"
@@ -122,13 +122,18 @@ def _wrapper_body(*, peer=False) -> str:
             if not path:
                 raise FileNotFoundError(tool + " is missing")
             sources.append(Path(path).resolve(strict=True))
+    command.append(str(script))
+    helper = link_ubuntu_limit.helper(peer=peer)
+    if helper:  # it starts the same interpreter and script, and accepts nothing else
+        sources.append(helper)
+        command = [str(helper), "peer" if peer else "http"]
     for source in sources:
         policy.update(str(source).encode("utf-8"))
         policy.update(b"\0")
         policy.update(hashlib.sha256(source.read_bytes()).digest())
     marker = _PEER_MARKER if peer else ""
     return (f"#!/bin/sh\n{marker}# SmoothCast policy {policy.hexdigest()}\n"
-            f"{prepare}exec {shlex.join([*command, str(script)])} \"$@\"\n")
+            f"{prepare}exec {shlex.join(command)} \"$@\"\n")
 
 
 def _matches(path: Path, body: str) -> bool:

@@ -90,6 +90,7 @@ class PortalSettings:
     port_custom: bool = False      # the user chose `port` (otherwise it is an automatic leftover)
     survey_scan: bool = True       # Room site survey may run its light LAN sweep (#710)
     tv_apps: bool = False          # answer the Jellyfin apps on this house's TVs and phones (#435)
+    https: bool = False            # also serve the room over HTTPS with the owner's certificate (#340)
 
     @classmethod
     def from_config(cls, cfg: dict) -> "PortalSettings":
@@ -102,13 +103,20 @@ class PortalSettings:
                    library_indexer=_flag(cfg, "library_indexer", True),
                    port_custom=_flag(cfg, "portal_port_custom", False),
                    survey_scan=_flag(cfg, "survey_scan", True),
-                   tv_apps=_flag(cfg, "tv_apps", False))
+                   tv_apps=_flag(cfg, "tv_apps", False),
+                   https=_flag(cfg, "portal_https", False))
 
 
 def tv_apps_wanted(cfg: dict, env: Mapping[str, str]) -> bool:
     """Whether to answer Jellyfin apps: ``SMOOTHCAST_TV_APPS`` of 0 or 1 wins over the saved setting."""
     forced = env.get("SMOOTHCAST_TV_APPS", "").strip()
     return forced == "1" if forced in ("0", "1") else PortalSettings.from_config(cfg).tv_apps
+
+
+def https_wanted(cfg: dict, env: Mapping[str, str]) -> bool:
+    """Whether to serve HTTPS as well: ``SMOOTHCAST_HTTPS`` of 0 or 1 wins over the saved setting."""
+    forced = env.get("SMOOTHCAST_HTTPS", "").strip()
+    return forced == "1" if forced in ("0", "1") else PortalSettings.from_config(cfg).https
 
 
 def _number(cfg: dict, key: str, default: float, lo: float, hi: float) -> float:
@@ -137,6 +145,22 @@ def _deadline(cfg: dict, key: str) -> float:
 STRIP_MODES = ("autogain", "manual")   # Live master strip mode (#5044)
 STRIP_DB = 12.0                        # dB bound; mirrors tone_knobs.MAX_DB (tested)
 LOUDNESS_MODES = ("off", "programme", "album", "streaming")
+
+
+@dataclass(frozen=True)
+class TranscriptSettings:
+    """The host's choices: keep transcripts on this computer's disk, read films without a press, and with which model."""
+
+    keep: bool
+    unasked: bool
+    model: str  # a larger speech model by its name, or "standard"
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "TranscriptSettings":
+        from config_defaults import DEFAULTS
+        return cls(keep=cfg.get("keep_transcripts", DEFAULTS["keep_transcripts"]) is True,
+                   unasked=cfg.get("transcribe_unasked", DEFAULTS["transcribe_unasked"]) is True,
+                   model=str(cfg.get("speech_model", DEFAULTS["speech_model"])))
 
 
 @dataclass(frozen=True)

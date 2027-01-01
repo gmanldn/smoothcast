@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import functools
 import os
+import threading
+from collections.abc import Mapping
 from typing import Any
 
 import headless_library
@@ -19,6 +21,9 @@ import portal
 import room_presence
 import settings
 import task_runtime
+
+
+_TV_APPS = threading.Lock()                     # one start or stop of the TV apps at a time
 
 
 def _serve(srv: Any, _scope: object) -> None:
@@ -60,6 +65,24 @@ def start(hosted, uploads_root) -> None:
                                            port=hosted.port, bind_ip=bind_ip, presence=hosted.presence,
                                            discovered=host.receivers.discovered)
     hosted.mesh.start()
-    if settings.tv_apps_wanted(host.cfg, os.environ):
-        import tv_apps  # loaded only when on: the daemon's start-up pays nothing for it
-        hosted.tv_apps = tv_apps.attach(hosted, os.environ)
+    import portal_plex_move
+    portal_plex_move.tidy()  # a Plex database left by a room that crashed (#10591)
+    if settings.https_wanted(host.cfg, os.environ):
+        import portal_https  # loaded only when on, like the TV apps below
+        hosted.secure = portal_https.attach(hosted, os.environ)
+    host._follow_tv_apps = functools.partial(follow_tv_apps, hosted, os.environ)
+    host._follow_tv_apps()
+
+
+def follow_tv_apps(hosted, env: Mapping[str, str]) -> None:
+    """Start or stop answering Jellyfin apps, as the setting now says; a closing room always stops."""
+    with _TV_APPS:
+        wanted = not hosted.host._closing and settings.tv_apps_wanted(hosted.host.cfg, env)
+        if wanted and hosted.tv_apps is None:
+            import tv_apps  # loaded only when on: the daemon's start-up pays nothing for it
+            hosted.tv_apps = tv_apps.attach(hosted, env)
+        elif not wanted:
+            service, hosted.tv_apps = hosted.tv_apps, None
+            hosted.server.tv_apps, hosted.server.tv_apps_trouble = None, ""
+            if service is not None:
+                service.close()

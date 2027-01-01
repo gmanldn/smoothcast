@@ -29,6 +29,11 @@ def qr_png(url: str) -> bytes:
     """
     if not is_join_url(url):
         raise ValueError("Expected a numeric LAN room URL or a smoothcast.local entry URL")
+    return draw_qr(url)
+
+
+def draw_qr(url: str) -> bytes:
+    """The picture for an address the room itself made, such as its HTTPS one."""
     import segno
 
     image = BytesIO()

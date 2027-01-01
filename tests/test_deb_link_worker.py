@@ -9,7 +9,9 @@ import paths
 import pytest
 import yaml
 
-from scripts.ci import deb_link_worker as worker
+from scripts.ci import deb_link_worker as worker, ubuntu_link_evidence as gate
+from scripts.ci.rolling_installers import Refused
+from tests.test_swarm_cases import proved
 
 ROOT = Path(__file__).resolve().parents[1]
 GOOD = {"isolation_verified": True, "isolation_checks": {"loopback_denied": "pass", "peer_namespace_distinct": "pass"},
@@ -33,7 +35,7 @@ def fake(tmp_path, *, qualified=GOOD, repair="install aria2"):
             out = json.dumps(qualified if state["recommends"] else {"repair": repair})
             code = 0 if state["recommends"] else 1
         elif args[0] == "sh":
-            out = "tone.wav 1.000000"
+            out = 'tone.wav "audio"'
         return subprocess.CompletedProcess(args, code, out, "")
     (tmp_path / "work").mkdir()
     check = worker.LinkWorker(tmp_path / "x.deb", tmp_path / "work", run=run)
@@ -97,16 +99,31 @@ def test_missing_recommends_fail_but_later_steps_still_report(tmp_path):
 
 
 UBUNTU = ("ubuntu-26.04", "ubuntu-24.04")
+SWARM = {"expected_sha256": "c" * 64, "actual_sha256": "c" * 64, "queue_ready": True, "peer_payload_bytes": 9}
 
 
 @pytest.fixture
 def ubuntu(tmp_path, monkeypatch):
-    """A simulated Ubuntu: what the system denies, what the app says and what it leaves behind."""
+    """A simulated Ubuntu: the package's helper qualifies; without its rights Ubuntu's limit is back."""
     monkeypatch.setattr(worker, "kernel_facts", lambda: {worker.LIMIT: state["setting"]})
     state = {"setting": "1", "unshare": worker.UNSHARE_DENIED, "launcher": worker.UNSHARE_DENIED,
-             "cast": 0, "leaves": None, "exit": 1, "says": None}
+             "cast": 0, "leaves": None, "exit": 1, "says": None, "helper": True, "swarm": SWARM,
+             "peer": GOOD, "chmod": 0, "calls": [],
+             "cases": {case: proved(case) for case in gate.CASES}}
 
-    def make(target):
+    def acquire(app, work):
+        if isinstance(state["swarm"], Exception):
+            raise state["swarm"]
+        return dict(state["swarm"])
+    monkeypatch.setattr(worker.controlled_swarm, "acquire", acquire)
+
+    def interrupt(app, work, case, facts):
+        facts.update(state["cases"][case])
+        if wrong := worker.swarm_cases.problems(case, facts):
+            raise worker.LifecycleError(f"{case}: wrong {', '.join(wrong)}")
+    monkeypatch.setattr(worker.swarm_cases, "run", interrupt)
+
+    def make(target, steps=None):
         search, installed, home = target == "ubuntu-26.04", {"value": True}, tmp_path / "home"
         config = home / ".config" / paths.APP_DIR
         state.setdefault("bwrap", "" if search else worker.BWRAP_DENIED)
@@ -115,15 +132,14 @@ def ubuntu(tmp_path, monkeypatch):
             return subprocess.CompletedProcess(args, (1 if error else 0) if code is None else code, out, error)
 
         def app(args, mode):
-            if mode == "--setup-http" and search and installed["value"]:
+            if not installed["value"]:
+                return done(args, out=json.dumps({"repair": "install bubblewrap"}), code=1)
+            if state["helper"] or (mode == "--setup-http" and search):
                 config.mkdir(parents=True, exist_ok=True)
                 (config / "link-sandbox").write_text("wrapper")
                 (config / "link-qualification.json").write_text("receipt")
-                return done(args, out=json.dumps(GOOD))
-            if mode == "--setup-http" and not installed["value"]:
-                return done(args, out=json.dumps({"repair": "install bubblewrap"}), code=1)
-            text = worker.NOTHING if installed["value"] and not search else (
-                worker.NO_DOWNLOADS + (worker.SEARCH_WORKS if installed["value"] else ""))
+                return done(args, out=json.dumps(state["peer"] if mode == "--setup-peer" else GOOD))
+            text = worker.NO_DOWNLOADS + worker.SEARCH_WORKS if search else worker.NOTHING
             if state["leaves"]:
                 config.mkdir(parents=True, exist_ok=True)
                 (config / state["leaves"]).write_text("half set up")
@@ -131,6 +147,10 @@ def ubuntu(tmp_path, monkeypatch):
                         code=state["exit"])
 
         def run(args, env=None):
+            state["calls"].append(args)
+            if args[:2] == ["sudo", "chmod"]:
+                state["helper"] = args[2] == "4755"
+                return done(args, code=state["chmod"])
             if "apt-get" in args and "install" in args:
                 installed["value"] = "--no-install-recommends" not in args
             if args[0] == "dpkg-deb":
@@ -147,36 +167,90 @@ def ubuntu(tmp_path, monkeypatch):
                 return done(args, state["bwrap"])
             if str(worker.PACKAGED_CAST) in args:
                 return done(args, code=state["cast"])
-            return done(args)
+            return done(args, out='tone.wav "audio"')
         (tmp_path / "work").mkdir()
         check = worker.LinkWorker(tmp_path / "x.deb", tmp_path / "work", target=target, run=run)
         check.env["HOME"] = str(home)
         check.files_are_root_owned = lambda: None
-        return check.execute()
+        check.steps = steps or check.steps
+        return {"schema": worker.SCHEMA, "target": target, "commit": "a" * 40, "sha256": "b" * 64,
+                "kernel": worker.kernel_facts(), **check.execute()}
     return make, state
 
 
 @pytest.mark.parametrize("target", UBUNTU)
 def test_ubuntus_known_refusal_passes_and_claims_nothing_more(ubuntu, target):
+    """That the system refuses plain programs is recorded, and is no evidence that downloads work."""
+    report = ubuntu[0](target, steps=("ubuntu_limit_is_the_known_one",))
+    assert report["ok"], report["details"]
+    assert "Operation not permitted" in report["refusals"]["unshare"]
+    assert report["swarm"] == {} == report["link_check"]
+    with pytest.raises(Refused):
+        gate.require_target(report, target, "a" * 40, "b" * 64)
+
+
+@pytest.mark.parametrize("target", UBUNTU)
+def test_ubuntu_qualifies_in_full_with_the_restriction_on_and_satisfies_the_release_gate(ubuntu, target):
     report = ubuntu[0](target)
     assert report["ok"], report["details"]
-    assert tuple(report["steps"]) == worker.TARGET_STEPS[target]
-    assert not any("peer_worker_qualified" in step or "local_files" in step for step in report["steps"])
-    assert ("http_worker_qualified" in report["steps"]) is (target == "ubuntu-26.04")
+    assert tuple(report["steps"]) == worker.TARGET_STEPS[target] and set(gate.REQUIRED_STEPS) <= set(report["steps"])
+    assert report["swarm"] == SWARM and report["link_check"]["--setup-peer"]["isolation_verified"] is True
+    assert gate.require_target(report, target, "a" * 40, "b" * 64) is None
+    # Taking the helper's rights away was seen, kept apart from the evidence, and undone.
     assert "Operation not permitted" in report["refusals"]["link_sandbox_peer.py"]
+    assert report["without_helper_link_check"]["--setup-peer"]["exit"] == 1 and ubuntu[1]["helper"]
+
+
+@pytest.mark.parametrize("target", UBUNTU)
+@pytest.mark.parametrize("swarm", [
+    {}, {**SWARM, "actual_sha256": "d" * 64}, {**SWARM, "actual_sha256": None}, {**SWARM, "queue_ready": False},
+    {**SWARM, "peer_payload_bytes": 0}, {"refused": "Ubuntu's AppArmor setting"},
+    worker.LifecycleError("the room refused the magnet"), AssertionError("login returned 500"), ValueError("no report")])
+def test_a_missing_wrong_or_refused_swarm_never_satisfies_the_release_gate(ubuntu, target, swarm):
+    make, state = ubuntu
+    state["swarm"] = swarm
+    report = make(target)
+    if isinstance(swarm, Exception):
+        assert not report["ok"] and str(swarm) in report["details"]["authorised_swarm_acquisition"]
+        assert report["swarm"] == {} and report["steps"]["without_recommends"] == "pass"  # the rest still ran
+    with pytest.raises(Refused):
+        gate.require_target(report, target, "a" * 40, "b" * 64)
+
+
+@pytest.mark.parametrize("case", gate.CASES)
+def test_an_interrupted_download_that_leaves_something_fails_alone_and_keeps_its_facts(ubuntu, case):
+    make, state = ubuntu
+    state["cases"][case]["processes_left"] = ["aria2c 7"]
+    report = make(UBUNTU[0])
+    assert [name for name, value in report["steps"].items() if value != "pass"] == [f"swarm_{case}"]
+    assert "processes_left" in report["details"][f"swarm_{case}"]
+    assert report["swarm_cases"][case]["processes_left"] == ["aria2c 7"] and not report["ok"]
+    with pytest.raises(Refused):
+        gate.require_target({**report, "ok": True, "steps": dict.fromkeys(report["steps"], "pass")},
+                            UBUNTU[0], "a" * 40, "b" * 64)
+
+
+@pytest.mark.parametrize("target", UBUNTU)
+def test_a_refused_peer_worker_fails_on_ubuntu(ubuntu, target):
+    make, state = ubuntu
+    state["peer"] = {"setup": "unsupported_or_failed", "repair": worker.NO_DOWNLOADS + worker.SEARCH_WORKS}
+    report = make(target)
+    assert not report["ok"] and report["steps"]["peer_worker_qualified"] == "fail"
+    assert report["steps"]["local_files_through_peer_worker"] == "fail"
 
 
 @pytest.mark.parametrize("target", UBUNTU)
 @pytest.mark.parametrize("change, step, detail", [
     ({"unshare": "unshare: unshare failed: No space left on device"}, "ubuntu_limit_is_the_known_one", "another reason"),
-    ({"launcher": "Peer isolation refused: FileNotFoundError"}, "peer_worker_refused_by_ubuntu", "another reason"),
-    ({"says": "install slirp4netns"}, "peer_worker_refused_by_ubuntu", "did not give Ubuntu's limit"),
-    ({"exit": 0}, "peer_worker_refused_by_ubuntu", "did not give Ubuntu's limit"),
-    ({"leaves": "link-sandbox"}, "peer_worker_refused_by_ubuntu", "launcher"),
+    ({"launcher": "Peer isolation refused: FileNotFoundError"}, "limit_explained_without_helper", "another reason"),
+    ({"says": "install slirp4netns"}, "limit_explained_without_helper", "did not give Ubuntu's limit"),
+    ({"exit": 0}, "limit_explained_without_helper", "did not give Ubuntu's limit"),
+    ({"leaves": "link-sandbox"}, "limit_explained_without_helper", "changed the launcher"),
+    ({"chmod": 1}, "limit_explained_without_helper", "chmod"),
     ({"cast": 1}, "casting_still_works", "packaged cast"),
     ({"setting": "0"}, "ubuntu_limit_is_the_known_one", "out of date"),
     ({"unshare": ""}, "ubuntu_limit_is_the_known_one", "out of date"),
-    ({"launcher": ""}, "peer_worker_refused_by_ubuntu", "out of date"),
+    ({"launcher": ""}, "limit_explained_without_helper", "out of date"),
 ])
 def test_any_other_ubuntu_outcome_fails(ubuntu, target, change, step, detail):
     make, state = ubuntu
@@ -190,7 +264,7 @@ def test_search_working_on_2404_is_noticed(ubuntu):
     state["bwrap"] = ""
     report = make("ubuntu-24.04")
     assert "out of date" in report["details"]["ubuntu_limit_is_the_known_one"]
-    assert "out of date" in report["details"]["http_worker_refused_by_ubuntu"]
+    assert "out of date" in report["details"]["limit_explained_without_helper"]
 
 
 def test_search_refused_on_2604_fails(ubuntu):
@@ -210,6 +284,10 @@ def test_each_target_states_its_own_expectation():
     assert worker.TARGET_STEPS["debian-13"] == worker.STEPS  # in full
     with pytest.raises(KeyError):
         worker.LinkWorker(Path("x.deb"), Path("."), target="ubuntu-28.04")
+    for target in UBUNTU:  # all that Debian must pass, and more; nothing is expected to be refused
+        assert set(worker.STEPS) < set(worker.TARGET_STEPS[target])
+        assert not any("refused" in step for step in worker.TARGET_STEPS[target])
+
 
 def test_missing_dependency_checks_do_not_overwrite_positive_receipts(tmp_path):
     check, _ = fake(tmp_path)
@@ -260,3 +338,36 @@ def test_non_object_setup_receipt_is_rejected(tmp_path, payload):
     check.run = lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, payload, "")
     with pytest.raises(worker.LifecycleError, match="non-object"):
         check.link_check("--setup-http")
+
+
+YTDLP_ONLY = {"tools": {"aria2c": "executable", "curl": "executable", "ffprobe": "executable", "yt-dlp": "missing"},
+              "qualification_saved": True}
+
+
+def test_search_worker_qualifies_when_only_the_unpackaged_ytdlp_is_missing(tmp_path):
+    """Exactly what Debian 13 and Ubuntu 26.04 reported in the builds this check refused (#10659)."""
+    check, _ = fake(tmp_path)
+    original = check.run
+
+    def run(args, env=None):
+        if args[0] == worker.APP:
+            return subprocess.CompletedProcess(args, 1, json.dumps({**GOOD, **YTDLP_ONLY}), "")
+        return original(args, env=env)
+
+    check.run = run
+    check.http_worker_qualified()
+    assert check.reports["--setup-http"]["exit"] == 1  # recorded as it was, not tidied up
+    with pytest.raises(worker.LifecycleError, match="setup exit 1"):
+        check.qualified("--setup-peer", ("aria2c", "curl", "ffprobe"))
+
+
+@pytest.mark.parametrize("code, change", [(7, {}), *((1, change) for change in [
+    {"tools": {**YTDLP_ONLY["tools"], "curl": "missing"}}, {"tools": {**YTDLP_ONLY["tools"], "yt-dlp": "probe_failed"}},
+    {"tools": {"yt-dlp": "missing"}}, {"tools": None}, {"qualification_saved": False}, {"isolation_verified": False}])])
+def test_no_other_reason_for_a_failed_search_setup_is_excused(tmp_path, code, change):
+    check, _ = fake(tmp_path)
+    original, report = check.run, {**GOOD, **YTDLP_ONLY, **change}
+    check.run = lambda args, env=None: subprocess.CompletedProcess(
+        args, code, json.dumps(report), "") if args[0] == worker.APP else original(args, env=env)
+    with pytest.raises(worker.LifecycleError):
+        check.http_worker_qualified()

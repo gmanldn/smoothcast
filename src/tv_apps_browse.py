@@ -12,8 +12,9 @@ from typing import Any
 
 import tv_apps_dto as dto
 import tv_apps_images
+import tv_apps_lists
 from tv_apps_http import HttpError, Request, Response, Router, reply
-from tv_apps_library import FOLDERS, ROOT_ID, TICKS, Item, clean_id, item_id, plain, same
+from tv_apps_library import FOLDERS, LISTS, ROOT_ID, TICKS, VIEW_KINDS, Item, clean_id, item_id, plain, same
 from tv_apps_store import Play
 from tv_apps_system import language_name
 
@@ -76,7 +77,7 @@ def _ids(request: Request, *names: str) -> set[str]:
 
 
 def _media(item: Item) -> str:
-    return "audio" if item.kind == "Audio" else "unknown" if item.kind in FOLDERS else "video"
+    return item.media.lower() or ("audio" if item.kind == "Audio" else "unknown" if item.kind in FOLDERS else "video")
 
 
 def tests(here: dto.Shelf, request: Request) -> list[Test]:
@@ -271,18 +272,26 @@ def _under(here: dto.Shelf, request: Request) -> tuple[Iterable[Item], bool]:
         return [item for item in found if item], True
     if not parent or parent == ROOT_ID:
         if deep:
-            return (i for i in tree.listed if i.kind != "CollectionFolder"), False
+            return (i for i in tree.listed if i.kind not in VIEW_KINDS), False
         # A search means the whole house even without "recursive".
-        return ((i for i in tree.listed if i.kind != "CollectionFolder"), False) if request.q("searchTerm") \
+        return ((i for i in tree.listed if i.kind not in VIEW_KINDS), False) if request.q("searchTerm") \
             else (tree.views, True)
     above = tree.items.get(parent)
     if above is None:
         return [i for i in tree.listed if parent in {dto.genre_id(g) for g in i.genres}], False
     if not deep:
         return tree.children.get(above.id, ()), True
-    if above.kind == "CollectionFolder":
+    if above.kind in VIEW_KINDS:
+        if _lower(request, "includeItemTypes") == {"boxset"} and above.id != tv_apps_lists.COLLECTIONS:
+            return tv_apps_lists.reaching(tree, above), False
         return (i for i in tree.listed if i.view == above.id), False
     return tree.below(above), False
+
+
+def _inside(here: dto.Shelf, above: Item) -> Iterable[Item]:
+    """Everything under an item. The view of a person's lists holds the lists, not what is in them."""
+    lists = above.kind == "UserView" or above.id == tv_apps_lists.COLLECTIONS
+    return here.tree.children[above.id] if lists else here.tree.below(above)
 
 
 def search(here: dto.Shelf, items: Iterable[Item], term: str) -> list[Item]:
@@ -355,7 +364,8 @@ def views(service: Any, request: Request) -> Response:
 
 
 def grouping(service: Any, request: Request) -> Response:
-    return reply([{"Name": v.name, "Id": v.id} for v in shelf(service, request).tree.views])
+    return reply([{"Name": v.name, "Id": v.id} for v in shelf(service, request).tree.views
+                  if v.kind == "CollectionFolder" and v.id != tv_apps_lists.COLLECTIONS])
 
 
 def ancestors(service: Any, request: Request) -> Response:
@@ -371,9 +381,10 @@ def ancestors(service: Any, request: Request) -> Response:
 def counts(service: Any, request: Request) -> Response:
     here = shelf(service, request)
     liked = request.q_bool("isFavorite")
-    chosen = [i for i in here.tree.listed if i.kind != "CollectionFolder"
+    chosen = [i for i in here.tree.listed if i.kind not in VIEW_KINDS
               and (liked is None or here.play(i).favourite is liked)]
-    return reply({**dto.counts(chosen), "BoxSetCount": 0, "BookCount": 0, "ItemCount": len(chosen)})
+    return reply({**dto.counts(chosen), "BoxSetCount": sum(i.kind == "BoxSet" for i in chosen), "BookCount": 0,
+                  "ItemCount": len(chosen)})
 
 
 # -- the home page ---------------------------------------------------------------
@@ -386,7 +397,7 @@ def latest(service: Any, request: Request) -> Response:
     played, limit = request.q_bool("isPlayed"), request.q_int("limit")
     limit = LATEST if limit is None else max(0, min(limit, 1000))
     group = request.q_bool("groupItems") is not False
-    inside = here.tree.below(here.tree.items[parent]) if parent else here.tree.listed
+    inside = _inside(here, here.tree.items[parent]) if parent else here.tree.listed
     kinds = _lower(request, "includeItemTypes")
     files = [i for i in inside if i.key and here.play(i).played is bool(played)
              and (not kinds or i.kind.lower() in kinds)]
@@ -411,7 +422,7 @@ def latest(service: Any, request: Request) -> Response:
 def resume(service: Any, request: Request) -> Response:
     here = shelf(service, request)
     parent = clean_id(request.q("parentId"))
-    source = here.tree.below(here.tree.items[parent]) if parent in here.tree.items else here.tree.listed
+    source = _inside(here, here.tree.items[parent]) if parent in here.tree.items else here.tree.listed
     checks = tests(here, request)
     rows = [i for i in source if i.key and _started(here, i) and all(check(i) for check in checks)]
     if request.q("searchTerm").strip():
@@ -445,7 +456,7 @@ def next_up(service: Any, request: Request) -> Response:
     if only:
         series = [i for i in (here.tree.items.get(only),) if i and i.kind == "Series"]
     else:
-        series = [i for i in (here.tree.below(parent) if parent else here.tree.listed) if i.kind == "Series"]
+        series = [i for i in (_inside(here, parent) if parent else here.tree.listed) if i.kind == "Series"]
         if parent and parent.kind == "Series":
             series = [parent]
     cutoff = _date(request.q("nextUpDateCutoff")) or 0.0
@@ -514,7 +525,7 @@ def similar(service: Any, request: Request) -> Response:
     item = wanted(here.tree, request.args["id"])
     genres = {g.lower() for g in item.genres}
     scored = [(len(genres & {g.lower() for g in other.genres}), other) for other in here.tree.listed
-              if other.kind == item.kind and other.id != item.id] if genres else []
+              if other.kind == item.kind and other.id != item.id] if genres and item.kind not in LISTS else []
     rows = [other for score, other in sorted((p for p in scored if p[0]), key=lambda p: -p[0])]
     return result(rows, request, writer(here, request).many)
 
@@ -538,23 +549,27 @@ def theme(service: Any, request: Request) -> Response:
     return reply(none)
 
 
-def mix(service: Any, request: Request) -> Response:
+def like(tree: Any, item: Item) -> list[Item]:
     """Songs like this one: the same album, artist or genre, shuffled, the chosen one first."""
-    here = shelf(service, request)
-    item = wanted(here.tree, request.args["id"])
-    own = [i for i in here.tree.files(item) if i.kind == "Audio"]
-    genres = {g for i in own for g in i.genres}
-    rest = [i for i in here.tree.listed if i.kind == "Audio" and i not in own and genres.intersection(i.genres)]
+    own = [i for i in tree.files(item) if i.kind == "Audio"]
+    sounds = {word for i in own for word in (i.album, *_credits(i), *i.genres)} - {""}
+    rest = [i for i in tree.listed if i.kind == "Audio" and i not in own
+            and sounds.intersection((i.album, *_credits(i), *i.genres))]
     random.shuffle(rest)  # an order to listen in, not a secret
-    return result(own + rest, request, writer(here, request).many)
+    return own + rest
+
+
+def mix(service: Any, request: Request) -> Response:
+    here = shelf(service, request)
+    return result(like(here.tree, wanted(here.tree, request.args["id"])), request, writer(here, request).many)
 
 
 def hints(service: Any, request: Request) -> Response:
     here = shelf(service, request)
     parent = here.tree.items.get(clean_id(request.q("parentId")))
-    source = here.tree.below(parent) if parent else here.tree.listed
+    source = _inside(here, parent) if parent else here.tree.listed
     checks = tests(here, request)
-    rows = search(here, (i for i in source if i.kind != "CollectionFolder" and all(c(i) for c in checks)),
+    rows = search(here, (i for i in source if i.kind not in VIEW_KINDS and all(c(i) for c in checks)),
                   request.q("searchTerm")) if request.q("searchTerm").strip() \
         and request.q_bool("includeMedia") is not False else []
     make = dto.Dto(here, ("PrimaryImageAspectRatio",), user=False)
@@ -579,6 +594,44 @@ def hints(service: Any, request: Request) -> Response:
     return reply({"SearchHints": found, "TotalRecordCount": len(rows)})
 
 
+# -- playlists and collections, to look at and play -----------------------------------
+def _playlist(service: Any, request: Request) -> tuple[dto.Shelf, Item]:
+    here = shelf(service, request)
+    found = here.tree.items.get(clean_id(request.args["id"]))
+    if found is None or found.kind != "Playlist":
+        raise HttpError(404, "Playlist not found")      # the same for somebody else's as for none
+    return here, found
+
+
+def playlist(service: Any, request: Request) -> Response:
+    here, found = _playlist(service, request)
+    return reply({"OpenAccess": False, "Shares": [], "ItemIds": [i.id for i in here.tree.children[found.id]]})
+
+
+def playlist_items(service: Any, request: Request) -> Response:
+    here, found = _playlist(service, request)
+    write = writer(here, request).one
+    return result(here.tree.children[found.id], request,
+                  lambda some: [{**write(item), "PlaylistItemId": item.id} for item in some])
+
+
+def playlist_people(service: Any, request: Request) -> Response:
+    _playlist(service, request)
+    return reply([])
+
+
+def playlist_person(service: Any, request: Request) -> Response:
+    """Apps hide their buttons for changing a playlist when it cannot be edited."""
+    _playlist(service, request)
+    return reply({"UserId": request.session.user.id, "CanEdit": False})
+
+
+def collections(service: Any, request: Request) -> Response:
+    here = shelf(service, request)
+    rows = tv_apps_lists.holding(here.tree, wanted(here.tree, request.args["id"]))
+    return result(rows, request, writer(here, request).many)
+
+
 # -- names that stand for lists -------------------------------------------------------
 def _names(kind: str, values: Callable[[Item], Iterable[str]]) -> Callable[[Any, Request], Response]:
     def handler(service: Any, request: Request) -> Response:
@@ -595,7 +648,7 @@ def _names(kind: str, values: Callable[[Item], Iterable[str]]) -> Callable[[Any,
 
 def _scope(here: dto.Shelf, parent: str, kinds: set[str], excluded: set[str]) -> list[Item]:
     above = here.tree.items.get(parent)
-    source = here.tree.below(above) if above else here.tree.listed
+    source = _inside(here, above) if above else here.tree.listed
     return [i for i in source if (not kinds or i.kind.lower() in kinds) and i.kind.lower() not in excluded]
 
 
@@ -645,7 +698,7 @@ def filters(service: Any, request: Request) -> Response:
 
 def _spoken(here: dto.Shelf, inside: list[Item], note: tuple[str, ...]) -> tuple[list[dict], list[dict]]:
     """Languages on offer. Reading every file's tracks takes a moment, so one answer is kept per tree."""
-    kept = here.tree.notes.get(note)
+    kept: Any = here.tree.notes.get(note)
     if kept is None:
         found: dict[str, Counter] = {"audio": Counter(), "subtitle": Counter()}
         for item in inside:
@@ -738,7 +791,7 @@ def register(router: Router) -> None:
     get(resume, "/UserItems/Resume", tv + "/Resume")
     get(suggestions, "/Items/Suggestions", "/Users/{user}/Suggestions")
     get(next_up, "/Shows/NextUp")
-    get(nothing, "/Shows/Upcoming", "/Items/{id}/Collections", "/Persons", "/Studios", "/Trailers", "/MediaSegments/{id}",
+    get(nothing, "/Shows/Upcoming", "/Persons", "/Studios", "/Trailers", "/MediaSegments/{id}",
         "/Items/{id}/Intros", tv + "/{id}/Intros")
     get(no_list, "/Movies/Recommendations", "/Items/{id}/ExternalIdInfos", "/Items/{id}/CriticReviews")
     get(seasons, "/Shows/{id}/Seasons")
@@ -751,6 +804,11 @@ def register(router: Router) -> None:
     get(theme, *(f"/Items/{{id}}/Theme{name}" for name in ("Media", "Songs", "Videos")))
     get(extras("Video"), "/Items/{id}/SpecialFeatures", tv + "/{id}/SpecialFeatures")
     get(extras("Trailer"), "/Items/{id}/LocalTrailers", tv + "/{id}/LocalTrailers")
+    get(playlist, "/Playlists/{id}")
+    get(playlist_items, "/Playlists/{id}/Items")
+    get(playlist_people, "/Playlists/{id}/Users")
+    get(playlist_person, "/Playlists/{id}/Users/{user}")
+    get(collections, "/Items/{id}/Collections")
     get(hints, "/Search/Hints")
     get(_names("Genre", lambda i: i.genres), "/Genres")
     get(_names("MusicGenre", lambda i: i.genres if i.kind == "Audio" else ()), "/MusicGenres")

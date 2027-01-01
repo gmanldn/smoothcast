@@ -2,7 +2,7 @@
 
 Rolling installer diagnostics can still report known limitations; a release
 candidate cannot. The installed worker must produce the positive steps and
-swarm receipt below on both Ubuntu targets without changing AppArmor.
+swarm receipts below on both Ubuntu targets without changing AppArmor.
 """
 from __future__ import annotations
 
@@ -11,12 +11,14 @@ from pathlib import Path
 import re
 
 from scripts.ci import rolling_installers as ri
+from scripts.ci.deb_link_worker import only_ytdlp_missing
+from swarm_cases import CASES, problems  # the folder is on the path since the line above
 
 TARGETS = ("ubuntu-26.04", "ubuntu-24.04")
 LIMIT = "kernel/apparmor_restrict_unprivileged_userns"
 REQUIRED_STEPS = ("recommends_by_default", "files_are_root_owned", "http_worker_qualified",
                   "peer_worker_qualified", "local_files_through_peer_worker",
-                  "authorised_swarm_acquisition", "without_recommends")
+                  "authorised_swarm_acquisition", *(f"swarm_{case}" for case in CASES), "without_recommends")
 
 
 def require_target(report: dict, target: str, sha: str, digest: str) -> None:
@@ -34,7 +36,8 @@ def require_target(report: dict, target: str, sha: str, digest: str) -> None:
     for mode, engines in (("--setup-http", ("curl", "ffprobe")),
                           ("--setup-peer", ("aria2c", "curl", "ffprobe"))):
         setup = modes.get(mode) if isinstance(modes, dict) else None
-        if not isinstance(setup, dict) or type(setup.get("exit")) is not int or setup["exit"] != 0 \
+        if not isinstance(setup, dict) or type(setup.get("exit")) is not int \
+                or not (setup["exit"] == 0 or (setup["exit"] == 1 and only_ytdlp_missing(mode, setup))) \
                 or setup.get("isolation_verified") is not True:
             raise ri.Refused(f"{label}: {mode} not qualified")
         checks, through = setup.get("isolation_checks"), setup.get("engines_via_launcher")
@@ -49,6 +52,10 @@ def require_target(report: dict, target: str, sha: str, digest: str) -> None:
             or swarm.get("actual_sha256") != expected or swarm.get("queue_ready") is not True
             or type(swarm.get("peer_payload_bytes")) is not int or swarm["peer_payload_bytes"] <= 0):
         raise ri.Refused(f"{label}: no verified controlled-swarm queue completion")
+    cases = report.get("swarm_cases")
+    for case in CASES:
+        if wrong := problems(case, cases.get(case) if isinstance(cases, dict) else None):
+            raise ri.Refused(f"{label}: interrupted download, {case}: wrong {', '.join(wrong)}")
 
 
 def require_all(artifacts: Path, manifest: dict) -> None:

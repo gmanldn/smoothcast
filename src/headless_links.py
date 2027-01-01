@@ -20,6 +20,7 @@ import task_runtime
 from config_defaults import DEFAULTS
 
 KINDS = ("youtube", "magnet")
+CLOSE_SECONDS = 4.0  # below the grace a service manager or container gives before it kills
 
 
 def link_kinds(cfg: dict) -> tuple[str, ...]:
@@ -63,14 +64,14 @@ class DaemonLinks:
         return provider
 
     def attach(self) -> None:
-        """Publish the provider, jobs when a worker is ready, then qualify search off-thread."""
+        """Publish the provider and, for allowed kinds, the job store; then qualify search off-thread."""
         try:
             import link_acquisition
             factory = self._factory or link_acquisition.CommandProvider
             provider = self.provider = self._new_provider(factory, link_kinds(self.cfg))
             self.server.link_readiness_provider = provider
             self.server.refresh_link_readiness = self.refresh_readiness
-            if any(provider.capabilities().values()):
+            if provider.kinds:  # before any worker is ready: links wait as visible rows (#10581)
                 self._publish()
         except Exception as exc:  # noqa: BLE001 - optional; the room serves without links
             self._report("SmoothCast link acquisition unavailable: " + type(exc).__name__)
@@ -207,7 +208,7 @@ class DaemonLinks:
                     self.provider = self.server.link_readiness_provider = candidate
                     self.server.link_restart_kinds = frozenset()
                     self._clear_deferred_locked()
-                    return "ready"
+                    return "ready" if any(fresh.values()) else "search_only"
                 # Busy or unavailable journals remain untouched.
                 self.server.link_restart_kinds = frozenset(k for k, ok in fresh.items() if ok and not live.get(k))
                 if (not any(ok and not fresh.get(k) for k, ok in live.items())
@@ -238,8 +239,8 @@ class DaemonLinks:
             stopping = getattr(server, "stopping", None)
             if stopping is not None and stopping.is_set():
                 return
-            if not (provider.search_available() or provider.magnet_search_available()
-                    or any(provider.capabilities().values())):
+            # Opening the store reads its journal; it starts no worker and no network traffic.
+            if not (provider.kinds or provider.search_available() or provider.magnet_search_available()):
                 return
 
             server.link_jobs = link_acquisition.LinkJobs(
@@ -253,7 +254,7 @@ class DaemonLinks:
                 self._catalogue_scope.cancel()
             jobs = getattr(self.server, "link_jobs", None)
         if jobs is not None:
-            jobs.close()
+            jobs.close(wait=CLOSE_SECONDS)  # the process ends next, and would cut the clean-up short
 
     def _report(self, message: str) -> None:
         try:

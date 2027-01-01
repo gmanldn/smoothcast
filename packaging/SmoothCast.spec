@@ -24,6 +24,7 @@ if not BUILD_COMMIT.is_file():
 SANDBOX = [
     (str(ROOT / folder / name), "sandbox/" + folder)
     for folder, name in (("scripts", "link_sandbox_bwrap.py"), ("scripts", "link_sandbox_peer.py"),
+                         ("scripts", "link_isolation_test.py"),
                          ("src", "link_egress.py"), ("src", "task_runtime.py"))
 ] if sys.platform.startswith("linux") else []
 
@@ -37,6 +38,7 @@ a = Analysis(
     datas=[
         (str(ROOT / "LICENSE"), "legal"),
         (str(ROOT / "packaging" / "SmoothCast-NOTICE.txt"), "legal"),
+        (str(ROOT / "src" / "smoothcast_assets" / "OpenCC-LICENSE.txt"), "legal"),
         (str(ROOT / "src" / "smoothcast_assets" / "local.cast-control.png"), "smoothcast_assets"),
         (str(ROOT / "data" / "cast-control.png"), "data"),
         (str(BUILD_COMMIT), "."),

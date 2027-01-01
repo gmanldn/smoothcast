@@ -1075,12 +1075,20 @@ $("uploadButton").addEventListener("click",async()=>{
       // Early cast: serve the decoder's far-ahead reads (container index near EOF)
       // straight from this File while the sequential upload continues (#2303).
       let indexSource=null;
+      let indexRetries=0;
       const serveIndex=receipt=>{
         if(indexSource||cancelUpload||!session||csrf!==session||receipt.queue_only===true||
            receipt.received>=file.size||typeof receipt.index_source!=="string"||
            !/^[A-Za-z0-9_-]{32}$/.test(receipt.index_source))return;
-        indexSource=new AbortController();
-        runBrowserRangeSource(file,receipt.index_source,indexSource.signal).catch(()=>{});
+        const controller=indexSource=new AbortController();
+        runBrowserRangeSource(file,receipt.index_source,controller.signal).catch(()=>{
+          // Only an acknowledged receipt may restart a failed range worker.
+          // A normal terminal reply (including revoked access) is not retried.
+          if(indexSource===controller&&!controller.signal.aborted&&!cancelUpload&&csrf===session&&indexRetries<2){
+            indexRetries++;indexSource=null;
+            transferEvent("Decoder range interrupted; retrying on the next upload acknowledgement");
+          }
+        });
         transferEvent("Serving the file index to the decoder while uploading");
       };
       try{

@@ -89,9 +89,9 @@ def test_filename_does_not_prove_version(package, tmp_path):
 
 @pytest.mark.skipif(not shutil.which("gpg") or not shutil.which("gpgv"),
                     reason="OpenPGP tools unavailable")
-def test_disposable_key_signature_rejects_modified_release(package, tmp_path):
+def test_disposable_key_signature_rejects_modified_release(package, tmp_path, short_ipc_path):
     release = make(package, tmp_path / "repo")
-    home = tmp_path / "gnupg"
+    home = short_ipc_path / "gnupg"  # gpg-agent listens under it, and a socket path has a length limit
     home.mkdir(mode=0o700)
     key = "SmoothCast fixture <fixture@example.invalid>"
     gpg = ["gpg", "--homedir", str(home), "--batch", "--no-tty"]

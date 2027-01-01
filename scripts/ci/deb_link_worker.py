@@ -7,13 +7,15 @@ Runs only on a disposable hosted Linux worker, as an ordinary user with password
 It proves that casting installs without the Recommends and that the app then names what is
 missing; that a plain ``apt install`` brings the Recommends; and that the installed app's own
 ``--link-check`` qualifies both launchers with its attack test. Then aria2c and ffprobe read
-small generated files through the qualified launcher. No torrent peer, tracker or media
-source is contacted. Every step runs and is recorded, so a failure shows how far it got.
+small generated files through the qualified launcher. Every step runs and is recorded, so a
+failure shows how far it got.
 
-Ubuntu's own AppArmor setting refuses the launchers. There the check requires exactly that
-refusal, for exactly that reason, nothing half set up, the app's own explanation, and a cast
-that still works. It never accepts another failure, and it fails as out of date once Ubuntu
-allows what is expected to be refused.
+Ubuntu's own AppArmor setting refuses the launchers, and the packages carry a helper for that.
+There the check requires full qualification with the setting still on, one magnet through the
+installed app from our own seeder on this machine (``controlled_swarm.py``), the same download
+cancelled, cut off by a restart and left by its seeder (``swarm_cases.py``), and a cast. It also
+takes the helper's rights away for a moment: the app must then name Ubuntu's limit, for exactly
+that reason, with nothing half set up. No outside torrent peer, tracker or media source is used.
 """
 from __future__ import annotations
 
@@ -29,20 +31,22 @@ import tempfile
 import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import controlled_swarm
+import swarm_cases
 from deb_lifecycle import LifecycleError, Run, require_disposable, run_command
 
 SCHEMA = "smoothcast-deb-link-worker/1"
 STEPS = ("recommends_by_default", "files_are_root_owned", "http_worker_qualified",
          "peer_worker_qualified", "local_files_through_peer_worker", "without_recommends")
+# The limit is asked for last, so it was on for everything before it.
+UBUNTU_STEPS = (*STEPS[:-1], "authorised_swarm_acquisition", "swarm_cancel", "swarm_stop", "swarm_kill",
+                "swarm_failure", "casting_still_works", "ubuntu_limit_is_the_known_one",
+                "limit_explained_without_helper", STEPS[-1])
 # Everything else is refused, so a new target has to state what it can do.
 TARGET_STEPS = {
     "debian-13": STEPS,
-    "ubuntu-26.04": ("recommends_by_default", "files_are_root_owned", "ubuntu_limit_is_the_known_one",
-                     "http_worker_qualified", "peer_worker_refused_by_ubuntu", "casting_still_works",
-                     "without_recommends"),
-    "ubuntu-24.04": ("recommends_by_default", "files_are_root_owned", "ubuntu_limit_is_the_known_one",
-                     "http_worker_refused_by_ubuntu", "peer_worker_refused_by_ubuntu", "casting_still_works",
-                     "without_recommends"),
+    "ubuntu-26.04": UBUNTU_STEPS,
+    "ubuntu-24.04": UBUNTU_STEPS,
 }
 LIMIT = "kernel/apparmor_restrict_unprivileged_userns"
 LAUNCHER_FILES = ("link-sandbox", "link-qualification.json")
@@ -50,13 +54,14 @@ PACKAGED_CAST = Path(__file__).with_name("packaged_cast.py")
 # What the system says, and what the app must then tell its user, word for word.
 UNSHARE_DENIED = "unshare: write failed /proc/self/uid_map: Operation not permitted"
 BWRAP_DENIED = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted"
-NO_DOWNLOADS = ("Ubuntu's AppArmor setting blocks the isolated space magnet downloads need, "
-                "so they are not available on Ubuntu yet")
+NO_DOWNLOADS = ("Ubuntu's AppArmor setting blocks the isolated space magnet downloads need. "
+                "On Ubuntu they work only in SmoothCast's .deb package with its own helper")
 SEARCH_WORKS = "; magnet search is not affected"
-NOTHING = ("Ubuntu's AppArmor setting blocks the isolated space magnet search and downloads need, "
-           "so neither is available on this Ubuntu version yet")
+NOTHING = ("Ubuntu's AppArmor setting blocks the isolated space magnet search and downloads need. "
+           "On Ubuntu they work only in SmoothCast's .deb package with its own helper")
 APP = "/usr/bin/smoothcast"
 SANDBOX = Path("/usr/lib/smoothcast/_internal/sandbox")
+HELPER = "/usr/lib/smoothcast/link-namespace"
 # Hosted images may already have these; a user's computer may not.
 DOWNLOAD_ONLY = ("aria2", "bubblewrap", "slirp4netns")
 PEER_ENGINES = ("aria2c", "curl", "ffprobe")
@@ -75,12 +80,47 @@ def fixture_torrent(name: str, data: bytes) -> bytes:
     return b"d4:info" + info + b"e"
 
 
+def write_tone(folder: Path) -> None:
+    """One second of silence and its torrent."""
+    with wave.open(str(folder / "tone.wav"), "wb") as sound:
+        sound.setnchannels(1)
+        sound.setsampwidth(2)
+        sound.setframerate(8000)
+        sound.writeframes(b"\0\0" * 8000)
+    (folder / "tone.torrent").write_bytes(fixture_torrent("tone.wav", (folder / "tone.wav").read_bytes()[:16384]))
+
+
+def local_calls(folder: Path) -> list[list[str]]:
+    """The app's own torrent and media calls, on that file: it is complete, so no peer is asked.
+
+    Ubuntu's helper accepts nothing else; tests/test_link_app_calls.py holds them to its list.
+    """
+    return [["/usr/bin/aria2c", "--no-conf=true", "--enable-rpc=false", "--seed-time=0", "--enable-dht=false",
+             "--enable-dht6=false", "--bt-enable-lpd=false", "--enable-peer-exchange=false", "--file-allocation=none",
+             "--bt-max-peers=32", "--max-overall-download-limit=8M", "--max-overall-upload-limit=128K",
+             "--summary-interval=1", "--human-readable=false", "--bt-stop-timeout=20",
+             f"--dht-file-path={folder}/dht.dat", "--allow-overwrite=false", "--auto-file-renaming=false",
+             f"--dir={folder}", "--select-file=1", "--check-integrity=true", "--", f"{folder}/tone.torrent"],
+            ["/usr/bin/ffprobe", "-max_alloc", "268435456", "-v", "error", "-protocol_whitelist", "file,pipe",
+             "-show_entries", "stream=codec_type,nb_frames,start_time", "-of", "json", f"{folder}/tone.wav"]]
+
+
+def only_ytdlp_missing(mode: str, report: dict) -> bool:
+    """The packages leave yt-dlp out, and ``--setup-http`` exits 1 for any missing engine (#10659).
+
+    True only when that is the sole reason: the qualification was saved and every other engine is there.
+    """
+    tools = report.get("tools")
+    return (mode == "--setup-http" and report.get("qualification_saved") is True and isinstance(tools, dict)
+            and {name: state for name, state in tools.items() if state != "executable"} == {"yt-dlp": "missing"}
+            and {"aria2c", "curl", "ffprobe"} <= tools.keys())
+
+
 class LinkWorker:
     def __init__(self, package: Path, work: Path, *, target: str = "debian-13", run: Run = run_command):
         self.package, self.run, self.work = package, run, work
         self.steps = TARGET_STEPS[target]
-        self.search_expected = target != "ubuntu-24.04"
-        self.ubuntu = target != "debian-13"
+        self.search_expected = target != "ubuntu-24.04"  # without the helper
         # The account's own home, as in real use: the launchers mask that folder.
         self.env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LC_ALL": "C.UTF-8",  # no sbin, as on a desktop
                     "HOME": str(Path.home()), "SMOOTHCAST_TEST_CONTEXT": "1"}
@@ -88,6 +128,9 @@ class LinkWorker:
         self.missing_dependency_reports: dict[str, object] = {}
         self.launcher = ""
         self.refusals: dict[str, str] = {}
+        self.swarm: dict[str, object] = {}
+        self.swarm_cases: dict[str, dict] = {}
+        self.without_helper_reports: dict[str, object] = {}
 
     def apt(self, *args: str) -> None:
         done = self.run(["sudo", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", *args])
@@ -119,12 +162,6 @@ class LinkWorker:
         for mode in ("--setup-http", "--setup-peer"):
             code, report = self.link_check(mode, missing_dependencies=True)
             repair = str(report.get("repair", ""))
-            if mode == "--setup-peer" and self.ubuntu:
-                bwrap = self.installed("bubblewrap")
-                wanted = NOTHING if bwrap and not self.search_expected else NO_DOWNLOADS + SEARCH_WORKS * bwrap
-                if code != 1 or repair != wanted:  # no package to install could help
-                    raise LifecycleError(f"{mode} without the Recommends: exit {code}: {repair!r}")
-                continue
             if mode == "--setup-http" and self.installed("bubblewrap"):
                 continue  # another package brought it (on Ubuntu 26.04 FFmpeg does); nothing is missing
             if code == 0 or "nstall" not in repair or "reinstall" in repair.lower():
@@ -152,7 +189,8 @@ class LinkWorker:
 
     def qualified(self, mode: str, engines: tuple[str, ...]) -> None:
         code, report = self.link_check(mode)
-        if code or not report.get("setup_launcher"):
+        setup_ok = code == 0 or (code == 1 and only_ytdlp_missing(mode, report))
+        if not setup_ok or not report.get("setup_launcher"):
             raise LifecycleError(f"{mode} setup exit {code} or missing launcher")
         checks = report.get("isolation_checks", {})
         failed = {name: value for name, value in checks.items() if value != "pass"}
@@ -207,10 +245,13 @@ class LinkWorker:
         self.denied(script, ["sh", "-c", 'cd "$1" && shift && exec "$@"', "sh", str(staging), "/usr/bin/python3",
                              "-EsB", str(SANDBOX / "scripts" / script), f"/usr/bin/{engine}", "--version"], reason)
         before = self.set_up()
-        # The files found on 26.04 also prove that 24.04's empty result looked in the right place.
-        if sorted(before) != (sorted(LAUNCHER_FILES) if self.search_expected else []):
+        if sorted(before) != sorted(LAUNCHER_FILES):  # from the qualification before this
             raise LifecycleError(f"before {mode} the launcher files were {sorted(before)}")
+        kept = self.reports.pop(mode, None)
         code, report = self.link_check(mode)
+        self.without_helper_reports[mode] = self.reports.pop(mode)
+        if kept is not None:
+            self.reports[mode] = kept  # the qualification stays the evidence
         wanted = NO_DOWNLOADS + SEARCH_WORKS if self.search_expected else NOTHING
         if code != 1 or report != {"setup": "unsupported_or_failed", "repair": wanted}:
             raise LifecycleError(f"{mode} did not give Ubuntu's limit as the reason: exit {code}: {report}")
@@ -222,6 +263,37 @@ class LinkWorker:
 
     def peer_worker_refused_by_ubuntu(self) -> None:
         self.refused_by_ubuntu("--setup-peer", "link_sandbox_peer.py", "aria2c", UNSHARE_DENIED)
+
+    def limit_explained_without_helper(self) -> None:
+        """An owner may remove the helper's rights; the app must then refuse plainly, not half work."""
+        if (done := self.run(["sudo", "chmod", "0755", HELPER])).returncode:
+            raise LifecycleError(f"chmod: {done.stderr[-300:]}")
+        try:
+            if not self.search_expected:
+                self.http_worker_refused_by_ubuntu()
+            self.peer_worker_refused_by_ubuntu()
+        finally:
+            done = self.run(["sudo", "chmod", "4755", HELPER])
+        if done.returncode:
+            raise LifecycleError(f"chmod: {done.stderr[-300:]}")
+
+    def authorised_swarm_acquisition(self) -> None:
+        self.swarm = controlled_swarm.acquire(APP, self.work)
+
+    def interrupted(self, case: str) -> None:
+        swarm_cases.run(APP, self.work, case, self.swarm_cases.setdefault(case, {}))
+
+    def swarm_cancel(self) -> None:
+        self.interrupted("cancel")
+
+    def swarm_stop(self) -> None:
+        self.interrupted("stop")
+
+    def swarm_kill(self) -> None:
+        self.interrupted("kill")
+
+    def swarm_failure(self) -> None:
+        self.interrupted("failure")
 
     def casting_still_works(self) -> None:
         done = self.run([sys.executable, str(PACKAGED_CAST), "/usr/lib/smoothcast/SmoothCast"])
@@ -246,17 +318,8 @@ class LinkWorker:
             raise LifecycleError("the peer worker did not qualify")
         staging = self.work / "staging"
         staging.mkdir(exist_ok=True)
-        with wave.open(str(staging / "tone.wav"), "wb") as sound:
-            sound.setnchannels(1)
-            sound.setsampwidth(2)
-            sound.setframerate(8000)
-            sound.writeframes(b"\0\0" * 8000)
-        (staging / "tone.torrent").write_bytes(
-            fixture_torrent("tone.wav", (staging / "tone.wav").read_bytes()[:16384]))
-        for args, wanted in (
-                (["/usr/bin/aria2c", "--no-conf", "--show-files", "tone.torrent"], "tone.wav"),
-                (["/usr/bin/ffprobe", "-v", "error", "-show_entries", "format=duration",
-                  "-of", "csv=p=0", "tone.wav"], "1.0")):
+        write_tone(staging)
+        for args, wanted in zip(local_calls(staging), ("tone.wav", '"audio"')):
             done = self.staged(args)
             if done.returncode or wanted not in done.stdout:
                 raise LifecycleError(f"{args[0]}: exit {done.returncode}: {(done.stderr or done.stdout)[-400:]}")
@@ -267,11 +330,13 @@ class LinkWorker:
             try:
                 getattr(self, name)()
                 steps[name] = "pass"
-            except (LifecycleError, OSError, KeyError, subprocess.SubprocessError) as exc:
+            except Exception as exc:  # noqa: BLE001 - one broken check must not hide the others
                 steps[name], details[name] = "fail", f"{type(exc).__name__}: {exc}"
         return {"ok": all(value == "pass" for value in steps.values()),
                 "steps": steps, "details": details, "refusals": self.refusals, "link_check": self.reports,
-                "without_recommends_link_check": self.missing_dependency_reports}
+                "without_recommends_link_check": self.missing_dependency_reports,
+                "without_helper_link_check": self.without_helper_reports, "swarm": self.swarm,
+                "swarm_cases": self.swarm_cases}
 
 
 def kernel_facts(root: Path = Path("/proc/sys")) -> dict[str, str]:

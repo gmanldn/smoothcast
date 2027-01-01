@@ -144,6 +144,31 @@ SmoothCast homepage from the portless URL, following at most one redirect.
 This is explicit native acceptance; the fake Chromecast test uses real
 loopback HTTP with virtualised DNS and port 80, not the physical LAN.
 
+### HTTPS as well (optional)
+
+Browsers give a page the microphone, and a few other things, only over HTTPS or on the computer's own
+`localhost`. So a phone can sing into karaoke only if the room is also served over HTTPS (#340). It is
+off by default and plain HTTP keeps working beside it.
+
+1. Get a certificate your phones already trust, for a name whose address is the SmoothCast computer's
+   home address, such as `tv.example.com` → `192.168.1.20`. With a domain of your own, Let's Encrypt
+   gives one through its DNS challenge; nothing has to be reachable from the internet. Some routers
+   refuse names that lead to home addresses ("DNS rebind protection"); allow this one name there.
+2. Put it in the folder `https` beside SmoothCast's settings file as `cert.pem` (the full chain) and
+   `key.pem` (no password, readable by your account only: `chmod 600`). Links to those files work.
+3. Switch on **Also serve the room over HTTPS** in Settings and restart the room. Settings then shows
+   the address, for example `https://tv.example.com:8443/`, or what is wrong.
+
+- A certificate you sign yourself works only on devices where you installed its authority. SmoothCast
+  never makes or installs a certificate, and never asks you to click past a browser's warning.
+- A missing, expired, mismatched or unreadable certificate keeps HTTPS shut and leaves the room alone.
+  A renewed one is picked up within about a minute, without a restart.
+- Only the windowless room serves HTTPS; the room of the desktop window does not.
+- Whether the name leads to this computer is checked once, when the room starts.
+- Each address has its own sign-in. A page opened over HTTPS shows an HTTPS invitation and QR.
+- `SMOOTHCAST_HTTPS` (`0` or `1`) overrides the setting. `SMOOTHCAST_HTTPS_PORT` changes the port from
+  `8443`. `SMOOTHCAST_HTTPS_NAME` picks the name, which a wildcard certificate needs.
+
 ### Port 80 on Linux
 
 A stock Linux user may not bind ports below 1024 (`net.ipv4.ip_unprivileged_port_start`
@@ -365,10 +390,16 @@ Next; acquisition does not bypass DRM or access controls. Acquire only media
 you are entitled to download.
 
 A `.torrent` file (up to 2 MiB) chosen or dropped in the existing file picker,
-or a magnet dropped or pasted onto the page, fills the add-link box; nothing
-downloads until the existing add button is pressed. The file is reduced to its
+or a magnet dropped onto the page, is added to Up Next in one step. So is a
+YouTube or magnet link pasted anywhere on the page, including the Live, Queue and
+Find boxes, with the same checks as the add-link box. Other text fields keep what
+is pasted into them, and the clipboard is never read except on a paste. If the
+link cannot be added it stays in the box with the reason. The file is reduced to its
 bare v1 infohash, so its trackers and webseeds are never used and metadata is
 fetched again exactly as for a pasted magnet.
+
+Find's **Add to queue** also works without a ready worker, as a waiting row, where
+the host allows magnets; **Cast now** does not.
 
 Available workers advertise `acquire-youtube-local` and/or
 `acquire-magnet-local` in existing mesh node capabilities. These mean the

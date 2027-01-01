@@ -7,6 +7,7 @@ import yaml
 
 from scripts.ci import ubuntu_link_evidence as gate
 from scripts.ci.rolling_installers import Refused
+from tests.test_swarm_cases import proved
 
 SHA, DIGEST = "a" * 40, "b" * 64
 
@@ -23,7 +24,8 @@ def receipt(target):
             "link_check": {"--setup-http": setup(("curl", "ffprobe")),
                            "--setup-peer": setup(("aria2c", "curl", "ffprobe"))},
             "swarm": {"expected_sha256": DIGEST, "actual_sha256": DIGEST,
-                      "queue_ready": True, "peer_payload_bytes": 4096}}
+                      "queue_ready": True, "peer_payload_bytes": 4096},
+            "swarm_cases": {case: proved(case) for case in gate.CASES}}
 
 
 @pytest.mark.parametrize("target", gate.TARGETS)
@@ -52,6 +54,35 @@ def test_swarm_requires_verified_peer_bytes_and_queue_completion(field, value):
     report["swarm"][field] = value
     with pytest.raises(Refused):
         gate.require_target(report, gate.TARGETS[0], SHA, DIGEST)
+
+
+def without(source, key):
+    return {name: value for name, value in source.items() if name != key}
+
+
+@pytest.mark.parametrize("target", gate.TARGETS)
+def test_a_receipt_from_before_the_interrupted_downloads_is_refused(target):
+    old = without(receipt(target), "swarm_cases")
+    with pytest.raises(Refused, match="interrupted download, cancel"):
+        gate.require_target(old, target, SHA, DIGEST)
+    old["steps"] = {name: value for name, value in old["steps"].items()
+                    if name not in {f"swarm_{case}" for case in gate.CASES}}
+    with pytest.raises(Refused):
+        gate.require_target(old, target, SHA, DIGEST)
+
+
+@pytest.mark.parametrize("case", gate.CASES)
+def test_every_interrupted_download_is_required_by_step_and_by_facts(case):
+    good = receipt(gate.TARGETS[0])
+    for steps in (without(good["steps"], f"swarm_{case}"),
+                  *({**good["steps"], f"swarm_{case}": said} for said in ("fail", "skipped", "refused", None))):
+        with pytest.raises(Refused):
+            gate.require_target({**good, "steps": steps}, gate.TARGETS[0], SHA, DIGEST)
+    facts = good["swarm_cases"]
+    for cases in (without(facts, case), {**facts, case: "skipped"}, {**facts, case: {}},
+                  {**facts, case: {**facts[case], "processes_left": ["aria2c 7"]}}):
+        with pytest.raises(Refused, match=f"interrupted download, {case}: wrong"):
+            gate.require_target({**good, "swarm_cases": cases}, gate.TARGETS[0], SHA, DIGEST)
 
 
 @pytest.mark.parametrize("field,value", [
@@ -89,3 +120,27 @@ def test_candidate_workflow_checks_before_uploading_manifest():
     upload_at = next(i for i, step in enumerate(steps) if "actions/upload-artifact@" in step.get("uses", ""))
     assert gate_at < upload_at
     assert not {"if", "continue-on-error"} & steps[gate_at].keys()
+
+
+YTDLP_ONLY = {"tools": {"aria2c": "executable", "curl": "executable", "ffprobe": "executable", "yt-dlp": "missing"},
+              "qualification_saved": True}
+
+
+@pytest.mark.parametrize("target", gate.TARGETS)
+def test_candidate_gate_accepts_search_setup_missing_only_ytdlp(target):
+    report = receipt(target)
+    report["link_check"]["--setup-http"].update(YTDLP_ONLY, exit=1)
+    assert gate.require_target(report, target, SHA, DIGEST) is None
+    report["link_check"]["--setup-peer"].update(YTDLP_ONLY, exit=1)
+    with pytest.raises(Refused):
+        gate.require_target(report, target, SHA, DIGEST)
+
+
+@pytest.mark.parametrize("change", [{"exit": 7}, {"exit": True}, *[
+    {"tools": {**YTDLP_ONLY["tools"], "curl": "missing"}}, {"tools": {**YTDLP_ONLY["tools"], "yt-dlp": "probe_failed"}},
+    {"tools": {"yt-dlp": "missing"}}, {"tools": None}, {"qualification_saved": False}, {"isolation_verified": False}]])
+def test_candidate_gate_excuses_no_other_search_failure(change):
+    report = receipt(gate.TARGETS[0])
+    report["link_check"]["--setup-http"].update({**YTDLP_ONLY, "exit": 1, **change})
+    with pytest.raises(Refused):
+        gate.require_target(report, gate.TARGETS[0], SHA, DIGEST)

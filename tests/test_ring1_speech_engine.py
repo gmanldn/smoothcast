@@ -512,3 +512,16 @@ def test_an_older_install_is_offered_the_new_models_and_never_fetches_them_itsel
     (folder / "voxceleb_resnet34_LM.onnx").write_bytes(b"x")
     speech._installing = False
     assert speech.view(None, None)["upgrade"] is False and speech.install() is False
+
+
+@pytest.mark.parametrize("text, seconds, expected", [
+    ("何千年も前にアリスタルコスという学者が、太陽形は太陽の周りを移動していると言いました。", 6.0,
+     ["何千年も前にアリスタルコスという学者が、", "太陽形は太陽の周りを移動していると言いました。"]),
+    ("最後結果是一分顯示,比分為21比20,結束了全黑隊連勝15場的局面。", 7.2, ["最後結果是一分顯示,比分為21比20,", "結束了全黑隊連勝15場的局面。"]),
+    ("短い文です。", 3.0, ["短い文です。"]),
+])
+def test_writing_without_spaces_is_split_after_a_comma_and_never_in_a_number(text, seconds, expected):
+    spoken = segment(0.0, seconds, text)
+    rows = list(subtitle_transcribe.cues([spoken], 10.0, "ja"))
+    assert [row["text"] for row in rows] == expected and "".join(expected) == text
+    assert rows[0]["start"] == 10.0 and rows[-1]["end"] == pytest.approx(10.0 + seconds)
