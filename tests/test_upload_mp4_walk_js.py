@@ -53,7 +53,9 @@ const file={name:"film.mp4",size:size+8,slice(s,e){reads.push([s,e]);assert(e-s<
 (async()=>{assert.deepEqual(await walkMp4Boxes(file),[["mdat",0,size],["moov",size,8]]);
 assert.deepEqual(reads,[[0,16],[size,size+16]]);})().catch(e=>{console.error(e);process.exitCode=1});
 """
-    subprocess.run(["node", "-e", script, str(size)], capture_output=True, text=True, check=True, timeout=10)
+    result = subprocess.run(["node", "-e", script, str(size)], capture_output=True, text=True,
+                            check=False, timeout=10)
+    assert result.returncode == 0, result.stderr
 
 
 def test_invalid_extended_sizes_are_rejected():
