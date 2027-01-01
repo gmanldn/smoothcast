@@ -422,7 +422,9 @@ def external_display_clock(info: dict | None, state: str,
     from position_tracker import PositionTracker
 
     tracker = PositionTracker(clock=clock)
-    total, _source = external_display_duration(info, metadata, generation=generation)
+    total, source = external_display_duration(info, metadata, generation=generation)
+    # Catalogue length is display metadata, not a ceiling for source position.
+    total = total if source == "receiver" else 0.0
     position = _display_seconds(info.get("current_time")) if isinstance(info, dict) else None
     if position is not None:
         raw_rate = info.get("playback_rate") if isinstance(info, dict) else None
