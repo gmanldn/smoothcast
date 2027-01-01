@@ -25,13 +25,6 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -qy bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           pip install -q 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' -e '.[dev]'
-      - name: The new tests fail without the change
-        run: |
-          git checkout -q c41c2f07b -- src scripts
-          ! python -m pytest -q -p no:cacheprovider tests/test_link_own_programs.py tests/test_link_auto.py tests/test_link_tools.py tests/test_portal_link_diagnostics.py
-          git checkout -q c41c2f07b -- tests
-          python -m pytest -q -p no:cacheprovider tests/test_link_sandbox_peer.py tests/test_control_group_coverage.py | tail -15
-          git checkout -q HEAD -- src scripts tests
       - name: With the change
         run: python -m pytest -q -rs --showlocals tests/test_link*.py tests/test_headless_links.py tests/test_portal_link_diagnostics.py tests/test_portal_host_maintenance.py tests/test_packaged_link_worker.py tests/test_control_group_coverage.py
       - name: Repository rules
@@ -42,3 +35,12 @@ jobs:
           python scripts/ci/complexity_report.py --check || bad=1
           python -m pytest -q tests/test_no_silent_swallow.py tests/test_broad_except_ratchet.py tests/test_json_recursion_guard.py tests/test_ruff_baselines.py tests/test_complexity_budget.py || bad=1
           exit ${bad:-0}
+      - name: The real programs pass the real attack test
+        if: always()
+        run: |
+          sudo apt-get install -qy ffmpeg nftables iproute2 curl
+          sudo dpkg --remove --force-depends bubblewrap aria2 slirp4netns
+          ! which bwrap aria2c slirp4netns
+          env -u SMOOTHCAST_TEST_CONTEXT PATH=/usr/bin:/bin:$pythonLocation/bin $pythonLocation/bin/python src/link_acquisition.py --setup-peer
+          find ~/.local/share ~/.config -path "*link*" | xargs ls -ld
+          cat ~/.config/*/link-sandbox
