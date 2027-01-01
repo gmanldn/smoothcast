@@ -86,6 +86,18 @@ def test_the_decision_is_the_reference_servers(case):
         assert sorted({way for way, _format in choice.delivery.values()}) == case["delivery"]
 
 
+@pytest.mark.parametrize("name, direct", [("Kodi", True), ("Another app", False)])
+def test_kodi_draws_the_subtitles_of_a_broadcast_itself(name, direct):
+    """Its profile does not say so, and converted for them the film showed none at all."""
+    source = {"Container": "ts", "DefaultAudioStreamIndex": 1}
+    tracks = tuple(tv_apps_media.Track(at, kind, codec, {}) for at, (kind, codec) in enumerate([
+        ("Video", "h264"), ("Audio", "ac3"), ("Subtitle", "DVBSUB")]))
+    profile = {"Name": name, "DirectPlayProfiles": [{"Type": "Video", "VideoCodec": "h264"}],
+               "SubtitleProfiles": [{"Format": "pgssub", "Method": "Embed"}, {"Format": "dvdsub", "Method": "Embed"}]}
+    choice = tv_apps_decide.decide(tv_apps_media.Media(Path("film.ts"), source, tracks), {"DeviceProfile": profile}, 1, 2)
+    assert choice.direct is direct and choice.delivery[2][0] == ("Embed" if direct else "Encode")
+
+
 def test_hostile_profiles_never_break_the_decision():
     film = frozen("Sintel")
     for profile in ({"DirectPlayProfiles": "x", "CodecProfiles": [None, 3, {"Conditions": 4}]},

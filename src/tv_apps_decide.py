@@ -24,6 +24,9 @@ SAME_CONTAINER = {"matroska": "mkv", "mpegts": "ts", "m2ts": "ts", "mts": "ts"}
 MP4_FAMILY = frozenset({"mp4", "m4v", "mov", "m4a", "3gp", "3g2", "mj2"})      # one reader, one answer
 SIMPLE_TEXT = frozenset({"subrip", "webvtt"})   # what any text subtitle can be turned into
 PLENTY = 10**10
+# Kodi draws every kind of picture subtitle inside a film, but its apps leave broadcast ones out of their profile. Converted
+# for those, the film showed none at all: the app then takes the choice of subtitle out of the address it was given.
+KODI_DRAWS = [{"Format": name, "Method": "Embed"} for name in ("pgssub", "dvdsub", "dvbsub")]
 
 # Property -> why playing it as it is fails. A property missing here is never a reason to convert.
 REASONS = {
@@ -266,7 +269,7 @@ def decide(media: Media, body: dict[str, Any], audio_index: int | None = None,
     too_big = _whole(media.source.get("Bitrate")) > found.bitrate
     if too_big:
         reasons.append("ContainerBitrateExceedsLimit")
-    rows = _rows(profile, "SubtitleProfiles")
+    rows = _rows(profile, "SubtitleProfiles") + (KODI_DRAWS if profile.get("Name") == "Kodi" else [])
     if subtitle and _subtitle_way(rows, subtitle, embed=True, hls=False)[0] == "Encode":
         reasons.append("SubtitleCodecNotSupported")
     if not reasons and body.get("EnableDirectPlay") is False:
