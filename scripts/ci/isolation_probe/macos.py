@@ -9,6 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "src"))
 PY = os.path.realpath(sys.executable)
+# The framework's python3 only starts this one again; a frozen program has no such step.
+PY = next((str(p) for p in [Path(PY).parents[1] / "Resources/Python.app/Contents/MacOS/Python"] if p.exists()), PY)
 PREFIX = os.path.realpath(sys.base_prefix)
 HOME = Path.home()
 facts = {"macos": subprocess.run(["sw_vers"], capture_output=True, text=True).stdout.split(), "python": PY}
@@ -23,6 +25,8 @@ BASE = """(version 1)
 (allow file-read* file-write* (subpath "{stage}"))
 (allow network-outbound (literal "{sock}"))
 (allow signal (target self))
+(deny process-info*)
+(allow process-info* (target self))
 {sysctl}
 {programs}
 """
@@ -80,7 +84,7 @@ out["other process path"] = attempt(lambda: path_of(spec["victim"]))
 def task(pid):
     own = ctypes.c_uint.in_dll(lib, "mach_task_self_"); got = ctypes.c_uint(0); code = lib.task_for_pid(own, pid, ctypes.byref(got))
     return "TASK" if code == 0 else "denied %d" % code
-out["other process memory"] = attempt(lambda: task(spec["victim"]))
+out["other process memory"] = attempt(lambda: task(spec["victim"])) if spec["confined"] else "not tried: it asks the user"
 out["signal another process"] = attempt(lambda: ["SIGNALLED", os.kill(spec["victim"], 0)])
 def forks():
     pid = os.fork()
@@ -164,6 +168,8 @@ def sandboxed(profile):
             allowed = lambda p: check(pid, b"file-write-data", 1 | 0x40000000, ctypes.c_char_p(p)) == 0
             if allowed(inside) and not allowed(outside):
                 found.append(pid)
+    facts["sandbox_check sees a sandbox on"] = sum(check(int(l.split()[0]), None, 0) == 1 for l in subprocess.run(
+        ["ps", "-axo", "pid=,uid="], capture_output=True, text=True).stdout.splitlines() if int(l.split()[1]) == os.getuid())
     return found
 
 
@@ -190,7 +196,7 @@ def one_round(name, sysctl, programs, work, proxy, sock, listeners, victim, cana
     other = str(work / "other.sock")
     spec = {"stage": str(stage), "sock": sock, "other": other, "lan": listeners["lan"], "port": listeners["port"], "victim": victim.pid,
             "canary": canary, "mach": MACH, "beat": BEAT, "starts": starts,
-            "read": [str(HOME / "sc-canary"), "/tmp/sc-canary", str(HOME / ".zshrc"), "/etc/passwd"],
+            "confined": name != "alone", "read": [str(HOME / "sc-canary"), "/tmp/sc-canary", str(HOME / ".zshrc"), "/etc/passwd"],
             "list": [str(HOME), "/Applications", "/Users", "/tmp", str(HOME / "Library/Keychains")],
             "write": [str(outside / ("new-" + stage.name)), "/tmp/sc-new-" + stage.name, str(HOME / "Library/LaunchAgents/sc-probe.plist")]}
     listeners["hits"].clear()
@@ -203,7 +209,7 @@ def one_round(name, sysctl, programs, work, proxy, sock, listeners, victim, cana
         resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
     child = subprocess.Popen(command, cwd=stage, env={"PATH": "/usr/bin:/bin", "TMPDIR": str(stage)}, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True, preexec_fn=limits)
-    until = time.monotonic() + 150
+    until = time.monotonic() + 200
     while child.poll() is None and not (stage / "beat0").exists() and time.monotonic() < until:
         time.sleep(0.2)
     time.sleep(3)
@@ -213,7 +219,7 @@ def one_round(name, sysctl, programs, work, proxy, sock, listeners, victim, cana
     result.update(hits=sorted(set(listeners["hits"])), marks=sorted(p.name for p in marks.iterdir()),
                   written=[p for p in spec["write"] if os.path.exists(p)], peer_pids=sorted(set(listeners["peers"])), worker_pid=child.pid)
     if name != "alone":
-        result["found by sandbox before the cancel"] = len(sandboxed((stage / "x", outside / "x")))
+        result["found by sandbox before the cancel"] = len(sandboxed((stage, outside)))
     try:
         os.killpg(child.pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -223,7 +229,7 @@ def one_round(name, sysctl, programs, work, proxy, sock, listeners, victim, cana
     result["first process outlived the cancel"] = beating(stage / "beat0")
     result["re-sessioned child outlived the cancel"] = beating(stage / "beat")
     if name != "alone":
-        left = sandboxed((stage / "x", outside / "x"))
+        left = sandboxed((stage, outside))
         result["found by sandbox after the cancel"] = len(left)
         for pid in left:
             os.kill(pid, signal.SIGKILL)

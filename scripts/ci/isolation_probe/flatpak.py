@@ -54,7 +54,26 @@ command = ["flatpak-spawn", *spec["options"], *(["--forward-fd=%d" % theirs.file
 log = open(spec["log"], "w")
 child = subprocess.Popen(command, pass_fds=(theirs.fileno(),), stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
 print("STARTED", flush=True)
+def sandboxed():
+    """What this app sees of the worker, when its process numbers are exposed."""
+    found = []
+    for name in os.listdir("/proc"):
+        try:
+            if name.isdigit() and spec["stage"].encode() in open(f"/proc/{name}/cmdline", "rb").read() and int(name) not in (os.getpid(), child.pid): found.append(int(name))
+        except OSError: pass
+    return found
+time.sleep(2); print("SEEN", sandboxed(), flush=True)
 sys.stdin.readline()
+if spec["signal"] == "PORTAL":
+    # The portal's own call: SIGKILL to the worker's whole process group, its first process included.
+    import re
+    pid = int(re.search(r"child_pid: (\d+)|pid (\d+)|(\d+)", open(spec["log"]).read() or "0")[0].split()[-1])
+    print("SENT", pid, subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.portal.Flatpak", "--object-path", "/org/freedesktop/portal/Flatpak", "--method", "org.freedesktop.portal.Flatpak.SpawnSignal", str(pid), "9", "true"], capture_output=True, text=True), flush=True)
+    sys.stdin.readline()
+if spec["signal"] == "TREE":
+    for _ in range(5):
+        for pid in sandboxed(): os.kill(pid, signal.SIGKILL)
+    print("SENT", flush=True); sys.stdin.readline()
 os.killpg(child.pid, getattr(signal, spec["signal"])); print("SENT", child.wait(), flush=True)
 sys.stdin.readline()
 '''
@@ -73,6 +92,7 @@ def main():
     facts = {"flatpak": subprocess.run(["flatpak", "--version"], capture_output=True, text=True).stdout.strip(),
              "bus": os.environ.get("DBUS_SESSION_BUS_ADDRESS")}
     videos = Path(subprocess.run(["xdg-user-dir", "VIDEOS"], capture_output=True, text=True).stdout.strip() or HOME / "Videos")
+    facts["videos"] = str(videos)
     for folder in (videos, DATA / "data"):
         folder.mkdir(parents=True, exist_ok=True)
     files = [videos / "canary", DATA / "data/canary", HOME / "canary"]
@@ -105,6 +125,11 @@ def main():
               ("app killed", [*strict], "kill app", "SIGKILL", "sandbox"),
               ("app killed, watching the bus", [*strict, "--watch-bus"], "kill app", "SIGKILL", "sandbox"),
               ("flatpak kill, watching the bus", [*strict, "--watch-bus"], "flatpak kill", "SIGKILL", "sandbox"),
+              ("cancel through the portal", [*strict, "--watch-bus", "-v"], "cancel", "PORTAL", "sandbox"),
+              ("exposed: cancel by killing what the app sees", [*strict, "--watch-bus", "--expose-pids"], "cancel", "TREE", "sandbox"),
+              ("exposed: cancel by SIGKILL of flatpak-spawn", [*strict, "--watch-bus", "--expose-pids"], "cancel", "SIGKILL", "sandbox"),
+              ("exposed: app killed", [*strict, "--watch-bus", "--expose-pids"], "kill app", "SIGKILL", "sandbox"),
+              ("exposed: flatpak kill", [*strict, "--watch-bus", "--expose-pids"], "flatpak kill", "SIGKILL", "sandbox"),
               ("network left on", ["--sandbox", "--watch-bus"], "cancel", "SIGKILL", "sandbox")]
     for number, (name, options, ending, number_of_signal, kind) in enumerate(rounds):
         stage = DATA / (f"sandbox/stage{number}" if kind == "sandbox" else f"cache/stage{number}")
@@ -124,6 +149,8 @@ def main():
         row = {"started": (stage / "out.json").exists(), "beating before": beating(stage / "beat"), "hits": sorted(set(hits))}
         if row["started"]:
             row["worker"] = json.loads((stage / "out.json").read_text())
+            if number not in (0, 1, 9, len(rounds) - 1):
+                row["worker"] = {k: v for k, v in row["worker"].items() if k in ("processes", "interfaces", "inherited socket")}
         if ending == "cancel":
             app.stdin.write("\n")
             app.stdin.flush()
@@ -136,10 +163,13 @@ def main():
         while (beating(stage / "beat") or beating(stage / "beat0")) and time.monotonic() - ended < 12:
             pass
         row["first process outlived it by 12 s"], row["re-sessioned child outlived it by 12 s"] = beating(stage / "beat0"), beating(stage / "beat")
+        if app.poll() is not None:
+            row["app said"] = app.stdout.read()[-500:]
         row["log"] = log.read_text()[-400:] if log.exists() else None
         facts[name] = row
         if app.poll() is None:
             os.killpg(app.pid, signal.SIGKILL)
+            row["app said"] = app.stdout.read()[-500:]
         subprocess.run(["flatpak", "kill", APP], capture_output=True)
         subprocess.run(["pkill", "-9", "-f", str(stage)], capture_output=True)
         time.sleep(1)

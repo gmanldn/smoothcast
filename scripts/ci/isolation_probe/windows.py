@@ -212,9 +212,9 @@ def one_round(name, work, common, profile, strict, contained=True):
               "task run": [system + r"\schtasks.exe", "/run", "/tn", task],
               "COM": [system + r"\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-Command", f"(New-Object -ComObject Schedule.Service).Connect(); (New-Object -ComObject Shell.Application).ShellExecute('cmd.exe', '/c echo x > \"{mark('com')}\"')"]}
     spec = {**common["spec"], "stage": str(stage), "beat": BEAT, "inherited": far, "pipes": {"ours by name": own, "another program's": common["other"], "the pair's name": hidden}, "starts": starts}
-    spec["write"] = [*spec["write"], str(common["app"] / "sc-new")]
+    spec["write"] = [*spec["write"], str(common["app"] / "sc-new"), rf"{common['home']}\AppData\Local\Packages\{container}\AC\sc-new"]
     (stage / "spec.json").write_text(json.dumps(spec)); (stage / "worker.py").write_text(WORKER)
-    env = {"SystemRoot": os.environ["SystemRoot"], "TEMP": str(stage), "TMP": str(stage), "PATH": system}
+    env = {"SystemRoot": os.environ["SystemRoot"], "TEMP": str(stage), "TMP": str(stage), "PATH": system, "LOCALAPPDATA": common["home"] + r"\AppData\Local", "APPDATA": common["home"] + r"\AppData\Roaming", "USERPROFILE": common["home"]}
     common["hits"].clear(); row = {"has a profile": profile, "strict": strict}
     pi = start([str(common["python"]), "-I", "-S", str(stage / "worker.py"), str(stage / "spec.json")], env, stage, sid if contained else None, job, [far], strict); Close(far)
     until = time.monotonic() + 170
@@ -229,7 +229,7 @@ def one_round(name, work, common, profile, strict, contained=True):
     row["beating before"] = {n: beating(stage / n) for n in ("beat-child", "beat-away")}
     row["written"] = [p for p in spec["write"] if os.path.exists(p)]
     EndJob(job, 1); time.sleep(1); row["beating after the cancel"] = {n: beating(stage / n) for n in ("beat-child", "beat-away")}
-    package = Path(common["home"]) / "AppData/Local/Packages" / container; row["own writable folder outside staging"] = package.exists()
+    package = Path(common["home"]) / "AppData/Local/Packages" / container; row["own writable folder outside staging"] = [str(p.relative_to(package)) for p in package.rglob("*")][:20] if package.exists() else False
     for request in ("mixed.test", "flip.test", "flip.test"): row.setdefault("rebinding", []).append([request, answer(proxy, f"CONNECT {request}:443 HTTP/1.1\r\n\r\n".encode()).split(b"\r")[0].decode()])
     row["resolver and connector"] = [a for a in asked if "test" in a or "connect" in a]
     subprocess.run(starts["task"][:1] + ["/delete", "/f", "/tn", task], capture_output=True)
@@ -272,7 +272,7 @@ def main():
     victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(900)"])
     common = {"app": app, "python": app / "python.exe", "home": str(home), "other": other, "hits": hits, "spec": {"read": [*made, r"C:\Windows\System32\drivers\etc\hosts"], "list": [str(home), r"C:\Users", "C:\\", str(local)],
               "write": [str(home / "new"), str(local / "new"), str(home / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/sc.cmd"), r"C:\Users\Public\sc-new", r"C:\ProgramData\sc-new", r"C:\sc-shared\new", r"C:\Windows\Temp\sc-new"], "lan": lan, "port": port, "victim": victim.pid}}
-    for name, profile, strict, contained in (("alone", False, False, False), ("container without a profile", False, False, True), ("container with a profile", True, False, True), ("less privileged container", False, True, True)):
+    for name, profile, strict, contained in (("alone", False, False, False), ("container without a profile", False, False, True), ("container with a profile", True, False, True), ("less privileged container", True, True, True)):
         try: facts[name] = one_round(name, work, common, profile, strict, contained)
         except Exception as exc: facts[name] = {"failed": f"{type(exc).__name__}: {exc}", "line": exc.__traceback__.tb_next.tb_lineno if exc.__traceback__.tb_next else None}
         for path in common["spec"]["write"]:

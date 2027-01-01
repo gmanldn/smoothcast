@@ -25,4 +25,5 @@ jobs:
           flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08
           gh run download 47984414230 --repo "$GITHUB_REPOSITORY" -n SmoothCast-flatpak-bundle -D "$RUNNER_TEMP/bundle"
           flatpak install --user -y --noninteractive "$RUNNER_TEMP"/bundle/*.flatpak
+      - run: mkdir -p ~/Videos ~/Music && printf 'XDG_VIDEOS_DIR="$HOME/Videos"\nXDG_MUSIC_DIR="$HOME/Music"\n' > ~/.config/user-dirs.dirs
       - run: dbus-run-session -- python3 scripts/ci/isolation_probe/flatpak.py
