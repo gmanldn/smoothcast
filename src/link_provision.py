@@ -14,10 +14,10 @@ import re
 import shlex
 import shutil
 import stat
-import subprocess
 import sys
 
 import frozen_runtime
+from frozen_runtime import magnets_unsupported, packaged_launcher, unsupported_platform
 import link_ubuntu_limit
 import store
 
@@ -76,28 +76,6 @@ def interpreter() -> str:
     except (OSError, RuntimeError):
         return ""
     return str(real) if trusted else ""
-
-
-def packaged_launcher() -> str:
-    """The Windows package's own launcher program, which needs no Python; else empty (#10727)."""
-    if sys.platform != "win32" or not frozen_runtime.is_frozen():
-        return ""
-    program = frozen_runtime.install_root() / "link-sandbox.exe"
-    return str(program) if program.is_file() else ""
-
-
-def magnets_unsupported() -> str:
-    """Name of a system whose bundled launcher, if any, cannot do BitTorrent, or empty on Linux."""
-    return unsupported_platform() or ("Windows" if packaged_launcher() else "")
-
-
-def unsupported_platform() -> str:
-    """Name of a system with no bundled launcher at all, or empty on Linux."""
-    if sys.platform.startswith("linux") or packaged_launcher():
-        return ""
-    if sys.platform.startswith(("win", "cygwin")):
-        return "Windows"
-    return "macOS" if sys.platform == "darwin" else "this system"
 
 
 def wrapper_path() -> Path:
@@ -252,13 +230,7 @@ def install(*, peer=None) -> tuple[bool, str]:
     if reason:
         return False, reason
     if program := packaged_launcher():
-        try:
-            done = subprocess.run([program, "--prepare"], stdin=subprocess.DEVNULL, capture_output=True, timeout=150,
-                                  check=False)
-        except (OSError, subprocess.SubprocessError) as exc:
-            return False, f"could not prepare the launcher: {type(exc).__name__}"
-        return (not done.returncode, program if not done.returncode else
-                "could not prepare the launcher: " + done.stderr.decode("utf-8", "replace").strip()[-300:])
+        return frozen_runtime.prepare_launcher(program)
     try:
         # Preserve the qualification receipt across unchanged room restarts.
         body = _wrapper_body(peer=peer)
