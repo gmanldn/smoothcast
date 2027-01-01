@@ -6,7 +6,7 @@ import pytest
 
 import cast_receiver_port
 from mesh_playback_source import MeshPlaybackSource
-from growing_file import Cancelled
+from growing_file import Cancelled, Stalled, Superseded
 import streamer
 
 
@@ -320,3 +320,83 @@ def test_a_peer_films_own_subtitles_are_offered_once_its_copy_is_complete(rig, m
     assert loads[1]["burn_subs"] is True and loads[1]["embedded_subtitle_index"] == 0
     assert rig.port.stop()
     assert rig.port.subtitle_view(str(media)) is None
+
+
+def test_a_peer_film_whose_pictures_cannot_be_drawn_plays_without_them_from_the_same_source(rig, monkeypatch):
+    """One more try, on the same admitted source and at the same place (#10756)."""
+    media, item, tries = "/house/film.mkv", make_source(), []
+    track = streamer.SubtitleTrack(0, "dvd_subtitle", "eng")
+
+    def probe(source, name, **kwargs):
+        source.input_url()
+        return streamer.MediaInfo(path=Path(name), duration=120, browser_source=source, subtitle_tracks=[track])
+
+    create = rig.port._session_factory
+
+    def failing():
+        session = create()
+        start = session.start_transcode
+
+        def begin(info, at, **kw):
+            tries.append((info.browser_source, at, kw["burn_subs"]))
+            if kw["burn_subs"]:
+                raise streamer.errors.coded(streamer.StreamError("no segments"), "ffmpeg.encoder_stalled")
+            start(info, at, **kw)
+        session.start_transcode = begin
+        return session
+
+    monkeypatch.setattr(rig.port, "_session_factory", failing)
+    monkeypatch.setattr(streamer, "ffprobe_mesh", probe)
+    rig.port._cfg = {**rig.port._cfg, "subs": "embedded"}
+    rig.sources[media] = item
+    assert rig.port.load(media, 30.0)
+    assert tries == [(item, 30.0, True), (item, 30.0, False)]
+    assert item.input_url() and rig.port._mesh_source is item
+    assert rig.port.stop()
+    closed(item)
+
+
+@pytest.mark.parametrize("how", ["lost", "silent"])
+def test_a_holder_that_goes_away_during_the_start_is_not_blamed_on_the_picture_subtitles(rig, monkeypatch, how):
+    """It may be back a moment later: the film must not then start with its subtitles switched off (#10756)."""
+    from cast_receiver_subtitles import OFF
+
+    media, tries, said, here = "/house/film.mkv", [], [], [True]
+
+    def silent(*_args, **_kwargs):
+        raise TimeoutError("fixture: no answer")
+
+    files = SimpleNamespace(peer_url=lambda origin: "http://127.0.0.1:666/" if here[0] or how == "silent" else None,
+                            peers_with=lambda key: [], _open=silent)
+    item = MeshPlaybackSource(files, "qh:" + "a" * 32, "peer", "http://127.0.0.1:666/", 1024, "generation")
+    track = streamer.SubtitleTrack(0, "dvd_subtitle", "eng")
+    create = rig.port._session_factory
+
+    def leaving():
+        session = create()
+        start = session.start_transcode
+
+        def begin(info, at, **kw):
+            tries.append(kw["burn_subs"])
+            if len(tries) > 1:
+                return start(info, at, **kw)            # it is back: this start would work
+            here[0] = False
+            for _ in range(3):
+                with pytest.raises((Stalled, Superseded)):
+                    item.read(0, 16)
+            here[0] = True
+            raise streamer.errors.coded(streamer.StreamError("no segments"), "ffmpeg.encoder_stalled")
+        session.start_transcode = begin
+        return session
+
+    monkeypatch.setattr(rig.port, "_session_factory", leaving)
+    monkeypatch.setattr(streamer, "ffprobe_mesh", lambda source, name, **kw: streamer.MediaInfo(
+        path=Path(name), duration=120, browser_source=source, subtitle_tracks=[track]))
+    rig.port.on_source_lost = lambda item_, why: said.append((item_, why))
+    rig.port._cfg = {**rig.port._cfg, "subs": "embedded"}
+    rig.sources[media] = item
+    assert not rig.port.load(media, 30.0)
+    assert tries == [True]
+    assert len(said) == 1 and "stopped answering" in said[0][1]
+    assert rig.port._subtitle_choice[1] != OFF and not rig.port._captions_blamed
+    closed(item)
