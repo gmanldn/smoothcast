@@ -1,6 +1,8 @@
 """Our own download programs on a source install: one checked copy, or none (#10788)."""
 from __future__ import annotations
 
+import contextlib
+import errno
 import hashlib
 import io
 import lzma
@@ -129,6 +131,48 @@ def test_too_little_disk_space_is_said_plainly(computer, monkeypatch):
     with pytest.raises(link_tools.FetchError, match="free disk space"):
         link_tools.fetch("aria2c", opener=computer[2])
     assert computer[1]["asked"] == []
+
+
+def test_a_disk_that_fills_up_while_saving_is_not_blamed_on_the_internet(computer, monkeypatch):
+    def full(*_args):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    with monkeypatch.context() as patch:
+        patch.setattr(link_tools.store.os, "write", full)
+        with pytest.raises(link_tools.FetchError, match="free disk space"):
+            link_tools.fetch("aria2c", opener=computer[2])
+    assert [path for path in link_tools.root().rglob("*") if path.is_file()] == []
+    assert link_tools.fetch("aria2c", opener=computer[2])  # and it works once there is room
+
+
+def test_a_second_smoothcast_at_the_same_moment_does_no_harm(computer, monkeypatch):
+    """The other one fetches, starts and tidies up while our own download is still under way."""
+    _, web, opener = computer
+    seen = []
+
+    def slow(url, timeout):
+        with monkeypatch.context() as patch:
+            patch.setattr(link_tools, "_fetching", contextlib.nullcontext())  # the lock of another process
+            theirs = link_tools.fetch("aria2c", opener=opener)
+            link_tools.prune()
+        seen.append((theirs, open(theirs, "rb")))  # their program runs from here on
+        return opener(url, timeout)
+    path = link_tools.fetch("aria2c", opener=slow)
+    theirs, running = seen[0]
+    with running:
+        assert theirs == path and running.read() == PROGRAM == open(path, "rb").read()
+    assert link_tools.own("aria2c") == path and len(web["asked"]) == 2
+    assert [file.name for file in link_tools.root().rglob("*") if file.is_file()] == ["aria2c"]
+
+
+def test_an_update_at_the_same_moment_keeps_both_versions(computer):
+    """The old build still runs while the new one fetches another version, and each of them tidies up."""
+    listed, web, opener = computer
+    versions = {"1.0": row(), "2.0": row(PROGRAM + b"2", "2.0")}
+    for version, body in (("1.0", PROGRAM), ("2.0", PROGRAM + b"2"), ("1.0", PROGRAM)):
+        listed["programs"]["x86_64"]["aria2c"], web["body"] = versions[version], lzma.compress(body)
+        assert open(link_tools.fetch("aria2c", opener=opener), "rb").read() == body
+        link_tools.prune()
+    assert len(web["asked"]) == 2  # going back fetched nothing
 
 
 def test_the_start_file_names_our_copies_and_follows_their_version(computer, monkeypatch, tmp_path):

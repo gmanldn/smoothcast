@@ -157,6 +157,14 @@ def _download(url: str, size: int, cancelled: Callable[[], bool], opener) -> byt
     return b"".join(parts)
 
 
+def _keep(name: str, place: Path, content: bytes) -> None:
+    """A whole file or nothing. Another SmoothCast may do the same at the same moment: both write the same bytes."""
+    try:
+        store.replace_bytes(place, content, mode=0o500)
+    except OSError as exc:
+        raise FetchError(f"SmoothCast could not save {name}. Check the free disk space.") from exc
+
+
 def fetch(name: str, *, cancelled: Callable[[], bool] = lambda: False, opener=_open) -> str:
     """Download, check and keep our copy of *name*. Half a file or a wrong one is never visible."""
     with _fetching:
@@ -177,7 +185,7 @@ def fetch(name: str, *, cancelled: Callable[[], bool] = lambda: False, opener=_o
             content = lzma.LZMADecompressor().decompress(packed, max_length=row["size"] + 1)
             if len(content) != row["size"] or hashlib.sha256(content).hexdigest() != row["sha256"]:
                 raise FetchError(f"The download of {name} was not the expected file.")
-            store.replace_bytes(place, content, mode=0o500)
+            _keep(name, place, content)
         except (OSError, lzma.LZMAError, KeyError) as exc:
             raise FetchError(f"SmoothCast could not download {name}. Check the internet connection.") from exc
         found = own(name)
