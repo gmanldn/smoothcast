@@ -76,6 +76,13 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/find/suggest", "find_suggest", throttle="suggest", body_schema="FindSuggest"),
     _post("/api/find/playlist", "find_playlist", throttle="mutation", body_schema="FindPlaylist"),
     _post("/api/find/watch", "find_watch", throttle="mutation", body_schema="FindWatch"),
+    # The home's own Jellyfin or Emby server (#493); pictures come through /api/libraries/servers/poster.
+    _post("/api/servers/films", "media_server_films", throttle="suggest", body_schema="ServerFilms"),
+    _post("/api/servers/players", "media_server_players", throttle="view", body_schema="ServerPlayers"),
+    _post("/api/servers/play", "media_server_play", throttle="mutation", body_schema="ServerPlay"),
+    _post("/api/servers/queue", "media_server_queue", throttle="mutation", body_schema="ServerQueue"),
+    _post("/api/servers/progress", "media_server_progress", throttle="mutation", body_schema="ServerProgress"),
+    _post("/api/settings/servers", "media_server_settings", throttle="mutation", body_schema="ServerSettings"),
     _get("/api/settings/tmdb", "tmdb_settings", throttle="read"),
     _post("/api/settings/tmdb", "tmdb_settings_update", throttle="mutation", body_schema="TmdbKey"),
     _post("/api/search/youtube", "search_youtube", throttle="mutation", body_schema="YouTubeSearch"),
