@@ -159,7 +159,7 @@ def parse(argv: list[str]) -> tuple[str, str, str]:
     index = 0
     while index < len(rest):
         option = rest[index]
-        if option in ("--stream-type", "-l", "-s") and index + 1 < len(rest):
+        if option in ("--stream-type", "-l", "-s", "--seek-to") and index + 1 < len(rest):
             if option == "--stream-type":
                 stream_type = rest[index + 1].upper()
             elif option == "-l":
@@ -172,6 +172,13 @@ def parse(argv: list[str]) -> tuple[str, str, str]:
     if not url:
         raise ValueError("no media URL")
     return url, title, stream_type
+
+
+def start_time(argv: list[str]) -> dict:
+    """The ``--seek-to`` second as a LOAD argument, or nothing."""
+    if "--seek-to" not in argv[:-1]:
+        return {}
+    return {"current_time": max(0.0, float(argv[argv.index("--seek-to") + 1]))}
 
 
 def verify_target_uuid(host: str, expected: str) -> None:
@@ -261,7 +268,7 @@ def main(argv: list[str]) -> int:
             if target is not None:
                 verify_target_uuid(host, target)
             return controller.play_media(url, content_type, title=title, stream_type=stream_type,
-                                         callback_function=callback_function)
+                                         callback_function=callback_function, **start_time(args))
 
         load_and_await(load, controller, not_connected=NotConnected)
         return 0

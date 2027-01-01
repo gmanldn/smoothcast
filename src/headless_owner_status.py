@@ -93,6 +93,8 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
         for hook, ran_out in (("on_encoder_death", False), ("on_media_end", True)):
             if hasattr(port, hook):
                 setattr(port, hook, lambda media, ran_out=ran_out: self._port_ended(port, media, load, ran_out))
+        if hasattr(port, "on_tv_seek"):
+            port.on_tv_seek = lambda media, position: self._on_tv_seek(port, media, position, load)
         if hasattr(port, "on_source_lost"):
             port.on_source_lost = lambda media, why: self._port_ended(port, media, load, False, why)
         connect = getattr(port, "connect", None)
@@ -243,6 +245,20 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
         self._advance_locked(port, following, failures + 1)
         self.last_error = "Skipped an item that did not start."
         return True
+
+    # -- a seek on the TV's own bar, outside what is encoded (#10670) --------------
+    def _on_tv_seek(self, port, media: str, position: float, generation: int) -> None:
+        def follow() -> None:  # the status feed's thread only reports
+            with self._lock:
+                state = self.room.snapshot()["playback"]
+                if (self._closing or port is not self._port or generation != self._load_generation
+                        or not self._load_idle.is_set() or state["owner"] != OWNER_ID
+                        or state["item"] != media or state["status"] == "idle" or self.external.active()):
+                    return
+                self._restart_play(port, media, position)
+            if self.on_change is not None:
+                self.on_change()
+        (self._spawn or (lambda work: work()))(follow)
 
     # -- slower-than-playback encode (#5549) --------------------------------------
     def _on_slow_encode(self, port, media: str) -> None:

@@ -22,6 +22,7 @@ import time
 from urllib.parse import urlsplit
 
 import error_log
+import hls_timeline
 from http_listener import ThreadingHTTPServer
 import pid_probe
 import stream_health
@@ -33,8 +34,12 @@ import task_runtime
 ROOT = paths.hls_cache_dir()
 PORT = 8767
 HEALTH_PATH = "/_smoothcast/health"
-# v2 identifies the CORS-capable server. A new cast must not reuse v1.
-HEALTH_BODY = b"SmoothCast HLS server v2\n"
+# v2 added CORS, v3 the full-length playlist. A new cast must not reuse an older one.
+HEALTH_BODY = b"SmoothCast HLS server v3\n"
+OLDER_HEALTH_BODIES = (b"SmoothCast HLS server v1\n", b"SmoothCast HLS server v2\n")
+# A TV's request for a segment that is not there yet waits this long: long enough for the
+# next one to be encoded, or for a seek on the TV's own bar to restart the encoder there.
+SEGMENT_WAIT = 20.0
 # Written by the streamer before each cast; read per request so a server kept
 # alive between casts always honours the *current* receiver.
 POLICY_NAME = "server_access.json"
@@ -142,6 +147,8 @@ class AccessPolicy:
     # fixed names get 404, so stale URLs die as soon as a new cast starts or
     # the policy is revoked (#228). Empty = legacy behaviour for older casts.
     token: str = ""
+    # The film's whole length, when the TV is given a full-length playlist (#10670).
+    timeline: hls_timeline.Timeline | None = None
 
 
 def _normalise(address: str):
@@ -201,6 +208,7 @@ def write_policy(root: Path, policy: AccessPolicy) -> None:
     if not record.write({
         "hosts": sorted(policy.hosts), "any_private": policy.any_private,
         "token": policy.token,
+        **({"timeline": [policy.timeline.total, policy.timeline.first]} if policy.timeline else {}),
     }):
         # A stale policy may authorize the previous receiver or stream. Keep
         # the existing fail-visible write contract instead of serving it as
@@ -216,7 +224,8 @@ def load_policy(root: Path) -> AccessPolicy:
         token = data.get("token", "")
         if token and not (isinstance(token, str) and _TOKEN.match(token)):
             return AccessPolicy()  # corrupt token: fail closed rather than serve everything
-        return AccessPolicy(hosts, any_private=bool(data.get("any_private")), token=token)
+        return AccessPolicy(hosts, any_private=bool(data.get("any_private")), token=token,
+                            timeline=hls_timeline.parse(data.get("timeline")) if token else None)
     except (OSError, ValueError, AttributeError, TypeError):
         return AccessPolicy()  # fail closed: loopback only
 
@@ -404,17 +413,46 @@ class H(SimpleHTTPRequestHandler):
                 self.wfile.write(HEALTH_BODY)
         elif public_resource(self.path, policy.token):
             _note_media_request()
-            self._serve_media(head, cors=bool(policy.token) and self._cast_origin_allowed())
+            cors = bool(policy.token) and self._cast_origin_allowed()
+            if policy.timeline is None:
+                self._serve_media(head, cors=cors)
+            else:
+                self._serve_timeline(head, policy, cors=cors)
         else:
             self.send_error(404, "Not found")
 
-    def _serve_media(self, head: bool, *, cors: bool = False) -> None:
+    def _serve_timeline(self, head: bool, policy: AccessPolicy, *, cors: bool) -> None:
+        """The film's full-length playlist, and its segments once they are encoded."""
+        timeline, name = policy.timeline, _url_path(self.path).lstrip("/")
+        assert timeline is not None
+        if name.endswith(".m3u8"):
+            body = timeline.playlist(policy.token)
+            self.send_response(200)
+            self.send_header("Vary", "Origin")
+            if cors:
+                self._send_cast_cors()
+            self.send_header("Content-Type", self.guess_type(name))
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if not head:
+                self.wfile.write(body)
+            return
+        local = timeline.local_name(name)
+        give_up = time.monotonic() + SEGMENT_WAIT
+        while local is None or not hls_timeline.ready(ROOT, f"movie-{policy.token}.m3u8", local):
+            if time.monotonic() >= give_up or load_policy(ROOT).token != policy.token:
+                self.send_error(404, "Not found")
+                return
+            time.sleep(0.1)
+        self._serve_media(head, cors=cors, local=local)
+
+    def _serve_media(self, head: bool, *, cors: bool = False, local: str = "") -> None:
         """Measure completed server writes, not inferred receiver playback."""
         measured = not head and bool(_MEDIA_SUFFIX.search(_url_path(self.path)))
         started = time.monotonic() if measured else 0.0
         ok, delivered = False, 0
         try:
-            ok, delivered = self._serve_media_body(head, cors=cors)
+            ok, delivered = self._serve_media_body(head, cors=cors, local=local)
         except OSError:
             # A failed body/header write must not leave a reusable connection.
             self.close_connection = True
@@ -423,9 +461,9 @@ class H(SimpleHTTPRequestHandler):
                 record_segment(self.path, ok, (time.monotonic() - started) * 1000,
                                delivered)
 
-    def _serve_media_body(self, head: bool, *, cors: bool = False) -> tuple[bool, int]:
+    def _serve_media_body(self, head: bool, *, cors: bool = False, local: str = "") -> tuple[bool, int]:
         """Serve one allow-listed HLS file with ranges and cache validators."""
-        path = _url_path(self.path).lstrip("/")
+        path = local or _url_path(self.path).lstrip("/")
         target = ROOT / path
         try:
             # Exact allow-listed basenames only; never follow a symlink that

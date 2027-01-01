@@ -1,0 +1,86 @@
+"""The whole film as one fixed-length HLS playlist, while only a short window exists (#10670).
+
+FFmpeg keeps the newest 48 s of segments and deletes the rest, and its own playlist lists
+just those: a TV given that list has no way to know the film's length, and draws its bar
+over the moving window. Segments are cut on a fixed grid (a key frame is forced at each
+cut), so the full list can be written before they exist. The server hands the TV that list
+and keeps a request for a segment that is not there yet waiting; FFmpeg's list stays local.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+from pathlib import Path
+import re
+
+SEGMENT_SECONDS = 2
+SLIVER = 0.25        # a last segment shorter than this may never be written: leave it out
+MAX_SECONDS = 48 * 3600
+_NAME = re.compile(r"segment-([0-9a-f]{32})-([0-9]{5,6})\.ts\Z")
+
+
+@dataclass(frozen=True)
+class Timeline:
+    """``total`` stream seconds from the film's start; the encoder began at segment ``first``."""
+    total: float
+    first: int = 0
+
+    @property
+    def count(self) -> int:
+        whole, rest = divmod(self.total, SEGMENT_SECONDS)
+        return max(1, int(whole) + (rest >= SLIVER))
+
+    @property
+    def start(self) -> float:
+        """Stream second of the encoder's first frame."""
+        return float(self.first * SEGMENT_SECONDS)
+
+    def playlist(self, token: str) -> bytes:
+        rows = ["#EXTM3U", "#EXT-X-VERSION:6", f"#EXT-X-TARGETDURATION:{SEGMENT_SECONDS}",
+                "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-INDEPENDENT-SEGMENTS"]
+        last = self.count - 1
+        for index in range(self.count):
+            length = (min(float(SEGMENT_SECONDS), self.total - last * SEGMENT_SECONDS)
+                      if index == last else float(SEGMENT_SECONDS))
+            rows += [f"#EXTINF:{max(length, 0.001):.6f},", f"segment-{token}-{index:05d}.ts"]
+        return ("\n".join([*rows, "#EXT-X-ENDLIST", ""])).encode("ascii")
+
+    def local_name(self, name: str) -> str | None:
+        """FFmpeg's file for the TV's segment ``name``; None when this stream cannot have it."""
+        match = _NAME.fullmatch(name)
+        index = int(match.group(2)) if match else -1
+        if match is None or not self.first <= index < self.count:
+            return None
+        return f"segment-{match.group(1)}-{index - self.first:05d}.ts"
+
+
+def plan(duration: object, offset: float, speed: float) -> Timeline | None:
+    """The timeline of a film of ``duration`` source seconds joined at ``offset``."""
+    if isinstance(duration, bool) or not isinstance(duration, (int, float)):
+        return None
+    total = duration / speed
+    if not math.isfinite(total) or not SEGMENT_SECONDS < total <= MAX_SECONDS:
+        return None
+    timeline = Timeline(total, int(max(0.0, offset) / speed // SEGMENT_SECONDS))
+    return timeline if timeline.first < timeline.count else None
+
+
+def parse(value: object) -> Timeline | None:
+    """A timeline read back from the access policy, or None."""
+    if (not isinstance(value, list) or len(value) != 2 or type(value[0]) not in (int, float)
+            or type(value[1]) is not int or not math.isfinite(value[0])):
+        return None
+    timeline = Timeline(float(value[0]), value[1])
+    return timeline if 0 < timeline.total <= MAX_SECONDS and 0 <= timeline.first < timeline.count else None
+
+
+def ready(root: Path, playlist: str, name: str) -> bool:
+    """FFmpeg has finished ``name``: its own list, replaced whole, names it or a later one."""
+    try:
+        lines = (root / playlist).read_text("ascii", "replace").splitlines()
+    except OSError:
+        return False
+    listed = [match for match in map(_NAME.fullmatch, lines) if match]
+    wanted = _NAME.fullmatch(name)
+    return bool(wanted and listed and int(listed[-1].group(2)) >= int(wanted.group(2))
+                and (root / name).is_file())

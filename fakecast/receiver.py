@@ -87,6 +87,11 @@ class FakeCastReceiver:
         self._content_id = "http://127.0.0.1/fake.mp4"
         self._content_type = "video/mp4"
         self._duration = 120.0
+        # Opt in to what a TV's own bar is drawn from: the LOAD's stream type, and the
+        # length listed by the playlist it fetched (None while that is a live window).
+        self.report_stream = False
+        self._stream: dict[str, Any] = {}
+        self._start = 0.0
         self.answer_heartbeats = True
         self.stale_media_session = False
         self.unsupported_seek = False
@@ -494,8 +499,9 @@ class FakeCastReceiver:
                 self._stream_volume, self._stream_muted = 1.0, False  # a new session
                 self._media_state = "BUFFERING" if fetch_hls else "PLAYING"
                 self._ended_while_paused = False
-                self._current_time = 0.0
+                self._current_time = self._start = float(data.get("currentTime") or 0.0)
                 if isinstance(media, dict):
+                    self._stream = {"streamType": str(media.get("streamType") or "BUFFERED"), "duration": None}
                     self._content_id = str(media.get("contentId", self._content_id))
                     self._content_type = str(media.get("contentType", self._content_type))
                     self._duration = float(media.get("duration", self._duration))
@@ -532,6 +538,8 @@ class FakeCastReceiver:
                 "supportedMediaCommands": 11 if self.unsupported_seek else 15,
                 "volume": {"level": self._stream_volume, "muted": self._stream_muted},
             }
+            if self.report_stream:
+                status["media"].update(self._stream)
             if message_type == "SEEK" and self.unsupported_seek:
                 status["idleReason"] = "ERROR"
             elif message_type == "PLAY" and self._ended_while_paused:
@@ -556,7 +564,8 @@ class FakeCastReceiver:
     ) -> None:
         with self._lock:
             delay, timeout, follow = self.segment_delay, self.fetch_timeout, self.follow_live
-        fetcher = HlsFetcher(timeout=timeout, segment_delay=delay, cancelled=cancelled, follow=follow)
+        fetcher = HlsFetcher(timeout=timeout, segment_delay=delay, cancelled=cancelled, follow=follow,
+                             start=self._start, on_playlist=self._playlist_read)
         try:
             result = fetcher.fetch(
                 content_id,
@@ -594,6 +603,10 @@ class FakeCastReceiver:
             with self._lock:
                 self._fetch_threads.discard(threading.current_thread())
 
+    def _playlist_read(self, seconds: float, whole: bool) -> None:
+        with self._lock:
+            self._stream["duration"] = seconds if whole else None
+
     def _fetch_is_current(self, cancelled: threading.Event) -> bool:
         """Called under the receiver lock at the evidence publication boundary."""
         return (cancelled is self._fetch_cancelled and not cancelled.is_set()
@@ -629,6 +642,8 @@ class FakeCastReceiver:
                 "supportedMediaCommands": 15,
                 "volume": {"level": self._stream_volume, "muted": self._stream_muted},
             }
+            if self.report_stream:
+                status["media"].update(self._stream)
             if idle_reason:
                 status["idleReason"] = idle_reason
             return status

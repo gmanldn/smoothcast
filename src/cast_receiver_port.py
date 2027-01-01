@@ -169,6 +169,10 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._audio: dict = {"volume": None, "muted": None}  # last acknowledged or observed
         self.pace = headless_pace.PaceWatch()  # #5549: an encode slower than playback
         self.on_encoder_death: Callable[[str], None] | None = None  # the owner's (#8904)
+        self.on_media_end: Callable[[str], None] | None = None  # the owner's (#9947)
+        self.on_tv_seek: Callable[[str, float], None] | None = None  # (media, second) (#10670)
+        self._sought: object = None  # the stream whose far seek was reported
+        self._far: tuple[float, float] | None = None  # (when, second) first seen outside the window
         self.on_source_lost: Callable[[str, str], None] | None = None  # (media, sentence) (#9319)
         self._metrics_clock: Callable[[], float] = time.monotonic
         self._metrics: reliability_metrics.SessionMetrics | None = None  # the loaded stream's record
@@ -484,6 +488,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             if recovery_guard is not None:
                 from headless_cast_helper import recovery_command
                 session._receiver_load_command = recovery_command(self.name, device, recovery_guard)
+            # A length ffprobe only estimates would promise segments that never come.
+            session.full_length = (recovery_guard is None
+                                   and pathlib.Path(media).suffix.lower() not in _ESTIMATED_LENGTH)
             session.on_receiver_load = functools.partial(self._observe_hls, self._hls_identity)
             if cancel is not None:
                 withdrawn_stop.track(session, self._offered)
@@ -540,7 +547,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             self.clock.start(offset if isinstance(offset, (int, float)) else start,
                              duration if isinstance(duration, (int, float)) else 0.0,
                              speed if isinstance(speed, (int, float)) else 1.0,
-                             confirmed=False)
+                             confirmed=False,
+                             origin=0.0 if getattr(session, "timeline", None) is not None else None)
             # The watch can deliver the first matching event before the LOAD
             # worker installs its clock. Seed it from the actual readiness sample.
             ready = getattr(session, "receiver_ready_info", None)
@@ -623,7 +631,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         restarts too: a guessed window would strand the receiver."""
         if self._youtube_item is not None:
             return False  # native player seeks directly; never restart an encoder
-        stream = self.clock.stream_time(position)
+        stream = self.clock.encoder_time(position)
         if stream is None:
             return True
         with self._lock:
@@ -650,6 +658,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         """A status sample of the current stream (from ``receiver_watch``)."""
         self.clock.observe(info, active)
         if active:
+            self.follow_tv(info)
             self._follow_youtube(info)
         self._note_audio(info)
         metrics = self._metrics
@@ -662,6 +671,41 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 # The time of each stall, to compare with what people in the room saw.
                 error_log.log("The TV stopped to buffer during playback "
                               f"(it reported {castctl.player_state(info).lower()}).")
+
+    def follow_tv(self, info: dict | None) -> None:
+        """The TV's bar spans the whole film, but only a window of it is encoded. When the
+        TV moves (or wakes from a long pause) outside that window, restart there; when it
+        waits at the end of a film shorter than its stated length, the film is over.
+        Two reports a second apart must agree: a buffering TV can briefly show a wrong place."""
+        with self._lock:
+            session = self._session if self._loaded.is_set() else None
+        state = castctl.player_state(info)
+        position = self.clock.reported(info)
+        if (getattr(session, "timeline", None) is None or session is self._sought
+                or state not in ("PLAYING", "BUFFERING") or position is None):
+            return
+        media, progress = session.state.file, session.progress()
+        encoded, at = progress.out_time, self.clock.encoder_time(position)
+        retained = streamer.HLS_SEGMENT_SECONDS * streamer.HLS_PLAYLIST_SEGMENTS
+        inside = at is not None and encoded - retained <= at <= encoded + streamer.HLS_SEGMENT_SECONDS
+        waiting = inside and state == "BUFFERING" and progress.done and at >= encoded - 1.0
+        if not encoded or (inside and not waiting):
+            self._far = None
+            return
+        now, far = time.monotonic(), self._far
+        if far is None or abs(far[1] - position) > 3.0 + (now - far[0]) * 2:
+            self._far = (now, position)
+            return
+        if now - far[0] < 1.0:
+            return
+        if waiting:
+            if self.on_media_end is not None:
+                self._sought = session
+                self.on_media_end(media)
+            return
+        if self.on_tv_seek is not None:
+            self._sought = session
+            self.on_tv_seek(media, position)
 
     def position(self) -> float | None:
         """Last confirmed source second of the current stream, or None."""
@@ -677,7 +721,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                     or getattr(state, "stream_url", None) != evidence.content_id):
                 return None
             return playback_state.absolute_encoded_position(
-                state.offset, evidence.elapsed, state.duration, speed=state.speed)
+                0.0 if getattr(self._session, "timeline", None) is not None else state.offset, evidence.elapsed, state.duration, speed=state.speed)
 
     def playback_display(self, media: str):
         """Only expose the matching loaded generation's observational clock."""

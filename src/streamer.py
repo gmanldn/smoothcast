@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterable
 from urllib.parse import urlsplit
 from fractions import Fraction
 from http.client import HTTPConnection, HTTPException
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 from media_probe_runner import (
     StreamError as StreamError, StreamPreparationError as StreamPreparationError,
@@ -54,6 +54,7 @@ import hw_port
 import render_nodes
 import hdr_tonemap
 import hls_copy_plan
+import hls_timeline
 import lan_interfaces
 import language_prefs
 import loudness
@@ -1716,7 +1717,7 @@ def _server_probe(port: int = PORT, *, deadline: float | None = None
         if connection.sock is not None:
             connection.sock.settimeout(remaining())
         body = response.read(64)
-        if body not in (hls_server.HEALTH_BODY, b"SmoothCast HLS server v1\n"):
+        if body not in (hls_server.HEALTH_BODY, *hls_server.OLDER_HEALTH_BODIES):
             return False, None, None
         pid = response.getheader("X-SmoothCast-Pid", "")
         bound = response.getheader("X-SmoothCast-Bind") if body == hls_server.HEALTH_BODY else None
@@ -2359,6 +2360,8 @@ class Session:
         policy = hls_server.make_policy(receiver_ip, token=token)
         if bind_ip and not policy.any_private:
             policy = hls_server.make_policy(receiver_ip, extra=(bind_ip,), token=token)
+        if token and self.timeline is not None:
+            policy = replace(policy, timeline=self.timeline)
         hls_server.write_policy(ROOT, policy)
         ports = candidate_ports(self.port)
         scan_deadline = time.monotonic() + SERVER_SCAN_SECONDS
@@ -2620,6 +2623,17 @@ class Session:
             return ["-vf", ",".join(chain)]
         return []
 
+    full_length = False  # the owner maps the TV's clock from the film's start (#10670)
+    timeline: hls_timeline.Timeline | None = None  # this stream's, when the TV has the whole length
+
+    def _plan_timeline(self, media: MediaInfo, offset: float, speed: float, *,
+                       copied: bool) -> hls_timeline.Timeline | None:
+        """The film's full length, only where it is known and segments are cut on our grid."""
+        if (not self.full_length or copied or media.is_audio_only or HLS_SEGMENT_TYPE != "mpegts"
+                or media.browser_source is not None or _may_still_be_arriving(media.path)):
+            return None
+        return hls_timeline.plan(media.duration, offset, speed)
+
     def _receiver_load_argv(self, args: list[str]) -> list[str]:
         """A guarded LOAD has its own route; never downgrade to the global helper."""
         builder = getattr(self, "_receiver_load_command", None)
@@ -2788,6 +2802,11 @@ class Session:
                                   or bool(picture_enhancement_filters)),
                 hdr=bool(hdr_tonemap.filter_for(media)), aspect_changed=aspect_mode != "original"))
         self.video_copied = copy_video
+        wanted = offset
+        self.timeline = self._plan_timeline(media, offset, speed, copied=copy_video)
+        if self.timeline is not None:
+            offset = self.timeline.start * speed  # on the grid, at most one segment early
+            hls_output_args = ["-output_ts_offset", f"{self.timeline.start:g}", *hls_output_args]
         args = [
             media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "warning",
             "-progress", str(PROGRESS_FILE), "-nostats",
@@ -2960,7 +2979,7 @@ class Session:
                 self._vaapi_stalled = (browser_input is None
                                        and self._growing_input_path is None)
                 self.start_transcode(
-                    media, offset, device=device, quality=quality,
+                    media, wanted, device=device, quality=quality,
                     audio_profile=audio_profile, subs_file=subs_file,
                     burn_subs=burn_subs, title=title,
                     audio_gain_db=audio_gain_db,
@@ -2987,6 +3006,9 @@ class Session:
                 self._hw_state_path(), hw_encoder_state.current_key(self._vaapi_port().node or render_nodes.FALLBACK))
         url = f"http://{local_ip}:{self.port}/{self._playlist_name}"
         cast_args = ["-d", device, "cast", "--stream-type", "live", "-l", title, url]
+        if self.timeline is not None:
+            cast_args = ["-d", device, "cast", "--stream-type", "buffered",
+                         "--seek-to", f"{wanted / speed:.3f}", "-l", title, url]
         if not burn_subs and receiver_subs is not None and receiver_subs.suffix.lower() in CAST_SUBTITLE_EXTS:
             cast_args += ["-s", str(receiver_subs)]
         else:
