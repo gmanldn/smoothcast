@@ -16,7 +16,6 @@ the lines have stopped for ``WHOLE_IDLE_EXIT``.
 from __future__ import annotations
 
 import functools
-import hashlib
 import json
 import math
 import os
@@ -29,7 +28,9 @@ import time
 import traceback
 import wave
 
+import model_files
 import speaker_voices
+import speech_models
 import subtitle_asr
 import subtitle_lines
 import task_runtime
@@ -101,11 +102,7 @@ def download(folder: str) -> None:
 
 def _download_better(download_model, target: pathlib.Path) -> None:
     download_model(BETTER, output_dir=str(target), revision=BETTER_REVISION)
-    digest = hashlib.sha256()
-    with (target / "model.bin").open("rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    if digest.hexdigest() != BETTER_SHA256:
+    if model_files.digest(target / "model.bin") != BETTER_SHA256:
         (target / "model.bin").unlink()
         raise ValueError("speech model does not match its pinned SHA-256")
     (target / "ready").write_text(BETTER_REVISION, encoding="utf-8")
@@ -270,8 +267,8 @@ def pick(unread: list, start: float, position: float) -> "tuple[float, float, bo
 
 def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[float | None]",
         voices: "speaker_voices.Voices | None" = None, smaller=None, sound: int = 0,
-        language: "str | None" = None, joined: bool = False) -> None:
-    """``joined``: all before ``start`` was read earlier. ``smaller()`` loads a quicker model, used once ``model`` cannot keep ahead. ``language``: when somebody said it."""
+        language: "str | None" = None, joined: bool = False, surest: float = 0.0) -> None:
+    """``surest``: lines the model is less sure of are left out; not those of the ``smaller`` one. ``joined``: all before ``start`` was read earlier. ``smaller()`` loads a quicker model, used once ``model`` cannot keep ahead. ``language``: when somebody said it."""
     position, ahead, silent = start, AHEAD, None  # silent: until some sound has been measured
     heard, slow, warm = time.monotonic(), 0, False
     read = functools.partial(extract, sound=sound) if sound else extract
@@ -329,7 +326,8 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
             if language is None and wanted >= CHUNK and info.language_probability >= 0.5:
                 language = info.language
             for cue in cues(segments, at, info.language, functools.partial(voice_of, voices, samples)):
-                emit(cue=cue)
+                if cue["confidence"] >= surest:
+                    emit(cue=cue)
             cut(unread, at, at + length)
             # Report actual decoded sample coverage, never the requested chunk length.
             actual = min(length, len(samples) / RATE)
@@ -343,7 +341,8 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
             warm = True
             if slow >= 2 and smaller is not None:
                 print("speech model too slow here; using the smaller one", file=sys.stderr)
-                model, smaller = smaller(), None
+                model, smaller, surest = smaller(), None, 0.0
+                emit(model="")
         emit(finished=True, **({"silent": True} if silent else {}))
 
 
@@ -380,10 +379,11 @@ def main(argv: list[str]) -> int:
     try:
         keep_cache_beside(argv[1])
         if argv[:1] == ["--download"]:
-            download(argv[1])
+            speech_models.fetch_larger(pathlib.Path(argv[1]), argv[2]) if argv[2:] else download(argv[1])
             return 0
         checking = argv[:1] == ["--check"]
-        folder = argv[1]
+        folder, larger = argv[1], argv[0].partition("=")[2]  # "--run=small": the model the host chose, and it is here
+        nobody_waits = argv[6:7] == ["19"]
         if hasattr(os, "nice"):
             os.nice(int((argv[6:] or ["10"])[0]))  # playback and its encoder come first
         from faster_whisper import WhisperModel
@@ -393,15 +393,19 @@ def main(argv: list[str]) -> int:
             runtime.spawn_daemon("speech-positions", runtime.scope(), lambda _scope: _read_positions(positions))
         load_model = functools.partial(WhisperModel, device="cpu", compute_type="int8",
                                        cpu_threads=2, local_files_only=True)
-        chosen = folder if checking else choose(folder)
+        chosen = folder if checking else str(pathlib.Path(folder) / larger) if larger else choose(folder)
         model = load_model(chosen)
         if checking:
             check(model)
             return 0
         source, start, ffmpeg = argv[2:5]
+        sure = {"surest": speech_models.LARGER[larger].surest} if larger else {}
+        if larger:
+            emit(model=larger)
         sound = int(argv[5]) if len(argv) > 5 else 0
         run(model, source, float(start), ffmpeg, positions, speaker_voices.open_voices(folder),
-            functools.partial(load_model, folder) if chosen != folder else None, sound, argv[7] or None if len(argv) > 7 else None, **({"joined": True} if argv[8:] else {}))
+            # Nobody waits for a film in the queue, so it is read well however long that takes.
+            None if chosen == folder or nobody_waits else functools.partial(load_model, choose(folder) if larger else folder), sound, argv[7] or None if len(argv) > 7 else None, **sure, **({"joined": True} if argv[8:] else {}))
         return 0
     except Exception as exc:  # noqa: BLE001 - the parent reads an exit status and logs stderr
         traceback.print_exc()

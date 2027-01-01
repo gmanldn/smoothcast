@@ -20,6 +20,9 @@ LANGUAGES = tuple(
     "so sq sr su sv sw ta te tg th tk tl tr tt uk ur uz vi yi yo zh".split())
 
 
+WRITTEN = ("zh-Hans", "zh-Hant")  # Chinese, and how to write it (chinese_script)
+
+
 def _plain(text: str, allowed: str = "") -> bool:
     return not any(unicodedata.category(char).startswith("C") and char not in allowed for char in text)
 
@@ -49,6 +52,6 @@ def corrected(payload: dict) -> tuple[int, int, str]:
 def language(payload: dict) -> str | None:
     """The language somebody says is spoken, "" to recognise it, None when nobody chose."""
     chosen = payload.get("language")
-    if chosen is None or chosen == "" or chosen in LANGUAGES:
+    if chosen is None or chosen == "" or chosen in LANGUAGES or chosen in WRITTEN:
         return chosen
     raise PortalRequestError(400, BAD_LANGUAGE)

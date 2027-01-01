@@ -48,6 +48,7 @@ SCRIPT_RUNNERS = {
     "frozen_runtime": "chooses the packaged command itself",
     "karaoke_prepare": "needs what subtitle_engine installs; without it songs are never prepared",
     "link_sandbox_probe": "link sandbox (#9905)",
+    "speech_install": "as subtitle_engine: only into a virtual environment, which a packaged app does not have",
     "subtitle_engine": "speech recognition cannot be installed into a packaged app",
     "update_action": "updates a source install",
     "update_installed": "updates a source install",

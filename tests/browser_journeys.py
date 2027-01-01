@@ -164,6 +164,8 @@ class RoomHost(PortalQueueMixin):
             if action == "transcript" and payload.get("op") == "status":  # the page's own poll (#8530)
                 return {"state": "unavailable", "follow": False, "tv_wanted": False,
                         "can_control": payload.get("_portal_host") is True}
+            if action == "transcript" and payload.get("op") in ("kept", "model"):  # what the settings show of it
+                return {"count": 0, "stuck": False} if payload["op"] == "kept" else {"name": ""}
             self.actions.append(action)
             if action == "upload_target":
                 return self._portal_upload_target()

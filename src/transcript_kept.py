@@ -155,7 +155,7 @@ class Kept:
         root = self._uploads()
         row = {"seen": text.seen, "sound": text.sound, "others": text.others, "label": text.label, "asked": text.asked,
                "language": text.language, "heard": text.heard, "finished": text.finished, "silent": text.silent, "reached": text.reached,
-               "joined": text.joined, "upload": root is not None and root in Path(text.film).parents, "cues": [asdict(cue) for cue in list(text.session.cues)]}
+               "joined": text.joined, "model": text.model, "upload": root is not None and root in Path(text.film).parents, "cues": [asdict(cue) for cue in list(text.session.cues)]}
         with self._lock:
             if not self.on() or not transcript_track.has(text):
                 return False
@@ -217,6 +217,7 @@ class Kept:
                                      label=str(row["label"]), asked=str(row["asked"]))
         text.finished, text.silent, text.queued = row["finished"] is True, row["silent"] is True, True
         text.heard, text.reached, text.joined = float(row["heard"]), float(row["reached"]), float(row["joined"])
+        text.model = str(row.get("model", ""))
         text.read_as = text.asked or str(row["language"])
         return text
 

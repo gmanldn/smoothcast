@@ -8,7 +8,7 @@ import native_youtube
 from portal_errors import PortalRequestError
 
 # Starting, stopping and TV captions reload the film: the host's alone. Guests read the text.
-OPS = {"status": "room:read", "cues": "room:read", "whole": "room:host", "rename": "room:host", "correct": "room:host", "forget": "room:host", "kept": "room:host", "forget_all": "room:host", "start": "room:host", "start_full": "room:host", "stop": "room:host", "install": "room:host", "install_cancel": "room:host",
+OPS = {"status": "room:read", "cues": "room:read", "whole": "room:host", "rename": "room:host", "correct": "room:host", "forget": "room:host", "kept": "room:host", "forget_all": "room:host", "model": "room:host", "model_get": "room:host", "start": "room:host", "start_full": "room:host", "stop": "room:host", "install": "room:host", "install_cancel": "room:host",
        "tv_on": "room:host", "tv_off": "room:host"}
 READS = ("status", "cues")  # what a guest may ask
 HOST_ONLY = "Only the SmoothCast computer can control the live transcript"
@@ -72,8 +72,10 @@ def apply(w, payload: dict) -> dict:
     op, host = payload.get("op"), payload.get("_portal_host") is True
     if op not in READS and not host:
         raise PortalRequestError(403, HOST_ONLY)
-    if op in ("kept", "forget_all"):
-        return _kept(w, engine, op)
+    if op in ("kept", "forget_all", "model", "model_get"):  # what the settings page shows beside its switches
+        import portal_speech_model  # first use: not at daemon import (import budget)
+        import portal_transcript_kept
+        return (portal_transcript_kept if op in ("kept", "forget_all") else portal_speech_model).answer(w, engine, op)
     if "film" in payload:
         import transcript_queue  # first use: not at daemon import (import budget)
         return transcript_queue.asked(w, payload)
@@ -144,18 +146,6 @@ def apply(w, payload: dict) -> dict:
     return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"], "can_control": host}
 
 
-def _kept(w, engine, op: str) -> dict:
-    """What the settings say about kept transcripts, and their one button."""
-    import transcript_kept  # first use: not at daemon import (import budget)
-
-    def answer() -> dict:
-        if op == "forget_all":
-            engine.stop(discard=True)
-            w.transcripts.forget_all()
-        return {"count": transcript_kept.count(), "stuck": w.transcripts.kept.stuck}
-    return {"_answer": answer}
-
-
 def _page(w, engine, payload: dict, position: float | None) -> dict:
     page = engine.page(payload.get("token", 0), payload.get("since", 0), payload.get("fixes", 0))
     kept = getattr(getattr(w, "_transcripts", None), "kept", None)  # the reader is there whenever texts are kept
@@ -204,7 +194,7 @@ def respond(handler, body: dict) -> None:
                  if op == "cues" and type(body.get(name)) is int and body[name] >= 0}
         if op == "start_full":
             where = {"cast_session": body.get("cast_session")}
-            where.update({name: body[name] for name, kind in (("sound", int), ("language", str)) if type(body.get(name)) is kind})
+            where.update({name: body[name] for name, kind in (("sound", int), ("language", str), ("again", bool)) if type(body.get(name)) is kind})
         if op in ("rename", "correct"):
             where = {name: body.get(name) for name in (("speaker", "name") if op == "rename" else ("token", "line", "text"))}
         if isinstance(body.get("film"), str) and len(body["film"]) <= 64:
