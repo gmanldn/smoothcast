@@ -309,6 +309,39 @@ def test_shutdown_cancel_is_recorded_and_restored_as_interrupted(tmp_path):
         jobs.close()
 
 
+@pytest.mark.parametrize("by_user", [False, True])
+def test_a_running_download_stopped_by_a_second_close_stays_interrupted(tmp_path, by_user):
+    """The daemon closes the room's links and then its server, and each closes the same jobs (#10498)."""
+    asked, go = threading.Event(), threading.Event()
+
+    class Busy(Provider):
+        def acquire(self, source, root, stage, progress, cancelled):
+            stage("downloading")
+            _wait(cancelled)
+            asked.set()
+            assert go.wait(5)  # still ending when the second close arrives
+            raise acquisition.LinkError(409, "stopped")
+
+    first = acquisition.LinkJobs(tmp_path, Busy(), lambda *_: None, lambda _o: True)
+    job_id = first.submit("owner", YOUTUBE, "request-1")
+    _wait(lambda: first.snapshot()[0]["stage"] == "downloading")
+    if by_user:
+        first.cancel("owner", job_id)
+    first.close()
+    assert asked.wait(5)
+    first.close()
+    go.set()
+    _wait(lambda: first._worker is None)
+    jobs = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, lambda _o: True)
+    try:
+        row = jobs.snapshot("a-new-guest")[0]
+        assert row["stage"] == "cancelled"
+        assert (row["interrupted"], row["can_retry"]) == (not by_user, not by_user)
+        assert row["error"] == ("" if by_user else acquisition.INTERRUPTED_MESSAGE)
+    finally:
+        jobs.close()
+
+
 def test_user_cancel_is_not_marked_interrupted(tmp_path):
     first = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, lambda _o: True)
     first._start_worker = lambda job: None

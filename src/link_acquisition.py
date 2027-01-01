@@ -3038,7 +3038,8 @@ class LinkJobs:
             for job in self._jobs.values():
                 if job.stage not in TERMINAL | {"queueing", "blocked"}:  # blocked rows are kept
                     # A user's Cancel or a revoke already set the event: those stay plain cancels.
-                    job.interrupted = not job.cancel.is_set()
+                    # So did an earlier close(): the daemon closes the room's links, then its server.
+                    job.interrupted = job.interrupted or not job.cancel.is_set()
                     job.cancel.set()
                     if job.stage == "pending":
                         self._change(job, stage="cancelled",
