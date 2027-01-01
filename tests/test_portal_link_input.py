@@ -15,7 +15,7 @@ def test_link_input_availability_is_source_specific():
 const assert=require("node:assert/strict");
 const elements={linkInput:{value:""}};
 const $=id=>elements[id] ||= {};
-let linkCapabilities={youtube:true,magnet:false},linkStorageAvailable=null,linkPosting=false,youtubeSearchBusy=false;
+let linkCapabilities={youtube:true,magnet:false},linkOwnerEnabled=null,linkStorageAvailable=null,linkPosting=false,youtubeSearchBusy=false;
 """
     checks = """
 $("linkInput").value="magnet:?xt=urn:btih:"+"a".repeat(40);
