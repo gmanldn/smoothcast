@@ -89,3 +89,27 @@ def test_candidate_workflow_checks_before_uploading_manifest():
     upload_at = next(i for i, step in enumerate(steps) if "actions/upload-artifact@" in step.get("uses", ""))
     assert gate_at < upload_at
     assert not {"if", "continue-on-error"} & steps[gate_at].keys()
+
+
+YTDLP_ONLY = {"tools": {"aria2c": "executable", "curl": "executable", "ffprobe": "executable", "yt-dlp": "missing"},
+              "qualification_saved": True}
+
+
+@pytest.mark.parametrize("target", gate.TARGETS)
+def test_candidate_gate_accepts_search_setup_missing_only_ytdlp(target):
+    report = receipt(target)
+    report["link_check"]["--setup-http"].update(YTDLP_ONLY, exit=1)
+    assert gate.require_target(report, target, SHA, DIGEST) is None
+    report["link_check"]["--setup-peer"].update(YTDLP_ONLY, exit=1)
+    with pytest.raises(Refused):
+        gate.require_target(report, target, SHA, DIGEST)
+
+
+@pytest.mark.parametrize("change", [{"exit": 7}, {"exit": True}, *[
+    {"tools": {**YTDLP_ONLY["tools"], "curl": "missing"}}, {"tools": {**YTDLP_ONLY["tools"], "yt-dlp": "probe_failed"}},
+    {"tools": {"yt-dlp": "missing"}}, {"tools": None}, {"qualification_saved": False}, {"isolation_verified": False}]])
+def test_candidate_gate_excuses_no_other_search_failure(change):
+    report = receipt(gate.TARGETS[0])
+    report["link_check"]["--setup-http"].update({**YTDLP_ONLY, "exit": 1, **change})
+    with pytest.raises(Refused):
+        gate.require_target(report, gate.TARGETS[0], SHA, DIGEST)
