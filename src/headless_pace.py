@@ -70,10 +70,22 @@ class PaceWatch:
 
     def sample(self, session, now: float) -> bool:
         """One progress sample of ``session``; False once it is no longer watched."""
-        progress = session.progress()
         with self._lock:
             current = self._current
             if current is None or current[0] is not session:
+                return False
+        try:
+            progress = session.progress()
+        except Exception:  # noqa: BLE001 - one missing sample must not end monitoring
+            with self._lock:
+                if self._current is not current:
+                    return False
+                current[2].reset()  # unknown interval is not evidence of a slow encoder
+            error_log.log_throttled("encode-pace-sample", "Encoder progress temporarily unavailable",
+                                    code="cast.backend_failure")
+            return True
+        with self._lock:
+            if self._current is not current:
                 return False
             _session, media, pace, can_step, _scope = current
             pace.observe(now, getattr(progress, "out_time", None),
