@@ -1,4 +1,5 @@
 """What the room's page leaves out on its way to a device must change nothing it does."""
+import gzip
 import json
 import shutil
 import subprocess
@@ -8,6 +9,7 @@ import pytest
 
 import portal
 import portal_page_lean as lean
+from test_portal import PortalRig
 
 
 def test_only_whole_comment_lines_of_scripts_are_left_out():
@@ -53,3 +55,26 @@ def test_every_line_left_out_is_really_a_comment():
     with pytest.raises(subprocess.CalledProcessError):
         subprocess.run(["node", "-e", check], input=json.dumps([lean.COMMENT.sub(b"//`\n", b"let a=`\n// b\n`;\n").decode()]),
                        text=True, encoding="utf-8", check=True, capture_output=True, timeout=60)
+
+
+def _page_as_sent(rig, accept=None):
+    return rig.request("GET", "/", extra_headers={} if accept is None else {"Accept-Encoding": accept})
+
+
+def test_a_browser_gets_the_page_compressed_and_any_other_client_gets_it_plain():
+    """About 1.8 MB went out uncompressed: 3 s on a phone, at each visit and after each update (#10797)."""
+    rig = PortalRig()
+    try:
+        status, plain, headers = _page_as_sent(rig)
+        assert status == 200 and plain.startswith(b"<!doctype html>") and "Content-Encoding" not in headers
+        status, packed, headers = _page_as_sent(rig, "gzip, deflate, br")
+        assert status == 200 and headers["Content-Encoding"] == "gzip" and headers["Vary"] == "Accept-Encoding"
+        assert headers["Content-Length"] == str(len(packed)) and headers["Cache-Control"] == "no-store"
+        assert gzip.decompress(packed) == plain
+        assert len(packed) < len(plain) / 4, (len(packed), len(plain))
+        print("plain", len(plain), "compressed", len(packed))
+        for refused in ("identity", "gzip;q=0", "deflate, gzip; q=0.0"):
+            status, body, headers = _page_as_sent(rig, refused)
+            assert body == plain and "Content-Encoding" not in headers, refused
+    finally:
+        rig.close()
