@@ -1,5 +1,9 @@
 """Peer copies survive an update restart (#7903)."""
+import errno
+from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 import pending_copies
 from cast_portal_queue import PortalQueueMixin
@@ -103,3 +107,29 @@ def test_resume_never_replays_old_cast_now_even_when_idle(tmp_path):
     assert host.now_playing is None
     assert controller.resume_pending_copies() == 1
     assert started == [("qh:" + "d" * 32, "next")]
+
+
+@pytest.mark.parametrize("change", [
+    lambda folder: pending_copies.add(folder, "k3", "next", "Sam"),
+    lambda folder: pending_copies.remove(folder, "k1"),
+], ids=["add", "remove"])
+def test_a_passing_read_error_never_erases_the_other_copies(tmp_path, monkeypatch, change):
+    """A journal that could not be read is not an empty one (#7947)."""
+    for key in ("k1", "k2"):
+        pending_copies.add(tmp_path, key, "append", "Alex")
+    before = (tmp_path / pending_copies.NAME).read_bytes()
+    real_read = Path.read_text
+
+    def unreadable(path, *args, **kwargs):
+        if path.name == pending_copies.NAME:
+            raise OSError(errno.EIO, "fixture read error")
+        return real_read(path, *args, **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(Path, "read_text", unreadable)
+        change(tmp_path)
+        assert pending_copies.load(tmp_path) == []
+    assert (tmp_path / pending_copies.NAME).read_bytes() == before
+    change(tmp_path)                    # the fault has passed: changes are saved again
+    kept = [row["key"] for row in pending_copies.load(tmp_path)]
+    assert kept in (["k1", "k2", "k3"], ["k2"])
