@@ -130,6 +130,7 @@ SETTING_WHY: dict[str, str] = {
     "auto_theme": "you want a light screen by day and a dark one at night without switching.",
     "autonext": "you want films, episodes or music to continue in queue order without another click.",
     "skip_intro_auto": "you watch a series back to back and never want to press Skip intro.",
+    "auto_transcript": "you want every film's words on Live without pressing Start transcript.",
     "loop": "you want one film or song to repeat, such as background video.",
     "loop_all": "you want the whole queue to start again when it ends.",
     "auto_shutdown": "SmoothCast should close itself once the last film ends.",
@@ -524,6 +525,15 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "kind": "boolean", "web_only": True, "default": False,
         "apply_timing": "Applies from the next intro.",
     },
+    "auto_transcript": {
+        "group": "Queue behaviour",
+        "title": "Transcribe films automatically",
+        "description": "Off by default. Starts the live transcript by itself when a film file on this computer "
+                       "plays. It uses the processor while it runs, and needs the speech engine from Smart "
+                       "Subtitles. YouTube videos still need Start transcript.",
+        "kind": "boolean", "web_only": True, "default": False,
+        "apply_timing": "Applies to the film playing now. Switching it off stops a transcript it started.",
+    },
     "loop": {
         "group": "Queue behaviour",
         "title": "Repeat current film",
@@ -751,7 +761,7 @@ HOST_ADMIN_KEYS: frozenset[str] = frozenset({
     "mesh_remote_acquisition", "mesh_accept_acquisition", "mesh_cache_gb", "mesh_backups",
     "cache_cap_mb", "auto_shutdown", "lower_ffmpeg_priority",
     "update_channel", "check_release_updates", "release_check_verify",
-    "auto_update_installed", "external_duration_lookup",
+    "auto_update_installed", "external_duration_lookup", "auto_transcript",
     "external_title_duration_lookup", "prefetch_next_item", "keep_transcripts", "transcribe_unasked", "speech_model",
 }) - WITHHELD_CONTROLS.keys()
 SHARED_MEDIA_KEYS: frozenset[str] = frozenset(HOST_CONTROLS) - HOST_ADMIN_KEYS

@@ -86,6 +86,8 @@ def prepare_room(provider, *, metadata=False) -> tuple[bool, str]:
     with _LOCK:
         ok, message = link_provision.install()
         if not ok:
+            if link_ubuntu_limit.namespace_block():
+                provider.launcher = ""  # one set up before Ubuntu's limit came on cannot run now
             return False, message
         ok, message = _qualify_builtin(provider, message)
         if ok:

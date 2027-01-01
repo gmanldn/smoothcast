@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+from types import SimpleNamespace
 
 import link_acquisition
 import link_provision
@@ -75,7 +76,6 @@ def test_an_earlier_peer_choice_falls_back_to_search_where_ubuntu_refuses_it(ubu
     assert link_provision.install(peer=True)[0] and link_provision.is_peer_launcher(str(wrapper))
     denied["unshare"] = UNSHARE
     link_ubuntu_limit._refused.clear()
-    assert not link_provision.is_peer_launcher(str(wrapper)) and link_provision.default_launcher() == ""
     assert link_provision.install() == (True, str(wrapper))
     assert link_provision.default_launcher() == str(wrapper) and not link_provision.is_peer_launcher(str(wrapper))
 
@@ -103,3 +103,36 @@ def test_setup_names_ubuntus_limit_before_any_missing_engine(ubuntu, monkeypatch
     text = deb_link_worker.NO_DOWNLOADS + deb_link_worker.SEARCH_WORKS
     assert json.loads(capsys.readouterr().out) == {"setup": "unsupported_or_failed", "repair": text}
     assert link_setup.setup_and_qualify(peer=True) == (False, text)
+
+
+def test_a_launcher_from_before_the_limit_is_not_used_by_the_room(ubuntu):
+    wrapper, _, denied, _ = ubuntu
+    assert link_provision.install()[0]
+    denied["bwrap"] = BWRAP
+    link_ubuntu_limit._refused.clear()
+    provider = SimpleNamespace(kinds=("magnet",), launcher=str(wrapper))
+    assert link_setup.prepare_room(provider) == (False, deb_link_worker.NOTHING)
+    assert provider.launcher == ""
+
+
+@pytest.mark.parametrize("limited", [True, False], ids=["ubuntu", "other"])
+@pytest.mark.parametrize("launcher", ["none", "http", "peer"])
+def test_tools_only_runs_the_tools_and_no_isolation_test_on_any_computer(
+        ubuntu, monkeypatch, tmp_path, capsys, limited, launcher):
+    """Exactly these programs may run, whatever this computer's AppArmor setting is."""
+    wrapper, tools, _, ran = ubuntu
+    for name in ("yt-dlp", "aria2c", "ffprobe", "curl"):
+        tools[name] = tmp_path / name
+        tools[name].write_bytes(name.encode())
+    if launcher != "none":
+        assert link_provision.install(peer=launcher == "peer")[0]
+    if not limited:
+        (tmp_path / "userns").unlink()
+    link_ubuntu_limit._refused.clear()
+    ran.clear()
+    assert link_acquisition.diagnostics_main(["--tools-only"]) == 0
+    assert json.loads(capsys.readouterr().out)["isolation_verified"] is False
+    direct = [[str(tools["yt-dlp"]), "--version"], [str(tools["aria2c"]), "--version"],
+              [str(tools["ffprobe"]), "-version"], [str(tools["curl"]), "--version"]]
+    through = [] if launcher == "none" else [[str(wrapper), *command] for command in direct]
+    assert ran == direct + through

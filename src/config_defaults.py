@@ -48,6 +48,7 @@ DEFAULTS: dict = {
     "direct": True,
     "autonext": True,  # == settings.DEFAULT_AUTO_NEXT (tested); importing it here is a cycle.
     "skip_intro_auto": False,  # Skip chapter-marked intros and recaps without a press (#9330).
+    "auto_transcript": False,  # Transcribe film files without a press, once per cast (#10178).
     "idle_join_slate": False,  # opt-in join QR on the TV after playback ends (#420)
     "auto_shutdown": False,
     "notifications": True,  # In-app toasts and console; no OS dock counters (#543)
