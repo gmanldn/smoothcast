@@ -552,8 +552,9 @@ def theme(service: Any, request: Request) -> Response:
 def like(tree: Any, item: Item) -> list[Item]:
     """Songs like this one: the same album, artist or genre, shuffled, the chosen one first."""
     own = [i for i in tree.files(item) if i.kind == "Audio"]
-    genres = {g for i in own for g in i.genres}
-    rest = [i for i in tree.listed if i.kind == "Audio" and i not in own and genres.intersection(i.genres)]
+    sounds = {word for i in own for word in (i.album, *_credits(i), *i.genres)} - {""}
+    rest = [i for i in tree.listed if i.kind == "Audio" and i not in own
+            and sounds.intersection((i.album, *_credits(i), *i.genres))]
     random.shuffle(rest)  # an order to listen in, not a secret
     return own + rest
 

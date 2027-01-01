@@ -1,5 +1,6 @@
 """TV apps: one app controlling another. Every expected message was recorded from the reference server."""
 import json
+from dataclasses import replace
 
 import pytest
 import tv_apps_client
@@ -91,6 +92,10 @@ def test_an_instant_mix_arrives_as_songs_to_play_now(house, pair):
         told = link.hear("Play")["Data"]
         assert (told["ItemIds"], told["PlayCommand"]) == (expected, "PlayNow")
     assert ask(*ids(house, "Film")) == 400      # no songs in it
+    for name in ("Opening", "Middle"):          # songs without a genre have their album and singer in common
+        song = house.films.named(name)
+        house.films.films[song.id] = replace(song, genres=())
+    assert ask(opening) == 204 and link.hear("Play")["Data"]["ItemIds"] == [opening, middle]
 
 
 def test_a_list_too_long_to_send_keeps_the_place_it_starts_at(house, pair, monkeypatch):
