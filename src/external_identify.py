@@ -39,7 +39,7 @@ def catalogue_page(identity, value):
             or not 0 < len(value) <= 1024 or not value.isascii()
             or any(ord(c) <= 32 or ord(c) >= 127 for c in value)):
         return None
-    match = re.fullmatch(r"(apple:(?:movie|song|ebook)|tvmaze:show):([1-9][0-9]{0,15})", identity)
+    match = re.fullmatch(r"(apple:(?:movie|song|ebook|audiobook)|tvmaze:show):([1-9][0-9]{0,15})", identity)
     if not match:
         return None
     kind, ident = match.groups()
@@ -57,11 +57,12 @@ def catalogue_page(identity, value):
             return None
         allowed = {"apple:movie": ("itunes.apple.com",),
                    "apple:song": ("music.apple.com", "itunes.apple.com"),
-                   "apple:ebook": ("books.apple.com", "itunes.apple.com")}
+                   "apple:ebook": ("books.apple.com", "itunes.apple.com"),
+                   "apple:audiobook": ("books.apple.com", "itunes.apple.com")}
         if host not in allowed[kind]:
             return None
         route = {"apple:movie": "movie", "apple:song": "song",
-                 "apple:ebook": "book"}[kind]
+                 "apple:ebook": "book", "apple:audiobook": "audiobook"}[kind]
         params = parse_qs(parts.query, keep_blank_values=True, max_num_fields=32)
         if re.fullmatch(rf"/[a-z]{{2}}/{route}(?:/[A-Za-z0-9_-]+)?/id{ident}/?", parts.path):
             if "i" not in params:
@@ -501,10 +502,15 @@ def metadata(query, fetch, cancelled=lambda: False, *, film_fallback=None) -> di
 
 
 def _find_store_titles(name, kind, fetch, cancelled):
-    """Read-only song/ebook title discovery, not stream or download eligibility."""
+    """Read-only song/ebook/audiobook title discovery, not stream or download eligibility."""
     if cancelled():
         return []
-    media, entity = ("music", "song") if kind == "music" else ("ebook", "ebook")
+    import find_editions  # with the first lookup, not at startup
+    media, entity = {"music": ("music", "song"), "book": ("ebook", "ebook")}.get(kind, (kind, kind))
+    # An audiobook is a collection of parts, so its name, number and page sit in other fields.
+    spoken = kind == "audiobook"
+    named, numbered, paged = (("collectionName", "collectionId", "collectionViewUrl") if spoken
+                              else ("trackName", "trackId", "trackViewUrl"))
     data = _get(fetch, "https://itunes.apple.com/search?" + urlencode({
         "term": name, "media": media, "entity": entity, "limit": 50, "country": "GB"}))
     rows = data.get("results") if isinstance(data, dict) else None
@@ -517,12 +523,15 @@ def _find_store_titles(name, kind, fetch, cancelled):
         if kind == "music":
             if row.get("kind") != "song":
                 continue
+        elif spoken:
+            if row.get("wrapperType") != "audiobook":
+                continue
         elif not (row.get("wrapperType") == "ebook" and row.get("kind") in (None, "ebook", "book")
                   or row.get("kind") in ("ebook", "book")):
             continue
-        title = _display(row.get("trackName"))
+        title = _display(row.get(named))
         creator = _display(row.get("artistName"))
-        ident = row.get("trackId")
+        ident = row.get(numbered)
         if not title or not creator or type(ident) is not int or not 0 < ident <= 2**53 - 1:
             continue
         released = row.get("releaseDate")
@@ -530,14 +539,16 @@ def _find_store_titles(name, kind, fetch, cancelled):
                 and re.fullmatch(r"(?:18|19|20|21)\d{2}", released[:4]) else None)
         entry = {"kind": kind, "title": title, "year": year, "provider": "Apple",
                  "provider_id": ident, "artist" if kind == "music" else "author": creator}
-        entry["catalogue_url"] = catalogue_page(canonical_identity(entry), row.get("trackViewUrl"))
+        entry["catalogue_url"] = catalogue_page(canonical_identity(entry), row.get(paged))
         if kind == "music":
             entry["runtime"] = _seconds(row.get("trackTimeMillis"), 0.001)
         art = row.get("artworkUrl100")
         if isinstance(art, str):
             entry["artwork"] = art
         about = row.get("description")
-        if find_query.names_work(name, title, creator, about[:4000] if isinstance(about, str) else ""):
+        words = about[:4000] if isinstance(about, str) else ""
+        if find_query.names_work(name, title, creator, words) or (
+                kind != "music" and find_editions.by_author(name, title, creator, words)):
             entry["query_match"] = True  # named by title plus creator or subject words
         if isinstance(about, str) and about:
             entry["about"] = about[:4000]  # internal relation evidence; never projected to the portal
@@ -547,6 +558,7 @@ def _find_store_titles(name, kind, fetch, cancelled):
 
 def find_title_candidates(name, kind, fetch, cancelled=lambda: False):
     """Independent bounded Find lane; leave playback identification unchanged."""
+    import find_editions  # with the first lookup, not at startup
     parsed = parse(name)
     if parsed is None or cancelled():
         return []
@@ -555,19 +567,21 @@ def find_title_candidates(name, kind, fetch, cancelled=lambda: False):
         return _find_films(title, year, fetch, cancelled)
     elif kind == "show":
         rows = [entry for _, entry in _shows(title, year, season, episode, fetch, cancelled, find_links=True)]
-    elif kind in ("music", "book"):
+    elif kind in ("music", "book", "audiobook"):
         rows = _find_store_titles(title, kind, fetch, cancelled)
     else:
         return []
     if cancelled():
         return []
     if kind == "show":
-        return _rank_find_titles(title, rows)[:20]
+        return (_rank_find_titles(title, rows) or find_editions.near_titles(title, rows))[:20]
     wanted = _normal(title)
     def phrase(row):
         return f" {wanted} " in f" {_normal(row.get('title'))} "
 
     matches = [row for row in rows if wanted and (phrase(row) or row.get("query_match"))]
+    if not matches and kind != "music":
+        matches = find_editions.near_titles(title, rows)
     def order(row):
         # #9188: the cut below must not drop an original in favour of later copies.
         music = kind == "music"

@@ -270,6 +270,10 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
     guide = stremio_addons.guide_for(query) if isinstance(query, str) else None
     if guide:
         payload["episode_guide"] = guide
+    if (isinstance(query, str) and stremio_addons.episode(query) is None
+            and (guide and (getattr(results, "coverage", None) or {}).get("addons") == "no_torrents"
+                 or any(row.get("addon") is True and row.get("kind") == "show" for row in results))):
+        payload["episode_assumed"] = True   # addons list torrents by episode: they were asked for S01E01 (#10604)
     if source_coverage := getattr(results, "coverage", None):
         payload["magnet_coverage"] = dict(source_coverage)
     if getattr(results, "complete", True) is False:

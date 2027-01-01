@@ -60,6 +60,8 @@ def canonical_identity(record):
             return f"apple:song:{provider_id}"
         if provider == "Apple" and kind == "book":
             return f"apple:ebook:{provider_id}"
+        if provider == "Apple" and kind == "audiobook":
+            return f"apple:audiobook:{provider_id}"
         if provider == "TVmaze" and kind == "series":
             return f"tvmaze:show:{provider_id}"
         if provider == "TVmaze" and kind == "episode":

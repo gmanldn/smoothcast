@@ -446,6 +446,22 @@ def test_unsupported_methods_and_malformed_routes_are_rejected(rig):
     assert rig.request("HEAD", "/api/status", cookie=cookie)[0] == 405
 
 
+def test_the_order_says_when_a_song_is_ready_for_karaoke(rig):
+    cookie, csrf = rig.login("Host")
+    screen = rig.register(cookie, csrf)
+    items = [rig.add(name, b"x") for name in ("plain.mp3", "ready.mp3")]
+    rig.server.sung = {str(rig.files[items[1]])}
+    for item in items:
+        status, _ = rig.json("POST", f"/api/screens/{screen['id']}/command", {"action": "play", "item": item}, cookie=cookie, csrf=csrf)
+        assert status == 202
+    _, polled = rig.json("GET", f"/api/screens/{screen['id']}/poll?since=0", cookie=cookie)
+    assert [(order["item"], order.get("sung")) for order in polled["orders"]][-1] == (items[1], True)
+    rig.server.sung = None  # no song was ever made ready here
+    rig.json("POST", f"/api/screens/{screen['id']}/command", {"action": "play", "item": items[0]}, cookie=cookie, csrf=csrf)
+    _, polled = rig.json("GET", f"/api/screens/{screen['id']}/poll?since=0", cookie=cookie)
+    assert "sung" not in polled["orders"][-1]
+
+
 def test_play_validates_the_queue_item_and_surfaces_host_refusals(rig):
     cookie, csrf = rig.login()
     screen = rig.register(cookie, csrf)

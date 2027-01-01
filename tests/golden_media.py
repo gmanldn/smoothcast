@@ -35,11 +35,16 @@ class Golden:
     artwork: bool = False  # a keyless catalogue offers its cover (films need the TMDB key)
     also: tuple = ()  # independently identified cross-media works: (kind, title, identity)
     never_titles: tuple = ()  # provider near matches which are not the named work
+    linked: tuple = ()  # every (book, TV series) pair the reply may link, by identity, and no other
+    refused: tuple = ()  # hosts that would not answer the recording in full; only the film group asks them
+    spoken: str = ""  # the audiobook shown as an edition of the named book
 
 
 DOGMA = dict(kind="film", title="Dogma", year=1999)
-GRAVE = dict(kind="book", title="The Running Grave", creator="Robert Galbraith", year=2023, artwork=True)
+GRAVE = dict(kind="book", title="The Running Grave", creator="Robert Galbraith", year=2023, artwork=True,
+             linked=(("apple:ebook:6448333508", "tvmaze:show:22390"),))
 HYPNOTIZE = dict(kind="music", title="Hypnotize", creator="The Notorious B.I.G.", year=1997, artwork=True)
+WIKIDATA = ("www.wikidata.org",)
 OTHER_HYPNOTIZE = ("System Of A Down", "The White Stripes")
 
 EXAMPLES = (
@@ -53,6 +58,26 @@ EXAMPLES = (
     Golden("b.i.g hypnotise", never=OTHER_HYPNOTIZE, **HYPNOTIZE),
     Golden("notorious big hypnotize", never=OTHER_HYPNOTIZE, **HYPNOTIZE),
     Golden("uk union jack", never=("Val McDermid",)),  # a picture, not the book "Union Jack"
+    # #10604, recorded 1 January 2027. Wikidata, asked about films only, answered some requests and
+    # refused the rest (HTTP 429), so these say nothing about films. One title, two series: only the 2016 one is from the book.
+    Golden("the night manager", kind="book", title="The Night Manager", creator="John le Carré", year=2013,
+           artwork=True, also=(("show", "The Night Manager", "tvmaze:show:2285"),
+                               ("show", "The Night Manager", "tvmaze:show:67063")),
+           linked=(("apple:ebook:727440360", "tvmaze:show:2285"),), spoken="apple:audiobook:1783091798", refused=WIKIDATA),
+    # A misspelling that is also the real name of a song. The series and the book meant are still found.
+    # TVmaze names no author for either series, so no book is linked to one.
+    Golden("dark mater", kind="music", title="Dark Mater", creator="Mensah", year=2011, artwork=True,
+           also=(("show", "Dark Matter", "tvmaze:show:61315"), ("show", "Dark Matter", "tvmaze:show:1819"),
+                 ("book", "Dark Matter", "apple:ebook:1069336628")), refused=WIKIDATA),
+    # An author plus a series, neither of them a title.
+    Golden("michael connelly bosch", kind="show", title="Bosch", year=2015, never_titles=("Bosch: Legacy",),
+           also=(("book", "The Black Echo", "apple:ebook:542194028"),),
+           linked=tuple((f"apple:ebook:{book}", "tvmaze:show:1216") for book in (
+               378483105, 378483435, 378800289, 485026598, 542194028, 1087702608, 1101815907, 1506128148, 1609191639)), refused=WIKIDATA),
+    # A book whose series and audiobook both have another name.
+    Golden("the black echo", kind="book", title="The Black Echo", creator="Michael Connelly", year=2012,
+           artwork=True, also=(("show", "Bosch", "tvmaze:show:1216"),), never_titles=("Bosch: Legacy",),
+           linked=(("apple:ebook:542194028", "tvmaze:show:1216"),), spoken="apple:audiobook:1503413921", refused=WIKIDATA),
 )
 PICTURE_NAME = "UK Union Jack.png"
 
@@ -138,6 +163,10 @@ def assert_expected(example: Golden, works: list, classification: dict) -> None:
     for kind, title, identity in example.also:
         assert any((work.get("kind"), work.get("title"), work.get("identity_id")) == (kind, title, identity)
                    for work in works), works
+    links = {(work["identity_id"], series) for work in works for series in work.get("adapted_as", ())}
+    assert links == set(example.linked), links
+    if example.spoken:
+        assert example.spoken in [work["audiobook"]["identity_id"] for work in found if "audiobook" in work], found
     # #9188: the original leads its group, above any tribute, karaoke or cover.
     first = next(work for work in works if work["kind"] == example.kind)
     assert first in found, f"{example.query!r} listed {first} above the original"
