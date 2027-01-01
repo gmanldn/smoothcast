@@ -1,6 +1,7 @@
 """The home's own media server on the real page: the host connects it, a guest picks and steers a film (#493)."""
 from __future__ import annotations
 
+import socket
 import subprocess
 import time
 from types import SimpleNamespace
@@ -173,7 +174,7 @@ def own(tmp_path, monkeypatch):
         row = fake.said["film"]["Items"][0]
         row["MediaSources"][0]["Container"], row["RunTimeTicks"] = "webm", 60 * 10**7
         row["UserData"]["PlaybackPositionTicks"] = 5 * 10**7
-        room.connect(fake)
+        fake.ident = room.connect(fake)
         yield room, fake
     finally:
         room.close()
@@ -221,3 +222,48 @@ def test_a_guest_adds_a_film_and_it_plays_on_a_room_screen(own):
         screen.locator("#slate").wait_for()
         assert errors == [] and test_server_films.TOKEN not in screen.content() + guest.content()
         until(lambda: not room.servers.here._outbox)
+
+
+@pytest.mark.parametrize("comes_back", [True, False])
+def test_a_converted_film_whose_server_drops_out_goes_on_or_says_why(own, tmp_path, monkeypatch, comes_back):
+    room, fake = own
+    monkeypatch.setattr(test_server_films.server_film_play, "READ", 0.3)
+    monkeypatch.setattr(media_servers, "REST", 2.0)
+    film = tmp_path / "film.mkv"                # MPEG-2, which no browser opens by itself
+    subprocess.run([media_tools.resolve_media_tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=25:d=16",
+                    "-c:v", "mpeg2video", "-b:v", "6M", "-g", "25", str(film)], check=True, timeout=60)
+    fake.bytes, row = film.read_bytes(), fake.said["film"]["Items"][0]
+    row["MediaSources"][0]["Container"], row["RunTimeTicks"] = "mkv", 16 * 10**7
+    row["UserData"]["PlaybackPositionTicks"] = 0
+    away, asked = [], []
+
+    def odd(handler):
+        if handler.path.partition("?")[0] == fake.film_path and not asked:
+            if int(handler.headers["Range"].removeprefix("bytes=").split("-")[0]) > len(fake.bytes) * 0.4:
+                away.append(1)
+        if away and not (comes_back and asked):
+            handler.connection.shutdown(socket.SHUT_RDWR)
+            return True
+        return False
+    fake.odd = odd
+    item = room.add(fake.ident, fake)
+    # After a failure the room leaves a server alone for some seconds, and the test room's clock stands still.
+    monkeypatch.setattr(test_server_films.Room, "now", property(lambda _room: time.monotonic(), lambda _room, _now: None), raising=False)
+    with chromium() as browser:
+        screen = browser.new_context().new_page()
+        screen.goto(f"http://127.0.0.1:{room.served.port}/screen")
+        screen.locator("#name").fill("Den")
+        screen.locator("#loginSubmit").click()
+        screen.locator("#startButton").click()
+        screen.locator("#slate").wait_for()
+        row, = room.ask("/api/screens")[1]["screens"]
+        screen.on("request", lambda request: away and "mode=transcode" in request.url and asked.append(request.url))
+        assert room.ask(f"/api/screens/{row['id']}/command", {"action": "play", "item": item})[0] == 202
+        if comes_back:
+            screen.wait_for_function("()=>video.ended&&position()>15", timeout=45000)
+            assert screen.locator("#banner").is_hidden() and len(asked) <= 2
+        else:
+            says(screen, "#banner", "media server stopped answering")
+            row, = room.ask("/api/screens")[1]["screens"]
+            assert row["state"] == "error" and row["item"] == item and 1 < row["position"] < 15
+            assert len(asked) <= 3

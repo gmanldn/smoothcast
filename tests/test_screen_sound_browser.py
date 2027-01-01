@@ -196,8 +196,9 @@ def test_the_recorded_singer_gets_quieter_and_the_music_stays(screen, sung):
     screen.locator("#songHigher").click()       # together with another key
     screen.wait_for_function("()=>scSound.element().voice===0&&globalThis.scSongKey===1")
     in_place(screen)
+    assert screen.evaluate("held.size") == 1
     screen.play("Next.mp3")
-    assert screen.evaluate("[scSound.voice(),scSound.singer()]") == [100, False]
+    assert screen.evaluate("[scSound.voice(),scSound.singer(),held.size]") == [100, False, 0]       # the last song is let go
 
 
 def test_music_that_does_not_fit_leaves_the_singer_and_the_key_still_works(screen, sung):

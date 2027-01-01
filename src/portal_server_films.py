@@ -31,6 +31,12 @@ def of_server(handler, path: str, what: str) -> float:
     return getattr(here(handler), what)(path) if server_films.parts(path) else 0.0
 
 
+def rest() -> float:
+    """Seconds until a server that went away is asked again."""
+    import media_servers
+    return media_servers.REST + 1.0
+
+
 @contextmanager
 def _feed(handler, path) -> Iterator[Any]:
     from media_servers_http import ServerError

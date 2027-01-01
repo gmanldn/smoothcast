@@ -503,6 +503,27 @@ def test_a_following_screen_advances_and_skips_unplayable_entries(rig):
     assert rig.json("GET", url + "/poll?since=2", cookie=cookie)[1]["orders"] == []
 
 
+def test_the_queue_does_not_move_on_when_a_conversion_breaks_off(rig, monkeypatch):
+    program = rig.tmp / "ffmpeg"
+    program.write_text(f"#!{sys.executable}\nimport sys\nsys.stdout.write('film')\nraise SystemExit(1)\n")
+    program.chmod(0o700)
+    monkeypatch.setattr(portal_media, "ffmpeg_path", lambda: str(program))
+    monkeypatch.setattr(portal_media, "run_in", lambda *_args: 0.0)
+    cookie, csrf = rig.login("TV")
+    screen = rig.register(cookie, csrf)
+    first, second = rig.add("one.mkv", b"1"), rig.add("two.mp4", b"2")
+    url = f"/api/screens/{screen['id']}"
+    rig.json("POST", url + "/command", {"action": "play", "item": first, "follow": True}, cookie=cookie, csrf=csrf)
+    assert rig.request("GET", f"/api/media/{first}?mode=transcode&start=0", cookie=cookie)[1] == b"film"
+    ended = {"state": "ended", "play_seq": 1, "position": 3.0}
+    assert rig.json("POST", url + "/report", ended, cookie=cookie, csrf=csrf)[1]["again"] == 4
+    assert rig.json("GET", url + "/poll?since=1", cookie=cookie)[1]["orders"] == []
+    program.write_text(program.read_text().replace("SystemExit(1)", "SystemExit(0)"))
+    assert rig.request("GET", f"/api/media/{first}?mode=transcode&start=3", cookie=cookie)[1] == b"film"
+    assert rig.json("POST", url + "/report", ended, cookie=cookie, csrf=csrf)[1]["again"] == 0
+    assert [o["item"] for o in rig.json("GET", url + "/poll?since=1", cookie=cookie)[1]["orders"]] == [second]
+
+
 @pytest.mark.parametrize("interruption", ["stop", "manual_play"])
 def test_late_follow_lookup_cannot_override_stop_or_manual_play(
         rig, monkeypatch, interruption):

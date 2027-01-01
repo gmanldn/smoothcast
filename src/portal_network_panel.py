@@ -192,7 +192,7 @@ _PANEL = r"""
     }
     put("netNodeEventStatus",plural(timeline.length,"recent network event"));
   }
-  const STAGE_LABELS=Object.freeze({receiving:"Receiving",buffering:"Buffering",verifying:"Verifying",submitting:"Handing off",awaiting_acceptance:"Awaiting host",receipt_pending:"Receipt pending",pending:"Pending",resolving:"Resolving",downloading:"Downloading",queueing:"Queueing"});
+  const STAGE_LABELS=Object.freeze({receiving:"Receiving",buffering:"Buffering",verifying:"Verifying",submitting:"Handing off",awaiting_acceptance:"Awaiting host",receipt_pending:"Receipt pending",pending:"Pending",blocked:"Waiting for a worker",resolving:"Resolving",downloading:"Downloading",queueing:"Queueing"});
   function stageLabel(stage){return Object.prototype.hasOwnProperty.call(STAGE_LABELS,stage)?STAGE_LABELS[stage]:"Status reported"}
   function observeRoomTransfers(state){
     if(!state||!Array.isArray(state.room_transfers))return;

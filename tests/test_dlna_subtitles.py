@@ -188,6 +188,7 @@ def test_the_words_chosen_in_the_room_are_in_the_film_the_tv_is_sent(room, tv, b
     publish()
     state = client.state()
     english = next(row for row in state["subtitle_tracks"] if row["label"].startswith("ENG"))
+    assert state["subtitle_info"]["state"] == "available"                   # the Live card's line
     assert "whole film is prepared first" in state["subtitle_note"] and not state["can_delay_subtitles"]
     code, reply, _ = client.request("POST", "/api/action", {"action": "subtitle_track", "track_id": english["id"]})
     assert code == 202 and "goes on meanwhile" in reply["message"]

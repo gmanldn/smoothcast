@@ -169,3 +169,22 @@ def test_a_typed_list_is_kept_and_the_refresh_waits_for_it(monkeypatch):
         page.locator("#findListText").fill("")
         _results(ann)
         _settled(ann, searches, 2)
+
+
+def test_an_update_waits_for_a_pasted_share_link_and_keeps_the_library_tab_and_filters(monkeypatch):
+    with _guest(monkeypatch, host=True) as (ann, room, searches):
+        page = ann.page
+        assert page.evaluate("scHasDrafts()") is False  # the untouched forms hold nothing back
+        ann.open("mediaPanel")
+        page.locator("#mediaTabPictures").click()
+        page.locator("#mediaSort").select_option("size-desc")
+        page.locator("#mediaAvailability").select_option("ready")
+        page.evaluate("document.getElementById('smartShareImportUrl').value='http://192.0.2.7/private-token'")
+        assert page.evaluate("flipForward()") is False and searches.loads == 1
+        page.evaluate("scSaveDrafts();document.getElementById('smartShareImportUrl').value=''")
+        assert "private-token" not in page.evaluate("JSON.stringify({...sessionStorage,...localStorage})")
+        page.evaluate("void flipForward()")
+        wait_until(lambda: searches.loads == 2, "the page to refresh", timeout=15, pump=page)
+        page.locator("#mediaTabPictures[aria-selected=true]").wait_for(timeout=15000)
+        assert page.locator("#mediaSort").input_value() == "size-desc"
+        assert page.locator("#mediaAvailability").input_value() == "ready"

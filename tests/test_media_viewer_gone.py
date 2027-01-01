@@ -30,7 +30,7 @@ def room(tmp_path, monkeypatch):
     monkeypatch.setattr(media_activity, "GONE_EVERY", 0.02)
     film = tmp_path / "Film.mkv"
     film.write_bytes(b"x")
-    programs, browsers = [], []
+    programs, browsers, answers = [], [], []
 
     def popen(_command, **options):
         programs.append(subprocess.Popen([sys.executable, "-c", SLOW], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, bufsize=0))
@@ -45,14 +45,15 @@ def room(tmp_path, monkeypatch):
         def answer():
             try:
                 with served, served.makefile("wb", buffering=0) as wfile:
-                    portal_media.serve_transcode(SimpleNamespace(connection=served, wfile=wfile), film, "video", 0.0, "video/mp4",
-                                                 write_headers=lambda status, _headers: said.append(status), popen=popen)
+                    answers.append(portal_media.serve_transcode(
+                        SimpleNamespace(connection=served, wfile=wfile), film, "video", 0.0, "video/mp4",
+                        write_headers=lambda status, _headers: said.append(status), popen=popen))
             except portal_media.MediaError as refused:
                 said.append(refused.status)
         threading.Thread(target=answer, daemon=True).start()
         return browser, said
 
-    yield SimpleNamespace(watch=watch, programs=programs)
+    yield SimpleNamespace(watch=watch, programs=programs, answers=answers)
     for browser in browsers:
         browser.close()
     assert until(lambda: all(program.poll() is not None for program in programs))
@@ -75,3 +76,19 @@ def test_a_viewer_who_only_waits_keeps_the_conversion_and_the_next_one_is_refuse
     _other, said = room.watch()
     assert until(lambda: said == [503])
     assert len(room.programs) == 1 and room.programs[0].poll() is None
+
+
+@pytest.mark.parametrize(("program", "answer"), [("", ""), ("raise SystemExit(1)", "died")])
+def test_a_conversion_that_broke_off_is_told_from_one_that_is_done(room, monkeypatch, program, answer):
+    monkeypatch.setitem(globals(), "SLOW", "import sys; sys.stdout.buffer.write(b'film'); sys.stdout.flush(); " + program)
+    browser, _said = room.watch()
+    browser.settimeout(20)
+    assert browser.recv(4) == b"film" and browser.recv(4) == b""
+    assert until(lambda: room.answers == [answer])
+
+
+def test_a_viewer_who_left_is_not_a_conversion_that_broke_off(room):
+    browser, _said = room.watch()
+    assert browser.recv(4) == b"film"
+    browser.close()
+    assert until(lambda: room.answers == [""])

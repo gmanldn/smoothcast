@@ -527,7 +527,9 @@ class LibraryIndexer:
             self._log(old_key, "delete", entry["folder_id"])
         incumbent = self._conn.execute(
             "SELECT folder_id, rel_path FROM entries WHERE content_key=?", (entry["content_key"],)).fetchone()
-        if incumbent and tuple(incumbent) != (entry["folder_id"], entry["rel_path"]) \
+        # Titles left by a folder no longer configured must not hide the same files in one that is.
+        if incumbent and any(folder.id == incumbent[0] for folder in self._folders) \
+                and tuple(incumbent) != (entry["folder_id"], entry["rel_path"]) \
                 and tuple(incumbent) < (entry["folder_id"], entry["rel_path"]):
             if not batched:
                 self._conn.commit()

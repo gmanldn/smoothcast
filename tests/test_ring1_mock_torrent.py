@@ -215,10 +215,11 @@ def test_mock_torrent_search_remains_available_when_worker_identity_changes(mock
     Path(fixture.provider.tools["magnet"]).write_text("replaced engine", encoding="utf-8")
     url = _search(fixture)
     assert not fixture.jobs.capabilities()["magnet"]
-    with pytest.raises(links.LinkError) as error:
-        fixture.jobs.submit(OWNER, url, "fixture-request")
-    assert error.value.status == 503
-    assert not fixture.jobs.snapshot() and not fixture.scheduled and not fixture.delivered
+    receipt = fixture.jobs.submit(OWNER, url, "fixture-request")
+    # #10581: kept as one waiting row; the unverified engine is never started.
+    (row,) = fixture.jobs.snapshot(OWNER)
+    assert row["id"] == receipt and row["stage"] == "blocked" and row["error"]
+    assert not fixture.scheduled and not fixture.commands and not fixture.delivered
 
 
 @pytest.mark.parametrize("peer", [False, True])
@@ -300,9 +301,8 @@ def test_mock_torrent_replays_accepted_receipt_after_worker_identity_changes(moc
     assert pending["id"] == receipt and pending["stage"] == "pending"
     assert len(fixture.scheduled) == 1 and not fixture.commands and not fixture.delivered
 
-    with pytest.raises(links.LinkError) as error:
-        jobs.submit(OWNER, url, "new-request")
-    assert error.value.status == 503
+    # #10581: a second request for the same source joins its row and starts nothing more.
+    assert jobs.submit(OWNER, url, "new-request") == receipt and len(jobs.snapshot(OWNER)) == 1
 
     different = "magnet:?xt=urn:btih:" + "f" * 40
     with pytest.raises(links.LinkError) as error:

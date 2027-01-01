@@ -55,6 +55,17 @@ assert.equal(sing((t,want)=>want,{shift:3}).percent,0);       // the old melody,
 """)
 
 
+def test_a_line_sung_again_after_a_jump_back_counts_as_it_was_sung_last():
+    _check_node(r"""
+const song={hop,hz:Array(200).fill(220)},marks=new Int8Array(200).fill(-1);marks.ahead=-1;
+const pass=hz=>{marks.ahead=-1;for(let k=0;k<150;k+=3)singMark(marks,song,k,k+2,hz,0)};
+const points=()=>singScore([{text:"one",from:20,to:140,notes:120}],marks,song).percent;
+pass(220);assert.equal(points(),100);
+pass(311);assert.equal(points(),0);      // half an octave away
+pass(220);assert.equal(points(),100);
+""")
+
+
 def test_a_line_without_its_own_time_is_not_judged_and_does_not_shorten_the_line_before():
     _check_node(r"""
 const words=[{t:1,end:4,text:"one"},{t:2,end:9,text:"somewhere",loose:true},{t:6,end:9,text:"three"}],song={hop,hz:Array(500).fill(220)},found=singLines(words,0,song);
