@@ -73,7 +73,7 @@ class CastSubtitleViewMixin:
     def subtitle_summary(self, media: str) -> dict | None:
         """What the loaded film has, for the Live card. None means unknown, never "none". No I/O."""
         loaded = self._subtitle_loaded
-        if loaded is None or loaded["media"] != media or self.preview_media(media) is None:
+        if loaded is None or loaded["media"] != media or not self.takes_subtitles(media):
             return None
         found = [row for row in (self.subtitle_view(media) or {"rows": []})["rows"] if row["index"] != OFF]
         rows = [row for row in found if not row.get("reason")]
