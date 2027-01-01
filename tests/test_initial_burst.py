@@ -128,7 +128,7 @@ def _film_from(source, **facts):
 
 class _Elsewhere:
     """A whole film that another computer holds, as the decoder sees it."""
-    is_mesh_source, total = True, 1024
+    is_mesh_source, holder_name, total = True, None, 1024
 
     def input_url(self):
         return "http://127.0.0.1:12345/token"

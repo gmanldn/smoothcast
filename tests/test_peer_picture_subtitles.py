@@ -100,11 +100,19 @@ def test_pictures_that_cannot_be_drawn_are_turned_off_for_the_next_try():
     assert port.args(info, {"subs": "embedded"}) == PLAIN
 
 
-def test_a_film_on_the_homes_media_server_keeps_its_subtitles_there(monkeypatch):
-    monkeypatch.setattr(subs.server_films, "parts", lambda path: ("server", "film"), raising=True)
-    port = Port()
-    info = film(tracks=[PICTURE])
+def test_a_film_on_the_homes_media_server_keeps_its_subtitles_there():
+    import server_film_play
+    feed = server_film_play.Feed(1024, lambda first, count, _s: (b"x" * count, 1024))
+    source = server_film_play.CastSource(feed, "Film", 0.0, lambda: None)
+    info, port = film(tracks=[PICTURE], source=source), Port()
     assert port.args(info, {"subs": "embedded"}) == PLAIN
     assert port.subtitle_view(str(info.path)) is None and port.subtitle_summary(str(info.path)) is None
 
 
+def test_a_film_on_another_computer_is_known_by_its_real_source():
+    from mesh_playback_source import MeshPlaybackSource
+    source = MeshPlaybackSource(None, "qh:" + "a" * 32, "peer", "http://127.0.0.1:666/", 1024, "generation")
+    try:
+        assert Port().args(film(tracks=[PICTURE], source=source), {"subs": "embedded"})["embedded_subtitle_index"] == 0
+    finally:
+        source.close()

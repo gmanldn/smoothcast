@@ -16,7 +16,6 @@ from cast_subtitle_beside import find_sidecar, other_files, stageable
 from cast_subtitle_view import FAILED_LABEL as FAILED_LABEL, GENERATED_LABEL as GENERATED_LABEL, NOT_TAKEN_OUT as NOT_TAKEN_OUT
 from cast_subtitle_view import GENERATED, HIDDEN, KEPT, OFF, OPENED as OPENED, SIDECAR, CastSubtitleViewMixin
 import error_log
-import server_films
 from settings import SubtitleSettings, TrackSettings
 import streamer
 import subtitle_delay
@@ -104,8 +103,8 @@ class CastReceiverSubtitlesMixin(CastSubtitleViewMixin):
         """``start_transcode`` keywords for this LOAD; remembers what was applied."""
         self._subtitle_loaded = None
         plain: dict = {"subs_file": None, "burn_subs": False}
-        if (getattr(getattr(info, "browser_source", None), "is_mesh_source", False) is True
-                and server_films.parts(media) is None):     # those say where theirs are: server_films.NO_SUBTITLES
+        if hasattr(getattr(info, "browser_source", None), "holder_name"):
+            # Another SmoothCast computer holds it. The home's media server keeps its own: server_films.NO_SUBTITLES.
             return self._args_from_elsewhere(media, info, cfg, plain)
         if (getattr(info, "is_audio_only", False) is not False
                 or getattr(info, "browser_source", None) is not None
