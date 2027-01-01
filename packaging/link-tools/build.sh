@@ -2,6 +2,7 @@
 # Runs without network in the image of the Dockerfile. /sources holds the checked archives, /out gets
 # the programs and the licence texts. Every program is static, so it runs on any Linux of its processor.
 set -eu
+trap 'chown -R "$(stat -c %u:%g /out)" /out' EXIT  # /out belongs to the person who builds
 export SOURCE_DATE_EPOCH=1798761600 LC_ALL=C TZ=UTC
 P=/prefix W=/work
 mkdir -p "$P/lib/pkgconfig" "$P/include" "$W" /out/licences
