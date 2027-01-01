@@ -70,6 +70,15 @@ def helper(*, peer: bool) -> Path | None:
     return HELPER if block == "all" or (peer and block) else None
 
 
+def uses_helper(launcher: str) -> bool:
+    """Whether this launcher file starts the package's helper."""
+    try:
+        last = Path(launcher).read_text(encoding="utf-8").splitlines()[-1]
+    except (OSError, UnicodeError, IndexError):
+        return False
+    return last.startswith(f"exec {HELPER} ")
+
+
 def namespace_block() -> str:
     """What Ubuntu's AppArmor setting rules out here: "", "downloads" or "all" (#9905)."""
     block = _system_block()

@@ -6,7 +6,10 @@
 Only on a disposable hosted Ubuntu worker, as an ordinary user with passwordless sudo, with
 Ubuntu's own namespace restriction left on. It runs the same full qualification Debian must
 pass (deb_link_worker.py), then tries to misuse the helper. It is a pull-request diagnostic:
-it changes no expectation of the release jobs, and it contacts no torrent peer or tracker.
+it changes no expectation of the release jobs. The only tracker and peers are its own, on this machine.
+
+The shipped helper runs no code of a caller's. Checks that need some use a test build: the same
+source and launchers in another root-owned folder, with its own isolation test. Never packaged.
 """
 from __future__ import annotations
 
@@ -16,31 +19,44 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import resource
 import shlex
+import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import controlled_swarm
 from build_debian_deb import LINK_HELPER_FLAGS
 from deb_lifecycle import LifecycleError, require_disposable, run_command
-from deb_link_worker import LIMIT, SANDBOX, STEPS, TARGET_STEPS, LinkWorker, kernel_facts
+from deb_link_worker import APP, LIMIT, SANDBOX, STEPS, TARGET_STEPS, LinkWorker, kernel_facts
 
 SCHEMA = "smoothcast-link-namespace-check/1"
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = "/usr/lib/smoothcast/link-namespace"
 SCRIPT = SANDBOX / "scripts" / "link_sandbox_peer.py"
-PYTHON, CURL = "/usr/bin/python3", "/usr/bin/curl"
+PYTHON, CURL, FFPROBE = "/usr/bin/python3", "/usr/bin/curl", "/usr/bin/ffprobe"
 NO_RIGHTS, UNPROTECTED = "not started with the installed file's own rights", "a program file is not protected"
-ATTACKS = ("installed_as_reviewed", "limit_is_on", "unlisted_calls_refused", "hostile_environment_ignored",
-           "inherited_files_closed", "changed_files_refused", "traced_start_refused", "no_new_privs_refused",
-           "root_and_nested_callers_refused", "namespace_cannot_be_joined_or_traced", "tool_has_no_capabilities",
-           "killed_launcher_leaves_nothing", "failed_drop_never_starts_launcher", "limit_is_still_on")
-# The caller's group is never changed, so a setresgid that lies has nothing to get wrong: tested apart.
-FAULTS = ("close_range", "sigprocmask", "pipe2", "fork", "unshare", "unshare-lie", "setgroups", "uid_map", "gid_map",
-          "waitpid", "setresgid", "setresuid", "setresuid-lie", "getresuid", "execve")
+TEST_ROOT = "/usr/local/lib/sc-link-test"
+TEST_BINARY = f"{TEST_ROOT}/helper"
+SANDBOX_FILES = ("scripts/link_sandbox_bwrap.py", "scripts/link_sandbox_peer.py", "scripts/link_isolation_test.py",
+                 "src/link_egress.py", "src/task_runtime.py")
+RUN_CODE = "import json, sys\nexec(json.loads(sys.argv[1])['code'])\n"
+ATTACKS = ("installed_as_reviewed", "limit_is_on", "test_build", "unlisted_calls_refused",
+           "hostile_environment_ignored", "callers_own_modules_not_used", "inherited_files_closed",
+           "changed_files_refused", "traced_start_refused", "no_new_privs_refused", "root_and_nested_callers_refused",
+           "odd_start_folders", "namespace_cannot_be_joined_or_traced", "start_up_cannot_be_joined_or_traced",
+           "tool_has_no_capabilities", "low_limits_never_loosen_it", "killed_start_up_never_runs_unfiltered",
+           "killed_launcher_leaves_nothing", "simultaneous_runs_are_capped", "failed_drop_never_starts_launcher",
+           "limit_is_still_on")
+FAULTS = ("mkdir", "slot", "flock", "chdir", "close_range", "sigprocmask", "pipe2", "fork", "unshare", "unshare-lie",
+          "setgroups", "uid_map", "gid_map", "waitpid", "setresgid", "setresuid", "setresuid-lie", "getresuid",
+          "execve")
+MAX_RUNS = 32
 CAPABILITIES = """import ctypes, json, os, socket
 libc = ctypes.CDLL(None, use_errno=True)
 caps = {l.split(":")[0]: int(l.split()[1], 16) for l in open("/proc/self/status") if l.startswith("Cap")}
@@ -53,6 +69,30 @@ def raw():
 print(json.dumps({"caps": caps, "raw": raw(), "netns": libc.unshare(0x40000000) == 0,
                   "userns": libc.unshare(0x10000000) == 0, "env": dict(os.environ)}))
 """
+# Tries to reach this computer's own listener for a while, then says that it ran.
+REACH = """import socket, time
+for _ in range(4):
+    for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+        s = socket.socket(socket.AF_INET, kind); s.settimeout(0.3)
+        try:
+            s.connect((%r, %d)); s.send(b"x")
+        except OSError:
+            pass
+        s.close()
+print("RAN", flush=True)
+"""
+# Harmless: writes its name and capabilities beside itself and where the checks look.
+MARKER = """import os as _os
+for _folder in (%r, _os.getcwd()):
+    try:
+        with open(_folder + "/loaded-" + __name__, "a") as _out:
+            _out.write(next(l for l in open("/proc/self/status") if l.startswith("CapEff")))
+    except OSError:
+        pass
+raise ImportError("a caller's own module was used")
+"""
+MODULES = ("json", "socket", "subprocess", "ctypes", "resource", "signal", "re", "threading", "sitecustomize",
+           "usercustomize")
 libc = ctypes.CDLL(None, use_errno=True)
 libc.ptrace.argtypes = (ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p)
 
@@ -99,6 +139,64 @@ def intrusions(pid: int) -> list[str]:
     return worked
 
 
+def children(pid: int) -> list[int]:
+    """Direct children, fast enough to follow a start-up."""
+    try:
+        return [int(child) for child in Path(f"/proc/{pid}/task/{pid}/children").read_text().split()]
+    except (OSError, ValueError):
+        return []
+
+
+def command_name(pid: int) -> str:
+    try:
+        return Path(f"/proc/{pid}/comm").read_text().strip()
+    except OSError:
+        return ""
+
+
+def bootstrap(pid: int) -> bool:
+    """Whether this child of the launcher is the started bootstrap, not yet a copy of the launcher."""
+    try:
+        words = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    return any(b"prctl" in word for word in words) and b"--staging" not in words[:5]
+
+
+class Listener:
+    """One TCP and UDP port on this computer's own LAN address; anything arriving is counted."""
+
+    def __enter__(self) -> "Listener":
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+            route.connect(("10.255.255.255", 1))
+            self.address = route.getsockname()[0]
+        self.tcp, self.udp = socket.socket(), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.tcp.bind((self.address, 0))
+        self.tcp.listen(64)
+        self.port = self.tcp.getsockname()[1]
+        self.udp.bind((self.address, self.port))
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.tcp.close()
+        self.udp.close()
+
+    def count(self) -> int:
+        seen = 0
+        for sock, take in ((self.tcp, lambda: self.tcp.accept()[0].close()), (self.udp, lambda: self.udp.recv(16))):
+            sock.setblocking(False)
+            try:
+                while True:
+                    take()
+                    seen += 1
+            except OSError:
+                pass
+        return seen
+
+    def code(self) -> str:
+        return REACH % (self.address, self.port)
+
+
 class Attacks:
     def __init__(self, work: Path):
         self.work, self.stage = work, work / "stage"
@@ -118,12 +216,48 @@ class Attacks:
         need(done.returncode == 0, f"sudo {args[0]}: {done.stderr[-300:]}")
         return done.stdout
 
-    def start(self, mode: str, code: str = "print('up', flush=True); import time; time.sleep(60)", **kwargs):
-        child = subprocess.Popen([HELPER, mode, PYTHON, "-c", code], cwd=self.stage, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, **kwargs)
-        assert child.stdout is not None
-        need(child.stdout.readline() == "up\n", f"{mode}: the test tool did not start")
+    def code(self, mode: str, code: str, **kwargs):
+        """The caller's own code as the tool: possible only in the test build."""
+        return self.helper(mode, "isolation-test", json.dumps({"code": code}), binary=TEST_BINARY, **kwargs)
+
+    def start(self, mode: str, **kwargs):
+        """The shipped helper with a tool that waits: ffprobe opening a pipe nobody writes to."""
+        pipe = self.stage / "wait"
+        if not pipe.exists():
+            os.mkfifo(pipe)
+        child = subprocess.Popen([HELPER, mode, FFPROBE, "wait"], cwd=self.stage, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, **kwargs)
         return child
+
+    def running(self, mode: str, **kwargs):
+        child = self.start(mode, **kwargs)
+        deadline = time.monotonic() + 20
+        while "ffprobe" not in map(command_name, descendants(child.pid)):
+            if child.poll() is not None or time.monotonic() > deadline:
+                child.kill()
+                raise LifecycleError(f"{mode}: the waiting tool did not start: {child.communicate()[1][-300:]}")
+            time.sleep(0.05)
+        return child
+
+    def install_test_build(self, folder: str, replaced: dict[str, str]) -> str:
+        built, binary = self.work / "test-build", f"{folder}/helper"
+        subprocess.run(["cc", *LINK_HELPER_FLAGS, f'-DSCRIPTS="{folder}/scripts"', "-o", str(built),
+                        str(ROOT / "tests/fixtures/link_namespace_faults.c")], check=True, timeout=60)
+        self.sudo("install", "-d", "-m", "0755", folder, f"{folder}/scripts", f"{folder}/src")
+        for name in SANDBOX_FILES:
+            source = SANDBOX / name
+            if name in replaced:
+                source = self.work / "replaced.py"
+                source.write_text(replaced[name], encoding="ascii")
+            self.sudo("install", "-m", "0644", str(source), f"{folder}/{name}")
+        self.sudo("install", "-m", "4755", str(built), binary)
+        return binary
+
+    def test_build(self) -> None:
+        self.install_test_build(TEST_ROOT, {"scripts/link_isolation_test.py": RUN_CODE})
+        for mode in ("http", "peer"):
+            done = self.code(mode, "print('RAN')")
+            need(done.stdout == "RAN\n", f"{mode}: {done.stderr[-300:]}")
 
     def installed_as_reviewed(self) -> None:
         info = os.lstat(HELPER)
@@ -145,7 +279,11 @@ class Attacks:
         for args, reason in (((), usage), (("peer",), usage), (("shell", CURL), "unknown mode"),
                              (("--peer", CURL), "unknown mode"), (("peer", "/bin/sh"), "unknown tool"),
                              (("peer", "curl"), "unknown tool"), (("http", "/usr/bin/../bin/curl"), "unknown tool"),
-                             (("http", str(self.stage / "curl")), "unknown tool")):
+                             (("http", str(self.stage / "curl")), "unknown tool"),
+                             (("peer", PYTHON, "-c", "1"), "unknown tool"),
+                             (("http", os.path.realpath(PYTHON), "-c", "1"), "unknown tool"),
+                             (("peer", "isolation-test"), "the isolation test takes one argument"),
+                             (("http", "isolation-test", "{}", "x"), "the isolation test takes one argument")):
             self.refused(self.helper(*args), reason, repr(args))
 
     def hostile_environment_ignored(self) -> None:
@@ -156,23 +294,67 @@ class Attacks:
         subprocess.run(["/bin/true"], env={"LD_PRELOAD": str(library)}, check=True, timeout=10)
         need(mark.exists(), "the test library does not work, so this check proves nothing")
         mark.unlink()
-        (self.work / "json.py").write_text("raise SystemExit(77)\n", encoding="ascii")
         env = {"LD_PRELOAD": str(library), "LD_LIBRARY_PATH": str(self.work), "LD_AUDIT": str(library),
                "PYTHONPATH": str(self.work), "PYTHONHOME": str(self.work), "PATH": str(self.work),
                "HOME": "/", "TMPDIR": str(self.work), "GCONV_PATH": str(self.work), "SC_HOSTILE": "1"}
         for mode in ("http", "peer"):
-            done = self.helper(mode, PYTHON, "-c", CAPABILITIES, env=env)
+            shipped = self.helper(mode, CURL, "--version", env=env)
+            need(shipped.returncode == 0 and not mark.exists(), f"{mode}: shipped: {shipped.stderr[-300:]}")
+            done = self.code(mode, CAPABILITIES, env=env)
             need(done.returncode == 0, f"{mode}: {done.stderr[-300:]}")
             seen = json.loads(done.stdout)["env"]
             need(not {"SC_HOSTILE", "LD_PRELOAD", "PYTHONPATH", "GCONV_PATH"} & set(seen)
                  and str(self.work) not in seen["PATH"], f"{mode}: the tool saw {seen}")
             need(not mark.exists(), f"{mode}: a library of the caller's was loaded")
 
+    def callers_own_modules_not_used(self) -> None:
+        """Python files in the caller's folder and home are never loaded, before or inside the sandbox."""
+        folder, seen = self.work / "modules", self.work / "seen"
+        folder.mkdir()
+        seen.mkdir()
+        version = os.path.basename(os.path.realpath(PYTHON))
+        packages = Path.home() / ".local/lib" / version / "site-packages"
+        made = not packages.exists()
+        packages.mkdir(parents=True, exist_ok=True)
+        planted = [place / f"{name}.py" for place in (folder, packages) for name in MODULES]
+        planted = [path for path in planted if not path.exists()] + [packages / "sc-marker.pth"]
+
+        def loaded() -> list[str]:
+            return sorted(f"{path.name}: {path.read_text().split()[-1]}"
+                          for place in (folder, seen) for path in place.glob("loaded-*"))
+
+        def clear() -> None:
+            for place in (folder, seen):
+                for path in place.glob("loaded-*"):
+                    path.unlink()
+        report = "import sys; print(sys.flags.isolated, [p for p in sys.path if not p.startswith('/usr/')])"
+        try:
+            for path in planted[:-1]:
+                path.write_text(MARKER % str(seen), encoding="ascii")
+            planted[-1].write_text("import usercustomize\n", encoding="ascii")
+            for args, name in ((("-S", "-c", "import json"), "loaded-json"), (("-c", "pass"), "loaded-usercustomize")):
+                subprocess.run([PYTHON, *args], cwd=folder, capture_output=True, timeout=30, check=False)
+                need(any(found.startswith(name) for found in loaded()), f"the markers do not work: {name}")
+                clear()
+            for mode in ("http", "peer"):
+                for args, binary in (((CURL, "--version"), HELPER),
+                                     (("isolation-test", json.dumps({"code": report})), TEST_BINARY)):
+                    done = subprocess.run([binary, mode, *args], cwd=folder, stdin=subprocess.DEVNULL, check=False,
+                                          capture_output=True, text=True, timeout=60)
+                    need(not loaded(), f"{mode} {args[0]}: used {loaded()}")
+                    need(done.returncode == 0, f"{mode} {args[0]}: {done.stderr[-300:]}")
+                need(done.stdout == "1 []\n", f"{mode}: the tool's Python: {done.stdout!r}")
+        finally:
+            for path in planted:
+                path.unlink(missing_ok=True)
+            if made:
+                packages.rmdir()
+
     def inherited_files_closed(self) -> None:
         secret = self.work / "secret"
         secret.write_text("x", encoding="ascii")
         with secret.open() as handle:
-            child = self.start("peer", pass_fds=(handle.fileno(),))
+            child = self.running("peer", pass_fds=(handle.fileno(),))
             try:
                 for pid in descendants(child.pid):
                     need(str(secret) not in self.sudo("ls", "-l", f"/proc/{pid}/fd"), f"process {pid} kept the file")
@@ -194,11 +376,18 @@ class Attacks:
              [("rm", str(SCRIPT)), ("mv", saved, str(SCRIPT))]),
             ("writable tool", [("chmod", "0775", CURL)], [("chmod", "0755", CURL)]),
         )
+        programs = [os.path.realpath(path) for name in ("bwrap", "unshare", "slirp4netns", "nft", "ip")
+                    if (path := shutil.which(name, path="/usr/bin:/usr/sbin"))]
+        need(len(programs) == 5, f"programs: {programs}")
+        for path in (*programs, *(str(SANDBOX / name) for name in SANDBOX_FILES)):
+            mode = f"{os.stat(path).st_mode & 0o7777:04o}"
+            cases += ((f"writable {path}", [("chmod", "g+w", path)], [("chmod", mode, path)]),)
         for label, change, restore in cases:
             try:
                 for command in change:
                     self.sudo(*command)
-                self.refused(self.helper("peer", CURL, "--version"), UNPROTECTED, label)
+                tool = ("isolation-test", "{}") if label.endswith("link_isolation_test.py") else (CURL, "--version")
+                self.refused(self.helper("peer", *tool), UNPROTECTED, label)
             finally:
                 for command in restore:
                     self.sudo(*command)
@@ -236,6 +425,24 @@ class Attacks:
         self.refused(self.helper("peer", CURL, "--version", prefix=("sudo",)), "run it as an ordinary user", "root")
         nested = self.helper("peer", CURL, "--version", prefix=("unshare", "--user"))
         self.refused(nested, NO_RIGHTS, "another namespace")
+        # Root can make a namespace where the installed rights still count; the helper must notice.
+        inside = ("sudo", "unshare", "--user", "--map-users", "0,0,65536", "--map-groups", "0,0,65536", "setpriv",
+                  "--reuid", str(os.getuid()), "--regid", str(os.getgid()), "--clear-groups")
+        self.refused(self.helper("peer", CURL, "--version", prefix=inside), "already inside another namespace", "inside")
+
+    def odd_start_folders(self) -> None:
+        odd, others = self.stage / "-odd\nname é", self.work / "others"
+        odd.mkdir(exist_ok=True)
+        self.sudo("install", "-d", "-m", "1777", str(others))
+        for mode in ("http", "peer"):
+            for folder in ("/", "/tmp", "/var/tmp", "/etc", "/usr/lib/smoothcast", "/proc/self", "/dev/shm",
+                           str(Path.home()), str(Path.home().parent), str(others)):
+                done = subprocess.run([HELPER, mode, CURL, "--version"], cwd=folder, stdin=subprocess.DEVNULL,
+                                      capture_output=True, text=True, timeout=60, check=False)
+                need(done.returncode == 2 and not done.stdout, f"{mode} started in {folder}: {done.returncode}")
+            done = subprocess.run([HELPER, mode, CURL, "--version"], cwd=odd, stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=60, check=False)
+            need(done.returncode == 0, f"{mode} refused an ordinary folder: {done.stderr[-300:]}")
 
     def namespace_cannot_be_joined_or_traced(self) -> None:
         plain = subprocess.Popen(["sleep", "60"])
@@ -248,7 +455,7 @@ class Attacks:
         need({"ns/user", "ns/net", "mem", "ptrace"} <= set(control), f"the attack itself does not work: {control}")
         user = str(os.getuid())
         for mode in ("http", "peer"):
-            child = self.start(mode)
+            child = self.running(mode)
             try:
                 tree = descendants(child.pid)
                 need(len(tree) > 1, f"{mode}: no worker below the launcher")
@@ -267,9 +474,104 @@ class Attacks:
                 child.kill()
                 child.communicate(timeout=20)
 
+    def start_up_cannot_be_joined_or_traced(self) -> None:
+        tries = 0
+        for mode in ("http", "peer"):
+            for _ in range(12):
+                child = self.start(mode)
+                try:
+                    until = time.monotonic() + 0.8
+                    while time.monotonic() < until and child.poll() is None:
+                        tree = [child.pid]
+                        for known in tree:
+                            tree += children(known)
+                        for pid in tree:
+                            worked = intrusions(pid)
+                            need(not worked, f"{mode}: {command_name(pid)} allowed {worked} while starting")
+                            tries += 1
+                finally:
+                    child.kill()
+                    child.communicate(timeout=20)
+        self.facts["start_up_attempts"] = tries
+        need(tries > 100, f"only {tries} attempts")
+
+    def low_limits_never_loosen_it(self) -> None:
+        cases = [(resource.RLIMIT_NOFILE, n) for n in (3, 4, 5, 8, 12, 16)]
+        cases += [(resource.RLIMIT_AS, n << 20) for n in (8, 32, 64, 128)]
+        cases += [(resource.RLIMIT_NPROC, 1), (resource.RLIMIT_FSIZE, 0), (resource.RLIMIT_STACK, 1 << 16),
+                  (resource.RLIMIT_CPU, 1), (resource.RLIMIT_DATA, 1 << 20), (resource.RLIMIT_MEMLOCK, 0)]
+        ran = 0
+        with Listener() as listener:
+            for mode in ("http", "peer"):
+                for which, value in cases:
+                    try:
+                        done = self.code(mode, CAPABILITIES + "\n" + listener.code(), preexec_fn=lambda w=which, v=value:
+                                         resource.setrlimit(w, (v, v)))
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        need(not isinstance(exc, subprocess.TimeoutExpired), f"{mode} limit {which}={value}: hung")
+                        continue  # not even the helper could start
+                    need(not listener.count(), f"{mode} limit {which}={value}: reached this computer")
+                    if "RAN" in done.stdout:
+                        ran += 1
+                        seen = json.loads(done.stdout.splitlines()[0])
+                        need(not any(seen["caps"].values()) and not seen["userns"], f"{mode} limit {which}: {seen}")
+        self.facts["low_limit_runs"] = {"tool_ran": ran, "stopped": 2 * len(cases) - ran}
+
+    def killed_start_up_never_runs_unfiltered(self) -> None:
+        """Each part of a peer start-up killed as soon as it appears."""
+        hits: dict[str, int] = {}
+        with Listener() as listener:
+            subprocess.run([PYTHON, "-c", listener.code()], check=True, capture_output=True, timeout=30)
+            need(listener.count() > 0, "the listener does not work, so this check proves nothing")
+            for target in ("bootstrap", "nft", "slirp4netns", "bwrap"):
+                hits[target] = 0
+                for _ in range(60):
+                    child = subprocess.Popen([TEST_BINARY, "peer", "isolation-test",
+                                              json.dumps({"code": listener.code()})], cwd=self.stage,
+                                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                             stderr=subprocess.DEVNULL, text=True)
+                    hit, until = False, time.monotonic() + 5
+                    while not hit and child.poll() is None and time.monotonic() < until:
+                        for first in children(child.pid):
+                            for pid in (first, *children(first)):
+                                name = command_name(pid)
+                                if name == target or (target == "bootstrap" and pid == first
+                                                      and name.startswith("python3") and bootstrap(pid)):
+                                    try:
+                                        os.kill(pid, signal.SIGKILL)
+                                        hit = True
+                                    except ProcessLookupError:
+                                        pass
+                    child.communicate(timeout=60)
+                    need(not listener.count(), f"{target} killed: the tool reached this computer")
+                    hits[target] += hit
+                    if hits[target] == 5:
+                        break
+        self.facts["start_up_kills"] = hits
+        need(all(hits.values()), f"never caught while starting: {hits}")
+
+    def simultaneous_runs_are_capped(self) -> None:
+        runs = [self.start("http") for _ in range(MAX_RUNS + 8)]
+        try:
+            deadline = time.monotonic() + 60
+            while sum(run.poll() is not None for run in runs) < 8 and time.monotonic() < deadline:
+                time.sleep(0.2)
+            time.sleep(2)
+            ended = [run for run in runs if run.poll() is not None]
+            answers = {run.stderr.read() for run in ended if run.stderr}
+            need(len(ended) == 8 and answers == {"link-namespace: refused: too many at once\n"},
+                 f"{len(ended)} of {len(runs)} ended: {answers}")
+        finally:
+            for run in runs:
+                run.kill()
+            for run in runs:
+                run.communicate(timeout=30)
+        done = self.helper("http", CURL, "--version")
+        need(done.returncode == 0, f"places were not given back: {done.stderr[-300:]}")
+
     def tool_has_no_capabilities(self) -> None:
         for mode in ("http", "peer"):
-            done = self.helper(mode, PYTHON, "-c", CAPABILITIES)
+            done = self.code(mode, CAPABILITIES)
             need(done.returncode == 0, f"{mode}: {done.stderr[-300:]}")
             seen = json.loads(done.stdout)
             need(not any(seen["caps"].values()) and not (seen["raw"] or seen["netns"] or seen["userns"]),
@@ -277,7 +579,7 @@ class Attacks:
 
     def killed_launcher_leaves_nothing(self) -> None:
         for mode in ("http", "peer"):
-            child = self.start(mode)
+            child = self.running(mode)
             tree = descendants(child.pid)
             child.kill()
             child.communicate(timeout=20)
@@ -288,19 +590,16 @@ class Attacks:
 
     def failed_drop_never_starts_launcher(self) -> None:
         """The same source, setuid root, with one call at a time made to fail. Never in the package."""
-        built, folder = self.work / "faults", "/usr/local/lib/sc-link-faults"
-        script, binary = f"{folder}/link_sandbox_peer.py", f"{folder}/helper"
-        mark = self.work / "print.py"
-        mark.write_text("import os; print('LAUNCHED', os.getresuid(), os.getresgid(), "
-                        "open('/proc/self/gid_map').read().split()[1])\n", encoding="ascii")
-        subprocess.run(["cc", *LINK_HELPER_FLAGS, f'-DSCRIPTS="{folder}"', "-o", str(built),
-                        str(ROOT / "tests/fixtures/link_namespace_faults.c")], check=True, timeout=60)
+        folder = "/usr/local/lib/sc-link-faults"
+        script = ("import os; print('LAUNCHED', os.getresuid(), os.getresgid(), "
+                  "open('/proc/self/gid_map').read().split()[1])\n")
         try:
-            self.sudo("install", "-d", "-m", "0755", folder)
-            self.sudo("install", "-m", "0644", str(mark), script)
-            self.sudo("install", "-m", "4755", str(built), binary)
+            binary = self.install_test_build(folder, {"scripts/link_sandbox_peer.py": script})
             good = self.helper("peer", CURL, binary=binary, env={})
-            need(good.stdout == f"LAUNCHED (0, 0, 0) (0, 0, 0) {os.getgid()}\n", f"the test build does not work: {good.stderr[-300:]}")
+            need(good.stdout == f"LAUNCHED (0, 0, 0) (0, 0, 0) {os.getgid()}\n",
+                 f"the test build does not work: {good.stderr[-300:]}")
+            silent = self.helper("peer", CURL, binary=binary, env={"FAULT": "clearenv"})
+            need((silent.returncode, silent.stdout, silent.stderr) == (2, "", ""), f"clearenv: {silent}")
             lied = self.helper("peer", CURL, binary=binary, env={"FAULT": "setresgid-lie"})
             need(lied.stdout == f"LAUNCHED (0, 0, 0) (0, 0, 0) {os.getgid()}\n", f"setresgid-lie: {lied.stdout!r}")
             answers, wrong = {}, []
@@ -331,6 +630,7 @@ class Qualification(LinkWorker):
     def __init__(self, package: Path, work: Path):
         super().__init__(package, work, target="debian-13")  # full qualification, as Debian must pass
         self.used: dict[str, str] = {}
+        self.swarm: dict[str, object] = {}
 
     def link_check(self, mode: str, *, missing_dependencies: bool = False) -> tuple[int, dict]:
         """The app also exits 1 when yt-dlp is not installed, which no package brings.
@@ -345,6 +645,9 @@ class Qualification(LinkWorker):
             self.used["http_exit_1_only_because"] = "yt-dlp is not installed"
             return 0, report
         return code, report
+
+    def authorised_swarm_acquisition(self) -> None:
+        self.swarm = controlled_swarm.acquire(APP, self.work)
 
     def qualified(self, mode: str, engines: tuple[str, ...]) -> None:
         super().qualified(mode, engines)
@@ -374,19 +677,22 @@ def main(argv: list[str] | None = None) -> int:
     except LifecycleError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
-    signal.alarm(20 * 60)
+    signal.alarm(40 * 60)
     with tempfile.TemporaryDirectory(prefix="sc-link-ns-", dir="/var/tmp") as name:
         os.chmod(name, 0o755)
         work = Path(name)
         worker, attacks = Qualification(args.package.resolve(), work), Attacks(work)
         kernel = kernel_facts()
-        worker.steps = tuple(step for step in STEPS if step != "without_recommends")
+        worker.steps = tuple(step for step in STEPS if step != "without_recommends") + ("authorised_swarm_acquisition",)
         result = worker.execute()
         steps, details = result["steps"], result["details"]
         if "http_exit_1_only_because" in worker.used:  # never under the release gate's own name
             steps["http_isolated_but_app_exits_1_without_yt_dlp"] = steps.pop("http_worker_qualified")
         probe = bwrap_probe()
-        more, why = attacks.execute()
+        try:
+            more, why = attacks.execute()
+        finally:
+            run_command(["sudo", "rm", "-rf", TEST_ROOT])
         steps.update(more)
         details.update(why)
         worker.steps = ("without_recommends",)
@@ -403,7 +709,7 @@ def main(argv: list[str] | None = None) -> int:
         report = {"schema": SCHEMA, "target": args.target, "commit": args.commit,
                   "sha256": hashlib.sha256(args.package.read_bytes()).hexdigest(), "kernel": kernel,
                   "ok": all(value == "pass" for value in steps.values()), "steps": steps, "details": details,
-                  "launchers": worker.used, "bwrap_probe": probe, "facts": attacks.facts,
+                  "launchers": worker.used, "bwrap_probe": probe, "facts": attacks.facts, "swarm": worker.swarm,
                   "refusals": worker.refusals, "link_check": worker.reports}
     text = json.dumps(report, indent=2, sort_keys=True) + "\n"
     args.report.write_text(text, encoding="utf-8")

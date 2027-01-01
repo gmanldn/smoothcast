@@ -11,6 +11,12 @@ on:
       - 'scripts/ci/build_debian_deb.py'
       - 'scripts/link_sandbox_bwrap.py'
       - 'scripts/link_sandbox_peer.py'
+      - 'scripts/link_isolation_test.py'
+      - 'scripts/ci/deb_link_worker.py'
+      - 'scripts/ci/controlled_swarm.py'
+      - 'src/link_egress.py'
+      - 'src/link_provision.py'
+      - 'src/link_sandbox_probe.py'
       - 'src/link_ubuntu_limit.py'
       - 'tests/fixtures/link_namespace_faults.c'
 permissions:
@@ -79,7 +85,7 @@ jobs:
       matrix:
         target: [ubuntu-26.04, ubuntu-24.04]
     runs-on: ${{ matrix.target }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       TARGET: ${{ matrix.target }}
     steps:

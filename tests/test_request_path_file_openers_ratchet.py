@@ -25,10 +25,10 @@ ALLOWED = {
     ("link_acquisition.py", "fdopen"): 1,
     ("link_provision.py", "read_text"): 1,
     ("link_provision.py", "read_bytes"): 1,
-    ("link_ubuntu_limit.py", "read_text"): 2,  # fixed: a /proc/sys setting and /proc/self/status
+    ("link_ubuntu_limit.py", "read_text"): 3,  # a /proc/sys setting, /proc/self/status, the host's launcher
     ("link_sandbox_probe.py", "open"): 2,    # host-side sandbox self-test, no request data
     ("link_sandbox_probe.py", "fdopen"): 2,
-    ("link_sandbox_probe.py", "read_text"): 2,
+    ("link_sandbox_probe.py", "read_text"): 3,  # the third is the fixed test beside the launchers
     ("link_sandbox_probe.py", "read_bytes"): 1,
     # One left: the node's own stored identity file. load_settings now reads config.json
     # through config_read.read_config (bounded, BOM-tolerant; #5759), which is not a

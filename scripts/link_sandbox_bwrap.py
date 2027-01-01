@@ -83,6 +83,33 @@ def in_one_user_namespace() -> bool:
     return len(fields) == 3 and fields[0] == "0" and fields[1] != "0" and fields[2] == "1"
 
 
+SHARED_FOLDERS = (Path("/tmp"), Path("/var/tmp"), Path("/dev/shm"))
+SYSTEM_FOLDERS = ("/usr", "/bin", "/lib", "/lib64", "/sbin")
+
+
+def staging_folder(argv: list[str], home: Path) -> tuple[Path, list[str]]:
+    """The one folder the tool may write to, and the command without the helper's own option.
+
+    The helper starts the launcher in ``/`` and names the caller's folder, so that nothing
+    before the sandbox runs there. Everyone else's folder is the current one.
+    """
+    helped = os.geteuid() == 0 and in_one_user_namespace()
+    if helped:
+        if len(argv) < 3 or argv[0] != "--staging":
+            raise ValueError("no staging directory")
+        named, argv = Path(argv[1]), argv[2:]
+        staging = named.resolve(strict=True)
+        if staging != named or not staging.is_dir() or staging.stat().st_uid != os.geteuid():
+            raise ValueError("a private staging directory is required")
+    else:
+        staging = Path.cwd().resolve()
+    if staging == home or staging in home.parents or staging in SHARED_FOLDERS:
+        raise ValueError("a private staging directory is required")
+    if any(staging == Path(root) or staging.is_relative_to(root) for root in (*SYSTEM_FOLDERS, "/proc", "/sys")):
+        raise ValueError("staging overlaps system runtime")
+    return staging, argv
+
+
 def _venv_tool_mounts(exe: Path, home: Path) -> list[str]:
     """Only restore the bundled yt-dlp interpreter's dependency roots, read-only.
 
@@ -112,6 +139,13 @@ def _venv_tool_mounts(exe: Path, home: Path) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
+    home = Path.home().resolve()
+    if argv:
+        try:
+            staging, argv = staging_folder(argv, home)
+        except (OSError, ValueError, RuntimeError):
+            print("link_sandbox_bwrap: start it in a private folder of your own", file=sys.stderr)
+            return 2
     if not argv:
         print("usage: link_sandbox_bwrap.py EXECUTABLE ARGV...", file=sys.stderr)
         return 2
@@ -124,8 +158,6 @@ def main(argv: list[str]) -> int:
     if bwrap is None or not exe.is_absolute():
         print("link_sandbox_bwrap: bubblewrap missing or executable path not absolute", file=sys.stderr)
         return 2
-    staging = Path.cwd().resolve()
-    home = Path.home().resolve()
     # Cancel kills this process outright, so nothing it must remove later may exist while the tool
     # runs. The open descriptor keeps the socket reachable after its private folder is removed.
     with tempfile.TemporaryDirectory(prefix="smoothcast-egress-") as run:

@@ -282,6 +282,7 @@ def test_root_is_accepted_only_as_one_callers_own_namespace(peer, monkeypatch, c
                         mapping if str(path) == "/proc/self/uid_map" else real(path, *a, **k))
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     monkeypatch.setattr(peer.shutil, "which", lambda *a, **k: None)
+    monkeypatch.setattr(peer, "staging_folder", lambda argv, home: (Path("/unused"), argv))
     assert bwrap.in_one_user_namespace() is accepted
     assert peer.main(["/usr/bin/aria2c"]) == 2
     assert ("Peer isolation missing" in capsys.readouterr().err) is accepted
@@ -302,8 +303,58 @@ def test_the_https_tool_loses_every_capability_inside_the_helpers_namespace(peer
     monkeypatch.setattr(bwrap.signal, "signal", lambda *a: None)
     monkeypatch.setattr(bwrap.os, "killpg", lambda *a: None)
     monkeypatch.setattr(bwrap.subprocess, "Popen", popen)
+    monkeypatch.setattr(bwrap, "staging_folder", lambda argv, home: (tmp_path, argv))
     assert bwrap.main(["/usr/bin/curl", "--version"]) == 0
     options = ran[:ran.index("--")]
     dropped = ["--unshare-user", "--disable-userns", "--cap-drop", "ALL"]
     found = any(options[i:i + 4] == dropped for i in range(len(options)))
     assert found is nested and ("--cap-drop" in options) is nested
+
+
+@pytest.fixture
+def launchers(peer, monkeypatch, tmp_path):
+    """Both launchers, with nothing allowed to start."""
+    bwrap = importlib.import_module("link_sandbox_bwrap")
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("a program was started"))
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **k: pytest.fail("a program was started"))
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    return bwrap, peer, home
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux launchers")
+@pytest.mark.parametrize("folder", ["/", "/tmp", "/var/tmp", "/dev/shm", "/proc/self", "/sys", "/usr", "/usr/lib",
+                                    "home", "above home"])
+def test_neither_launcher_starts_from_a_shared_or_revealing_folder(launchers, monkeypatch, capsys, folder):
+    bwrap, peer, home = launchers
+    monkeypatch.chdir({"home": home, "above home": home.parent}.get(folder, folder))
+    assert bwrap.main(["/usr/bin/curl", "--version"]) == 2 == peer.main(["/usr/bin/curl", "--version"])
+    assert capsys.readouterr().err.count("private folder of your own") == 2
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux launchers")
+def test_the_helper_names_the_folder_and_only_the_helper_may(launchers, monkeypatch, tmp_path):
+    bwrap, _, home = launchers
+    stage, link = tmp_path / "-odd\nname", tmp_path / "link"
+    stage.mkdir()
+    link.symlink_to(stage)
+    here = tmp_path / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    named = ["--staging", str(stage), "/usr/bin/curl", "-V"]
+    assert bwrap.staging_folder(named, home) == (here, named)  # an ordinary caller's is never an option
+    real = os.geteuid()
+    monkeypatch.setattr(bwrap, "in_one_user_namespace", lambda: True)
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    with pytest.raises(ValueError):  # not the caller's own folder
+        bwrap.staging_folder(named, home)
+    real_stat = Path.stat
+    monkeypatch.setattr(Path, "stat", lambda path, **k: SimpleNamespace(
+        st_uid=0 if real_stat(path, **k).st_uid == real else 1, st_mode=real_stat(path, **k).st_mode))
+    assert bwrap.staging_folder(named, home) == (stage, ["/usr/bin/curl", "-V"])
+    for wrong in (["/usr/bin/curl", "-V", "x"], ["--staging", str(stage)], ["--staging", str(link), "/usr/bin/curl"],
+                  ["--staging", "relative", "/usr/bin/curl"], ["--staging", str(stage / "gone"), "/usr/bin/curl"],
+                  ["--staging", "/", "/usr/bin/curl"], ["--staging", str(home), "/usr/bin/curl"]):
+        with pytest.raises((ValueError, OSError)):
+            bwrap.staging_folder(wrong, home)

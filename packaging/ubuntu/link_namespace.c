@@ -1,11 +1,13 @@
 /* Ubuntu packages only: start a packaged link launcher in its own user namespace (#10498).
  *
  *     link-namespace http|peer TOOL ARGS...
+ *     link-namespace http|peer isolation-test JSON
  *
  * Installed root:root 4755. Root is needed for one thing: creating a namespace that root
  * owns, so the caller can neither join nor trace it. It maps the caller's own user and
  * group, gives up root for good, and runs the packaged launcher. Every failure is a refusal.
- * Any local user can call it; what it accepts is the boundary. See docs/LINK_SANDBOX.md.
+ * Any local user can call it. It limits what runs while the namespace has capabilities; the
+ * launcher's inner sandbox is what confines the tool. See docs/LINK_SANDBOX.md.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -16,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -24,6 +27,10 @@
 #ifndef SCRIPTS
 #define SCRIPTS "/usr/lib/smoothcast/_internal/sandbox/scripts"
 #endif
+#ifndef SLOTS
+#define SLOTS "/run/smoothcast-link"
+#endif
+#define MAX_RUNS 32 /* at once, for one user */
 #define PYTHON "/usr/bin/python3"
 
 static const char *const TOOLS[] = {"/usr/bin/aria2c", "/usr/bin/curl", "/usr/bin/ffprobe"};
@@ -32,6 +39,13 @@ static void refuse(const char *why) {
     fprintf(stderr, "link-namespace: refused: %s\n", why);
     _exit(2);
 }
+
+/* Everything that runs or is read as code before the tool is confined. A launcher reports a
+ * missing program itself; one that exists must be protected. */
+static const char *const PARTS[] = {SCRIPTS "/link_sandbox_bwrap.py", SCRIPTS "/../src/link_egress.py",
+                                    SCRIPTS "/../src/task_runtime.py"};
+static const char *const PROGRAMS[] = {"bwrap", "unshare", "slirp4netns", "nft", "ip"};
+static const char *const FOLDERS[] = {"/usr/bin/", "/usr/sbin/"};
 
 /* Root-owned and writable by root only, as is every folder above it. No links. */
 static int trusted(const char *path) {
@@ -49,6 +63,49 @@ static int trusted(const char *path) {
         slash[slash == part] = '\0';
         if (lstat(part, &info) != 0 || !S_ISDIR(info.st_mode)) return 0;
     }
+}
+
+static int trusted_target(const char *path) {
+    char real[PATH_MAX];
+    return realpath(path, real) && trusted(real);
+}
+
+static int trusted_parts(void) {
+    char path[64];
+    size_t i, f;
+    for (i = 0; i < sizeof(PARTS) / sizeof(*PARTS); i++) {
+        struct stat info;
+        if (lstat(PARTS[i], &info) != 0 || !S_ISREG(info.st_mode) || !trusted_target(PARTS[i])) return 0;
+    }
+    for (i = 0; i < sizeof(PROGRAMS) / sizeof(*PROGRAMS); i++)
+        for (f = 0; f < sizeof(FOLDERS) / sizeof(*FOLDERS); f++) {
+            snprintf(path, sizeof(path), "%s%s", FOLDERS[f], PROGRAMS[i]);
+            if (access(path, F_OK) != 0 ? errno != ENOENT : !trusted_target(path)) return 0;
+        }
+    return 1;
+}
+
+/* One of this user's places, held by an open lock until the launcher ends, however it ends. */
+static void take_place(uid_t uid) {
+    char name[48];
+    struct stat info;
+    int n, place, folder;
+    if (mkdir(SLOTS, 0700) != 0 && errno != EEXIST) refuse("cannot count the runs");
+    folder = open(SLOTS, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (folder < 0 || fstat(folder, &info) != 0 || info.st_uid != geteuid() || (info.st_mode & 077))
+        refuse("cannot count the runs");
+    for (n = 0; n < MAX_RUNS; n++) {
+        snprintf(name, sizeof(name), "%lu.%d", (unsigned long)uid, n);
+        place = openat(folder, name, O_RDONLY | O_CREAT | O_NOFOLLOW, 0600);
+        if (place < 0) refuse("cannot count the runs");
+        if (flock(place, LOCK_EX | LOCK_NB) == 0) {
+            close(folder);
+            return;
+        }
+        if (errno != EWOULDBLOCK) refuse("cannot count the runs");
+        close(place);
+    }
+    refuse("too many at once");
 }
 
 static int reads(const char *path, const char *wanted) {
@@ -108,15 +165,16 @@ static void enter(uid_t uid, gid_t gid) {
 
 int main(int argc, char **argv) {
     const char *script, *tool = NULL;
-    char python[PATH_MAX], home[PATH_MAX + 8], **command;
+    char python[PATH_MAX], start[PATH_MAX], home[PATH_MAX + 8], **command;
     char *env[] = {"PATH=/usr/bin:/bin", "LC_ALL=C.UTF-8", home, NULL};
     uid_t uid = getuid();
     gid_t gid = getgid();
     struct passwd *account;
     sigset_t none;
     size_t i;
-    int n;
+    int n, test;
 
+    if (clearenv() != 0) _exit(2);
     for (n = 0; n < 3; n++)
         if (fcntl(n, F_GETFD) < 0) _exit(2);
     if (close_range(3, ~0U, 0) != 0) refuse("cannot close inherited files");
@@ -131,27 +189,42 @@ int main(int argc, char **argv) {
     if (!realpath(PYTHON, python) || strncmp(python, PYTHON, strlen(PYTHON))) refuse("no system Python");
     for (i = 0; i < sizeof(TOOLS) / sizeof(*TOOLS); i++)
         if (!strcmp(argv[2], TOOLS[i])) tool = TOOLS[i];
-    if (!strcmp(argv[2], PYTHON) || !strcmp(argv[2], python)) tool = python; /* the isolation test */
+    test = !strcmp(argv[2], "isolation-test");
+    if (test && argc != 4) refuse("the isolation test takes one argument");
+    if (test) tool = SCRIPTS "/link_isolation_test.py";
     if (!tool) refuse("unknown tool");
     if (uid == 0) refuse("run it as an ordinary user");
     /* A traced start and no_new_privs both end here: the kernel then ignores the setuid bit. */
     if (geteuid() != 0) refuse("not started with the installed file's own rights");
     if (getegid() != gid) refuse("unexpected group");
     if (!reads("/proc/self/uid_map", "0 0 4294967295")) refuse("already inside another namespace");
-    if (!trusted(python) || !trusted(script) || !trusted(tool)) refuse("a program file is not protected");
+    if (!trusted(python) || !trusted(script) || !trusted(tool) || !trusted_parts())
+        refuse("a program file is not protected");
+    take_place(uid);
 
     enter(uid, gid);
+
+    /* Nothing with capabilities starts in a folder of the caller's; the launcher gets its name. */
+    if (!getcwd(start, sizeof(start)) || start[0] != '/') refuse("no starting folder");
+    if (chdir("/") != 0) refuse("cannot leave the starting folder");
 
     account = getpwuid(uid); /* after giving up root: this can load system name-service code */
     if (!account || account->pw_dir[0] != '/' || strlen(account->pw_dir) >= PATH_MAX) refuse("no home folder");
     snprintf(home, sizeof(home), "HOME=%s", account->pw_dir);
-    command = calloc((size_t)argc + 3, sizeof(*command));
+    command = calloc((size_t)argc + 6, sizeof(*command));
     if (!command) refuse("out of memory");
     command[0] = python;
     command[1] = "-EsB";
     command[2] = (char *)script;
-    command[3] = (char *)tool;
-    memcpy(command + 4, argv + 3, (size_t)(argc - 3) * sizeof(*command));
+    command[3] = "--staging";
+    command[4] = start;
+    n = 5;
+    if (test) {
+        command[n++] = python;
+        command[n++] = "-I";
+    }
+    command[n++] = (char *)tool;
+    memcpy(command + n, argv + 3, (size_t)(argc - 3) * sizeof(*command));
     execve(python, command, env);
     refuse("cannot start the launcher");
 }

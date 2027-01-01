@@ -108,7 +108,7 @@ def _wrapper_body(*, peer=False) -> str:
     if frozen_runtime.is_frozen():
         # Every new package must qualify again, even with identical launchers.
         policy.update((frozen_runtime.build_commit() or "").encode("ascii"))
-        sources += [modules / "task_runtime.py", Path(python)]
+        sources += [modules / "task_runtime.py", _SCRIPT.with_name("link_isolation_test.py"), Path(python)]
         # The bundle's private libraries must not reach system tools, nor the
         # user's PYTHON* settings and site folder the launcher.
         prepare = "unset LD_LIBRARY_PATH\n"

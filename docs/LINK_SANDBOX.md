@@ -199,16 +199,20 @@ filter as a `bwrap` child. The hosted check tries exactly this and records the a
 policy. It is not static: the account lookup needs the system's name service, which it
 loads only after giving up root.
 
-1. Accepts `http|peer TOOL ARGS...`. `TOOL` is one of a fixed list of absolute
-   `/usr/bin` paths: `aria2c`, `curl`, `ffprobe` and, for the isolation probe, `python3`.
-2. Refuses a root caller, a caller outside the initial user namespace, an effective
-   user other than root, and any fixed path that is not root-owned, is writable by
-   others, or has such a parent folder.
-3. Replaces the environment with fixed values (`HOME` from the account database, read after step 4),
-   closes every descriptor above 2, and resets signals and the umask.
+1. Clears the environment before anything else, closes every descriptor above 2, and resets
+   signals and the umask. Later it sets a few fixed values (`HOME` from the account database,
+   read after step 4).
+2. Accepts `http|peer TOOL ARGS...`, where `TOOL` is `/usr/bin/aria2c`, `/usr/bin/curl` or
+   `/usr/bin/ffprobe`, or `http|peer isolation-test JSON`. The second form runs one packaged file,
+   `link_isolation_test.py`, which treats the JSON as plain data.
+3. Refuses a root caller, a caller outside the initial user namespace, an effective user other
+   than root, and more than 32 runs at once for one user. Refuses if anything that runs is not
+   root-owned, is writable by others, or has such a parent folder: the launchers, their modules,
+   the isolation test, `python3`, the tool, `bwrap`, `unshare`, `nft`, `ip` and `slirp4netns`.
 4. Creates one user namespace while still root, so **root owns it**. It maps only the
    caller's own user and group, then gives up root for good. All IDs become the caller's.
-5. Runs the packaged launcher for that mode, `/usr/bin/python3 -EsB <fixed path>`.
+5. Moves to `/` and runs the packaged launcher for that mode, `/usr/bin/python3 -EsB <fixed path>`,
+   with the caller's folder passed by name. Only the confined tool runs in that folder.
    That launcher and its isolation policy are the ones Debian uses.
 
 Holding `CAP_SYS_ADMIN` only inside that namespace, the launcher is exempt and can
@@ -216,18 +220,21 @@ nest its own. The tool still runs in the inner `bwrap`, with no capabilities.
 `bwrap` used the same root-owned namespace in its own setuid mode.
 
 Launcher changes: accept user 0 only in a one-user map, and in the HTTPS
-launcher add `--unshare-user --disable-userns --cap-drop ALL`. Without those flags
-the nested tool keeps **full** capabilities in the outer namespace (seen on Debian 13).
+launcher add `--unshare-user --disable-userns --cap-drop ALL`, so the nested tool holds
+no capability in the outer namespace. Both launchers refuse to start in the home folder, a folder
+that contains it, a shared temporary folder or a system folder.
 
 ### What a hostile local user gains
 
-Any local user can call the helper. The caller's identity is not a boundary; what the helper accepts is.
+Any local user can call the helper, with any arguments for a listed tool. **The boundary is the
+inner sandbox, not the caller's identity and not the tool list.** The list and the file check
+make the helper smaller to reason about. A listed tool may still have a fault that lets its
+input run code, so the sandbox must hold for any code: no capabilities, and no new namespace.
 
 - Calling it runs a listed tool as themselves, in a stricter sandbox than they already have.
-  `python3` is on the list, so that can be **any Python code of theirs**: the inner sandbox,
-  not the list, is what confines it. It has no capabilities and cannot make another namespace.
-- Each call counts against root's limit on user namespaces, not the caller's, so many calls
-  at once could use that limit up.
+- Each call counts against root's limit on user namespaces, not the caller's. The limit of 32 runs
+  keeps one user from using that up. Each run holds a lock in `/run/smoothcast-link`, which only
+  root can open; the kernel releases it when the launcher ends. Without a lock, it refuses.
 - The launcher keeps the caller's own extra groups; the kernel blocks changing them inside.
 - Tracing it, or `no_new_privs`, makes the kernel ignore setuid, so it refuses to run.
 - `LD_PRELOAD` and similar settings are ignored for a setuid program, and step 3 removes them.
@@ -258,6 +265,7 @@ Any local user can call the helper. The caller's identity is not a boundary; wha
 - AppArmor absent or the setting at 0: the app keeps using the plain launchers.
 - The helper's digest joins the launcher policy, so a new helper needs a new qualification.
 - `dpkg-statoverride` can remove the setuid bit; the app then reports Ubuntu's limit as now.
+- `/run/smoothcast-link` holds empty files and goes at the next restart.
 - `yt-dlp` is not on the tool list, so YouTube on 24.04 stays unavailable.
 - A failed user change is refused. The group was the caller's all along, so that call cannot leave root's.
 - A service with `NoNewPrivileges=true` cannot use the helper; the app then reports Ubuntu's limit.
@@ -268,9 +276,17 @@ Any local user can call the helper. The caller's identity is not a boundary; wha
 
 On hosted 24.04 and 26.04 with the setting at 1: both launchers qualified, the
 local-file step, and a controlled swarm download through the queue. Refusals to show:
-unlisted mode and tool, hostile environment, extra descriptors, replaced or linked
-paths, a traced start, `no_new_privs`, a root caller, and a second process failing
-to join or trace the namespace.
+unlisted mode and tool, hostile environment, extra descriptors, replaced, linked or writable
+files, unsuitable start folders, a traced start, `no_new_privs`, a root caller, a caller in another
+namespace, too many runs, and a second process failing to join or trace the namespace, also
+during start-up. Very low resource limits and a killed part must never leave a tool running unfiltered.
+
+Checks that need code of their own in the sandbox use a test build of the helper with another
+isolation test. It is made on the hosted machine and never packaged.
+
+The controlled swarm (`scripts/ci/controlled_swarm.py`) makes its own film and torrent. Its seeder and
+tracker run in a network namespace on the same machine, at an address the shipped filter already
+allows. The tracker also names a peer at a private address, which must see no connection.
 
 ## Not covered (still the launcher's and your responsibility)
 the probe tests IPv4/IPv6 loopback, one private-LAN listener, the cloud metadata
