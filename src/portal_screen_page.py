@@ -9,6 +9,7 @@ import re
 
 import design_tokens
 import portal_reduce_motion
+import portal_screen_captions
 import portal_screen_karaoke_js
 import smoothcast_assets
 import ui_tokens
@@ -73,7 +74,8 @@ def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_bui
             .replace("__SC_SCREEN_JOIN_BRAND__", smoothcast_assets.brand_svg("scScreenJoin"))
             .replace("__SC_SCREEN_START_BRAND__", smoothcast_assets.brand_svg("scScreenStart"))
             .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
-            .replace("/*STANDALONE_BUTTONS*/", STANDALONE_BUTTON_CSS)).encode("utf-8")
+            .replace("/*STANDALONE_BUTTONS*/", STANDALONE_BUTTON_CSS)
+            .replace("</body></html>", portal_screen_captions.PART + "</body></html>")).encode("utf-8")
 
 
 def panel_html() -> str:
@@ -175,12 +177,11 @@ html[__SC_MOTION_ATTR__] #karaokeBall{transform:translate(-50%,0)}
 .screen-version.hide{opacity:0}
 /* Reserve the corner so Home and the version never cover a card or the slate. */
 .stage{padding-top:max(80px,calc(env(safe-area-inset-top) + 70px))}
-/* On a phone, keep video tools clear of the Home/version strip. */
-@media(max-width:600px){
-  #tools{top:max(68px,calc(env(safe-area-inset-top) + 54px));flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 28px)}
-  #banner{top:max(172px,calc(env(safe-area-inset-top) + 158px));width:max-content;max-width:calc(100% - 28px);overflow-wrap:anywhere;border-radius:var(--sc-radius-md)}
-  .card{padding:20px}
-}
+/* Home and the version strip lie above the video tools, so the tools go below them: a
+   lyric button under the strip could be seen but not pressed. */
+#tools{top:max(68px,calc(env(safe-area-inset-top) + 54px));flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 28px)}
+#banner{top:max(172px,calc(env(safe-area-inset-top) + 158px));width:max-content;max-width:calc(100% - 28px);overflow-wrap:anywhere;border-radius:var(--sc-radius-md)}
+@media(max-width:600px){.card{padding:20px}}
 @media(prefers-reduced-motion:reduce){#hud,#tools,.home-link,.screen-version{transition:none}}
 html[__SC_MOTION_ATTR__] #hud,html[__SC_MOTION_ATTR__] #tools,html[__SC_MOTION_ATTR__] .home-link,html[__SC_MOTION_ATTR__] .screen-version{transition:none}
 @media(forced-colors:active){.home-link{border:2px solid ButtonText}}
