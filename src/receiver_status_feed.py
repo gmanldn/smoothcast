@@ -67,9 +67,14 @@ class StatusFeed:
             thread_name="sc-receiver-watch")
 
     def _pushed(self, info: dict | None, token: object) -> None:
+        if token is not self._token:
+            return
+        if castctl.player_state(info) == "OFFLINE":
+            # Multiple transport-state notifications can describe one blip.
+            # Only the bounded confirmation reads count toward loss.
+            self._suspect.set()
+            return
         self._watch.feed(info, feed_token=token)
-        if token is self._token and castctl.player_state(info) == "OFFLINE":
-            self._suspect.set()  # push goes quiet once the link is gone: confirm by reads
 
     def _read(self, device: str) -> dict | None:
         try:

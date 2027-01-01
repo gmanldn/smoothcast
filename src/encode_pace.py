@@ -18,9 +18,13 @@ LABEL_LIMIT = 80    # the room page keeps at most this much of a state label
 
 
 def _number(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 class Pace:
@@ -42,13 +46,21 @@ class Pace:
             self._samples.clear()
             self._done = True  # a finished encode is never slow, whatever came before
             return
-        if value is None or self._done:
+        if self._done:
             return
-        if self._samples and (value < self._samples[-1][1] or now < self._samples[-1][0]):
-            self._samples.clear()  # a new encoder (seek, restart): measure it afresh
-        self._samples.append((now, value))
+        stamp = _number(now)
+        if value is None or value < 0 or stamp is None or stamp < 0:
+            self._samples.clear()  # missing evidence cannot preserve a slow verdict
+            return
+        if self._samples:
+            previous, output = self._samples[-1]
+            if value < output or stamp < previous or stamp - previous > self._window:
+                self._samples.clear()  # restart or a gap longer than a full window
+            elif stamp == previous:
+                self._samples.pop()  # coalesce same-clock samples
+        self._samples.append((stamp, value))
         # Keep one sample at or before the window's start so the span covers the window.
-        while len(self._samples) > 2 and now - self._samples[1][0] >= self._window:
+        while len(self._samples) > 2 and stamp - self._samples[1][0] >= self._window:
             self._samples.popleft()
 
     def rate(self) -> float | None:

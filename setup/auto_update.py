@@ -648,8 +648,8 @@ def health_probe(stage: Path, *, installed: Path | None = None, env_ok=None, run
     if not managed_probe.entry_present(stage):
         return False
     try:
-        done = run([sys.executable, "-c", _SYNTAX_CHECK], cwd=str(stage),
-                   capture_output=True, timeout=120, check=False)
+        cmd, extra = _lower([sys.executable, "-c", _SYNTAX_CHECK])
+        done = run(cmd, cwd=str(stage), capture_output=True, timeout=120, check=False, **extra)
         if done.returncode != 0:
             return False
         if env_ok is None:
