@@ -28,7 +28,6 @@ _TV_CODE_ROUTE = "/api/screens/quick-connect"
 _MEDIA_ROUTE = re.compile(r"^/api/media/([A-Za-z0-9_-]{1,64})$")
 _PATH_TTL = 3.0
 _PATH_CAPACITY = 64
-_STREAM_TIMEOUT = 60.0
 
 
 class _PathCache:
@@ -267,7 +266,7 @@ def _report(handler, screen_id: str) -> None:
     item = result["advance"]
     if item:
         _advance(handler, screen_id, item, result["play_seq"])
-    handler._send(200, {"ok": True, "play_seq": result["play_seq"]})
+    handler._send(200, {"ok": True, **{name: result[name] for name in ("play_seq", "again", "lost")}})
 
 
 def _queue_rows(handler) -> list[dict]:
@@ -390,8 +389,8 @@ def _play(handler, screen_id: str, item: str, *, follow: bool, start: float = 0.
     duration = row.get("duration") or duration
     return _order(
         handler, screen_id, "play", command_id=command_id, item=item, title=title,
-        duration=duration if isinstance(duration, (int, float)) else 0.0,
-        suffix=portal_media.safe_suffix(info["path"]), follow=follow, start=start,
+        duration=(duration if isinstance(duration, (int, float)) else 0.0) or portal_media.of_server(handler, info["path"], "length"),
+        suffix=portal_media.safe_suffix(info["path"]), follow=follow, start=start or portal_media.of_server(handler, info["path"], "begin"),
         expected_play_seq=expected_play_seq, media=media)
 
 
@@ -444,51 +443,9 @@ def _media(handler, item: str, head: bool) -> None:
         return portal_film_subtitles.serve(handler, info["path"], query, head=head)
     import guest_upload_tidy  # first use: keep it off the start-up import path
     with guest_upload_tidy.serving(getattr(handler.server, "uploads", None), info["path"]):
-        _send_media(handler, info, query, local, head)
+        _send_media(handler, item, info, query, local, head)
 
 
-def _send_media(handler, info: dict, query: dict, local: bool, head: bool) -> None:
-    path = info["path"]
-    suffix = portal_media.safe_suffix(path)
-    mode = (query.get("mode") or [""])[0]
-    start = 0.0
-    try:
-        start = float((query.get("start") or ["0"])[0])
-    except ValueError:
-        raise portal_media.MediaError(400, "Start position is invalid") from None
-    if not 0 <= start <= portal_media.MAX_START_SECONDS:
-        raise portal_media.MediaError(400, "Start position is out of range")
-    kind = portal_screens.media_kind(suffix)
-    if kind is None:
-        raise portal_media.MediaError(415, "That file type cannot be played on a screen")
-
-    def write_headers(status: int, headers: dict) -> None:
-        handler.send_response(status)
-        for name, value in headers.items():
-            handler.send_header(name, value)
-        handler.send_header("Cache-Control", "private, no-store")
-        handler.send_header("X-Content-Type-Options", "nosniff")
-        handler.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        handler.send_header("Content-Disposition", "inline")
-        handler.send_header("Connection", "close")
-        handler.end_headers()
-
-    # A paused or buffering browser stops reading; allow it to idle without the
-    # short request timeout used for ordinary API calls.
-    handler.connection.settimeout(_STREAM_TIMEOUT)
-    handler.close_connection = True
-    if local:
-        portal_local_preview_http.serve(handler, info, query, head=head, write_headers=write_headers)
-        return
-    with portal_media.stream_slot():
-        if mode == "transcode":
-            mime = "video/mp4" if kind == "video" else "audio/mp4"
-            portal_media.serve_transcode(handler, path, kind, start, mime,
-                                         write_headers=write_headers, head=head)
-            return
-        mime = portal_screens.direct_mime(suffix)
-        if not mime:
-            raise portal_media.MediaError(
-                415, "This format needs the host to convert it for your screen")
-        portal_media.serve_direct(handler, path, mime, head=head,
-                                  write_headers=write_headers)
+def _send_media(handler, item: str, info: dict, query: dict, local: bool, head: bool) -> None:
+    import portal_screen_media  # with the first film a screen asks for (import budget)
+    portal_screen_media.send(handler, item, info, query, local, head)

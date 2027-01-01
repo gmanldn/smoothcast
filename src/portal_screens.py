@@ -37,6 +37,7 @@ import volume_ceiling
 MAX_SCREENS = 8
 MAX_APPS = 8                # beside the browser screens, never instead of one
 SCREEN_TTL = 30.0          # seconds without any poll/report before removal
+NEAR_END = 5.0             # seconds: a conversion that breaks this close to the end has ended
 STALE_AFTER = 12.0         # seconds without contact before "not ready"
 MAX_NAME = 32
 APP_MARK = " (Jellyfin app)"  # the app chose its own name; this says what it is wherever the name is shown
@@ -236,6 +237,8 @@ class Screen:
     volume_known: bool = False   # reported or ordered, not just the default
     volume_seq: int = 0          # last volume order; older reports predate it
     follow: bool = False            # advance through the shared queue
+    conversion: object = None       # the newest one made for it
+    broke_off: float = 0.0          # that one broke off in the middle: seconds to wait between tries to go on
     seq: int = 0                    # last order issued
     play_seq: int = 0               # seq of the last "play" order
     ack: int = 0                    # last order the screen says it applied
@@ -278,6 +281,8 @@ class ScreenRegistry:
         self._screens: dict[str, Screen] = {}
         self._ids = 0
         self.apps: Apps | None = None
+        # Told of every report, with the lock held, so it must not wait. A sentence means the film did not end but was lost.
+        self.watch: Callable[[str, int, str, str, float, float], str] | None = None
 
     # -- lifecycle -----------------------------------------------------------
     def _expire(self, now: float) -> None:
@@ -497,7 +502,7 @@ class ScreenRegistry:
                  and about == screen.play_seq)
                 or ("play_seq" not in report and screen.play_seq == 0)
             )
-            advance = ""
+            advance, again, lost = "", 0.0, ""
             if current:
                 screen.position = _number(report.get("position")) or 0.0
                 duration = _number(report.get("duration"))
@@ -508,13 +513,39 @@ class ScreenRegistry:
                         and 0 <= volume <= 100
                         and screen.ack >= screen.volume_seq):
                     screen.volume, screen.volume_known = volume, True
+                # A program that died looks like the end of the film from there. Near its end, take it for the end.
+                # A conversion that could not begin is an error there, which the page may still have tries for.
+                if screen.broke_off and (state == "ended" or state == "error" and report.get("tries") is True) \
+                        and not 0 < screen.duration - NEAR_END <= screen.position:
+                    state, again = "buffering", screen.broke_off
                 error = report.get("error")
+                lost = "" if self.watch is None else self.watch(
+                    screen.id, screen.play_seq, screen.item, state, screen.position, screen.duration)
+                if lost:
+                    state, error = "error", lost
                 screen.error = clean_text(error, 120) if state == "error" else ""
                 screen.state = state
                 if state == "ended" and previous != "ended" and screen.follow \
                         and screen.item:
                     advance = screen.item
-            return {"advance": advance, "play_seq": screen.play_seq}
+            return {"advance": advance, "play_seq": screen.play_seq, "again": again, "lost": lost}
+
+    def converting(self, owner_key: str, item: str) -> object:
+        """A conversion of *item* begins for this session's screen; hand the answer to ``broke``."""
+        ticket = object()
+        with self._lock:
+            for screen in self._screens.values():
+                if screen.owner_key == owner_key and screen.item == item:
+                    screen.conversion, screen.broke_off = ticket, 0.0
+        return ticket
+
+    def broke(self, conversion: object, rest: float, length: float = 0.0) -> None:
+        """The conversion broke off: *rest* seconds between tries to go on. *length* of the film, if nobody told it yet."""
+        with self._lock:
+            for screen in self._screens.values():
+                if conversion is not None and screen.conversion is conversion:
+                    screen.broke_off = rest
+                    screen.duration = screen.duration or length
 
     # -- app side ------------------------------------------------------------
     def take(self, screen_id: str) -> list[dict]:
@@ -633,6 +664,7 @@ class ScreenRegistry:
             order["seq"] = screen.seq
             if action == "play":
                 screen.play_seq = screen.seq
+                screen.conversion, screen.broke_off = None, 0.0
                 screen.item = order["item"]
                 screen.title = order["title"]
                 screen.kind = order["route"]["kind"]
