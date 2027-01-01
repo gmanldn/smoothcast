@@ -152,8 +152,13 @@ def test_tmp_fallback_parent_open_to_everyone_is_refused(tmp_path):
     leaf = shared / "smoothcast"
     leaf.mkdir(parents=True, mode=0o700)
     shared.chmod(0o777)
-    with pytest.raises(PermissionError):
-        ipc_platform.check_private_dir(leaf, os.getuid())
+    user = os.getuid()
+    if user == 0:  # the check trusts root's own directories, so root plays another user
+        user = 1
+        for folder in (shared, leaf):
+            os.chown(folder, user, -1)
+    with pytest.raises(PermissionError, match="open to all"):
+        ipc_platform.check_private_dir(leaf, user)
 
 
 @pytest.mark.parametrize("mode", [0o755, 0o775, 0o700])
