@@ -1220,3 +1220,48 @@ def test_idle_upload_releases_the_play_now_lane_after_two_minutes(tmp_path):
         assert uploads.status("old", stale["id"])["received"] == 0
     finally:
         uploads.close()
+
+
+@pytest.mark.parametrize("refusal", ["busy", "reader_capacity"])
+def test_chunked_front_index_survives_transient_cast_refusal(tmp_path, refusal):
+    import growing_http
+
+    now = [1000.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0],
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3),
+        early_cast_min_bytes=1,
+    )
+    ftyp = _box(b"ftyp", b"isom")
+    moov = _box(b"moov", b"x" * 64)
+    data = ftyp + moov + _box(b"mdat", b"y" * 128)
+    uid = uploads.create("owner", "film.mp4", len(data))["id"]
+    end = len(ftyp + moov)
+    first_end = end - 1
+    try:
+        first = uploads.append("owner", uid, f"bytes 0-{first_end - 1}/{len(data)}",
+                               first_end, BytesIO(data[:first_end]))
+        assert not first["ready_to_cast"]
+
+        def finish_index():
+            return uploads.append("owner", uid, f"bytes {first_end}-{end - 1}/{len(data)}",
+                                  1, BytesIO(data[first_end:end]))
+
+        if refusal == "reader_capacity":
+            with patch.object(growing_http, "register", return_value=False):
+                assert not finish_index()["ready_to_cast"]
+        else:
+            assert finish_index()["ready_to_cast"]
+            uploads.mark_early_cast(uid, accepted=False, transient=True)
+
+        now[0] += portal_uploads.EARLY_CAST_RETRY_INTERVAL
+        next_end = end + 16
+        retry = uploads.append("owner", uid, f"bytes {end}-{next_end - 1}/{len(data)}",
+                               16, BytesIO(data[end:next_end]))
+        assert retry["ready_to_cast"]
+        uploads.mark_early_cast(uid, accepted=True)
+        final = uploads.append("owner", uid, f"bytes {next_end}-{len(data) - 1}/{len(data)}",
+                               len(data) - next_end, BytesIO(data[next_end:]))
+        assert not final["ready_to_cast"]
+    finally:
+        uploads.close()
