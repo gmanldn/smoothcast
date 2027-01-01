@@ -6,7 +6,7 @@ $public = $env:PUBLIC_ADDRESS
 $password = ConvertTo-SecureString ([guid]::NewGuid().ToString() + 'aA1!') -AsPlainText -Force
 New-LocalUser sc-plain -Password $password | Out-Null
 Add-LocalGroupMember -SID S-1-5-32-545 -Member sc-plain
-New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress $public -PrefixLength 32 | Out-Null
+New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress $public -PrefixLength 32 -PolicyStore ActiveStore | Out-Null
 $lan = (Get-NetIPConfiguration | Where-Object IPv4DefaultGateway | Select-Object -First 1).IPv4Address.IPAddress
 Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`n$public open.sc-fixture.test`n$public mixed.sc-fixture.test`n$lan mixed.sc-fixture.test`n$lan private.sc-fixture.test"
 Clear-DnsClientCache

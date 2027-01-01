@@ -1,0 +1,175 @@
+"""The Windows package's launcher: what the app does with it, and what it will run (#10727).
+
+The isolation itself is attacked on hosted Windows by scripts/ci/windows_link_check.py."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import frozen_runtime  # noqa: E402
+import link_acquisition as links  # noqa: E402
+import link_diagnostics  # noqa: E402
+import link_egress  # noqa: E402
+import link_provision  # noqa: E402
+import link_sandbox_probe as probe  # noqa: E402
+import link_sandbox_windows as launcher  # noqa: E402
+import link_setup  # noqa: E402
+
+
+@pytest.fixture
+def package(monkeypatch, tmp_path):
+    app = tmp_path / "app"
+    (app / "ffmpeg").mkdir(parents=True)
+    for name in ("SmoothCast.exe", "link-sandbox.exe", "yt-dlp.exe", "qjs.exe", "ffmpeg/ffprobe.exe"):
+        (app / name).write_bytes(b"MZ " + name.encode())
+        (app / name).chmod(0o755)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(app / "SmoothCast.exe"))
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    monkeypatch.setattr(links.media_tools, "find_media_tool", lambda name: str(app / "ffmpeg" / f"{name}.exe"))
+    monkeypatch.setattr(probe, "cache_path", lambda: tmp_path / "receipt.json")
+    return app
+
+
+def test_a_plain_install_has_everything_and_only_youtube(package):
+    provider = links.CommandProvider(("youtube", "magnet"))
+    assert provider.launcher == str(package / "link-sandbox.exe") == link_provision.default_launcher()
+    assert provider.tools["youtube"] == str(package / "yt-dlp.exe") == frozen_runtime.bundled_ytdlp()
+    assert links._js_runtime(provider.tools["youtube"]) == ["--js-runtimes", f"quickjs:{package / 'qjs.exe'}"]
+    assert links._js_runtime("/elsewhere/yt-dlp.exe") == []
+    assert link_provision.unsupported_platform() == "" == link_provision.unsupported_reason()
+    assert link_provision.magnets_unsupported() == "Windows"
+    assert "not available in SmoothCast for Windows" in link_provision.unsupported_reason(peer=True)
+    assert link_provision.install(peer=True)[0] is False
+    assert link_diagnostics.download_tools_notice() == ""  # no apt command on Windows
+
+
+def test_a_package_without_its_launcher_offers_nothing(package):
+    (package / "link-sandbox.exe").unlink()
+    assert link_provision.unsupported_platform() == "Windows" == link_provision.magnets_unsupported()
+    assert links.CommandProvider(("youtube",)).launcher == ""
+    assert not link_provision.install()[0]
+
+
+def test_setup_prepares_then_qualifies_without_curl(package, monkeypatch):
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command[1:])
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(probe, "qualify", lambda path, python: probe.Qualification(
+        True, {name: "pass" for name in probe.CHECKS}, "isolation verified"))
+    provider = links.CommandProvider(("youtube", "magnet"))
+    provider.search_curl = "C:/Windows/System32/curl.exe"
+    assert link_setup.prepare_room(provider) == (True, "Qualified search tools: ffprobe, yt-dlp.")
+    assert calls == [["--prepare"], [str(package / "yt-dlp.exe"), "--version"],
+                     [str(package / "ffmpeg/ffprobe.exe"), "-version"]]
+    assert provider.capabilities() == {"youtube": True, "magnet": False}
+    assert provider.search_available() and not provider.magnet_search_available()
+
+
+def test_a_failed_preparation_is_reported(package, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda command, **k: subprocess.CompletedProcess(command, 2, b"", b"no access"))
+    assert link_provision.install() == (False, "could not prepare the launcher: no access")
+
+
+def test_the_launcher_runs_only_the_packages_own_tools(package, tmp_path):
+    other = tmp_path / "other.exe"
+    other.write_bytes(b"MZ")
+    for name in ("yt-dlp.exe", "ffmpeg/ffprobe.exe"):
+        tool = str(package / name)
+        assert launcher.inside_command([tool, "-version"], package) == ["--run", tool, "-version"]
+    for bad in (str(other), "yt-dlp.exe", str(package / "SmoothCast.exe"), str(package / "qjs.exe"),
+                str(package / "link-sandbox.exe"), str(package / "missing.exe")):
+        with pytest.raises(launcher.Refused):
+            launcher.inside_command([bad], package)
+    assert launcher.inside_command(["isolation-test", "{}"], package) == ["--isolation-test", "{}"]
+    with pytest.raises(ValueError):
+        launcher.inside_command(["isolation-test", "import os"], package)
+
+
+def test_a_staging_folder_that_holds_more_is_refused(package, tmp_path, monkeypatch):
+    home, system = tmp_path / "home", tmp_path / "windows"
+    staging = home / "AppData" / "job"
+    for folder in (staging, system):
+        folder.mkdir(parents=True)
+    monkeypatch.setenv("SystemRoot", str(system))
+    monkeypatch.chdir(staging)
+    assert launcher.staging_folder(home, package) == staging.resolve()
+    for folder in (home, tmp_path, package, package / "ffmpeg", system, Path(staging.anchor)):
+        monkeypatch.chdir(folder)
+        with pytest.raises(launcher.Refused):
+            launcher.staging_folder(home, package)
+
+
+def test_the_tool_sees_nothing_of_the_users_environment(package, tmp_path, monkeypatch):
+    monkeypatch.setenv("SystemRoot", "C:/Windows")
+    monkeypatch.setenv("SC_PRIVATE", "private")
+    names = launcher.tool_environment(package, tmp_path, "http://127.0.0.1:9")
+    assert "SC_PRIVATE" not in names and names["HTTPS_PROXY"] == names["ALL_PROXY"] == "http://127.0.0.1:9"
+    temporary = str(tmp_path / launcher.TEMPORARY)
+    assert {names[name] for name in ("TEMP", "TMP", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA")} == {temporary}
+    assert names["NO_PROXY"] == ""
+
+
+def test_the_one_way_out_keeps_the_one_policy(tmp_path):
+    """Connections that the launcher brings meet the same checks as those of the UNIX socket."""
+    row = lambda address: (socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443))  # noqa: E731
+    answers = {"mixed.test": [row("93.184.216.34"), row("127.0.0.1")], "private.test": [row("192.168.1.2")],
+               "open.test": [row("93.184.216.34")]}
+    reached = []
+
+    def connect(family, address, port):
+        reached.append(address)
+        raise OSError("a fixture")
+    proxy = link_egress.EgressProxy(None, resolver=lambda host, port, **_: answers[host], connector=connect)
+    try:
+        for host, answer in (("mixed.test:443", b"403"), ("private.test:443", b"403"), ("open.test:22", b"403"), ("open.test:443", b"502")):
+            near, far = socket.socketpair()
+            threading.Thread(target=proxy.serve, args=(far,), daemon=True).start()
+            with near:
+                near.settimeout(5)
+                near.sendall(f"CONNECT {host} HTTP/1.1\r\n\r\n".encode())
+                assert near.recv(64).split()[1] == answer, host
+        assert reached == ["93.184.216.34"]
+    finally:
+        proxy.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="uses a shell-script launcher")
+def test_a_tool_that_fills_the_disk_is_stopped(monkeypatch, tmp_path):
+    """Four looks a second at the staging folder are the disk limit on every system."""
+    passes = tmp_path / "passes"
+    passes.write_text('#!/bin/sh\nexec "$@"\n', encoding="utf-8")
+    passes.chmod(0o755)
+    staging = tmp_path / "job"
+    staging.mkdir()
+    monkeypatch.setattr(links, "MAX_BYTES", 8 << 20)
+    provider = links.CommandProvider(("youtube",), launcher=str(passes))
+    # Bounded, so a broken limit cannot fill the machine that runs this.
+    code = "import time\nwith open('fill', 'wb', 0) as f:\n  for _ in range(300): f.write(bytes(1 << 20)); time.sleep(0.01)"
+    with pytest.raises(links.LinkError) as stopped:
+        provider._run(sys.executable, ["-c", code], staging, lambda: False, lambda *_: None, time.monotonic() + 30)
+    assert stopped.value.status == 507
+    size = (staging / "fill").stat().st_size
+    assert 8 << 20 < size < 300 << 20
+    time.sleep(0.3)
+    assert (staging / "fill").stat().st_size == size
+
+
+def test_the_windows_qualification_uses_the_launchers_own_test(package):
+    program = str(package / "link-sandbox.exe")
+    assert probe._test_command(program, program, {"test": "isolation"}) == [program, "isolation-test", json.dumps({"test": "isolation"})]

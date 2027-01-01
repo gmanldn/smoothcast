@@ -184,8 +184,28 @@ also needs a controlled swarm download into Up Next and a working cast, and it t
 rights away for a moment: the app must then give exactly this refusal. A refusal
 alone never passes, here or in the release gate (`scripts/ci/ubuntu_link_evidence.py`).
 
-Windows and macOS have no bundled launcher, so magnet search and downloads are
-not available there yet.
+macOS has no bundled launcher, so magnet search and downloads are not available there
+yet. Windows has one for YouTube only, in the installed package:
+
+### Windows package (#10727)
+
+`link-sandbox.exe` (`scripts/link_sandbox_windows.py`) needs no administrator rights, no Python and
+no setup. Each run gets:
+- an AppContainer of its own, without any network capability;
+- a job that ends with the launcher, and that a child process cannot leave;
+- a token in which the user's own identity counts for refusals only, so the user's files and
+  settings are refused, and other programs as well;
+- read access to this app's folder, and write access to the staging folder only. The folder that
+  Windows makes for a container is closed;
+- a named pipe as its only way out. The launcher answers it with the policy of
+  `src/link_egress.py`, and only for processes of this job.
+
+It runs only the package's own `yt-dlp.exe` and `ffprobe.exe`. FFmpeg and QuickJS run as children of
+`yt-dlp`, so inside the same container. The app stops a job that fills the disk, as on Linux. Each
+program sees the system's own read-only folders and settings, like any program on Windows.
+
+Hosted proof: `.github/workflows/packaged-youtube-windows.yml` runs `scripts/ci/windows_link_check.py`.
+Magnets, and Windows installs from source, have no launcher.
 
 ## Ubuntu launcher design and threat review (#10498)
 

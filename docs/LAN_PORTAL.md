@@ -365,7 +365,7 @@ It receives the executable and individual arguments, never a shell command.
 launcher's OS-level restrictions. Install optional engines with the platform setup's `--link-tools` flag.
 Use `smoothcast --link-check` for bounded local diagnostics. Preferences
 shows missing prerequisites without starting a worker.
-Windows and macOS have no launcher of their own yet, and qualification with real
+macOS and Windows source installs have no launcher of their own yet, and qualification with real
 providers is outstanding; unavailable workers are shown as
 unavailable instead of silently attempting unrestricted downloads.
 
