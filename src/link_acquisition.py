@@ -3041,7 +3041,8 @@ class LinkJobs:
                         self._change(job, stage="cancelled", error=guest_messages.ACCESS_REMOVED)
             self._save()
 
-    def close(self):
+    def close(self, *, wait: float = 0.0) -> None:
+        """Stop everything. ``wait``: seconds a running download may take to clear up, for a process about to exit."""
         with self._lock:
             self._closed = True
             if self._worker_scope is not None:
@@ -3063,6 +3064,9 @@ class LinkJobs:
                 self._worker_scope = None
                 self._worker_started = False
                 self._release_journal()
+            worker = self._worker
+        if wait and worker is not None:
+            worker.join(wait)  # it ends the tool, records why it stopped and removes the part-file
 
 
 def peer_engine_preflight(provider) -> str:

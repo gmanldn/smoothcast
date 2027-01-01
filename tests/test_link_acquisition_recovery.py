@@ -14,9 +14,11 @@ import shutil
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+import headless_links
 import link_acquisition as acquisition
 
 YOUTUBE = "https://www.youtube.com/watch?v=abcdefghijk"
@@ -340,6 +342,36 @@ def test_a_running_download_stopped_by_a_second_close_stays_interrupted(tmp_path
         assert row["error"] == ("" if by_user else acquisition.INTERRUPTED_MESSAGE)
     finally:
         jobs.close()
+
+
+def test_the_daemon_exits_only_after_a_running_download_has_cleared_up(tmp_path):
+    """Its thread ends with the process: cut short, a normal stop came back as a crash with a part-file (#10498)."""
+    class Slow(Provider):
+        kinds, probe, launcher = frozenset({"youtube"}), "", ""
+        search_available = magnet_search_available = lambda self: False
+
+        def acquire(self, source, root, stage, progress, cancelled):
+            (root / "sample.mp4.part").write_bytes(b"test")
+            stage("downloading")
+            _wait(cancelled)
+            time.sleep(0.3)  # the tool and its sandbox take a moment to end
+            raise acquisition.LinkError(409, "stopped")
+
+    server = SimpleNamespace(link_jobs=None, link_readiness_provider=None, stopping=threading.Event(),
+                             session_key_active=lambda _key: True)
+    links = headless_links.DaemonLinks(server, tmp_path, {"portal_link_youtube": True},
+                                       provider_factory=lambda _kinds: Slow())
+    links.attach()
+    server.link_jobs.submit("owner", YOUTUBE, "request-1")
+    _wait(lambda: server.link_jobs.snapshot()[0]["stage"] == "downloading")
+    links.close()
+    root = server.link_jobs.root  # as the process would leave it, this instant
+    saved = json.loads((root / JOURNAL).read_text())["jobs"][0]
+    assert (saved["stage"], saved["interrupted"]) == ("cancelled", True)
+    assert not list(root.rglob("*.part"))
+    began = time.monotonic()
+    links.close()
+    assert time.monotonic() - began < 0.2, "nothing runs, so nothing is waited for"
 
 
 def test_user_cancel_is_not_marked_interrupted(tmp_path):
