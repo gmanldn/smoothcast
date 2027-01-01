@@ -358,3 +358,24 @@ def test_screen_pin_keeps_native_editing_and_tab_navigation(spatial_page):
     page.locator("#center").focus()
     page.keyboard.press("Tab")
     assert page.evaluate("document.activeElement.id") == "below"
+
+
+@pytest.mark.parametrize("width", [390, 900, 1280, 1700, 1920])
+def test_every_lyric_button_can_be_pressed_beside_home_and_the_version(spatial_browser, width):
+    """Home and the version label once lay over "+¼ s": people could see it but not press it."""
+    context = spatial_browser.new_context(viewport={"width": width, "height": 800}, service_workers="block")
+    page = context.new_page()
+    page.route("**/*", lambda route: route.abort())
+    page.set_content(portal_screen_page.screen_page().decode())
+    covered = page.evaluate("""() => {
+      for (const view of ["loginView", "startView", "slate"]) document.getElementById(view).hidden = true;
+      for (const id of ["player", "karaokeControls", "pipButton", "karaokeStatus"]) document.getElementById(id).hidden = false;
+      document.getElementById("karaokeStatus").textContent = "Local lyric timing loaded · not independently verified.";
+      return [...document.querySelectorAll("#tools button")].filter(b => b.getClientRects().length).filter(b => {
+        const r = b.getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) !== b
+          || document.elementFromPoint(r.left + 4, r.top + r.height / 2) !== b;
+      }).map(b => b.id);
+    }""")
+    context.close()
+    assert covered == []

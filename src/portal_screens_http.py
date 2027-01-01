@@ -116,6 +116,10 @@ def route(handler, method: str, path: str) -> bool:
         _guarded(handler, lambda: _tv_codes(handler) if method == "GET" else _tv_code(handler),
                  method=method, path=path, csrf=method == "POST")
         return True
+    if path == "/api/subtitles/text" and method == "POST":
+        import portal_film_subtitles  # first use: keep it off the start-up import path
+        _guarded(handler, lambda: portal_film_subtitles.loaded(handler), method=method, path=path, csrf=True)
+        return True
     match = _SCREEN_ROUTE.fullmatch(path)
     if match is not None:
         screen_id, verb = match.groups()
@@ -435,6 +439,9 @@ def _media(handler, item: str, head: bool) -> None:
     if not local and set(query) & {"prepare", "rendition", "generation", "retry"}:
         raise portal_media.MediaError(400, "Local preview flag required")
     info = _resolve(handler, item, allow_cached=not local, cache_result=not local)
+    if "subtitles" in query:
+        import portal_film_subtitles  # first use: keep it off the start-up import path
+        return portal_film_subtitles.serve(handler, info["path"], query, head=head)
     import guest_upload_tidy  # first use: keep it off the start-up import path
     with guest_upload_tidy.serving(getattr(handler.server, "uploads", None), info["path"]):
         _send_media(handler, info, query, local, head)

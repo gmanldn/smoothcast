@@ -182,6 +182,40 @@ def test_the_asked_track_wins_then_the_one_this_person_last_used(room):
     assert asked["DefaultSubtitleStreamIndex"] == -1 and asked["DefaultAudioStreamIndex"] == 4
 
 
+CHOICES = json.loads((Path(__file__).parent / "data" / "tv_apps_track_choice.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", CHOICES["cases"], ids=lambda c: "-".join(str(v) for v in list(c.values())[:4]))
+def test_tracks_nobody_chose_are_the_reference_servers(case):
+    config = {"SubtitleMode": case["mode"], "SubtitleLanguagePreference": case["subtitles"],
+              "AudioLanguagePreference": case["audio"], "PlayDefaultAudioTrack": case["play_default"]}
+    found = {}
+    for name in case["chosen"]:
+        tracks = [tv_apps_media.Track(index, kind, "x", {"Language": language, "IsDefault": default, "IsForced": forced})
+                  for index, kind, language, default, forced in CHOICES["films"][name]]
+        audio = tv_apps_decide.usual_audio([t for t in tracks if t.kind == "Audio"], config)
+        subtitle = tv_apps_decide.usual_subtitle([t for t in tracks if t.kind == "Subtitle"], audio, config)
+        found[name] = [audio and audio.index, subtitle and subtitle.index]
+    assert found == case["chosen"]
+
+
+def test_what_a_person_set_in_the_app_wins_over_the_files_own_flags(room):
+    files = {**DIRECT, "SubtitleProfiles": [{"Format": "srt", "Method": "External"}, {"Format": "srt", "Method": "Embed"}]}
+
+    def shown(**settings):
+        room.service.store.set_pref(room.user.id, "configuration", settings)
+        return room.ask(DeviceProfile=files)["MediaSources"][0].get("DefaultSubtitleStreamIndex")
+
+    assert shown() == 1
+    assert shown(SubtitleMode="None") is None
+    assert shown(SubtitleMode="Always", SubtitleLanguagePreference="ger") == 0
+    room.service.store.update_play(room.user.id, room.film.saved_as, subtitle=2)
+    assert shown(SubtitleMode="None") == 2                                  # chosen for this very film
+    assert shown(SubtitleMode="None", RememberSubtitleSelections=False) is None
+    found = tv_apps_media.media(room.service, room.film)
+    assert tv_apps_playback.chosen(room.service, room.user.id, room.film, found) == {"DefaultAudioStreamIndex": 4}
+
+
 def test_an_app_that_cannot_play_it_is_told_so(room):
     answer = room.ask(DeviceProfile={"DirectPlayProfiles": [{"Type": "Video", "Container": "webm"}]})
     source = answer["MediaSources"][0]
