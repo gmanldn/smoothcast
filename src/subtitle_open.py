@@ -3,7 +3,7 @@
 The page sends an SRT or WebVTT file. It is checked and rewritten as plain SRT, kept
 in private storage under a generated name, and shown through the ordinary subtitle
 restart. It belongs to one cast: the port removes it when that cast ends, and
-``sweep`` removes what a killed run left behind.
+``subtitle_opened_files.sweep`` removes what a killed run left behind.
 """
 from __future__ import annotations
 
@@ -13,14 +13,13 @@ from pathlib import Path
 import unicodedata
 
 import error_log
-import paths
 from portal_errors import PortalRequestError
 from subtitle_encoding import SubtitleEncodingError
+from subtitle_opened_files import PICKER_INDEX, folder, remove
 import subtitle_upload
 
 MAX_BODY = subtitle_upload.MAX_UPLOAD_BYTES * 4 // 3 + 4096  # base64 and its JSON envelope
 NAME_CHARS = 80
-PICKER_INDEX = 8189  # beside the indexes in cast_receiver_subtitles, which imports this module
 WRONG_TYPE = "Choose an .srt or .vtt subtitle file."
 CHANGED = "Playback changed. Check what is playing, then open the file again."
 UNSUPPORTED = "This playback cannot show a subtitle file."
@@ -30,28 +29,6 @@ UNSAVED = "The subtitle file could not be saved on the SmoothCast computer."
 STARTING = "The TV or speaker is still starting this. Open the file again in a moment."
 LISTED = "The TV or speaker is busy. The file is in the subtitle list; choose it there in a moment."
 OPENED = "Subtitle file opened. The picture restarts at this point to show it."
-
-
-def folder() -> Path:
-    return paths.data_dir() / "opened-captions"
-
-
-def remove(path: Path) -> None:
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        error_log.log("An opened subtitle file could not be removed", exc_info=True,
-                      code="cast.backend_failure")
-
-
-def sweep() -> None:
-    """Startup only: files a killed run left behind. Only names this module generates."""
-    try:
-        for old in folder().glob("caption-*.srt"):
-            remove(old)
-    except OSError:
-        error_log.log("Opened subtitle files could not be removed", exc_info=True,
-                      code="cast.backend_failure")
 
 
 def clean_name(name: object) -> str:
