@@ -165,7 +165,7 @@ def child_reads(tmp_path, monkeypatch, capsys, first, *more, confidence=(0.45, 0
     monkeypatch.setattr(subtitle_transcribe, "keep_cache_beside", lambda _folder: None)
     monkeypatch.setattr(subtitle_transcribe, "_read_positions", lambda positions: positions.put(float("inf")))
     monkeypatch.setattr(subtitle_transcribe.speaker_voices, "open_voices", lambda _folder: None)
-    monkeypatch.setattr(subtitle_transcribe.os, "nice", lambda _by: 0)
+    monkeypatch.setattr(subtitle_transcribe.os, "nice", lambda _by: 0, raising=False)  # Windows has none
     assert subtitle_transcribe.main([first, str(tmp_path), "film", "0", "ffmpeg", "0", *more]) == 0
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     return loaded, [row["cue"]["text"] for row in rows if "cue" in row], [row["model"] for row in rows if "model" in row]
@@ -190,7 +190,7 @@ def test_only_a_film_somebody_waits_for_falls_back_to_a_quicker_model(tmp_path, 
     monkeypatch.setattr(subtitle_transcribe, "keep_cache_beside", lambda _folder: None)
     monkeypatch.setattr(subtitle_transcribe, "_read_positions", lambda _positions: None)
     monkeypatch.setattr(subtitle_transcribe.speaker_voices, "open_voices", lambda _folder: None)
-    monkeypatch.setattr(subtitle_transcribe.os, "nice", lambda _by: 0)
+    monkeypatch.setattr(subtitle_transcribe.os, "nice", lambda _by: 0, raising=False)  # Windows has none
     assert subtitle_transcribe.main(["--run=small", str(tmp_path), "film", "0", "ffmpeg", "0", nice, ""]) == 0
     assert given == {"surest": 0.5, "smaller": other and str(tmp_path / other)}
 

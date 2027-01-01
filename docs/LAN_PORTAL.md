@@ -395,7 +395,10 @@ or a magnet dropped onto the page, is added to Up Next in one step. So is a
 YouTube or magnet link pasted anywhere on the page, including the Live, Queue and
 Find boxes, with the same checks as the add-link box. Other text fields keep what
 is pasted into them, and the clipboard is never read except on a paste. If the
-link cannot be added it stays in the box with the reason. The file is reduced to its
+link cannot be added it stays in the box with the reason. The paste box is always
+open at the top of Queue and of Live's controls. Pasting away from those boxes
+leaves you on the same screen with a short message and an **Open Queue** link; a
+refused link is kept in Queue's box. The file is reduced to its
 bare v1 infohash, so its trackers and webseeds are never used and metadata is
 fetched again exactly as for a pasted magnet.
 

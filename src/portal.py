@@ -222,8 +222,10 @@ def _await_preferred_port(address, pin, dispatch, **kwargs):
                     except BaseException:  # noqa: BLE001 - close helper listener before re-raising
                         listener.close()
                         raise
-            elif not _port_is_taken(exc) and exc.errno not in (errno.EACCES, errno.EPERM):
-                raise
+            elif not _port_is_taken(exc):
+                if exc.errno not in (errno.EACCES, errno.EPERM):
+                    raise
+                return None  # not allowed, and no helper to ask: waiting cannot change that (#10798)
         if time.monotonic() + PREFERRED_PORT_POLL_S >= deadline:
             return None
         time.sleep(PREFERRED_PORT_POLL_S)
@@ -1955,7 +1957,8 @@ class _Handler(BaseHTTPRequestHandler):
         page = _page(room_name=self.server.room.name, pin_required=self.server.pin_required,
                      host_client=self.server.is_host_client(self.client_address[0]))
         import portal_page_lean  # with the page, not at daemon import (import budget)
-        return self._send(200, portal_page_lean.without_comments(page), content_type="text/html; charset=utf-8")
+        page, how = portal_page_lean.as_sent(page, getattr(self, "headers", {}).get("Accept-Encoding", ""))
+        return self._send(200, page, content_type="text/html; charset=utf-8", extra_headers=how)
 
     def _public_config(self) -> None:
         payload = {"pin_required": self.server.pin_required,
@@ -3456,6 +3459,7 @@ __SC_PAGE_CSS__
 </section>
 <section id="localFileRecovery" aria-label="Independent local playback during room reconnection" hidden><p class="field-hint" role="status">Your local file stays on this device. Keep watching or use its controls while reconnecting to the room.</p></section>
 <section id="roomInvite" class="invite" aria-labelledby="inviteHeading"><div class="invite-text"><h2 id="inviteHeading">Invite someone</h2><p class="invite-how" id="inviteHow">Scan to join · same Wi-Fi only.</p><div class="room-link"><label for="roomLinkText">Room link</label><input id="roomLinkText" type="text" readonly aria-describedby="roomLinkHint" title="Local address guests can open in their browser"><button id="roomLinkCopy" type="button">Copy link</button><p id="roomLinkHint" class="field-hint">The link contains no PIN or account information.</p><p id="roomLinkStatus" role="status" aria-live="polite"></p></div></div><figure class="invite-qr"><button id="inviteQrZoom" type="button" aria-expanded="false" aria-label="Enlarge the QR code" title="Enlarge the code so people across the room can scan it" disabled><img id="inviteQr" width="144" height="144" alt="QR code that opens this SmoothCast room" hidden></button><figcaption id="inviteQrFallback" hidden>The code isn't available right now. Send the link instead.</figcaption></figure></section>
+<div id="pasteNotice" role="status" aria-live="polite" hidden><span id="pasteNoticeText"></span> <a href="#queuePanel">Open Queue</a></div>
 <div id="dashboard" hidden>
 __SC_ROOM_NAV__
 <p id="errorDash" role="status" aria-live="polite"></p>
@@ -3491,9 +3495,9 @@ __SC_TRANSCRIPT_PANEL__
 <p id="recoveryBanner" role="status" aria-live="polite" hidden></p><button type="button" id="recoverCast" class="secondary" hidden></button>
 <p id="takeoverWaiting" class="field-hint" role="timer" hidden></p><p id="takeoverAnnounce" class="sr-only" role="status" aria-live="polite"></p><p id="takeoverFailed" class="field-hint" role="status" aria-live="polite" hidden></p><div id="takeoverRemembered" hidden><p id="takeoverName" class="field-hint" role="status" aria-live="polite"></p><button type="button" id="takeoverPlayNow" class="secondary" title="Cast this remembered film or track now; it starts again from the beginning of the request.">Play now</button></div>
 <div id="quickCastCard" role="group" aria-label="Cast and add media">
+<form id="liveLinkForm" novalidate><input id="liveLinkInput" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Paste a YouTube or magnet link" aria-describedby="liveLinkStatus" placeholder="Paste a link" title="Paste a YouTube or magnet link and it is added at once. If you type one, press Enter."><button id="liveLinkGo" data-entry-action="true" type="submit" class="primary-action" aria-label="Add this link to Up Next" title="Add this link to Up Next">Add</button><div id="liveLinkFeedback" hidden><p id="liveLinkStatus" class="field-hint" role="status" aria-live="polite" hidden></p><details id="liveLinkDetails" hidden><summary>Setup details</summary><p id="liveLinkExplanation"></p></details></div></form>
 <div class="actions"><button id="uploadCastNow" data-entry-action="true" class="primary-action" type="button" aria-describedby="quickCastStatus" title="Choose a local media file, then confirm the destination before requesting immediate playback.">Choose a file to cast</button>__SC_OPEN_LOCAL_BUTTON__<button id="homeAddToggle" data-entry-action="true" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Add files, links or media from the library to Up Next">Add to Up Next</button><a href="#screensPanel" id="homeChooseScreen" data-entry-action="true" title="Open Screens in Mesh to inspect and select the room's playback destination.">Choose a TV or speaker</a><button id="identifyExternal" data-entry-action="true" aria-label="ID External Stream &amp; Download Automatically" class="secondary" type="button" aria-describedby="externalAcquireStatus" disabled title="Identify the media playing from another app and find an exact available copy or authorised download; choose a match if more than one is possible.">ID Stream &amp; Download</button></div>
 <p id="externalAcquireStatus" class="field-hint" role="status" aria-live="polite" hidden title="Result of identifying media from another app or requesting a download; this does not confirm the download is complete."></p>
-<form id="liveLinkForm" novalidate><input id="liveLinkInput" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Paste a YouTube or magnet link" aria-describedby="liveLinkStatus" placeholder="Paste a YouTube or magnet link" title="Paste a YouTube or magnet link and it is added at once. If you type one, press Enter."><button id="liveLinkGo" data-entry-action="true" type="submit" class="secondary" aria-label="Add this link to Up Next" title="Add this link to Up Next">Go</button><div id="liveLinkFeedback" hidden><p id="liveLinkStatus" class="field-hint" role="status" aria-live="polite" hidden></p><details id="liveLinkDetails" hidden><summary>Setup details</summary><p id="liveLinkExplanation"></p></details></div></form>
 <p id="quickCastStatus" class="field-hint" role="status" aria-live="polite" title="The selected destination is checked before a file is sent.">Choose a file or add media. Casting confirms the destination before sending.</p>
 </div>
 <div class="home-actions" id="homeActions" role="group" aria-label="Add to Up Next options" hidden>
@@ -3548,22 +3552,18 @@ __SC_ROOM_GLANCE__
 
 <section id="queuePanel" aria-labelledby="queueHeading">
 <div class="room-heading"><h2 id="queueHeading" class="pane-title" tabindex="-1" title="Shared playback order and active media transfers. Drag a numbered row or use its move buttons to change the order.">Queue</h2></div>
-<div id="queueAddToolbar" class="contribute" role="group" aria-labelledby="contributeHeading"><div class="queue-add-meta"><strong id="contributeHeading" title="Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.">Add media</strong><span id="queueCount" class="muted" title="Number of accepted queue items; incoming transfers are shown separately in the list."></span></div><div class="queue-add-links"><button type="button" id="openUploadEntry" data-entry-action="true" aria-haspopup="dialog" aria-controls="queueAddDialog" title="Choose files or paste a supported media link; review before adding to the queue."><strong>Add To Queue</strong></button><a href="#findPanel" id="openFindEntry" data-entry-action="true" title="Open Find to search the room libraries and supported external sources."><strong>Find Media</strong></a><a href="#hostFolders" id="queueShareFolder" data-entry-action="true" hidden aria-label="Add a library folder as a mesh shared source" title="Select a library folder on this computer and enable sharing in Settings."><strong>Share Library Folder</strong></a><details id="queueHelp" class="help"><summary title="Upload, playback and shared queue guidance" aria-label="Queue help">Help</summary><div class="help-body"><p><strong>Add to Up Next:</strong> files join the waiting queue without interrupting playback. Untick for Play now: compatible video may start playing during transfer. Audio always goes into Up Next. Keep this page open to pause or resume your upload.</p><p><strong>Reorder:</strong> drag a title or use move buttons. Vote expresses preference; Next changes playback order. Remove and Clear Up Next edit waiting items without stopping the currently playing item.</p><p>Everyone in the room can edit waiting items. If the queue changes while you edit, refresh and retry.</p></div></details></div></div><dialog id="queueAddDialog" aria-labelledby="queueAddTitle" aria-describedby="queueAddIntro">
-<h3 id="queueAddTitle">Add To Queue</h3>
-<p id="queueAddIntro">Choose how to add media to this room. Nothing is uploaded or downloaded until you confirm your choice in the next step.</p>
-<div class="queue-add-options">
-<div class="queue-add-option">
-<a href="#uploadCard" id="queueAddNext" data-entry-action="true" aria-describedby="queueAddFilesHelp" title="Choose or review local audio and video files without interrupting playback."><strong>Choose or review files</strong></a>
-<p id="queueAddFilesHelp">Upload audio or video from this device. Add to Up Next keeps current playback uninterrupted; you can choose Play now for video during review. Audio always joins the queue. Already selected files stay in review; replace them or clear the selection before sending.</p>
-</div>
-<div class="queue-add-option">
-<a href="#linkAcquisition" id="openLinkAcquisition" data-entry-action="true" aria-expanded="false" aria-controls="linkAcquisition" aria-describedby="queueAddLinkHelp" title="Open the link form to add media you have permission to use to Up Next."><strong>Paste A Link</strong></a>
-<p id="queueAddLinkHelp">Add a supported media URL (such as YouTube) or magnet link. SmoothCast checks availability and shows playback or download options before you submit. Only add media you have permission to access.</p>
-</div>
-</div>
-<button type="button" id="queueAddCancel" class="secondary" title="Close this dialog without changing the queue.">Cancel</button>
-</dialog>
-<div id="queueContribution" class="queue-contribution" role="group" aria-label="Media input and transfer controls">
+<section id="linkAcquisition" aria-labelledby="linkHeading">
+<h3 id="linkHeading" tabindex="-1">Paste a YouTube or magnet link</h3>
+<form id="linkForm">
+<label for="linkInput" class="sr-only">YouTube video or magnet link</label>
+<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="Paste here to add" aria-describedby="linkAvailability" required title="Paste a YouTube or magnet link and it is added at once. If you type one, press Enter.">
+<button id="linkSubmit" data-entry-action="true" type="submit" disabled title="Add this link to Up Next. Only add media you have permission to use.">Add</button>
+</form>
+<p class="field-hint" id="linkPermission">Only add media you have permission to use.</p>
+<p id="linkAvailability" class="field-hint" role="status" aria-live="polite">Checking whether downloads are available…</p>
+<p id="linkFeedback" class="field-hint" role="status" aria-live="polite"></p>
+</section>
+<div id="queueAddToolbar" class="contribute" role="group" aria-labelledby="contributeHeading"><div class="queue-add-meta"><strong id="contributeHeading" title="Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.">Add media</strong><span id="queueCount" class="muted" title="Number of accepted queue items; incoming transfers are shown separately in the list."></span></div><div class="queue-add-links"><button type="button" id="openUploadEntry" data-entry-action="true" aria-controls="uploadCard" title="Choose audio or video files on this device to add to Up Next. What is playing is not interrupted."><strong>Choose Files</strong></button><a href="#findPanel" id="openFindEntry" data-entry-action="true" title="Open Find to search the room libraries and supported external sources."><strong>Find Media</strong></a><a href="#hostFolders" id="queueShareFolder" data-entry-action="true" hidden aria-label="Add a library folder as a mesh shared source" title="Select a library folder on this computer and enable sharing in Settings."><strong>Share Library Folder</strong></a><details id="queueHelp" class="help"><summary title="Upload, playback and shared queue guidance" aria-label="Queue help">Help</summary><div class="help-body"><p><strong>Add to Up Next:</strong> files join the waiting queue without interrupting playback. Untick for Play now: compatible video may start playing during transfer. Audio always goes into Up Next. Keep this page open to pause or resume your upload.</p><p><strong>Reorder:</strong> drag a title or use move buttons. Vote expresses preference; Next changes playback order. Remove and Clear Up Next edit waiting items without stopping the currently playing item.</p><p>Everyone in the room can edit waiting items. If the queue changes while you edit, refresh and retry.</p></div></details></div></div><div id="queueContribution" class="queue-contribution" role="group" aria-label="Media input and transfer controls">
 <section id="uploadCard" aria-labelledby="uploadHeading" data-review="idle" hidden><h3 id="uploadHeading" tabindex="-1">Add files from this device</h3>
 <p class="section-desc">Choose music or video stored on your phone or computer; SmoothCast sends it to the SmoothCast computer over your Wi-Fi.</p>
 <label for="videoFile">Audio or video files</label><input id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif,.m2ts,.mts,.vob,.flv,.ogv,.3gp,.3g2,.wma,.oga,.mka,.torrent" multiple title="Choose media or a .torrent file stored on this device">
@@ -3601,18 +3601,6 @@ __SC_ROOM_GLANCE__
 </div>
 <p id="transferExplanation" class="field-hint">A percentage measures bytes received by this host. Bytes sent by the browser are not yet confirmed on disk. Media checks and queue or playback confirmation follow afterwards. Cross-node routing will appear only when a mesh transfer session confirms it.</p></details>
 </div></details>
-</section>
-<section id="linkAcquisition" aria-labelledby="linkHeading" hidden>
-<h3 id="linkHeading" tabindex="-1">Paste a link</h3>
-<button type="button" class="secondary" id="linkDismiss" aria-label="Close Paste a Link" title="Close this panel without discarding the link or changing the queue.">Close</button>
-<p id="linkAvailability" class="field-hint" role="status" aria-live="polite">Checking whether downloads are available…</p>
-<form id="linkForm">
-<label for="linkInput">YouTube video or magnet link</label>
-<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/… or magnet:…" aria-describedby="linkAvailability" required title="Paste a YouTube or magnet link and it is added at once. If you type one, press Enter.">
-
-<button id="linkSubmit" type="submit" disabled title="Resolve the link, check the downloaded media and request addition to Up Next.">Download and add to Up Next</button>
-</form>
-<p id="linkFeedback" class="field-hint" role="status" aria-live="polite"></p>
 </section>
 <p id="queueTransferSummary" class="sr-only" role="status" aria-live="polite">No pending items</p>
 </div>

@@ -31,7 +31,7 @@ def test_queue_is_first_and_links_remain_discoverable():
     # Home pane leads (now playing), then Up Next, then Find (#324).
     assert ids.index("homePanel") < ids.index("playback") < ids.index("queuePanel")
     assert ids.index("queuePanel") < ids.index("findPanel")
-    assert ids.index("queueAddToolbar") < ids.index("linkAcquisition") < ids.index("queue")
+    assert ids.index("linkAcquisition") < ids.index("queueAddToolbar") < ids.index("queue")
     assert page.ids["queueHeading"]["tabindex"] == "-1"
     assert "disabled" not in page.ids["linkInput"]
     assert "disabled" in page.ids["linkSubmit"]
@@ -263,7 +263,7 @@ def test_queue_workspace_consolidates_controls_without_losing_routes():
     assert ids.index("queueHeading") < ids.index("queueAddToolbar") < ids.index("openUploadEntry") < ids.index("queue")
     assert ids.index("queueContribution") < ids.index("uploadCard")
     assert ids.index("openFindEntry") < ids.index("queueShareFolder") < ids.index("queueHelp") < ids.index("queueContribution")
-    assert ids.index("uploadCard") < ids.index("linkAcquisition") < ids.index("queueTransferSummary") < ids.index("queue")
+    assert ids.index("linkAcquisition") < ids.index("uploadCard") < ids.index("queueTransferSummary") < ids.index("queue")
     assert 'aria-label="Queue help">Help</summary>' in html
     assert "open" not in page.ids["queueHelp"]
     assert "How uploads and Play now work" not in html
@@ -274,14 +274,12 @@ def test_queue_workspace_consolidates_controls_without_losing_routes():
                     "transferJourney", "transferRate", "transferEta", "transferTech",
                     "linkInput", "linkSubmit", "openFindEntry"):
         assert control in page.ids
-    assert page.ids["openUploadEntry"]["aria-controls"] == "queueAddDialog"
-    assert page.ids["openUploadEntry"]["aria-haspopup"] == "dialog"
-    assert page.ids["queueAddNext"]["href"] == "#uploadCard"
-    assert page.ids["openLinkAcquisition"]["href"] == "#linkAcquisition"
+    assert page.ids["openUploadEntry"]["aria-controls"] == "uploadCard"
+    assert "aria-haspopup" not in page.ids["openUploadEntry"]
     assert page.ids["openFindEntry"]["href"] == "#findPanel"
     assert page.ids["queueAddToolbar"]["aria-labelledby"] == "contributeHeading"
     assert page.ids["queueShareFolder"]["aria-label"] == "Add a library folder as a mesh shared source"
-    for ident in ("openUploadEntry", "queueAddNext", "openLinkAcquisition", "openFindEntry", "queueShareFolder"):
+    for ident in ("openUploadEntry", "linkSubmit", "openFindEntry", "queueShareFolder"):
         assert page.ids[ident]["title"]
     assert "main:has(#dashboard:not([hidden])){width:100%;max-width:none;" in html
 
@@ -300,8 +298,7 @@ def test_queue_feedback_has_no_idle_approval_message():
 def test_queue_adaptive_detail_has_all_contribution_routes():
     page = Layout()
     page.feed(portal._HTML)
-    for ident, target in (("queueAddNext", "#uploadCard"),
-                          ("openLinkAcquisition", "#linkAcquisition"), ("openFindEntry", "#findPanel"),
+    for ident, target in (("openFindEntry", "#findPanel"),
                           ("queueShareFolder", "#hostFolders")):
         assert page.ids[ident]["href"] == target
     assert "hidden" in page.ids["queueShareFolder"]
@@ -339,11 +336,8 @@ def test_current_queue_tint_and_link_layout_follow_visible_state():
     assert current + ",\n" + pinned + ",\n" + lead + "{\n" in CSS
     assert 'background:color-mix(in srgb,var(--info) 16%,var(--input));' in CSS
     assert 'background:color-mix(in srgb,var(--info) 34%,var(--input));' in CSS
-    assert '#queuePanel #linkAcquisition[hidden]{display:none}' in CSS
-    assert '#queuePanel #queueContribution>#linkAcquisition:not([hidden]){\n  grid-column:1/-1;' in CSS
-    assert '#queuePanel #linkAcquisition #linkForm{grid-template-columns:auto minmax(0,1fr) auto}' in CSS
-    assert '#queueAddDialog{width:min(94vw,64rem);' in CSS
-    assert '#queueAddDialog .queue-add-options{grid-template-columns:repeat(2,minmax(0,1fr))}' in CSS
+    assert '#queuePanel #linkAcquisition #linkForm{display:grid;grid-template-columns:minmax(0,1fr) auto;' in CSS
+    assert "queueAddDialog" not in CSS and "linkDismiss" not in CSS
     assert portal._HTML.index(current + ",\n") > portal._HTML.index(
         'background:color-mix(in srgb,var(--info) 34%,var(--input));')
 

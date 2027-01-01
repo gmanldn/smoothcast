@@ -1376,3 +1376,45 @@ def test_paired_sender_public_catalogue_uses_receiver_durable_cache(tmp_path, mo
     assert MetadataCache(path).get(query)["runtime"] == 5400
     assert calls == ([] if warm else [query])
     assert model._public_metadata_cache() is model._metadata_cache
+
+
+def test_catalogue_length_cannot_freeze_the_running_external_playhead():
+    now = [1000.0]
+    model, pending, _ = _lookup_model({}, Provider(), clock=lambda: now[0])
+    sample = {k: v for k, v in YOUTUBE.items() if k != "duration"}
+    model.observe("tv", sample, ours=False)
+    work, done = pending.pop()
+    work()
+    done()
+    assert model.snapshot()["duration"] == 212.0
+    assert not model.snapshot()["can_seek"]
+    now[0] += 160
+    snap = model.snapshot()
+    assert snap["position"] == pytest.approx(221.0)
+    assert snap["duration"] is None and snap["duration_provenance"] == "unknown"
+    assert snap["duration_label"] == "Length unknown"
+    model.observe("tv", sample, ours=False)
+    assert model.snapshot()["position"] == pytest.approx(221.0)
+    assert model.snapshot()["duration"] is None
+    model.observe("tv", {**sample, "duration": 600.0}, ours=False)
+    assert model.snapshot()["duration"] == 600.0
+    assert model.snapshot()["position"] == pytest.approx(221.0)
+    model.observe("tv", {**sample, "duration": 600.0, "current_time": 0.0}, ours=False)
+    assert model.snapshot()["position"] == pytest.approx(0.0)
+
+
+def test_initial_runtime_hint_never_caps_receiver_clock():
+    now = [1000.0]
+    model = he.ExternalPlayback(cfg=lambda: {"external_duration_lookup": False,
+                                             "external_title_duration_lookup": False},
+                                clock=lambda: now[0])
+    sample = {"player_state": "PLAYING", "current_time": 50.0,
+              "title": "Example Film (runtime: 1 min)", "display_name": "Default Media Receiver"}
+    model.observe("tv", sample, ours=False)
+    assert model.snapshot()["duration"] == 60.0
+    now[0] += 15
+    assert model.snapshot()["position"] == pytest.approx(65.0)
+    assert model.snapshot()["duration"] is None
+    model.observe("tv", {**sample, "player_state": "PAUSED", "current_time": 65.0}, ours=False)
+    now[0] += 20
+    assert model.snapshot()["position"] == pytest.approx(65.0)
