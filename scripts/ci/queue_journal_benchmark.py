@@ -48,6 +48,28 @@ def percentile(values: list[float], fraction: float) -> float:
     return ordered[max(0, int(len(ordered) * fraction + 0.999999) - 1)]
 
 
+def plain_syncs(folder: Path, commits: int) -> list[float]:
+    """Milliseconds for the disk work of each commit, without the journal: the yardstick for this disk now."""
+    line, mark, scratch, took = b"x" * 200 + b"\n", folder / "plain-mark", folder / "plain-mark.new", []
+    with (folder / "plain-log").open("ab", buffering=0) as log:
+        for _ in range(commits):
+            start = time.perf_counter()
+            log.write(line)
+            os.fsync(log.fileno())
+            with scratch.open("wb", buffering=0) as new:
+                new.write(line)
+                os.fsync(new.fileno())
+            os.replace(scratch, mark)
+            if os.name != "nt":  # Windows cannot sync the folder itself
+                held = os.open(folder, os.O_RDONLY)
+                try:
+                    os.fsync(held)
+                finally:
+                    os.close(held)
+            took.append((time.perf_counter() - start) * 1000)
+    return took
+
+
 def measure(writers: int, moves: int = MOVES) -> dict:
     with tempfile.TemporaryDirectory(prefix=".sc-queue-journal-",
                                      dir=os.environ.get("SMOOTHCAST_BENCHMARK_DIR") or ROOT) as folder:
@@ -76,6 +98,8 @@ def measure(writers: int, moves: int = MOVES) -> dict:
                 if not result["ok"]:
                     failures.append(result["reason"])
 
+        half = max(1, moves // writers // 2)  # about as many commits as the edits below will need
+        plain = plain_syncs(Path(folder), half)
         before = getattr(room.queue.journal, "commits", None)
         os.fsync = counted
         try:
@@ -86,11 +110,13 @@ def measure(writers: int, moves: int = MOVES) -> dict:
                 thread.join()
         finally:
             os.fsync = real
+        plain += plain_syncs(Path(folder), half)
     if failures or len(latencies) != moves // writers * writers:
         raise RuntimeError(f"benchmark edits failed: {failures[:3]} ({len(latencies)} acknowledged)")
     row = {"p50_ms": round(percentile(latencies, 0.50), 2),
            "p95_ms": round(percentile(latencies, 0.95), 2),
            "p99_ms": round(percentile(latencies, 0.99), 2),
+           "disk_p50_ms": round(percentile(plain, 0.50), 2), "disk_p95_ms": round(percentile(plain, 0.95), 2),
            "edits": len(latencies), "fsync_calls": fsyncs[0]}
     if before is not None:
         commits = room.queue.journal.commits - before
