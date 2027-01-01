@@ -701,6 +701,16 @@ class PyChromecastBackend:
 
         return unsubscribe
 
+    def request_media_status(self, device: str) -> None:
+        """Ask a connected receiver's running app where it is; the answer is pushed (#10650)."""
+        identifier, _error = self._resolve(device, allow_connect=False)
+        with self._lock:
+            receiver = self._casts.get(identifier) if identifier is not None else None
+            if (self._closed or receiver is None
+                    or self._connection_state.get(identifier, "CONNECTED") != "CONNECTED"):
+                return
+        _request_passive_media_status(receiver)
+
     def _status_dict(self, media_status: Any, cast_status: Any | None = None) -> ReceiverInfo:
         if media_status is None and cast_status is None:
             return {"player_state": "UNKNOWN"}

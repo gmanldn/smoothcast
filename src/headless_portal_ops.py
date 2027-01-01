@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+import error_log
 import guest_messages
 from headless_mesh_cast import HeadlessMeshCastMixin
 from headless_portal_subtitles import SUBTITLE_OPERATIONS, HeadlessSubtitlesMixin
@@ -24,6 +25,8 @@ from cast_portal_queue import PortalQueueController
 from portal_errors import PortalRequestError
 from settings import RoomSettings
 
+# A press that should start something on the TV: when it is refused, the log says why (#10650).
+CAST_OPERATIONS = frozenset({"queue_play", "play_key", "cast_upload", "queue_youtube", "next", "previous", "recover"})
 TRANSPORT_OPERATIONS = frozenset({"play_pause", "stop", "seek", "volume", "mute", "subtitle_toggle"})
 
 
@@ -142,6 +145,10 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
             self._casting.caster = Caster(key, name or "Guest")
         try:
             return self._portal_route(operation, payload, server, key)
+        except PortalRequestError as exc:
+            if operation in CAST_OPERATIONS:
+                error_log.log(f"Cast refused ({operation}, {exc.status}): {exc.message}")
+            raise
         finally:
             self._casting.caster = None
 
