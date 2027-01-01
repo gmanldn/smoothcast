@@ -4,10 +4,10 @@
 archive is refused. The programs are published on the branch ``link-tools`` of this repository, next to
 their sources and licences, and ``scripts/link_tools.json`` names the exact commit and hashes the app uses.
 
-    link_tools.py build OUT        fetch the sources and build for this processor (needs Docker)
-    link_tools.py pack TREE OUT... make the branch's files from the builds, and print the app's list
-    link_tools.py check            does the app's list still name these sources?
-    link_tools.py outdated         exit 1 and name each source that has a newer stable release
+    build_link_tools.py build OUT        fetch the sources and build for this processor (needs Docker)
+    build_link_tools.py pack TREE OUT... make the branch's files from the builds, and print the app's list
+    build_link_tools.py check            does the app's list still name these sources?
+    build_link_tools.py outdated         exit 1 and name each source that has a newer stable release
 """
 from __future__ import annotations
 
@@ -112,7 +112,7 @@ one it needs from an exact commit of this branch and checks its SHA-256. This br
 - `sources/`: the exact source archives, unchanged. `recipe/`: the scripts that control the build.
 - `licences/`: the licence texts.
 
-To build them again, run `python3 scripts/packaging/link_tools.py build OUT` in SmoothCast's repository.
+To build them again, run `python3 scripts/packaging/build_link_tools.py build OUT` in SmoothCast's repository.
 It uses Docker, builds without network, and builds twice to show that the result is the same.
 
 `aria2c` contains OpenSSL, c-ares and zlib. `slirp4netns` contains libslirp, glib, pcre2, libseccomp and

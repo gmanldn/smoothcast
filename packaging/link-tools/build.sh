@@ -16,7 +16,7 @@ enter() {  # NAME: unpack it and go there
     cd "$W/$1"
 }
 meson_install() {
-    meson setup build --prefix="$P" --libdir=lib --buildtype=plain --default-library=static -Dprefer_static=true "$@"
+    meson setup build --wrap-mode=nodownload --prefix="$P" --libdir=lib --buildtype=plain --default-library=static -Dprefer_static=true "$@"
     meson install -C build
 }
 
@@ -57,7 +57,7 @@ enter slirp4netns
 ./autogen.sh && ./configure LDFLAGS="$LDFLAGS -static-pie" && make -j"$JOBS"
 install -m 755 slirp4netns /out/slirp4netns
 enter bubblewrap
-LDFLAGS="$LDFLAGS -static-pie" meson setup build --buildtype=plain -Dprefer_static=true -Dselinux=disabled \
+LDFLAGS="$LDFLAGS -static-pie" meson setup build --wrap-mode=nodownload --buildtype=plain -Dprefer_static=true -Dselinux=disabled \
     -Dman=disabled -Dtests=false -Dbash_completion=disabled -Dzsh_completion=disabled
 meson compile -C build
 install -m 755 build/bwrap /out/bwrap

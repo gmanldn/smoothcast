@@ -8,7 +8,7 @@ on:
   pull_request:
     paths:
       - 'packaging/link-tools/**'
-      - 'scripts/packaging/link_tools.py'
+      - 'scripts/packaging/build_link_tools.py'
       - '.github/workflows/link-tools.yml'
   schedule:
     - cron: '17 6 * * 1'
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: python3 scripts/packaging/link_tools.py outdated
+      - run: python3 scripts/packaging/build_link_tools.py outdated
         env:
           GITHUB_TOKEN: ${{ github.token }}
   build:
@@ -49,7 +49,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: python3 scripts/packaging/link_tools.py build out
+      - run: python3 scripts/packaging/build_link_tools.py build out
       - run: sha256sum out/aria2c out/slirp4netns out/bwrap
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
