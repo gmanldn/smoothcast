@@ -49,7 +49,7 @@ def room(desk, home, tmp_path):  # noqa: F811
         old = desk.reader
         old._scope.cancel()
         old._engine.stop()
-        settle(lambda: not old._working)
+        settle(lambda: not old._working and not old.kept._working)  # a killed run writes nothing more
         transcript_track._texts.clear()
         desk.children.clear()
         desk.reader = transcript_queue.Reader(old._first, old._ffmpeg, engine=old._engine, probe=old._probe, converting=old._converting,
@@ -118,12 +118,10 @@ def test_it_comes_back_with_its_film_and_not_with_a_changed_one(room, home):
     settle(lambda: texts(home) and texts(home)[0]["finished"])
     room.reader.keep(room.films[1:])
     assert transcript_track.find(film) is None
-    room.reader.keep(room.films)
-    settle(lambda: shown(room, film) == ["one"])
+    settle(lambda: room.reader.keep(room.films) or shown(room, film) == ["one"])  # asked again while a save ends, as the room does
     room.reader.keep(room.films[1:])
     Path(film).write_bytes(b"another film")
-    room.reader.keep(room.films)
-    settle(lambda: texts(home) == [])
+    settle(lambda: room.reader.keep(room.films) or texts(home) == [])
     assert shown(room, film) == []
 
 
@@ -292,7 +290,7 @@ def test_the_text_of_a_sent_file_goes_with_it(room, home, while_running):
     room.reader.keep(here)
     read(room, room.films[0], "of the host")
     read(room, str(sent), "of a guest")
-    settle(lambda: len(texts(home)) == 2)
+    settle(lambda: room.reader.keep(here) or len(texts(home)) == 2)
     if while_running:
         room.reader.keep(room.films)
     else:
@@ -307,13 +305,14 @@ def test_the_oldest_go_when_there_are_too_many(room, home, monkeypatch, limit):
     room.reader.keep(room.films)
     for n, film in enumerate(room.films):
         read(room, film, f"film {n}")
-        settle(lambda: len(texts(home)) == n + 1)  # noqa: B023 - asked at once
+        settle(lambda: room.reader.keep(room.films) or len(texts(home)) == n + 1)  # noqa: B023 - asked at once
         for path in home.glob("*.json"):
             os.utime(path, (path.stat().st_mtime - 100,) * 2)
     monkeypatch.setattr(transcript_kept, limit, 2 if limit == "MOST" else 2 * max(path.stat().st_size for path in home.glob("*.json")) + 9)
     transcript_track.correct(transcript_track.find(room.films[0]).session, 0, "film 0!")
-    settle(lambda: room.reader.keep(room.films) or len(texts(home)) == 2)
-    assert sorted(row["cues"][0]["text"] for row in texts(home)) == ["film 0!", "film 2"]
+    left = lambda: sorted(row["cues"][0]["text"] for row in texts(home))  # noqa: E731 - asked twice
+    settle(lambda: room.reader.keep(room.films) or left() == ["film 0!", "film 2"])
+    assert left() == ["film 0!", "film 2"]
 
 
 def test_the_child_reads_only_what_comes_after_the_part_already_read(monkeypatch):
