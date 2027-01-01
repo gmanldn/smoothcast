@@ -4,9 +4,11 @@ Bounded pending keys are retried on durable queue saves, without polling.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import threading
+from typing import Iterator
 
 import fingerprint
 import queue_holds
@@ -66,6 +68,44 @@ def held_now(host) -> set[str] | None:
         return None
 
 
+# Not house_fetch's ".part", which it may be filling with the same film (#10740). It ends
+# the same way, so whatever skips an unfinished copy skips this too.
+UPLOAD_PART = ".upload.part"
+_staged: set[str] = set()
+_staged_lock = threading.Lock()  # held across "is it being written?" and the delete
+
+
+@contextmanager
+def staging(dest: Path) -> Iterator[Path]:
+    """The temporary file an upload is cached through; clean-up leaves it alone meanwhile."""
+    part = dest.with_name(dest.name + UPLOAD_PART)
+    name = os.path.realpath(part)
+    with _staged_lock:
+        part.unlink(missing_ok=True)
+        _staged.add(name)
+    try:
+        yield part
+    finally:
+        with _staged_lock:
+            _staged.discard(name)
+
+
+def clear_leftovers(directory: Path, prefix: str = "") -> None:
+    """Delete half-cached uploads a crash left. A copy from another computer is kept: it resumes."""
+    try:
+        found = [path for path in directory.iterdir()
+                 if path.name.startswith(prefix) and path.name.endswith(UPLOAD_PART)]
+    except OSError:
+        return
+    for path in found:
+        with _staged_lock:
+            if os.path.realpath(path) not in _staged:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass  # the next clean-up tries again
+
+
 PENDING_LIMIT = 64
 _pending_lock = threading.Lock()
 
@@ -94,6 +134,7 @@ def _remove(server, key: str | None) -> tuple[int, bool]:
     directory = cache_dir_for(server)
     if directory is None or fingerprint.valid_key(key) is None:
         return 0, False
+    clear_leftovers(directory, key[3:] + ".")  # type: ignore[index]
     held = _in_use(server)
     if held is None:
         return 0, True

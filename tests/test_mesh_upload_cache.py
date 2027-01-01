@@ -394,6 +394,8 @@ def test_an_upload_left_half_cached_by_a_crash_is_removed_but_a_copy_to_resume_i
     assert muc.forget(server, "qh:" + "0" * 32) == 0 and upload.exists()     # another film's
     assert muc.forget(server, key) == 0
     assert not upload.exists() and incoming.read_bytes() == b"half"
+    _leftovers(cache, "qh:" + "0" * 32)                  # no longer fills the cache either
+    assert muc.store(source, cache, source.stat().st_size + 2 * len(b"half")) == "cached"
 
 
 def test_clean_up_never_takes_an_upload_that_is_still_being_cached(tmp_path, monkeypatch):
