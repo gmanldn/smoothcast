@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Attack the Windows package's link launcher from inside, as an ordinary user (#10727).
 
-    windows_link_check.py --app FOLDER --hostile HOSTILE.exe --public 192.31.196.20 --report OUT.json
+    windows_link_check.py --app FOLDER --hostile FOLDER --public 192.31.196.20 --report OUT.json
 
 Runs only on a disposable hosted Windows worker. ``FOLDER`` holds ``link-sandbox.exe`` and the tools.
 For the length of this check ``hostile_windows_tool.py`` takes the place of yt-dlp and QuickJS. It
@@ -308,6 +308,12 @@ class Check:
         link_provision.packaged_launcher = lambda: str(self.launcher)
         began = time.monotonic()
         result = probe.qualify(str(self.launcher))
+        if not result.verified:  # the app keeps no output of it
+            spec = {"test": "isolation", "loopback": 9, "lan": 9, "lan_ip": self.lan, "metadata": "169.254.169.254",
+                    "canary": str(self.home / "none"), "tag": "smoothcast-qualify-" + "0" * 12}
+            done = subprocess.run([str(self.launcher), "isolation-test", json.dumps(spec)], cwd=self.stage("again", {}),
+                                  capture_output=True, text=True, errors="replace", timeout=60, check=False)
+            self.facts["qualification output"] = [done.returncode, done.stdout[-500:], done.stderr[-3000:]]
         self.facts["qualification"] = {**result.as_dict(), "seconds": round(time.monotonic() - began, 1)}
         need(result.verified, f"not qualified: {result}")
 
@@ -342,12 +348,14 @@ def main() -> int:
             if (app / name).exists():
                 saved[name] = work / ("saved-" + name)
                 shutil.move(app / name, saved[name])
-            shutil.copyfile(args.hostile, app / name)
+            shutil.copyfile(args.hostile / "hostile.exe", app / name)
+        shutil.copytree(args.hostile / "sc-hostile", app / "sc-hostile", dirs_exist_ok=True)
         try:
             report = Check(app, args.public, work).execute()
         except Exception as exc:  # noqa: BLE001
             report = {"ok": False, "details": {"start": f"{type(exc).__name__}: {exc}"}}
     finally:
+        shutil.rmtree(app / "sc-hostile", ignore_errors=True)
         for name, path in saved.items():
             (app / name).unlink(missing_ok=True)
             shutil.move(path, app / name)

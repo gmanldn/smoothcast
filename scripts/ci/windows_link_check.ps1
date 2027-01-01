@@ -14,14 +14,14 @@ New-NetFirewallRule -DisplayName sc-fixture -Direction Inbound -Action Allow -Pr
 New-Item -ItemType Directory C:\sc-src, C:\sc-out, C:\sc-shared, C:\sc-app | Out-Null
 Copy-Item -Recurse src, scripts C:\sc-src
 Copy-Item -Recurse "$App\*" C:\sc-app
-Copy-Item $Hostile C:\sc-src\hostile.exe
+Copy-Item -Recurse $Hostile C:\sc-src\hostile
 foreach ($folder in 'C:\sc-out', 'C:\sc-shared', 'C:\sc-app') { icacls $folder /grant 'sc-plain:(OI)(CI)F' /T /Q | Out-Null }
 icacls C:\sc-app /setowner sc-plain /T /Q | Out-Null
 $command = @"
 `$env:SC_DISPOSABLE = '1'
 `$env:USERPROFILE = 'C:\Users\sc-plain'; `$env:LOCALAPPDATA = "`$env:USERPROFILE\AppData\Local"; `$env:APPDATA = "`$env:USERPROFILE\AppData\Roaming"
 `$env:TEMP = "`$env:LOCALAPPDATA\Temp"; `$env:TMP = `$env:TEMP; New-Item -ItemType Directory -Force `$env:TEMP | Out-Null
-& '$((Get-Command python).Source)' C:\sc-src\scripts\ci\windows_link_check.py --app C:\sc-app --hostile C:\sc-src\hostile.exe --public $public --report C:\sc-out\report.json
+& '$((Get-Command python).Source)' C:\sc-src\scripts\ci\windows_link_check.py --app C:\sc-app --hostile C:\sc-src\hostile --public $public --report C:\sc-out\report.json
 Set-Content C:\sc-out\code.txt `$LASTEXITCODE
 "@
 Set-Content C:\sc-src\run.ps1 $command

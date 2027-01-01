@@ -44,9 +44,9 @@ jobs:
           $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install --disable-pip-version-check 'pyinstaller>=6.16,<7' 'psutil>=5.9,<8'
           pyinstaller --noconfirm --onedir --console --name link-sandbox --paths src --paths scripts scripts/link_sandbox_windows.py
-          pyinstaller --noconfirm --onefile --console --name hostile scripts/ci/hostile_windows_tool.py
+          pyinstaller --noconfirm --onedir --console --contents-directory sc-hostile --name hostile scripts/ci/hostile_windows_tool.py
           New-Item -ItemType Directory dist/link-sandbox/ffmpeg | Out-Null
-          Copy-Item dist/hostile.exe dist/link-sandbox/ffmpeg/ffprobe.exe
+          Copy-Item dist/hostile/hostile.exe dist/link-sandbox/ffmpeg/ffprobe.exe
       - name: Attack it as an ordinary user
         shell: pwsh
-        run: scripts/ci/windows_link_check.ps1 -App dist/link-sandbox -Hostile dist/hostile.exe
+        run: scripts/ci/windows_link_check.ps1 -App dist/link-sandbox -Hostile dist/hostile
