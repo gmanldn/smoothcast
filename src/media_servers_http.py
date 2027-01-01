@@ -7,6 +7,7 @@ is an answer we refuse, not an address we follow. Tokens travel only in headers.
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import re
 import socket
@@ -102,7 +103,7 @@ class Copy:
 def address(typed: object, port: int) -> str:
     """``http://host:port/path`` from what the host typed; *port* when only a name was given."""
     text = typed.strip().rstrip("/") if isinstance(typed, str) else ""
-    if not text or len(text) > 200 or any(c.isspace() or c in "\\?#@" for c in text):
+    if not text or len(text) > 200 or not text.isascii() or any(c.isspace() or c in "\\?#@" for c in text):
         raise ServerError("Type the server's address, for example 192.168.1.20:8096.", status=400)
     if text.lower().startswith("https://"):
         raise ServerError("Only http:// addresses on your home network work here. "
@@ -137,6 +138,30 @@ def piece(base: str, path: str, query: dict[str, Any], first: int, count: int, *
     return data, int(found[3])
 
 
+class _Until(io.RawIOBase):
+    """What a connection still sends before *end*, however slowly it comes."""
+
+    def __init__(self, sock: socket.socket, end: float) -> None:
+        self._sock, self._raw, self._end = sock, sock.makefile("rb", buffering=0), end
+
+    def makefile(self, _mode: str) -> io.BufferedReader:
+        return io.BufferedReader(self)
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, into: Any) -> int | None:
+        left = self._end - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        self._sock.settimeout(left)
+        return self._raw.readinto(into)
+
+    def close(self) -> None:
+        self._raw.close()
+        super().close()
+
+
 def _exchange(base: str, method: str, path: str, query: dict[str, Any] | None, headers: dict[str, str] | None,
               body: dict | None, limit: int, timeout: float) -> tuple[str | None, bytes]:
     """The answer's ``Content-Range`` and body."""
@@ -149,16 +174,16 @@ def _exchange(base: str, method: str, path: str, query: dict[str, Any] | None, h
         if str(exc) == "name did not resolve":
             raise ServerError("That server's name was not found on your network.", down=True) from None
         raise ServerError("That address is not on your home network.", status=400) from None
-    parts, conn = urlsplit(url), _connect(target, end)
+    parts, conn, response = urlsplit(url), _connect(target, end), None
     try:
         conn.request(method, parts.path + ("?" + parts.query if parts.query else ""),
                      body=None if body is None else json.dumps(body).encode(),
                      headers={"Accept": "application/json", "Accept-Encoding": "identity", **(headers or {}),
                               "Host": parts.netloc, "Connection": "close",
                               **({"Content-Type": "application/json"} if body is not None else {})})
-        sock = conn.sock
-        if sock is not None:
-            sock.settimeout(max(0.1, end - time.monotonic()))
+        # A time limit on the socket alone counts per read, so a slow answer could go on for ever.
+        conn.response_class = lambda sock, **how: http.client.HTTPResponse(  # type: ignore[assignment]
+            _Until(sock, end), **how)  # type: ignore[arg-type]
         response = conn.getresponse()
         if not 200 <= response.status < 300:
             _refused(response.status)
@@ -175,6 +200,8 @@ def _exchange(base: str, method: str, path: str, query: dict[str, Any] | None, h
     except (OSError, http.client.HTTPException):
         raise ServerError("That server is not answering. Check that it is on.", down=True) from None
     finally:
+        if response is not None:
+            response.close()
         conn.close()
 
 

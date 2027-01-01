@@ -67,7 +67,7 @@ def sign_out(server: Server) -> None:
 
 # -- films -----------------------------------------------------------------------------------------
 def _film(row: Any) -> Film | None:
-    if not isinstance(row, dict) or row.get("type") not in _KINDS or not _number(row.get("ratingKey")):
+    if not isinstance(row, dict) or str(row.get("type")) not in _KINDS or not _number(row.get("ratingKey")):
         return None
     episode = row["type"] == "episode"
     return Film(row["ratingKey"], _KINDS[row["type"]], web.text(row.get("title")) or "Untitled",
@@ -150,7 +150,7 @@ def copy(server: Server, ident: str) -> Copy:
     for version_ in versions if isinstance(versions, list) else []:
         parts = version_.get("Part") if isinstance(version_, dict) else None
         part = parts[0] if isinstance(parts, list) and len(parts) == 1 and isinstance(parts[0], dict) else {}
-        suffix = web.suffix(part.get("container") or "")
+        suffix = web.suffix(str(part.get("container") or ""))
         if suffix and _PART.fullmatch(str(part.get("key"))):
             streams = part.get("Stream")
             return Copy(found, part["key"], suffix, tuple(
@@ -158,7 +158,7 @@ def copy(server: Server, ident: str) -> Copy:
                       stream.get("default") is True, stream.get("forced") is True, stream.get("hearingImpaired") is True,
                       _WORDS[stream["codec"]])
                 for stream in (streams if isinstance(streams, list) else [])[:200]
-                if isinstance(stream, dict) and stream.get("streamType") == 3 and stream.get("codec") in _WORDS
+                if isinstance(stream, dict) and stream.get("streamType") == 3 and str(stream.get("codec")) in _WORDS
                 and type(stream.get("id")) is int and stream["id"] >= 0
                 and stream.get("key") == f"/library/streams/{stream['id']}"))      # those inside the film it keeps to itself
     raise ServerError("SmoothCast cannot play this file. Open it in the Plex app instead.", status=415)

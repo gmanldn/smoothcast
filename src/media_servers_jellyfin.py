@@ -101,7 +101,7 @@ def sign_out(server: Server) -> None:
 
 # -- films -----------------------------------------------------------------------------------------
 def _film(row: Any) -> Film | None:
-    if not isinstance(row, dict) or row.get("Type") not in _KINDS or not web.ID.fullmatch(str(row.get("Id"))):
+    if not isinstance(row, dict) or str(row.get("Type")) not in _KINDS or not web.ID.fullmatch(str(row.get("Id"))):
         return None
     seen = row["UserData"] if isinstance(row.get("UserData"), dict) else {}
     tags = row.get("ImageTags")
@@ -216,7 +216,7 @@ def players(server: Server) -> list[Player]:
     found = []
     for row in answer if isinstance(answer, list) else []:
         if not isinstance(row, dict) or row.get("SupportsRemoteControl") is not True \
-                or "Video" not in (row.get("PlayableMediaTypes") or []) \
+                or not isinstance(row.get("PlayableMediaTypes"), list) or "Video" not in row["PlayableMediaTypes"] \
                 or not web.ID.fullmatch(str(row.get("Id"))):
             continue
         now = row["NowPlayingItem"] if isinstance(row.get("NowPlayingItem"), dict) else {}

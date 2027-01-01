@@ -249,7 +249,7 @@ def test_a_page_dressed_as_a_picture_is_not_passed_on(room, jellyfin):
 
 
 @pytest.mark.parametrize("typed", ["8.8.8.8", "http://169.254.169.254", "https://192.168.1.2", "ftp://192.168.1.2",
-                                   "http://user:secret@127.0.0.1", "", "127.0.0.1/?a", "file:///etc/passwd"])
+                                   "http://user:secret@127.0.0.1", "", "127.0.0.1/?a", "127.0.0.1/\u00e9", "file:///etc/passwd"])
 def test_only_addresses_in_the_home_are_accepted(room, jellyfin, typed):
     status, answer = room.connect(jellyfin, address=typed or " ")
     assert status == 400 and answer["error"]
@@ -275,6 +275,30 @@ def test_an_endless_answer_is_cut_off(monkeypatch, jellyfin):
     jellyfin.odd = lambda handler: handler.reply(200, b"[" + b"1," * 5000) or True
     with pytest.raises(web.ServerError, match="too large"):
         web.call(f"http://{jellyfin.address}", "GET", "/", limit=web.MAX_JSON)
+
+
+@pytest.mark.parametrize("opening", [b"HTTP/1.1 200 OK\r\nX-Slow: ",
+                                     b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"])
+def test_an_answer_that_only_trickles_in_ends_on_time(jellyfin, opening):
+    def trickle(handler):
+        handler.wfile.write(opening)
+        while not jellyfin.released.wait(0.05):
+            try:
+                handler.wfile.write(b"0")
+            except OSError:
+                break
+        return True
+    jellyfin.odd = trickle
+    began = time.monotonic()
+    with pytest.raises(web.ServerError) as refused:
+        web.call(f"http://{jellyfin.address}", "GET", "/", timeout=0.5)
+    assert refused.value.down and time.monotonic() - began < 2.0
+
+
+@pytest.mark.parametrize("row", [{"Type": ["Movie"], "type": ["movie"], "Id": "1", "ratingKey": "1"}, [], None, 7])
+def test_a_row_of_a_strange_shape_is_left_out(row):
+    assert media_servers.media_servers_jellyfin._film(row) is None
+    assert media_servers.media_servers_plex._film(row) is None
 
 
 def test_a_silent_server_is_left_alone_and_the_room_goes_on(room, jellyfin, monkeypatch):
