@@ -786,3 +786,89 @@ def test_index_read_does_not_mask_source_failure(tmp_path, changed, mode):
     expected = {"incomplete": Stalled, "cancelled": Cancelled, "superseded": Superseded}[mode]
     with pytest.raises(expected):
         source.read(80, 12, wait=0)
+
+
+@pytest.mark.parametrize("accepted_before", [0, 3])
+def test_zero_byte_send_closes_reader_without_crediting_progress(monkeypatch, accepted_before):
+    from collections import deque
+    from types import SimpleNamespace
+
+    import growing_http
+
+    conn, peer = socket.socketpair()
+    calls = []
+    real_send = socket.socket.send
+
+    def send(sock, data, *args):
+        if sock is not conn:
+            return real_send(sock, data, *args)
+        calls.append(len(data))
+        if accepted_before and len(calls) == 1:
+            return real_send(sock, data[:accepted_before], *args)
+        if len(calls) == 1 + bool(accepted_before):
+            return 0
+        pytest.fail("a zero-byte send must not be retried as progress")
+
+    monkeypatch.setattr(socket.socket, "send", send)
+    handler = object.__new__(growing_http._Handler)
+    handler.connection = conn
+    handler.server = SimpleNamespace(send_wait=300.0, wait=2.0)
+    handler._accepted = handler._refusals = 0
+    handler._recent = deque(maxlen=4)
+    handler._last_accept = -1.0
+    try:
+        with pytest.raises(ConnectionError, match="reader stopped accepting bytes"):
+            handler._send_body(memoryview(b"abcdefgh"))
+        assert len(calls) == 1 + bool(accepted_before)
+        assert handler._accepted == accepted_before
+        assert list(handler._recent) == ([accepted_before] if accepted_before else [])
+        assert handler._refusals == 0
+        assert conn.gettimeout() == 2.0
+        assert (handler._last_accept >= 0) == bool(accepted_before)
+        if accepted_before:
+            peer.settimeout(1.0)
+            assert peer.recv(8) == b"abc"
+    finally:
+        conn.close()
+        peer.close()
+
+
+def test_zero_byte_send_releases_the_only_http_reader_slot(tmp_path, monkeypatch):
+    import growing_http
+
+    monkeypatch.setattr(growing_http, "MAX_READERS", 1)
+    g = Growing(str(tmp_path / "zero-send.partial"), len(DATA), "id")
+    g.append(DATA, 0, "id")
+    srv = GrowingServer(wait=2.0, send_wait=300.0)
+    real_send = socket.socket.send
+    zero = threading.Event()
+
+    def send(sock, data, *args):
+        if (not zero.is_set() and not sock.getblocking()
+                and sock.getsockname()[1] == srv.server_address[1]):
+            zero.set()
+            return 0
+        return real_send(sock, data, *args)
+
+    monkeypatch.setattr(socket.socket, "send", send)
+    url = srv.add(g)
+    srv.start()
+    try:
+        with _get(url) as response:
+            with pytest.raises(http.client.IncompleteRead) as exc:
+                response.read()
+        assert zero.is_set() and exc.value.partial == b""
+        assert srv.give_ups[-1]["body_accepted"] == 0
+        assert srv.give_ups[-1]["recent_accepts"] == []
+        assert "reader stopped accepting bytes" in srv.give_ups[-1]["reason"]
+        deadline = time.monotonic() + 3.0
+        while True:
+            try:
+                with _get(url, "bytes=0-9") as response:
+                    assert response.read() == DATA[:10]
+                break
+            except (urllib.error.URLError, ConnectionError, http.client.HTTPException):
+                assert time.monotonic() < deadline
+                time.sleep(0.02)
+    finally:
+        srv.close()
