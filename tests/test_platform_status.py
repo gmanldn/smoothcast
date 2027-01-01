@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -91,3 +92,14 @@ def test_the_encoder_is_read_from_the_last_video_command():
     commands = [["ffmpeg", "-c:v", "h264_videotoolbox", "-i", "a"], ["ffmpeg", "-version"]]
     assert platform_journey.encoder_of(commands) == "h264_videotoolbox"
     assert platform_journey.encoder_of([["ffmpeg", "-version"]]) is None
+
+
+def test_the_hosted_lane_installs_every_module_its_budgets_import():
+    """Without Playwright the first-paint budget read "not measured" on every hosted run (#9431)."""
+    lanes = (ROOT / ".github/workflows/advisory-lanes.yml").read_text("utf-8")
+    lane = lanes.partition("\n  platform-journey:\n")[2]
+    installed = next(line for line in lane.splitlines() if "pip install" in line)
+    budgets = (ROOT / "scripts/ci/vision_budgets.py").read_text("utf-8")
+    for module in ("playwright", "psutil"):
+        assert re.search(rf"^\s*(import|from) {module}\b", budgets, re.M), f"{module} is no longer used: drop it here"
+        assert module in installed, f"the lane never installs {module}"

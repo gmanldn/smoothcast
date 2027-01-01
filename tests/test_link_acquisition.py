@@ -359,6 +359,7 @@ def test_torrent_adapter_authenticates_metadata_before_downloading_and_probes(mo
     provider.launcher = "/trusted/sandbox"
     provider.tools["magnet"] = "/trusted/aria2c"
     provider.probe = "/trusted/ffprobe"
+    provider.search_curl = "/trusted/curl"  # not this computer's: a minimal one has none (#10696)
     monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
     calls = []
     stages = []
