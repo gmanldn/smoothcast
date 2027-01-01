@@ -5476,7 +5476,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
           request_id:intent?"c-"+request_id:request_id,...(intent?{cast_when_ready:intent}:{})});
         if(alive()){
           add.textContent="Download requested";cast.disabled=Boolean(intent);
-          status.textContent=intent&&!intent.rank?"Download requested; casts when ready if the TV is free.":receipt.message||"Download requested; follow Queue.";
+          status.textContent=intent&&!intent.rank?"Download requested; takes over the TV when ready.":receipt.message||"Download requested; follow Queue.";
         }
         void refresh();
       }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;cast.disabled=false;add.textContent="Retry download"}}

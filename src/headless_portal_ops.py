@@ -145,6 +145,16 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
         finally:
             self._casting.caster = None
 
+    def _cast_path_as(self, key: object, path, start: float) -> str | None:
+        """Cast for the person who asked, not the one whose request delivered the file (#10638)."""
+        name = PortalQueueController(self)._portal_contributor({"_portal_auth_key": key})
+        previous = getattr(self._casting, "caster", None)
+        self._casting.caster = Caster(key, name or "Guest")
+        try:
+            return self._cast_path(path, start)
+        finally:
+            self._casting.caster = previous
+
     def _portal_route(self, operation: str, payload: dict, server, key) -> object:
         if operation in {"queue_youtube", "youtube_watch"}:
             return self._portal_youtube_operation(operation, payload, key)
