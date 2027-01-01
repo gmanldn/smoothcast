@@ -37,6 +37,7 @@ import queue_metadata
 import receiver_memory
 import receiver_profiles
 import reliability_metrics
+import server_films
 import settings
 import streamer
 import subtitle_delay
@@ -95,6 +96,11 @@ def _ladder_fields(host: object, media: object) -> dict:
     return {}
 
 
+def not_for_receivers(path: pathlib.Path) -> str:
+    """Why this film is not sent to a receiver, or ""."""
+    return server_films.refusal(path)
+
+
 class CastPathMixin:
     @command_trace.traced("desktop", "cast")
     def _cast_path(self, path: pathlib.Path, offset: float | None = None) -> str | None:
@@ -105,6 +111,10 @@ class CastPathMixin:
         """
         from command_trace import stage as trace_stage
 
+        if reason := not_for_receivers(path):
+            trace_stage("rejected", code=415)
+            self.toast(reason, error=True)
+            return reason
         import install_store  # deferred: keep the SQLite activity store out of the GUI start path (#463)
         install_store.record_event("cast_start")
         # None resumes; zero rewinds.

@@ -678,6 +678,191 @@
         ],
         "type": "object"
       },
+      "ServerFilms": {
+        "properties": {
+          "list": {
+            "enum": [
+              "latest",
+              "unfinished",
+              "everything"
+            ],
+            "type": "string"
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "q": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "server": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "show": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ServerPlay": {
+        "properties": {
+          "action": {
+            "enum": [
+              "play",
+              "pause",
+              "resume",
+              "seek",
+              "stop",
+              "next"
+            ],
+            "type": "string"
+          },
+          "film": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "player": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "replace": {
+            "type": "boolean"
+          },
+          "server": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "value": {
+            "description": "Seconds, for play and seek",
+            "maximum": 86400,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "server",
+          "player"
+        ],
+        "type": "object"
+      },
+      "ServerPlayers": {
+        "properties": {
+          "server": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "server"
+        ],
+        "type": "object"
+      },
+      "ServerProgress": {
+        "properties": {
+          "item": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "play": {
+            "description": "A number the page picks for each viewing",
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "position": {
+            "description": "Seconds",
+            "maximum": 604800,
+            "minimum": 0,
+            "type": "number"
+          },
+          "state": {
+            "enum": [
+              "playing",
+              "paused",
+              "ended",
+              "error",
+              "idle"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "item",
+          "play",
+          "state",
+          "position"
+        ],
+        "type": "object"
+      },
+      "ServerQueue": {
+        "properties": {
+          "film": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "server": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "start": {
+            "description": "0 plays from the start; left out, where the server saw it stop",
+            "enum": [
+              0
+            ],
+            "type": "integer"
+          }
+        },
+        "required": [
+          "server",
+          "film"
+        ],
+        "type": "object"
+      },
+      "ServerSettings": {
+        "properties": {
+          "address": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "kind": {
+            "description": "Left out for Jellyfin and Emby",
+            "enum": [
+              "plex"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "list",
+              "add",
+              "code",
+              "check",
+              "remove"
+            ],
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "server": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "ticket": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "ShareCreate": {
         "oneOf": [
           {
@@ -3830,6 +4015,226 @@
         ]
       }
     },
+    "/api/servers/films": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerFilms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Search or list films on the home's own media servers",
+        "tags": [
+          "search"
+        ]
+      }
+    },
+    "/api/servers/play": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerPlay"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Start a server's film on one of its apps, or steer what the room started",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/servers/players": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerPlayers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Apps signed in to one media server that can be told to play",
+        "tags": [
+          "search"
+        ]
+      }
+    },
+    "/api/servers/progress": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerProgress"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Say how far a server's film is on the device that plays it by itself",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/servers/queue": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerQueue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Add a server's film to Up Next, to play on the room's own screens",
+        "tags": [
+          "control"
+        ]
+      }
+    },
     "/api/session": {
       "get": {
         "responses": {
@@ -4002,6 +4407,50 @@
           }
         ],
         "summary": "Save host magnet settings, or install, switch or remove one addon",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/servers": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "List, sign in to or remove the home's own media servers (host only; never returns a token)",
         "tags": [
           "settings"
         ]

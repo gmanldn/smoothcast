@@ -75,6 +75,19 @@ PATHS: dict[str, dict] = {
         "get": _op("Read whether an optional TMDB key is configured (never the key)", tag="settings"),
         "post": _op("Set or clear the optional TMDB key (write-only, host only)", csrf=True,
                     method_body="TmdbKey", tag="settings")},
+    "/api/settings/servers": {
+        "post": _op("List, sign in to or remove the home's own media servers (host only; never returns a token)",
+                    csrf=True, method_body="ServerSettings", tag="settings")},
+    "/api/servers/films": {"post": _op("Search or list films on the home's own media servers",
+                                       csrf=True, method_body="ServerFilms", tag="search")},
+    "/api/servers/players": {"post": _op("Apps signed in to one media server that can be told to play",
+                                         csrf=True, method_body="ServerPlayers", tag="search")},
+    "/api/servers/play": {"post": _op("Start a server's film on one of its apps, or steer what the room started",
+                                      csrf=True, method_body="ServerPlay", tag="control")},
+    "/api/servers/queue": {"post": _op("Add a server's film to Up Next, to play on the room's own screens",
+                                       csrf=True, method_body="ServerQueue", tag="control")},
+    "/api/servers/progress": {"post": _op("Say how far a server's film is on the device that plays it by itself",
+                                          csrf=True, method_body="ServerProgress", tag="control")},
     "/api/find/links": {"get": _op("List-search switches and new release titles for anyone who may search",
                                   tag="search")},
     "/api/find/suggest": {"post": _op("Find search completion from local titles; online asks Wikidata if title lookup is on",
@@ -365,6 +378,12 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/settings/magnets", "post"): "room:host",
     ("/api/settings/tmdb", "get"): "room:host",
     ("/api/settings/tmdb", "post"): "room:host",
+    ("/api/settings/servers", "post"): "room:host",
+    ("/api/servers/films", "post"): "room:read",
+    ("/api/servers/players", "post"): "room:read",
+    ("/api/servers/play", "post"): "room:write",
+    ("/api/servers/queue", "post"): "room:write",
+    ("/api/servers/progress", "post"): "room:write",
     ("/api/find/links", "get"): "link:search",
     ("/api/find/suggest", "post"): "link:search",
     ("/api/find/watch", "post"): "link:search",
@@ -557,6 +576,32 @@ SCHEMAS = {
                 "url": {"type": "string", "maxLength": 2048}, "on": {"type": "boolean"}}}}},
     "TmdbKey": {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {
         "key": {"type": "string", "maxLength": 64}}},
+    "ServerFilms": {"type": "object", "properties": {
+        "q": {"type": "string", "maxLength": 100}, "server": {"type": "string", "maxLength": 64},
+        "show": {"type": "string", "maxLength": 64}, "offset": {"type": "integer", "minimum": 0},
+        "list": {"type": "string", "enum": ["latest", "unfinished", "everything"]}}},
+    "ServerPlayers": {"type": "object", "required": ["server"], "properties": {
+        "server": {"type": "string", "maxLength": 64}}},
+    "ServerPlay": {"type": "object", "required": ["server", "player"], "properties": {
+        "server": {"type": "string", "maxLength": 64}, "player": {"type": "string", "maxLength": 64},
+        "film": {"type": "string", "maxLength": 64},
+        "action": {"type": "string", "enum": ["play", "pause", "resume", "seek", "stop", "next"]},
+        "value": {"type": "number", "minimum": 0, "maximum": 86400, "description": "Seconds, for play and seek"},
+        "replace": {"type": "boolean"}}},
+    "ServerQueue": {"type": "object", "required": ["server", "film"], "properties": {
+        "server": {"type": "string", "maxLength": 64}, "film": {"type": "string", "maxLength": 64},
+        "start": {"type": "integer", "enum": [0], "description": "0 plays from the start; left out, where the server saw it stop"}}},
+    "ServerProgress": {"type": "object", "required": ["item", "play", "state", "position"], "properties": {
+        "item": {"type": "string", "maxLength": 64}, "play": {"type": "integer", "minimum": 1, "maximum": 2147483647,
+                                                             "description": "A number the page picks for each viewing"},
+        "state": {"type": "string", "enum": ["playing", "paused", "ended", "error", "idle"]},
+        "position": {"type": "number", "minimum": 0, "maximum": 604800, "description": "Seconds"}}},
+    "ServerSettings": {"type": "object", "properties": {
+        "op": {"type": "string", "enum": ["list", "add", "code", "check", "remove"]},
+        "kind": {"type": "string", "enum": ["plex"], "description": "Left out for Jellyfin and Emby"},
+        "address": {"type": "string", "maxLength": 200}, "name": {"type": "string", "maxLength": 200},
+        "password": {"type": "string", "maxLength": 500}, "ticket": {"type": "string", "maxLength": 64},
+        "server": {"type": "string", "maxLength": 64}}},
     "FindSuggest": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 100}, "online": {"type": "boolean"}}},
     "FindPlaylist": {"type": "object", "required": ["text"], "properties": {

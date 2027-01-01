@@ -12,6 +12,7 @@ import re
 
 import portal_local_preview_http
 import portal_media
+import portal_server_films
 import portal_screens
 
 LOADED_BYTES = 5 * 1024 * 1024
@@ -69,7 +70,7 @@ def serve(handler, path: str, query: dict[str, list[str]], *, head: bool) -> Non
         said = {"growing": made["growing"], "revision": str(made["revision"])}      # as text: a page counts only to 2**53
         handler._send(200, {"ok": True, **said, **({} if known == said["revision"] else {"cues": made["cues"]})})
         return
-    films = handler.server.local_renditions.subtitles()
+    films = portal_server_films.subtitles(handler, path) or handler.server.local_renditions.subtitles()
     if films is None:
         raise portal_media.MediaError(503, "The room is closing")
     try:

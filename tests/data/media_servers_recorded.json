@@ -1,0 +1,1885 @@
+{
+ "note": "Answers of a genuine Jellyfin 12.4.0, Emby 4.10.3.0 and unclaimed Plex 1.43.6.11212, 2026-12-31. Tokens, codes, addresses and device ids are replaced; other sessions and long fields nothing here reads are left out.",
+ "jellyfin": {
+  "info": {
+   "LocalAddress": "http://127.0.0.1:18096",
+   "ServerName": "Home",
+   "Version": "12.4.0",
+   "ProductName": "Jellyfin Server",
+   "OperatingSystem": "",
+   "Id": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+   "StartupWizardCompleted": true
+  },
+  "sign_in": {
+   "User": {
+    "Name": "host",
+    "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+    "Id": "f8d0cd250b034b3c88cda957c1cf86c8",
+    "HasPassword": true,
+    "HasConfiguredPassword": true,
+    "HasConfiguredEasyPassword": false,
+    "EnableAutoLogin": false,
+    "LastLoginDate": "2026-12-31T18:30:07.7643489Z",
+    "LastActivityDate": "2026-12-31T18:30:07.7643489Z"
+   },
+   "AccessToken": "recorded-token-1",
+   "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5"
+  },
+  "everything": {
+   "Items": [
+    {
+     "Name": "Big Buck Bunny",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "8fa7929a383b469b5b6ce3dbc39a25a1",
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "PremiereDate": "2008-04-10T00:00:00.0000000Z",
+     "OfficialRating": "G",
+     "ChannelId": null,
+     "CommunityRating": 6.444,
+     "RunTimeTicks": 5964616780,
+     "ProductionYear": 2008,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false,
+      "Key": "8fa7929a-383b-469b-5b6c-e3dbc39a25a1",
+      "ItemId": "8fa7929a383b469b5b6ce3dbc39a25a1"
+     },
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "82f7f8003994063a61759fa2e6872683"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video",
+     "OriginalLanguage": "en"
+    },
+    {
+     "Name": "Colour Bars AV1",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "f23f53aa46312d8d01262c6146b19c1f",
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "ChannelId": null,
+     "RunTimeTicks": 299500000,
+     "ProductionYear": 2021,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false,
+      "Key": "f23f53aa-4631-2d8d-0126-2c6146b19c1f",
+      "ItemId": "f23f53aa46312d8d01262c6146b19c1f"
+     },
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "b3f0055ca2573af14639d985076d047d"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video"
+    },
+    {
+     "Name": "Colour Bars HEVC",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "a0a5d700d9e1aac2bc337f79e3ff182d",
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "ChannelId": null,
+     "RunTimeTicks": 299500000,
+     "ProductionYear": 2020,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 7,
+      "IsFavorite": false,
+      "LastPlayedDate": "2026-12-31T18:17:35.3196901Z",
+      "Played": true,
+      "Key": "a0a5d700-d9e1-aac2-bc33-7f79e3ff182d",
+      "ItemId": "a0a5d700d9e1aac2bc337f79e3ff182d"
+     },
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "2e621a6af0a9db1a99459fe6969b3ddf"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video"
+    },
+    {
+     "Name": "Open Shorts",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "49cacae157daf706f6924e60b7288db0",
+     "ChannelId": null,
+     "IsFolder": true,
+     "Type": "Series",
+     "UserData": {
+      "PlayedPercentage": 0,
+      "UnplayedItemCount": 5,
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false,
+      "Key": "49cacae1-57da-f706-f692-4e60b7288db0",
+      "ItemId": "49cacae157daf706f6924e60b7288db0"
+     },
+     "AirDays": [],
+     "ImageTags": {},
+     "LocationType": "FileSystem",
+     "MediaType": "Unknown"
+    },
+    {
+     "Name": "Sintel",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "4cfc0871219c87c1c53cd42101339341",
+     "HasSubtitles": true,
+     "Container": "mkv",
+     "PremiereDate": "2010-09-30T00:00:00.0000000Z",
+     "OfficialRating": "PG",
+     "ChannelId": null,
+     "CommunityRating": 7.3,
+     "RunTimeTicks": 8880320000,
+     "ProductionYear": 2010,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 25,
+      "IsFavorite": false,
+      "LastPlayedDate": "2026-12-31T18:30:07.4618705Z",
+      "Played": false,
+      "Key": "4cfc0871-219c-87c1-c53c-d42101339341",
+      "ItemId": "4cfc0871219c87c1c53cd42101339341"
+     },
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "06940536b318c262674652a555d5f227"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video",
+     "OriginalLanguage": "en"
+    },
+    {
+     "Name": "Tears of Steel",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "7352d077a7fc5f62afaf9fe27ac05389",
+     "HasSubtitles": true,
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "PremiereDate": "2012-09-25T00:00:00.0000000Z",
+     "ChannelId": null,
+     "CommunityRating": 5.739,
+     "RunTimeTicks": 7341666670,
+     "ProductionYear": 2012,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 6,
+      "IsFavorite": false,
+      "LastPlayedDate": "2026-12-31T18:29:42.304016Z",
+      "Played": false,
+      "Key": "7352d077-a7fc-5f62-afaf-9fe27ac05389",
+      "ItemId": "7352d077a7fc5f62afaf9fe27ac05389"
+     },
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "efe97c7935110fe9bc63cd571d3110dd"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video",
+     "OriginalLanguage": "en"
+    }
+   ],
+   "TotalRecordCount": 6,
+   "StartIndex": 0
+  },
+  "search": {
+   "Items": [
+    {
+     "Name": "Tears of Steel",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "7352d077a7fc5f62afaf9fe27ac05389",
+     "HasSubtitles": true,
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "PremiereDate": "2012-09-25T00:00:00.0000000Z",
+     "ChannelId": null,
+     "CommunityRating": 5.739,
+     "RunTimeTicks": 7341666670,
+     "ProductionYear": 2012,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 6,
+      "IsFavorite": false,
+      "LastPlayedDate": "2026-12-31T18:29:42.304016Z",
+      "Played": false,
+      "Key": "7352d077-a7fc-5f62-afaf-9fe27ac05389",
+      "ItemId": "7352d077a7fc5f62afaf9fe27ac05389"
+     },
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "efe97c7935110fe9bc63cd571d3110dd"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video",
+     "OriginalLanguage": "en"
+    }
+   ],
+   "TotalRecordCount": 1,
+   "StartIndex": 0
+  },
+  "latest": {
+   "Items": [
+    {
+     "Name": "Tears of Steel",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "7352d077a7fc5f62afaf9fe27ac05389",
+     "HasSubtitles": true,
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "PremiereDate": "2012-09-25T00:00:00.0000000Z",
+     "ChannelId": null,
+     "CommunityRating": 5.739,
+     "RunTimeTicks": 7341666670,
+     "ProductionYear": 2012,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 6,
+      "IsFavorite": false,
+      "LastPlayedDate": "2026-12-31T18:29:42.304016Z",
+      "Played": false,
+      "Key": "7352d077-a7fc-5f62-afaf-9fe27ac05389",
+      "ItemId": "7352d077a7fc5f62afaf9fe27ac05389"
+     },
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "efe97c7935110fe9bc63cd571d3110dd"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video",
+     "OriginalLanguage": "en"
+    },
+    {
+     "Name": "Colour Bars HEVC",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "a0a5d700d9e1aac2bc337f79e3ff182d",
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "ChannelId": null,
+     "RunTimeTicks": 299500000,
+     "ProductionYear": 2020,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 7,
+      "IsFavorite": false,
+      "LastPlayedDate": "2026-12-31T18:17:35.3196901Z",
+      "Played": true,
+      "Key": "a0a5d700-d9e1-aac2-bc33-7f79e3ff182d",
+      "ItemId": "a0a5d700d9e1aac2bc337f79e3ff182d"
+     },
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "2e621a6af0a9db1a99459fe6969b3ddf"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video"
+    },
+    {
+     "Name": "Colour Bars AV1",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "f23f53aa46312d8d01262c6146b19c1f",
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "ChannelId": null,
+     "RunTimeTicks": 299500000,
+     "ProductionYear": 2021,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false,
+      "Key": "f23f53aa-4631-2d8d-0126-2c6146b19c1f",
+      "ItemId": "f23f53aa46312d8d01262c6146b19c1f"
+     },
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "b3f0055ca2573af14639d985076d047d"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video"
+    },
+    {
+     "Name": "Sintel",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "4cfc0871219c87c1c53cd42101339341",
+     "HasSubtitles": true,
+     "Container": "mkv",
+     "PremiereDate": "2010-09-30T00:00:00.0000000Z",
+     "OfficialRating": "PG",
+     "ChannelId": null,
+     "CommunityRating": 7.3,
+     "RunTimeTicks": 8880320000,
+     "ProductionYear": 2010,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 25,
+      "IsFavorite": false,
+      "LastPlayedDate": "2026-12-31T18:30:07.4618705Z",
+      "Played": false,
+      "Key": "4cfc0871-219c-87c1-c53c-d42101339341",
+      "ItemId": "4cfc0871219c87c1c53cd42101339341"
+     },
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "06940536b318c262674652a555d5f227"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video",
+     "OriginalLanguage": "en"
+    },
+    {
+     "Name": "Big Buck Bunny",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "8fa7929a383b469b5b6ce3dbc39a25a1",
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "PremiereDate": "2008-04-10T00:00:00.0000000Z",
+     "OfficialRating": "G",
+     "ChannelId": null,
+     "CommunityRating": 6.444,
+     "RunTimeTicks": 5964616780,
+     "ProductionYear": 2008,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false,
+      "Key": "8fa7929a-383b-469b-5b6c-e3dbc39a25a1",
+      "ItemId": "8fa7929a383b469b5b6ce3dbc39a25a1"
+     },
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "82f7f8003994063a61759fa2e6872683"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video",
+     "OriginalLanguage": "en"
+    }
+   ],
+   "TotalRecordCount": 5,
+   "StartIndex": 0
+  },
+  "unfinished": {
+   "Items": [],
+   "TotalRecordCount": 0,
+   "StartIndex": 0
+  },
+  "sessions_idle": [
+   {
+    "PlayState": {
+     "CanSeek": false,
+     "IsPaused": false,
+     "IsMuted": false,
+     "RepeatMode": "RepeatNone",
+     "PlaybackOrder": "Default"
+    },
+    "AdditionalUsers": [],
+    "RemoteEndPoint": "192.0.2.5",
+    "PlayableMediaTypes": [
+     "Video",
+     "Audio",
+     "Photo"
+    ],
+    "Id": "e163536c38acaf39b149a2f8cc4ae62c",
+    "UserId": "f8d0cd250b034b3c88cda957c1cf86c8",
+    "UserName": "host",
+    "Client": "Jellyfin MPV Shim",
+    "LastActivityDate": "2026-12-31T18:29:42.2988546Z",
+    "LastPlaybackCheckIn": "2026-12-31T18:29:39.2259071Z",
+    "DeviceName": "Lounge test app",
+    "DeviceId": "recorded-device",
+    "ApplicationVersion": "3.3.0",
+    "IsActive": true,
+    "SupportsMediaControl": true,
+    "SupportsRemoteControl": true,
+    "HasCustomDeviceName": false,
+    "PlaylistItemId": "playlistItem0",
+    "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5"
+   }
+  ],
+  "film": {
+   "Items": [
+    {
+     "Name": "Tears of Steel",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "7352d077a7fc5f62afaf9fe27ac05389",
+     "HasSubtitles": true,
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "PremiereDate": "2012-09-25T00:00:00.0000000Z",
+     "ChannelId": null,
+     "CommunityRating": 5.739,
+     "RunTimeTicks": 7341666670,
+     "ProductionYear": 2012,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 6,
+      "IsFavorite": false,
+      "LastPlayedDate": "2026-12-31T18:29:42.304016Z",
+      "Played": false,
+      "Key": "7352d077-a7fc-5f62-afaf-9fe27ac05389",
+      "ItemId": "7352d077a7fc5f62afaf9fe27ac05389"
+     },
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "efe97c7935110fe9bc63cd571d3110dd"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video",
+     "OriginalLanguage": "en",
+     "MediaSources": [
+      {
+       "Id": "7352d077a7fc5f62afaf9fe27ac05389",
+       "Container": "mov",
+       "Size": 372178639,
+       "Protocol": "File",
+       "RunTimeTicks": 7341666670,
+       "MediaStreams": [
+        {
+         "Index": 0,
+         "Type": "Subtitle",
+         "Codec": "subrip",
+         "Language": "deu",
+         "DisplayTitle": "German - SUBRIP - External",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 1,
+         "Type": "Subtitle",
+         "Codec": "subrip",
+         "Language": "eng",
+         "DisplayTitle": "English - SUBRIP - External",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 2,
+         "Type": "Subtitle",
+         "Codec": "subrip",
+         "Language": "spa",
+         "DisplayTitle": "Spanish - SUBRIP - External",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 3,
+         "Type": "Subtitle",
+         "Codec": "subrip",
+         "Language": "fra",
+         "DisplayTitle": "French - SUBRIP - External",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 4,
+         "Type": "Subtitle",
+         "Codec": "subrip",
+         "Language": "heb",
+         "DisplayTitle": "Hebrew - SUBRIP - External",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 5,
+         "Type": "Video",
+         "Codec": "h264",
+         "Language": "eng",
+         "DisplayTitle": "720p H264 SDR",
+         "IsDefault": true,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": false,
+         "IsTextSubtitleStream": false
+        },
+        {
+         "Index": 6,
+         "Type": "Audio",
+         "Codec": "mp3",
+         "Language": "eng",
+         "DisplayTitle": "English - MP3 - Stereo - Default",
+         "IsDefault": true,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": false,
+         "IsTextSubtitleStream": false
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "TotalRecordCount": 1,
+   "StartIndex": 0
+  },
+  "sessions_playing": [
+   {
+    "PlayState": {
+     "PositionTicks": 3040000000,
+     "CanSeek": true,
+     "IsPaused": false,
+     "IsMuted": false,
+     "VolumeLevel": 100,
+     "AudioStreamIndex": 6,
+     "SubtitleStreamIndex": 1,
+     "MediaSourceId": "7352d077a7fc5f62afaf9fe27ac05389",
+     "PlayMethod": "DirectPlay",
+     "RepeatMode": "RepeatNone",
+     "PlaybackOrder": "Default"
+    },
+    "AdditionalUsers": [],
+    "RemoteEndPoint": "192.0.2.5",
+    "PlayableMediaTypes": [
+     "Video",
+     "Audio",
+     "Photo"
+    ],
+    "Id": "e163536c38acaf39b149a2f8cc4ae62c",
+    "UserId": "f8d0cd250b034b3c88cda957c1cf86c8",
+    "UserName": "host",
+    "Client": "Jellyfin MPV Shim",
+    "LastActivityDate": "2026-12-31T18:30:12.4041641Z",
+    "LastPlaybackCheckIn": "2026-12-31T18:30:08.3928449Z",
+    "DeviceName": "Lounge test app",
+    "NowPlayingItem": {
+     "Name": "Tears of Steel",
+     "OriginalTitle": "Tears of Steel",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "7352d077a7fc5f62afaf9fe27ac05389",
+     "DateCreated": "2026-12-31T17:11:58.836825Z",
+     "HasSubtitles": true,
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "PremiereDate": "2012-09-25T00:00:00.0000000Z",
+     "EnableMediaSourceDisplay": true,
+     "ChannelId": null,
+     "Overview": "The film’s premise is about a group of warriors and scientists, who gathered at the “Oude Kerk” in Amsterdam to stage a crucial event from the past, in a desperate attempt to rescue the world from destructive robots.",
+     "Taglines": [],
+     "Genres": [
+      "Science Fiction",
+      "Animation"
+     ],
+     "CommunityRating": 5.739,
+     "RunTimeTicks": 7341666670,
+     "ProductionYear": 2012,
+     "ProviderIds": {
+      "Imdb": "tt2285752",
+      "Tmdb": "133701"
+     },
+     "IsFolder": false,
+     "ParentId": "3e62bb7de0d0bf6c989c6e5e50f0a930",
+     "Type": "Movie",
+     "Studios": [
+      {
+       "Name": "Blender Foundation",
+       "Id": "66ac02ba6812c3e031d36b31750e19e3"
+      }
+     ],
+     "GenreItems": [
+      {
+       "Name": "Science Fiction",
+       "Id": "0430d514c35e1f158fa93f1eeb8361ea"
+      },
+      {
+       "Name": "Animation",
+       "Id": "074229225b7254292f131f9f49f8dcd6"
+      }
+     ],
+     "LocalTrailerCount": 0,
+     "SpecialFeatureCount": 0,
+     "PrimaryImageAspectRatio": 0.6748046875,
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "efe97c7935110fe9bc63cd571d3110dd",
+      "Logo": "f53e9ffc9af1f7fbb93d1454913038b1"
+     },
+     "BackdropImageTags": [
+      "3d3dab1c6ed22654abcbb8a91456862a"
+     ],
+     "LocationType": "FileSystem",
+     "MediaType": "Video",
+     "Width": 1280,
+     "Height": 534,
+     "OriginalLanguage": "en"
+    },
+    "DeviceId": "recorded-device",
+    "ApplicationVersion": "3.3.0",
+    "IsActive": true,
+    "SupportsMediaControl": true,
+    "SupportsRemoteControl": true,
+    "HasCustomDeviceName": false,
+    "PlaylistItemId": "playlistItem2",
+    "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5"
+   }
+  ],
+  "sessions_paused": [
+   {
+    "PlayState": {
+     "PositionTicks": 3078333330,
+     "CanSeek": true,
+     "IsPaused": true,
+     "IsMuted": false,
+     "VolumeLevel": 100,
+     "AudioStreamIndex": 6,
+     "SubtitleStreamIndex": 1,
+     "MediaSourceId": "7352d077a7fc5f62afaf9fe27ac05389",
+     "PlayMethod": "DirectPlay",
+     "RepeatMode": "RepeatNone",
+     "PlaybackOrder": "Default"
+    },
+    "AdditionalUsers": [],
+    "RemoteEndPoint": "192.0.2.5",
+    "PlayableMediaTypes": [
+     "Video",
+     "Audio",
+     "Photo"
+    ],
+    "Id": "e163536c38acaf39b149a2f8cc4ae62c",
+    "UserId": "f8d0cd250b034b3c88cda957c1cf86c8",
+    "UserName": "host",
+    "Client": "Jellyfin MPV Shim",
+    "LastActivityDate": "2026-12-31T18:30:16.2277679Z",
+    "LastPlaybackCheckIn": "2026-12-31T18:30:16.227768Z",
+    "LastPausedDate": "2026-12-31T18:30:16.2028784Z",
+    "DeviceName": "Lounge test app",
+    "NowPlayingItem": {
+     "Name": "Tears of Steel",
+     "OriginalTitle": "Tears of Steel",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "7352d077a7fc5f62afaf9fe27ac05389",
+     "DateCreated": "2026-12-31T17:11:58.836825Z",
+     "HasSubtitles": true,
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "PremiereDate": "2012-09-25T00:00:00.0000000Z",
+     "EnableMediaSourceDisplay": true,
+     "ChannelId": null,
+     "Overview": "The film’s premise is about a group of warriors and scientists, who gathered at the “Oude Kerk” in Amsterdam to stage a crucial event from the past, in a desperate attempt to rescue the world from destructive robots.",
+     "Taglines": [],
+     "Genres": [
+      "Science Fiction",
+      "Animation"
+     ],
+     "CommunityRating": 5.739,
+     "RunTimeTicks": 7341666670,
+     "ProductionYear": 2012,
+     "ProviderIds": {
+      "Imdb": "tt2285752",
+      "Tmdb": "133701"
+     },
+     "IsFolder": false,
+     "ParentId": "3e62bb7de0d0bf6c989c6e5e50f0a930",
+     "Type": "Movie",
+     "Studios": [
+      {
+       "Name": "Blender Foundation",
+       "Id": "66ac02ba6812c3e031d36b31750e19e3"
+      }
+     ],
+     "GenreItems": [
+      {
+       "Name": "Science Fiction",
+       "Id": "0430d514c35e1f158fa93f1eeb8361ea"
+      },
+      {
+       "Name": "Animation",
+       "Id": "074229225b7254292f131f9f49f8dcd6"
+      }
+     ],
+     "LocalTrailerCount": 0,
+     "SpecialFeatureCount": 0,
+     "PrimaryImageAspectRatio": 0.6748046875,
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "efe97c7935110fe9bc63cd571d3110dd",
+      "Logo": "f53e9ffc9af1f7fbb93d1454913038b1"
+     },
+     "BackdropImageTags": [
+      "3d3dab1c6ed22654abcbb8a91456862a"
+     ],
+     "LocationType": "FileSystem",
+     "MediaType": "Video",
+     "Width": 1280,
+     "Height": 534,
+     "OriginalLanguage": "en"
+    },
+    "DeviceId": "recorded-device",
+    "ApplicationVersion": "3.3.0",
+    "IsActive": true,
+    "SupportsMediaControl": true,
+    "SupportsRemoteControl": true,
+    "HasCustomDeviceName": false,
+    "PlaylistItemId": "playlistItem2",
+    "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5"
+   }
+  ],
+  "episodes": {
+   "Items": [
+    {
+     "Name": "Open Shorts S01E01 The Machine",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "12820f40d88ee58ecce69e987ba45e3c",
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "ChannelId": null,
+     "RunTimeTicks": 610419790,
+     "IndexNumber": 1,
+     "ParentIndexNumber": 1,
+     "IsFolder": false,
+     "Type": "Episode",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 13,
+      "IsFavorite": false,
+      "LastPlayedDate": "2026-12-31T18:30:39.2742652Z",
+      "Played": false,
+      "Key": "12820f40-d88e-e58e-cce6-9e987ba45e3c",
+      "ItemId": "12820f40d88ee58ecce69e987ba45e3c"
+     },
+     "SeriesName": "Open Shorts",
+     "SeriesId": "49cacae157daf706f6924e60b7288db0",
+     "SeasonId": "1c17dbda24cf79cacd0c8011944a5586",
+     "SeasonName": "Series 1",
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "9717eec3dcbd8870d64ca426bdc215b1"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video"
+    },
+    {
+     "Name": "open.shorts.s01e02",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "cd418dd9940a1c52091ffe518b836f99",
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "ChannelId": null,
+     "RunTimeTicks": 610000000,
+     "IndexNumber": 2,
+     "ParentIndexNumber": 1,
+     "IsFolder": false,
+     "Type": "Episode",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 15,
+      "IsFavorite": false,
+      "LastPlayedDate": "2026-12-31T18:30:42.5716604Z",
+      "Played": false,
+      "Key": "cd418dd9-940a-1c52-091f-fe518b836f99",
+      "ItemId": "cd418dd9940a1c52091ffe518b836f99"
+     },
+     "SeriesName": "Open Shorts",
+     "SeriesId": "49cacae157daf706f6924e60b7288db0",
+     "SeasonId": "1c17dbda24cf79cacd0c8011944a5586",
+     "SeasonName": "Series 1",
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "3e89a0e2914a1ef1df554a12e80bca03"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video"
+    },
+    {
+     "Name": "Open Shorts - 1x03 - The Wires",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "75096bdb37f39ed78c2ac3c730fac3c8",
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "ChannelId": null,
+     "RunTimeTicks": 610409900,
+     "IndexNumber": 3,
+     "ParentIndexNumber": 1,
+     "IsFolder": false,
+     "Type": "Episode",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false,
+      "Key": "75096bdb-37f3-9ed7-8c2a-c3c730fac3c8",
+      "ItemId": "75096bdb37f39ed78c2ac3c730fac3c8"
+     },
+     "SeriesName": "Open Shorts",
+     "SeriesId": "49cacae157daf706f6924e60b7288db0",
+     "SeasonId": "1c17dbda24cf79cacd0c8011944a5586",
+     "SeasonName": "Series 1",
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "0532e841e1fc928c7ce4fdb66302969e"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video"
+    },
+    {
+     "Name": "Open Shorts S02E01",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "be89a3add5c564ee0b086479e14a8b8b",
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "PremiereDate": "2008-01-01T00:00:00.0000000Z",
+     "ChannelId": null,
+     "RunTimeTicks": 600009980,
+     "ProductionYear": 2008,
+     "IndexNumber": 1,
+     "ParentIndexNumber": 2,
+     "IsFolder": false,
+     "Type": "Episode",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false,
+      "Key": "49cacae1-57da-f706-f692-4e60b7288db0002001",
+      "ItemId": "be89a3add5c564ee0b086479e14a8b8b"
+     },
+     "SeriesName": "Open Shorts",
+     "SeriesId": "49cacae157daf706f6924e60b7288db0",
+     "SeasonId": "47a50ee2b53af40bd5f3efd4d54890a9",
+     "SeasonName": "Series 2",
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "96d4566b86fa5c154e1d5f342a9ac4a9"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video"
+    },
+    {
+     "Name": "Open Shorts S02E02 Butterfly",
+     "ServerId": "2b2e99572c6d4b64934e11cfc0cbf2e5",
+     "Id": "8c466757e84c25e68c26656777928b32",
+     "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+     "PremiereDate": "2008-01-01T00:00:00.0000000Z",
+     "ChannelId": null,
+     "RunTimeTicks": 600009980,
+     "ProductionYear": 2008,
+     "IndexNumber": 2,
+     "ParentIndexNumber": 2,
+     "IsFolder": false,
+     "Type": "Episode",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false,
+      "Key": "8c466757-e84c-25e6-8c26-656777928b32",
+      "ItemId": "8c466757e84c25e68c26656777928b32"
+     },
+     "SeriesName": "Open Shorts",
+     "SeriesId": "49cacae157daf706f6924e60b7288db0",
+     "SeasonId": "47a50ee2b53af40bd5f3efd4d54890a9",
+     "SeasonName": "Series 2",
+     "VideoType": "VideoFile",
+     "ImageTags": {
+      "Primary": "feb37005a8f12ad571d670087cf1977a"
+     },
+     "LocationType": "FileSystem",
+     "MediaType": "Video"
+    }
+   ],
+   "TotalRecordCount": 5,
+   "StartIndex": 0
+  },
+  "quick_start": {
+   "Authenticated": false,
+   "Secret": "5555555555555555555555555555555555555555555555555555555555555555",
+   "Code": "123456",
+   "DeviceId": "recorded-device",
+   "DeviceName": "SmoothCast room",
+   "AppName": "SmoothCast",
+   "AppVersion": "2.8.1553",
+   "DateAdded": "2026-12-31T18:32:32.3969923Z"
+  },
+  "quick_waiting": {
+   "Authenticated": false,
+   "Secret": "5555555555555555555555555555555555555555555555555555555555555555",
+   "Code": "123456",
+   "DeviceId": "recorded-device",
+   "DeviceName": "SmoothCast room",
+   "AppName": "SmoothCast",
+   "AppVersion": "2.8.1553",
+   "DateAdded": "2026-12-31T18:32:32.3969923Z"
+  },
+  "quick_done": {
+   "Authenticated": true,
+   "Secret": "5555555555555555555555555555555555555555555555555555555555555555",
+   "Code": "123456",
+   "DeviceId": "recorded-device",
+   "DeviceName": "SmoothCast room",
+   "AppName": "SmoothCast",
+   "AppVersion": "2.8.1553",
+   "DateAdded": "2026-12-31T18:33:32.4082967Z"
+  }
+ },
+ "emby": {
+  "info": {
+   "ServerName": "vm",
+   "Version": "4.10.3.0",
+   "Id": "26d5c7f84c7f4a2c8b2eb31575a51fe8"
+  },
+  "sign_in": {
+   "User": {
+    "Name": "host",
+    "ServerId": "26d5c7f84c7f4a2c8b2eb31575a51fe8",
+    "Prefix": "H",
+    "DateCreated": "2026-12-31T17:26:29.0976027Z",
+    "Id": "1b9025c16d0840158ec3c6361b72b212",
+    "HasPassword": true,
+    "HasConfiguredPassword": true,
+    "LastLoginDate": "2026-12-31T18:31:23.1345706Z",
+    "LastActivityDate": "2026-12-31T18:31:23.1353295Z"
+   },
+   "AccessToken": "recorded-token-1",
+   "ServerId": "26d5c7f84c7f4a2c8b2eb31575a51fe8"
+  },
+  "everything": {
+   "Items": [
+    {
+     "Name": "Big.Buck.Bunny",
+     "ServerId": "26d5c7f84c7f4a2c8b2eb31575a51fe8",
+     "Id": "6",
+     "RunTimeTicks": 5964616670,
+     "ProductionYear": 2008,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false
+     },
+     "ImageTags": {},
+     "MediaType": "Video"
+    },
+    {
+     "Name": "Colour Bars",
+     "ServerId": "26d5c7f84c7f4a2c8b2eb31575a51fe8",
+     "Id": "5",
+     "RunTimeTicks": 299500000,
+     "ProductionYear": 2020,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false
+     },
+     "ImageTags": {},
+     "MediaType": "Video"
+    },
+    {
+     "Name": "Tears of Steel",
+     "ServerId": "26d5c7f84c7f4a2c8b2eb31575a51fe8",
+     "Id": "8",
+     "RunTimeTicks": 7341670000,
+     "ProductionYear": 2012,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false
+     },
+     "ImageTags": {},
+     "MediaType": "Video"
+    }
+   ],
+   "TotalRecordCount": 0
+  },
+  "search": {
+   "Items": [
+    {
+     "Name": "Tears of Steel",
+     "ServerId": "26d5c7f84c7f4a2c8b2eb31575a51fe8",
+     "Id": "8",
+     "RunTimeTicks": 7341670000,
+     "ProductionYear": 2012,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false
+     },
+     "ImageTags": {},
+     "MediaType": "Video"
+    }
+   ],
+   "TotalRecordCount": 0
+  },
+  "latest": {
+   "Items": [
+    {
+     "Name": "Tears of Steel",
+     "ServerId": "26d5c7f84c7f4a2c8b2eb31575a51fe8",
+     "Id": "8",
+     "RunTimeTicks": 7341670000,
+     "ProductionYear": 2012,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false
+     },
+     "ImageTags": {},
+     "MediaType": "Video"
+    },
+    {
+     "Name": "Colour Bars",
+     "ServerId": "26d5c7f84c7f4a2c8b2eb31575a51fe8",
+     "Id": "5",
+     "RunTimeTicks": 299500000,
+     "ProductionYear": 2020,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false
+     },
+     "ImageTags": {},
+     "MediaType": "Video"
+    },
+    {
+     "Name": "Big.Buck.Bunny",
+     "ServerId": "26d5c7f84c7f4a2c8b2eb31575a51fe8",
+     "Id": "6",
+     "RunTimeTicks": 5964616670,
+     "ProductionYear": 2008,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false
+     },
+     "ImageTags": {},
+     "MediaType": "Video"
+    }
+   ],
+   "TotalRecordCount": 0
+  },
+  "unfinished": {
+   "Items": [],
+   "TotalRecordCount": 0
+  },
+  "sessions_idle": [
+   {
+    "PlayState": {
+     "CanSeek": false,
+     "IsPaused": false,
+     "IsMuted": false,
+     "RepeatMode": "RepeatNone",
+     "SleepTimerMode": "None",
+     "SubtitleOffset": 0,
+     "Shuffle": false,
+     "PlaybackRate": 1
+    },
+    "AdditionalUsers": [],
+    "RemoteEndPoint": "192.0.2.5",
+    "Protocol": "HTTP/1.1",
+    "PlayableMediaTypes": [
+     "Audio",
+     "Video"
+    ],
+    "PlaylistIndex": 0,
+    "PlaylistLength": 0,
+    "Id": "1a9ee27c27bd123021dacd145a6a5584",
+    "ServerId": "26d5c7f84c7f4a2c8b2eb31575a51fe8",
+    "UserId": "1b9025c16d0840158ec3c6361b72b212",
+    "UserName": "host",
+    "Client": "Emby Web",
+    "LastActivityDate": "2026-12-31T18:31:02.6017184Z",
+    "DeviceName": "Chromium Linux",
+    "InternalDeviceId": 3,
+    "DeviceId": "recorded-device",
+    "ApplicationVersion": "4.10.3.0",
+    "SupportsRemoteControl": true
+   }
+  ],
+  "film": {
+   "Items": [
+    {
+     "Name": "Tears of Steel",
+     "ServerId": "26d5c7f84c7f4a2c8b2eb31575a51fe8",
+     "Id": "8",
+     "RunTimeTicks": 7341670000,
+     "ProductionYear": 2012,
+     "IsFolder": false,
+     "Type": "Movie",
+     "UserData": {
+      "PlaybackPositionTicks": 0,
+      "PlayCount": 0,
+      "IsFavorite": false,
+      "Played": false
+     },
+     "ImageTags": {},
+     "MediaType": "Video",
+     "MediaSources": [
+      {
+       "Id": "mediasource_8",
+       "Container": "mov",
+       "Size": 372178639,
+       "Protocol": "File",
+       "RunTimeTicks": 7341670000,
+       "MediaStreams": [
+        {
+         "Index": 0,
+         "Type": "Video",
+         "Codec": "h264",
+         "Language": "eng",
+         "DisplayTitle": "720p H264",
+         "IsDefault": true,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": false,
+         "IsTextSubtitleStream": false
+        },
+        {
+         "Index": 1,
+         "Type": "Audio",
+         "Codec": "mp3",
+         "Language": "eng",
+         "DisplayTitle": "English MP3 stereo (Default)",
+         "IsDefault": true,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": false,
+         "IsTextSubtitleStream": false
+        },
+        {
+         "Index": 2,
+         "Type": "Subtitle",
+         "Codec": "srt",
+         "Language": "de",
+         "DisplayTitle": "German (SRT)",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 3,
+         "Type": "Subtitle",
+         "Codec": "srt",
+         "Language": "en",
+         "DisplayTitle": "English (SRT)",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 4,
+         "Type": "Subtitle",
+         "Codec": "srt",
+         "Language": "es",
+         "DisplayTitle": "Spanish (SRT)",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 5,
+         "Type": "Subtitle",
+         "Codec": "srt",
+         "Language": "fr",
+         "DisplayTitle": "French (SRT)",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        },
+        {
+         "Index": 6,
+         "Type": "Subtitle",
+         "Codec": "srt",
+         "Language": "he",
+         "DisplayTitle": "Hebrew (SRT)",
+         "IsDefault": false,
+         "IsForced": false,
+         "IsHearingImpaired": false,
+         "IsExternal": true,
+         "IsTextSubtitleStream": true
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "TotalRecordCount": 0
+  },
+  "sessions_playing": [
+   {
+    "PlayState": {
+     "PositionTicks": 3031777087,
+     "CanSeek": true,
+     "IsPaused": false,
+     "IsMuted": false,
+     "VolumeLevel": 100,
+     "AudioStreamIndex": 1,
+     "SubtitleStreamIndex": -1,
+     "MediaSourceId": "mediasource_8",
+     "PlayMethod": "DirectStream",
+     "RepeatMode": "RepeatNone",
+     "SleepTimerMode": "None",
+     "SubtitleOffset": 0,
+     "Shuffle": false,
+     "PlaybackRate": 1
+    },
+    "AdditionalUsers": [],
+    "RemoteEndPoint": "192.0.2.5",
+    "Protocol": "HTTP/1.1",
+    "PlayableMediaTypes": [
+     "Audio",
+     "Video"
+    ],
+    "PlaylistIndex": 0,
+    "PlaylistLength": 1,
+    "Id": "1a9ee27c27bd123021dacd145a6a5584",
+    "ServerId": "26d5c7f84c7f4a2c8b2eb31575a51fe8",
+    "UserId": "1b9025c16d0840158ec3c6361b72b212",
+    "UserName": "host",
+    "Client": "Emby Web",
+    "LastActivityDate": "2026-12-31T18:31:27.6077418Z",
+    "DeviceName": "Chromium Linux",
+    "NowPlayingItem": {
+     "Name": "Tears of Steel",
+     "ServerId": "26d5c7f84c7f4a2c8b2eb31575a51fe8",
+     "Id": "8",
+     "DateCreated": "2026-12-31T17:26:28.0000000Z",
+     "DateModified": "2026-12-31T17:26:28.0000000Z",
+     "PresentationUniqueKey": "bd12643d56a498e1a209a1916ec4ce30",
+     "Container": "mov",
+     "Taglines": [],
+     "Genres": [],
+     "RunTimeTicks": 7341670000,
+     "Size": 372178639,
+     "FileName": "Tears of Steel (2012).mov",
+     "Bitrate": 4055520,
+     "ProductionYear": 2012,
+     "ProviderIds": {},
+     "IsFolder": false,
+     "ParentId": "7",
+     "Type": "Movie",
+     "Studios": [],
+     "GenreItems": [],
+     "ImageTags": {},
+     "BackdropImageTags": [],
+     "MediaType": "Video",
+     "MimeType": "video/quicktime",
+     "Width": 1280,
+     "Height": 534
+    },
+    "InternalDeviceId": 3,
+    "DeviceId": "recorded-device",
+    "ApplicationVersion": "4.10.3.0",
+    "SupportsRemoteControl": true
+   }
+  ],
+  "sessions_paused": [
+   {
+    "PlayState": {
+     "PositionTicks": 3073971399,
+     "CanSeek": true,
+     "IsPaused": true,
+     "IsMuted": false,
+     "VolumeLevel": 100,
+     "AudioStreamIndex": 1,
+     "SubtitleStreamIndex": -1,
+     "MediaSourceId": "mediasource_8",
+     "PlayMethod": "DirectStream",
+     "RepeatMode": "RepeatNone",
+     "SleepTimerMode": "None",
+     "SubtitleOffset": 0,
+     "Shuffle": false,
+     "PlaybackRate": 1
+    },
+    "AdditionalUsers": [],
+    "RemoteEndPoint": "192.0.2.5",
+    "Protocol": "HTTP/1.1",
+    "PlayableMediaTypes": [
+     "Audio",
+     "Video"
+    ],
+    "PlaylistIndex": 0,
+    "PlaylistLength": 1,
+    "Id": "1a9ee27c27bd123021dacd145a6a5584",
+    "ServerId": "26d5c7f84c7f4a2c8b2eb31575a51fe8",
+    "UserId": "1b9025c16d0840158ec3c6361b72b212",
+    "UserName": "host",
+    "Client": "Emby Web",
+    "LastActivityDate": "2026-12-31T18:31:31.2378587Z",
+    "DeviceName": "Chromium Linux",
+    "NowPlayingItem": {
+     "Name": "Tears of Steel",
+     "ServerId": "26d5c7f84c7f4a2c8b2eb31575a51fe8",
+     "Id": "8",
+     "DateCreated": "2026-12-31T17:26:28.0000000Z",
+     "DateModified": "2026-12-31T17:26:28.0000000Z",
+     "PresentationUniqueKey": "bd12643d56a498e1a209a1916ec4ce30",
+     "Container": "mov",
+     "Taglines": [],
+     "Genres": [],
+     "RunTimeTicks": 7341670000,
+     "Size": 372178639,
+     "FileName": "Tears of Steel (2012).mov",
+     "Bitrate": 4055520,
+     "ProductionYear": 2012,
+     "ProviderIds": {},
+     "IsFolder": false,
+     "ParentId": "7",
+     "Type": "Movie",
+     "Studios": [],
+     "GenreItems": [],
+     "ImageTags": {},
+     "BackdropImageTags": [],
+     "MediaType": "Video",
+     "MimeType": "video/quicktime",
+     "Width": 1280,
+     "Height": 534
+    },
+    "InternalDeviceId": 3,
+    "DeviceId": "recorded-device",
+    "ApplicationVersion": "4.10.3.0",
+    "SupportsRemoteControl": true
+   }
+  ]
+ },
+ "plex": {
+  "identity": {
+   "MediaContainer": {
+    "size": 0,
+    "claimed": false,
+    "machineIdentifier": "c1c5a998328a4d1eebf4b0f02d5eb48e9c974bd5",
+    "version": "1.43.6.11212-fa660d0cd",
+    "apiVersion": "1.2.5"
+   }
+  },
+  "root": {
+   "MediaContainer": {
+    "size": 25,
+    "friendlyName": "Home films",
+    "machineIdentifier": "c1c5a998328a4d1eebf4b0f02d5eb48e9c974bd5",
+    "version": "1.43.6.11212-fa660d0cd",
+    "apiVersion": "1.2.5"
+   }
+  },
+  "sections": {
+   "MediaContainer": {
+    "size": 2,
+    "title1": "Plex Library",
+    "Directory": [
+     {
+      "key": "1",
+      "type": "movie",
+      "title": "Movies"
+     },
+     {
+      "key": "2",
+      "type": "show",
+      "title": "Shows"
+     }
+    ]
+   }
+  },
+  "everything": {
+   "MediaContainer": {
+    "size": 9,
+    "totalSize": 9,
+    "offset": 0,
+    "identifier": "com.plexapp.plugins.library",
+    "Metadata": [
+     {
+      "ratingKey": "1",
+      "key": "/library/metadata/1",
+      "type": "movie",
+      "title": "Amélie Près",
+      "year": 2001,
+      "thumb": "/library/metadata/1/thumb/1798748497",
+      "duration": 330023,
+      "viewOffset": 300000,
+      "addedAt": 1798737879
+     },
+     {
+      "ratingKey": "2",
+      "key": "/library/metadata/2",
+      "type": "movie",
+      "title": "Big Buck Bunny",
+      "year": 2008,
+      "thumb": "/library/metadata/2/thumb/1798748497",
+      "duration": 596462,
+      "addedAt": 1798737835
+     },
+     {
+      "ratingKey": "4",
+      "key": "/library/metadata/4",
+      "type": "movie",
+      "title": "Colour Bars",
+      "year": 2020,
+      "thumb": "/library/metadata/4/thumb/1798748498",
+      "duration": 29950,
+      "addedAt": 1798737835
+     },
+     {
+      "ratingKey": "3",
+      "key": "/library/metadata/3",
+      "type": "movie",
+      "title": "Colour Bars AV1",
+      "year": 2021,
+      "thumb": "/library/metadata/3/thumb/1798748498",
+      "duration": 29950,
+      "addedAt": 1798737835
+     },
+     {
+      "ratingKey": "5",
+      "key": "/library/metadata/5",
+      "type": "movie",
+      "title": "Sample Film",
+      "year": 2015,
+      "thumb": "/library/metadata/5/thumb/1798748498",
+      "duration": 400000,
+      "addedAt": 1798737849
+     },
+     {
+      "ratingKey": "6",
+      "key": "/library/metadata/6",
+      "type": "movie",
+      "title": "Sample Film",
+      "year": 2015,
+      "thumb": "/library/metadata/6/thumb/1798748498",
+      "duration": 400023,
+      "addedAt": 1798737844
+     },
+     {
+      "ratingKey": "7",
+      "key": "/library/metadata/7",
+      "type": "movie",
+      "title": "Sintel",
+      "year": 2010,
+      "thumb": "/library/metadata/7/thumb/1798754236",
+      "duration": 888032,
+      "addedAt": 1798737835
+     },
+     {
+      "ratingKey": "8",
+      "key": "/library/metadata/8",
+      "type": "movie",
+      "title": "Tears of Steel",
+      "year": 2012,
+      "thumb": "/library/metadata/8/thumb/1798754328",
+      "duration": 734167,
+      "addedAt": 1798737836
+     },
+     {
+      "ratingKey": "9",
+      "key": "/library/metadata/9/children",
+      "type": "show",
+      "title": "Test Show",
+      "index": 1,
+      "addedAt": 1798754208,
+      "leafCount": 3,
+      "viewedLeafCount": 0
+     }
+    ]
+   }
+  },
+  "latest": {
+   "MediaContainer": {
+    "size": 8,
+    "totalSize": 8,
+    "offset": 0,
+    "identifier": "com.plexapp.plugins.library",
+    "Metadata": [
+     {
+      "ratingKey": "1",
+      "key": "/library/metadata/1",
+      "type": "movie",
+      "title": "Amélie Près",
+      "year": 2001,
+      "thumb": "/library/metadata/1/thumb/1798748497",
+      "duration": 330023,
+      "viewOffset": 300000,
+      "addedAt": 1798737879
+     },
+     {
+      "ratingKey": "5",
+      "key": "/library/metadata/5",
+      "type": "movie",
+      "title": "Sample Film",
+      "year": 2015,
+      "thumb": "/library/metadata/5/thumb/1798748498",
+      "duration": 400000,
+      "addedAt": 1798737849
+     },
+     {
+      "ratingKey": "6",
+      "key": "/library/metadata/6",
+      "type": "movie",
+      "title": "Sample Film",
+      "year": 2015,
+      "thumb": "/library/metadata/6/thumb/1798748498",
+      "duration": 400023,
+      "addedAt": 1798737844
+     },
+     {
+      "ratingKey": "8",
+      "key": "/library/metadata/8",
+      "type": "movie",
+      "title": "Tears of Steel",
+      "year": 2012,
+      "thumb": "/library/metadata/8/thumb/1798754328",
+      "duration": 734167,
+      "addedAt": 1798737836
+     },
+     {
+      "ratingKey": "2",
+      "key": "/library/metadata/2",
+      "type": "movie",
+      "title": "Big Buck Bunny",
+      "year": 2008,
+      "thumb": "/library/metadata/2/thumb/1798748497",
+      "duration": 596462,
+      "addedAt": 1798737835
+     },
+     {
+      "ratingKey": "4",
+      "key": "/library/metadata/4",
+      "type": "movie",
+      "title": "Colour Bars",
+      "year": 2020,
+      "thumb": "/library/metadata/4/thumb/1798748498",
+      "duration": 29950,
+      "addedAt": 1798737835
+     },
+     {
+      "ratingKey": "3",
+      "key": "/library/metadata/3",
+      "type": "movie",
+      "title": "Colour Bars AV1",
+      "year": 2021,
+      "thumb": "/library/metadata/3/thumb/1798748498",
+      "duration": 29950,
+      "addedAt": 1798737835
+     },
+     {
+      "ratingKey": "7",
+      "key": "/library/metadata/7",
+      "type": "movie",
+      "title": "Sintel",
+      "year": 2010,
+      "thumb": "/library/metadata/7/thumb/1798754236",
+      "duration": 888032,
+      "addedAt": 1798737835
+     }
+    ]
+   }
+  },
+  "unfinished": {
+   "MediaContainer": {
+    "size": 2,
+    "totalSize": 2,
+    "offset": 0,
+    "identifier": "com.plexapp.plugins.library",
+    "Metadata": [
+     {
+      "ratingKey": "11",
+      "key": "/library/metadata/11",
+      "type": "episode",
+      "title": "Episode 1",
+      "grandparentTitle": "Test Show",
+      "parentTitle": "Season 1",
+      "grandparentRatingKey": "9",
+      "index": 1,
+      "parentIndex": 1,
+      "thumb": "/library/metadata/11/thumb/1798754210",
+      "duration": 90023,
+      "viewOffset": 70000,
+      "addedAt": 1798754115
+     },
+     {
+      "ratingKey": "1",
+      "key": "/library/metadata/1",
+      "type": "movie",
+      "title": "Amélie Près",
+      "year": 2001,
+      "thumb": "/library/metadata/1/thumb/1798748497",
+      "duration": 330023,
+      "viewOffset": 300000,
+      "addedAt": 1798737879
+     }
+    ]
+   }
+  },
+  "episodes": {
+   "MediaContainer": {
+    "size": 3,
+    "totalSize": 3,
+    "offset": 0,
+    "identifier": "com.plexapp.plugins.library",
+    "title1": "Shows",
+    "Metadata": [
+     {
+      "ratingKey": "11",
+      "key": "/library/metadata/11",
+      "type": "episode",
+      "title": "Episode 1",
+      "grandparentTitle": "Test Show",
+      "parentTitle": "Season 1",
+      "grandparentRatingKey": "9",
+      "index": 1,
+      "parentIndex": 1,
+      "thumb": "/library/metadata/11/thumb/1798754210",
+      "duration": 90023,
+      "addedAt": 1798754115
+     },
+     {
+      "ratingKey": "12",
+      "key": "/library/metadata/12",
+      "type": "episode",
+      "title": "Episode 2",
+      "grandparentTitle": "Test Show",
+      "parentTitle": "Season 1",
+      "grandparentRatingKey": "9",
+      "index": 2,
+      "parentIndex": 1,
+      "thumb": "/library/metadata/12/thumb/1798754210",
+      "duration": 90023,
+      "addedAt": 1798754122
+     },
+     {
+      "ratingKey": "13",
+      "key": "/library/metadata/13",
+      "type": "episode",
+      "title": "Episode 3",
+      "grandparentTitle": "Test Show",
+      "parentTitle": "Season 1",
+      "grandparentRatingKey": "9",
+      "index": 3,
+      "parentIndex": 1,
+      "thumb": "/library/metadata/13/thumb/1798754210",
+      "duration": 90023,
+      "addedAt": 1798754127
+     }
+    ]
+   }
+  },
+  "search": {
+   "MediaContainer": {
+    "size": 1,
+    "SearchResult": [
+     {
+      "score": 0.33,
+      "Metadata": {
+       "ratingKey": "8",
+       "key": "/library/metadata/8",
+       "type": "movie",
+       "title": "Tears of Steel",
+       "year": 2012,
+       "thumb": "/library/metadata/8/thumb/1798754328",
+       "duration": 734167,
+       "addedAt": 1798737836
+      }
+     }
+    ]
+   }
+  },
+  "film": {
+   "MediaContainer": {
+    "size": 1,
+    "identifier": "com.plexapp.plugins.library",
+    "Metadata": [
+     {
+      "ratingKey": "8",
+      "key": "/library/metadata/8",
+      "type": "movie",
+      "title": "Tears of Steel",
+      "year": 2012,
+      "thumb": "/library/metadata/8/thumb/1798754328",
+      "duration": 734167,
+      "addedAt": 1798737836,
+      "Media": [
+       {
+        "id": 8,
+        "duration": 734167,
+        "bitrate": 4056,
+        "width": 1280,
+        "height": 534,
+        "aspectRatio": 2.35,
+        "audioChannels": 2,
+        "audioCodec": "mp3",
+        "videoCodec": "h264",
+        "videoResolution": "720",
+        "container": "mov",
+        "videoFrameRate": "24p",
+        "optimizedForStreaming": 0,
+        "has64bitOffsets": false,
+        "videoProfile": "main",
+        "Part": [
+         {
+          "id": 8,
+          "key": "/library/parts/8/1798737836/file.mov",
+          "duration": 734167,
+          "file": "/media/Movies/Tears of Steel (2012)/Tears of Steel (2012).mov",
+          "size": 372178639,
+          "container": "mov",
+          "has64bitOffsets": false,
+          "optimizedForStreaming": false,
+          "videoProfile": "main",
+          "Stream": [
+           {
+            "id": 30,
+            "streamType": 1,
+            "default": true,
+            "codec": "h264",
+            "index": 0,
+            "bitrate": 3857,
+            "language": "English",
+            "languageTag": "en",
+            "languageCode": "eng",
+            "codedHeight": 544,
+            "codedWidth": 1280,
+            "frameRate": 24.0,
+            "hasScalingMatrix": false,
+            "height": 534,
+            "level": 31,
+            "profile": "main",
+            "refFrames": 1,
+            "scanType": "progressive",
+            "streamIdentifier": "1",
+            "width": 1280,
+            "displayTitle": "720p (H.264)",
+            "extendedDisplayTitle": "720p (H.264)"
+           },
+           {
+            "id": 31,
+            "streamType": 2,
+            "selected": true,
+            "default": true,
+            "codec": "mp3",
+            "index": 1,
+            "channels": 2,
+            "bitrate": 192,
+            "language": "English",
+            "languageTag": "en",
+            "languageCode": "eng",
+            "samplingRate": 44100,
+            "streamIdentifier": "2",
+            "displayTitle": "English (MP3 Stereo)",
+            "extendedDisplayTitle": "English (MP3 Stereo)"
+           },
+           {
+            "id": 28,
+            "key": "/library/streams/28",
+            "streamType": 3,
+            "file": "/media/Movies/Tears of Steel (2012)/Tears of Steel (2012).de.srt",
+            "codec": "srt",
+            "language": "Deutsch",
+            "languageTag": "de",
+            "languageCode": "deu",
+            "format": "srt",
+            "displayTitle": "Deutsch (SRT External)",
+            "extendedDisplayTitle": "Deutsch (SRT External)"
+           },
+           {
+            "id": 27,
+            "key": "/library/streams/27",
+            "streamType": 3,
+            "file": "/media/Movies/Tears of Steel (2012)/Tears of Steel (2012).en.srt",
+            "codec": "srt",
+            "language": "English",
+            "languageTag": "en",
+            "languageCode": "eng",
+            "format": "srt",
+            "displayTitle": "English (SRT External)",
+            "extendedDisplayTitle": "English (SRT External)"
+           },
+           {
+            "id": 26,
+            "key": "/library/streams/26",
+            "streamType": 3,
+            "file": "/media/Movies/Tears of Steel (2012)/Tears of Steel (2012).es.srt",
+            "codec": "srt",
+            "language": "Español",
+            "languageTag": "es",
+            "languageCode": "spa",
+            "format": "srt",
+            "displayTitle": "Español (SRT External)",
+            "extendedDisplayTitle": "Español (SRT External)"
+           },
+           {
+            "id": 29,
+            "key": "/library/streams/29",
+            "streamType": 3,
+            "file": "/media/Movies/Tears of Steel (2012)/Tears of Steel (2012).fr.srt",
+            "codec": "srt",
+            "language": "Français",
+            "languageTag": "fr",
+            "languageCode": "fra",
+            "format": "srt",
+            "displayTitle": "Français (SRT External)",
+            "extendedDisplayTitle": "Français (SRT External)"
+           },
+           {
+            "id": 25,
+            "key": "/library/streams/25",
+            "streamType": 3,
+            "file": "/media/Movies/Tears of Steel (2012)/Tears of Steel (2012).he.srt",
+            "codec": "srt",
+            "language": "עברית",
+            "languageTag": "he",
+            "languageCode": "heb",
+            "format": "srt",
+            "displayTitle": "עברית (SRT External)",
+            "extendedDisplayTitle": "עברית (SRT External)"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
+ }
+}

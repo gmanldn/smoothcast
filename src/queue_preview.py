@@ -13,6 +13,7 @@ import pathlib
 import media_probe_runner
 import playback_state
 import queue_metadata
+import server_films
 import settings
 import streamer
 
@@ -95,6 +96,8 @@ class QueuePreviewController:
                                    w.queue_durations.get(path, 0.0), 0.0)
 
         def work():
+            if reason := server_films.refusal(path, where="This window"):
+                raise OSError(reason)
             return path, media_probe_runner.in_background(streamer.ffprobe, pathlib.Path(path))
 
         def done(result):

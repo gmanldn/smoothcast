@@ -4,6 +4,8 @@ from __future__ import annotations
 import portal_local_preview_http
 import portal_media
 import portal_screens
+import portal_server_films
+import server_films
 
 STREAM_TIMEOUT = 60.0
 _REST = 4.0                 # seconds between two tries to go on with a film whose converter died
@@ -30,7 +32,9 @@ def prepare_stream(handler) -> None:
     handler.close_connection = True
 
 
-def _length(path: str) -> float:
+def _length(handler, path: str) -> float:
+    if server_films.parts(path) is not None:
+        return portal_media.of_server(handler, path, "length")
     import media_index  # first use: keep it off the start-up import path
     try:
         found = media_index.run_probe(path)
@@ -64,8 +68,15 @@ def send(handler, item: str, info: dict, query: dict, local: bool, head: bool) -
             mime = "video/mp4" if kind == "video" else "audio/mp4"
             screens, viewer = handler.server.screens, handler.server._session_key(handler._cookie_token() or "")
             conversion = None if head else screens.converting(viewer, item)
-            if portal_media.serve_transcode(handler, path, kind, start, mime, write_headers=write_headers, head=head):
-                screens.broke(conversion, _REST, _length(path))    # the viewer's connection closes only after this
+            try:
+                broke = portal_media.serve_transcode(handler, path, kind, start, mime, write_headers=write_headers, head=head)
+            except portal_media.MediaError:
+                if portal_media.of_server(handler, path, "away"):       # it did not even begin
+                    screens.broke(conversion, portal_server_films.rest())
+                raise
+            if broke:
+                rest = portal_server_films.rest() if broke == "lost" else _REST
+                screens.broke(conversion, rest, _length(handler, path))    # the viewer's connection closes only after this
             return
         mime = portal_screens.direct_mime(suffix)
         if not mime:
