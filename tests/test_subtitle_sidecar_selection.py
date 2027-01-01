@@ -1,7 +1,6 @@
 """Automatic sidecar choice: full before forced, flags are not languages, Subs folders."""
 from __future__ import annotations
 
-from contextlib import contextmanager
 import os
 from pathlib import Path
 import sys
@@ -199,17 +198,33 @@ def test_incomplete_parent_scan_never_guesses_loose_sidecar_ownership(tmp_path, 
     _put(tmp_path / "Subs", "2_English.srt")
     original = os.scandir
 
-    @contextmanager
-    def ordered(folder):
-        with original(folder) as entries:
+    class Ordered:
+        """Like the real os.scandir result: it can be read directly, used in ``with``, and closed."""
+
+        def __init__(self, folder):
+            self._scan = original(folder)
+            self._entries = self._scan
             if Path(folder) == tmp_path:
                 # See the Subs directory and first film, but not the second film.
                 rank = {"Subs": 0, "Film.mkv": 1, "Other.mkv": 2}
-                yield iter(sorted(entries, key=lambda e: rank.get(e.name, 3)))
-            else:
-                yield entries
+                self._entries = iter(sorted(self._scan, key=lambda e: rank.get(e.name, 3)))
 
-    monkeypatch.setattr(os, "scandir", ordered)
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            return next(self._entries)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            self.close()
+
+        def close(self):
+            self._scan.close()
+
+    monkeypatch.setattr(os, "scandir", Ordered)
     monkeypatch.setattr(subtitle_search, "MAX_ENTRIES", 2)
     assert _pick(film, ["en"]) is None
     assert tv_apps_media.sidecars(film) == []
