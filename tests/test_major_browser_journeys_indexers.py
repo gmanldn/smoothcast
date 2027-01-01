@@ -238,11 +238,11 @@ def test_the_prowlarr_on_this_computer_connects_by_itself_and_stays_removed(prow
             page.locator("#prowlarrRemove").click()
             assert page.locator("#prowlarrRemove").inner_text() == "Press again to remove"
             page.locator("#prowlarrRemove").click()
-            _here(page, "you removed it here")
+            _here(page, "does not use the Prowlarr on this computer")
             asked = len(fake.seen)
             page.reload()
             _open(page)
-            _here(page, "you removed it here")
+            _here(page, "does not use the Prowlarr on this computer")
             assert len(fake.seen) == asked and indexers.Registry().read() == []
             assert actions.all_inner_texts() == ["Connect"]
             page.locator("#prowlarrConnect").click()

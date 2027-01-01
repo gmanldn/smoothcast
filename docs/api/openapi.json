@@ -452,7 +452,8 @@
                   "categories",
                   "remove",
                   "find",
-                  "connect"
+                  "connect",
+                  "ignore"
                 ],
                 "type": "string"
               },

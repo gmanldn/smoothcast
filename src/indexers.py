@@ -647,8 +647,11 @@ def _free_name(entries: list[Indexer]) -> str:
     return next(name for n in range(1, MAX_INDEXERS + 2) if (name := "Prowlarr" if n == 1 else f"Prowlarr {n}") not in taken)
 
 
-def _saved(body: dict, registry: Registry) -> dict:
-    """"Test and save": nothing is kept unless it answered and has something to search."""
+def _saved(body: dict, registry: Registry, commit=None) -> dict:
+    """"Test and save": nothing is kept unless it answered and has something to search.
+
+    ``commit`` sees the entry in the same step that saves it, and may refuse with ``ValueError`` (#10779).
+    """
     kind, only = body.get("kind"), None
     if kind not in ("prowlarr", "other"):
         raise ValueError("Choose Prowlarr or another app.")
@@ -693,6 +696,8 @@ def _saved(body: dict, registry: Registry) -> dict:
             raise ValueError(f"Remove a connection first: {MAX_INDEXERS} is the most you can have.")
         entry = Indexer(new, kind, name, address, typed, before.on if before else True,
                         _merge(found, before, only, MAX_SITES - _in_use(current, new)), before.categories if before else ())
+        if commit is not None:
+            commit(entry)
         kept.append(entry)
         return [entry if one.id == new else one for one in current] if before else [*current, entry]
 
@@ -754,7 +759,7 @@ def _tested(entry: Indexer, registry: Registry) -> dict:
     return {"ok": True, "id": entry.id, "message": said}
 
 
-def change(body: object, registry: Registry | None = None) -> dict | None:
+def change(body: object, registry: Registry | None = None, commit=None) -> dict | None:
     """Apply one host action. Returns a test result for ``save`` and ``test``. The page's own door is ``prowlarr_local.change``."""
     registry = registry or Registry()
     body = body if isinstance(body, dict) else {}
@@ -762,7 +767,7 @@ def change(body: object, registry: Registry | None = None) -> dict | None:
     if not isinstance(action, str) or action not in _ACTIONS or not set(body) <= _ACTIONS[action] | {"action"}:
         raise ValueError("Choose to save, test, switch or remove a connection.")
     if action == "save":
-        return _saved(body, registry)
+        return _saved(body, registry, commit)
     entry = _find(registry.read(), body.get("id"))
     if action == "test":
         return _tested(entry, registry)

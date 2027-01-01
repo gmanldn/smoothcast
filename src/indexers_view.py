@@ -27,6 +27,7 @@ SECTION_HTML = """
 <a id="prowlarrLink" target="_blank" rel="noopener noreferrer" hidden></a>
 <button id="prowlarrConnect" type="button" hidden title="Why use it: search with the Prowlarr on this computer again."></button>
 <button id="prowlarrCheck" type="button" class="secondary" data-entry-skip hidden title="Why use it: look for Prowlarr on this computer again, now.">Check again</button>
+<button id="prowlarrIgnore" type="button" class="secondary" data-entry-skip hidden title="Why use it: stop looking for Prowlarr on this computer, and put this notice away.">Do not use it</button>
 <button id="prowlarrOff" type="button" class="secondary" data-entry-skip hidden title="Why use it: stop searching with it. It stays off until you turn it on.">Turn off</button>
 <button id="prowlarrRemove" type="button" class="secondary" data-entry-skip hidden title="Why use it: forget it and delete its key from SmoothCast. It is not connected again unless you ask.">Remove</button>
 </div>
@@ -167,7 +168,7 @@ function paintIndexers(data){
 function paintProwlarrHere(data){
   // One state and one next step for the Prowlarr on this computer. Its words come from the computer.
   const local=data.local||{},using=Number(data.in_use)||0,elsewhere=!local.id&&data.indexers.length>0;
-  const quiet=elsewhere&&["","missing","removed"].includes(local.state||""),line=$("indexerState");
+  const quiet=elsewhere&&["","missing"].includes(local.state||""),line=$("indexerState");
   let text=local.text||"Looking for Prowlarr on this computer…",step=local.step||"",tone=local.tone||"idle";
   if(data.problem){text=data.problem;step="";tone="bad"}
   else if(quiet){
@@ -177,13 +178,15 @@ function paintProwlarrHere(data){
   if(line.textContent!==text)line.textContent=text;
   line.dataset.tone=tone;
   if($("prowlarrStep").textContent!==step)$("prowlarrStep").textContent=step;
-  const state=data.problem||quiet?"":local.state||"",on=state==="connected";
+  const state=data.problem||quiet?"":local.state||"",on=!!state&&local.on===true;
   $("prowlarrKeyForm").hidden=state!=="key";
   $("prowlarrOff").hidden=!on;$("prowlarrRemove").hidden=!state||!local.id;
+  // With nothing connected, a notice the host does not want can be sent away.
+  $("prowlarrIgnore").hidden=!!local.id||!["key","sites","address","found","stopped","trouble"].includes(state);
   $("prowlarrRemove").textContent=local.id&&indexerRemoving===local.id?"Press again to remove":"Remove";
-  $("prowlarrConnect").hidden=!["off","removed"].includes(state);
+  $("prowlarrConnect").hidden=!["off","removed","found","moved"].includes(state);
   $("prowlarrConnect").textContent=state==="off"?"Turn on":"Connect";
-  $("prowlarrCheck").hidden=!["key","sites","stopped","trouble","missing"].includes(state)&&!(on&&tone==="bad");
+  $("prowlarrCheck").hidden=!["key","sites","address","stopped","trouble","missing"].includes(state)&&!(on&&tone==="bad");
   // Both addresses come with this host-only reply. Only a web address is ever followed.
   const link=$("prowlarrLink"),to=state&&(local.get||local.open)||"";
   link.hidden=!/^https?:/.test(to);
@@ -254,6 +257,7 @@ $("prowlarrConnect").addEventListener("click",()=>changeIndexer({action:"connect
 $("prowlarrKeyForm").addEventListener("submit",event=>{
   event.preventDefault();const box=$("prowlarrKey"),key=box.value;box.value="";changeIndexer({action:"connect",key},"");
 });
+$("prowlarrIgnore").addEventListener("click",()=>changeIndexer({action:"ignore"},"SmoothCast will not use it unless you press Connect."));
 $("prowlarrOff").addEventListener("click",()=>{const one=indexerShown?.local?.id;if(one)changeIndexer({action:"switch",id:one,on:false},"Prowlarr is off. It stays off until you turn it on.")});
 $("prowlarrRemove").addEventListener("click",()=>{
   const one=indexerShown?.local?.id;if(!one)return;

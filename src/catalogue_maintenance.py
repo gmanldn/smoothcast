@@ -2,7 +2,7 @@
 from typing import Callable
 
 POLL_SECONDS = 300
-PROWLARR_POLLS = 3   # every 15 minutes
+PROWLARR_POLLS = 3   # every 15 minutes, or at every poll while it is not running
 
 
 def run(scope, current_provider: Callable, report: Callable):
@@ -24,10 +24,10 @@ def run(scope, current_provider: Callable, report: Callable):
                     maintain(active)
                 except Exception as exc:  # noqa: BLE001 - retry on the next maintenance tick
                     report("Catalogue maintenance failed: " + type(exc).__name__)
-        if polls % PROWLARR_POLLS == 0 and not scope.cancelled and getattr(provider, "kinds", ()):
+        if not scope.cancelled and getattr(provider, "kinds", ()):
             try:
                 import prowlarr_local
-                prowlarr_local.tick()
+                prowlarr_local.tick(polls % PROWLARR_POLLS == 0)
             except Exception as exc:  # noqa: BLE001 - optional; Settings looks again, and the text could hold a key
                 report("Looking for Prowlarr failed: " + type(exc).__name__)
         polls += 1

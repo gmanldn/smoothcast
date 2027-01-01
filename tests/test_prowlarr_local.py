@@ -6,11 +6,14 @@ import json
 import logging
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import threading
 
 import pytest
 
 import catalogue_maintenance
+import file_owner
 import indexers as ix
 import prowlarr_local as pl
 import torznab
@@ -21,11 +24,11 @@ OTHER_KEY = "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
 LOGIN = b"<html><head><title>Login - Prowlarr</title></head></html>"
 
 
-def write(folder: Path, port, key=KEY, base="", *, head="", extra=""):
+def write(folder: Path, port, key=KEY, base="", *, head="", extra="", bind="*"):
     """A config.xml as Prowlarr writes it: one flat ``Config`` with an element for each setting."""
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "config.xml").write_text(
-        f"{head}<Config>\n  <BindAddress>*</BindAddress>\n  <Port>{port}</Port>\n  <SslPort>6969</SslPort>\n"
+        f"{head}<Config>\n  <BindAddress>{bind}</BindAddress>\n  <Port>{port}</Port>\n  <SslPort>6969</SslPort>\n"
         f"  <EnableSsl>False</EnableSsl>\n  <ApiKey>{key}</ApiKey>\n  <UrlBase>{base}</UrlBase>\n{extra}</Config>", "utf-8")
 
 
@@ -111,21 +114,24 @@ def test_a_file_that_is_not_right_is_refused_without_quoting_it(tmp_path, text):
     assert str(refused.value) == ""
 
 
-def test_the_file_can_only_ever_name_this_computer(tmp_path):
-    write(tmp_path, 9696, base="//example.org/x", extra="<BindAddress>203.0.113.9</BindAddress>")
-    try:
-        assert pl.read_config(tmp_path).address.host == "localhost"
-    except pl.Unreadable:
-        pass
+@pytest.mark.parametrize("base,path", [("//example.org/x", "/example.org/x"), ("prowlarr", "/prowlarr")])
+def test_the_file_can_only_ever_name_this_computer(tmp_path, base, path):
+    write(tmp_path, 9696, base=base, bind="203.0.113.9")
+    assert pl.read_config(tmp_path).address == torznab.parse_address("http://localhost:9696" + path)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX links and pipes")
-def test_a_link_or_a_pipe_in_its_place_is_refused(tmp_path):
+def test_a_link_in_its_place_is_refused(tmp_path):
     write(tmp_path / "real", 9696)
-    (tmp_path / "config.xml").symlink_to(tmp_path / "real" / "config.xml")
+    try:
+        (tmp_path / "config.xml").symlink_to(tmp_path / "real" / "config.xml")
+    except OSError:
+        pytest.skip("this account may not make links")
     with pytest.raises(pl.Unreadable):
         pl.read_config(tmp_path)
-    (tmp_path / "config.xml").unlink()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX pipes")
+def test_a_pipe_in_its_place_is_refused(tmp_path):
     os.mkfifo(tmp_path / "config.xml")
     with pytest.raises(pl.Unreadable):   # and it does not wait for a writer
         pl.read_config(tmp_path)
@@ -212,7 +218,7 @@ def test_removing_it_sticks_until_the_host_presses_connect(app, home):   # noqa:
     write(home, app.server_port)
     pl.change({"action": "remove", "id": find()["id"]})
     gone = pl.snapshot()["local"]
-    assert gone["state"] == "removed" and "you removed it here" in gone["text"]
+    assert gone["state"] == "removed" and "does not use the Prowlarr on this computer" in gone["text"]
     asked = len(app.seen)
     write(home, app.server_port, OTHER_KEY)   # not even when its key changes
     pl.tick()
@@ -350,6 +356,297 @@ def test_a_key_is_only_taken_when_one_was_asked_for(app, home):   # noqa: F811
     assert app.seen == []
 
 
+# ---------------------------------------------------------------- the same one under another name
+
+def rename(ident, address):
+    """As if it had been typed under this computer's name on the network, which a test cannot rely on."""
+    ix.Registry().edit(lambda now: [ix.replace(one, address=torznab.parse_address(address)) if one.id == ident else one for one in now])
+
+
+def test_same_key_is_the_same_prowlarr_under_another_name_and_is_not_added_twice(app, home):   # noqa: F811
+    done = connect(app.url)
+    rename(done["id"], "http://192.168.1.20:9696")
+    write(home, app.server_port)
+    asked = len(app.seen)
+    pl.tick()
+    [entry] = ix.Registry().read()
+    assert entry.address.text == "http://192.168.1.20:9696" and len(app.seen) == asked   # no key was sent to find out
+
+
+@pytest.mark.parametrize("action,after", [({"action": "remove"}, []), ({"action": "switch", "on": False}, [False])])
+def test_sending_away_the_same_prowlarr_under_another_name_holds(app, home, action, after):   # noqa: F811
+    done = connect(app.url)
+    rename(done["id"], "http://192.168.1.20:9696")
+    write(home, app.server_port)
+    pl.change({**action, "id": done["id"]})
+    write(home, app.server_port, OTHER_KEY)   # nor does a new key in the file bring it back
+    for _ in range(2):
+        pl.tick()
+        find()
+    assert [one.on for one in ix.Registry().read()] == after
+
+
+# ---------------------------------------------------------------- a decision made during a look
+
+@pytest.fixture
+def held(app):   # noqa: F811
+    """Prowlarr's reply waits until the test lets it go."""
+    asked, let_go = threading.Event(), threading.Event()
+
+    def reply(handler):
+        asked.set()
+        assert let_go.wait(10)
+        raw = json.dumps(app.sites).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Length", str(len(raw)))
+        handler.end_headers()
+        handler.wfile.write(raw)
+
+    def during(act):
+        app.answers["/api/v1/indexer"] = reply
+        looking = threading.Thread(target=pl.look)
+        looking.start()
+        assert asked.wait(10)
+        acting = threading.Thread(target=act)
+        acting.start()
+        acting.join(2)
+        waited = acting.is_alive()
+        let_go.set()
+        looking.join(20)
+        acting.join(20)
+        del app.answers["/api/v1/indexer"]
+        assert not waited, "the host had to wait for a slow Prowlarr"
+    yield during
+    let_go.set()
+
+
+@pytest.mark.parametrize("new_key", [KEY, OTHER_KEY])
+def test_remove_during_a_look_holds(app, home, held, monkeypatch, new_key):   # noqa: F811
+    write(home, app.server_port)
+    ident = find()["id"]
+    monkeypatch.setattr("test_prowlarr.KEY", new_key)
+    write(home, app.server_port, new_key)   # a plain look, and one that is about to save a new key
+    held(lambda: pl.change({"action": "remove", "id": ident}))
+    assert pl.snapshot()["local"]["state"] == "removed"
+    pl.tick()
+    assert find()["state"] == "removed" and ix.Registry().read() == []
+
+
+def test_turn_off_during_a_look_holds(app, home, held, monkeypatch):   # noqa: F811
+    write(home, app.server_port)
+    ident = find()["id"]
+    monkeypatch.setattr("test_prowlarr.KEY", OTHER_KEY)
+    write(home, app.server_port, OTHER_KEY)
+    held(lambda: pl.change({"action": "switch", "id": ident, "on": False}))
+    pl.tick()
+    assert find()["state"] == "off" and not ix.Registry().read()[0].on
+
+
+def test_do_not_use_it_during_the_first_look_holds(app, home, held):   # noqa: F811
+    write(home, app.server_port)
+    held(lambda: pl.change({"action": "ignore"}))
+    pl.tick()
+    assert find()["state"] == "removed" and ix.Registry().read() == []
+
+
+# ---------------------------------------------------------------- the host's own address is theirs
+
+def test_an_address_the_host_changed_is_not_written_back(app, home, tmp_path):   # noqa: F811
+    write(home, app.server_port)
+    ident = find()["id"]
+    typed = f"http://127.0.0.1:{app.server_port}"
+    assert pl.change({"action": "save", "kind": "prowlarr", "id": ident, "name": "Mine", "address": typed, "key": KEY})["ok"]
+    write(home, 9)   # the file says something else now, and the typed address still works
+    for _ in range(2):
+        pl.tick()
+        find()
+    [entry] = ix.Registry().read()
+    assert (entry.name, entry.address.text, entry.key) == ("Mine", typed, KEY)
+
+
+def test_a_typed_address_that_stops_working_is_only_changed_on_a_press(app, home):   # noqa: F811
+    done = pl.change({"action": "save", "kind": "prowlarr", "address": app.url, "key": KEY})
+    rename(done["id"], "http://localhost:9")
+    write(home, app.server_port)
+    local = find()
+    assert local["state"] == "moved" and ix.Registry().read()[0].address.port == 9
+    pl.change({"action": "connect"})
+    assert pl.snapshot()["local"]["state"] == "connected" and ix.Registry().read()[0].address.port == app.server_port
+
+
+def test_one_pointed_at_another_computer_does_not_bring_this_one_back(app, home, monkeypatch):   # noqa: F811
+    write(home, app.server_port)
+    ident = find()["id"]
+    monkeypatch.setattr(ix, "_check", lambda *_: {"sites": [(1, "There", {"app": "Prowlarr", "modes": {"search": ["q"]},
+                                                                         "categories": [2000], "limit": 100})], "usenet": 0})
+    pl.change({"action": "save", "kind": "prowlarr", "id": ident, "name": "", "address": "http://192.168.1.30:9696", "key": OTHER_KEY})
+    pl.tick()
+    assert [one.address.text for one in ix.Registry().read()] == ["http://192.168.1.30:9696"]
+    assert pl.snapshot()["local"]["state"] == "removed"
+
+
+def test_of_two_installs_the_one_at_the_same_address_is_followed(app, home, tmp_path, monkeypatch):   # noqa: F811
+    import test_prowlarr
+    write(home, app.server_port)
+    find()
+    second = tmp_path / "second"
+    monkeypatch.setattr(pl, "places", lambda: [second, home])
+    monkeypatch.setattr(test_prowlarr, "KEY", OTHER_KEY)
+    write(home, app.server_port, OTHER_KEY)
+    asked = []
+    plain = ix._check
+    monkeypatch.setattr(ix, "_check", lambda kind, address, key: asked.append((address.port, key)) or plain(kind, address, key))
+    write(second, 9, KEY)
+    pl.tick()
+    assert asked == [(app.server_port, OTHER_KEY)] and ix.Registry().read()[0].key == OTHER_KEY
+
+
+# ---------------------------------------------------------------- words that fit this computer
+
+def test_a_connected_one_that_stops_says_to_start_it(app, home, monkeypatch):   # noqa: F811
+    write(home, app.server_port)
+    find()
+    monkeypatch.setattr(ix, "_check", lambda *_: (_ for _ in ()).throw(torznab.Fault("connect")))
+    local = find()
+    assert local["state"] == "stopped" and "not answering" in local["text"] and local["step"].startswith("Start Prowlarr")
+    assert local["on"] and local["id"]   # Turn off and Remove stay
+
+
+@pytest.mark.parametrize("connected", [False, True])
+@pytest.mark.parametrize("fault", ["slow", "busy", "missing", "format", "moved", "broken", "address", "refused", "status", "name"])
+def test_no_fault_here_gives_the_advice_for_a_typed_address(app, home, monkeypatch, fault, connected):   # noqa: F811
+    write(home, app.server_port)
+    if connected:
+        find()
+    monkeypatch.setattr(ix, "_check", lambda *_: (_ for _ in ()).throw(torznab.Fault(fault)))
+    local = find()
+    said = local["text"] + local["step"]
+    assert local["state"] in ("trouble", "stopped") and local["step"]
+    assert not any(word in said for word in ("address", "copy", "http", "Nothing was saved"))
+
+
+def test_while_it_is_stopped_the_next_look_is_sooner(app, home):   # noqa: F811
+    write(home, 9)
+    assert find()["state"] == "stopped"
+    write(home, app.server_port)
+    pl.tick(False)
+    assert pl.snapshot()["local"]["state"] == "connected"
+    asked = len(app.seen)
+    write(home, app.server_port, OTHER_KEY)
+    pl.tick(False)   # once it runs, the quick beat does nothing
+    assert len(app.seen) == asked
+
+
+@pytest.mark.parametrize("bind,elsewhere", [("192.168.1.20", True), ("fd00::5", True), ("*", False), ("0.0.0.0", False), ("::", False),
+                                            ("[::]", False), ("", False), ("127.0.0.1", False), ("localhost", False), ("::1", False)])
+def test_one_bound_to_a_network_address_says_how_to_connect_it(home, bind, elsewhere):
+    write(home, 9, bind=bind)
+    local = find()
+    assert local["state"] == ("address" if elsewhere else "stopped")
+    assert ("Prowlarr is on another computer" in local["step"]) is elsewhere and ("Start Prowlarr" in local["step"]) is not elsewhere
+    assert "192.168.1.20" not in json.dumps(local)
+
+
+@pytest.mark.parametrize("folder", ["leftover", "usenet"])
+def test_a_notice_can_be_sent_away_for_good(app, home, folder):   # noqa: F811
+    app.sites = [site(1, protocol="usenet")]
+    write(home, 9 if folder == "leftover" else app.server_port)
+    assert find()["state"] in ("stopped", "sites")
+    assert pl.change({"action": "ignore"}) is None
+    pl.tick()
+    assert find()["state"] == "removed"
+
+
+def painted(local, others=1):
+    """The line as the page's own script paints it: its text and which controls show."""
+    import indexers_view
+    import js_slice
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    source = """const parts={},$=id=>parts[id]??={hidden:null,textContent:"",dataset:{},removeAttribute(){}};let indexerRemoving="";
+""" + js_slice.functions(indexers_view.SCRIPT, "paintProwlarrHere") + f"""
+paintProwlarrHere({json.dumps({"local": local, "indexers": [{}] * others, "in_use": 3})});
+console.log(JSON.stringify({{text:$("indexerState").textContent,shown:Object.keys(parts).filter(id=>parts[id].hidden===false)}}))"""
+    ran = subprocess.run(["node", "-"], input=source, text=True, capture_output=True, timeout=10)
+    assert ran.returncode == 0, ran.stderr
+    return json.loads(ran.stdout)
+
+
+def test_connect_stays_on_the_page_beside_other_connections(app, home):   # noqa: F811
+    write(home, app.server_port)
+    pl.change({"action": "remove", "id": find()["id"]})
+    assert painted(pl.snapshot()["local"])["shown"] == ["prowlarrConnect"]
+
+
+@pytest.mark.parametrize("state", ["key", "sites", "address", "found", "stopped", "trouble"])
+def test_every_notice_with_nothing_connected_can_be_sent_away(state):
+    assert "prowlarrIgnore" in painted({"state": state, "text": "x", "step": "y", "id": ""})["shown"]
+    assert "prowlarrIgnore" not in painted({"state": state, "text": "x", "step": "y", "id": "1", "on": True})["shown"]
+
+
+# ---------------------------------------------------------------- whose file it is
+
+def test_a_file_from_an_unexpected_owner_waits_for_a_press(app, home, monkeypatch):   # noqa: F811
+    monkeypatch.setattr(file_owner, "expected", lambda *_: False)
+    open_login(app, monkeypatch)
+    write(home, app.server_port)
+    pl.tick()
+    local = find()
+    assert (local["state"], local["text"]) == ("found", "Prowlarr found on this computer.") and ix.Registry().read() == []
+    assert all(key is None for _path, _query, key in app.seen)
+    assert painted(local, 0)["shown"] == ["prowlarrIgnore", "prowlarrConnect"]
+    pl.change({"action": "connect"})
+    assert pl.snapshot()["local"]["state"] == "connected"
+    monkeypatch.setattr("test_prowlarr.KEY", OTHER_KEY)
+    write(home, app.server_port, OTHER_KEY)       # nor is a change in such a file followed without one
+    pl.tick()
+    assert find()["state"] == "moved" and ix.Registry().read()[0].key == KEY
+    pl.change({"action": "connect"})
+    assert ix.Registry().read()[0].key == OTHER_KEY
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX owners and modes")
+def test_posix_owner_and_mode(tmp_path, monkeypatch):
+    write(tmp_path / "p", 9696)
+    (tmp_path / "p").chmod(0o775)
+    (tmp_path / "p" / "config.xml").chmod(0o664)   # a group may write: Prowlarr's documented set-up shares one
+    assert pl.read_config(tmp_path / "p").trusted
+    for part, mode in ((tmp_path / "p", 0o777), (tmp_path / "p" / "config.xml", 0o666)):
+        before = part.stat().st_mode & 0o777
+        part.chmod(mode)
+        assert not pl.read_config(tmp_path / "p").trusted
+        part.chmod(before)
+    monkeypatch.setattr(file_owner, "_posix_owners", lambda service: {os.getuid() + 1} if service == "prowlarr" else set())
+    assert not pl.read_config(tmp_path / "p").trusted
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows owners")
+def test_windows_owner_of_the_file_and_of_the_folder(tmp_path):
+    folder = tmp_path / "p"
+    write(folder, 9696)
+    assert pl.read_config(folder).trusted   # this user, or Administrators for an elevated one
+
+    def give(part, sid):
+        done = subprocess.run(["icacls", str(part), "/setowner", "*" + sid], capture_output=True, text=True, timeout=30)
+        if done.returncode:
+            pytest.skip("this account may not give files away: " + done.stdout[-200:])
+    for part in (folder / "config.xml", folder):
+        give(part, "S-1-5-32-546")          # Guests
+        assert not pl.read_config(folder).trusted
+        give(part, "S-1-5-18")              # SYSTEM
+        assert pl.read_config(folder).trusted
+        give(part, "S-1-5-32-544")          # Administrators
+        assert pl.read_config(folder).trusted
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows junctions")
+def test_a_windows_junction_in_place_of_the_folder_is_refused(tmp_path):
+    write(tmp_path / "real", 9696)
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(tmp_path / "p"), str(tmp_path / "real")], check=True, capture_output=True, timeout=30)
+    with pytest.raises(pl.Unreadable):
+        pl.read_config(tmp_path / "p")
+
+
 # ---------------------------------------------------------------- who sees what
 
 def test_no_key_address_or_site_reaches_a_guest_a_log_or_an_export(app, home, rig, tmp_path, caplog, capsys):   # noqa: F811
@@ -392,11 +689,12 @@ def test_the_room_looks_every_fifteen_minutes(monkeypatch):
     class Room:
         kinds = ("magnet",)
 
-    def tick():
-        looked.append(scope.waits * catalogue_maintenance.POLL_SECONDS)
+    def tick(due):
+        if due:
+            looked.append(scope.waits * catalogue_maintenance.POLL_SECONDS)
         raise RuntimeError(KEY)
     scope, room = Scope(), Room()
     monkeypatch.setattr(pl, "tick", tick)
     catalogue_maintenance.run(scope, lambda: room, said.append)
     assert looked == [0, 900, 1800]
-    assert said == ["Looking for Prowlarr failed: RuntimeError"] * 3
+    assert said == ["Looking for Prowlarr failed: RuntimeError"] * 7
