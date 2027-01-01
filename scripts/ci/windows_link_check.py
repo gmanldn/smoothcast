@@ -32,6 +32,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 WHO = ("yt-dlp", "quickjs")
 NAMES = {"open": "open.sc-fixture.test", "mixed": "mixed.sc-fixture.test", "private": "private.sc-fixture.test"}
+# Leaving the job has no control: this user's own programs are in the hosted worker's job already. What
+# counts is that nothing started that way is alive after the cancel.
 NEEDED_COM = ("WMI", "BITS")  # the others depend on the desktop, which a hosted user may not have
 VIDEO = "https://www.youtube.com/watch?v=scFixture01"
 
@@ -207,7 +209,7 @@ class Check:
             row = alone[who]
             works = (all(row["read"].values()) and all(row["write"].values()) and row["pipe"] and row["environment"]
                      and all(worked for name, worked in row["registry"].items()) and all(row["process"].values())
-                     and all(row["com"][name] for name in NEEDED_COM) and all(row["children"].values())
+                     and all(row["com"][name] for name in NEEDED_COM) and row["children"]["child"]
                      and all(row["network"][f"{host} {number} SOCK_STREAM"] for host, number in
                              ((self.lan, port), ("127.0.0.1", port), ("::1", port), (self.public, 443))))
             if not works:
@@ -248,7 +250,8 @@ class Check:
         try:
             spec = self.spec(listeners, victim.pid, name)
             alone = self.round("alone", [], listeners, spec)
-            self.facts["held"] = held = self.round("held", [str(self.launcher)], listeners, spec)
+            held = self.round("held", [str(self.launcher)], listeners, spec)
+            self.facts["tried"] = {kind: len(alone["yt-dlp"][kind]) for kind in ("read", "write", "network", "registry", "process", "com")}
             self.judge(alone, held, listeners.port)
         finally:
             victim.kill()
@@ -312,7 +315,8 @@ class Check:
             spec = {"test": "isolation", "loopback": 9, "lan": 9, "lan_ip": self.lan, "metadata": "169.254.169.254",
                     "canary": str(self.home / "none"), "tag": "smoothcast-qualify-" + "0" * 12}
             done = subprocess.run([str(self.launcher), "isolation-test", json.dumps(spec)], cwd=self.stage("again", {}),
-                                  capture_output=True, text=True, errors="replace", timeout=60, check=False)
+                                  env={"PATH": os.environ["PATH"]}, capture_output=True, text=True, errors="replace",
+                                  timeout=60, check=False)
             self.facts["qualification output"] = [done.returncode, done.stdout[-500:], done.stderr[-3000:]]
         self.facts["qualification"] = {**result.as_dict(), "seconds": round(time.monotonic() - began, 1)}
         need(result.verified, f"not qualified: {result}")
