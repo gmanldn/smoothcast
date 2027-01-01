@@ -22,6 +22,7 @@ RESTARTING = {"state": "restarting", "can_update": False, "message": "Restarting
 
 # One entry per change of what is painted, kept over a reload in the tab's own storage.
 WATCH = """(() => {
+  if (!location.origin.startsWith("http")) return;  // the empty tab before the first visit
   const KEY = "test_frames", visible = id => {
     const node = document.getElementById(id);
     if (!node) return false;
@@ -32,16 +33,18 @@ WATCH = """(() => {
   const load = Math.random();
   const sample = () => {
     const now = {splash: visible("scBoot"), login: visible("login"), room: visible("dashboard"),
-                 notice: visible("updateNotice"), strip: visible("recoveryStrip"), load};
+                 notice: visible("updateNotice"), strip: visible("recoveryStrip"),
+                 header: visible("appBar"), load};
     const key = JSON.stringify(now);
     if (key !== last) {
       last = key;
       const frames = JSON.parse(sessionStorage.getItem(KEY) || "[]");
-      frames.push({...now, at: Date.now()});
+      frames.push({...now, at: Date.now(), y: scrollY, height: document.documentElement.scrollHeight});
       sessionStorage.setItem(KEY, JSON.stringify(frames));
     }
     requestAnimationFrame(sample);
   };
+  window.forgetFrames = () => { last = ""; sessionStorage.setItem(KEY, "[]"); };
   requestAnimationFrame(sample);
 })()"""
 
@@ -62,7 +65,7 @@ class Visit:
         if slow:  # a phone on ordinary Wi-Fi
             self.guest.context.new_cdp_session(self.page).send("Network.emulateNetworkConditions", {
                 "offline": False, "latency": 120, "downloadThroughput": 600_000, "uploadThroughput": 300_000})
-        self.page.evaluate("sessionStorage.setItem('test_frames','[]'); window.sameDocument = true")
+        self.page.evaluate("forgetFrames(); window.sameDocument = true")
         self.build = self.page.evaluate("PAGE_BUILD")
 
     def new_context(self, **options):
@@ -77,18 +80,16 @@ class Visit:
         until = time.monotonic() + seconds
         wait_until(lambda: time.monotonic() >= until, "the hold to end", timeout=seconds + 5, pump=self.page)
 
-    def restart(self, change: str, *, announced: bool, gap: float = GAP) -> None:
-        if announced:
-            self.room.ask(op="update", snapshot=RESTARTING)
-            self.page.locator("#updateBtn").filter(has_text="Restarting").wait_for(timeout=15000)
-        self.room.kill()
+    def restart(self, change: str, *, crash: bool = False, gap: float = GAP) -> None:
+        """An update tells its updater, closes the room and exits at once; a crash says nothing."""
+        self.room.kill() if crash else self.room.leave_for_update(RESTARTING)
         self.hold(gap)
         self.room.start(change)
 
     def live_again(self, *, new_build: bool) -> None:
         self.page.wait_for_function(
-            "([build, changed]) => (PAGE_BUILD !== build) === changed && !!csrf && statusFailures === 0"
-            " && lastRoomStatusAt > Date.now() - 4000 && !document.getElementById('dashboard').hidden"
+            "([build, changed]) => typeof statusFailures !== 'undefined' && (PAGE_BUILD !== build) === changed && !!csrf && statusFailures === 0"
+            " && typeof lastRoomStatusAt !== 'undefined' && lastRoomStatusAt > Date.now() - 4000 && !document.getElementById('dashboard').hidden"
             " && !scBootPending()", arg=[self.build, new_build], timeout=45000)
         self.hold(3)  # a late splash, sign-in or second reload would come now
 
@@ -114,8 +115,8 @@ def _nothing_covered(frames: list[dict]) -> None:
 
 
 def _blank_ms(frames: list[dict]) -> int:
-    """Longest time with neither the room nor anything else on screen."""
-    spans = [b["at"] - a["at"] for a, b in zip(frames, frames[1:]) if not a["room"]]
+    """Longest time with neither the room nor its header on screen."""
+    spans = [b["at"] - a["at"] for a, b in zip(frames, frames[1:]) if not (a["room"] or a["header"])]
     return max(spans, default=0)
 
 
@@ -125,11 +126,12 @@ def _type_in_find(page) -> float:
     return page.evaluate("window.scrollY")
 
 
-@pytest.mark.parametrize("announced", [True, False], ids=["announced", "unannounced"])
-def test_an_identical_page_is_left_alone(tmp_path, announced):
-    with _visit(tmp_path, "findPanel", host=announced) as visit:
+@pytest.mark.parametrize("crash", [False, True], ids=["update", "crash"])
+@pytest.mark.parametrize("host", [True, False], ids=["host", "guest"])
+def test_an_identical_page_is_left_alone(tmp_path, host, crash):
+    with _visit(tmp_path, "findPanel", host=host) as visit:
         scroll = _type_in_find(visit.page)
-        visit.restart("none", announced=announced)
+        visit.restart("none", crash=crash)
         visit.live_again(new_build=False)
         assert visit.page.evaluate("window.sameDocument === true"), "the page reloaded for nothing"
         frames = visit.frames()
@@ -137,18 +139,19 @@ def test_an_identical_page_is_left_alone(tmp_path, announced):
         assert all(f["room"] for f in frames), frames
         assert visit.page.locator("#findInput").input_value() == WORDS
         assert visit.page.url.endswith("#findPanel") and visit.page.evaluate("window.scrollY") == scroll
-        assert visit.page.locator("#recoveryStrip").is_hidden()
+        # The update button alone says the service is restarting; only a real fault raises the strip.
+        assert any(f["strip"] for f in frames) is crash, frames
 
 
 @pytest.mark.parametrize("slow", [False, True], ids=["fast", "phone"])
 def test_a_change_to_another_pane_shows_no_splash(tmp_path, slow):
     with _visit(tmp_path, "findPanel", slow=slow) as visit:
         scroll = _type_in_find(visit.page)
-        visit.restart("audio", announced=False)
+        visit.restart("audio")
         visit.live_again(new_build=True)
         frames = visit.frames()
         _nothing_covered(frames)
-        print("blank for ms:", _blank_ms(frames))
+        print("blank for ms:", _blank_ms(frames), "scroll before:", scroll)
         assert len({f["load"] for f in frames}) <= 2, ("more than one reload", frames)
         assert visit.page.locator("#findInput").input_value() == WORDS
         assert visit.page.url.endswith("#findPanel") and visit.page.evaluate("window.scrollY") == scroll
@@ -156,7 +159,7 @@ def test_a_change_to_another_pane_shows_no_splash(tmp_path, slow):
 
 def test_a_change_to_the_pane_on_screen_arrives_by_itself(tmp_path):
     with _visit(tmp_path, "videoPanel", slow=True) as visit:
-        visit.restart("video", announced=False)
+        visit.restart("video")
         visit.live_again(new_build=True)
         frames = visit.frames()
         print("painted:", frames, "blank for ms:", _blank_ms(frames))

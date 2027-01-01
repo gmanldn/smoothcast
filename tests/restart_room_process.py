@@ -52,6 +52,12 @@ class RestartRoom:
         """Commands this process carried out: the playback and queue ones a person asked for."""
         return self.ask(op="actions")["actions"]
 
+    def leave_for_update(self, snapshot: dict) -> None:
+        """End the way the installed service does for an update: announce, close the room, exit."""
+        self.ask(op="leave", snapshot=snapshot)
+        self._process.wait(10)
+        self.kill()
+
     def kill(self) -> None:
         process, self._process = self._process, None
         if process is not None:
@@ -83,11 +89,15 @@ def _serve(port: int, change: str, host: bool) -> None:
     print(json.dumps({"port": room.port}), flush=True)
     for line in sys.stdin:
         request = json.loads(line)
-        if request["op"] == "update":
+        if request["op"] == "leave":
             update.clear()
             update.update(request["snapshot"])
-        print(json.dumps({"actions": [a for a in room.app.actions if a in ("play_pause", "stop")],
-                          "at": time.time()}), flush=True)
+            room.server.stopping.set()
+            room.server.shutdown()
+            print("{}", flush=True)
+            time.sleep(0.5)  # the installed service still stops its other parts here
+            os._exit(75)
+        print(json.dumps({"actions": [a for a in room.app.actions if a in ("play_pause", "stop")]}), flush=True)
 
 
 if __name__ == "__main__":
