@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import pytest
 
+import accent
+
 from browser_journeys import DURATION, OPT_IN, SKIP_REASON, Guest, Room, chromium
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
@@ -118,6 +120,11 @@ def test_known_length_seek_moves_playback_and_the_timeline():
         room.close()
 
 
+def _hex(colour: str) -> str:
+    """``rgb(1, 2, 3)`` as ``#010203``; a see-through colour is an error."""
+    return "#%02x%02x%02x" % tuple(int(part) for part in colour.removeprefix("rgb(").rstrip(")").split(","))
+
+
 @pytest.mark.parametrize("viewport", [(320, 800), (1440, 900)])
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_live_transport_shares_primary_paint_and_respects_motion(viewport, scheme):
@@ -141,7 +148,7 @@ def test_live_transport_shares_primary_paint_and_respects_motion(viewport, schem
                     return [s.backgroundImage,s.color,s.borderTopColor,s.borderTopWidth,
                             s.borderRadius,s.boxShadow,s.fontWeight];
                 };
-                const reference = document.getElementById('uploadCastNow');
+                const reference = document.getElementById('liveLinkGo');  // Add: the bright one since #10652
                 const original = reference.disabled;
                 reference.disabled = false;
                 const expected = paint(reference);
@@ -265,7 +272,7 @@ def test_idle_transport_stays_primary_without_enabling_unavailable_commands(view
                     return [s.backgroundImage,s.color,s.borderTopColor,s.borderTopWidth,
                             s.borderRadius,s.boxShadow,s.opacity];
                 };
-                return {primary:read(document.getElementById('uploadCastNow')),
+                return {primary:read(document.getElementById('liveLinkGo')),  // Add: the bright one since #10652
                         transport:[...document.querySelectorAll('#playback .np-transport button')].map(read),
                         identify:read(document.getElementById('identifyExternal'))};
             }""")
@@ -275,6 +282,16 @@ def test_idle_transport_stays_primary_without_enabling_unavailable_commands(view
             assert all(style == paint["primary"] for style in paint["transport"]), paint
             assert paint["identify"][0] == "none", paint
             assert "0px 0px 9px" in paint["identify"][5], paint  # the soft greyed-out glow (#9978)
+            # "Choose a file to cast" is ready to press, easy to read and quieter than Add (#10652).
+            choose = page.locator("#uploadCastNow")
+            expect(choose).to_be_visible()
+            expect(choose).to_be_enabled()
+            image, glow, text, fill = choose.evaluate("""el => {
+                const s = getComputedStyle(el);
+                return [s.backgroundImage, s.boxShadow, s.color, s.backgroundColor];
+            }""")
+            assert image == "none" and glow == "none", (image, glow)
+            assert accent.contrast_ratio(_hex(text), _hex(fill)) >= 4.5, (text, fill)
             before = list(room.app.actions)
             controls.evaluate_all("buttons => buttons.forEach(b => b.click())")
             assert not any(a in {"previous", "play_pause", "next", "stop"}

@@ -21,15 +21,12 @@ def test_idle_transfer_panels_start_hidden_and_link_disclosure_is_present():
         assert tree.attrs[panel]["aria-labelledby"] == heading
         assert "queuePanel" in tree.ancestors[panel]
     assert tree.tags["linkAcquisition"] == "section"
-    assert "hidden" in tree.attrs["linkAcquisition"]
-    assert tree.attrs["openLinkAcquisition"]["aria-controls"] == "linkAcquisition"
-    assert tree.attrs["openLinkAcquisition"]["aria-expanded"] == "false"
-    assert tree.parent["linkAcquisition"] == "queueContribution"
+    assert "hidden" not in tree.attrs["linkAcquisition"]    # owner, 1 January 2027: always open (#10652)
+    assert tree.parent["linkAcquisition"] == "queuePanel"
     assert tree.tags["linkHeading"] == "h3"
     assert tree.parent["linkHeading"] == "linkAcquisition"
-    assert tree.parent["linkDismiss"] == "linkAcquisition"
-    assert tree.tags["linkDismiss"] == "button"
-    assert tree.attrs["linkDismiss"]["type"] == "button"
+    for gone in ("linkDismiss", "openLinkAcquisition", "queueAddDialog"):
+        assert gone not in tree.attrs
     assert tree.attrs["linkInput"]["aria-describedby"] == "linkAvailability"
     assert 'panel.hidden=!rows?.some(row=>row.stage!=="copying"&&row.stage!=="ready")' in page
     assert "linkJobPanel" not in tree.attrs
@@ -38,62 +35,44 @@ def test_idle_transfer_panels_start_hidden_and_link_disclosure_is_present():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
-def test_paste_link_toolbar_action_reveals_and_focuses_the_existing_form():
+def test_a_paste_away_from_queue_reports_in_place_and_keeps_a_refused_link():
+    """#10652: no navigation; the reason is shown where the viewer is and the link survives in Queue."""
     from portal_page_js import JS
 
-    start = JS.index('const linkShortcut=$("openLinkAcquisition");')
-    end = JS.index("function focusContributionControl", start)
-    controls = JS[start:end]
-    harness = r"""
+    place = JS[JS.index("let pasteNoticeTimer=null;"):JS.index("function submitLinkBox(){")]
+    _check_node(r"""
 const assert=require("node:assert/strict");
-const elements={
-  openLinkAcquisition:{attrs:{"aria-expanded":"false"},listeners:{},
-    addEventListener(name,fn){this.listeners[name]=fn},setAttribute(name,value){this.attrs[name]=value}},
-  queueAddDialog:{open:true,close(){this.open=false}},
-  linkAcquisition:{hidden:true},
-  linkInput:{value:"https://youtu.be/abcdefghijk",focused:false,focus(){this.focused=true}},
-  linkFeedback:{textContent:"Retry safely"},
-  linkDismiss:{listeners:{},addEventListener(name,fn){this.listeners[name]=fn}},
-  openUploadEntry:{focuses:0,focus(){this.focuses++}}
-};
-const $=id=>elements[id];
-let linkPosting=false,linkAttempt={url:elements.linkInput.value,id:"original-attempt"};
-const location={hash:"#linkAcquisition"};
-const history={state:{keep:true},writes:0,replaceState(state,title,hash){assert.equal(state,this.state);this.writes++;location.hash=hash}};
-"""
-    checks = r"""
-elements.openLinkAcquisition.listeners.click();
-assert.equal(elements.queueAddDialog.open,false);
-assert.equal(elements.linkAcquisition.hidden,false);
-assert.equal(elements.openLinkAcquisition.attrs["aria-expanded"],"true");
-assert.equal(elements.linkInput.focused,true);
-linkPosting=true;
-elements.linkDismiss.listeners.click();
-assert.equal(elements.linkAcquisition.hidden,false);
-assert.equal(history.writes,0);
-assert.equal(elements.openUploadEntry.focuses,0);
-linkPosting=false;
-elements.linkDismiss.listeners.click();
-assert.equal(elements.linkAcquisition.hidden,true);
-assert.equal(elements.openLinkAcquisition.attrs["aria-expanded"],"false");
-assert.equal(location.hash,"#queuePanel");
-assert.equal(history.writes,1);
-assert.equal(elements.openUploadEntry.focuses,1);
-assert.equal(elements.linkInput.value,"https://youtu.be/abcdefghijk");
-assert.equal(elements.linkFeedback.textContent,"Retry safely");
-assert.equal(linkAttempt.id,"original-attempt");
-elements.linkDismiss.listeners.click();
-assert.equal(history.writes,1);
-elements.openLinkAcquisition.listeners.click();
-assert.equal(elements.linkAcquisition.hidden,false);
-assert.equal(elements.openLinkAcquisition.attrs["aria-expanded"],"true");
-location.hash="#findPanel";
-elements.linkDismiss.listeners.click();
-assert.equal(location.hash,"#findPanel");
-assert.equal(history.writes,1);
-assert.equal(elements.linkInput.value,"https://youtu.be/abcdefghijk");
-"""
-    _check_node(harness + controls + checks)
+const made=()=>({value:"",textContent:"",hidden:true,dataset:{}});
+const elements={pasteNotice:made(),pasteNoticeText:made(),linkInput:made(),
+  dashboard:{blade:"findPanel",getAttribute(){return this.blade}}};
+const $=id=>elements[id],timers=[],listeners={};
+const setTimeout=(fn,ms)=>timers.push({fn,ms}),clearTimeout=()=>{};
+const window={addEventListener:(n,f)=>{listeners[n]=f}};
+const classifyLink=()=>({kind:"youtube"}),updateLinkControls=()=>{};
+const stageMagnet=()=>assert.fail("left the current pane"),submitLinkBox=stageMagnet,revealLinkBox=stageMagnet;
+let csrf="s",linkPosting=false,refusal="",fail=null,sent=[];
+const linkRefusal=()=>refusal,sendLink=async url=>{sent.push(url);if(fail)throw Error(fail);return "Saved in Up Next."};
+const url="https://youtu.be/dQw4w9WgXcQ",tick=()=>new Promise(r=>setImmediate(r));
+"""+place+r"""
+(async()=>{
+  addPageLink(url);await tick();
+  assert.deepEqual(sent,[url]);assert.equal($("pasteNoticeText").textContent,"Saved in Up Next.");
+  assert.equal($("pasteNotice").hidden,false);assert.equal($("linkInput").value,"");
+  timers.at(-1).fn();assert.equal($("pasteNotice").hidden,true);
+  fail="Guest downloads are off.";const before=timers.length;addPageLink(url);await tick();
+  assert.match($("pasteNoticeText").textContent,/Guest downloads are off\. The link is kept in Queue/);
+  assert.equal($("pasteNotice").dataset.tone,"error");assert.equal($("linkInput").value,url);
+  assert.equal(timers.length,before+1,"a problem does not time out");   // only the 'Adding' step set one
+  listeners.hashchange();assert.equal($("pasteNotice").hidden,true);
+  refusal="Magnets unavailable in this room.";fail=null;sent=[];addPageLink(url);await tick();
+  assert.deepEqual(sent,[]);assert.match($("pasteNoticeText").textContent,/^Magnets unavailable/);
+  refusal="";linkPosting=true;addPageLink(url);await tick();
+  assert.deepEqual(sent,[]);assert.match($("pasteNoticeText").textContent,/Still sending/);
+  linkPosting=false;$("pasteNoticeText").textContent="";
+  addPageLink(url);csrf="other";await tick();   // the session ended: nothing is claimed
+  assert.equal($("pasteNoticeText").textContent,"Adding link…");
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
@@ -107,8 +86,8 @@ const elements={linkInput:{value:"https://youtu.be/dQw4w9WgXcQ"}};const $=id=>el
 """
     checks = """
 assert.equal(updateLinkControls(),false);assert($("linkAvailability").textContent.includes("enable guest downloads"));assert.equal($("linkInput").disabled,false);linkOwnerEnabled.youtube=true;updateLinkControls();assert($("linkAvailability").textContent.includes("check the acquisition worker"));linkCapabilities.youtube=true;assert.equal(updateLinkControls(),true);linkStorageAvailable=false;assert.equal(updateLinkControls(),false);
-linkPosting=true;updateLinkControls();assert.equal($("linkDismiss").disabled,true);
-linkPosting=false;updateLinkControls();assert.equal($("linkDismiss").disabled,false);
+linkPosting=true;updateLinkControls();assert.equal($("linkSubmit").disabled,true);assert.equal($("linkSubmit").textContent,"Adding…");
+linkStorageAvailable=null;linkPosting=false;updateLinkControls();assert.equal($("linkSubmit").disabled,false);assert.equal($("linkSubmit").textContent,"Add");
 """
     _check_node(harness + controls + checks)
 
