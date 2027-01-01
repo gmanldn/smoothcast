@@ -138,6 +138,9 @@ def test_live_catalogue_search_fans_out_all_four_media_kinds(monkeypatch):
             return {"search": []}
         media = params.get("media", ["tv"])[0]
         calls.append(media)
+        if media == "audiobook":  # a fifth, shorter lane: it may wait for a free worker
+            return {"results": [{"wrapperType": "audiobook", "collectionName": "Example Companion (Unabridged)",
+                                 "artistName": "Author A", "collectionId": 9}]}
         barrier.wait(timeout=5)
         if host == "api.tvmaze.com":
             return [{"show": {"id": 12, "name": "Example", "premiered": "1961-01-01"}}]
@@ -160,12 +163,14 @@ def test_live_catalogue_search_fans_out_all_four_media_kinds(monkeypatch):
 
     try:
         rows = find_lookup.live_candidates("Example", fetch, lambda: False, time.monotonic() + 6)
-        assert set(calls) == {"movie", "tv", "music", "ebook", "exact-film"} and len(calls) == 5
+        assert set(calls) == {"movie", "tv", "music", "ebook", "audiobook", "exact-film"} and len(calls) == 6
         assert [row["kind"] for row in rows] == ["film", "series", "music", "music", "book", "book"]
         from find_classify import matching_works
         works = matching_works("Example", rows)
         assert [row["artist"] for row in works if row["kind"] == "music"] == ["Artist A", "Artist B"]
         assert [row["author"] for row in works if row["kind"] == "book"] == ["Author A", "Author B"]
+        assert [row.get("audiobook", {}).get("identity_id") for row in works if row["kind"] == "book"] == [
+            "apple:audiobook:9", None]
     finally:
         runtime.shutdown()
 
@@ -429,7 +434,7 @@ def test_blades_of_glory_exact_identity_survives_stalled_primary(monkeypatch):
 
     def wait_with_primary_stalled(futures, timeout):
         ordered = list(futures)
-        assert len(ordered) == 5 and started.wait(5)
+        assert len(ordered) == 6 and started.wait(5)
         for future in ordered[1:]:
             future.result(timeout=5)
         return set(ordered[1:]), {ordered[0]}

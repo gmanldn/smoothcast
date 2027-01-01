@@ -20,7 +20,7 @@ _BOOK = re.compile(r"(?<![a-z0-9])(epub|mobi|azw3?|pdf|ebook|audiobook|paperback
 _MUSIC = re.compile(r"(?<![a-z0-9])(album|discography|flac|mp3|ost|soundtrack|lossless|ep|single)(?![a-z0-9])", re.I)
 _FILM = re.compile(r"(?<![a-z0-9])(bluray|brrip|bdrip|webrip|dvdrip|remux|hdrip)(?![a-z0-9])", re.I)
 _KIND_OF_CANDIDATE = {"series": "show", "episode": "show", "programme": "show",
-                      "film": "film", "music": "music", "book": "book"}
+                      "film": "film", "music": "music", "book": "book", "audiobook": "book"}
 MIN_LOOKUP_SCORE = 0.9
 
 
@@ -120,7 +120,7 @@ def _catalogue_identity(row):
     if row.get("ambiguous"):
         return None
     kind, provider = row.get("kind"), row.get("provider")
-    if ((provider == "Apple" and kind in ("film", "music", "book"))
+    if ((provider == "Apple" and kind in ("film", "music", "book", "audiobook"))
             or (provider == "TVmaze" and kind in ("series", "episode"))):
         # Episode identity must include coordinates, not a series IMDb ID.
         identity = external_identify.canonical_identity(row)
@@ -137,6 +137,7 @@ def matching_works(name, candidates, *, this_year=None):
     Only typed catalogue records enter this projection; never infer a work
     identity from an acquisition filename or seed count.
     """
+    import find_editions  # with the first lookup, not at startup
     wanted = external_identify._normal(name)
     if not wanted or not isinstance(candidates, list):
         return []
@@ -169,6 +170,8 @@ def matching_works(name, candidates, *, this_year=None):
             work["artist"] = artist
         if author:
             work["author"] = author
+        if kind == "book":
+            work.update(find_editions.projected(row, external_identify.catalogue_page))
         if kind == "film" and row.get("provider") == "Wikidata" and row.get("query_match") is True:
             person = _work_text(row.get("matched_person"), 160)
             if person:
