@@ -76,6 +76,27 @@ LIVE_TONE_STYLE = r"""<style>
 @media(max-width:480px){#playback #liveToneStrip{grid-template-columns:minmax(0,1fr)}#playback .live-tone-mode{grid-template-columns:auto minmax(0,1fr) auto;align-items:center}}
 /* At 320px the label, list and button cannot share a row: the list showed only "Autog". */
 @media(max-width:379px){#playback .live-tone-mode{grid-template-columns:minmax(0,1fr) auto}#playback .live-tone-mode label{grid-column:1/-1}}
+/* Live is a compact console strip, not an Audio card; retain the full hit targets. */
+#dashboard #homePanel #playback #liveToneStrip{padding:var(--sc-space-xs) var(--sc-space-sm)}
+#playback .live-tone-knob{width:44px;height:44px}
+@media(min-width:768px){
+#playback .live-tone-mode{grid-template-columns:minmax(0,1fr) auto;align-items:center}
+#playback .live-tone-mode label{grid-column:1/-1}
+#playback .live-tone-mode select,#playback .live-tone-mode button{width:auto}
+}
+@media(min-width:1200px){
+#playback #liveToneStrip{display:flex;flex-wrap:wrap;column-gap:var(--sc-space-md)}
+#playback .live-tone-head{flex-direction:column;align-items:flex-start;gap:2px;flex:0 0 auto}
+#playback .live-tone-bands{flex:1 1 auto;min-width:max-content;grid-template-columns:repeat(4,max-content);justify-content:space-evenly}
+#playback .live-tone-band{grid-template-columns:44px max-content;gap:0 var(--sc-space-xs);justify-items:start;text-align:left}
+#playback .live-tone-band label{grid-column:2;grid-row:1;align-self:end}
+#playback .live-tone-band output{grid-column:2;grid-row:2;align-self:start}
+#playback .live-tone-knob{grid-column:1;grid-row:1/span 2}
+#playback .live-tone-band input{left:0;top:50%;transform:translateY(-50%)}
+#playback .live-tone-mode{grid-template-columns:auto auto auto;flex:0 0 auto}
+#playback .live-tone-mode label{grid-column:auto}
+#playback #liveToneStatus{flex-basis:100%}
+}
 @media(forced-colors:active){:is(#playback,#audioMasterTrim) .live-tone-pointer{stroke:Highlight}:is(#playback,#audioMasterTrim) .live-tone-rim,:is(#playback,#audioMasterTrim) .live-tone-face{stroke:CanvasText}}
 </style>"""
 
