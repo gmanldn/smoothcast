@@ -74,6 +74,23 @@ def test_a_peer_that_answers_again_is_synced_without_waiting_out_the_backoff(wor
     assert store.origin("a")["backoff_until"] <= now[0]
 
 
+def test_a_restart_does_not_wait_out_a_backoff_left_by_a_dropped_link(world):
+    now, store = world
+
+    def refuse(origin, path, params):
+        raise OSError("refused")
+
+    before = replica_manager.ReplicaManager(store, refuse, clock=lambda: now[0])
+    before.on_peer_seen("a", "study", {"epoch": "e", "seq": 1})
+    assert not before.sync("a")
+    after = replica_manager.ReplicaManager(
+        store, lambda *_: (200, {"epoch": "e", "at_seq": 1, "entries": [], "next": None, "changes": [],
+                                 "to": 1, "more": False}), clock=lambda: now[0])
+    assert after.tick() == [], "nobody has answered yet"
+    after.on_peer_seen("a", "study", {"epoch": "e", "seq": 1})
+    assert after.tick() == ["a"]
+
+
 def test_bad_data_keeps_its_backoff_however_often_the_peer_answers(world):
     now, store = world
     manager = replica_manager.ReplicaManager(store, lambda *a: (200, {"nonsense": True}),
