@@ -25,6 +25,7 @@ _STORE_LOCK = threading.Lock()
 STATES = frozenset({"PLAYING", "BUFFERING", "PAUSED", "IDLE", "OFFLINE", "UNKNOWN"})
 PROTOCOLS = frozenset({"cast", "dlna"})
 MODES = frozenset({"direct", "transcode", "dlna", "unknown"})
+STALL_S = 1.0  # a picture this far behind the clock, and staying there, has stopped and restarted
 OUTCOMES = frozenset({"completed", "stopped", "replaced", "failed", "interrupted"})
 
 
@@ -45,17 +46,26 @@ class SessionMetrics:
         self._buffering_s = 0.0
         self._rebuffer_count = 0
         self._seen_playing = False
+        self._stalled = False  # inside one rebuffer: its later samples are not new ones
+        self._sample: tuple[object, float] | None = None  # (status stamp, position) last compared
+        self._lag: float | None = None  # wall clock minus position while it plays steadily
+        self._late: float | None = None  # a larger lag that the next sample must confirm
         self._seek_started: float | None = None
         self._seek_target: float | None = None  # in memory only; never serialized
         self._seek_latency_ms: list[float] = []
 
-    def observe_state(self, state: str, *, now: float | None = None) -> None:
-        """Account for the last observed state interval; unknown states are ignored."""
+    def observe_state(self, state: str, *, now: float | None = None,
+                      position: object = None, stamp: object = None) -> bool:
+        """Account for the last observed state interval; unknown states are ignored.
+
+        True when a rebuffer starts here. A TV can stop and restart the picture while
+        still reporting PLAYING (#10650), so ``position`` at ``stamp`` is checked too."""
         if state not in STATES:
-            return
+            return False
         now = time.monotonic() if now is None else float(now)
         if now < self._last_state_at:
-            return
+            return False
+        counted = self._rebuffer_count
         if self._last_state == "PLAYING":
             self._playing_s += now - self._last_state_at
         elif self._last_state == "BUFFERING":
@@ -63,11 +73,48 @@ class SessionMetrics:
         if state == "PLAYING" and self._first_playing is None:
             self._first_playing = now
         if state == "BUFFERING" and self._seen_playing and self._last_state != "BUFFERING":
-            self._rebuffer_count += 1
+            self._rebuffer_count += not self._stalled
+            self._stalled = True
         if state == "PLAYING":
             self._seen_playing = True
+            self._stalled = self._stalled and self._last_state == "PLAYING"
+            self._compare_position(now, position, stamp)
+        else:
+            self.forget_position()
         self._last_state = state
         self._last_state_at = now
+        return self._rebuffer_count > counted
+
+    def forget_position(self) -> None:
+        """A seek, pause or reported buffering: the next position starts a new comparison."""
+        self._sample = self._lag = self._late = None
+
+    def _compare_position(self, now: float, position: object, stamp: object) -> None:
+        """Count time the picture stood still between PLAYING reports.
+
+        One late sample is only a slow network or a busy computer; a picture that
+        really stopped is still behind at the next one."""
+        if (stamp is None or isinstance(position, bool) or not isinstance(position, (int, float))
+                or not math.isfinite(position)):
+            return
+        if self._sample is not None and self._sample[0] == stamp:
+            return  # the same report delivered again says nothing new
+        if self._sample is not None and position < self._sample[1]:
+            self.forget_position()  # someone moved back at the TV
+        self._sample = (stamp, float(position))
+        lag = now - position
+        if self._lag is None or lag - self._lag < STALL_S:
+            self._lag, self._late, self._stalled = lag, None, False
+            return
+        if self._late is not None:
+            lost = min(self._late, lag) - self._lag
+            moved = min(lost, self._playing_s)
+            self._playing_s -= moved
+            self._buffering_s += moved
+            self._lag += lost
+            self._rebuffer_count += not self._stalled
+            self._stalled = True
+        self._late = lag
 
     def begin_seek(self, *, now: float | None = None) -> None:
         self._seek_started = time.monotonic() if now is None else float(now)

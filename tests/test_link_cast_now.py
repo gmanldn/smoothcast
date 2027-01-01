@@ -1,4 +1,4 @@
-"""#8641: "Cast now" on a magnet queues at the top and casts when downloaded, only on a free TV."""
+"""#8641, #10638: "Cast now" on a magnet queues at the top and takes over the TV when downloaded."""
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,7 +7,10 @@ import pytest
 
 import headless_owner
 import headless_portal as hp
+import headless_takeover
 import link_acquisition as acquisition
+import portal_room
+from cast_portal_queue import portal_queue_id
 from portal_errors import PortalRequestError
 
 MAGNET = "magnet:?xt=urn:btih:" + "a" * 40
@@ -110,9 +113,7 @@ def test_free_tv_casts_the_top_item(room):
 def test_a_batch_keeps_selection_order_and_only_the_first_casts(room):
     host, _owner, tv, deliver = room
     host._enqueue(["/m/waiting.mp4"])
-    tv.active = True  # nothing casts while busy, the order still holds
     deliver("/m/two.mp4", 1)
-    tv.active = False
     deliver("/m/three.mp4", 2)
     assert tv.casts == []
     deliver("/m/one.mp4", 0)
@@ -120,28 +121,106 @@ def test_a_batch_keeps_selection_order_and_only_the_first_casts(room):
     assert tv.casts == [str(Path("/m/one.mp4"))]  # the owner casts a Path: native separators
 
 
-@pytest.mark.parametrize("change", ["playing", "external", "unreadable", "other_device", "signed_out"])
-def test_busy_or_changed_tv_leaves_the_item_queued(room, change):
+@pytest.mark.parametrize("busy", ["playing", "external", "unreadable"])
+def test_whatever_is_on_the_tv_is_taken_over(room, busy):
+    """Owner decision (#10638): Cast now always wins, however long the download took."""
     host, owner, tv, deliver = room
-    if change == "playing":
+    if busy == "playing":
         assert owner.room.command({"kind": "claim", "key": "c", "owner": "core"})["ok"]
         assert owner.room.command({"kind": "play", "key": "p", "owner": "core", "item": "/m/on.mp4"})["ok"]
-    elif change == "external":
+    elif busy == "external":
         tv.active = True
-    elif change == "unreadable":
+    else:
         tv.has_info = False
-    elif change == "other_device":
+    deliver("/m/new.mp4")
+    assert tv.casts == [str(Path("/m/new.mp4"))]
+
+
+@pytest.mark.parametrize("change", ["other_device", "signed_out"])
+def test_a_changed_tv_or_a_signed_out_adder_never_casts(room, change):
+    host, _owner, tv, deliver = room
+    if change == "other_device":
         tv.target = "0" * 64
+        deliver("/m/new.mp4")
+        assert "/m/new.mp4" in host.queue
     else:
         tv.sessions = {"other"}
-    if change == "signed_out":
         with pytest.raises(PortalRequestError) as err:
             deliver("/m/new.mp4")
         assert err.value.status == 401
-    else:
-        deliver("/m/new.mp4")
-        assert "/m/new.mp4" in host.queue
     assert tv.casts == []
+
+
+class Session:
+    """The portal server's session lookups over a real room roster."""
+
+    def __init__(self, *names):
+        self.room = portal_room.PortalRoom()
+        self.people = {name: self.room.join(name.title()) for name in names}
+
+    def session_key_active(self, key):
+        return key in self.people
+
+    def session_display_name(self, key):
+        return self.people[key].name if key in self.people else None
+
+    def session_key_participant(self, key):
+        return self.people[key].id if key in self.people else None
+
+    def notices(self):
+        return [(event["actor"], event["data"]) for event in self.room.snapshot()["activity"]
+                if event["type"] == "action"]
+
+
+def deliver_for(host, path, *, adder, clicker):
+    host._portal_handle("queue_add", {
+        "path": path, "name": "New Film.mp4", "_portal_source": "link", "_portal_auth_key": adder,
+        "_portal_link_cast": {"owner": clicker, **click()}})
+
+
+def test_the_room_is_told_who_took_the_tv_and_with_what(room):
+    host, _owner, tv, _deliver = room
+    host._portal.server = server = Session("adder", "clicker")
+    deliver_for(host, "/m/new.mp4", adder="adder", clicker="clicker")
+    assert tv.casts == [str(Path("/m/new.mp4"))]
+    [(actor, notice)] = server.notices()
+    assert actor == server.people["clicker"].id
+    assert notice == {"name": "Clicker", "action": "queue_play", "outcome": "accepted", "title": "New Film"}
+
+
+def test_the_room_is_told_when_the_cast_was_refused(room):
+    host, _owner, tv, _deliver = room
+    host._portal.server = server = Session("guest")
+    tv.target = "0" * 64
+    deliver_for(host, "/m/new.mp4", adder="guest", clicker="guest")
+    assert tv.casts == [] and portal_queue_id("/m/new.mp4") in {row["id"] for row in host._portal_queue_status()}
+    [(_actor, notice)] = server.notices()
+    assert (notice["action"], notice["outcome"], notice["reason"]) == ("queue_play", "rejected", "conflict")
+
+
+def test_the_takeover_is_the_clickers_and_keeps_the_rules_between_two_people():
+    """Through the real owner: the person who pressed Cast now is the caster, not the adder."""
+    import cast_takeover as ct
+    from test_headless_takeover import Rig
+
+    def finished(playing_for):
+        rig = Rig()
+        host = hp.HeadlessPortalHost(rig.owner, cfg={}, save=lambda cfg: None)
+        rig.owner.on_change = None
+        host._portal = SimpleNamespace(server=Session("adder", "clicker"))
+        host._portal_upload_path = lambda payload: payload["path"]
+        host._portal_upload_target = lambda: {"target_id": TARGET, "active": True}
+        rig.cast(headless_takeover.Caster(playing_for, playing_for.title()), "/m/on.mp4")
+        assert rig.item() == "/m/on.mp4"
+        deliver_for(host, "/m/new.mp4", adder="adder", clicker="clicker")
+        return rig
+
+    new = str(Path("/m/new.mp4"))
+    assert finished("clicker").item() == new  # their own cast is replaced at once
+    rig = finished("adder")  # someone else's cast is still starting: the clicker is next up
+    assert rig.item() == "/m/on.mp4" and rig.card()["waiting"] == "Clicker"
+    rig.wait(ct.STUCK_AFTER)
+    assert rig.item() == new
 
 
 def test_a_plain_link_delivery_never_casts(room):
@@ -176,6 +255,9 @@ def test_room_http_carries_a_valid_cast_request_to_delivery_and_refuses_a_malfor
         assert status == 202 and decode(reply)["id"]
         finish(jobs, provider)
         assert delivered[0]["cast"]["target"] == TARGET and delivered[0]["cast"]["owner"]
+        clicker = rig.server.session_key_participant(delivered[0]["cast"]["owner"])
+        assert clicker == rig.server.session_participant(cookie.split("=", 1)[1].split(";")[0])
+        assert rig.server.session_key_participant("0" * 64) is None
     finally:
         provider.resume.set()
         rig.close()

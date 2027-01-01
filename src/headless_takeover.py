@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from itertools import count
 from typing import TYPE_CHECKING, Any
 
+import error_log
 from cast_intent import CAST_NOW, Intent
 from cast_takeover import DISCARD, PRIMED_TTL, START, Cast, TakeoverPolicy
 
@@ -116,6 +117,10 @@ class TakeoverMixin:
         event = (self._takeover.recast if current is not None and current.caster.key == caster.key
                  else self._takeover.admit)
         reply = self._run_locked(port, event(intent))
+        if reply is None:
+            wait = self._takeover.view(_ROOM, target).takeover_in
+            error_log.log("Cast held: another person's cast is starting or has just taken the TV; "
+                          f"it can take over in {wait:.0f} s.")
         return reply or {"accepted": True, "command": "play", "waiting": True}
 
     def _run_locked(self, port, effects) -> dict | None:

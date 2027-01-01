@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import cache_first
 import cast_first_paint
+import error_log
 import pending_copies
 import guest_messages
 import os
@@ -324,36 +325,38 @@ class PortalQueueController:
         w = self.w
         return [dict(row) for row in getattr(w, "_portal_copy_receipts", {}).values()]
 
-    def _portal_link_tv_free(self) -> bool:
-        """Nothing of ours or anyone else's is on the TV; an unreadable TV is not free."""
+    def _portal_link_notice(self, path: str, owner: object, outcome: str, reason: str = "") -> None:
+        """Tell the room who took the TV, or that it was refused; toasts only reach stderr (#10638)."""
         w = self.w
-        if w.busy or w.now_playing is not None:
-            return False
-        owner = getattr(w, "owner", None)
-        room = getattr(owner, "room", None)
-        if room is not None and room.snapshot()["playback"]["status"] != "idle":
-            return False
-        loading = getattr(owner, "loading", None)
-        if callable(loading) and loading():
-            return False
-        external = getattr(w, "_external_status", None)
-        if callable(external) and external(False) is not None:
-            return False
-        view = getattr(owner, "receiver_view", None)
-        if callable(view) and not view()["has_info"]:
-            return False
-        return not w._portal_upload_target()["active"]
+        try:
+            server = getattr(getattr(w, "_portal", None), "server", None)
+            lookup = getattr(server, "session_key_participant", None)
+            participant = lookup(owner) if callable(lookup) else None
+            if participant is None:
+                return
+            ident = portal_queue_id(path)
+            name = getattr(w, "_portal_queue_display_names", {}).get(path)
+            media = queue_metadata.cached_media(getattr(w, "_media_cache", {}), path)
+            server.room.remember({ident: up_next_title(path, media, name)})  # queued just now: no poll has named it
+            server.room.record(participant, "action", {
+                "action": "queue_play", "id": ident, "outcome": outcome, "reason": reason})
+        except Exception:  # noqa: BLE001 - a missing notice must not change what happened to the cast
+            error_log.log("Cast now room notice failed", exc_info=True)
 
     def _portal_link_cast_now(self, path: str, intent: dict) -> None:
-        """Cast now on a magnet (#8641): top of Up Next, then cast only if the TV is free.
+        """Cast now on a magnet (#8641): top of Up Next, then take over the TV (#10638).
 
-        A batch keeps its selection order and only its first item may cast. Never
-        raises: the download is already queued, whatever happens to the cast.
+        However long the download took, it replaces whatever is playing, exactly as if
+        the person who clicked pressed Play on it now: only a changed TV refuses, and the
+        rules between two people's casts (#8818) still apply. A batch keeps its selection
+        order and only its first item may cast. Never raises: the download is already
+        queued, whatever happens to the cast.
         """
         w = self.w
         try:
             server = getattr(getattr(w, "_portal", None), "server", None)
             if server is None or not server.session_key_active(intent["owner"]) or path not in w.queue:
+                error_log.log("Cast now held: the person who asked has left, or the download left Up Next.")
                 return
             ranks = w.__dict__.setdefault("_portal_link_top", {})
             ranks[path] = (intent["batch"], intent["rank"])
@@ -377,18 +380,25 @@ class PortalQueueController:
                 return
             delivery = getattr(w, "on_queue_delivery", None)
             if delivery is not None and not delivery(path):
+                error_log.log("Cast now held: the queue is not saved yet; the download will be delivered again.")
                 return
-            if not self._portal_link_tv_free():
-                w.toast("Downloaded and queued first; the TV was not free, so press Play to cast it.")
-                return
+            if w.busy:  # a command in flight, not an occupied TV
+                raise PortalRequestError(409, "SmoothCast is finishing another command")
             require_cast_target(w, {"_portal_auth_key": intent["owner"], "cast_target": intent["target"]})
-            reason = w._cast_path(pathlib.Path(path), 0.0)
+            cast_as = getattr(w, "_cast_path_as", None)  # the clicker, not whoever added the download
+            reason = (cast_as(intent["owner"], pathlib.Path(path), 0.0) if cast_as is not None
+                      else w._cast_path(pathlib.Path(path), 0.0))
             if reason is not None:
-                w.toast(reason, error=True)
+                raise PortalRequestError(409, reason)
+            self._portal_link_notice(path, intent["owner"], "accepted")
         except PortalRequestError as exc:
             w.toast(f"Downloaded and queued, not cast: {exc.message}", error=True)
+            error_log.log(f"Cast now refused ({exc.status}): {exc.message}")
+            self._portal_link_notice(path, intent["owner"], "rejected", room_activity.reason_for_status(exc.status))
         except Exception:  # noqa: BLE001 - the delivery already succeeded; never report it as uncertain
             w.toast("Downloaded and queued; SmoothCast could not start it.", error=True)
+            error_log.log("Cast now failed after the download", exc_info=True)
+            self._portal_link_notice(path, intent["owner"], "uncertain", "error")
 
     def _portal_cast_fetched_now(self, path, receipt: dict) -> None:
         """Cast Now for a peer-only item: top of the queue, then cast once the copy is local (#7893)."""
@@ -399,10 +409,12 @@ class PortalQueueController:
                 "queue_revision": w._portal_observe_queue()})
         if w.busy:
             w.toast("Copied and queued first; SmoothCast was busy, so press Play to cast it.")
+            error_log.log("Cast now held after a copy: SmoothCast was busy.")
             return
         reason = w._cast_path(pathlib.Path(str(path)), 0.0)
         if reason is not None:
             receipt["note"] = reason
+            error_log.log(f"Cast now refused after a copy: {reason}")
 
     def _portal_fetch_remote(self, key: object, contributor: str | None = None,
                              session_key: object = None, *, placement: str = "append",
@@ -545,6 +557,7 @@ class PortalQueueController:
                         self._portal_cast_fetched_now(path, receipt)
                     else:
                         receipt["note"] = "Copied and queued; playback request was superseded. Press Play to start."
+                        error_log.log("Cast now held after a copy: something newer was cast, or the device changed.")
                 receipt.update(stage="ready", queue_id=portal_queue_id(str(path)))
             except Exception:  # noqa: BLE001 - queue acceptance unconfirmed is reported as uncertain
                 receipt["stage"] = "uncertain"
