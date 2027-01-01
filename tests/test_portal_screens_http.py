@@ -230,9 +230,72 @@ def test_screen_page_is_public_but_everything_else_needs_a_paired_session(rig):
     assert not any(c[0] == "media_path" for c in rig.calls)
 
 
+def test_only_the_host_can_prepare_songs_and_never_by_path(rig, monkeypatch):
+    class Owner:
+        started, cancelled = [], []
+
+        def start(self, songs):
+            self.started.append(songs)
+            return ""
+
+        def cancel(self, song):
+            self.cancelled.append(song)
+
+        def view(self, song=None):
+            return {"state": "ready", "song": {"state": "running", "step": "voice", "part": 0.1}}
+
+    where = "/api/screens/preparation"
+    owner = rig.server.preparer = Owner()
+    song, film = rig.add("song.mp3", b"audio"), rig.add("film.mkv", b"film")
+    host, host_csrf = rig.login("Host")
+    with monkeypatch.context() as elsewhere:
+        elsewhere.setattr(rig.server, "is_host_client", lambda client: False)
+        guest, guest_csrf = rig.login("Guest")
+    order = {"op": "start", "item": song}
+    assert rig.request("GET", where)[0] in {401, 403}
+    assert rig.request("POST", where, order, cookie=host)[0] == 403  # no CSRF token
+    assert rig.json("POST", where, order, cookie=guest, csrf=guest_csrf)[0] == 403
+    status, seen = rig.json("GET", f"{where}?item={song}", cookie=guest)
+    assert status == 200 and seen["song"]["step"] == "voice" and seen["can_control"] is False
+    assert not owner.started
+    status, seen = rig.json("POST", where, order, cookie=host, csrf=host_csrf)
+    assert status == 200 and seen["can_control"] is True and str(rig.tmp) not in json.dumps(seen)
+    assert rig.json("POST", where, {"op": "start_queue"}, cookie=host, csrf=host_csrf)[0] == 200
+    assert owner.started == [[str(rig.files[song])], [str(rig.files[song])]]
+    assert rig.json("POST", where, {"op": "start", "item": "/etc/passwd"}, cookie=host, csrf=host_csrf)[0] == 404
+    assert rig.json("POST", where, {"op": "start"}, cookie=host, csrf=host_csrf)[0] == 409
+    assert rig.json("POST", where, {"op": "erase"}, cookie=host, csrf=host_csrf)[0] == 400
+    assert rig.json("POST", where, {"op": "cancel", "item": film}, cookie=host, csrf=host_csrf)[0] == 200
+    assert owner.cancelled == [str(rig.files[film])]
+
+
+def test_a_room_that_starts_goes_on_with_unfinished_songs_by_itself(tmp_path, monkeypatch):
+    import karaoke_prepare
+    made = threading.Event()
+
+    class Owner:
+        def __init__(self, songs, *, closing):
+            self.closing = closing
+            made.set()
+
+    monkeypatch.setattr(karaoke_prepare, "Preparer", Owner)
+    monkeypatch.setattr(portal_screens_http.paths, "data_dir", lambda: tmp_path)
+    quiet = Rig(tmp_path)
+    assert quiet.server.preparer is None
+    quiet.close()
+    (tmp_path / "karaoke").mkdir()
+    (tmp_path / "karaoke" / "jobs.json").write_text("{}")
+    again = Rig(tmp_path)
+    try:
+        assert made.wait(5)
+        assert not again.server.stopping.is_set()
+    finally:
+        again.close()
+
+
 def test_lyrics_discovery_is_owner_and_generation_fenced(rig):
     cookie, csrf = rig.login("Singer")
-    guest, _ = rig.login("Other")
+    guest, guest_csrf = rig.login("Other")
     screen = rig.register(cookie, csrf)
     media = rig.add("song.mp3", b"audio")
     lyric = rig.files[media].with_suffix(".lrc")
@@ -247,6 +310,24 @@ def test_lyrics_discovery_is_owner_and_generation_fenced(rig):
     assert status == 200 and data["state"] == "candidate"
     assert data["text"] == lyric.read_text(encoding="utf-8")
     assert str(rig.tmp) not in json.dumps(data)
+    assert [line["text"] for line in data["document"]["lines"]] == ["One", "Two"]
+    where = f"/api/screens/{screen['id']}/lyrics"
+    move = {"item": media, "play_seq": receipt["seq"], "revision": data["revision"], "delay": 0.5}
+    assert rig.request("POST", where, move, cookie=cookie)[0] == 403  # no CSRF token
+    assert rig.json("POST", where, move, cookie=guest, csrf=guest_csrf)[0] == 404
+    assert rig.json("POST", where, {**move, "play_seq": 0}, cookie=cookie, csrf=csrf)[0] == 409
+    assert rig.json("POST", where, {**move, "delay": 9}, cookie=cookie, csrf=csrf)[0] == 409
+    assert rig.json("POST", where, move, cookie=cookie, csrf=csrf)[0] == 200
+    assert rig.json("GET", path, cookie=cookie)[1]["delay"] == 0.5
+    music = path.replace("/lyrics?", "/music?")
+    assert data["music"] is False and rig.request("GET", music, cookie=cookie)[0] == 404
+    made = rig.tmp / "made.m4a"
+    made.write_bytes(b"0123456789")
+    songs = rig.server.songs
+    songs.profiles.keep_music(songs.recording(str(rig.files[media])), made)
+    assert rig.request("GET", music, cookie=guest)[0] == 404
+    status, body, headers = rig.request("GET", music, cookie=cookie, headers={"Range": "bytes=2-4"})
+    assert (status, body, headers["Content-Type"]) == (206, b"234", "audio/mp4")
     lyric.write_bytes(b"x" * (portal_screen_lyrics.LYRIC_BYTES + 1))
     assert rig.json("GET", path, cookie=cookie)[1]["state"] == "unusable"
     lyric.write_bytes(b"\xff")

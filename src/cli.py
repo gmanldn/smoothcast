@@ -75,9 +75,9 @@ def _main() -> int:
         result = media_tools.report()
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0 if result["ok"] else 1
-    if sys.argv[1:2] == ["--_smoothcast-https-check"]:
+    if sys.argv[1:] == ["--_smoothcast-trust-check"]:
         import tls_trust
-        return tls_trust.main(sys.argv[2:])
+        return tls_trust.main()
     if sys.argv[1:] == ["--_smoothcast-media-selftest"]:
         # Headless: makes a short film in a private folder and converts it with the
         # real cast commands (#530). No window, stream server or receiver.

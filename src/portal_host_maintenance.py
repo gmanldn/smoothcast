@@ -53,12 +53,14 @@ _link = {"state": "idle", "message": ""}
 
 def link_setup_status() -> dict:
     """Progress of the isolation setup for the Settings pane; never includes host paths."""
+    import link_diagnostics
     import link_provision
     reason = link_provision.unsupported_reason()
     limit = _ubuntu_limit()
     with _link_lock:
         return {**_link, "supported": not reason, "peer_supported": not reason and not limit,
-                "message": _link["message"] or ("Not available here: " + reason + "." if reason else limit)}
+                "message": _link["message"] or (
+                    "Not available here: " + reason + "." if reason else limit or link_diagnostics.download_tools_notice())}
 
 
 def _ubuntu_limit() -> str:
@@ -306,7 +308,14 @@ ACTIONS = {
     "threads": "threads_response",
     "failures": "failures_response",
     "store_notice": "store_notice_response",
+    "plex_move": "plex_move_response",
 }
+
+
+def plex_move_response(handler) -> None:
+    """``POST /api/update {action: plex_move, op}``: host-only move from a Plex database (#10591)."""
+    import portal_plex_move
+    portal_plex_move.respond(handler)
 
 
 def store_notice_response(handler) -> None:

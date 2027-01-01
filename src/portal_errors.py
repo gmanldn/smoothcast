@@ -21,3 +21,10 @@ QUEUE_NOT_SAVED = {
     "journal_uncertain": "SmoothCast could not confirm that Up Next was saved. Restart it, then "
                          "check the queue.",
 }
+
+
+class MediaError(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message

@@ -117,6 +117,25 @@ def test_search_qualification_runs_off_thread_then_publishes_jobs(tmp_path):
     assert server.link_jobs is not None and server.link_jobs.search_available() is True
 
 
+def test_missing_download_tools_are_reported_at_each_start_and_search_still_starts(tmp_path, monkeypatch):
+    import link_diagnostics
+
+    notice = "Magnet downloads need aria2."
+    monkeypatch.setattr(link_diagnostics, "download_tools_notice", lambda: notice)
+
+    def start(kinds):
+        logged = []
+        cfg = {"portal_link_" + kind: True for kind in kinds}
+        server, attached = links(tmp_path / kinds[0], cfg, FakeProvider(kinds, ready=False, search=True),
+                                 prepare=lambda p: (True, "ready"), spawn=lambda name, work: work(), log=logged.append)
+        attached.attach()
+        assert server.link_jobs is not None  # the missing tool does not stop the room
+        return logged
+
+    assert start(("magnet",)) == ["SmoothCast: " + notice, "SmoothCast external search: ready"]
+    assert start(("youtube",)) == ["SmoothCast external search: ready"]
+
+
 def test_owner_with_links_and_metadata_off_never_qualifies(tmp_path):
     spawned = []
     cfg = {"external_duration_lookup": False, "external_title_duration_lookup": False}

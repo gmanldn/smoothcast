@@ -53,6 +53,7 @@ DEFAULTS: dict = {
     "notifications": True,  # In-app toasts and console; no OS dock counters (#543)
     "portal_screens": True,
     "tv_apps": False,
+    "portal_https": False,
     "show_cover_art": True,  # embedded artwork for audio tracks in the preview (#130)
     "house_pin_enabled": False,
     "room_name": "Your room",  # Host display label; does not change joining or receiver identity.

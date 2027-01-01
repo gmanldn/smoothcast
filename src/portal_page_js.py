@@ -1141,9 +1141,9 @@ function renderQueue(items,revision=queueRevision){
     set(li.children[0].children[1],"textContent",[item.channel,item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
       item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
       item.contributor?"Added by "+item.contributor:"",
-      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player"}[item.source_kind]||"",index===playingIndex?delivery:""].filter(Boolean).join(" · "));
+      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media",youtube:"YouTube player",server:"Media server"}[item.source_kind]||"",index===playingIndex?delivery:""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
-    const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
+    const facts=[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local",youtube:"YouTube player",server:"Media server"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]];
     if(item.channel)facts.push(["Channel",item.channel]);
     if(item.transfer_receipt)facts.push(...queueTransferFacts({...item.transfer_receipt,kind:item.media_kind},null,"Accepted by queue").filter(([name])=>name!=="Type"));
     appendQueueFacts(li.children[2],facts);
@@ -1193,6 +1193,14 @@ function renderQueue(items,revision=queueRevision){
     }else if(li._resetWatchLink){
       li._resetWatchLink();delete li._resetWatchLink;li.children[2].children[1]?.remove();
     }
+    if(item.source_kind!=="youtube"&&!li._words){
+      const line=document.createElement("div"),words=li._words=document.createElement("button");
+      line.className="queue-watch-links";words.type="button";words.className="secondary tiny";words.textContent="Transcript…";
+      words.title="Read what is said in this film, or have it written down, without playing it.";
+      words.addEventListener("click",()=>window.scTranscript?.(id,li.children[0].children[0].textContent));
+      line.append(words);li.children[2].append(line);
+    }
+    if(li._words)attr(li._words,"aria-label","Transcript of "+itemTitle);
     // Playback and preparation state are visible in the bar, not a reason to pin the inspector open.
     li.dataset.expanded="false";
     set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");
@@ -2252,7 +2260,8 @@ function paintLevels(l,say,note){
   const side=name=>!!(l&&(typeof l[name]==="boolean"?l[name]:l.clip));
   $("levelsL")?.classList.toggle("clipping",side("clip_l"));$("levelsR")?.classList.toggle("clipping",side("clip_r"));
   box.classList.toggle("clipping",!!(l&&l.clip));
-  const db=v=>typeof v==="number"&&Number.isFinite(v)?(v<=floor?"silent":v.toFixed(0)+" dB"):"unavailable";
+  const low=typeof floor==="number"&&Number.isFinite(floor)?floor:-60;
+  const db=v=>typeof v==="number"&&Number.isFinite(v)?(v<=low?"≤ "+low.toFixed(0).replace("-", "−")+" dBFS":v.toFixed(0)+" dB"):"unavailable";
   if(say)monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":l.provenance==="output_sent"?"Output sent to the TV · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):why||"Metering unavailable");
 }
 
@@ -2710,6 +2719,11 @@ async function loadHostSettings(guest=typeof lastRoom!=="undefined"&&lastRoom?.c
     const storage=$("hostStorageReadout"),path=$("hostStoragePath");
     if(storage&&path&&typeof data.settings.storage_folder==="string"){
       path.textContent=data.settings.storage_folder;storage.hidden=false;
+    }
+    const secure=data.settings.https,secureLine=$("hostHttpsLine");
+    if(secure&&secureLine){
+      secureLine.textContent=[secure.on?"The room is also at "+secure.url:"HTTPS is switched on but not working.",secure.problem].filter(Boolean).join(" ");
+      $("hostHttps").hidden=false;
     }
     hostSettingsLoaded=true;
   }catch(error){
@@ -3418,6 +3432,10 @@ function renderSubtitleTracks(state){
   const hidden=!tracks.length,disabled=hidden||!valid||!state.can_select_subtitle_track||state.busy;
   if(row.hidden!==hidden)row.hidden=hidden;
   if(pick.disabled!==disabled)pick.disabled=disabled;
+  // What a choice will cost, where the TV must be sent the whole film again.
+  let note=$("subtitleTrackNote");const said=!hidden&&typeof state.subtitle_note==="string"?state.subtitle_note:"";
+  if(said&&!note){note=document.createElement("p");note.id="subtitleTrackNote";note.className="field-hint";row.append(note);pick.setAttribute("aria-describedby",note.id)}
+  if(note&&note.textContent!==said){note.textContent=said;note.hidden=!said}
   const sig=JSON.stringify([state?.session_id||"",tracks.map(t=>[t.id,t.label,t.available,t.reason])]);
   const changed=pick.dataset.sig!==sig;
   if(changed){
@@ -3608,8 +3626,27 @@ $("subtitlesToggle").addEventListener("click",()=>changeSubtitles("subtitle_togg
 $("captionsOn").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{value:true}));
 $("captionsOff").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{value:false}));
 document.querySelectorAll("[data-subtitle-delay]").forEach(button=>{
-  button.addEventListener("click",()=>changeSubtitles("subtitle_delay",{value:Number(button.dataset.subtitleDelay)}));
+  button.addEventListener("click",()=>pressDelay(Number(button.dataset.subtitleDelay)));
 });
+// Every change of timing starts the picture again, so presses in a row go out as one.
+let delaySteps=0,delayReset=false,delayTimer=0,delayUntil=0;
+function pressDelay(value){
+  if(value)delaySteps+=value;else{delaySteps=0;delayReset=true}
+  $("subtitleFeedback").textContent=(delayReset?"Reset":"")+(delayReset&&delaySteps?", then ":"")+
+    (delaySteps?`${(Math.abs(delaySteps)/10).toFixed(1)} s ${delaySteps<0?"earlier":"later"}`:delayReset?"":"No change")+"…";
+  delayUntil=Date.now()+20000;clearTimeout(delayTimer);delayTimer=setTimeout(sendDelay,value?700:0);
+}
+async function sendDelay(){
+  if(!delayReset&&!delaySteps)return;
+  if(subtitlePending||!shortcutState?.can_delay_subtitles){                 // the last change is still on its way
+    if(Date.now()<delayUntil)delayTimer=setTimeout(sendDelay,300);else{delaySteps=0;delayReset=false}
+    return;
+  }
+  const value=delayReset?0:delaySteps;
+  if(delayReset)delayReset=false;else delaySteps=0;
+  await changeSubtitles("subtitle_delay",{value});
+  if(delaySteps){clearTimeout(delayTimer);delayTimer=setTimeout(sendDelay,300)}
+}
 
 // Only a deliberate device-play action may request this confirmation.
 async function confirmDeviceTarget(session){
@@ -5492,10 +5529,18 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   }
   // The recognised film the person typed goes above the video results. It moves
   // once per query, never from under the pointer and never past video rows in use.
+  // A compact set of TV and book identities is useful as a whole, not a choice
+  // between media kinds. Long lists still start collapsed as before.
+  function compactCrossMedia(records){
+    if(!Array.isArray(records))return false;
+    const count=kind=>records.filter(work=>work?.kind===kind&&typeof work.title==="string"&&work.title.trim()&&work.title.length<=200).length;
+    const shows=count("show"),books=count("book");
+    return shows>0&&shows<=3&&books>0&&books<=3;
+  }
   function placeWorks(records){
     const videoPanel=$("youtubeResultsPanel"),videos=$("youtubeResults"),query=input.value.trim();
     if(!videoPanel||!videos||!workBox||worksHeld||workBox.nextSibling===videoPanel
-      ||!Array.isArray(records)||!records.some(work=>filmTitleHit(work,query)))return;
+      ||!Array.isArray(records)||(!compactCrossMedia(records)&&!records.some(work=>filmTitleHit(work,query))))return;
     worksHeld=panel.matches(":hover")
       ||Boolean(videos.children.length&&(videoPanel.matches(":hover")||videos.contains(document.activeElement)));
     if(!worksHeld)videoPanel.before(workBox);
@@ -5552,8 +5597,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       group._workSignature=groupSignature;
       group.className="find-work-group";group.dataset.kind=kind;head.dataset.findAnchor="work-group:"+kind;
       group.dataset.hasWorks=String(Boolean(entries.length));
-      // Long Music and Books lists start closed; the count stays on the summary.
-      group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&kind!=="book";
+      // Long Music and Books lists start closed. A small TV/book result set
+      // exposes both interpretations, but never overrides a reader's choice.
+      group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&(kind!=="book"||compactCrossMedia(records));
       const note=observed==="searched"?(entries.length?"":" · no matches"):
         observed==="partial"?" · partial coverage":observed==="unavailable"?" · live lookup unavailable":searched?" · live lookup not checked":"";
       head.className="find-group-head";head.textContent=label+" · recognised works ("+entries.length+")"+note;
@@ -6205,6 +6251,10 @@ JS += FIND_HOLD_JS  # #10131
 from portal_find_sources_js import JS as FIND_SOURCES_JS
 
 JS += FIND_SOURCES_JS  # #10133
+
+from portal_media_servers_js import JS as MEDIA_SERVERS_JS
+
+JS += MEDIA_SERVERS_JS  # #493
 
 from portal_page_update_js import JS as UPDATE_JS
 

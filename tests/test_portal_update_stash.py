@@ -32,6 +32,8 @@ class FakeRunner:
 
 
 class FakeHandler:
+    headers = {"Content-Type": "application/json"}
+
     def __init__(self, body, host="127.0.0.1"):
         self.server = type("S", (), {"update_runner": FakeRunner()})()
         self.client_address = (host, 1)

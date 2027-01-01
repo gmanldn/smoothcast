@@ -57,3 +57,41 @@ def test_fragmented_mp4_decodes_odd_and_even_sources(tmp_path, width, height,
                     "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"],
                    check=True, capture_output=True, timeout=20)
     assert hashlib.sha256(source.read_bytes()).digest() == original
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
+                    reason="requires FFmpeg and FFprobe")
+def test_the_picture_starts_with_the_sound_and_comes_in_short_pieces(tmp_path):
+    source, output = tmp_path / "source.mkv", tmp_path / "stream.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=10", "-f", "lavfi", "-i", "sine",
+                    "-t", "5", "-c:v", "mpeg4", "-c:a", "ac3", str(source)], check=True, capture_output=True, timeout=30)
+    output.write_bytes(subprocess.run(portal_media.ffmpeg_command("ffmpeg", str(source), "video", 1), check=True,
+                                      capture_output=True, timeout=30).stdout)
+    starts = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=start_time", "-of", "csv=p=0", str(output)],
+                                     timeout=20).split()
+    assert [float(at) for at in starts] == pytest.approx([0, 0], abs=0.03)     # two frames late, 0.2 s here, before
+    assert output.read_bytes().count(b"moof") >= 4                             # a screen need not wait for the whole ten seconds
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
+                    reason="requires FFmpeg and FFprobe")
+@pytest.mark.parametrize("start", [0.7, 5.5, 7.9])
+def test_a_broadcast_starts_at_the_moment_asked_for(tmp_path, start):
+    """Each frame is as bright as its number; a whole picture comes only every five seconds."""
+    source, output = tmp_path / "source.ts", tmp_path / "stream.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "nullsrc=s=64x64:r=10,geq=lum='40+2*N':cb=128:cr=128",
+                    "-f", "lavfi", "-i", "sine", "-t", "8", "-c:v", "libx264", "-g", "50", "-sc_threshold", "0", "-qp", "4",
+                    "-c:a", "mp2", "-output_ts_offset", "3600", str(source)], check=True, capture_output=True, timeout=30)
+    early = portal_media.run_in("ffmpeg", str(source), start)
+    assert early <= start and (start < 5 or early == pytest.approx(start - 5 + 0.3, abs=0.4))      # no more than is needed
+    output.write_bytes(subprocess.run(portal_media.ffmpeg_command("ffmpeg", str(source), "video", start, early), check=True,
+                                      capture_output=True, timeout=30).stdout)
+    first = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(output), "-frames:v", "1", "-vf", "extractplanes=y,scale=1:1",
+                                     "-pix_fmt", "gray", "-f", "rawvideo", "-"], timeout=20)[0]
+    assert first == pytest.approx(40 + 20 * start, abs=4)
+
+
+def test_only_files_without_a_list_of_their_pictures_are_looked_at_first(tmp_path):
+    assert portal_media.run_in("no such program", str(tmp_path / "film.mkv"), 60) == 0
+    assert portal_media.run_in("no such program", str(tmp_path / "film.ts"), 0) == 0
+    assert portal_media.run_in(str(tmp_path / "missing"), str(tmp_path / "film.ts"), 60) == 3.0

@@ -160,6 +160,7 @@ def test_torrent_and_online_film_sources_have_dedicated_settings_subscreens():
     groups = dict(settings_catalog.SETTINGS_JUMP_GROUPS)
     assert groups["Torrent sources and trackers"] == ("magnetSettingsPanel",)
     assert groups["Online film discovery"] == ("tmdbPanel",)
+    assert groups["Media servers in this home"] == ("mediaServersPanel",)
     assert groups["Room and receivers"] == ("roomAccessPanel", "roomLockPanel", "hostReceiversPanel")
     targets = [target for group in groups.values() for target in group]
     assert len(targets) == len(set(targets))

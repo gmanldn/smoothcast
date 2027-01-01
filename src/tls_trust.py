@@ -8,10 +8,8 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import socket
 import ssl
 import sys
-import time
 
 
 def _system_list_missing() -> bool:
@@ -35,27 +33,18 @@ def default_context() -> ssl.SSLContext:
     return context
 
 
-def _connects(context: ssl.SSLContext, host: str) -> bool:
-    """True when verified, False when the certificate is refused. Retries network faults only."""
-    for attempt in range(3):
-        try:
-            with socket.create_connection((host, 443), timeout=20) as raw, \
-                    context.wrap_socket(raw, server_hostname=host):
-                return True
-        except ssl.SSLCertVerificationError:
-            return False
-        except OSError:
-            if attempt == 2:
-                raise
-            time.sleep(2)
-    return False
+def main() -> int:
+    """``--_smoothcast-trust-check``: does this package bring certificates where the system has none?
 
-
-def main(args: list[str]) -> int:
-    """``--_smoothcast-https-check HOST``: one verified connection, for package checks only."""
-    if len(args) != 1:
+    For package checks. It reads certificate lists only and opens no connection.
+    """
+    if not _system_list_missing():
+        print("This system has its own certificates; the check would prove nothing here.")
         return 2
-    print(f"OpenSSL default: {'verified' if _connects(ssl.create_default_context(), args[0]) else 'REFUSED'}")
-    works = _connects(default_context(), args[0])
-    print(f"SmoothCast: {'verified' if works else 'REFUSED'}")
-    return 0 if works else 1
+    before = ssl.create_default_context().cert_store_stats()["x509_ca"]
+    context = default_context()
+    trusted = context.cert_store_stats()["x509_ca"]
+    strict = context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    print(f"trusted authorities: {before} from OpenSSL alone, {trusted} in SmoothCast; "
+          f"certificates are {'always' if strict else 'NOT'} checked")
+    return 0 if strict and before == 0 and trusted > 50 else 1

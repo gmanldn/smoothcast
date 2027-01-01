@@ -90,6 +90,7 @@ class PortalSettings:
     port_custom: bool = False      # the user chose `port` (otherwise it is an automatic leftover)
     survey_scan: bool = True       # Room site survey may run its light LAN sweep (#710)
     tv_apps: bool = False          # answer the Jellyfin apps on this house's TVs and phones (#435)
+    https: bool = False            # also serve the room over HTTPS with the owner's certificate (#340)
 
     @classmethod
     def from_config(cls, cfg: dict) -> "PortalSettings":
@@ -102,13 +103,20 @@ class PortalSettings:
                    library_indexer=_flag(cfg, "library_indexer", True),
                    port_custom=_flag(cfg, "portal_port_custom", False),
                    survey_scan=_flag(cfg, "survey_scan", True),
-                   tv_apps=_flag(cfg, "tv_apps", False))
+                   tv_apps=_flag(cfg, "tv_apps", False),
+                   https=_flag(cfg, "portal_https", False))
 
 
 def tv_apps_wanted(cfg: dict, env: Mapping[str, str]) -> bool:
     """Whether to answer Jellyfin apps: ``SMOOTHCAST_TV_APPS`` of 0 or 1 wins over the saved setting."""
     forced = env.get("SMOOTHCAST_TV_APPS", "").strip()
     return forced == "1" if forced in ("0", "1") else PortalSettings.from_config(cfg).tv_apps
+
+
+def https_wanted(cfg: dict, env: Mapping[str, str]) -> bool:
+    """Whether to serve HTTPS as well: ``SMOOTHCAST_HTTPS`` of 0 or 1 wins over the saved setting."""
+    forced = env.get("SMOOTHCAST_HTTPS", "").strip()
+    return forced == "1" if forced in ("0", "1") else PortalSettings.from_config(cfg).https
 
 
 def _number(cfg: dict, key: str, default: float, lo: float, hi: float) -> float:

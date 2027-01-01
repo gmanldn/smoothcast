@@ -4,7 +4,7 @@ A separate process keeps the model's memory out of the daemon and makes
 cancelling a kill. ``--download DIR`` fetches the models (the small ``tiny`` one
 in ``DIR``, then, if it can, the more accurate ``base`` one in ``DIR/base`` and
 the one that tells speakers apart) and ``--check DIR``
-proves it can transcribe (only ever run by the host's install control); ``--run DIR SOURCE START FFMPEG`` prints one JSON
+proves it can transcribe (only ever run by the host's install control); ``--run DIR SOURCE START FFMPEG [SOUND]`` prints one JSON
 object per cue: from ``START`` (or
 where playback has got to) to the end of the film, then whatever that left out,
 so a finished transcript covers the whole film. It reads ``pos N`` lines on stdin, stays at most ``AHEAD``
@@ -50,6 +50,7 @@ CUE_SECONDS = 7.0
 CUE_CHARS = 90
 AHEAD = 90.0
 SLIVER = 0.2  # an unread part shorter than this holds no words
+SILENT = 0.001  # -60 dB: a soundtrack that never gets louder holds nothing to hear
 IDLE_EXIT = 30.0
 WHOLE_IDLE_EXIT = 600.0  # whole-film reading ends this long after the page last asked
 
@@ -58,15 +59,15 @@ def emit(**row) -> None:
     print(json.dumps(row), flush=True)
 
 
-def extract(ffmpeg: str, source: str, start: float, target: str, seconds: float) -> bool:
-    """One chunk of the first audio stream as 16 kHz mono; False at the end of the film.
+def extract(ffmpeg: str, source: str, start: float, target: str, seconds: float, sound: int = 0) -> bool:
+    """One chunk of the soundtrack numbered ``sound`` as 16 kHz mono; False at the end of the film.
 
     Raises ``subprocess.CalledProcessError`` when ffmpeg fails, which includes a
     file with no audio stream: neither is a completed transcript.
     """
     done = subprocess.run(
         [ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", f"{start:.3f}", "-t", f"{seconds:g}",
-         "-i", source, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+         "-i", source, "-map", f"0:a:{sound}", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
          "-f", "wav", target],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         timeout=120, check=False)
@@ -272,10 +273,12 @@ def pick(unread: list, start: float, position: float) -> "tuple[float, float, bo
 
 
 def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[float | None]",
-        voices: "speaker_voices.Voices | None" = None, smaller=None) -> None:
-    """``smaller()`` loads a quicker model, used once ``model`` cannot keep ahead."""
-    position, language, ahead = start, None, AHEAD
+        voices: "speaker_voices.Voices | None" = None, smaller=None, sound: int = 0,
+        language: "str | None" = None) -> None:
+    """``smaller()`` loads a quicker model, used once ``model`` cannot keep ahead. ``language``: when somebody said it."""
+    position, ahead, silent = start, AHEAD, None  # silent: until some sound has been measured
     heard, slow, warm = time.monotonic(), 0, False
+    read = functools.partial(extract, sound=sound) if sound else extract
     with tempfile.TemporaryDirectory(prefix="sc-asr-") as folder:
         wav = str(pathlib.Path(folder) / "chunk.wav")
         unread = [[a, b] for a, b in ((0.0, start), (start, math.inf)) if b - a >= SLIVER]
@@ -305,7 +308,7 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
             wanted = min(wanted, last - at)
             chunk_began = time.monotonic()
             try:
-                found = extract(ffmpeg, source, at, wav, wanted)
+                found = read(ffmpeg, source, at, wav, wanted)
             except subprocess.CalledProcessError as exc:
                 detail = (exc.stderr or b"").decode("utf-8", "replace")
                 emit(failed="no_audio" if "matches no streams" in detail else "extract",
@@ -317,6 +320,8 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
                     emit(ended=True)
                 continue
             samples, length = load(wav), wanted
+            if silent is not False and hasattr(samples, "max"):
+                silent = bool(abs(samples).max() < SILENT)
             if whole and len(samples) >= (wanted - 0.5) * RATE:  # not the short last chunk
                 end = silence_cut(samples, window)
                 samples, length = samples[:end], end / RATE
@@ -335,7 +340,7 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
             if actual > 0:
                 emit(analysis={"start": at, "end": at + actual,
                                "elapsed": time.monotonic() - chunk_began})
-            emit(done=at + length)
+            emit(done=at + length, **({"heard": info.duration_after_vad} if hasattr(info, "duration_after_vad") else {}))
             # The first chunk also warms the model up, so it says nothing about speed.
             if whole:  # a sliver between two read parts says nothing about speed
                 slow = slow + 1 if warm and length < SLOWEST * (time.monotonic() - began) else 0
@@ -343,7 +348,7 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
             if slow >= 2 and smaller is not None:
                 print("speech model too slow here; using the smaller one", file=sys.stderr)
                 model, smaller = smaller(), None
-        emit(finished=True)
+        emit(finished=True, **({"silent": True} if silent else {}))
 
 
 def _read_positions(positions: "queue.Queue[float | None]") -> None:
@@ -367,8 +372,8 @@ def keep_cache_beside(folder: str) -> None:
     Must run before ``faster_whisper`` is imported: the hub reads these then.
     """
     cache = pathlib.Path(folder).resolve().parent / "speech-hub"
-    os.environ.update(HF_HOME=str(cache), HF_HUB_CACHE=str(cache / "hub"),
-                      HF_XET_CACHE=str(cache / "xet"))
+    os.environ.update(HF_HOME=str(cache), HF_HUB_CACHE=str(cache / "hub"), HF_XET_CACHE=str(cache / "xet"),
+                      HF_HUB_DISABLE_XET="1")  # that path writes a file only at its end: no progress to show
 
 
 def main(argv: list[str]) -> int:
@@ -384,7 +389,7 @@ def main(argv: list[str]) -> int:
         checking = argv[:1] == ["--check"]
         folder = argv[1]
         if hasattr(os, "nice"):
-            os.nice(10)  # playback and its encoder come first
+            os.nice(int((argv[6:] or ["10"])[0]))  # playback and its encoder come first
         from faster_whisper import WhisperModel
         positions: "queue.Queue[float | None]" = queue.Queue()
         if not checking:  # read while the model loads, so the first chunk starts at the playhead
@@ -398,8 +403,9 @@ def main(argv: list[str]) -> int:
             check(model)
             return 0
         source, start, ffmpeg = argv[2:5]
+        sound = int(argv[5]) if len(argv) > 5 else 0
         run(model, source, float(start), ffmpeg, positions, speaker_voices.open_voices(folder),
-            functools.partial(load_model, folder) if chosen != folder else None)
+            functools.partial(load_model, folder) if chosen != folder else None, sound, argv[7] or None if len(argv) > 7 else None)
         return 0
     except Exception as exc:  # noqa: BLE001 - the parent reads an exit status and logs stderr
         traceback.print_exc()

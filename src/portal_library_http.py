@@ -51,6 +51,9 @@ def libraries(handler) -> None:
     """Libraries on the network: nodes and their shared folders, browsable by path (#413)."""
     if not handler._authorized(handler.path, "GET"):
         return
+    if urlsplit(handler.path).path == "/api/libraries/servers/poster":     # needs no shared folder (#493)
+        import portal_media_servers
+        return None if handler._throttle("read") else portal_media_servers.poster(handler)
     browser = getattr(handler.server, "library_browser", None)
     if browser is None:
         return handler._send(200, {"origins": []})

@@ -61,6 +61,17 @@ def archive_clause(field: str, term: str) -> str:
     return f'{field}:"{term}"'
 
 
+def split_year(text: str) -> tuple[str, str]:
+    """``("Title", "2008")`` for "Title (2008)", as Find writes an identified film; else the text and ""."""
+    dated = re.fullmatch(r"(\S.*?)\s*\(((?:19|20)\d\d)\)", text.strip())
+    return (dated[1], dated[2]) if dated else (text, "")
+
+
+def of_year(titles: list, year: str) -> list:
+    """The titles released in ``year``, or all of them when none is: a wrong year hides nothing."""
+    return [title for title in titles if year and title.year == year] or titles
+
+
 def title_order(query: str, title: object) -> int:
     """Sort key: same title, every word in the title, a near title, some word, then no word."""
     wanted = set(re.findall(r"[^\W_]+", query.casefold()))
