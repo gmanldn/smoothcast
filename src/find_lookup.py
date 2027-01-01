@@ -7,7 +7,7 @@ a missing cache or any cache fault returns ``[]`` (unknown) and never raises.
 from __future__ import annotations
 
 from collections import Counter
-from concurrent.futures import wait
+from concurrent.futures import CancelledError, wait
 from html import unescape
 import re
 import threading
@@ -291,7 +291,7 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
     scope = runtime.scope(deadline=max(0.0, deadline - time.monotonic()))
     futures = {}
 
-    def submit(kind):
+    def submit(kind, query=name):
         slot = _KIND_SLOTS[kind]
         if cancelled() or scope.cancelled or not slot.acquire(blocking=False):
             return None
@@ -329,7 +329,7 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
             if kind == "film_exact":
                 found = _exact_film(name, observed_fetch, stopped)
             else:
-                found = external_identify.find_title_candidates(name, kind, observed_fetch, stopped)
+                found = external_identify.find_title_candidates(query, kind, observed_fetch, stopped)
             if stopped():
                 return [], "unavailable"
             status = ("partial" if failed else "searched") if succeeded else (
@@ -407,36 +407,25 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
                 break
         shows = found_by_kind.get("show", [])
         for alias in aliases:
-            if cancelled() or time.monotonic() >= deadline:
-                break
-            request_state = {"succeeded": False, "failed": False}
-
-            def observed_fetch(url, state=request_state):
-                if cancelled() or time.monotonic() >= deadline:
-                    state["failed"] = True
-                    return None
+            future = submit("show", alias)
+            outcome = None
+            if future is not None:
                 try:
-                    result = fetch(url)
-                except Exception:  # noqa: BLE001 - a related metadata lane is optional
-                    state["failed"] = True
-                    return None
-                if external_identify.valid_catalogue(url, result):
-                    state["succeeded"] = True
-                    return result
-                state["failed"] = True
-                return None
-
-            related = external_identify.find_title_candidates(
-                alias, "show", observed_fetch, cancelled)
+                    outcome = future.result(timeout=max(0.0, deadline - time.monotonic() - 0.05))
+                except (TimeoutError, CancelledError):
+                    pass
+            if cancelled():
+                return []
+            related, status = outcome if outcome is not None and not scope.cancelled else ([], "unavailable")
             for show in related:
                 if any(_book_supports_show_alias(book, show, alias)
                        for book in found_by_kind.get("book", [])):
-                    show = {**show, "query_match": True}
-                    shows.append(show)
-            if request_state["failed"] and coverage.get("show") == "searched":
+                    shows.append({**show, "query_match": True})
+            previous = coverage.get("show")
+            if previous == "searched" and status != "searched":
                 coverage["show"] = "partial"
-            elif request_state["succeeded"] and coverage.get("show") in ("unavailable", "not_searched"):
-                coverage["show"] = "partial"
+            elif previous in ("unavailable", "not_searched"):
+                coverage["show"] = "partial" if status in ("searched", "partial") else "unavailable"
         found_by_kind["show"] = shows[:LIVE_LIMIT]
         rows = [row for kind in _FIND_KINDS for row in found_by_kind.get(kind, [])]
         return MetadataMatches(rows, coverage)
