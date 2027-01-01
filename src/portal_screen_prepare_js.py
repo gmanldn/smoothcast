@@ -1,8 +1,8 @@
-"""Finding lyrics for the song on ``/screen`` and keeping what a person corrected.
+"""Finding and making lyrics for the song on ``/screen``.
 
 Runs after the karaoke script in the page's one inline script. It shows lyrics only through that
 script's ``scKaraokeLoad`` and ``scKaraokeSay``, and hears from it through ``scKaraokeReplaced``
-(the lyrics on show were chosen or cleared by hand) and ``scKaraokeTimingChanged``.
+(the lyrics on show were chosen or cleared by hand).
 """
 from __future__ import annotations
 
@@ -27,17 +27,15 @@ PREPARE_JS = r"""// #10196: lyrics from the SmoothCast computer, by exact record
   const say=text=>globalThis.scKaraokeSay(text);
   const origins={"local-sidecar":"Lyrics from the file beside this song","file-tags":"Lyrics from this song file",
     aligned:"Your lyrics, timed by listening to the voice",heard:"Words written down by the computer: about one in five can be wrong, lines can be missing, and some can come early or late"};
-  let ticket=0,finding=false,track=null,token="",kept="",keeping=null;
+  let ticket=0,finding=false,track=null,token="";
   const lyricsPath=()=>`/api/screens/${encodeURIComponent(screenId)}/lyrics`;
-  const signed=seconds=>(seconds>0?"+":"")+seconds.toFixed(2)+" s";
   const same=()=>track!==null&&track===current&&token===csrf;
   function state(value){finding=value;find.textContent=value?"Cancel lookup":"Find lyrics"}
-  function forget(){ticket++;state(false);kept="";clearTimeout(keeping)}
+  function forget(){ticket++;state(false)}
   globalThis.scKaraokeReplaced=forget;
-  function described(doc,seconds){
+  function described(doc){
     return (origins[doc.source]||"Lyrics for this song")+" · "+(doc.kind==="word"?"timed by word":"timed by line")+
-      (doc.source==="heard"?"":doc.checked?" · checked against the voice":" · not checked against the voice")+
-      (seconds?" · your correction "+signed(seconds):"");
+      (doc.source==="heard"?"":doc.checked?" · checked against the voice":" · not checked against the voice");
   }
   const nothing={missing:"No lyrics beside this song or in it. Choose an LRC file, or prepare the song.",
     untimed:"The words are here but have no times, so they cannot follow the song yet. Prepare the song to time them.",
@@ -46,8 +44,7 @@ PREPARE_JS = r"""// #10196: lyrics from the SmoothCast computer, by exact record
   function show(result){
     const doc=result.document;globalThis.scSound?.setMusic(result.music===true);
     if(result.state!=="candidate"||!doc){say(nothing[result.state]||nothing.missing);return}
-    globalThis.scKaraokeLoad(doc,result.delay||0,described(doc,result.delay));
-    kept=result.revision||"";
+    globalThis.scKaraokeLoad(doc,0,described(doc));
   }
   find.addEventListener("click",async event=>{
     event.stopPropagation();globalThis.scKaraokeSync();
@@ -128,18 +125,5 @@ PREPARE_JS = r"""// #10196: lyrics from the SmoothCast computer, by exact record
   });
   for(const el of [go,queue,stop])el.addEventListener("click",event=>{event.stopPropagation();const op=el.dataset.op;el.hidden=true;ask({op})});
   video.addEventListener("loadedmetadata",()=>{const item=current?current.item:"";if(item!==followed){followed=item;going="";if(!panel.hidden)ask()}});
-
-  // Kept for the household: the same recording starts with this correction next time.
-  globalThis.scKaraokeTimingChanged=seconds=>{
-    clearTimeout(keeping);
-    if(!kept||!same())return;
-    const mine=ticket,owns=()=>mine===ticket&&same(),line="Lyrics timing: "+signed(seconds);
-    const body={item:track.item,play_seq:track.seq,revision:kept,delay:seconds};
-    keeping=setTimeout(async()=>{
-      if(!owns())return;
-      try{await api("POST",lyricsPath(),body);if(owns())say(line+" · kept for this song")}
-      catch(_){if(owns())say(line+" · could not be kept: it lasts until this song ends")}
-    },700);
-  };
 })();
 """

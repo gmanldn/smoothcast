@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import time
 import pytest
 
 import heavy_model
+import karaoke_audio
 import karaoke_check
 import karaoke_prepare
 import karaoke_profiles
@@ -110,6 +112,7 @@ class _Child:
         (Path(order["work"]) / "music.m4a").write_bytes(b"music")
         (Path(order["work"]) / "result.json").write_text(json.dumps(self.room.result), encoding="utf-8")
         yield "a library's stray print\n"
+        yield "7\n"  # which can look like JSON
 
     def kill(self):
         self.killed.set()
@@ -288,6 +291,20 @@ def test_an_interrupted_song_goes_on_after_a_restart_and_a_cancelled_one_does_no
     _until(lambda: _state(again, first) == "done")
 
 
+def test_a_song_taken_out_while_it_waits_leaves_nothing_of_an_earlier_start(room, tmp_path):
+    song = _song(tmp_path)
+    left = room.folder / "work" / room.songs.recording(song).split(":", 1)[1]
+    left.mkdir(parents=True)
+    (left / "voice.wav").write_bytes(b"the voice, from before SmoothCast was closed")
+    room.free = 0
+    owner = room.start()
+    owner.start([song])
+    _until(lambda: owner.view(song)["song"].get("step") == "memory")
+    owner.cancel(song)
+    _until(lambda: not left.exists())
+    assert not room.children
+
+
 def test_cancelling_the_running_song_stops_it_and_starts_the_next(room, tmp_path):
     first, second = _song(tmp_path), _song(tmp_path, "two.mp3")
     owner = room.start()
@@ -307,6 +324,20 @@ def test_without_enough_memory_the_song_waits_and_says_why(room, tmp_path):
     _until(lambda: owner.view(song)["song"].get("step") == "memory")
     assert not room.children
     owner.cancel(song)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg unavailable")
+def test_a_song_that_is_really_a_list_of_other_files_is_not_read(tmp_path):
+    other, song = tmp_path / "private.wav", tmp_path / "song.mp3"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=440:duration=1", str(other)], check=True, timeout=60)
+
+    def heard(source):
+        return subprocess.run(karaoke_audio.reader("ffmpeg", str(source)), capture_output=True, timeout=60).stdout
+
+    assert len(heard(other)) > 300_000
+    for text in ("ffconcat version 1.0\nfile private.wav\n", f"#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:1,\n{other}\n#EXT-X-ENDLIST\n"):
+        song.write_text(text, encoding="utf-8")
+        assert heard(song) == b""
 
 
 def test_nothing_starts_before_the_host_installed_it(room, tmp_path):
@@ -449,7 +480,7 @@ def test_the_download_is_killed_when_the_room_closes(tmp_path, monkeypatch):
     assert owner.view()["error"] == "" and not (models / "ready").exists()
 
 
-@pytest.mark.skipif(not hasattr(signal, "SIGKILL"), reason="needs a kill that cannot be caught")
+@pytest.mark.skipif(not hasattr(signal, "SIGKILL"), reason="Windows has no SIGKILL")
 def test_the_download_ends_when_smoothcast_is_killed(tmp_path):
     child, models = tmp_path / "child.py", tmp_path / "models"
     child.write_text(ENDLESS)

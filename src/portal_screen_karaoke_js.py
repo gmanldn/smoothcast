@@ -379,7 +379,7 @@ function karaokeCadence(lines,pos,delay){
       lines=parsed;delay=0;painted="";controls.hidden=false;message("Lyrics timing: 0.00 s");sync();
     }catch(_){if(ticket===revision&&current===track&&csrf===token)message("Could not read the lyric file.")}
   });
-  function setDelay(value){sync();if(!lines.length)return;delay=Math.max(-5,Math.min(5,value));message("Lyrics timing: "+(delay>0?"+":"")+delay.toFixed(2)+" s");sync();globalThis.scKaraokeTimingChanged?.(delay)}
+  function setDelay(value){sync();if(!lines.length)return;delay=Math.max(-5,Math.min(5,value));message("Lyrics timing: "+(delay>0?"+":"")+delay.toFixed(2)+" s");sync()}
   globalThis.scKaraokeDelay=setDelay;
   function nudge(delta){setDelay(delay+delta)}
   $("karaokeEarlier").addEventListener("click",e=>{e.stopPropagation();nudge(-0.25)});

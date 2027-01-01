@@ -295,7 +295,7 @@ def test_a_room_that_starts_goes_on_with_unfinished_songs_by_itself(tmp_path, mo
 
 def test_lyrics_discovery_is_owner_and_generation_fenced(rig):
     cookie, csrf = rig.login("Singer")
-    guest, guest_csrf = rig.login("Other")
+    guest, _ = rig.login("Other")
     screen = rig.register(cookie, csrf)
     media = rig.add("song.mp3", b"audio")
     lyric = rig.files[media].with_suffix(".lrc")
@@ -311,14 +311,6 @@ def test_lyrics_discovery_is_owner_and_generation_fenced(rig):
     assert data["text"] == lyric.read_text(encoding="utf-8")
     assert str(rig.tmp) not in json.dumps(data)
     assert [line["text"] for line in data["document"]["lines"]] == ["One", "Two"]
-    where = f"/api/screens/{screen['id']}/lyrics"
-    move = {"item": media, "play_seq": receipt["seq"], "revision": data["revision"], "delay": 0.5}
-    assert rig.request("POST", where, move, cookie=cookie)[0] == 403  # no CSRF token
-    assert rig.json("POST", where, move, cookie=guest, csrf=guest_csrf)[0] == 404
-    assert rig.json("POST", where, {**move, "play_seq": 0}, cookie=cookie, csrf=csrf)[0] == 409
-    assert rig.json("POST", where, {**move, "delay": 9}, cookie=cookie, csrf=csrf)[0] == 409
-    assert rig.json("POST", where, move, cookie=cookie, csrf=csrf)[0] == 200
-    assert rig.json("GET", path, cookie=cookie)[1]["delay"] == 0.5
     music = path.replace("/lyrics?", "/music?")
     assert data["music"] is False and rig.request("GET", music, cookie=cookie)[0] == 404
     made = rig.tmp / "made.m4a"

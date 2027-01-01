@@ -14,6 +14,8 @@ VOICE_RATE = 16000
 WINDOW, STEP, BLOCK, BINS = 4096, 1024, 512, 1024  # what the Spleeter models were trained on
 CHANNELS = 2
 THREADS = 2  # playback and its encoder come first
+# Sound and film files only: a "song" somebody uploaded may be a playlist that names other files.
+FORMATS = "aac,ac3,aiff,ape,asf,avi,eac3,flac,flv,loas,m4v,matroska,mov,mp3,mpeg,mpegts,mpegvideo,ogg,wav,webm,wv"
 
 
 def session(path: Path):
@@ -25,13 +27,17 @@ def session(path: Path):
     return onnxruntime.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
 
 
+def reader(ffmpeg: str, source: str) -> list[str]:
+    """Its first audio track as raw stereo, from this one file and nothing it may name."""
+    return [ffmpeg, "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", FORMATS,
+            "-i", "file:" + source, "-map", "0:a:0", "-vn", "-ac", str(CHANNELS),
+            "-ar", str(RATE), "-f", "f32le", "-"]
+
+
 def blocks(ffmpeg: str, source: str) -> Iterator:
     """The song's first audio track as stereo blocks that overlap by one window."""
     import numpy as np
-    child = subprocess.Popen(
-        [ffmpeg, "-nostdin", "-v", "error", "-i", source, "-map", "0:a:0", "-vn", "-ac", str(CHANNELS),
-         "-ar", str(RATE), "-f", "f32le", "-"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    child = subprocess.Popen(reader(ffmpeg, source), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     assert child.stdout is not None
     try:
         fresh = BLOCK * STEP

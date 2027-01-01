@@ -259,6 +259,8 @@ class Preparer:
         while True:
             with self._lock:
                 if self._over() or not self._jobs:
+                    if not self._jobs:
+                        self._tidy()
                     self._working = False
                     return
                 media = self._jobs[0]
@@ -278,6 +280,13 @@ class Preparer:
                     self._save()
                     if outcome is not None:
                         self._last[media] = outcome
+
+    def _tidy(self) -> None:
+        """With no song left to go on with, what an interrupted one had finished is of no use.
+        A whole result that could not be put away yet is: the next try takes it."""
+        for left in (self._folder() / "work").glob("*"):
+            if not (left / "result.json").is_file():
+                shutil.rmtree(left, ignore_errors=True)
 
     def _too_small(self, words: str) -> str:
         """Why this computer can never do it, or ""."""
@@ -372,6 +381,8 @@ class Preparer:
                         row = json.loads(line)
                     except (ValueError, RecursionError):
                         continue  # a library's stray print
+                    if not isinstance(row, dict):
+                        continue  # another one, a number by itself
                     if row.get("failed") == "too_long":
                         problem = TOO_LONG
                     elif row.get("step") in STEPS:
@@ -432,9 +443,10 @@ def _ffmpeg() -> str:
 
 
 def _length(media: str) -> float | None:
+    import karaoke_audio
     from media_probe_runner import _run_ffprobe_json
     try:
-        return float(_run_ffprobe_json(media, cancel=None)["format"]["duration"])
+        return float(_run_ffprobe_json(media, cancel=None, formats=karaoke_audio.FORMATS)["format"]["duration"])
     except Exception:  # noqa: BLE001 - unknown length only means no percentage at first
         return None
 

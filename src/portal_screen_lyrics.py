@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import io
-import math
 from pathlib import Path
 import stat
 import time
@@ -57,6 +56,7 @@ def _beside(media: str, suffix: str) -> str:
 
 def _tags(media: str) -> tuple[list[dict], list[str]]:
     """The file's own timed frame and its lyric texts; unreadable tags are no lyrics."""
+    import karaoke_audio
     from media_probe_runner import _run_ffprobe_json
     timed: list[dict] = []
     try:
@@ -66,7 +66,7 @@ def _tags(media: str) -> tuple[list[dict], list[str]]:
             size = lyric_tags.id3_size(head)
             if size:
                 timed = lyric_tags.timed_frame(head + raw.read(size - len(head)))
-        return timed, lyric_tags.texts(_run_ffprobe_json(media, cancel=None))
+        return timed, lyric_tags.texts(_run_ffprobe_json(media, cancel=None, formats=karaoke_audio.FORMATS))
     except Exception as exc:  # noqa: BLE001 - damaged media has many errors, all meaning "no tag lyrics"
         error_log.log(f"Lyric tags unreadable: {type(exc).__name__}")
         return timed, []
@@ -102,6 +102,8 @@ class Songs:
         return in_the_house(media, recording)
 
     def lyrics(self, media: str) -> dict:
+        if not Path(media).is_file():  # a film of the home's own server has no file here to read
+            return {"state": "missing"}
         beside = local_lyrics(media)
         recording = self.recording(media)
         if recording is None:
@@ -112,11 +114,9 @@ class Songs:
         if document is None:
             document, words = in_the_house(media, recording)
         if document is not None:
-            delay = self.profiles.delay(recording, document)
             if isinstance(kept.get("melody"), dict) and kept["melody"].get("by") == karaoke_document.MELODY:
                 document = {**document, "reference": kept["melody"]}  # the sung notes, for the pitch lane
             return {"state": "candidate", "source": document["source"], "document": document,
-                    "revision": karaoke_profiles.revision(document), "delay": delay,
                     "music": self.profiles.music(recording) is not None,
                     **({"text": beside["text"]} if document["source"] == "local-sidecar" else {})}
         if words:
@@ -130,12 +130,3 @@ class Songs:
         if path is None:
             raise portal_media.MediaError(404, "This song has no version without the voice yet")
         return path
-
-    def move(self, media: str, lines: object, seconds: object) -> bool:
-        """Keep the timing a person corrected for exactly these lines of this recording."""
-        recording = self.recording(media)
-        if recording is None or not isinstance(lines, str):
-            return False
-        if type(seconds) not in (int, float) or not math.isfinite(seconds):  # type: ignore[arg-type]
-            return False
-        return self.profiles.set_delay(recording, lines, seconds)

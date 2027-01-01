@@ -140,9 +140,6 @@ def route(handler, method: str, path: str) -> bool:
             _guarded(handler, lambda: _singing(handler, method, screen_id), method=method, path=path)
         elif verb == "lyrics" and method == "GET":
             _guarded(handler, lambda: _lyrics(handler, screen_id), method=method, path=path)
-        elif verb == "lyrics" and method == "POST":
-            _guarded(handler, lambda: _move_lyrics(handler, screen_id), method=method,
-                     path=path, csrf=True)
         elif verb == "report" and method == "POST":
             _guarded(handler, lambda: _report(handler, screen_id), method=method,
                      path=path, csrf=True)
@@ -348,18 +345,6 @@ def _lyrics(handler, screen_id: str) -> None:
     result = _songs(handler.server).lyrics(media)
     check()
     handler._send(200, {"ok": True, "item": item, "play_seq": generation, **result})
-
-
-def _move_lyrics(handler, screen_id: str) -> None:
-    """Keep the timing somebody corrected, for this exact recording and these exact lines."""
-    body = handler._body()
-    generation = body.get("play_seq")
-    if type(generation) is not int:
-        raise portal_screens.ScreenError(400, "Current item and playback generation required")
-    media, _check = _loaded_song(handler, screen_id, body.get("item"), generation)
-    if not _songs(handler.server).move(media, body.get("revision"), body.get("delay")):
-        raise portal_screens.ScreenError(409, "This timing could not be kept on the SmoothCast computer")
-    handler._send(200, {"ok": True})
 
 
 def _singing(handler, method: str, screen_id: str = "") -> None:

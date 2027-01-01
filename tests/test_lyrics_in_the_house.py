@@ -1,4 +1,4 @@
-"""Lyrics a home already has: the file beside the song, the song's own tags, and kept corrections."""
+"""Lyrics a home already has: the file beside the song, and the song's own tags."""
 from __future__ import annotations
 
 import json
@@ -89,29 +89,19 @@ def test_untimed_words_are_offered_as_words_and_never_get_times(tmp_path):
     assert songs.lyrics(str(song)) == {"state": "untimed", "text": "Ho ho\nZoë sings"}
 
 
-def test_a_correction_returns_after_a_restart_for_the_same_recording_and_lines_only(tmp_path):
-    song = tmp_path / "song.mp3"
-    song.write_bytes(b"one recording")
-    lyric = song.with_suffix(".lrc")
-    lyric.write_text("[00:01.00]One\n[00:02.00]Two", encoding="utf-8")
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="ffmpeg unavailable")
+def test_a_song_that_is_really_a_list_of_other_files_does_not_show_their_lyrics(tmp_path):
+    other, song = tmp_path / "private.ogg", tmp_path / "song.mp3"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=440:duration=1", "-metadata",
+                    "lyrics=words of another file", str(other)], check=True, timeout=60)
+    assert portal_screen_lyrics._tags(str(other)) == ([], ["words of another file"])
+    song.write_text("ffconcat version 1.0\nfile private.ogg\n", encoding="utf-8")
+    assert portal_screen_lyrics._tags(str(song)) == ([], [])
 
-    def songs():
-        return portal_screen_lyrics.Songs(karaoke_profiles.Profiles(lambda: tmp_path / "kept"))
 
-    before = songs().lyrics(str(song))
-    assert before["delay"] is None
-    assert songs().move(str(song), before["revision"], -0.25)
-    assert songs().lyrics(str(song))["delay"] == -0.25
-    renamed = tmp_path / "another name.mp3"
-    renamed.write_bytes(song.read_bytes())
-    renamed.with_suffix(".lrc").write_bytes(lyric.read_bytes())
-    assert songs().lyrics(str(renamed))["delay"] == -0.25
-    renamed.write_bytes(b"another mix!!")
-    assert songs().lyrics(str(renamed))["delay"] is None
-    lyric.write_text("[00:01.10]One\n[00:02.00]Two", encoding="utf-8")
-    assert songs().lyrics(str(song))["delay"] is None
-    for bad in (None, float("nan"), 5.01, "1", True):
-        assert not songs().move(str(song), before["revision"], bad)
+def test_an_item_that_is_no_file_here_has_no_lyrics_and_nobody_waits_for_it(tmp_path):
+    songs = portal_screen_lyrics.Songs(karaoke_profiles.Profiles(lambda: tmp_path / "kept"))
+    assert songs.lyrics(str(tmp_path / "a film of the home's own server.mkv")) == {"state": "missing"}
 
 
 def test_a_kept_profile_is_used_first_and_a_damaged_one_is_ignored(tmp_path):
