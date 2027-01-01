@@ -7,9 +7,11 @@ page never receives a host path, and everything dynamic is written with
 """
 from __future__ import annotations
 
+import portal_plex_move_panel
+
 
 def panel_html() -> str:
-    return _PANEL
+    return _PANEL.replace("<!--plex-move-->", portal_plex_move_panel.PANEL)
 
 
 _PANEL = r"""<section id="hostTransfer" class="preference-map" hidden aria-labelledby="hostTransferHeading">
@@ -18,6 +20,7 @@ _PANEL = r"""<section id="hostTransfer" class="preference-map" hidden aria-label
 <span class="field-hint">Plain files for this computer: queue, history, rooms and preferences. Tokens, PINs and passwords are never included.</span>
 <button id="hostExportRun" type="button" class="secondary">Prepare export</button>
 <ul id="hostExportFiles" class="host-folder-list"></ul></div>
+<!--plex-move-->
 <div class="host-setting"><strong>Import watched state</strong>
 <span class="field-hint">Match a Jellyfin, Plex or Kodi export against your library folders. Preview first; nothing changes until you apply.</span>
 <label for="hostImportSource">Source</label>
@@ -58,7 +61,7 @@ function readBase64(file){
 async function send(applyChanges){
   const file=pick.files&&pick.files[0];
   if(!file){out.textContent="Choose the export file first.";return}
-  if(file.size>MAX_BYTES){out.textContent="That file is too large to import here (limit 8 MB).";return}
+  if(file.size>MAX_BYTES){out.textContent="That file is too large to import here (limit 8 MB)."+(source.value==="plex"?" For Plex\u2019s own database, use Move from Plex above.":"");return}
   preview.disabled=true;apply.disabled=true;out.textContent=applyChanges?"Applying…":"Checking…";
   try{
     const d=await post("/api/import",{source:source.value,data:await readBase64(file),apply:applyChanges});

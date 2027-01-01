@@ -20,6 +20,7 @@ from headless_audio_live import AudioLiveMixin
 from headless_ab_repeat import ABRepeatMixin
 import headless_external
 import native_youtube
+import server_films
 from headless_owner_status import ReceiverStatusMixin
 from headless_takeover import Caster, TakeoverMixin
 from room_service import RoomService
@@ -55,6 +56,8 @@ class ReceiverPort(Protocol):
 
 
 def _refuse(reason: str, command: str) -> dict:
+    if command == "play":  # every refused cast leaves its reason in the log (#10650)
+        error_log.log(f"Cast refused: {reason}.")
     return {"accepted": False, "reason": reason, "command": command}
 
 
@@ -64,11 +67,16 @@ def _record(event_type: str) -> None:
     install_store.record_event(event_type)
 
 
-def _load(port: ReceiverPort, media: str, start: float, settings=None, guard=None) -> bool:
+def _load(port: ReceiverPort, media: str, start: float, settings=None, guard=None,
+          films_elsewhere=None) -> bool:
+    if films_elsewhere is not None and server_films.parts(media) is not None:
+        films_elsewhere(port)  # whatever starts it: a person, autoplay, Try again, a restart
     if guard is not None:  # confirmed recovery: the port's guarded entry or a refusal, never a plain LOAD (#8142)
         guarded = getattr(port, "load_recovery", None)
         return bool(callable(guarded) and guarded(media, start, guard))
     if native_youtube.video_id(media) is not None and not getattr(port, "NATIVE_YOUTUBE", False):
+        return False
+    if server_films.refusal(media, port):
         return False
     bind = getattr(port, "bind_audio_settings", None)
     if settings is not None and callable(bind):
@@ -79,6 +87,8 @@ def _load(port: ReceiverPort, media: str, start: float, settings=None, guard=Non
 def _refused_message(media: str, port: ReceiverPort, guard: dict | None) -> str:
     if native_youtube.video_id(media):
         return "YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
+    if refusal := server_films.refusal(media, port):
+        return refusal
     # A guarded recovery is never re-offered (#8142), so it must not ask for Try again.
     if guard is None and getattr(port, "load_unreachable", False) is True:
         return UNREACHABLE
@@ -111,6 +121,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         self._port = port
         self._spawn = spawn
         self.on_attached: Callable[[], object] | None = None  # after a receiver binds
+        self.films_elsewhere: Callable[[object], None] | None = None  # lets a port read the home's server films
         self.last_error = ""
         self._lock = threading.Lock()
         self._load_generation = 0
@@ -587,8 +598,10 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
                 position = self._playhead(port, state["item"])
             # Never restart at 0: without a confirmed position nothing is changed.
             if (not mine or state["status"] == "idle" or choose is None or position is None
-                    or not choose(state["item"], **args)):
+                    or not (chosen := choose(state["item"], **args))):
                 return _refuse("subtitles_unavailable", command)
+            if chosen == "kept":  # dlna_subtitles.KEPT: the film goes on, at least until another is prepared
+                return {"accepted": True, "command": command, "kept": True}
             self._keep_paused(port, state)
             return {**self._restart_play(port, state["item"], position), "command": command}
         # Our finished item leaves the room core-owned but idle: that is not our playback.
@@ -772,7 +785,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         self._arm(media, port)
         self._start_status(port)
         self._load_dispatched = True
-        if _load(port, media, start, self.settings, recovery_guard):
+        if _load(port, media, start, self.settings, recovery_guard, self.films_elsewhere):
             self._on_tv = True
             self._send("play", item=media)
             self._pause_restarted(port, self._load_generation)
@@ -830,7 +843,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
                 self._arm(media, port)
                 getattr(port, "begin_load", lambda: None)()
                 self._load_dispatched = True
-            ok = _load(port, media, start, self.settings, guard)
+            ok = _load(port, media, start, self.settings, guard, self.films_elsewhere)
         except Exception:  # noqa: BLE001 - report a refused LOAD instead of losing the worker
             ok = False
         with self._lock:

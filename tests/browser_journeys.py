@@ -164,6 +164,8 @@ class RoomHost(PortalQueueMixin):
             if action == "transcript" and payload.get("op") == "status":  # the page's own poll (#8530)
                 return {"state": "unavailable", "follow": False, "tv_wanted": False,
                         "can_control": payload.get("_portal_host") is True}
+            if action == "transcript" and payload.get("op") in ("kept", "model"):  # what the settings show of it
+                return {"count": 0, "stuck": False} if payload["op"] == "kept" else {"name": ""}
             self.actions.append(action)
             if action == "upload_target":
                 return self._portal_upload_target()
@@ -401,12 +403,12 @@ class Guest:
 
 
 @contextlib.contextmanager
-def chromium() -> Iterator[object]:
+def chromium(args: tuple[str, ...] = ()) -> Iterator[object]:
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
-            headless=True, args=["--disable-background-networking"])
+            headless=True, args=["--disable-background-networking", *args])
         try:
             yield browser
         finally:

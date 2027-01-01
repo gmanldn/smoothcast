@@ -10,6 +10,7 @@ import subprocess
 import pytest
 
 import portal_open_local as local
+import subtitle_charset
 from test_portal import PortalRig
 
 
@@ -124,10 +125,17 @@ def test_a_cue_cannot_smuggle_a_second_timing_line():
 
 
 def test_subtitle_text_is_decoded_from_utf8_utf16_or_legacy_bytes():
-    assert _node("[H.decode(new Uint8Array([0x63,0x61,0x66,0xC3,0xA9]).buffer),"
-                 "H.decode(new Uint8Array([0x63,0x61,0x66,0xE9]).buffer),"
-                 "H.decode(new Uint8Array([0xFF,0xFE,0x68,0x00,0x69,0x00]).buffer).replace(/^\\uFEFF/,'')]") == [
-        "café", "café", "hi"]
+    """The page reads Unicode itself; what it declines, the room reads."""
+    read = _node("[[0x63,0x61,0x66,0xC3,0xA9],[0x63,0x61,0x66,0xE9],[0xFF,0xFE,0x68,0x00,0x69,0x00]]"
+                 ".map(b=>H.unicode(new Uint8Array(b).buffer)?.replace(/^\\uFEFF/,'')??null)")
+    assert [text or b"caf\xe9".decode(subtitle_charset.detect(b"caf\xe9")) for text in read] == ["café", "café", "hi"]
+
+
+def test_unicode_subtitles_are_read_here_and_old_writings_are_never_guessed():
+    assert _node("[H.unicode(new Uint8Array([0x63,0x61,0x66,0xC3,0xA9]).buffer),"
+                 "H.unicode(new Uint8Array([0x63,0x61,0x66,0xE9]).buffer),"
+                 "H.unicode(new Uint8Array([0xFF,0xFE,0x68,0x00,0x69,0x00]).buffer).replace(/^\\uFEFF/,'')]") == [
+        "café", None, "hi"]
 
 
 def test_one_selection_is_sorted_into_the_film_and_its_subtitles():
@@ -422,6 +430,7 @@ const act=async(action,_,extra)=>{await post("/api/action",{action,...extra})};
 
 
 def test_queued_local_subtitles_fence_late_reads_and_revoke_sidecars():
+    from portal_caption_tools import JS
     from portal_local_preview import SCRIPT
 
     node = shutil.which("node")
@@ -434,25 +443,24 @@ const assert=require("node:assert/strict");
 const mk=()=>({value:"",open:false,addEventListener(){},replaceChildren(){this.options=[]},
   append(o){(this.options??=[]).push(o)},close(){this.open=false},showModal(){this.open=true}});
 const elements=new Map(),video={dataset:{},textTracks:[],append(t){this.textTracks.push(t.track)}};
-video.textTracks.addEventListener=()=>{};
+video.textTracks.addEventListener=video.addEventListener=()=>{};
 const document={getElementById(id){if(!elements.has(id))elements.set(id,mk());return elements.get(id)},
   createElement(tag){
     if(tag!=="track")return mk();
     const track={kind:"subtitles",label:"",mode:"disabled",activeCues:[],addEventListener(){}};
-    return {track,set label(v){track.label=v},remove(){video.textTracks.splice(video.textTracks.indexOf(track),1)}};
+    return {track,addEventListener(){},set label(v){track.label=v},remove(){video.textTracks.splice(video.textTracks.indexOf(track),1)}};
   }};
 const revoked=[],created=[];
 const URL={createObjectURL(){const u="blob:fixture-"+created.length;created.push(u);return u},
   revokeObjectURL(u){revoked.push(u)}};
 class Blob{}
-let source={id:"a",title:"Film"},active=true;
+let source={id:"a",title:"Film"},session="",active=true;
 const localReady=()=>active;
 const endDialogue=()=>{};
-OpenLocalHelpers.decode=x=>x; // inject decoded fixture text, exercise actual VTT parsing
 """
     checks = r"""
 (async()=>{
-  const file={name:"Film.en.srt",size:50,arrayBuffer:async()=> "1\n00:00:01,000 --> 00:00:02,000\nHello\n"};
+  const file={name:"Film.en.srt",size:50,arrayBuffer:async()=>new TextEncoder().encode("1\n00:00:01,000 --> 00:00:02,000\nHello\n").buffer};
   syncPreviewSubtitleEntry(true);
   assert.equal(subButton.hidden,false);
   await loadPreviewSubtitles([file]);
@@ -475,5 +483,5 @@ OpenLocalHelpers.decode=x=>x; // inject decoded fixture text, exercise actual VT
   assert.deepEqual(revoked,created);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
-    subprocess.run(["node", "-"], input=local.HELPERS + harness + SCRIPT[start:end] + checks,
+    subprocess.run(["node", "-"], input=local.HELPERS + harness + JS + SCRIPT[start:end] + checks,
                    text=True, check=True, timeout=10)

@@ -236,6 +236,7 @@
               "idle_join_slate",
               "jank_watchdog",
               "keep_streaming",
+              "keep_transcripts",
               "language_overrides",
               "loop",
               "loop_all",
@@ -251,6 +252,7 @@
               "picture_enhancement",
               "picture_hue",
               "picture_saturation",
+              "portal_https",
               "portal_link_magnet",
               "portal_link_youtube",
               "portal_port",
@@ -264,6 +266,7 @@
               "show_cover_art",
               "skip_intro_auto",
               "sleep_fade_seconds",
+              "speech_model",
               "strip_bass",
               "strip_mid",
               "strip_mode",
@@ -272,6 +275,7 @@
               "subs",
               "subtitle_boost_db",
               "subtitle_style",
+              "transcribe_unasked",
               "tv_apps",
               "update_channel"
             ],
@@ -398,7 +402,7 @@
       },
       "MagnetSettings": {
         "additionalProperties": false,
-        "description": "Either every setting (dht, webtorrent, result_limit, trackers) or one addon action alone.",
+        "description": "Every setting (dht, webtorrent, result_limit, trackers), or one addon action, indexer action or DHT test alone. An indexer key is write-only.",
         "properties": {
           "addon": {
             "additionalProperties": false,
@@ -436,10 +440,73 @@
             "maxProperties": 12,
             "type": "object"
           },
+          "indexer": {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "enum": [
+                  "save",
+                  "test",
+                  "switch",
+                  "sites",
+                  "categories",
+                  "remove"
+                ],
+                "type": "string"
+              },
+              "address": {
+                "maxLength": 512,
+                "type": "string"
+              },
+              "categories": {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
+              "id": {
+                "maxLength": 16,
+                "type": "string"
+              },
+              "key": {
+                "maxLength": 256,
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "prowlarr",
+                  "other"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 40,
+                "type": "string"
+              },
+              "on": {
+                "type": "boolean"
+              },
+              "sites": {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 100,
+                "type": "array"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
           "result_limit": {
             "maximum": 50,
             "minimum": 1,
             "type": "integer"
+          },
+          "test_dht": {
+            "type": "boolean"
           },
           "test_trackers": {
             "type": "boolean"
@@ -674,6 +741,191 @@
         ],
         "type": "object"
       },
+      "ServerFilms": {
+        "properties": {
+          "list": {
+            "enum": [
+              "latest",
+              "unfinished",
+              "everything"
+            ],
+            "type": "string"
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "q": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "server": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "show": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ServerPlay": {
+        "properties": {
+          "action": {
+            "enum": [
+              "play",
+              "pause",
+              "resume",
+              "seek",
+              "stop",
+              "next"
+            ],
+            "type": "string"
+          },
+          "film": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "player": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "replace": {
+            "type": "boolean"
+          },
+          "server": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "value": {
+            "description": "Seconds, for play and seek",
+            "maximum": 86400,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "server",
+          "player"
+        ],
+        "type": "object"
+      },
+      "ServerPlayers": {
+        "properties": {
+          "server": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "server"
+        ],
+        "type": "object"
+      },
+      "ServerProgress": {
+        "properties": {
+          "item": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "play": {
+            "description": "A number the page picks for each viewing",
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "position": {
+            "description": "Seconds",
+            "maximum": 604800,
+            "minimum": 0,
+            "type": "number"
+          },
+          "state": {
+            "enum": [
+              "playing",
+              "paused",
+              "ended",
+              "error",
+              "idle"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "item",
+          "play",
+          "state",
+          "position"
+        ],
+        "type": "object"
+      },
+      "ServerQueue": {
+        "properties": {
+          "film": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "server": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "start": {
+            "description": "0 plays from the start; left out, where the server saw it stop",
+            "enum": [
+              0
+            ],
+            "type": "integer"
+          }
+        },
+        "required": [
+          "server",
+          "film"
+        ],
+        "type": "object"
+      },
+      "ServerSettings": {
+        "properties": {
+          "address": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "kind": {
+            "description": "Left out for Jellyfin and Emby",
+            "enum": [
+              "plex"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "list",
+              "add",
+              "code",
+              "check",
+              "remove"
+            ],
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "server": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "ticket": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "ShareCreate": {
         "oneOf": [
           {
@@ -857,6 +1109,33 @@
         ],
         "type": "object"
       },
+      "SubtitleText": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "description": "the file, base64, up to 5 MB",
+            "type": "string"
+          },
+          "encoding": {
+            "description": "a code from the list the reply carries; empty to detect it",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "srt",
+              "vtt",
+              "ass",
+              "ssa"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "data"
+        ],
+        "type": "object"
+      },
       "SurveyPrefs": {
         "additionalProperties": false,
         "properties": {
@@ -896,8 +1175,32 @@
       },
       "Transcript": {
         "properties": {
+          "again": {
+            "description": "start_full: read a finished recording once more; its text goes",
+            "type": "boolean"
+          },
           "cast_session": {
-            "description": "required by start_full: the cast the host reviewed",
+            "description": "required by start_full of what is playing: the cast the host reviewed",
+            "type": "integer"
+          },
+          "film": {
+            "description": "cues, correct, start_full and stop: a queue item's id, for its transcript instead of the one of what is playing",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "fixes": {
+            "description": "cues: corrections already read",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "language": {
+            "description": "start_full: the language spoken, \"\" to recognise it; zh-Hans and zh-Hant also say how Chinese is written",
+            "maxLength": 7,
+            "type": "string"
+          },
+          "line": {
+            "description": "correct: which line of the transcript token, in arrival order",
+            "minimum": 0,
             "type": "integer"
           },
           "name": {
@@ -910,12 +1213,19 @@
               "cues",
               "whole",
               "rename",
+              "correct",
               "start",
               "start_full",
               "stop",
               "install",
+              "install_cancel",
               "tv_on",
-              "tv_off"
+              "tv_off",
+              "forget",
+              "kept",
+              "forget_all",
+              "model",
+              "model_get"
             ],
             "type": "string"
           },
@@ -923,10 +1233,20 @@
             "minimum": 0,
             "type": "integer"
           },
+          "sound": {
+            "description": "start_full: the soundtrack to read; without it, the one the TV plays",
+            "minimum": 0,
+            "type": "integer"
+          },
           "speaker": {
             "maximum": 99,
             "minimum": 0,
             "type": "integer"
+          },
+          "text": {
+            "description": "correct: its words; none remove the line",
+            "maxLength": 500,
+            "type": "string"
           },
           "token": {
             "minimum": 0,
@@ -3758,6 +4078,226 @@
         ]
       }
     },
+    "/api/servers/films": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerFilms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Search or list films on the home's own media servers",
+        "tags": [
+          "search"
+        ]
+      }
+    },
+    "/api/servers/play": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerPlay"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Start a server's film on one of its apps, or steer what the room started",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/servers/players": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerPlayers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Apps signed in to one media server that can be told to play",
+        "tags": [
+          "search"
+        ]
+      }
+    },
+    "/api/servers/progress": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerProgress"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Say how far a server's film is on the device that plays it by itself",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/api/servers/queue": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerQueue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Add a server's film to Up Next, to play on the room's own screens",
+        "tags": [
+          "control"
+        ]
+      }
+    },
     "/api/session": {
       "get": {
         "responses": {
@@ -3929,7 +4469,51 @@
             "csrf": []
           }
         ],
-        "summary": "Save host magnet settings, or install, switch or remove one addon",
+        "summary": "Save host magnet settings, change one addon or indexer, or test the DHT",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/servers": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "List, sign in to or remove the home's own media servers (host only; never returns a token)",
         "tags": [
           "settings"
         ]
@@ -4284,6 +4868,50 @@
           }
         ],
         "summary": "Open an SRT or WebVTT subtitle file for the film being cast",
+        "tags": [
+          "room"
+        ]
+      }
+    },
+    "/api/subtitles/text": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubtitleText"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Read a subtitle file loaded into a browser player; returns WebVTT and keeps nothing",
         "tags": [
           "room"
         ]

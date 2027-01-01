@@ -40,6 +40,7 @@ from typing import Callable
 import media_probe_runner
 import media_tools
 import find_extras
+import indexers
 import magnet_sources
 import stremio_addons
 from torrent_arrival import ArrivingFile
@@ -114,9 +115,9 @@ def _release_search_slot() -> None:
 
 _MAGNET_CACHE = magnet_cache.Cache()
 NO_STREAM_ADDON = ("No addon that lists torrents is installed. No reviewed built-in title matches this query. "
-                   "The host can add an authorised source in Settings, under Addons.")
+                   "The host can add one, or connect Prowlarr, in Settings under Torrent sources and trackers.")
 NO_SOURCE_ON = ("No addon that lists torrents is installed, and reviewed open films are switched off. "
-                "The host can change both in Settings, under Magnets.")
+                "The host can change both in Settings under Torrent sources and trackers.")
 
 # Reviewed open-film metadata from https://webtorrent.io/free-torrents.
 # Neither the search term nor an addon response can change these origins or hashes.
@@ -157,6 +158,7 @@ class LinkError(ValueError):
         self.message = message
         self.magnet_coverage = magnet_coverage
         self.addon_attempts: dict[str, int] | None = None
+        self.indexer_report: dict[str, int] | None = None
 
 
 class OversizedResponse(LinkError):
@@ -172,13 +174,29 @@ class MagnetSearchResults(list):
     reason: str = ""   # why nothing fresh came at all; empty when only some addons failed
     coverage: dict[str, str] | None = None
     addon_attempts: dict[str, int] | None = None   # requests made by this search; shown to the host only
+    indexer_report: dict[str, int] | None = None   # the same for the host's torrent sites (#10479)
 
 
 def _magnet_coverage(have_addons: bool, have_publisher: bool, state: str = "not_searched",
-                     *, publisher_on: bool = True) -> dict[str, str]:
+                     *, publisher_on: bool = True, have_indexers: bool = False) -> dict[str, str]:
     """Fixed public family names only; no addon addresses, keys or history."""
     return {"webtorrent": "switched_off" if not publisher_on else state if have_publisher else "not_applicable",
-            "addons": state if have_addons else "not_configured"}
+            "addons": state if have_addons else "not_configured",
+            **({"indexers": state} if have_indexers else {})}   # named only when the host connected one (#10479)
+
+
+def _silent_sources(publisher: bool, coverage: dict[str, str]) -> str:
+    """Why a search came back with nothing at all."""
+    if publisher:
+        return "Reviewed media sources did not answer. Try again shortly."
+    asked = [name for name in ("addons", "indexers") if coverage.get(name) not in (None, "not_configured")]
+    if coverage.get("indexers") == "resting" and coverage["addons"] != "incomplete":
+        return "Your indexers are resting after a fault. Try again in a few minutes."
+    if len(asked) == 2 and "incomplete" in (coverage["addons"], coverage["indexers"]):
+        return "Some of your addons and indexers did not answer. Try again shortly."
+    name = next((n for n in asked if coverage[n] in ("partial", "incomplete")), "addons")
+    return (f"Some of your {name} did not answer. Try again shortly." if coverage[name] == "partial"
+            else f"Your {name} did not answer. Try again shortly.")
 
 
 def _source_coverage(rows: list, complete: bool) -> str:
@@ -252,6 +270,10 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
     guide = stremio_addons.guide_for(query) if isinstance(query, str) else None
     if guide:
         payload["episode_guide"] = guide
+    if (isinstance(query, str) and stremio_addons.episode(query) is None
+            and (guide and (getattr(results, "coverage", None) or {}).get("addons") == "no_torrents"
+                 or any(row.get("addon") is True and row.get("kind") == "show" for row in results))):
+        payload["episode_assumed"] = True   # addons list torrents by episode: they were asked for S01E01 (#10604)
     if source_coverage := getattr(results, "coverage", None):
         payload["magnet_coverage"] = dict(source_coverage)
     if getattr(results, "complete", True) is False:
@@ -264,8 +286,14 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
 def magnet_discovery_response(search, query, kind, lookup, cancelled, *, host=False):
     """An addon outage must not hide independently identified work metadata.
 
-    Only a *host* reply carries the addon request counts (#10463).
+    Only a *host* reply carries the addon and indexer request counts (#10463, #10479).
     """
+    def counted(payload, found):
+        for name in ("addon_attempts", "indexer_report") if host else ():
+            if counts := getattr(found, name, None):
+                payload[name] = dict(counts)
+        return payload
+
     if cancelled():
         raise LinkError(403, guest_messages.ACCESS_REMOVED)
     try:
@@ -284,14 +312,10 @@ def magnet_discovery_response(search, query, kind, lookup, cancelled, *, host=Fa
         payload["discovery_error"] = exc.message
         if exc.magnet_coverage:
             payload["magnet_coverage"] = dict(exc.magnet_coverage)
-        if host and exc.addon_attempts:
-            payload["addon_attempts"] = dict(exc.addon_attempts)
-        return payload
+        return counted(payload, exc)
     if cancelled():
         raise LinkError(403, guest_messages.ACCESS_REMOVED)
-    payload = magnet_search_response(results, query, kind, lookup)
-    if host and (attempts := getattr(results, "addon_attempts", None)):
-        payload["addon_attempts"] = dict(attempts)
+    payload = counted(magnet_search_response(results, query, kind, lookup), results)
     if cancelled():
         raise LinkError(403, guest_messages.ACCESS_REMOVED)
     return payload
@@ -1280,14 +1304,20 @@ class CommandProvider:
         def current():
             policy = magnet_sources.Policy().read()
             addons = stremio_addons.Registry().active()
-            return policy, addons, (query_key, json.dumps(policy, sort_keys=True), stremio_addons.signature(addons))
+            try:
+                mine = indexers.Registry().active()
+            except OSError:   # Settings says why; the other sources still search
+                mine = []
+            return policy, addons, (query_key, json.dumps(policy, sort_keys=True), stremio_addons.signature(addons),
+                                    indexers.signature(mine)), mine
 
-        policy, addons, key = current()
+        policy, addons, key, mine = current()
         publisher_on = policy["webtorrent"]
         publisher_matches = _publisher_matches(text) if publisher_on else ()
         have_addons = any(addon["manifest"]["stream"] for addon in addons)
-        coverage = _magnet_coverage(have_addons, bool(publisher_matches), publisher_on=publisher_on)
-        if not have_addons and not publisher_matches:
+        coverage = _magnet_coverage(have_addons, bool(publisher_matches), publisher_on=publisher_on,
+                                    have_indexers=bool(mine))
+        if not have_addons and not publisher_matches and not mine:
             raise LinkError(503, NO_STREAM_ADDON if publisher_on else NO_SOURCE_ON, magnet_coverage=coverage)
         self._refresh_trackers()
         limit = policy["result_limit"]
@@ -1305,12 +1335,15 @@ class CommandProvider:
                 # Only a source that was really searched has a cached answer (#10463).
                 result.coverage = {source: "cached" if state == "searched" else state for source, state in (
                     getattr(cached, "coverage", None) or _magnet_coverage(
-                        have_addons, bool(publisher_matches), "cached", publisher_on=publisher_on)).items()}
+                        have_addons, bool(publisher_matches), "cached", publisher_on=publisher_on,
+                        have_indexers=bool(mine))).items()}
+                result.indexer_report = getattr(cached, "indexer_report", None)
                 return result
             # An explicit streamed Find is a refresh: show what is held, then ask again.
             on_source("retained", cached[:limit])
 
         attempts: dict[str, int] | None = None
+        indexer_report: dict[str, int] | None = None
 
         def held(reason):
             """What a failed refresh may still show: unexpired, same policy and addons, marked incomplete."""
@@ -1321,7 +1354,7 @@ class CommandProvider:
                 return None
             kept = MagnetSearchResults(rows[:limit])
             kept.complete, kept.reason = False, reason
-            kept.coverage, kept.addon_attempts = dict(coverage), attempts
+            kept.coverage, kept.addon_attempts, kept.indexer_report = dict(coverage), attempts, indexer_report
             return kept
 
         try:
@@ -1349,6 +1382,13 @@ class CommandProvider:
         publisher_scope = None
         publisher_future = None
         publisher_answer = None
+        lane: indexers.Search | None = None
+
+        def collect():
+            """Show what the publisher and the indexers have so far, while the addons are still asked."""
+            collect_publisher()
+            if lane is not None and on_source is not None and (arrived := lane.fresh()):
+                publish_current("indexers", arrived)
 
         def collect_publisher():
             nonlocal publisher_answer
@@ -1367,7 +1407,9 @@ class CommandProvider:
                 publisher_future = runtime.submit("catalogue", scope, lambda worker_scope:
                     self._publisher_results(publisher_matches,
                                             lambda: cancelled() or worker_scope.revoked, deadline))
-            options = {"on_wait": collect_publisher} if publisher_matches and on_source is not None else {}
+            if mine:
+                lane = indexers.Search(text, mine, cancelled, time.monotonic() + SEARCH_SECONDS - SEARCH_SETTLE_SECONDS)
+            options = {"on_wait": collect} if (publisher_matches or lane) and on_source is not None else {}
             rows, complete = self._addon_lane(
                 text, addons, cancelled, publish_current if on_source is not None else None, limit, **options)()
             addon_complete = complete
@@ -1390,26 +1432,35 @@ class CommandProvider:
                 merged.update((row["id"], row) for row in publisher_rows)
                 rows = list(merged.values())
                 complete = complete and publisher_complete
+            if lane is not None:
+                mined = lane.finish((lambda found: publish_current("indexers", found)) if on_source is not None else None)
+                require_current()
+                coverage["indexers"], indexer_report = mined.coverage, mined.report
+                # A torrent another source already named keeps that row; most reported seeds first across both.
+                known = {row["id"] for row in rows}
+                rows = sorted([*rows, *(row for row in mined if row["id"] not in known)],
+                              key=lambda row: -row.get("reported_seeders", 0))
+                complete = complete and mined.complete
         finally:
+            if lane is not None:
+                lane.cancel()
             if publisher_scope is not None:
                 publisher_scope.cancel()
             _release_search_slot()
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if not rows and not complete:
-            silent = ("Reviewed media sources did not answer. Try again shortly." if publisher_matches
-                      else "Some of your addons did not answer. Try again shortly."
-                      if coverage["addons"] == "partial" else "Your addons did not answer. Try again shortly.")
+            silent = _silent_sources(bool(publisher_matches), coverage)
             kept = held(silent)
             if kept is not None:
                 return kept
             failure = LinkError(502, silent, magnet_coverage=coverage)
-            failure.addon_attempts = attempts
+            failure.addon_attempts, failure.indexer_report = attempts, indexer_report
             raise failure
         require_current()
         found = MagnetSearchResults(rows)
         found.complete = complete
-        found.coverage, found.addon_attempts = dict(coverage), attempts
+        found.coverage, found.addon_attempts, found.indexer_report = dict(coverage), attempts, indexer_report
         if not publisher_complete:
             found.reason = ("The reviewed open-film provider did not complete; some results may be missing."
                             if addon_complete else "The reviewed open-film provider and some addons did not complete.")
@@ -1551,6 +1602,7 @@ class CommandProvider:
         """Scrape each result on the best proven trackers, then sort by measured seeders (stable)."""
         book = tracker_book.Book()
         ranked = book.owner_ranked(policy["trackers"], schemes=("https",))[:6]
+        listed = [row for row in rows if len(row["id"]) == 40]   # an indexer's .torrent has no infohash until picked
         if not ranked or not rows:
             return
         launcher, curl = self.launcher, str(self.search_curl)
@@ -1581,10 +1633,10 @@ class CommandProvider:
         futures = {}
         try:
             # One scrape covers many rows, so every row fits the window with few requests.
-            for start in range(0, len(rows), tracker_probe.SCRAPE_BATCH):
+            for start in range(0, len(listed), tracker_probe.SCRAPE_BATCH):
                 if scope.cancelled or cancelled():
                     break
-                batch = rows[start:start + tracker_probe.SCRAPE_BATCH]
+                batch = listed[start:start + tracker_probe.SCRAPE_BATCH]
                 future = measure([row["id"] for row in batch])
                 if future is not None:
                     futures[future] = batch
@@ -2264,6 +2316,10 @@ class LinkJobs:
     def _owner_enabled(self, kind: str) -> bool:
         """The host's own switch for this source; a provider without one admits only when ready."""
         return kind in getattr(self.provider, "kinds", ())
+
+    def admits(self, kind: str) -> bool:
+        """Whether a new link of this kind is taken now: started, or kept as a waiting row (#10581)."""
+        return bool(self.capabilities().get(kind)) or self._owner_enabled(kind)
 
     def _orphaned(self, job: _Job) -> bool:
         """A blocked row whose submitter is gone (a restart, an ended session) is shared work."""

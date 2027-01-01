@@ -117,7 +117,8 @@ def test_mutated_torrent_files_only_raise_linkerror():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
-def test_a_pasted_link_or_dropped_magnet_is_added_in_one_step_and_other_fields_keep_theirs():
+def test_only_dropped_links_and_pasted_magnets_outside_fields_are_staged():
+    """Since #10581 (owner decision) they are also sent, in one step; any other field keeps its own paste."""
     html = portal._HTML
     script = js_slice.functions(html, "classifyLink") + html[html.index("function magnetFromText("):html.index("async function checkUnjoinedBuild(")]
     harness = """

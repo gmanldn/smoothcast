@@ -27,8 +27,9 @@ import paths
 import screenshot
 import store
 import task_runtime
+import tv_apps_lists
 from tv_apps_http import HttpError, Request, Response, Router
-from tv_apps_library import FOLDERS, Item, clean_id
+from tv_apps_library import FOLDERS, LISTS, VIEW_KINDS, Item, clean_id
 
 MAX_FILE = 20 * 1024 * 1024
 CACHE_BYTES = 256 * 1024 * 1024
@@ -115,14 +116,25 @@ def source(service: Any, item: Item, kind: str = "Primary") -> Source | None:
 def _source(service: Any, kind: str, path: Path, stamp: object, detail: float = 0.0) -> Source:
     """Content keys and artwork names can be worked out from a film or its title, so every tag also
     holds a secret of this server: knowing a tag then means having been told it."""
-    secret = _folders.get(("secret", service.server_id),
-                          lambda: service.store.meta("picture_secret", lambda: secrets.token_hex(16)))
-    return Source(kind, path, f"{secret}\0{stamp}", detail)
+    return Source(kind, path, f"{_secret(service)}\0{stamp}", detail)
+
+
+def _secret(service: Any) -> str:
+    return _folders.get(("secret", service.server_id),
+                        lambda: service.store.meta("picture_secret", lambda: secrets.token_hex(16)))
 
 
 def tag(service: Any, item: Item, kind: str = "Primary") -> str:
     found = source(service, item, kind)
-    return found.tag if found else ""
+    return _told(service, item, found) if found else ""
+
+
+def _told(service: Any, item: Item, found: Source) -> str:
+    """The tag apps are given. A list shows a film's picture under a tag of its own: whoever was told the
+    film's must not find out with it whose list the film is in."""
+    if not item.covers:
+        return found.tag
+    return hashlib.sha256(f"{_secret(service)}\0{item.id}\0{found.tag}".encode()).hexdigest()[:32]
 
 
 def aspect(service: Any, item: Item) -> float | None:
@@ -141,23 +153,23 @@ def aspect(service: Any, item: Item) -> float | None:
         art: dict = next((s for s in streams if s.get("index") == found.detail), {})
         if art.get("width") and art.get("height"):
             return art["width"] / art["height"]
-    return 1.0 if item.kind in ("Audio", "MusicAlbum", "MusicArtist") else 16 / 9
+    return 1.0 if item.kind in ("Audio", "MusicAlbum", "MusicArtist") or item.media == "Audio" else 16 / 9
 
 
 def _borrowed(service: Any, item: Item) -> Source | None:
-    """A series, album or view with no picture of its own shows one from inside it."""
+    """A series, album, list or view with no picture of its own shows one from inside it."""
     tree = service.library.snapshot()
     if item.kind == "Season":
         series = tree.items.get(item.series)
         if series and _beside(service, series, "Primary"):
             return None                          # apps already fall back to the series poster
-    children = tree.children.get(item.id, ())
+    children = [tree.items[one] for one in item.covers if one in tree.items] or tree.children.get(item.id, ())
     return next((found for child in children[:3] if (found := source(service, child))), None)
 
 
 def _beside(service: Any, item: Item, kind: str) -> Source | None:
-    if item.kind in ("CollectionFolder", "UserRootFolder"):
-        return None
+    if item.kind == "UserRootFolder" or item.kind in VIEW_KINDS or item.kind in LISTS:
+        return None                              # no directory of their own
     tree = service.library.snapshot()
     names, endings = _BESIDE[kind]
     if item.kind in ("MusicAlbum", "MusicArtist") and kind == "Primary":
@@ -495,11 +507,21 @@ def _kind_asked(request: Request) -> str:
     return next((kind for kind in TYPES if kind.lower() == asked), "")
 
 
+def _shown(service: Any, request: Request) -> Item | None:
+    """The item a picture is asked for: in the library, or a list this person has. Without a sign-in it
+    may be anybody's list, which only its own tag then opens."""
+    ident = clean_id(request.args["id"])
+    if (item := service.library.item(ident)) is not None:
+        return item
+    return tv_apps_lists.lay(service, request.session.user.id if request.session else None).items.get(ident)
+
+
 def image(service: Any, request: Request) -> Response:
-    item = service.library.item(request.args["id"])
+    item = _shown(service, request)
     first = clean_id(request.args.get("index", "0")) in ("0", "")
     found = source(service, item, _kind_asked(request)) if item and first else None
-    if found is None or not (request.q("tag") == found.tag or service.auth.trusted_place(request)):
+    if item is None or found is None or not (
+            request.q("tag") == _told(service, item, found) or _open(service, request, item)):
         raise HttpError(404, "There is no such image")      # the same answer, so it does not tell which
     asked = [max(0, min(request.q_int(name) or 0, 8192)) for name in
              ("width", "height", "maxWidth", "maxHeight", "fillWidth", "fillHeight")]
@@ -511,9 +533,16 @@ def image(service: Any, request: Request) -> Response:
     return Response(content_type=mime, headers=headers, file=path)
 
 
+def _open(service: Any, request: Request, item: Item) -> bool:
+    """Whether the picture may go out without its tag. Of one person's list, only to that person."""
+    if item.kind in ("Playlist", "UserView"):
+        return request.session is not None
+    return service.auth.trusted_place(request)
+
+
 def images(service: Any, request: Request) -> Response:
     from tv_apps_http import reply
-    item = service.library.item(request.args["id"])
+    item = _shown(service, request)
     if item is None:
         raise HttpError(404)
     found = []
@@ -521,6 +550,6 @@ def images(service: Any, request: Request) -> Response:
         one = source(service, item, kind)
         if one:
             size = _measure(one.path) if one.kind == "file" else None
-            found.append({"ImageType": kind, "ImageTag": one.tag, **({"ImageIndex": 0} if kind == "Backdrop" else {}),
+            found.append({"ImageType": kind, "ImageTag": _told(service, item, one), **({"ImageIndex": 0} if kind == "Backdrop" else {}),
                           **({"Width": size[0], "Height": size[1]} if size else {})})
     return reply(found)

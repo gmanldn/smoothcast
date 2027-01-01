@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+import error_log
 import guest_messages
 from headless_mesh_cast import HeadlessMeshCastMixin
 from headless_portal_subtitles import SUBTITLE_OPERATIONS, HeadlessSubtitlesMixin
@@ -24,6 +25,8 @@ from cast_portal_queue import PortalQueueController
 from portal_errors import PortalRequestError
 from settings import RoomSettings
 
+# A press that should start something on the TV: when it is refused, the log says why (#10650).
+CAST_OPERATIONS = frozenset({"queue_play", "play_key", "cast_upload", "queue_youtube", "next", "previous", "recover"})
 TRANSPORT_OPERATIONS = frozenset({"play_pause", "stop", "seek", "volume", "mute", "subtitle_toggle"})
 
 
@@ -142,8 +145,22 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
             self._casting.caster = Caster(key, name or "Guest")
         try:
             return self._portal_route(operation, payload, server, key)
+        except PortalRequestError as exc:
+            if operation in CAST_OPERATIONS:
+                error_log.log(f"Cast refused ({operation}, {exc.status}): {exc.message}")
+            raise
         finally:
             self._casting.caster = None
+
+    def _cast_path_as(self, key: object, path, start: float) -> str | None:
+        """Cast for the person who asked, not the one whose request delivered the file (#10638)."""
+        name = PortalQueueController(self)._portal_contributor({"_portal_auth_key": key})
+        previous = getattr(self._casting, "caster", None)
+        self._casting.caster = Caster(key, name or "Guest")
+        try:
+            return self._cast_path(path, start)
+        finally:
+            self._casting.caster = previous
 
     def _portal_route(self, operation: str, payload: dict, server, key) -> object:
         if operation in {"queue_youtube", "youtube_watch"}:
@@ -163,6 +180,8 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
                 return renamed
             sound = settings_catalog.audio_revision(self.cfg)
             values = portal_host_ops.settings_update(self.cfg, payload, save=self._save)
+            if payload.get("key") in ("keep_transcripts", "transcribe_unasked"):  # no project changes these
+                portal_transcript.watch(self)
             self.owner.audio_settings_changed()
             # Other open pages learn of a sound change now (#10336). Any other save is not announced:
             # an early status would tell guests that the host had just changed something.

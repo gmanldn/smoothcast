@@ -45,10 +45,12 @@ class _Page(HTMLParser):
                 self.for_targets.add(a["for"])
             self.stack.append({"t": "label", "a": a, "text": "", "wrap": True})
         if tag in CONTROLS and not (tag == "input" and a.get("type") == "hidden") \
+                and not ("hidden" in a and a.get("aria-hidden") == "true") \
                 and not (tag == "a" and "href" not in a):
             control = {"t": tag, "a": a, "text": "", "in_label": any(s["t"] == "label" for s in self.stack)}
             self.controls.append(control)
-            self.stack.append(control)
+            if tag != "input":  # it has no end tag: kept open, it would keep the label around it open too
+                self.stack.append(control)
         if tag == "img" and "alt" not in a and a.get("role") != "presentation":
             self.controls.append({"t": "img", "a": a, "text": "", "in_label": False})
 
@@ -97,3 +99,10 @@ def test_ids_are_unique_and_every_label_and_description_target_exists():
 
 def test_page_declares_a_language():
     assert _page().html_lang
+
+
+def test_a_box_inside_a_label_does_not_name_what_follows():
+    parsed = _Page()
+    parsed.feed('<label><input type="checkbox" id="box">On</label><button id="bare"></button>'
+                '<input id="picker" type="file" hidden aria-hidden="true"><input id="lone">')
+    assert [c["a"]["id"] for c in parsed.controls if not _named(c, parsed)] == ["bare", "lone"]

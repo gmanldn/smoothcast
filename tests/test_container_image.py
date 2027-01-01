@@ -11,6 +11,7 @@ import importlib.util
 import json
 import re
 import shlex
+import socket
 import sys
 import threading
 from pathlib import Path
@@ -22,6 +23,7 @@ REPO = Path(__file__).resolve().parents[1]
 DIR = REPO / "packaging" / "container"
 sys.path.insert(0, str(REPO / "src"))
 import library_folders
+import settings
 
 sys.path.insert(0, str(REPO / "scripts" / "ci"))
 import container_check
@@ -29,6 +31,12 @@ import container_check
 _SPEC = importlib.util.spec_from_file_location("smoothcast_container_entry", DIR / "entrypoint.py")
 entry = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(entry)
+
+
+@pytest.fixture(autouse=True)
+def on_the_home_network(monkeypatch):
+    """Where the tests themselves run must not change what they read; tests may run in a container."""
+    monkeypatch.setattr(entry, "own_network", lambda: False)
 
 
 def instructions():
@@ -65,7 +73,8 @@ def test_entry_point_health_check_and_volumes_agree_with_the_script():
     assert any(k == "COPY" and shlex.split(v) == ["packaging/container/entrypoint.py", script] for k, v in instructions())
     env = one("ENV")
     assert "XDG_CONFIG_HOME=/config" in env and "XDG_CACHE_HOME=/cache" in env
-    assert f"SMOOTHCAST_PORTAL_PORT={entry.DEFAULT_PORT}" in env and one("EXPOSE") == str(entry.DEFAULT_PORT)
+    assert f"SMOOTHCAST_PORTAL_PORT={entry.DEFAULT_PORT}" in env and one("EXPOSE") == f"{entry.DEFAULT_PORT} {entry.TV_APPS_PORT}"
+    assert "SMOOTHCAST_TV_APPS" not in env                        # off as in the app, and the saved switch still counts
     assert entry.MEDIA == Path("/media") and entry.APP_DIR == "cast-control"
 
 
@@ -76,8 +85,32 @@ def test_compose_uses_host_networking_a_named_config_volume_and_read_only_media(
     assert service["build"] == {"context": "../..", "dockerfile": "packaging/container/Containerfile"}
     assert {"smoothcast-config:/config", "smoothcast-cache:/cache"} <= set(service["volumes"])
     assert service["stop_grace_period"] == "30s"                     # a stop can wait for a search for TVs
+    assert service["environment"]["SMOOTHCAST_TV_APPS"] == "${SMOOTHCAST_TV_APPS:-}"
     assert any(str(v).endswith(":/media:ro") for v in service["volumes"])
     assert "privileged" not in service and "cap_add" not in service
+
+
+@pytest.mark.parametrize("name,media,user,context", [
+    ("truenas", "/mnt/tank/media", "568:568", "https://github.com/gmanldn/smoothcast.git#develop"),
+    ("unraid", "/mnt/user/media", "99:100", "https://github.com/gmanldn/smoothcast.git#develop"),
+    ("synology", "/volume1/video", "1026:100", "."),
+    ("casaos", "/DATA/Media", None, None),                           # CasaOS starts images and never builds them
+])
+def test_a_nas_file_can_be_pasted_as_it_is_and_names_no_published_image(name, media, user, context):
+    yaml = pytest.importorskip("yaml")
+    text = (DIR / "nas" / f"{name}.yaml").read_text(encoding="utf-8")
+    file = yaml.safe_load(text)
+    service = file["services"]["smoothcast"]
+    assert "${" not in text                                          # a pasted file has no shell to fill it in
+    assert service["image"] == "smoothcast:local" and service["network_mode"] == "host"
+    assert service.get("user") == user and (service.get("build") or {}).get("context") == context
+    assert context is None or service["build"]["dockerfile"] == "packaging/container/Containerfile"
+    assert service["volumes"] == ["smoothcast-config:/config", "smoothcast-cache:/cache", f"{media}:/media:ro"]
+    assert set(file["volumes"]) == {"smoothcast-config", "smoothcast-cache"}
+    assert service["stop_grace_period"] == "30s" and "privileged" not in service
+    assert service["environment"] == {"SMOOTHCAST_PIN": "", "SMOOTHCAST_TV_APPS": "", "SMOOTHCAST_TV_APPS_PORT": str(entry.TV_APPS_PORT)}
+    if name == "casaos":
+        assert file["x-casaos"]["main"] == "smoothcast" and file["x-casaos"]["port_map"] == str(entry.DEFAULT_PORT)
 
 
 @pytest.mark.parametrize("env,detected,expected", [
@@ -185,6 +218,85 @@ def test_a_room_only_this_computer_can_open_says_so(tmp_path, monkeypatch):
     assert "host networking" in alone[1] and not any("host networking" in line for line in house)
 
 
+@pytest.mark.parametrize("forced", ["", " ", "0", "1"])
+@pytest.mark.parametrize("saved", [None, {}, {"tv_apps": True}, {"tv_apps": False}, {"tv_apps": "yes"}, []])
+def test_the_log_and_the_room_agree_on_whether_tv_apps_are_on(tmp_path, forced, saved):
+    env = {"XDG_CONFIG_HOME": str(tmp_path), "SMOOTHCAST_TV_APPS": forced}
+    if saved is not None:
+        (tmp_path / "cast-control").mkdir()
+        (tmp_path / "cast-control" / "config.json").write_text(json.dumps(saved), encoding="utf-8")
+    assert entry.tv_apps_wanted(env) is settings.tv_apps_wanted(saved if isinstance(saved, dict) else {}, env)
+
+
+def tv_lines(private=False, **env):
+    return entry.tv_apps_lines({"SMOOTHCAST_TV_APPS": "1", **env}, "127.0.0.1", 8666, private)
+
+
+def free_port():
+    with socket.create_server(("127.0.0.1", 0)) as probe:
+        return probe.getsockname()[1]
+
+
+def test_the_log_says_what_to_type_on_the_tv_and_how_to_sign_in():
+    port = str(free_port())
+    where, sign_in = tv_lines(SMOOTHCAST_TV_APPS_PORT=port)
+    assert f"enter http://127.0.0.1:{port} as the server" in where and "room PIN as the password" in sign_in
+    assert "no password" in tv_lines(SMOOTHCAST_TV_APPS_PORT=port, SMOOTHCAST_PORTAL_PIN_REQUIRED="0")[1]
+    (off,) = tv_lines(SMOOTHCAST_TV_APPS="0")
+    assert "off" in off and "SMOOTHCAST_TV_APPS=1" in off
+    import tv_apps
+    assert entry.TV_APPS_PORT == tv_apps.DEFAULT_PORT
+
+
+def test_a_port_another_server_holds_is_said_with_the_setting_that_changes_it():
+    with socket.create_server(("127.0.0.1", 0)) as jellyfin:
+        port = jellyfin.getsockname()[1]
+        (line,) = tv_lines(SMOOTHCAST_TV_APPS_PORT=str(port))
+    assert "NOT STARTED" in line and f"Port {port} is already used" in line and "SMOOTHCAST_TV_APPS_PORT" in line
+    assert "http://" not in line                                    # no address that would lead to the other server
+    assert entry.port_taken("192.0.2.1", port) is False             # not this computer's address: another mistake
+
+
+@pytest.mark.parametrize("env,words", [
+    ({"SMOOTHCAST_TV_APPS": "true"}, "must be 1 (on) or 0 (off)"),
+    ({"SMOOTHCAST_TV_APPS_PORT": "80"}, "SMOOTHCAST_TV_APPS_PORT must be a port from 1024"),
+    ({"SMOOTHCAST_TV_APPS_PORT": "8666"}, "must be different"),
+])
+def test_a_tv_apps_setting_that_cannot_work_stops_the_start_in_one_line(env, words):
+    with pytest.raises(SystemExit) as stop:
+        tv_lines(**env)
+    assert words in str(stop.value)
+
+
+def test_without_host_networking_the_log_offers_no_address_a_tv_could_not_open(tmp_path, monkeypatch):
+    monkeypatch.setattr(entry.os, "geteuid", lambda: 1000, raising=False)  # Windows has none
+    monkeypatch.setattr(entry, "own_network", lambda: True)
+    env = {"XDG_CONFIG_HOME": str(tmp_path / "config"), "SMOOTHCAST_PIN": "738291", "SMOOTHCAST_TV_APPS": "1"}
+    lines = entry.plan(env, lambda: "172.17.0.2", tmp_path / "none")["lines"]
+    assert "--network host" in lines[1] and "no TV" in lines[1]
+    (tv,) = [line for line in lines if line.startswith("TV apps:")]
+    assert "not with host networking" in tv and "172.17.0.2" not in tv and "<this computer's address>:8096" in tv
+
+
+@pytest.mark.parametrize("cards,private", [
+    ({"eth0": ""}, True),                                            # an ordinary container: one end of a cable
+    ({"eth0": "device"}, False),                                     # host networking: a real card
+    ({"eth0": "", "docker0": "bridge"}, False),                      # the same where the host is itself a container
+    ({"eth0": "DEVTYPE=macvlan"}, False),                            # a container with its own address at home
+    ({}, False),                                                     # no network, or nothing to read: say nothing
+])
+def test_host_networking_is_told_from_a_network_of_the_container_s_own(tmp_path, cards, private):
+    own_network = importlib.util.module_from_spec(_SPEC)
+    _SPEC.loader.exec_module(own_network)                            # the fixture replaced the one in ``entry``
+    for name, mark in {"lo": "", **cards}.items():
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "uevent").write_text(f"INTERFACE={name}\n{mark if '=' in mark else ''}", encoding="utf-8")
+        if mark and "=" not in mark:
+            (tmp_path / name / mark).mkdir()
+    assert own_network.own_network(tmp_path) is private
+    assert own_network.own_network(tmp_path / "nothing") is False
+
+
 @pytest.mark.parametrize("make,words", [
     (lambda media: None, "No media folder is mounted"),
     (lambda media: media.mkdir(), "is empty"),
@@ -238,7 +350,7 @@ def test_the_container_check_is_cut_off_from_the_network_and_cleans_up(monkeypat
     network, run = calls[0], next(call for call in calls if call[0] == "run")
     assert network[:3] == ("network", "create", "--internal") and network[-1] in run
     assert f"{tmp_path.resolve()}:/media:ro" in run and "--privileged" not in run and "host" not in run
-    assert [call[:2] for call in calls[-3:]] == [("rm", "-f"), ("volume", "rm"), ("network", "rm")]
+    assert [call[:2] for call in calls[-3:]] == [("rm", "-fv"), ("volume", "rm"), ("network", "rm")]
     assert not {"push", "login", "build"} & {call[0] for call in calls}
 
 

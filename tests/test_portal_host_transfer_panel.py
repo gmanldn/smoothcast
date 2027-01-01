@@ -49,7 +49,7 @@ def test_script_is_valid_javascript(tmp_path):
     node = shutil.which("node")
     if node is None:
         pytest.skip("node unavailable")
-    script = re.search(r"<script[^>]*>(.*?)</script>", panel.panel_html(), re.S).group(1)
+    script = "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", panel.panel_html(), re.S))
     path = tmp_path / "transfer.js"
     path.write_text(script, encoding="utf-8")
     done = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)

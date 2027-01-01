@@ -1,7 +1,7 @@
 """Daemon room acquisition (#3439, #2007), independent of playback.
 
 Owner permissions are captured at room creation. Completed downloads go to
-Up Next; only explicit Cast now can cast to a free TV (#8641). Qualification
+Up Next; only explicit Cast now casts, taking over the TV (#10638). Qualification
 runs off-thread; tests skip it unless injected. The journal remains the
 single admission and delivery authority across worker refreshes.
 """

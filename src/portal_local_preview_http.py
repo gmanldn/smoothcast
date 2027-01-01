@@ -11,6 +11,7 @@ import guest_messages
 import portal_local_progressive
 import portal_media
 import portal_screens
+import server_films
 
 
 def _default_root() -> Path:
@@ -25,7 +26,16 @@ class Renditions:
         self._factory = factory
         self._lock = threading.Lock()
         self._service = None
+        self._subtitles = None
         self._closed = False
+
+    def subtitles(self):
+        """What the films' own subtitles say; ``None`` once the room is closing."""
+        with self._lock:
+            if self._subtitles is None and not self._closed:
+                from film_subtitles import FilmSubtitles  # first use: keep it off the start-up import path
+                self._subtitles = FilmSubtitles()
+            return self._subtitles
 
     def get(self, *, create=False):
         with self._lock:
@@ -64,6 +74,9 @@ class Renditions:
         with self._lock:
             self._closed = True
             service, self._service = self._service, None
+            subtitles, self._subtitles = self._subtitles, None
+        if subtitles is not None:
+            subtitles.close()
         if service is not None:
             service.close()
 
@@ -292,6 +305,23 @@ def _progressive(handler, path, query, *, head, write_headers):
             return
 
 
+def _from_server(handler, path, query, *, head, write_headers):
+    """A film on the home's media server (#493): this device opens it by itself or not at all."""
+    mime = portal_screens.direct_mime(path.suffix)
+    if not mime or not set(query) <= {"preview", "generation"}:
+        raise portal_media.MediaError(415, "This device cannot open this film. Play it on a screen.")
+    if "generation" in query:
+        with portal_media.stream_slot():
+            portal_media.serve_direct(handler, path, mime, head=head,
+                                      expected_generation=query["generation"][0], write_headers=write_headers)
+        return
+    if head:
+        raise portal_media.MediaError(400, "A local preview generation is required")
+    with portal_media.opened(handler, path) as (_file, _size, generation):
+        handler._send(200, {"ok": True, "generation": generation(), "mime": mime,
+                            "start": portal_media.of_server(handler, str(path), "begin")})
+
+
 def serve(handler, info, query, *, head, write_headers):
     """Fresh queue resolution by the caller; no client path or digest trust."""
     if not _valid(query):
@@ -300,6 +330,8 @@ def serve(handler, info, query, *, head, write_headers):
     kind = portal_screens.media_kind(path.suffix)
     if not path.is_absolute() or kind is None:
         raise portal_media.MediaError(415, "This file needs a compatible local preview format")
+    if server_films.parts(path) is not None:
+        return _from_server(handler, path, query, head=head, write_headers=write_headers)
     if "progressive" in query:
         return _progressive(handler, path, query, head=head, write_headers=write_headers)
     if "tracks" in query:

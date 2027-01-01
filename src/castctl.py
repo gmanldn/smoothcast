@@ -848,6 +848,13 @@ def subscribe(
     return _backend.subscribe(device, listener)
 
 
+def request_status(device: str) -> None:
+    """Ask the receiver to report its media status to our subscribers; never waits."""
+    request = getattr(_backend, "request_media_status", None)
+    if callable(request):
+        request(device)
+
+
 class CastStatusWatch:
     """Keep one status subscription aligned with the currently selected Cast target."""
 

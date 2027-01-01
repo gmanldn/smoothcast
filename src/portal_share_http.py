@@ -5,10 +5,10 @@ from urllib.parse import quote
 import re
 
 import lan_guard
+import portal_invite
 import portal_join
 import portal_media
 import portal_pool
-import portal_screens_http
 import portal_uploads
 from growing_file import Stalled
 
@@ -82,7 +82,7 @@ def create(handler, body: dict) -> None:
             _remove_live_source(server, fulfilled)
             upload_id = fulfilled
         bearer = ledger.share_token(upload_id)
-        base = portal_screens_http._room_url(server)
+        base = portal_invite.room_url(server)
         if not portal_join.is_join_url(base):
             return handler._error(503, "A LAN share address is not available on this network.")
         url = base.rstrip("/") + "/share/" + bearer
@@ -158,7 +158,7 @@ def _link_response(handler, ledger, server, upload_id: str) -> None:
         source = getattr(server, "_smart_share_sources", {}).get(upload_id)
         if entry["state"] == "not_local" and source is None:
             return handler._error(503, "The original file source could not be registered. Reopen Smart Share and reselect the file.")
-        base = portal_screens_http._room_url(server)
+        base = portal_invite.room_url(server)
         if not portal_join.is_join_url(base):
             return handler._error(503, "A LAN share address is not available on this network.")
         root = base.rstrip("/") + "/share/" + bearer
@@ -221,7 +221,7 @@ def route(handler, method: str, path: str) -> bool:
     if entry is None or entry.get("storage_only") is not True:
         handler._error(404, "This share link is no longer available.")
         return True
-    base = portal_screens_http._room_url(server)
+    base = portal_invite.room_url(server)
     url = base.rstrip("/") + "/share/" + bearer
     if qr_suffix:
         try:

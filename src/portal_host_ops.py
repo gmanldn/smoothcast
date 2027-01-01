@@ -174,7 +174,9 @@ def settings_update_project_choices(cfg: dict, value: object, *,
             raise PortalRequestError(400, "Project choices must be objects")
         for key, raw in entries.items():
             descriptor = settings_catalog.HOST_CONTROLS.get(key) if isinstance(key, str) else None
-            if descriptor is None or descriptor["group"] != group:
+            # What the host decided for the computer, such as keeping transcripts, no project changes.
+            if (descriptor is None or descriptor["group"] != group
+                    or key in settings_catalog.HOST_ADMIN_KEYS):
                 raise PortalRequestError(400, "Project contains an unsupported setting")
             try:
                 checked_key, checked = settings_catalog.validate_host_setting(key, raw)
