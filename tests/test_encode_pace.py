@@ -335,3 +335,58 @@ def test_room_status_explains_a_slow_encode_through_the_restart(monkeypatch, clo
     assert host.status()["state_label"] == "Playing · lighter picture for this computer"
     run(port, 0.7)  # even the lighter picture cannot keep up
     assert "this computer converts the video too slowly (0.7x)" in host.status()["state_label"]
+
+
+def test_progress_read_failure_keeps_watch_alive_and_requires_fresh_slow_window(monkeypatch):
+    port, _log = make_port(monkeypatch)
+    asked, logged = [], []
+    port.pace.on_slow = asked.append
+    port.load(MEDIA)
+    session = port._session
+    monkeypatch.setattr(headless_pace.error_log, "log_throttled",
+                        lambda *args, **kwargs: logged.append(kwargs["code"]))
+    run(port, 0.7, seconds=14)
+    assert asked == []
+    read = session.progress
+
+    def missing():
+        raise OSError("progress unavailable")
+
+    monkeypatch.setattr(session, "progress", missing)
+    assert port.pace.sample(session, 15.0) is True
+    assert logged == ["cast.backend_failure"]
+    assert port.pace_view(MEDIA)["rate"] is None
+    monkeypatch.setattr(session, "progress", read)
+    run(port, 0.7, seconds=14, start=30.0, out=10.0)
+    assert asked == []  # an unreadable interval cannot trigger a restart
+    run(port, 0.7, seconds=15, start=45.0, out=20.5)
+    assert asked and port.pace_view(MEDIA)["rate"] is not None
+
+
+def test_retired_pace_session_is_not_read(monkeypatch):
+    port, _log = make_port(monkeypatch)
+    port.load(MEDIA)
+    old = port._session
+    port.retire()
+
+    def unexpected():
+        pytest.fail("retired session must not be sampled")
+
+    monkeypatch.setattr(old, "progress", unexpected)
+    assert port.pace.sample(old, 30.0) is False
+
+
+def test_same_session_rearmed_during_progress_read_discards_old_sample(monkeypatch):
+    port, _log = make_port(monkeypatch)
+    port.load(MEDIA)
+    session = port._session
+    original = session.progress
+
+    def replaced():
+        info = SimpleNamespace(is_audio_only=False, browser_source=None)
+        port.pace.start(session, MEDIA, info, "high")
+        return original()
+
+    monkeypatch.setattr(session, "progress", replaced)
+    assert port.pace.sample(session, 30.0) is False
+    assert port.pace_view(MEDIA)["rate"] is None
