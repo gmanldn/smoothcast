@@ -179,6 +179,7 @@ def test_combobox_keyboard_and_pointer_choose_a_title_and_search(browser, width)
         page.locator("#dashboard").wait_for()
         page.locator('nav a[href="#findPanel"]').click()
         box, options = page.locator("#findInput"), page.locator("#findSuggest [role=option]")
+        box.click()  # waits for the pane to open; letters typed before that are lost
         box.press_sequentially("alie")
         options.filter(has_text="Alien: Covenant").wait_for()
         assert box.get_attribute("aria-expanded") == "true"
