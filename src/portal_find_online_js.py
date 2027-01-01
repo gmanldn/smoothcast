@@ -71,6 +71,7 @@ JS = r"""
   }
   window.scFindNotInLibrary=()=>said=notInLibrary();
   window.scFindPaint=paint;
+  window.scFindState=name=>asked(name)?.state||"";
   // A space at the end changes no words, and SmartFind joins a search already running for these words.
   window.scFindKeep=(name,event)=>{
     const source=asked(name);

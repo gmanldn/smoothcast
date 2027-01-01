@@ -477,6 +477,34 @@ CSS += r"""
 @media(max-width:400px){#dashboard #findPanel .find-field{padding-inline-start:var(--sc-space-xs);gap:0}#dashboard #findPanel #findInput{padding-inline:var(--sc-space-xs)}}
 @media(max-width:340px){#dashboard #findPanel .find-field{flex-wrap:wrap;padding-inline:var(--sc-space-xs)}#dashboard #findPanel #findSubmit{flex:1 1 100%}}
 #dashboard #findPanel #findEmpty{padding:0;border:0;background:transparent;box-shadow:none}
+/* One order of results, each with a short first set (#10772). */
+#dashboard #findPanel .find-later,#dashboard #findPanel .find-list .find-later{display:none}
+#dashboard #findPanel .find-more{margin:var(--sc-space-xs) 0 var(--sc-space-md)}
+#dashboard #findPanel .find-more[hidden],#dashboard #findPanel #findDownloadNote[hidden]{display:none}
+#dashboard #findPanel .find-more button{width:100%;min-height:44px}
+#dashboard #findPanel .find-more p{margin:0}
+#dashboard #findPanel #findDownloadNote{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:var(--sc-space-xs) 0 0}
+#dashboard #findPanel #findDownloadWhy{min-height:44px;min-width:44px;padding:0 var(--sc-space-sm);border:0;background:transparent;box-shadow:none;color:var(--text);text-decoration:underline}
+#dashboard #findPanel #findInfoPop>.field-hint{margin:var(--sc-space-sm) 0 0;font-size:.8rem}
+#dashboard #findPanel .find-kind{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:var(--sc-space-xs) 0;color:var(--text)}
+#dashboard #findPanel .find-kind::before{content:"Searched as"}
+#dashboard #findPanel .find-kind[hidden],#dashboard #findPanel .find-kind-menu[hidden]{display:none}
+#dashboard #findPanel .find-kind-menu{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm)}
+#dashboard #findPanel .find-kind button{min-height:44px;border-radius:var(--sc-radius-pill)}
+#dashboard #findPanel .find-kind-menu button[aria-pressed=true]{font-weight:700}
+#dashboard #findPanel #findChips button:not([aria-pressed="true"]){background:transparent;color:var(--text);border:1px solid var(--line);box-shadow:none}
+#dashboard #findPanel:not(:has(#findResults .queue-item)) .find-results-head h3,#dashboard #magnetResultsPanel:not(:has(.queue-item))>h3,#dashboard #youtubeResultsPanel:not(:has(.queue-item))>h3{display:none}
+#dashboard #findPanel #magnetResults:empty,#dashboard #findPanel #youtubeResults:empty,#dashboard #findPanel .find-rows:empty,#dashboard #findPanel .find-progress-results:empty{display:none}
+#dashboard #magnetResultsPanel:not(:has(.queue-item)),#dashboard #youtubeResultsPanel:not(:has(.queue-item)),#dashboard #findMusicPanel,#dashboard #findBooksPanel{padding:0;border:0;background:transparent;box-shadow:none;margin:var(--sc-space-sm) 0}
+#dashboard #findPanel .find-rows,#dashboard #findPanel .find-rows .find-list{grid-template-columns:minmax(0,1fr);gap:0;margin:0;padding:0}
+#dashboard #findPanel .find-rows,#dashboard #findPanel .find-titles:has(>:not([hidden])){border:1px solid var(--line);border-radius:var(--sc-radius-sm);overflow:hidden;margin-bottom:var(--sc-space-sm)}
+#dashboard #findPanel .find-rows .queue-item{flex-direction:row;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);border:0;border-top:1px solid var(--line);border-radius:0;padding:var(--sc-space-xs) var(--sc-space-sm)}
+#dashboard #findPanel .find-rows .queue-item>div:first-child{flex:1 1 0;min-width:0}
+#dashboard #findPanel .find-rows .queue-item strong{display:block;font-size:.9rem;line-height:1.25;overflow-wrap:break-word}
+#dashboard #findPanel .find-rows .queue-actions{flex:0 0 auto;max-width:100%}
+#dashboard #findPanel .find-rows .queue-actions button{width:auto;min-height:44px}
+#dashboard #findPanel .find-rows .find-group-head,#dashboard #findPanel .find-titles .find-group-head{min-height:44px;margin:0;padding:var(--sc-space-xs) var(--sc-space-sm);color:var(--text)}
+@media(max-width:520px){#dashboard #findPanel .find-rows .queue-item>div:first-child{flex-basis:100%}#dashboard #findPanel .find-rows .queue-actions{width:100%;flex-wrap:wrap}}
 """
 
 

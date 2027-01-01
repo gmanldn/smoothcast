@@ -235,6 +235,8 @@ Type a title. The shared libraries are searched as you type. When you stop typin
 
 Online searches send your words to those providers, including searches that start after a pause. Links, and filters such as `artist:name`, are not sent. To keep a source out, untick it behind the information button. The host can turn off **Automatic search** in Settings, **Torrent sources and trackers**, **Lists and automatic search**; then only SmartFind, Enter and the source buttons search online. Discovery requires a qualified search worker, and downloading is a separate, explicit action.
 
+Results come in one order: what your shared libraries already hold, then magnet videos, YouTube, music and books. Each list starts with the first 10 rows. **Show more** reveals the rest of what was found, and the list says when it ends. A source that had nothing takes one short line.
+
 **More YouTube results** adds further videos, up to 600 ranked entries, though YouTube usually runs out first; deeper pages take longer. Live and upcoming streams are left out.
 
 A magnet search asks each installed addon once. The page shows at most 50 results and says when one of the addons did not answer; search again to ask it again.
