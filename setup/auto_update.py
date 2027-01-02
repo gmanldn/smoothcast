@@ -1308,15 +1308,46 @@ def _selected_restart_recovery(installed: Path, stage_root: Path, tip: str) -> b
     return service_restart_proof(installed, Path(stage_root) / tip[:12], tip)
 
 
-def claim_service_bounce(installed: Path, stage_root: Path, tip: str) -> bool:
+AUTOMATIC_INSTALL_INTERVAL_S = 1800    # waiting updates restart SmoothCast together (owner, #10845)
+
+
+def _last_automatic_install(receipt: dict, running: str | None) -> dict | None:
+    """When an update last installed itself, or None when unknown or when it did not take effect.
+
+    A refused or rolled back update leaves the build it started from running."""
+    last = receipt.get("automatic")
+    if not isinstance(last, dict):
+        return None
+    at, before = last.get("at"), last.get("from")
+    if type(at) is not int or not isinstance(before, str) or not running or running == before:
+        return None
+    return {"at": at, "from": before}
+
+
+def automatic_install_waits(installed: Path, stage_root: Path, tip: str) -> bool:
+    """True while the last automatic installation is under 30 minutes old (#10845).
+
+    The bounce receipt carries it across restarts. A stamp from the future is a
+    clock step and never waits; neither does a repair of the selected build."""
+    import version
+
+    last = _last_automatic_install(_read_json_object(stage_root / "service-bounce.json") or {},
+                                   version.RUNNING_REVISION)
+    return (last is not None and 0 <= int(time.time()) - last["at"] < AUTOMATIC_INSTALL_INTERVAL_S
+            and selected_revision(installed) != tip)
+
+
+def claim_service_bounce(installed: Path, stage_root: Path, tip: str, *, asked: bool = False) -> bool:
     """Record a bounded restart attempt, not permission to activate anything.
 
     The caller has already verified the stage and reserved idle admission.
     The supervisor independently verifies the official tip and local health.
+    An ``asked`` restart keeps the time of the last automatic one (#10845).
     """
     from cache_privacy import write_private_json_atomic
 
     import managed_activation
+    import version
 
     running = selected_revision(installed)
     if (not _SHA.fullmatch(tip or "") or not setting_enabled(installed)
@@ -1334,16 +1365,26 @@ def claim_service_bounce(installed: Path, stage_root: Path, tip: str) -> bool:
         elapsed = now - stamp
         if 0 <= elapsed < (600 if previous.get("commit") == tip else 120):
             return False
-    write_private_json_atomic(receipt, {"commit": tip, "at": now, "pid": os.getpid()})
+    loaded = version.RUNNING_REVISION
+    automatic = _last_automatic_install(previous, loaded) if asked else {"at": now, "from": loaded}
+    write_private_json_atomic(receipt, {"commit": tip, "at": now, "pid": os.getpid(), "automatic": automatic})
     return True
 
 
 def release_unused_service_bounce(stage_root: Path, tip: str) -> None:
     """Drop a claim only when this daemon could not request exit."""
+    from cache_privacy import write_private_json_atomic
+
+    import version
+
     receipt = stage_root / "service-bounce.json"
     claimed = _read_json_object(receipt) or {}
     if claimed.get("commit") == tip and claimed.get("pid") == os.getpid():
-        receipt.unlink(missing_ok=True)
+        earlier = _last_automatic_install(claimed, version.RUNNING_REVISION)
+        if earlier is None:
+            receipt.unlink(missing_ok=True)
+        else:
+            write_private_json_atomic(receipt, {"automatic": earlier})
 
 
 def claimed_restart(since: float) -> str | None:

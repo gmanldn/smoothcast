@@ -12,7 +12,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: '3.13'}
-      - run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' -e '.[dev]'
+      - run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' -e '.[dev]' 'ruff==0.16.9' 'PyYAML>=6,<7'
       - env:
           SMOOTHCAST_TEST_CONTEXT: '1'
-        run: python -m pytest -q -rs -p no:cacheprovider --tb=short -n 0 tests/test_update_grouped_installs_10845.py
+        run: |
+          command -v node
+          tests="$(grep -v '^[[:space:]]*#' tests/static_ratchets.txt | grep -v '^[[:space:]]*$')"
+          python -m pytest -q -rs -p no:cacheprovider --tb=short -n 0 $tests $(grep -lE "portal_persistent_update|PersistentStageRunner|auto_update|update_plain_words|portal_page_update_js|portal_update_(status|runner|details)|update_js_slice|updateBtn" tests/test_*.py)

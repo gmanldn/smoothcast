@@ -25,9 +25,12 @@ class PersistentStageRunner:
 
     def __init__(self, runner, enabled, *, bounce=None, busy=None, quit_app=None,
                  clock=time.monotonic, min_uptime=MIN_UPTIME_S, prepare=None, settle=None, baseline=None,
-                 restart_required=None, release_bounce=None, page_open=None):
+                 restart_required=None, release_bounce=None, page_open=None,
+                 bounce_asked=None, grouped=None):
         self.runner, self.enabled = runner, enabled
         self._bounce, self._busy, self._quit = bounce, busy, quit_app
+        # Updates install themselves together, at most every 30 minutes; a press does not wait (#10845).
+        self._bounce_asked, self._grouped = bounce_asked, grouped
         # Staging, verification and the release export run here, while the previous
         # generation still serves, so the restart window only switches (#4070).
         self._prepare, self._prepared, self._baseline = prepare, None, baseline
@@ -85,6 +88,14 @@ class PersistentStageRunner:
         if not self._expiry_logged:
             self._expiry_logged = update_admission.log_hold_expired()
         return False
+
+    def _waits_for_group(self, tip) -> bool:
+        """An unreadable record never holds an update back."""
+        try:
+            return self._grouped is not None and self._grouped(tip) is True
+        except Exception as exc:  # noqa: BLE001 - grouping is a courtesy, not a safety fence
+            self._step_diagnostic_failed = not update_admission.log_failure("update_grouping", exc)
+            return False
 
     def _needs_restart(self, snapshot):
         # A positive live-code proof overrides an advisory scope for this
@@ -233,6 +244,9 @@ class PersistentStageRunner:
             return
         if not self._preparation_current(tip, proof_key):
             return self._refuse("preparation_stale")
+        if not asked and self._waits_for_group(tip):
+            self._page_holds()  # an open page's hour runs meanwhile
+            return self._refuse("grouped")
         if self._clock() - self._started < self._min_uptime:
             return self._refuse("uptime")
         # A click asks for the restart, so only the automatic one waits for pages to close.
@@ -245,7 +259,7 @@ class PersistentStageRunner:
         try:
             if self._casting() or not self._preparation_current(tip, proof_key):
                 return self._refuse("admission_changed")
-            if self._bounce(tip) is not True:
+            if ((asked and self._bounce_asked) or self._bounce)(tip) is not True:
                 return self._refuse("claim_refused")
             claimed = True
             if not self._preparation_current(tip, proof_key) or not gate.revalidate(self._casting):
