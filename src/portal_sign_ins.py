@@ -80,9 +80,15 @@ def _read(path: Path) -> bytes | None:
 
 
 def _time(value: object) -> float:
-    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:   # type: ignore[arg-type]
+    if type(value) not in (int, float):
         raise Unusable("time")
-    return float(value)             # type: ignore[arg-type]
+    try:
+        seconds = float(value)      # type: ignore[arg-type]
+    except OverflowError as exc:    # a whole number too large for any clock
+        raise Unusable("time") from exc
+    if not math.isfinite(seconds) or seconds < 0:
+        raise Unusable("time")
+    return seconds
 
 
 def _rows(value: object, most: int, fields: set[str]) -> list[dict]:
