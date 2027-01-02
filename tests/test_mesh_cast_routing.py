@@ -487,3 +487,29 @@ def test_a_film_that_needs_its_whole_copy_first_plays_when_the_copy_under_way_is
     done(work())
     path = str(Path(rig.path).with_suffix(".avi"))
     assert cast == [path] and rig.host.queue == [path]
+
+
+@pytest.mark.parametrize("returns", [False, True])
+def test_processor_retry_only_clears_loss_when_the_holder_answers(rig, monkeypatch, returns):
+    session_type = rig.port._session_factory
+    start = session_type.start_transcode
+
+    def fallback(session, info, at, **kwargs):
+        source = info.browser_source
+        monkeypatch.setattr(source, "_get", lambda *a, **kw: b"x" * source.total)
+        monkeypatch.delattr(source, "read")
+        if not returns:
+            source.read(0, 16)  # the software decoder can start from cached bytes alone
+        source._report_lost()  # hardware attempt
+        start(session, info, at, **kwargs)
+        session.used_software_fallback = True
+
+    monkeypatch.setattr(session_type, "start_transcode", fallback)
+    source = play_with_a_next_item(rig)
+    if returns:
+        finish_loads(rig)
+        assert rig.host.now_playing == rig.path and rig.owner.last_error == ""
+        source._report_lost()
+    finish_loads(rig)
+    assert rig.host.now_playing is None
+    assert "Study PC stopped answering" in rig.owner.last_error
