@@ -7,7 +7,7 @@ their sources and licences, and ``scripts/link_tools.json`` names the exact comm
     build_link_tools.py build OUT        fetch the sources and build for this processor (needs Docker)
     build_link_tools.py pack TREE OUT... make the branch's files from the builds, and print the app's list
     build_link_tools.py check            does the app's list still name these sources?
-    build_link_tools.py outdated         exit 1 and name each source that has a newer stable release
+    build_link_tools.py outdated         exit 1 and name each source, or setup's MSYS2, that has a newer stable release
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 RECIPE = ROOT / "packaging" / "link-tools"
 MANIFEST = ROOT / "scripts" / "link_tools.json"
+SETUP = ROOT / "setup" / "bootstrap.py"
 PROGRAMS = {"aria2c": "aria2", "slirp4netns": "slirp4netns", "bwrap": "bubblewrap"}
 MACHINES = ("x86_64", "aarch64")
 KEPT = "https://raw.githubusercontent.com/gmanldn/smoothcast/{commit}/sources/{archive}"
@@ -186,7 +187,15 @@ def check() -> None:
 
 
 def _order(version: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in version.split(".") if part)
+    return tuple(int(part) for part in re.split("[.-]", version) if part)
+
+
+def setup_msys2() -> str:
+    """The MSYS2 release that the Windows setup uses when GitHub does not name the newest (#10812)."""
+    found = re.search(r'^PINNED_MSYS2 = \("([0-9-]+)"', SETUP.read_text(encoding="utf-8"), re.M)
+    if not found:
+        raise ToolError("cannot tell which MSYS2 the setup uses")
+    return found[1]
 
 
 def outdated(read=_read) -> list[str]:
@@ -197,6 +206,9 @@ def outdated(read=_read) -> list[str]:
     checks.append((image, version, {
         "url": "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/latest-releases.yaml",
         "pattern": r"version: ([0-9.]+)\n"}))
+    checks.append(("MSYS2", setup_msys2(), {  # its other releases are nightly builds, without a date for a name
+        "url": "https://api.github.com/repos/msys2/msys2-installer/releases?per_page=30",
+        "pattern": r'"tag_name": ?"([0-9]{4}-[0-9]{2}-[0-9]{2})"'}))
     behind = []
     for name, have, newest in checks:
         found = re.findall(newest["pattern"], read(newest["url"], MAX_PAGE).decode("utf-8", "replace"))
