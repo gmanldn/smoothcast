@@ -1,5 +1,6 @@
 """#10479: a host connects Prowlarr, or another app, in a real browser; a guest sees none of it.
 
+One on this computer connects by itself (#10779); one elsewhere, or another app, is typed.
 Both apps are synthetic and on loopback. ``SMOOTHCAST_SHOTS=<folder>`` also saves pictures of
 the empty, error and filled states at phone and desktop width.
 """
@@ -12,11 +13,13 @@ import pytest
 
 import indexers
 import magnet_sources
+import prowlarr_local
 from browser_journeys import OPT_IN, SKIP_REASON, Room, chromium
 from test_indexers import CAPS, KEY, app, status   # noqa: F401 - app is a fixture
 from test_prowlarr import KEY as PROWLARR_KEY
 from test_prowlarr import app as prowlarr_app   # noqa: F401 - a fixture
 from test_prowlarr import site
+from test_prowlarr_local import OTHER_KEY, open_login, write
 from test_major_browser_journeys_find import FixtureProvider
 from test_major_browser_journeys_settings import _join, _select_group, _settled_host
 
@@ -29,12 +32,23 @@ SHOTS = os.environ.get("SMOOTHCAST_SHOTS", "")
 def private(tmp_path, monkeypatch):
     monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
     monkeypatch.setattr(indexers, "HEALTH", indexers.Health())
+    monkeypatch.setattr(prowlarr_local, "_last", prowlarr_local.State())
     return tmp_path
 
 
 def _open(page):
     _select_group(page, "magnetSettingsPanel")
     page.wait_for_function("() => document.getElementById('sourceSummary').textContent && !document.getElementById('magnetSettingsSave').disabled")
+
+
+def _elsewhere(page):
+    """Open the part for a Prowlarr on another computer, and for other apps."""
+    _here(page, "not found on this computer")
+    page.locator("#indexerElsewhere > summary").click()
+
+
+def _here(page, words):
+    page.wait_for_function("text => document.getElementById('prowlarrHere').textContent.includes(text)", arg=words)
 
 
 SAID = "text => document.getElementById('indexerStatus').textContent.includes(text)"
@@ -55,12 +69,13 @@ def test_a_first_time_host_connects_prowlarr_from_an_empty_page(prowlarr_app, pr
             host = _settled_host(browser, room, (width, 900))
             page = host.page
             _open(page)
+            _elsewhere(page)
             words = _visible_words(page)
             for needed in ("Search with Prowlarr", "SmoothCast works without it", "Open Prowlarr in your browser",
-                           "Prowlarr address", "Example: localhost:9696", "192.168.1.20:9696",
+                           "Prowlarr address", "Example: 192.168.1.20:9696",
                            "open Settings, then General", "a1b2c3d4e5f60718293a4b5c6d7e8f90",
                            "Helps you tell them apart if you connect more than one",
-                           "Living room computer", "guests never see it or the address", "Not connected."):
+                           "Living room computer", "guests never see it or the address", "Get Prowlarr for"):
                 assert needed in words, needed
             for field, help_ids in (("indexerAddress", ("indexerAddressHelp", "indexerAddressNote")),
                                     ("indexerKey", ("indexerKeyHelp", "indexerKeyNote")),
@@ -105,7 +120,8 @@ def test_a_first_time_host_connects_prowlarr_from_an_empty_page(prowlarr_app, pr
             row = page.locator("#indexerRows > li")
             ticks = row.locator("fieldset").first.locator("input")
             assert row.count() == 1 and ticks.count() == 2
-            assert "Prowlarr is on this computer, so the key never leaves it." in row.inner_text()
+            _here(page, "Prowlarr found on this computer and connected. 2 torrent sites.")   # the address was this computer's
+            row.locator("summary").click()
             assert "2 torrent sites" in page.locator("#sourceSummary").text_content()
             ticks.nth(1).uncheck()
             page.wait_for_function(SAID, arg="1 site is ticked for Prowlarr")
@@ -130,6 +146,7 @@ def test_the_host_connects_changes_and_removes_another_app(app, private, width):
             host = _settled_host(browser, room, (width, 900))
             page = host.page
             _open(page)
+            _elsewhere(page)
             page.locator("#indexerOther").click()
             assert "Copy Torznab Feed" in _visible_words(page) and "Prowlarr address" not in _visible_words(page)
             page.locator("#indexerAddress").fill("http://100.64.0.1:9117/x")
@@ -188,12 +205,86 @@ def test_a_guest_never_receives_the_indexer_settings(app, private):   # noqa: F8
         room.close()
 
 
+@pytest.fixture
+def data_folder(tmp_path, monkeypatch):
+    """Where the synthetic Prowlarr keeps its settings file."""
+    folder = tmp_path / "Prowlarr"
+    monkeypatch.setattr(prowlarr_local, "places", lambda: [folder])
+    return folder
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_the_prowlarr_on_this_computer_connects_by_itself_and_stays_removed(prowlarr_app, private, data_folder, width):   # noqa: F811
+    fake = prowlarr_app
+    fake.sites = [site(n) for n in range(1, 7)]
+    write(data_folder, fake.server_port)
+    room = Room([])
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (width, 900))
+            page = host.page
+            _open(page)
+            _here(page, "Prowlarr found on this computer and connected. 6 torrent sites.")   # nothing was typed or pressed
+            assert not page.locator("#indexerAddress").is_visible() and not page.locator("#prowlarrKey").is_visible()
+            assert "6 torrent sites" in page.locator("#sourceSummary").text_content()
+            actions = page.locator("#prowlarrActions > :visible")
+            assert actions.all_inner_texts() == ["Turn off", "Remove"]
+            page.locator("#prowlarrOff").click()
+            _here(page, "turned off here")
+            assert actions.all_inner_texts() == ["Turn on", "Remove"]
+            assert page.evaluate("document.activeElement.id") == "prowlarrConnect"   # the keyboard is not lost
+            page.locator("#prowlarrConnect").click()
+            _here(page, "connected. 6 torrent sites.")
+            page.locator("#prowlarrRemove").click()
+            assert page.locator("#prowlarrRemove").inner_text() == "Press again to remove"
+            page.locator("#prowlarrRemove").click()
+            _here(page, "does not use the Prowlarr on this computer")
+            asked = len(fake.seen)
+            page.reload()
+            _open(page)
+            _here(page, "does not use the Prowlarr on this computer")
+            assert len(fake.seen) == asked and indexers.Registry().read() == []
+            assert actions.all_inner_texts() == ["Connect"]
+            page.locator("#prowlarrConnect").click()
+            _here(page, "connected. 6 torrent sites.")
+            assert PROWLARR_KEY not in page.content()
+            assert page.evaluate("document.documentElement.scrollWidth") <= width + 1
+            host.assert_clean()
+    finally:
+        room.close()
+
+
+def test_only_the_key_is_asked_for_when_the_file_cannot_be_read(prowlarr_app, private, data_folder, monkeypatch):   # noqa: F811
+    fake = prowlarr_app
+    open_login(fake, monkeypatch)
+    data_folder.mkdir()
+    (data_folder / "config.xml").write_text("<Config")
+    room = Room([])
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (390, 844))
+            page = host.page
+            _open(page)
+            _here(page, "SmoothCast needs its key")
+            assert not page.locator("#indexerAddress").is_visible()
+            page.locator("#prowlarrKey").fill(OTHER_KEY)
+            page.locator("#prowlarrKeyForm button").click()
+            page.wait_for_function(SAID, arg="did not accept that key")
+            page.locator("#prowlarrKey").fill(PROWLARR_KEY)
+            page.locator("#prowlarrKey").press("Enter")
+            _here(page, "Prowlarr found on this computer and connected. 2 torrent sites.")
+            assert not page.locator("#prowlarrKey").is_visible() and PROWLARR_KEY not in page.content()
+            assert page.locator("#prowlarrKey").input_value() == ""
+            host.assert_clean()
+    finally:
+        room.close()
+
+
 @pytest.mark.skipif(not SHOTS, reason="set SMOOTHCAST_SHOTS to a folder to save the pictures")
 @pytest.mark.parametrize("name,viewport", [("phone", (390, 844)), ("desktop", (1280, 900))])
-def test_pictures_of_the_settings_page(prowlarr_app, private, name, viewport):   # noqa: F811
+def test_pictures_of_the_settings_page(prowlarr_app, private, data_folder, monkeypatch, name, viewport):   # noqa: F811
     fake = prowlarr_app
-    names = ["Open Films Archive", "Public Domain TV", "Lecture Library", "Free Audio Shelf"]
-    fake.sites = [{**site(n), "name": title} for n, title in enumerate(names, 1)]
+    names = ["Open Films Archive", "Public Domain TV", "Lecture Library", "Free Audio Shelf", "Old Newsreels", "Radio Plays"]
     room = Room([])
     room.server.link_readiness_provider = FixtureProvider()
     try:
@@ -201,26 +292,35 @@ def test_pictures_of_the_settings_page(prowlarr_app, private, name, viewport):  
             host = _settled_host(browser, room, viewport)
             page = host.page
             page.emulate_media(color_scheme="light", reduced_motion="reduce")
-            _open(page)
 
             def picture(state, part="#indexerSection"):
                 # The room's sticky bars would cover the top of a picture this tall.
                 page.evaluate("""() => { for (const el of document.querySelectorAll('body *'))
                     if (['sticky', 'fixed'].includes(getComputedStyle(el).position)) el.style.position = 'static'; }""")
-                page.locator(part).screenshot(path=str(Path(SHOTS) / f"s23-prowlarr-{name}-{state}.png"))
+                page.locator(part).screenshot(path=str(Path(SHOTS) / f"prowlarr-{name}-{state}.png"))
+                assert page.evaluate("document.documentElement.scrollWidth") <= viewport[0] + 1, state
 
-            picture("empty")
-            page.locator("#indexerAddress").fill(fake.url)
-            page.locator("#indexerKey").fill("f" * 32)
-            page.locator("#indexerSave").click()
-            page.wait_for_function(SAID, arg="did not accept")
-            picture("error")
-            page.locator("#indexerKey").fill(PROWLARR_KEY)
-            page.locator("#indexerSave").click()
-            page.wait_for_function(SAID, arg="4 torrent sites found")
-            page.locator("#indexerRows fieldset").first.locator("input").nth(3).uncheck()
-            page.wait_for_function(SAID, arg="3 sites are ticked")
-            picture("filled")
-            picture("whole-page", "#magnetSettingsPanel")
+            _open(page)
+            _here(page, "not found on this computer")
+            picture("1-not-found")
+            fake.sites = []
+            write(data_folder, fake.server_port)
+            page.locator("#prowlarrCheck").click()
+            _here(page, "no torrent sites yet")
+            picture("2-no-sites")
+            open_login(fake, monkeypatch)
+            (data_folder / "config.xml").write_text("<Config")
+            page.locator("#prowlarrCheck").click()
+            _here(page, "needs its key")
+            picture("3-needs-key")
+            fake.sites = [{**site(n), "name": title} for n, title in enumerate(names, 1)]
+            write(data_folder, fake.server_port)
+            page.locator("#prowlarrCheck").click()
+            _here(page, "connected. 6 torrent sites.")
+            picture("4-connected")
+            picture("5-whole-page", "#magnetSettingsPanel")
+            page.locator("#indexerRows summary").click()
+            page.locator("#indexerElsewhere > summary").click()
+            picture("6-opened")
     finally:
         room.close()
