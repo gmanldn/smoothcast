@@ -146,7 +146,11 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
             if self._closing or generation != self._load_generation:
                 return
             if not self._load_idle.is_set():
-                self._pending_status = (event, generation)
+                kept = self._pending_status
+                # A lost film often looks finished next: its loss must stay the reason (#10808).
+                if (kept is None or kept[1] != generation or kept[0].kind != receiver_watch.FAILED
+                        or event.kind != receiver_watch.FINISHED):
+                    self._pending_status = (event, generation)
                 return  # retire/advance only after the current LOAD has settled
             port = self._port
             snap = self.room.snapshot()
