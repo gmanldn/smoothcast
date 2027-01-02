@@ -60,7 +60,7 @@ def _visible_words(page):
 
 
 @pytest.mark.parametrize("width", [320, 1280])
-def test_a_host_types_the_address_of_a_prowlarr_from_an_empty_page(prowlarr_app, private, width):   # noqa: F811
+def test_a_first_time_host_connects_prowlarr_from_an_empty_page(prowlarr_app, private, width):   # noqa: F811
     fake = prowlarr_app
     fake.sites = [site(1), site(2), site(3, protocol="usenet")]
     room = Room([])
