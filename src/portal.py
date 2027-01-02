@@ -31,8 +31,6 @@ import actions
 import api_spec
 import lan_guard
 import lan_interfaces
-import link_provision
-import link_ubuntu_limit
 import latency_stats
 import cast_first_paint
 import portal_upload_reuse
@@ -1519,6 +1517,9 @@ class _Handler(BaseHTTPRequestHandler):
                        "isolation": bool(provider.launcher)}
                 for kind in ("youtube", "magnet")
             }
+            import link_auto  # first use: not at daemon import (import budget)
+            import link_provision
+            import link_ubuntu_limit
             # Only an owner's own launcher can work where none is bundled.
             state["link_worker_unsupported"] = "" if provider.launcher else link_provision.unsupported_platform()
             # The Windows package's launcher is for YouTube only.
@@ -1527,7 +1528,6 @@ class _Handler(BaseHTTPRequestHandler):
             # What Ubuntu's AppArmor setting rules out: "", "downloads" or "all".
             state["link_worker_blocked"] = link_ubuntu_limit.namespace_block()
             # "", "preparing", "ready" or "failed": only the word, the reason is for the host's Settings.
-            import link_auto  # first use: not at daemon import (import budget)
             state["link_magnet_setup"] = link_auto.status()["state"]
         if host:
             deferred = getattr(self.server, "link_deferred_kinds", ())

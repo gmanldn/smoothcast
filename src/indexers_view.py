@@ -21,7 +21,7 @@ SECTION_HTML = """
 <label for="prowlarrKey">API key</label>
 <input id="prowlarrKey" type="password" maxlength="256" required spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="prowlarrStep prowlarrKeyNote" title="Why use it: Prowlarr only answers requests that carry its key.">
 <p id="prowlarrKeyNote" class="field-hint">The key stays on this computer. Guests never see it.</p>
-<div class="queue-actions"><button type="submit" title="Why use it: connect the Prowlarr on this computer with its key.">Connect</button></div>
+<div class="queue-actions"><button id="prowlarrKeySave" type="submit" title="Why use it: connect the Prowlarr on this computer with its key.">Connect</button></div>
 </form>
 <div class="queue-actions" id="prowlarrActions">
 <a id="prowlarrLink" target="_blank" rel="noopener noreferrer" hidden></a>

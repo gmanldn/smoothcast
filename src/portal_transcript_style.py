@@ -20,7 +20,7 @@ STYLE = """#dashboard #playback #transcriptOpen{grid-column:1/-1;flex:0 0 auto;m
 #dashboard #playback #subtitlesOpen[hidden]~#transcriptOpen{margin-inline-start:auto}
 @media(min-width:900px){#queuePanel #queue>.queue-item>.queue-row-inspect.with-tools{grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:var(--sc-space-sm)}}
 #transcriptDialog{margin:auto;box-sizing:border-box;width:min(96vw,760px);max-width:96vw;height:min(92vh,900px);max-height:92vh;overflow:auto;padding:12px;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:var(--sc-radius-md)}
-#transcriptDialog[open]{display:flex;flex-direction:column;gap:8px}
+#transcriptDialog[open]{display:flex;flex-direction:column;gap:var(--sc-space-sm)}
 #transcriptDialog::backdrop{background:var(--scrim)}
 #transcriptDialog :is(h2,h3,p){margin:0;overflow-wrap:anywhere}
 #transcriptDialog :is(button,input,select){min-height:44px}
@@ -36,7 +36,7 @@ STYLE = """#dashboard #playback #transcriptOpen{grid-column:1/-1;flex:0 0 auto;m
 #transcriptList{position:relative;flex:1 0 35vh;height:35vh;overflow:auto;border:1px solid var(--border);border-radius:var(--sc-radius-md);padding:6px;overscroll-behavior:contain}
 #transcriptList .section{background:var(--input);color:var(--text);border-radius:8px;padding:6px 8px;margin-bottom:6px}
 #transcriptList .section h3{font-size:.85rem}
-#transcriptList .cue{display:flex;gap:8px;padding:2px 4px;border-left:4px solid transparent}
+#transcriptList .cue{display:flex;gap:var(--sc-space-sm);padding:2px 4px;border-left:4px solid transparent}
 #transcriptList .cue .at{flex:0 0 auto;min-height:0;margin:0;padding:0 2px;border:0;border-radius:var(--sc-radius-sm);background:none;color:inherit;font:inherit;font-variant-numeric:tabular-nums;text-decoration:underline;cursor:pointer}
 #transcriptList .cue .at:disabled{opacity:1;text-decoration:none;cursor:default}
 #transcriptList .cue span{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
