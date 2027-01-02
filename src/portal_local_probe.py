@@ -68,12 +68,13 @@ def probe(source, generation, *, cancelled=lambda: False, clock=time.monotonic,
         if ffprobe is None:
             return {}
         deadline = clock() + timeout
+        memory = media_tools.probe_memory(str(source))
         with tempfile.TemporaryFile() as out:
             try:
-                proc = popen(media_tools.limited_probe(command(ffprobe, source)), stdin=subprocess.DEVNULL,
+                proc = popen(media_tools.start_limited(media_tools.limited_probe(command(ffprobe, source)), memory), stdin=subprocess.DEVNULL,
                              stdout=out, stderr=subprocess.DEVNULL, close_fds=True,
                              **process_priority.launch_kwargs())
-                media_tools.limit_memory(proc, media_tools.probe_memory(str(source)))
+                media_tools.limit_memory(proc, memory)
                 process_priority.lower(proc)
                 while proc.poll() is None:
                     if (cancelled() or clock() >= deadline

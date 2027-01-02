@@ -1,14 +1,18 @@
 """Memory limits for a short-lived program on Windows and macOS (#10331). Linux has prlimit, in ``media_tools``.
 
-Windows enforces its limit itself: an allocation beyond it fails, as on Linux. macOS is not asked to:
-SmoothCast looks at the program's memory many times a second and stops it, so a program can get past
-the limit by what it takes between two looks.
+Windows enforces its limit itself: an allocation beyond it fails, as on Linux. macOS refuses every
+``setrlimit`` for memory. From version 26 ``taskpolicy`` starts a program that the system ends at its
+limit. On every version SmoothCast also looks at the program's memory many times a second and stops it,
+so without ``taskpolicy`` it can get past the limit by what it takes between two looks, which is more
+while SmoothCast is busy. Measured in ``docs/FFPROBE_BOUNDS_EVIDENCE.md``.
 """
 from __future__ import annotations
 
 import ctypes
 import functools
 import os
+import platform
+import shutil
 import subprocess
 import weakref
 
@@ -21,6 +25,7 @@ _EXTENDED_LIMITS = 9
 _BYTES_A_SECOND = 16 * 1024 ** 3
 _SHORTEST, _LONGEST = 0.001, 0.02
 _GROUP = 2  # PROC_PGRP_ONLY
+_TASKPOLICY = "/usr/sbin/taskpolicy"
 
 
 class _JobLimits(ctypes.Structure):
@@ -55,6 +60,24 @@ def limit_in_job(proc: subprocess.Popen, limit: int) -> bool:
     return False
 
 
+@functools.lru_cache(maxsize=1)
+def _taskpolicy_limits() -> bool:
+    """Whether ``taskpolicy -m`` works here. macOS 15 does not know it, and would not start the program."""
+    if int(platform.release().split(".")[0]) < 25:  # macOS 26
+        return False
+    try:
+        return subprocess.run([_TASKPOLICY, "-m", "64", "/usr/bin/true"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def mac_command(args: list[str], limit: int) -> list[str]:
+    """macOS: *args* started so that the system itself ends the program at *limit*, where it can."""
+    program = shutil.which(args[0])  # a missing program stays the caller's own error
+    return [_TASKPOLICY, "-m", str(limit >> 20), program, *args[1:]] if program and _taskpolicy_limits() else args
+
+
 def _members(system, pid: int) -> set[int]:
     """*pid* and, when it leads a process group, the others in it."""
     found = (ctypes.c_int * 64)()
@@ -69,14 +92,15 @@ def _footprint(system, pid: int) -> int:
 
 
 def _watch(proc: subprocess.Popen, limit: int, scope: task_runtime.Scope) -> None:
-    system = ctypes.CDLL(None)
+    # PyDLL keeps Python's lock over these two short calls: in a busy app each return of it costs time.
+    system = ctypes.PyDLL(None)
     try:
-        while proc.poll() is None:
-            members = _members(system, proc.pid)
-            room = limit - sum(_footprint(system, pid) for pid in members)
+        while proc.returncode is None:
+            used = {pid: _footprint(system, pid) for pid in _members(system, proc.pid)}
+            room = limit - sum(used.values())
             if room < 0:
                 proc.kill()
-                for pid in members - {proc.pid}:
+                for pid in used.keys() - {proc.pid}:
                     try:
                         os.kill(pid, 9)
                     except OSError:
@@ -84,6 +108,8 @@ def _watch(proc: subprocess.Popen, limit: int, scope: task_runtime.Scope) -> Non
                 return
             if scope.wait(min(max(room / _BYTES_A_SECOND, _SHORTEST), _LONGEST)):
                 return
+            if not used[proc.pid]:
+                proc.poll()  # it has ended
     finally:
         scope.cancel()
 

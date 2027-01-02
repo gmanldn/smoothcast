@@ -37,9 +37,10 @@ MISSING_CODE = "ffmpeg.bundled_missing"
 PROBE_BLOCK_BYTES = 512 * 1024 * 1024
 # The process's own data, not mapped libraries. A real index takes space in the
 # file, so the limit grows with the file; the longest films measured need under 5 times its size.
+# Windows and macOS count more for the same film (docs/FFPROBE_BOUNDS_EVIDENCE.md), so they get more.
 PROBE_MEMORY_BASE = 256 * 1024 * 1024
 PROBE_MEMORY_PER_BYTE = 16
-PROBE_MEMORY_MOST = 1024 * 1024 * 1024  # 12 hours at 60 fps with 8 sound tracks fits
+PROBE_MEMORY_MOST = (1024 if sys.platform.startswith("linux") else 1536) * 1024 * 1024  # 12 hours at 60 fps with 8 sound tracks fits
 
 
 class MediaToolMissing(UserFacingError, FileNotFoundError):
@@ -125,6 +126,14 @@ def probe_memory(source: str) -> int:
     return min(PROBE_MEMORY_BASE + PROBE_MEMORY_PER_BYTE * size, PROBE_MEMORY_MOST)
 
 
+def start_limited(args: list[str], limit: int) -> list[str]:
+    """*args* as the system must be given them for its own memory limit: only newer macOS needs this."""
+    if sys.platform != "darwin":
+        return args
+    import process_memory
+    return process_memory.mac_command(args, limit)
+
+
 def limit_memory(proc: subprocess.Popen, limit: int) -> bool:
     """Limit a just-started child's data memory, and that of anything it starts; never raises.
 
@@ -133,8 +142,8 @@ def limit_memory(proc: subprocess.Popen, limit: int) -> bool:
     Windows refuse memory beyond the limit; on macOS the child is stopped soon after passing it.
 
     Linux: a child of an isolation launcher gets this limit only if it starts later, so there too
-    ``limited_probe`` is the one limit to rely on. Windows: the launcher has a job with its own
-    memory limit, which cannot go inside another one, so it is left alone.
+    ``limited_probe`` is the one limit to rely on. Windows: the launcher is left alone. Its own job
+    allows 2 GB for everything in it and ends with it.
     """
     pid = getattr(proc, "pid", None)
     if not isinstance(pid, int):

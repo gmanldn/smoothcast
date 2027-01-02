@@ -17,6 +17,7 @@ import media_probe_runner as mpr
 import media_tools
 import pid_probe
 import portal_local_probe
+import process_memory
 import sparse_file
 
 needs_ffmpeg = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")),
@@ -138,7 +139,7 @@ def test_windows_limits_a_program_that_is_in_a_job_already_but_leaves_the_launch
     plain, launched = subprocess.Popen(wait), subprocess.Popen([*wait, "ffprobe.exe", "film.mkv"])
     try:
         assert media_tools.limit_memory(plain, 1 << 30) and media_tools.limit_memory(plain, 1 << 29)
-        assert media_tools.limit_memory(launched, 1 << 30) is False, "its own job cannot go inside another"
+        assert media_tools.limit_memory(launched, 1 << 30) is False, "it has a job of its own"
     finally:
         for proc in (plain, launched):
             proc.kill()
@@ -204,6 +205,22 @@ def test_long_honest_files_are_not_refused():
 def test_a_five_hour_film_with_truehd_sound_fits_one_allocation():
     """TrueHD has 1,200 frames a second; from 2 h 35 min such a good MP4 was refused as damaged (#8238)."""
     assert 5 * 3600 * 1200 * mpr._INDEX_ENTRY_BYTES <= media_tools.PROBE_BLOCK_BYTES
+
+
+@pytest.mark.skipif(sys.platform.startswith("linux"), reason="Linux counts less for the same film")
+def test_the_same_film_has_room_where_it_needs_more_memory():
+    """macOS counted 1,043 MB for five hours of TrueHD in an MP4, over the 1 GB that is enough on Linux."""
+    assert media_tools.PROBE_MEMORY_MOST >= 1.4 * 1043 * 1024 ** 2
+
+
+def test_macos_ends_a_program_at_its_limit_where_the_system_can(monkeypatch):
+    film = [sys.executable, "film.mkv"]
+    monkeypatch.setattr(process_memory, "_taskpolicy_limits", lambda: True)
+    assert process_memory.mac_command(film, 256 * 1024 ** 2) == ["/usr/sbin/taskpolicy", "-m", "256", *film]
+    missing = ["no-such-ffprobe", "film.mkv"]
+    assert process_memory.mac_command(missing, 1 << 28) == missing, "a missing program is still named as missing"
+    monkeypatch.setattr(process_memory, "_taskpolicy_limits", lambda: False)
+    assert process_memory.mac_command(film, 1 << 28) == film
 
 
 def test_a_part_read_index_is_refused_below_the_allocation_limit():
