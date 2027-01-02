@@ -172,6 +172,8 @@ def _addresses(address: Address, resolver) -> list[str]:
     if any(_ip_scope(one) != address.scope for one in found) or address.host == "localhost" and not all(
             getattr(_unwrap(one), "is_loopback", False) for one in found):   # the page says it is this computer
         raise Fault("address")
+    if address.host == "localhost":   # Windows takes two seconds to refuse ::1, and most apps answer on 127.0.0.1
+        found.sort(key=lambda one: ":" in one)
     return found[:4]
 
 

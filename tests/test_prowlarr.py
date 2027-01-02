@@ -9,7 +9,7 @@ import pytest
 import indexers as ix
 import prowlarr
 import torznab
-from test_indexers import A, feed, hashed, provider, registry, rig, status  # noqa: F401 - fixtures
+from test_indexers import A, feed, hashed, names_port, provider, registry, rig, status  # noqa: F401 - fixtures
 
 KEY = "5e11a7c0de5e11a7c0de5e11a7c0de42"   # not the example the page prints
 SITE_SECRET = "site-password-sentinel"
@@ -66,6 +66,22 @@ def app():
 
 def connect(address, key=KEY, **extra):
     return ix.change({"action": "save", "kind": "prowlarr", "address": address, "key": key, **extra})
+
+
+def test_one_site_saved_on_its_own_is_not_asked_a_second_time(app):
+    """The same site, as "another app" and through its Prowlarr, known by the key, port and path."""
+    connect(app.url)
+    [whole] = ix.Registry().read()
+    first = whole.sites[0]
+    alone = ix.replace(whole, id="a" * len(whole.id), kind="other", sites=(ix.replace(first, id=0),),
+                       address=torznab.parse_address(f"http://127.0.0.1:{app.server_port}/{first.id}"))
+    asked = lambda *entries: [(one.entry.kind, one.site.name) for one in ix.targets(list(entries))]   # noqa: E731
+    assert asked(alone, whole) == asked(whole)
+    ix.Registry().edit(lambda _now: [alone, whole])
+    assert "already searches this site" in ix.snapshot()["indexers"][0]["state"]
+    unticked = ix.replace(whole, sites=(ix.replace(first, on=False), *whole.sites[1:]))
+    assert asked(alone, unticked)[0] == ("other", first.name)          # not ticked there, so still asked here
+    assert asked(ix.replace(alone, key="another"), whole)[0][0] == "other"
 
 
 # ---------------------------------------------------------------- the link a person has
@@ -311,16 +327,22 @@ def test_a_guest_reply_never_names_the_prowlarr_or_its_sites(app, registry, rig)
     assert rig.request("POST", "/api/settings/magnets", body, **with_guest)[0] == 403
     for route in ("/api/find/links", "/api/status"):
         shown = json.dumps(decode(rig.request("GET", route, cookie=with_guest["cookie"])[1]))
-        assert not any(one in shown for one in (KEY, "Private Name", "Site 1", str(app.server_port)))
+        assert not any(one in shown for one in (KEY, "Private Name", "Site 1")) and not names_port(shown, app.server_port)
 
 
 # ---------------------------------------------------------------- the page
 
 def test_every_instruction_is_in_view_and_not_only_in_a_placeholder():
+    """Connecting one elsewhere is one folded part (#10779). Nothing inside it is folded again."""
     import indexers_view
+    import prowlarr_local
     html = indexers_view.SECTION_HTML
-    assert "placeholder=" not in html and "<details" not in html
-    for words in ("Search with Prowlarr", "SmoothCast works without it", "localhost:9696", "192.168.1.20:9696",
+    assert "placeholder=" not in html and html.count("<details") == 1
+    first, elsewhere = html.split("<details", 1)
+    assert "Prowlarr is on another computer, or you use Jackett</summary>" in elsewhere
+    assert 'id="prowlarrStep"' in first and 'id="indexerForm"' in elsewhere and 'id="indexerStatus"' in first
+    assert "SmoothCast works without it" in prowlarr_local._missing().step
+    for words in ("Search with Prowlarr", "192.168.1.20:9696",
                   "open Settings, then General", "a1b2c3d4e5f60718293a4b5c6d7e8f90", "Add another Prowlarr"):
         assert words in html
     assert html.index("Open Prowlarr in your browser") < html.index("Copy the address") < html.index("copy the <strong>API Key") \

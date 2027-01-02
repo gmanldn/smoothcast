@@ -2689,9 +2689,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, **magnet_sources.settings_snapshot(),
                                         **({"addon_test": tested} if tested else {})})
             if isinstance(body, dict) and set(body) == {"indexer"}:   # one indexer action, saved at once (#10479)
-                import indexers
+                import prowlarr_local
                 try:
-                    tested = indexers.change(body["indexer"])
+                    tested = prowlarr_local.change(body["indexer"])
                 except ValueError as exc:
                     return self._error(400, str(exc))
                 except OSError as exc:

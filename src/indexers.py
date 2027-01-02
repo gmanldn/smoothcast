@@ -156,7 +156,14 @@ class Target:
 def targets(entries: list[Indexer]) -> list[Target]:
     """The sites a search asks: ticked, in an entry that is on, and offering a wanted category."""
     found = [Target(entry, site) for entry in entries if entry.on for site in entry.sites if site.on]
-    return [one for one in found if one.categories or not one.site.caps["categories"]][:MAX_SITES]
+    found = [one for one in found if one.categories or not one.site.caps["categories"]]
+    through = {_door(one) for one in found if one.entry.kind == "prowlarr"}   # one site saved on its own is not asked twice
+    return [one for one in found if one.entry.kind == "prowlarr" or not one.entry.key or _door(one) not in through][:MAX_SITES]
+
+
+def _door(one: Target) -> tuple:
+    """Where a site is asked, whatever name its computer goes by: the same key is the same app."""
+    return one.entry.key, one.address.port, one.address.path
 
 
 def _in_use(entries: list[Indexer], apart: str = "") -> int:
@@ -647,8 +654,11 @@ def _free_name(entries: list[Indexer]) -> str:
     return next(name for n in range(1, MAX_INDEXERS + 2) if (name := "Prowlarr" if n == 1 else f"Prowlarr {n}") not in taken)
 
 
-def _saved(body: dict, registry: Registry) -> dict:
-    """"Test and save": nothing is kept unless it answered and has something to search."""
+def _saved(body: dict, registry: Registry, commit=None) -> dict:
+    """"Test and save": nothing is kept unless it answered and has something to search.
+
+    ``commit`` sees the entry in the same step that saves it, and may refuse with ``ValueError`` (#10779).
+    """
     kind, only = body.get("kind"), None
     if kind not in ("prowlarr", "other"):
         raise ValueError("Choose Prowlarr or another app.")
@@ -683,7 +693,7 @@ def _saved(body: dict, registry: Registry) -> dict:
         if only is not None and only not in {ident for ident, _, _ in found["sites"]}:
             raise Fault("no_site")
     except Fault as fault:
-        return {"ok": False, "saved": False, "message": words(fault.kind, kind, address) + " Nothing was saved."}
+        return {"ok": False, "saved": False, "fault": fault.kind, "message": words(fault.kind, kind, address) + " Nothing was saved."}
     new = old.id if old else secrets.token_hex(8)
     kept: list[Indexer] = []
 
@@ -693,6 +703,8 @@ def _saved(body: dict, registry: Registry) -> dict:
             raise ValueError(f"Remove a connection first: {MAX_INDEXERS} is the most you can have.")
         entry = Indexer(new, kind, name, address, typed, before.on if before else True,
                         _merge(found, before, only, MAX_SITES - _in_use(current, new)), before.categories if before else ())
+        if commit is not None:
+            commit(entry)
         kept.append(entry)
         return [entry if one.id == new else one for one in current] if before else [*current, entry]
 
@@ -754,15 +766,15 @@ def _tested(entry: Indexer, registry: Registry) -> dict:
     return {"ok": True, "id": entry.id, "message": said}
 
 
-def change(body: object, registry: Registry | None = None) -> dict | None:
-    """Apply one host action. Returns a test result for ``save`` and ``test``."""
+def change(body: object, registry: Registry | None = None, commit=None) -> dict | None:
+    """Apply one host action. Returns a test result for ``save`` and ``test``. The page's own door is ``prowlarr_local.change``."""
     registry = registry or Registry()
     body = body if isinstance(body, dict) else {}
     action = body.get("action")
     if not isinstance(action, str) or action not in _ACTIONS or not set(body) <= _ACTIONS[action] | {"action"}:
         raise ValueError("Choose to save, test, switch or remove a connection.")
     if action == "save":
-        return _saved(body, registry)
+        return _saved(body, registry, commit)
     entry = _find(registry.read(), body.get("id"))
     if action == "test":
         return _tested(entry, registry)
@@ -817,6 +829,8 @@ def _state_words(entry: Indexer, notes: list[str], asked: int) -> tuple[str, str
         said = f"Connected. {asked} of {_count(len(entry.sites), 'site is', 'sites are')} searched."
         quiet = sum(map(bool, notes)) - (ticked - asked)   # a site left out by kind did not fail
         return ("bad", said + f" {_count(quiet, 'site', 'sites')} did not answer last time.") if quiet else ("good", said)
+    if not asked and entry.asked_categories:
+        return "idle", "On. Prowlarr already searches this site, so it is not asked twice."
     if rest:
         return "bad", f"Resting after a fault; {_rest_words(rest)}. {fault}"
     if fault:
