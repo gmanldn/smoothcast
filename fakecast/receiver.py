@@ -91,6 +91,10 @@ class FakeCastReceiver:
         # length listed by the playlist it fetched (None while that is a live window).
         self.report_stream = False
         self._stream: dict[str, Any] = {}
+        # Opt in to reading a complete playlist's first segment before joining at the LOAD's
+        # start time, as a real TV does. Each read is noted as (LOADs so far, segment).
+        self.probe_first = False
+        self.format_probes: list[tuple[int, str]] = []
         self._start = 0.0
         self.answer_heartbeats = True
         self.stale_media_session = False
@@ -565,7 +569,8 @@ class FakeCastReceiver:
         with self._lock:
             delay, timeout, follow = self.segment_delay, self.fetch_timeout, self.follow_live
         fetcher = HlsFetcher(timeout=timeout, segment_delay=delay, cancelled=cancelled, follow=follow,
-                             start=self._start, on_playlist=self._playlist_read)
+                             start=self._start, on_playlist=self._playlist_read,
+                             on_probe=self._format_probe if self.probe_first else None)
         try:
             result = fetcher.fetch(
                 content_id,
@@ -602,6 +607,11 @@ class FakeCastReceiver:
         finally:
             with self._lock:
                 self._fetch_threads.discard(threading.current_thread())
+
+    def _format_probe(self, segment: str) -> None:
+        with self._lock:
+            loads = sum(data.get("type") == "LOAD" for _namespace, data in self.calls)
+            self.format_probes.append((loads, segment))
 
     def _playlist_read(self, seconds: float, whole: bool) -> None:
         with self._lock:

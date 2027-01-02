@@ -62,7 +62,7 @@ class HlsFetcher:
 
     def __init__(self, *, timeout: float = 2.0, segment_delay: float = 0.0,
                  cancelled: threading.Event | None = None, follow: bool = False,
-                 start: float = 0.0, on_playlist=None) -> None:
+                 start: float = 0.0, on_playlist=None, on_probe=None) -> None:
         if not 0.1 <= timeout <= 10:
             raise ValueError("timeout must be between 0.1 and 10 seconds")
         if not 0 <= segment_delay <= 30:
@@ -72,6 +72,8 @@ class HlsFetcher:
         self.cancelled = cancelled
         self.follow = follow
         self.start, self.on_playlist = start, on_playlist
+        self.on_probe = on_probe
+        self.format_listed = False  # a master playlist named the codecs: nothing to learn
         self.requests: list[dict[str, object]] = []
         self.cors_origins: list[str | None] = []
         self.bytes_received = 0
@@ -196,6 +198,7 @@ class HlsFetcher:
         for line in lines[1:]:
             if line.startswith("#EXT-X-STREAM-INF:"):
                 variant_next = True
+                self.format_listed = 'CODECS="' in line and "CLOSED-CAPTIONS=NONE" in line
             elif line.startswith("#EXT-X-MAP:"):
                 marker = 'URI="'
                 start = line.find(marker)
@@ -268,11 +271,14 @@ class HlsFetcher:
         With ``follow`` a live playlist is re-read for new segments until it ends,
         as a real player does; otherwise only the first reading is played. A complete
         playlist is joined at ``start``; ``on_playlist`` hears the seconds listed and
-        whether that is the whole length.
+        whether that is the whole length. With ``on_probe`` a complete playlist's first
+        segment is read before anything else, wherever ``start`` is (see ``_learn_format``).
         """
         segments, ended = self._playlist(url)
         if self.on_playlist is not None:
             self.on_playlist(sum(segment.duration for segment in segments), ended)
+        if ended and self.on_probe is not None and not self.format_listed:
+            self._learn_format(segments[0])
         while ended and len(segments) > 1 and self.duration + segments[0].duration <= self.start:
             self.duration += segments.pop(0).duration
         played: set[tuple[str, tuple[int, int] | None]] = set()
@@ -289,6 +295,24 @@ class HlsFetcher:
             self.duration, self.segment_count, self.bytes_received, ended,
             tuple(self.requests), tuple(self.cors_origins),
         )
+
+    def _learn_format(self, segment: Segment) -> None:
+        """Read the first listed segment for its codecs, as Google's receiver does (#10670).
+
+        Shaka Player 4.15 (``getAvailableSegment_`` in lib/hls/hls_parser.js) does this for
+        a VOD media playlist that no master playlist describes, before it looks at the start
+        time. The receiver tries four times and waits 10 s for each answer: ``_get`` tries
+        twice, so ask it twice.
+        """
+        self.resource_phase = "format probe"
+        for last in (False, True):
+            self.on_probe(urlsplit(segment.uri).path.rsplit("-", 1)[-1])
+            try:
+                self._get(segment.uri, byte_range=segment.byte_range)
+                return
+            except MediaFetchError:
+                if last or (self.cancelled and self.cancelled.is_set()):
+                    raise
 
     def _play(self, segment: Segment, on_segment) -> None:
         if self.cancelled and self.cancelled.is_set():

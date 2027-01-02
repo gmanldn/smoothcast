@@ -68,3 +68,29 @@ def test_the_tvs_bar_spans_the_film_and_can_be_dragged_past_what_is_encoded():
         assert max(kept) <= 26, "only the window is kept on disk"
     finally:
         service.close()
+
+
+def test_a_skip_plays_on_a_tv_that_reads_the_first_segment_before_it_jumps():
+    """A real TV read segment 0 of the new stream first, never got it and never played."""
+    service = Service()
+    try:
+        tv = service.receiver
+        tv.report_stream = tv.probe_first = True
+        tv.slow_segments(2.0)  # real time
+        clip = film(service.sandbox.media / "film.mkv")
+        service.spawn()
+        assert service.ready(), service.stderr()
+        service.play(clip)
+        assert until(lambda: tv_says(service)["playerState"] == "PLAYING", LOAD_WAIT), service.failure()
+
+        assert service.api("seek", {"position": 100.0})["ok"] is True
+        assert until(lambda: len(service.calls("LOAD")) == 2, LOAD_WAIT), service.failure()
+        assert service.calls("LOAD")[1]["currentTime"] == pytest.approx(100.0, abs=1.0)
+        assert until(lambda: tv_says(service)["playerState"] == "PLAYING", LOAD_WAIT), (
+            f"the TV never played after the skip; it read {tv.format_probes}", service.failure())
+        after = tv_says(service)
+        assert after["media"]["duration"] == pytest.approx(LENGTH, abs=0.5)
+        assert 99.0 <= after["currentTime"] <= 125.0
+        assert not tv.media_fetch_errors
+    finally:
+        service.close()
