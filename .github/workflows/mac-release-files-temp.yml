@@ -1,0 +1,77 @@
+name: Complete macOS package at one head, without caches (temporary)
+on:
+  push:
+    branches: ['sc/mac-release-files-check']
+permissions:
+  contents: read
+jobs:
+  lists:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 54db6a2ed62e11c1c4b9950fe23f12d116db35b8
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: |
+          python -m pip install -q -e '.[dev]'
+          python -m pytest -q -rs tests/test_attach_release_installers.py tests/test_attach_release_msi.py tests/test_macos_ffmpeg.py tests/test_packaged_cast.py tests/test_gtk_packaging_plan.py
+  macos:
+    name: PyInstaller / macOS
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 54db6a2ed62e11c1c4b9950fe23f12d116db35b8
+      # The app brings its own FFmpeg (#10800). Homebrew's must not be here: it would hide a missing one.
+      - name: Install Homebrew Python
+        run: |
+          brew install python
+          ! command -v ffmpeg
+      - name: Build FFmpeg from pinned sources
+        run: |
+          brew install nasm meson ninja pkgconf autoconf automake libtool
+          python3 scripts/packaging/build_macos_ffmpeg.py --out build/macos-ffmpeg
+      - name: Build and smoke native package without a desktop
+        run: |
+          BREW_PYTHON="$(brew --prefix)/bin/python3"
+          "$BREW_PYTHON" -m venv .packaging-venv
+          .packaging-venv/bin/python -m pip install -e '.[packaging]' pytest
+          .packaging-venv/bin/python -m pytest -q tests/test_frozen_runtime.py
+          .packaging-venv/bin/python scripts/build_release.py
+          .packaging-venv/bin/python scripts/ci/archive_frozen_artifact.py
+          .packaging-venv/bin/python scripts/ci/packaged_cast.py dist/smoothcast-darwin.tar.gz --subtitles
+          env PATH=/usr/bin:/bin dist/SmoothCast.app/Contents/MacOS/SmoothCastCLI --_smoothcast-media-selftest
+          # The same FFmpeg draws subtitles and converts HDR.
+          .packaging-venv/bin/python -m pip install -e '.[dev]'
+          PATH="$PWD/build/macos-ffmpeg:$PATH" SMOOTHCAST_REAL_FFMPEG=1 .packaging-venv/bin/python -m pytest -q -rs \
+            tests/test_dlna_subtitles.py tests/test_subtitle_delay_ffmpeg.py tests/test_subtitle_encoding.py \
+            tests/test_subtitle_style.py tests/test_subtitle_delay.py tests/test_audio_delay_ffmpeg.py \
+            tests/test_subtitle_pictures.py tests/test_hdr_tonemap.py tests/test_video_policy_ffmpeg.py
+          # Most Macs have no Homebrew certificates: hide them, and the app must still verify.
+          mv "$(brew --prefix)/etc" "$(brew --prefix)/etc.hidden"
+          dist/SmoothCast.app/Contents/MacOS/SmoothCastCLI --_smoothcast-trust-check
+          mv "$(brew --prefix)/etc.hidden" "$(brew --prefix)/etc"
+          .packaging-venv/bin/python scripts/ci/packaged_trust.py dist/SmoothCast.app/Contents/Resources/certifi/cacert.pem www.wikidata.org
+          .packaging-venv/bin/python scripts/ci/build_macos_dmg.py
+          test -s dist/smoothcast-darwin.tar.gz
+          test -s dist/smoothcast-darwin.tar.gz.sha256
+          cp build/macos-ffmpeg/smoothcast-macos-ffmpeg-source.tar.gz dist/
+          (cd dist && shasum -a 256 smoothcast-macos-ffmpeg-source.tar.gz > smoothcast-macos-ffmpeg-source.tar.gz.sha256)
+          test -s dist/smoothcast-macos.dmg
+          test -s dist/smoothcast-macos.dmg.sha256
+          (cd dist && shasum -a 256 -c smoothcast-darwin.tar.gz.sha256 && shasum -a 256 -c smoothcast-macos.dmg.sha256)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoothcast-macos
+          path: |
+            dist/smoothcast-darwin.tar.gz
+            dist/smoothcast-darwin.tar.gz.sha256
+            dist/smoothcast-macos.dmg
+            dist/smoothcast-macos.dmg.sha256
+            dist/smoothcast-macos-ffmpeg-source.tar.gz
+            dist/smoothcast-macos-ffmpeg-source.tar.gz.sha256
+          if-no-files-found: error
