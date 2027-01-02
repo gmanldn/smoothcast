@@ -2673,7 +2673,10 @@ class Session:
         browser_input = None
         mesh_input = _is_mesh_source(media.browser_source)
         if media.browser_source is not None:
-            if (subs_file is not None or burn_subs or embedded_subtitle_index is not None
+            # A picture track of a film on another computer arrives with the stream being read.
+            from_stream = mesh_input and subs_file is None and any(
+                t.index == embedded_subtitle_index and t.is_bitmap for t in media.subtitle_tracks)
+            if ((not from_stream and (subs_file is not None or burn_subs or embedded_subtitle_index is not None))
                     or music_autogain or (not mesh_input and (AUDIO_FILTERS.get(audio_profile) or master_filters))
                     or picture_enhancement_filters
                     or any(video_policy.load_flags())):
@@ -2800,7 +2803,7 @@ class Session:
             # setpts/atempo stream needs 2× input, otherwise the TV starves.
             "-ss", str(max(0.0, offset)), "-readrate", f"{speed:g}",
         ]
-        if browser_input is None and not _may_still_be_arriving(media.path):
+        if mesh_input or (browser_input is None and not _may_still_be_arriving(media.path)):
             # The first two segments no longer take 8 s of wall clock.
             args += ffmpeg_compat.initial_burst_args()
         if not audio_only and not copy_video:

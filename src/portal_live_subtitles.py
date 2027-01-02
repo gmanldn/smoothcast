@@ -62,7 +62,8 @@ function openers(s){
   get("liveSubtitlesOpen").hidden=!can;
   get("subtitleFileOpen").hidden=!can;
   for(const id of ["liveSubtitlesOpen","subtitleFileOpen"])get(id).disabled=sending||!can||Boolean(s.starting);
-  if(!can)say("");
+  // Clear only this row's own note: the dialog's message may be the captions answer.
+  if(!can&&get("liveSubtitlesNote").textContent)say("");
 }
 function say(text){
   const note=get("liveSubtitlesNote");note.textContent=text;note.hidden=!text;

@@ -413,8 +413,8 @@ def test_live_unified_surface_retains_all_identity_and_preview_features(assemble
 # for the very styling hook whose accidental removal we need to detect.
 _LIVE_ACTION_GROUPS = (
     # Owner order: Add to Up Next precedes the TV destination (#9406).
-    ("quickCastCard", "id", ("uploadCastNow", "openLocalNow", "homeAddToggle",
-                             "homeChooseScreen", "identifyExternal", "liveLinkGo")),
+    ("quickCastCard", "id", ("liveLinkGo", "uploadCastNow", "openLocalNow", "homeAddToggle",
+                             "homeChooseScreen", "identifyExternal")),
     ("actions np-transport", "data-action", ("previous", "play_pause", "stop", "next")),
     ("actions np-skip", "id", ("seekBackTen", "seekForwardTen")),
     ("actions np-secondary", "id", ("pictureOpen",)),

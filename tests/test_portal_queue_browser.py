@@ -1085,7 +1085,7 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                     page.mouse.move(0, 0)
                     page.evaluate(SETTLED)
                     layout = rows.evaluate_all("""els => {
-                      const toolbar = getComputedStyle(document.querySelector('#openUploadEntry'));
+                      const toolbar = getComputedStyle(document.querySelector('#linkSubmit'));  // the bright one (#10652)
                       const props = ['backgroundImage','borderTopColor','borderTopWidth',
                                      'borderTopLeftRadius','fontWeight','boxShadow'];
                       const canvas = document.createElement('canvas');
@@ -1237,56 +1237,25 @@ def test_queue_chooser_groups_and_clear_file_review_without_submitting(width, sc
                 page.locator("#loginForm button").click()
                 page.locator('nav a[href="#queuePanel"]').first.click()
                 opener = page.locator("#openUploadEntry")
-                dialog = page.locator("#queueAddDialog")
                 clear = page.locator("#clearUploadSelection")
                 expect(page.locator('#queue [data-queue-id="accepted"]')).to_be_visible()
                 expect(clear).to_be_hidden()
-                opener.click()
-                expect(dialog).to_be_visible()
-                groups = dialog.locator(".queue-add-option")
-                expect(groups).to_have_count(2)
-                for group, choice, help_id in ((groups.nth(0), "queueAddNext", "queueAddFilesHelp"),
-                                               (groups.nth(1), "openLinkAcquisition", "queueAddLinkHelp")):
-                    expect(group.locator("#" + choice)).to_be_visible()
-                    expect(group.locator("#" + help_id)).to_be_visible()
-                    assert group.evaluate("""el => {
-                      const rect=el.getBoundingClientRect(), style=getComputedStyle(el);
-                      const children=[...el.children].map(c=>c.getBoundingClientRect());
-                      return style.borderTopStyle!=='none' && rect.left>=0 && rect.right<=innerWidth+1 &&
-                        children.every(c=>c.left>=rect.left-1 && c.right<=rect.right+1) &&
-                        children[0].height>=44 && children[0].bottom<=children[1].top+1;
-                    }""")
-                assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
-                if width >= 1440:
-                    assert dialog.evaluate("""el => {
-                      const box=el.getBoundingClientRect(), groups=el.querySelectorAll('.queue-add-option');
-                      const a=groups[0].getBoundingClientRect(), b=groups[1].getBoundingClientRect();
-                      return box.width>=900 && box.height<box.width/2 &&
-                        Math.abs(a.top-b.top)<=1 && a.right<=b.left;
-                    }""")
-                page.locator("#openLinkAcquisition").click()
                 link = page.locator("#linkInput")
                 expect(link).to_be_visible()
                 assert page.locator("#linkAcquisition").evaluate("""el => {
-                  const box=el.getBoundingClientRect(), parent=el.parentElement.getBoundingClientRect();
+                  const box=el.getBoundingClientRect(), pane=getComputedStyle(el.parentElement);
+                  const room=el.parentElement.clientWidth-parseFloat(pane.paddingLeft)-parseFloat(pane.paddingRight);
                   const field=el.querySelector('#linkInput').getBoundingClientRect();
                   const submit=el.querySelector('#linkSubmit').getBoundingClientRect();
-                  return box.width>=parent.width*.94 && box.right<=innerWidth+1 &&
+                  return box.width>=room-1 && box.right<=innerWidth+1 &&
                     field.height>=44 && submit.height>=44 && el.scrollWidth<=el.clientWidth+1 &&
-                    (innerWidth>=1440 ? Math.abs(field.top-submit.top)<=1 && field.right<=submit.left :
-                      field.bottom<=submit.top+1);
+                    Math.abs(field.top+field.height/2-submit.top-submit.height/2)<=1 && field.right<=submit.left;
                 }""")
                 link.fill("https://youtu.be/abcdefghijk")
-                dismiss = page.locator("#linkDismiss")
-                expect(dismiss).to_be_visible()
-                assert dismiss.bounding_box()["height"] >= 44
-                dismiss.click()
-                expect(page.locator("#linkAcquisition")).to_be_hidden()
-                expect(opener).to_be_focused()
-                assert page.evaluate("location.hash") == "#queuePanel"
-                expect(page.locator("#openLinkAcquisition")).to_have_attribute("aria-expanded", "false")
-                opener.click()
-                page.locator("#openLinkAcquisition").click()
+                # The draft survives leaving Queue and coming back.
+                page.evaluate("location.hash = '#findPanel'")
+                expect(link).to_be_hidden()
+                page.evaluate("location.hash = '#queuePanel'")
                 expect(link).to_be_visible()
                 expect(link).to_have_value("https://youtu.be/abcdefghijk")
                 picker = page.locator("#videoFile")
@@ -1314,9 +1283,8 @@ def test_queue_chooser_groups_and_clear_file_review_without_submitting(width, sc
                 expect(clear).to_be_visible()
                 clear.click()
                 expect(clear).to_be_hidden()
-                opener.click()
                 with page.expect_file_chooser() as chosen:
-                    page.locator("#queueAddNext").click()
+                    opener.click()
                 chosen.value.set_files({"name": "new.mp4", "mimeType": "video/mp4", "buffer": b"x"})
                 expect(page.locator("#uploadSelectionSummary")).to_contain_text("new.mp4")
                 expect(page.locator("#uploadButton")).to_be_enabled()

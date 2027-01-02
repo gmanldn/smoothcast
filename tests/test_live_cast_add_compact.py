@@ -85,10 +85,12 @@ def test_phone_keeps_the_row_under_the_transport_and_pairs_the_actions():
     phone = re.search(r"@media\(max-width:760px\)\{#dashboard #homePanel #playback\{display:flex;flex-direction:column\}(.*?)\}\}\n", CSS)
     assert phone, "phone layout for Cast & add"
     rules = phone.group(1) + "}"
-    assert QUICK + ",#dashboard #homePanel #playback>#homeActions{order:1}" in rules
+    assert QUICK + ">*,#dashboard #homePanel #playback>#homeActions{order:1}" in rules
+    assert QUICK + ">#liveLinkForm{order:0;" in rules   # owner, 1 January 2027: pasting leads on phones too
     assert "#dashboard #homePanel #playback>#livePlaybackExtras{order:2}" in rules
-    assert QUICK + " .actions{grid-template-columns:repeat(2,minmax(0,1fr))}" in rules
-    assert "border-top:var(--hair)" in rules and "border-bottom:0" in rules
+    assert QUICK + "{display:contents}" in rules
+    assert QUICK + " .actions{grid-template-columns:repeat(2,minmax(0,1fr));" in rules
+    assert "border-top:var(--hair)" in rules
     assert "#dashboard #homePanel #playback>#recoverCast{align-self:flex-start}" in rules
 
 
@@ -155,7 +157,7 @@ BOXES = """() => {
     const r = e.getBoundingClientRect(); return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, h: r.height, w: r.width}; };
   const all = (sel) => [...document.querySelectorAll(sel)].map((e) => { const r = e.getBoundingClientRect();
     return {id: e.id, top: r.top, left: r.left, right: r.right, h: r.height, w: r.width,\n      overflowX: e.scrollWidth-e.clientWidth, overflowY: e.scrollHeight-e.clientHeight}; });
-  return {card: box('#quickCastCard'), heading: box('#playbackHeading'), title: box('#title'), player: box('#playback'), nav: box('#dashboard > nav a'),
+  return {card: box('#quickCastCard'), paste: box('#liveLinkForm'), row: box('#quickCastCard .actions'), preview: box('#playback .np-overview'), heading: box('#playbackHeading'), title: box('#title'), player: box('#playback'), nav: box('#dashboard > nav a'),
           transport: box('#playback .np-transport'), fine: box('#npFine'), actions: all('#quickCastCard .actions>*'),
           offer: box('#companionOffer'), offerHeading: box('#companionOffer h2'), offerCopy: box('#companionOffer p'),
           answers: all('#companionOffer .actions button'),
@@ -195,8 +197,8 @@ def test_wide_live_pane_shows_cast_and_add_in_one_row_above_the_title(browser, m
     gaps = [b["left"] - a["right"] for a, b in zip(actions, actions[1:])]
     assert min(gaps) > 0 and max(gaps) - min(gaps) <= 1
     assert all(a["overflowX"] <= 1 and a["overflowY"] <= 1 for a in actions), actions
-    # layout-limit: compact Cast & add row stays one short card (~2 text lines); 110px leaves ~10px for font metrics
-    assert card["h"] <= 110, card
+    # layout-limit: the 56px paste box (#10652), one row of actions and one hint line; 145px leaves ~10px for font metrics
+    assert card["h"] <= 145, card
     assert m["scrollWidth"] <= m["clientWidth"]
 
 
@@ -205,14 +207,15 @@ def test_phone_live_pane_keeps_transport_first_and_pairs_the_actions(browser, mo
     monkeypatch.setattr(sender_companion_files, "offer_pending", lambda root=None: True)
     m = _measure(browser, width)
     actions = m["actions"]
-    assert m["title"]["top"] < m["transport"]["top"] < m["card"]["top"]  # play/pause stays on the first screen
-    assert m["card"]["bottom"] <= m["fine"]["top"] + 1  # options and diagnostics still close the card
+    assert m["heading"]["bottom"] <= m["paste"]["top"] + 1 and m["paste"]["bottom"] <= m["preview"]["top"]  # paste first
+    assert m["title"]["top"] < m["transport"]["top"] < m["row"]["top"]  # play/pause stays on the first screen
+    assert m["row"]["bottom"] <= m["fine"]["top"] + 1  # options and diagnostics still close the card
     assert tuple(a["id"] for a in sorted(actions, key=lambda a: (round(a["top"]), a["left"]))) == ACTIONS
     assert m["heading"]["bottom"] <= actions[0]["top"] + 1  # label above the grid
     assert round(actions[0]["top"]) == round(actions[1]["top"]) < round(actions[2]["top"]) == round(actions[3]["top"])
     assert round(actions[0]["left"]) == round(actions[2]["left"]) < round(actions[1]["left"]) == round(actions[3]["left"])
     assert all(a["h"] >= 44 for a in actions)
-    assert all(a["right"] <= m["card"]["right"] + 1 for a in actions)
+    assert all(a["right"] <= m["player"]["right"] + 1 for a in actions)
     assert m["scrollWidth"] <= m["clientWidth"]
 
 
