@@ -26,6 +26,24 @@ def _follow_primary(window: object, service: object, entry: "entry_name.EntryNam
     return listener
 
 
+def _metadata_cache(window: object):
+    """The room's own durable catalogue cache; None when this process keeps none."""
+    external = getattr(getattr(window, "owner", None), "external", None)
+    path = getattr(getattr(external, "duration_cache", None), "path", None)
+    if path is None:
+        return None
+    from external_metadata_cache import MetadataCache
+    return MetadataCache(path)
+
+
+def _metadata_consent() -> bool:
+    """The owner's existing switch for catalogue look-ups also covers asking the mesh."""
+    import config_read
+    from settings import ExternalLookupSettings
+    raw = config_read.read_config(mesh_service.config_path())
+    return ExternalLookupSettings.from_config(raw if isinstance(raw, dict) else {}).title
+
+
 def start(window: object, address: str) -> None:
     """(Re)start the mesh on *address* in the background; never raises."""
     try:
@@ -62,6 +80,7 @@ def start(window: object, address: str) -> None:
             acquisition_attach=remote.attach if remote is not None else None,
             share_worker=getattr(share_node, "worker", None),
             share_attach=share_node.attach if share_node is not None else None,
+            metadata_cache=lambda: _metadata_cache(window), metadata_consent=_metadata_consent,
             background_diagnostics=getattr(getattr(remote, "server", None), "diagnostics", None))
         adapter = mesh_discovery.DiscoveryAdapter()
         config.discovery = adapter.snapshot
