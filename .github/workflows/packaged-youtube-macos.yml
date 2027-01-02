@@ -20,6 +20,8 @@ on:
       - src/frozen_runtime.py
       - src/link_*.py
       - src/media_tools.py
+  push:
+    branches: [sc/issue-10800-mac-youtube]  # temporary
   workflow_dispatch:
 permissions:
   contents: read
