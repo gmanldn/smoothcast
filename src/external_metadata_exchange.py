@@ -1,4 +1,4 @@
-"""Offline exact-identity public catalogue evidence codec; no transport or ingest.
+"""Exact-identity public catalogue evidence codec, carried by ``mesh_metadata_bridge``.
 
 Callers must independently establish permission and local sharing eligibility.
 A decoded offer is an untrusted candidate, never authority to persist a fact.
@@ -82,14 +82,15 @@ def build_offer(record, requested_identity, *, authorised, eligible_fields, now)
     provenance = record.get("provenance")
     if not all(isinstance(item, dict) for item in (stamps, ranks, provenance)):
         return None
-    fields = {}
+    # Another computer's word is not this computer's evidence: never pass it on.
+    fields, hearsay = {}, record.get("mesh_fields", {})
 
     def encode():
         return json.dumps({"version": VERSION, "identity_id": requested_identity, "fields": fields},
                           ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
     for key in TIMED_FIELDS:
-        if key not in eligible_fields:
+        if key not in eligible_fields or key in hearsay:
             continue
         stamp = stamps.get(key)
         if not _number(stamp, max(0, now - TTL), now):
