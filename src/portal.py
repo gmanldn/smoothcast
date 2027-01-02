@@ -2036,12 +2036,16 @@ class _Handler(BaseHTTPRequestHandler):
         return self._path() != "/api/login" and self._path() in LIMITED_ROUTES
 
     def _limited_refused(self) -> bool:
-        """The one check before every changing route: a limited session may only search or sign in."""
+        """The one check before every changing route: a limited session may search, sign in and play the quiz."""
         if not self.server.session_is_limited(self._cookie_token()):
             return False
         from portal_sign_ins import LIMITED_ROUTES
         if self._path() in LIMITED_ROUTES:
             return False
+        if self._path().startswith("/superquiz/") and self.command == "POST":
+            import portal_superquiz_http
+            if portal_superquiz_http.is_post(self._path()):
+                return False        # the quiz needs no room session and uses none
         self._discard_denied_body()
         self._reload_required()
         return True
@@ -3029,12 +3033,13 @@ class _Handler(BaseHTTPRequestHandler):
             participant_id = self.server.session_participant(self._cookie_token())
             if participant_id is None:
                 return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
+            before = self.server.room.label(participant_id)
             try:
                 participant = self.server.room.rename(participant_id, name)
             except portal_room.RoomError as exc:
                 return self._exception_error(exc)
-            if self.server.sign_ins is not None:
-                self.server.sign_ins.save(self.server)
+            if self.server.sign_ins is not None and participant.name != before:
+                self.server.sign_ins.renamed()
             return self._send(200, {"ok": True,
                                     "participant": participant.public(self.server.clock())})
         if handler_name == "action":

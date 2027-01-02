@@ -26,14 +26,17 @@ import time
 from typing import Callable
 
 import error_log
+from portal_room import MAX_LABEL
+import store
 
 FORMAT = 1
 SIGN_IN_SECONDS = 8 * 60 * 60       # from entering the room; a restart does not extend it
 MAX_SIGN_INS = 128
 MAX_REMOVED = 256
-MAX_BYTES = 128 * 1024
+MAX_BYTES = 256 * 1024              # a full file of the longest names is about half of this
 BEAT_SECONDS = 5 * 60
 RETRY_SECONDS = 30                  # after an ending that could not be saved
+NAME_SECONDS = 5                    # a new name is saved this much later, with any that follow
 GAP_SECONDS = 15 * 60               # not running for longer: everyone signs in again
 CLOCK_SLACK = 60                    # a small step of the computer's clock is not a gap
 # The only changing routes a limited session may use. A route added later is refused.
@@ -94,6 +97,39 @@ def _rows(value: object, most: int, fields: set[str]) -> list[dict]:
     return value
 
 
+def _name_fits(name: object) -> bool:
+    return isinstance(name, str) and 0 < len(name) <= MAX_LABEL and name.isprintable()
+
+
+def _saved_name(name: str) -> str:
+    """*name* as the file keeps it: always one that ``_name_fits``."""
+    return "".join(char for char in name if char.isprintable())[:MAX_LABEL].strip() or "Guest"
+
+
+def _sign_ins(value: object) -> "OrderedDict[str, SignIn]":
+    """The readable rows. An unreadable one signs out that person only."""
+    if not isinstance(value, list) or len(value) > MAX_SIGN_INS:
+        raise Unusable("list")
+    out: OrderedDict[str, SignIn] = OrderedDict()
+    seen = set()
+    for row in value:
+        if not isinstance(row, dict):
+            continue
+        key = row.get("key")
+        if not isinstance(key, str) or _KEY.fullmatch(key) is None:
+            continue
+        if key in seen:
+            raise Unusable("row")
+        seen.add(key)
+        if set(row) != {"key", "name", "host", "entered"} or not _name_fits(row["name"]) or type(row["host"]) is not bool:
+            continue
+        try:
+            out[key] = SignIn(row["name"], row["host"], _time(row["entered"]))
+        except Unusable:
+            continue
+    return out
+
+
 def _parse(raw: bytes) -> tuple[dict, "OrderedDict[str, SignIn]", dict[str, float]]:
     try:
         data = json.loads(raw.decode("utf-8"))
@@ -107,14 +143,7 @@ def _parse(raw: bytes) -> tuple[dict, "OrderedDict[str, SignIn]", dict[str, floa
     if pin is not None and (not isinstance(pin, str) or _PIN.fullmatch(pin) is None):
         raise Unusable("PIN")
     data["running"] = _time(data["running"])
-    sign_ins: OrderedDict[str, SignIn] = OrderedDict()
-    for row in _rows(data["sign_ins"], MAX_SIGN_INS, {"key", "name", "host", "entered"}):
-        name = row["name"]
-        if not isinstance(name, str) or not 0 < len(name) <= 40 or not name.isprintable():
-            raise Unusable("name")
-        if type(row["host"]) is not bool:
-            raise Unusable("host")
-        sign_ins[row["key"]] = SignIn(name, row["host"], _time(row["entered"]))
+    sign_ins = _sign_ins(data["sign_ins"])
     removed = {row["key"]: _time(row["until"]) for row in _rows(data["removed"], MAX_REMOVED, {"key", "until"})}
     if removed.keys() & sign_ins.keys():
         raise Unusable("removed")
@@ -136,6 +165,7 @@ class SignIns:
         self.unsaved = False        # an ended sign-in may still be in the file
         self._beat_at = monotonic()
         self._beating = threading.Event()
+        self._renamed_at: float | None = None   # a new name waits to be saved
         kept = self._load()
         # A PIN from the command line or the container wins. It is a change of PIN like any other.
         self.pin = chosen_pin or (kept if self.pin_required else None) or new_pin()
@@ -154,6 +184,9 @@ class SignIns:
                           "Everyone signs in again.")
             self._delete()
             return None
+        if len(sign_ins) < len(data["sign_ins"]):
+            error_log.log(f"{len(data['sign_ins']) - len(sign_ins)} saved sign-in(s) of this room could not be read. "
+                          "Those people sign in again.")
         now, running = self._wall(), data["running"]
         self.removed = {key: min(until, now + SIGN_IN_SECONDS) for key, until in removed.items() if until > now}
         # Rooms with and without a PIN never take over each other's sign-ins.
@@ -172,6 +205,7 @@ class SignIns:
             pass
         except OSError:
             return False
+        store._fsync_dir(self.path.parent)      # so that it stays deleted after a power cut
         return True
 
     def _current(self, server, without: frozenset[str]) -> "OrderedDict[str, SignIn]":
@@ -202,6 +236,7 @@ class SignIns:
         from cache_privacy import write_private_json_atomic
         ending = bool(without or exchanged or pin)
         with self.lock:
+            self._renamed_at = None     # names are read below, so this write includes any that waited
             now = self._wall()
             people = self._current(server, frozenset(without))
             for old, new in (exchanged or {}).items():
@@ -210,7 +245,7 @@ class SignIns:
                     people[new] = one
             document = {
                 "format": FORMAT, "pin": (pin or self.pin) if self.pin_required else None, "running": now,
-                "sign_ins": [{"key": key, "name": one.name, "host": one.is_host, "entered": one.entered}
+                "sign_ins": [{"key": key, "name": _saved_name(one.name), "host": one.is_host, "entered": one.entered}
                              for key, one in people.items()],
                 "removed": [{"key": key, "until": until} for key, until in self.removed.items()
                             if key not in people],
@@ -218,6 +253,7 @@ class SignIns:
             self._beat_at = self._monotonic()
             try:
                 write_private_json_atomic(self.path, document)
+                store._fsync_dir(self.path.parent)
             except (OSError, ValueError) as exc:
                 if ending or self.unsaved:
                     self.unsaved = not self._delete()
@@ -227,10 +263,17 @@ class SignIns:
             self.unsaved = False
             return True
 
+    def renamed(self) -> None:
+        """Someone has a new name: the regular poll saves it soon, one write for all that come together."""
+        if self._renamed_at is None:
+            self._renamed_at = self._monotonic()
+
     def save_soon(self, server) -> None:
-        """Refresh "last running" from the server's regular poll, off its thread."""
-        wait = RETRY_SECONDS if self.unsaved else BEAT_SECONDS
-        if self._monotonic() - self._beat_at < wait or self._beating.is_set():
+        """Refresh "last running" and save new names from the server's regular poll, off its thread."""
+        now, renamed = self._monotonic(), self._renamed_at
+        due = (now - self._beat_at >= (RETRY_SECONDS if self.unsaved else BEAT_SECONDS)
+               or renamed is not None and now - renamed >= NAME_SECONDS)
+        if not due or self._beating.is_set():
             return
         import task_runtime
         self._beating.set()
