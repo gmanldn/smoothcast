@@ -562,6 +562,7 @@ py-modules = [
     "portal_film_subtitles",
     "portal_find_hold_js",
     "portal_find_online_js",
+    "portal_find_sections_js",
     "portal_find_sources_js",
     "portal_find_suggest",
     "portal_find_suggest_js",
