@@ -15,3 +15,15 @@ Next: API route contracts, backend parity, test-tier assignment.
 
 - `tests/test_category_routes.py`: members from `portal_routing.ROUTES`. Public routes, CSRF-exempt mutators and schema debt are allowlisted or ratcheted.
 - Colour: every `var(--x)` must be defined; hard-coded hex colours are a ratchet (`HEX_COLOUR_BASELINE`).
+
+- Live primary entry actions (#10652, owner correction 2 January 2027): discover the
+  entry rail members from served markup, require the common `data-entry-action`
+  role, reject pane-local palette overrides, and keep the paste input and Add
+  at a 44px minimum height. Ring1: `tests/test_category_consistency.py`.
+  Ring2: `tests/test_live_link_box.py`, computed light/dark paint, enabled and
+  disabled controls, hover/focus, 320/390/1280px viewport geometry and no overflow.
+  A change in layout, order or emphasis does not authorise reclassifying a
+  primary control or rewriting an independent category expectation to match
+  the new CSS. Keep the old contract unless the owner expressly changes it;
+  document the specific exception and test it separately. Do not use selector
+  specificity escalation to defeat shared palette or accessibility state rules.
