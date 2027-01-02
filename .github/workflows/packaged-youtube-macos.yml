@@ -92,7 +92,7 @@ jobs:
           python scripts/ci/packaged_youtube_macos.py --app app/SmoothCast.app --report youtube-macos.json
       - name: Cast a film, and one with subtitles
         if: always()
-        run: python scripts/ci/packaged_cast.py --cast-only dist/smoothcast-darwin.tar.gz
+        run: python scripts/ci/packaged_cast.py --cast-only --subtitles dist/smoothcast-darwin.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
