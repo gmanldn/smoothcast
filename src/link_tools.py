@@ -30,6 +30,8 @@ import store
 LIST = Path(__file__).resolve().parent.parent / "scripts" / "link_tools.json"
 SOURCE = "https://raw.githubusercontent.com/gmanldn/smoothcast/{commit}/{machine}/{name}.xz"
 OWN = ("aria2c", "slirp4netns", "bwrap")
+# Ours comes first here, and the system's is used only where ours cannot be fetched.
+OURS_FIRST = ("slirp4netns",)
 PACKAGES = {"aria2c": "aria2", "bwrap": "bubblewrap", "unshare": "util-linux", "slirp4netns": "slirp4netns",
             "nft": "nftables", "ip": "iproute2"}
 # Debian keeps nft here, outside a desktop user's and a user service's PATH.
@@ -40,6 +42,7 @@ FETCH_SECONDS = 600.0
 _CHUNK = 64 * 1024
 _checked: dict[str, tuple] = {}  # path -> the file facts under which its SHA-256 was right
 _fetching = threading.Lock()
+_not_fetched: set[str] = set()  # ours was asked for since the start and did not come
 
 
 class FetchError(RuntimeError):
@@ -109,8 +112,8 @@ def own(name: str) -> str | None:
 
 
 def find(name: str) -> str | None:
-    """The system's program first, so the distribution's security fixes count."""
-    return system(name) or own(name)
+    """The system's program first, so the distribution's security fixes count; but see ``OURS_FIRST``."""
+    return (own(name) or system(name)) if name in OURS_FIRST else (system(name) or own(name))
 
 
 def offered(name: str) -> bool:
@@ -123,6 +126,16 @@ def to_fetch(names=OWN) -> list[str]:
     return [name for name in names if not find(name) and offered(name)]
 
 
+def to_prefer() -> list[str]:
+    """Programs for which the system's copy would do, but ours comes first and is not here."""
+    return [name for name in OURS_FIRST if offered(name) and not own(name) and system(name)]
+
+
+def awaited() -> bool:
+    """Whether a new worker should wait for our copy rather than start with the system's."""
+    return any(name not in _not_fetched for name in to_prefer())
+
+
 def missing(names=tuple(PACKAGES)) -> list[str]:
     """Programs that neither the system nor our own copies can bring."""
     return [name for name in names if not find(name) and not offered(name)]
@@ -132,7 +145,7 @@ def own_words(*names: str) -> list[str]:
     """How the launcher is told about our copies; empty where the system has its own."""
     words = []
     for name in names:
-        path = None if system(name) else own(name)
+        path = own(name) if name in OURS_FIRST or not system(name) else None
         if path:
             words += ["--own", f"{name}={_row(name)['sha256']}={path}"]
     return words
@@ -215,6 +228,21 @@ def fetch(name: str, *, cancelled: Callable[[], bool] = lambda: False, opener=_o
 def fetch_missing(names=OWN, cancelled: Callable[[], bool] = lambda: False) -> None:
     for name in to_fetch(names):
         fetch(name, cancelled=cancelled)
+    if set(names) & set(OURS_FIRST):
+        fetch_preferred(cancelled)
+
+
+def fetch_preferred(cancelled: Callable[[], bool] = lambda: False) -> bool:
+    """Bring ours where it comes first. False when the system's copy has to do for now."""
+    for name in to_prefer():
+        try:
+            fetch(name, cancelled=cancelled)
+        except FetchError as exc:
+            if not cancelled():
+                _not_fetched.add(name)
+                error_log.log(f"The system's {name} is used for now: {exc}", code="cast.backend_failure")
+            return False
+    return True
 
 
 def prune() -> None:

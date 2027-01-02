@@ -1522,6 +1522,9 @@ class _Handler(BaseHTTPRequestHandler):
             }
             # Only an owner's own launcher can work where none is bundled.
             state["link_worker_unsupported"] = "" if provider.launcher else link_provision.unsupported_platform()
+            # The Windows package's launcher is for YouTube only.
+            state["link_magnet_unsupported"] = ("" if provider.launcher and provider.launcher != link_provision.packaged_launcher()
+                                                else link_provision.magnets_unsupported())
             # What Ubuntu's AppArmor setting rules out: "", "downloads" or "all".
             state["link_worker_blocked"] = link_ubuntu_limit.namespace_block()
             # "", "preparing", "ready" or "failed": only the word, the reason is for the host's Settings.
@@ -1619,7 +1622,8 @@ class _Handler(BaseHTTPRequestHandler):
         session_token = self._cookie_token()
         participant_id = self.server.session_participant(session_token)
         if participant_id is None:
-            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
+            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
+                               pane_builds=portal_pane_builds.pane_builds())
         if not self.server.acquire_event_stream(participant_id):
             return self._send(429, {"ok": False, "error": "Too many room streams are open. Close one and retry.",
                                     "code": "room.rate_limited"}, extra_headers={"Retry-After": "5"})
@@ -1690,9 +1694,9 @@ class _Handler(BaseHTTPRequestHandler):
                     # A new published revision wakes this stream at once (#4000).
                     wait(version, EVENT_POLL_SECONDS)
                     if server.stopping.is_set():
-                        return
+                        return self._say_restarting()
                 elif server.stopping.wait(EVENT_POLL_SECONDS):
-                    return
+                    return self._say_restarting()
                 if server.session_participant(self._cookie_token()) is None or self._client_gone():
                     return
                 now = clock()
@@ -1706,7 +1710,7 @@ class _Handler(BaseHTTPRequestHandler):
                     gap = EVENT_MIN_FRAME_SECONDS - (now - last_state)
                     if gap > 0:
                         if server.stopping.wait(gap):
-                            return
+                            return self._say_restarting()
                         version = self._status_version()
                         current = self._event_key()
                     try:
@@ -1720,6 +1724,16 @@ class _Handler(BaseHTTPRequestHandler):
                     last_write = now
         except (OSError, ValueError):
             pass
+
+    def _say_restarting(self) -> None:
+        """Last words of a room stream when an update restarts the service (#8352).
+
+        The page polls the update state every 5 s and the service is gone within one, so
+        without this it cannot tell an update from a fault. A plain stop says nothing."""
+        runner = self.server.update_runner
+        if runner is not None and runner.snapshot().get("state") == "restarting":
+            self.wfile.write(b'event: restarting\ndata: {"state":"restarting"}\n\n')
+            self.wfile.flush()
 
     def _search_stream(self) -> None:
         """Server-sent events: cached results at once, late origins as they answer."""
@@ -1913,7 +1927,8 @@ class _Handler(BaseHTTPRequestHandler):
         if csrf:
             self._error(403, guest_messages.SESSION_ENDED)
         else:
-            self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
+            self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
+                        pane_builds=portal_pane_builds.pane_builds())
 
     def _throttle(self, route_class: str, *, body_read: bool = False) -> bool:
         """Bound authenticated traffic; internal desktop callbacks bypass HTTP."""
@@ -1990,6 +2005,7 @@ class _Handler(BaseHTTPRequestHandler):
         if resumed is None:
             # The stream epoch is new per server run, so a tab can tell a restart from an expiry (#2279).
             return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
+                               pane_builds=portal_pane_builds.pane_builds(),  # first answer after a restart (#8352)
                                stream_epoch=self.server.room_events.epoch,
                                revoked=self.server.was_revoked(self._cookie_token()))
         if self._throttle("read"):
@@ -2002,6 +2018,7 @@ class _Handler(BaseHTTPRequestHandler):
                      "can_rename": self.server.session_is_host(self._cookie_token())},
             "local_host": self.server.is_host_client(self.client_address[0]),
             "build": page_build(), "client_schema": CLIENT_SCHEMA,
+            "pane_builds": portal_pane_builds.pane_builds(),
             "stream_epoch": self.server.room_events.epoch,
         })
 
@@ -2013,7 +2030,8 @@ class _Handler(BaseHTTPRequestHandler):
         session_token = self._cookie_token()
         participant_id = self.server.session_participant(session_token)
         if participant_id is None:
-            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
+            return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
+                               pane_builds=portal_pane_builds.pane_builds())
         self.server.note_page()
         try:
             payload = self._room_payload(
@@ -3360,10 +3378,15 @@ __SC_PAGE_CSS__
   // so the splash, meters and playhead are calm even when the OS does not ask.
   // Guarded: storage can throw (private mode) and the attribute is optional.
   try{if(root.setAttribute&&localStorage.getItem("sc_reduce_motion")==="1")root.setAttribute("data-sc-reduce-motion","1")}catch(_){}
-  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,revealTimer=null,updateAt=0,routed=false,quiet=false;
-  const UPDATE_SPLASH_GRACE_MS=350;
+  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,revealTimer=null,updateAt=0,routed=false,quiet=false,samePane=false;
+  const UPDATE_SPLASH_GRACE_MS=350,SAME_PANE_GRACE_MS=10000;
   // #6927: a silent build roll keeps the splash hidden; a slow load still shows it.
-  try{quiet=sessionStorage.getItem("sc_silent_roll")==="1";sessionStorage.removeItem("sc_silent_roll")}catch(_){}
+  try{quiet=sessionStorage.getItem("sc_silent_roll")==="1";sessionStorage.removeItem("sc_silent_roll");
+    // #8352: the pane on screen did not change, so its header stays and nothing covers the room.
+    const at=/^at:(\d+)$/.exec(sessionStorage.getItem("sc_same_pane")||"");sessionStorage.removeItem("sc_same_pane");
+    samePane=quiet&&!!at&&Math.abs(Date.now()-at[1])<30000}catch(_){}
+  if(samePane)root.classList.add("sc-same-pane");
+  const endQuiet=()=>{quiet=false;root.classList.remove("sc-same-pane")};
   const node=id=>document.getElementById(id);
   const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer);clearTimeout(tickTimer);clearTimeout(revealTimer);tickTimer=null;updateAt=0};
   function paint(){
@@ -3384,11 +3407,13 @@ __SC_PAGE_CSS__
     // A live room or an explicit sign-in must not be covered by background work.
     if(routed&&(node("dashboard")?.hidden===false||node("login")?.hidden===false))return;
     pending=true;clear();root.classList.add("sc-boot");paint();
-    if(quiet)revealTimer=setTimeout(()=>{
+    const reveal=()=>{
       if(!pending)return;
-      quiet=false;
+      endQuiet();
       const splash=node("scBoot");if(splash)splash.hidden=false;
-    },UPDATE_SPLASH_GRACE_MS);
+    };
+    if(quiet&&samePane)revealTimer=setTimeout(reveal,SAME_PANE_GRACE_MS);
+    else if(quiet)revealTimer=setTimeout(()=>{reveal()},UPDATE_SPLASH_GRACE_MS);
     noticeTimer=setTimeout(()=>{
       if(!pending||tickTimer)return;
       const hint=node("scBootHint");
@@ -3396,7 +3421,7 @@ __SC_PAGE_CSS__
     },3000);
     recoveryTimer=setTimeout(()=>{
       if(!pending)return;
-      quiet=false;
+      endQuiet();
       const hint=node("scBootHint"),retry=node("scBootRetry"),state=node("scBootState"),splash=node("scBoot");
       if(splash){splash.hidden=false;splash.classList.add("sc-boot-late")}
       if(!tickTimer){
@@ -3423,7 +3448,7 @@ __SC_PAGE_CSS__
   };
   window.scBootReady=()=>{
     if(!pending)return;
-    pending=false;quiet=false;clear();
+    pending=false;endQuiet();clear();
     // Select the correct pane and restore its scroll before revealing the room.
     if(!routed){
       routed=true;
@@ -3632,18 +3657,20 @@ __SC_ROOM_GLANCE__
 <form id="findForm" role="search" aria-label="Search shared libraries">
 <label for="findInput" class="sr-only">Search films, shows, music, books and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="find-icon" aria-label="Clear search and filters" title="Clear (Esc)" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><button type="submit" id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button></div>
 </form>
-<div class="find-pills"><div id="findSourcePills" role="group" aria-label="Online sources"><button id="magnetSearch" type="button" class="tiny secondary" aria-describedby="magnetAvailability" aria-pressed="true">Magnet</button><button id="youtubeSearch" type="button" class="tiny secondary" aria-describedby="youtubeAvailability" aria-pressed="true">YouTube</button></div><div id="findChips" role="group" aria-label="Filter search results"><button type="button" class="tiny secondary" data-kind="film" aria-pressed="false">Films</button><button type="button" class="tiny secondary" data-kind="show" aria-pressed="false">Shows</button><button type="button" class="tiny secondary" data-kind="music" aria-pressed="false">Music</button><button type="button" class="tiny secondary" data-kind="book" aria-pressed="false" title="Books known from the online catalogue. They cannot be opened or played here.">Books</button><button type="button" class="tiny secondary" data-kind="audiobook" aria-pressed="false" title="Audiobooks known from the online catalogue. They cannot be played here.">Audiobooks</button><button type="button" class="tiny secondary" data-kind="video" aria-pressed="false">Videos</button><button type="button" class="tiny secondary" data-available="1" aria-pressed="false">Available now</button></div><button id="findInfo" type="button" class="find-icon" aria-label="Online sources and what SmartFind sends" aria-expanded="false" aria-controls="findInfoPop"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button><div id="findInfoPop" class="find-popover" hidden><fieldset id="findSourceChoices"><legend>SmartFind also searches</legend><label for="findUseMagnet"><input id="findUseMagnet" type="checkbox" checked> Magnet catalogues</label><label for="findUseYoutube"><input id="findUseYoutube" type="checkbox" checked> YouTube</label></fieldset><p id="smartFindHint" class="field-hint">SmartFind searches shared libraries, configured torrent catalogues and YouTube in parallel. Find does the same by itself when you stop typing for a second, unless automatic search is switched off for this room. These searches send your words to those providers. Links, and filters such as artist:name, are not sent. Suggestions may send 3 or more typed characters to Wikidata while online title lookup is on.</p></div></div>
-<p id="magnetAvailability" class="field-hint" hidden>Checking magnet search availability…</p><p id="youtubeAvailability" class="field-hint" hidden>Checking YouTube search availability…</p>
+<div class="find-pills"><div id="findSourcePills" role="group" aria-label="Online sources"><button id="magnetSearch" type="button" class="tiny secondary" aria-describedby="magnetAvailability" aria-pressed="true">Magnet</button><button id="youtubeSearch" type="button" class="tiny secondary" aria-describedby="youtubeAvailability" aria-pressed="true">YouTube</button></div><div id="findChips" role="group" aria-label="Filter search results"><button type="button" class="tiny secondary" data-kind="film" aria-pressed="false">Films</button><button type="button" class="tiny secondary" data-kind="show" aria-pressed="false">Shows</button><button type="button" class="tiny secondary" data-kind="music" aria-pressed="false">Music</button><button type="button" class="tiny secondary" data-kind="book" aria-pressed="false" title="Books known from the online catalogue. They cannot be opened or played here.">Books</button><button type="button" class="tiny secondary" data-kind="audiobook" aria-pressed="false" title="Audiobooks known from the online catalogue. They cannot be played here.">Audiobooks</button><button type="button" class="tiny secondary" data-kind="video" aria-pressed="false">Videos</button><button type="button" class="tiny secondary" data-available="1" aria-pressed="false">Available now</button></div><button id="findMoreKinds" type="button" class="tiny secondary" aria-expanded="false" aria-controls="findChips">More filters</button><button id="findInfo" type="button" class="find-icon" aria-label="Online sources and what SmartFind sends" aria-expanded="false" aria-controls="findInfoPop"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button><div id="findInfoPop" class="find-popover" hidden><fieldset id="findSourceChoices"><legend>SmartFind also searches</legend><label for="findUseMagnet"><input id="findUseMagnet" type="checkbox" checked> Magnet catalogues</label><label for="findUseYoutube"><input id="findUseYoutube" type="checkbox" checked> YouTube</label></fieldset><p id="smartFindHint" class="field-hint">SmartFind searches shared libraries, configured torrent catalogues and YouTube in parallel. Find does the same by itself when you stop typing for a second, unless automatic search is switched off for this room. These searches send your words to those providers. Links, and filters such as artist:name, are not sent. Suggestions may send 3 or more typed characters to Wikidata while online title lookup is on.</p><p id="magnetAvailability" class="field-hint" hidden>Checking magnet search availability…</p><p id="youtubeAvailability" class="field-hint" hidden>Checking YouTube search availability…</p></div></div>
 </div>
 <p id="findOnlineStatus" role="status" aria-live="polite" hidden></p>
-<div class="find-results-head"><h3>Shared library results</h3><button id="findReset" class="tiny secondary" type="button" hidden>Reset filters</button></div>
+<p id="findDownloadNote" class="field-hint" hidden><span id="findDownloadText"></span> <button id="findDownloadWhy" type="button" class="tiny secondary">Why?</button></p>
+<div class="find-results-head"><h3>In your shared libraries</h3><button id="findReset" class="tiny secondary" type="button" hidden>Reset filters</button></div>
 <p id="findStatus" class="muted" role="status" aria-live="polite"></p><div id="findEmpty"><div class="quick-links"><a href="#libraries" id="findBrowse" data-entry-action="true">Browse shared libraries</a><a href="#uploadCard" data-entry-action="true">Add your own files</a><a href="#linkAcquisition" data-entry-action="true">Paste a video link</a><button id="findPlaylistOpen" type="button" data-entry-action="true" title="Why use it: play an M3U, PLS or XSPF playlist you already have. Its entries are matched by file name to the shared library; nothing is uploaded or downloaded.">Open a playlist file</button><input id="findPlaylistFile" type="file" accept=".m3u,.m3u8,.pls,.xspf" hidden tabindex="-1" aria-hidden="true"></div><section id="findRecent" aria-labelledby="findRecentHead" hidden><h3 id="findRecentHead">Recently added</h3><ul id="findRecentList" class="find-list" aria-labelledby="findRecentHead"></ul></section></div><div id="findResults" aria-label="House search results"></div>
-<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite"></p><p id="magnetLiveSummary" class="field-hint"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
-<section id="youtubeResultsPanel" aria-labelledby="youtubeResultsHeading" hidden><h3 id="youtubeResultsHeading">YouTube results</h3>
+<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet videos</h3><p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite"></p><p id="magnetLiveSummary" class="field-hint"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
+<section id="youtubeResultsPanel" aria-labelledby="youtubeResultsHeading" hidden><h3 id="youtubeResultsHeading">YouTube</h3>
 <p id="youtubeSearchStatus" role="status" aria-live="polite"></p>
 <ul id="youtubeResults" class="find-list" aria-label="YouTube videos"></ul>
 <button id="youtubeMore" type="button" class="secondary" hidden>More YouTube results</button>
 <p id="youtubeEnd" class="field-hint" hidden></p></section>
+<section id="findMusicPanel" aria-labelledby="findMusicHeading" hidden><h3 id="findMusicHeading" class="sr-only">Music</h3><ul id="findMusicResults" class="find-list find-rows" aria-label="Music downloads"></ul><div id="findMusicTitles" class="find-titles"></div><p id="findMusicNone" class="muted" hidden>No music found online.</p></section>
+<section id="findBooksPanel" aria-labelledby="findBooksHeading" hidden><h3 id="findBooksHeading" class="sr-only">Books</h3><ul id="findBooksResults" class="find-list find-rows" aria-label="Book downloads"></ul><div id="findBooksTitles" class="find-titles"></div><p id="findBooksNone" class="muted" hidden>No books found online.</p></section>
 <section id="findOnlineOffers" aria-label="Online viewing availability"><p id="findOnlineSummary" class="field-hint"></p><div id="findOnlineWatch" class="find-watch" role="group" aria-label="Where to watch"></div></section>
 <!--SC_FIND_LISTS--><details id="libraries" class="help"><summary>Browse libraries on the network</summary><button id="libRefresh" type="button" class="tiny secondary">Refresh shared libraries</button><p id="libStatus" class="field-hint" role="status" aria-live="polite"></p><div id="libBody" class="muted">Loading libraries...</div></details>
 <details class="help"><summary>How search and availability work</summary><div class="help-body"><p>Search finds films and music on the SmoothCast computers in your home. <strong>Available now</strong> limits results to items that can currently be reached; a computer that is switched off may come back later.</p><p><strong>Books</strong> and <strong>Audiobooks</strong> show titles known from an online catalogue, with a link to their page there. Shared libraries do not list books, and SmoothCast cannot open or play these titles.</p><p>Use a house result to add it to Up Next, or select <strong>YouTube</strong> to search YouTube at once. Find also searches online when you stop typing for a second, unless automatic search is switched off for this room; SmartFind does not wait. YouTube results are downloaded and checked before they enter Up Next. If you have a file on your own device, use <a href="#uploadCard">Add files in Queue</a> instead.</p></div></details>

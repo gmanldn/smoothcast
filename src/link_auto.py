@@ -116,6 +116,7 @@ class Keeper:
         self._busy, self._prepare, self._cancelled = busy, prepare, cancelled
         self._failures, self._next = 0, 0.0
         self._tried: tuple = ()
+        self._refusals, self._ask_again = 0, 0.0
 
     @staticmethod
     def _ready(provider) -> bool:
@@ -129,6 +130,18 @@ class Keeper:
         self._tried, self._next = files, time.monotonic() + gap
         return min(gap, LOOK_AGAIN)
 
+    def _moved(self) -> bool:
+        """Bring our own slirp4netns for a worker that runs with the system's. A new download stops this."""
+        if not link_tools.to_prefer() or self._busy() or time.monotonic() < self._ask_again:
+            return False
+        if link_tools.fetch_preferred(lambda: self._cancelled() or self._busy()):
+            self._refusals = 0
+            return True
+        if not self._busy():
+            self._refusals += 1
+            self._ask_again = time.monotonic() + GAPS[min(self._refusals, len(GAPS)) - 1]
+        return False
+
     def step(self) -> float:
         room = self._room()
         if not wanted(getattr(room, "kinds", ())):
@@ -141,7 +154,9 @@ class Keeper:
             self._failures, self._tried = 0, ()
             say("ready")
             link_tools.prune()
-            return LOOK_AGAIN
+            if not self._moved():
+                return BUSY if link_tools.to_prefer() and self._busy() else LOOK_AGAIN
+            provider = self._fresh()  # the launcher names our copy now, and has to pass the attack test with it
         if self._busy():
             return BUSY  # a download still uses the launcher that is there
         left = self._next - time.monotonic()
@@ -169,7 +184,7 @@ class Keeper:
 
     def run(self, scope: task_runtime.Scope) -> None:
         # The room's own start tries first when every program is there already.
-        delay = 1.0 if link_tools.to_fetch() else BUSY
+        delay = 1.0 if link_tools.to_fetch() or link_tools.to_prefer() else BUSY
         while not scope.wait(delay):
             try:
                 delay = self.step()

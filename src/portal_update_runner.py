@@ -122,6 +122,9 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                 return PersistentStageRunner(
                     runner, lambda: auto_update.setting_enabled(install_root),
                     bounce=lambda tip: auto_update.claim_service_bounce(install_root, stage_root, tip),
+                    bounce_asked=lambda tip: auto_update.claim_service_bounce(
+                        install_root, stage_root, tip, asked=True),
+                    grouped=lambda tip: auto_update.automatic_install_waits(install_root, stage_root, tip),
                     release_bounce=lambda tip: auto_update.release_unused_service_bounce(stage_root, tip),
                     prepare=lambda tip: auto_update.prepare_service_candidate(install_root, stage_root, tip),
                     baseline=lambda: auto_update.selected_revision(install_root),

@@ -69,6 +69,7 @@ def computer(monkeypatch, tmp_path):
     monkeypatch.setattr(link_tools, "fetch_missing", made.fetch)
     monkeypatch.setattr(link_tools, "missing", lambda: made.missing)
     monkeypatch.setattr(link_tools, "prune", lambda: made.calls.append("prune"))
+    monkeypatch.setattr(link_tools, "to_prefer", lambda: [], raising=False)
     return made
 
 
@@ -189,6 +190,15 @@ def test_a_start_keeps_search_and_youtube_when_downloads_cannot_work_yet(compute
     computer.absent = []
     assert start() == (True, [False, True, False])
     assert link_auto.status()["state"] == "failed"
+
+
+def test_a_start_waits_for_our_slirp4netns_unless_a_worker_runs_with_the_systems(computer, start, monkeypatch):
+    computer.absent, computer.passes = [], True
+    monkeypatch.setattr(link_tools, "awaited", lambda: True, raising=False)
+    monkeypatch.setattr(link_setup.link_provision, "is_peer_launcher", lambda _launcher: False)
+    assert start() == (True, [False])  # search and YouTube work meanwhile
+    monkeypatch.setattr(link_setup.link_provision, "is_peer_launcher", lambda _launcher: True)
+    assert start() == (True, [False, True])
 
 
 def test_no_message_shows_where_the_host_keeps_files(computer, monkeypatch):

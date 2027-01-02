@@ -17,6 +17,7 @@ import stat
 import sys
 
 import frozen_runtime
+from frozen_runtime import magnets_unsupported, packaged_launcher, unsupported_platform
 import link_tools
 import link_ubuntu_limit
 import store
@@ -47,7 +48,8 @@ _ADMIN_DIRS = link_tools.ADMIN_DIRS
 
 
 def _peer_tool(name: str) -> str | None:
-    return shutil.which(name) or link_tools.in_folders(name, _ADMIN_DIRS) or link_tools.own(name)
+    ours = link_tools.own(name) if name in link_tools.OURS_FIRST else None
+    return ours or shutil.which(name) or link_tools.in_folders(name, _ADMIN_DIRS) or link_tools.own(name)
 
 
 def interpreter() -> str:
@@ -69,15 +71,6 @@ def interpreter() -> str:
     except (OSError, RuntimeError):
         return ""
     return str(real) if trusted else ""
-
-
-def unsupported_platform() -> str:
-    """Name of a system with no bundled launcher at all, or empty on Linux."""
-    if sys.platform.startswith("linux"):
-        return ""
-    if sys.platform.startswith(("win", "cygwin")):
-        return "Windows"
-    return "macOS" if sys.platform == "darwin" else "this system"
 
 
 def wrapper_path() -> Path:
@@ -166,6 +159,8 @@ def default_launcher() -> str:
     Reads files only. Callers that promise to run nothing else, such as
     ``--link-check --tools-only``, reach this; setup is what tests the system.
     """
+    if program := packaged_launcher():
+        return program
     path = wrapper_path()
     peer = _peer_selected(path)
     if _missing_part(peer=peer):
@@ -189,9 +184,11 @@ def unsupported_reason(*, peer=False) -> str:
 
 def _missing_part(*, peer=False, block="", lacks=lambda tool: not _peer_tool(tool)) -> str:
     """The first thing this computer lacks, from file facts alone."""
-    platform = unsupported_platform()
+    platform = magnets_unsupported() if peer else unsupported_platform()
     if platform:
         return f"magnet search and downloads are not available in SmoothCast for {platform} yet"
+    if packaged_launcher():
+        return ""
     python = interpreter()
     if peer:
         if link_tools.user_id() == 0:
@@ -229,6 +226,8 @@ def install(*, peer=None) -> tuple[bool, str]:
     reason = unsupported_reason(peer=peer)
     if reason:
         return False, reason
+    if program := packaged_launcher():
+        return frozen_runtime.prepare_launcher(program)
     try:
         # Preserve the qualification receipt across unchanged room restarts.
         body = _wrapper_body(peer=peer)

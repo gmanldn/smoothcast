@@ -9,7 +9,12 @@ const PAGE_BUILD="__SC_BUILD__",PAGE_PANES=__SC_PANES__,CLIENT_SCHEMA=Number("__
 const SHORTCUTS=typeof __SC_SHORTCUTS__==="undefined"?[]:__SC_SHORTCUTS__,shortcutMap=new Map(SHORTCUTS.map(entry=>[entry.key,entry]));
 let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
+  const refusal=arguments[0],path=arguments[1];
+  if(path&&typeof noteLostPress==="function")noteLostPress(path); // first: the page's own request may have been refused a moment earlier
   if(stalePage)return;
+  // #8352: a refused request can be the first news of an update. It names the changed panes too.
+  // Something unsent holds the refresh back, and then the person is told so below.
+  if(refusal&&typeof paneUnchanged==="function"&&paneUnchanged(refusal)&&!reloadBlocked()){rollSilently();return}
   stalePage=true;
   const queueEntry=document.getElementById("openUploadEntry");
   if(queueEntry)queueEntry.disabled=true;
@@ -40,10 +45,15 @@ function retainedLocalFile(){
 function localWatching(){return !!window.scLocalPreview?.active?.()||retainedLocalFile()}
 function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
 function reloadWithGrace(){
+  const samePane=arguments[0]===true;
   window.scSaveDrafts?.(true);
   // Keep the current document visible until navigation actually starts.
   // The new document masks only a genuinely slow readiness wait.
-  try{sessionStorage.setItem("sc_silent_roll","1")}catch(_){}
+  // A refresh that was held up must not lend its "same pane" to a later one: it is dated, and removed here.
+  try{
+    if(samePane)sessionStorage.setItem("sc_same_pane","at:"+Date.now());else sessionStorage.removeItem?.("sc_same_pane");
+    sessionStorage.setItem("sc_silent_roll","1");
+  }catch(_){}
   location.reload();
 }
 function flipForward(){
@@ -58,6 +68,7 @@ window.scRequestPageReload=()=>{
 };
 document.getElementById("reloadNow")?.addEventListener("click",window.scRequestPageReload);
 @@PANE_FINGERPRINT_JS@@
+@@REFRESH_CARRY_JS@@
 let silentRoll=false;
 function rollSilently(){
   if(silentRoll||stalePage)return;silentRoll=true;
@@ -67,7 +78,7 @@ function rollSilently(){
     if(stalePage)return true;
     if(reloadBlocked())return false;
     rolled=true;
-    reloadWithGrace();return true;
+    reloadWithGrace(true);return true;
   };
   if(!tryRoll()){
     const watch=setInterval(()=>{if(tryRoll())clearInterval(watch)},1000);
@@ -134,6 +145,8 @@ async function post(path,body,repeat=false,signal=null){
   // A missing action response must not indefinitely block every room control.
   const joining=path==="/api/login";
   const updating=path==="/api/update";
+  // Asked now: once a refresh has begun, the browser no longer counts the press that came before it (#8352).
+  const pressed=typeof navigator==="undefined"||navigator.userActivation?.isActive!==false;
   const updateSession=updating?csrf:null;
   // Every acquisition mutation, including future action subroutes, must settle.
   const acquisition=path==="/api/link-jobs"||path.startsWith("/api/link-jobs/");
@@ -143,7 +156,7 @@ async function post(path,body,repeat=false,signal=null){
     const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller||signal?{signal:(controller||{signal}).signal}:{})});
     const d=await r.json();
     if(updating&&(updateSession!==csrf||stalePage))throw Error("Update response belongs to an earlier room session. Check current update status.");
-    if(d.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice();throw Error(d.error||STALE_PAGE_COPY)}
+    if(d.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice(d,pressed&&path);throw Error(d.error||STALE_PAGE_COPY)}
     if(r.status===429){const retryAfter=retryAfterSeconds(r);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error((path==="/api/action"?"Too many controls at once. ":"Too many requests at once. ")+waitCopy(retryAfter)),{status:429,retryAfter})}
     // Never replay an action here: recover the room and let the person decide to repeat it.
     // A dead session refuses a change with 403 (and some routes with 401).
@@ -182,7 +195,7 @@ async function postMagnetStream(body,signal,onSource,repeat=false){
   if(!response.ok){
     let data={};
     try{data=await response.json()}catch(_){}
-    if(data.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice();throw Error(STALE_PAGE_COPY)}
+    if(data.code==="client_reload_required"){if(repeat)throw Error(REPEAT_STALE_COPY);showUpdateNotice(data);throw Error(STALE_PAGE_COPY)}
     if(response.status===429){const seconds=retryAfterSeconds(response);rateDelayUntil=Date.now()+seconds*1000;throw Error("Too many requests at once. "+waitCopy(seconds))}
     throw Object.assign(Error(data.error||FAILED_REQUEST_COPY),{status:response.status});
   }
@@ -1358,6 +1371,8 @@ function makeRoomEvents(env){
   function start(){
     if(!env.EventSource||source||retry!==null||!env.canRun())return;
     const es=new env.EventSource("/api/events");source=es;last=env.now();
+    // Said once, as an update closes the room: an expected gap, not a fault (#8352).
+    es.addEventListener("restarting",()=>{if(source===es)env.restarting?.()});
     es.addEventListener("state",e=>{
       if(source!==es||!env.canRun())return;
       let d;try{d=JSON.parse(e.data)}catch(_){return}
@@ -1376,7 +1391,7 @@ const roomEvents=makeRoomEvents({
   EventSource:typeof EventSource==="function"?EventSource:null,
   apply:d=>applyStatus(d),
   canRun:()=>!!csrf&&!stalePage&&!document.hidden,
-  fallback:()=>scheduleRefresh(),
+  fallback:()=>scheduleRefresh(),restarting:()=>window.scHostRestarting?.(),
   setTimeout:(f,ms)=>setTimeout(f,ms),clearTimeout:id=>clearTimeout(id),
   setInterval:(f,ms)=>setInterval(f,ms),clearInterval:id=>clearInterval(id),
   now:()=>Date.now()
@@ -1432,10 +1447,11 @@ function showJoinedRoom(){
   if(entering&&!(restored&&$("openLocal")?.contains?.(document.activeElement))&&!location.hash)$("homeHeading").focus({preventScroll:true});
   window.scRestoreDrafts?.();
   window.scResumeFind?.();
+  window.scSayLostPress?.();
   if(window.scBootReady)window.scBootReady();
 }
 const linkForm=$("linkForm");
-let linkCapabilities={},linkWorkerUnsupported="",linkWorkerBlocked="",linkMagnetSetup="",linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
+let linkCapabilities={},linkWorkerUnsupported="",linkMagnetUnsupported="",linkWorkerBlocked="",linkMagnetSetup="",linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkPosting=false,linkAttempt=null,linkSignature="",youtubeSearchBusy=false;
 function focusContributionControl(id){
   const control=$(id);
   if(control&&!control.disabled)control.focus({preventScroll:true});
@@ -1636,7 +1652,7 @@ function classifyLink(text){
 }
 // Search and downloads are both impossible here: nothing the host installs can help.
 function linkSystemGap(kind){
-  const system=typeof linkWorkerUnsupported==="undefined"?"":linkWorkerUnsupported;
+  const system=typeof linkWorkerUnsupported!=="undefined"&&linkWorkerUnsupported||(kind==="magnet"&&typeof linkMagnetUnsupported!=="undefined"?linkMagnetUnsupported:"");
   const name=(kind==="magnet"?"Magnet":"YouTube")+" search and downloads are not available",rest=(kind==="youtube"?" Choose a Cast TV and a pasted YouTube link plays in the TV's own YouTube app.":"")+" You can still add files or use shared libraries.";
   if(system)return name+" in SmoothCast for "+system+" yet."+rest;
   return linkBlocked()==="all"?name+(kind==="magnet"?" here. On Ubuntu they work only in SmoothCast's .deb package with its own helper":" on this Ubuntu version yet")+", because Ubuntu limits the isolation they need."+rest:"";
@@ -1675,6 +1691,7 @@ function linkRefusal(kind){
 }
 function hostLinkReadiness(state){
   const describe=kind=>{
+    if(kind==="magnet"&&state.link_magnet_unsupported)return "Not available on "+state.link_magnet_unsupported+" yet";
     if(state.link_worker_unsupported)return "Not available on "+state.link_worker_unsupported+" yet";
     const blocked=state.link_worker_blocked;
     if(blocked==="all")return kind==="magnet"?"On Ubuntu this needs the .deb package":"Not available on this Ubuntu version yet";
@@ -1705,6 +1722,7 @@ function renderLinkJobs(state){
     youtube_playback:state.youtube_playback_available===true};
   linkOwnerEnabled=state.link_owner_enabled||null;
   linkWorkerUnsupported=state.link_worker_unsupported||"";
+  linkMagnetUnsupported=state.link_magnet_unsupported||"";
   linkWorkerBlocked=state.link_worker_blocked||"";
   linkMagnetSetup=state.link_magnet_setup||"";
   linkLocalPrerequisites=state.link_local_prerequisites||null;
@@ -4920,6 +4938,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     }
     renderedCount=n;renderedPending=(d.pending_origins||[]).length;
     renderMeshStatus(d,n,settled);
+    globalThis.scFindSections?.();
     }finally{restore()}
   }
   let renderedCount=0,renderedPending=0;
@@ -4951,11 +4970,11 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(reset)reset.hidden=!kind&&!availableOnly;
     if(typeof syncClear==="function")syncClear();
     if(empty)empty.hidden=Boolean(typed||kind);
-    if(!typed&&!kind){out.replaceChildren();status.textContent=availableOnly?"Choose a media type or enter a search term to filter available media.":"";return}
+    if(!typed&&!kind){out.replaceChildren();globalThis.scFindSections?.();status.textContent=availableOnly?"Choose a media type or enter a search term to filter available media.":"";return}
     const q=(typed+(kind?" kind:"+kind:"")).trim();
     const url="/api/search"+(typeof EventSource==="function"?"/stream":"")+"?q="+encodeURIComponent(q);
     renderedCount=0;renderedPending=0;
-    say(()=>{out.replaceChildren();status.textContent="Searching shared libraries…"});  // may start after faster results are being read
+    say(()=>{out.replaceChildren();status.textContent="Searching shared libraries…";globalThis.scFindSections?.()});  // may start after faster results are being read
     if(typeof EventSource==="function"){
       const stream=new EventSource(url);source=stream;
       const accept=e=>{if(!current()||source!==stream)return;try{render(JSON.parse(e.data))}catch(_){status.textContent="Search update could not be read.";stop()}};
@@ -5160,7 +5179,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   // The end of the list is said under the last row too: the status line is far above by then.
   function showEnd(text){const note=$("youtubeEnd");if(note){note.textContent=text||"";note.hidden=!text}}
   // The status sits above the rows: when its words wrap differently, hold the row being read (#9452).
-  function say(text){const restore=globalThis.scCaptureFindViewport?.()||(()=>{});try{status.textContent=text}finally{restore()}}
+  function say(text){const restore=globalThis.scCaptureFindViewport?.()||(()=>{});try{status.textContent=text;quiet()}finally{restore()}}
+  // A plain count is already in the line under the search; a screen reader still gets it here.
+  function quiet(){status.classList?.toggle("sr-only",/^\d+ YouTube results?\. (?:Choose a video|No further)/.test(status.textContent))}
   function invalidate(event){
     if(globalThis.scFindKeep?.("youtube",event))return;  // the same words
     globalThis.scFindSource?.("youtube","idle");
@@ -5185,13 +5206,13 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     pending={q,session,current,offset:0,seen:new Set(),repeat:repeat===true};
     if(!pending.repeat)globalThis.scFindStarted?.("youtube",q);
     globalThis.scFindSource?.("youtube","searching");
-    status.textContent=youtubeSearchBusy?"Waiting for the previous YouTube search…":"Searching YouTube…";
+    status.textContent=youtubeSearchBusy?"Waiting for the previous YouTube search…":"Searching YouTube…";quiet();
     void drain();
   }
   // Further pages keep the generation, so rows already shown stay usable.
   function more(){
     if(youtubeSearchBusy||!paging||paging.current!==generation||csrf!==paging.session)return;
-    pending=paging;pending.repeat=false;globalThis.scFindStarted?.("youtube",pending.q);showMore("Loading more…",true);void drain();
+    pending=paging;pending.repeat=false;pending.keep=document.activeElement===moreButton;globalThis.scFindStarted?.("youtube",pending.q);showMore("Loading more…",true);void drain();
   }
   async function drain(){
     if(youtubeSearchBusy||!pending)return;
@@ -5260,8 +5281,11 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       else if(!total){status.textContent="No YouTube videos found.";showMore("")}
       else if(!further){
         const end=page.offset>590?"That is the most SmoothCast fetches for one search; refine the words to see others.":"No further results from YouTube.";
-        status.textContent=count+". "+end;showMore("");showEnd("End of results. "+end)}
+        status.textContent=count+". "+end;showMore("");showEnd("End of results.")}
       else{paging=page;status.textContent=count+". Choose a video to add to Up Next.";showMore("More YouTube results")}
+      quiet();
+      // The button was off while it worked, which drops the keyboard focus: give it back, or go to the first new row.
+      if(page.keep){page.keep=false;if(document.activeElement===document.body||document.activeElement===moreButton)(moreButton?.hidden?out.children[total-added]?.querySelector("button"):moreButton)?.focus({preventScroll:true})}
       }finally{restore()}
     }catch(err){if(current===generation&&csrf===session){
       if(err?.status===429)say("Waiting for another search to finish…");
@@ -5297,7 +5321,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   let workBox=null,worksHeld=false,magnetIncomplete=false,magnetSetupNeeded=false,magnetCoverageText="";
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;magnetSetupNeeded=false;addonHint("");magnetCoverageText="";out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;homeWorks()}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers()}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;magnetSetupNeeded=false;addonHint("");magnetCoverageText="";out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;homeWorks()}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers();globalThis.scFindClear?.()}
   function invalidate(event){
     if(globalThis.scFindKeep?.("magnet",event))return;  // the same words
     globalThis.scFindSource?.("magnet","idle");
@@ -5336,10 +5360,12 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const groupOpen={};
   let kindFilter="",lastStatus="",staleNote="",pickBar=null,pickSeq=0;
   // #8622: multiselect over the shown rows; the bar drives each row's own Add to queue button.
-  const pickedRows=()=>[...out.querySelectorAll(".find-pick:checked")].filter(c=>!c.closest(".find-group")?.hidden);
+  const pickedRows=()=>[...(globalThis.scFindAll?.(".find-pick:checked")??out.querySelectorAll(".find-pick:checked"))].filter(c=>!c.closest(".find-group")?.hidden);
+  // Select all means the rows on screen: nobody asks for a download still behind Show more.
+  const onScreen=list=>[...list.querySelectorAll(".find-pick")].filter(c=>!c.closest?.(".find-later"));
   function syncPicks(){
     for(const g of groupItems.values()){
-      const all=[...g.list.querySelectorAll(".find-pick")],on=all.filter(c=>c.checked).length;
+      const all=onScreen(g.list),on=all.filter(c=>c.checked).length;
       g.all.checked=Boolean(all.length)&&on===all.length;g.all.indeterminate=on>0&&on<all.length;
     }
     const n=pickedRows().length;
@@ -5363,10 +5389,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         for(const c of pickedRows()){const b=c.closest("li")?.querySelector(".queue-actions button");if(b&&!b.disabled)b.click();c.checked=false}
         syncPicks();
       });
-      clear.addEventListener("click",()=>{for(const c of out.querySelectorAll(".find-pick"))c.checked=false;syncPicks()});
-      bar.append(text,add,cast,clear);out.after(bar);pickBar={bar,text,add,cast};
+      clear.addEventListener("click",()=>{for(const c of pickedRows())c.checked=false;syncPicks()});
+      bar.append(text,add,cast,clear);(globalThis.scFindBarHome?.()||out).after(bar);pickBar={bar,text,add,cast};
     }
-    pickBar.bar.hidden=!n;pickBar.text.textContent=n+" selected:";
+    pickBar.bar.hidden=!n;pickBar.text.textContent=n+" selected:"+(globalThis.scFindShort?.()?" (rows on screen only)":"");
     pickBar.cast.disabled=linkCapabilities.magnet===false;
     pickBar.add.disabled=pickBar.cast.disabled&&!linkWaitsForWorker("magnet");
   }
@@ -5449,7 +5475,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     line.textContent="You named no episode, so your addons were asked for season 1, episode 1 only. "+(episodeGuide?"Pick another with Season and Episode.":"Add one to the search, for example S02E03.");
     line.hidden=!on;
   }
-  function paintMagnetSummary(text){const line=$("magnetLiveSummary");if(line){line.textContent=text;line.title=status.textContent||""}}
+  function paintMagnetSummary(text){const line=$("magnetLiveSummary");if(line){line.textContent=text;line.title=status.textContent||"";line.classList?.toggle("sr-only",/^\d+ magnet results?$/.test(text))}}  // the line above says the count
   function visibleProgressCount(){
     let shown=0;
     if(!progressBox||progressBox.hidden)return shown;
@@ -5462,11 +5488,12 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function applyKind(){
     applyWorkKind();
     let shown=0;
-    for(const group of out.querySelectorAll(".find-group")){
+    for(const group of (globalThis.scFindAll?.(".find-group")??out.querySelectorAll(".find-group"))){
       group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
       if(!group.hidden)shown+=group.querySelectorAll(".queue-item").length;
     }
-    const total=out.querySelectorAll(".queue-item").length,partial=visibleProgressCount();
+    const total=(globalThis.scFindAll?.(".queue-item")??out.querySelectorAll(".queue-item")).length,partial=visibleProgressCount();
+    globalThis.scFindSections?.();
     const provisional=progressBox&&!progressBox.hidden?progressRows.size:0;
     if(searchNote){
       const previous=total?" Showing "+shown+" of "+total+" previous "+(total===1?"result.":"results."):"";
@@ -5664,18 +5691,18 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     }).concat(spoken);
     const signature=JSON.stringify([records,coverage]);
     if(workBox&&signature===workBox._workSignature){applyWorkKind();return}
-    if(!records.length&&!searched){if(workBox){workBox._workSignature=signature;workBox.replaceChildren();workBox.hidden=true}return}
+    if(!records.length&&!searched){if(workBox){workBox._workSignature=signature;workBox.replaceChildren();workBox.hidden=true;for(const kind of ["music","book"])globalThis.scFindWorkHome?.(kind)?.replaceChildren()}return}
     if(!workBox){
       if(typeof panel.after!=="function")return;
       workBox=document.createElement("section");workBox.className="find-work-catalogue";
       workBox.setAttribute("aria-label","Recognised media (not magnet results)");
       if(typeof homeWorks==="function")homeWorks();else panel.after(workBox);
     }
-    const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{group,open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
-    const previousWorks=new Map([...workBox.querySelectorAll("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
+    const previous=new Map([...workNodes("details[data-kind]")].map(group=>[group.dataset.kind,{group,open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
+    const previousWorks=new Map([...workNodes("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
     const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"],["audiobook","Audiobooks"]];
     // #8908: keep loaded posters across redraws; replies are no-store.
-    const posters=new Map([...workBox.querySelectorAll("img")].map(img=>[img.getAttribute("src"),img]));
+    const posters=new Map([...workNodes("img")].map(img=>[img.getAttribute("src"),img]));
     const sections=[];
     for(const [kind,label] of categories){
       const entries=records.slice(0,100).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
@@ -5688,6 +5715,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       group._workSignature=groupSignature;
       group.className="find-work-group";group.dataset.kind=kind;head.dataset.findAnchor="work-group:"+kind;
       group.dataset.hasWorks=String(Boolean(entries.length));
+      group.dataset.blank=String(!entries.length&&observed==="searched");  // asked, and nothing to list
       // Long Music and Books lists start closed. A small TV/book result set
       // exposes both interpretations, but never overrides a reader's choice.
       group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&(!["book","audiobook"].includes(kind)||compactCrossMedia(records));
@@ -5752,17 +5780,27 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       }
       sections.push(group);
     }
+    const away=new Map();
+    for(const group of sections.splice(0)){
+      const home=globalThis.scFindWorkHome?.(group.dataset.kind);
+      if(home)away.set(home,[...(away.get(home)||[]),group]);else sections.push(group);
+    }
     if(sections.length){
       const heading=workBox.children[0]?.tagName==="H3"?workBox.children[0]:document.createElement("h3");heading.textContent="Titles found online";sections.unshift(heading);
     }
     // Leave unchanged categories connected; a coverage update in Books must not
     // detach a film card the reader is using. Keep the fallback for small DOM harnesses.
-    if(typeof workBox.insertBefore==="function"){
-      for(let i=0;i<sections.length;i++)if(workBox.children[i]!==sections[i])workBox.insertBefore(sections[i],workBox.children[i]||null);
-      while(workBox.children.length>sections.length)workBox.lastElementChild.remove();
-    }else workBox.replaceChildren(...sections);
+    const fill=(box,nodes)=>{
+      if(typeof box.insertBefore!=="function"){box.replaceChildren(...nodes);return}
+      for(let i=0;i<nodes.length;i++)if(box.children[i]!==nodes[i])box.insertBefore(nodes[i],box.children[i]||null);
+      while(box.children.length>nodes.length)box.lastElementChild.remove();
+    };
+    fill(workBox,sections);
+    for(const kind of ["music","book"]){const home=globalThis.scFindWorkHome?.(kind);if(home)fill(home,away.get(home)||[])}
     workBox._workSignature=signature;workBox._booksChecked=searched&&coverage.book==="searched";applyWorkKind();
   }
+  // The title groups, wherever their section is on the page.
+  function workNodes(selector){return [...(workBox?.querySelectorAll(selector)||[]),...(globalThis.scFindWorks?.(selector)||[])]}
   // How a book, its audiobook and its TV series belong together: only what the host found evidence for.
   function workLinks(work,records){
     const name=w=>"“"+w.title+"”",ids=w=>Array.isArray(w.adapted_as)?w.adapted_as:[];
@@ -5792,19 +5830,23 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   }
   function applyWorkKind(){
     if(!workBox)return;
-    let shown=false;
-    for(const group of workBox.querySelectorAll("details[data-kind]")){
-      const hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
+    let shown=false,own=false;
+    for(const group of workNodes("details[data-kind]")){
+      // A kind that was asked for and had nothing is not an empty panel: its section says so in one line.
+      const hidden=kindFilter?group.dataset.kind!==kindFilter:group.dataset.blank==="true";
       if(group.hidden!==hidden)group.hidden=hidden;
       shown=shown||!group.hidden;
+      own=own||(!group.hidden&&!globalThis.scFindWorkHome?.(group.dataset.kind));
     }
-    const none=kindFilter==="audiobook"&&!shown&&workBox.querySelectorAll("details[data-kind]").length>0;
+    const books=globalThis.scFindWorkHome?.("audiobook");
+    const none=kindFilter==="audiobook"&&!shown&&workNodes("details[data-kind]").length>0;
     let line=workBox._noAudio;
     if(none&&!line){line=workBox._noAudio=document.createElement("p");line.className="muted find-work-empty"}
     if(none)line.textContent=workBox._booksChecked?"No audiobooks found online for this search.":"No audiobooks found online so far. The lookup is not complete.";
-    if(line&&!none){line.remove();workBox._noAudio=null}else if(none&&!line.isConnected)workBox.append(line);
-    shown=shown||none;
-    if(workBox.hidden===shown)workBox.hidden=!shown;
+    if(line&&!none){line.remove();workBox._noAudio=null}else if(none&&!line.isConnected)(books||workBox).append(line);
+    own=own||(none&&!books);
+    if(workBox.hidden===own)workBox.hidden=!own;
+    globalThis.scFindSections?.();
   }
   function boundedMagnetRows(response){
     return Array.isArray(response.results)?response.results.slice(0,magnetResultLimit):[];
@@ -6018,7 +6060,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
         try{
         // #9237: preserve query identity, disclosure state and visible anchor.
-        if(Array.isArray(payload.works)){shownQuery=job.q;shownSession=job.session;panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works.filter(w=>w?.match_rank===2));return}  // a typo waits for the final answer (#8820)
+        if(Array.isArray(payload.works)){shownQuery=job.q;shownSession=job.session;panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works);if(payload.works.length)worksHeld=true;return}  // its place is settled as its first rows appear (#10772)
         if(!Array.isArray(payload.results))return;
         updateProgressRows(payload,current);
         searchNote="Searching SmoothCast’s known sources…";
@@ -6047,7 +6089,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         const row=r?{...r,seed_clock:response.seed_clock}:r;
         return [row&&[0,1,2].includes(rank)?{...row,title_match_rank:rank}:row,i];
       }).sort((a,b)=>(a[0]&&b[0]?((b[0].title_match_rank||0)-(a[0].title_match_rank||0))||unrelated(a[0])-unrelated(b[0])||seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
-      const active=document.activeElement,hadFocus=Boolean(active&&out.contains(active));
+      const active=document.activeElement,hadFocus=Boolean(active&&(out.contains(active)||active.closest?.(".find-rows")));
       // request() already reset for a first answer: forgetting again would wipe its search links (#9731).
       if(shownQuery&&(job.q!==shownQuery||job.session!==shownSession))forget();
       shownQuery=job.q;shownSession=job.session;
@@ -6056,7 +6098,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       // Keep the original per-query placement decision; never move results again at completion.
       placeWorks(response.works);
       void showWatch(response,job,current);
-      const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
+      const groups={film:[],show:[],other:[],related:[],music:[],book:[]},seen=new Set();
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^(?:file-)?[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
         seen.add(result.id);
@@ -6083,7 +6125,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
           // The checkbox sits in the summary: stop it toggling the details.
           all.addEventListener("click",e=>e.stopPropagation());
           all.addEventListener("keydown",e=>e.stopPropagation());all.addEventListener("keyup",e=>e.stopPropagation());
-          all.addEventListener("change",()=>{for(const c of list.querySelectorAll(".find-pick"))c.checked=all.checked;syncPicks()});
+          all.addEventListener("change",()=>{for(const c of onScreen(list))c.checked=all.checked;syncPicks()});
           head.append(all,name);
           box.addEventListener("toggle",()=>{groupOpen[kind]=box.open});
           box.append(head,list);item.append(box);group={item,head:name,list,all};groupItems.set(kind,group);
@@ -6094,15 +6136,19 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(now.length!==kindRows.length||kindRows.some((row,n)=>now[n]!==row))group.list.append(...kindRows);
         order.push(group.item);
       }
-      const placed=out.children;
-      if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
+      // Films and shows stay with the magnets; music and books have their own places below YouTube.
+      const homeOf=kind=>globalThis.scFindHome?.(kind)||out;
+      for(const home of new Set([out,...Object.keys(groups).map(homeOf)])){
+        const items=order.filter(item=>homeOf(item.dataset.kind)===home),placed=home.children;
+        if(placed.length!==items.length||items.some((item,n)=>placed[n]!==item))home.append(...items);
+      }
       syncPicks();
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
       magnetIncomplete=Boolean(response.discovery_error||response.incomplete===true);magnetSetupNeeded=needsStreamAddon(response.discovery_error);
       addonHint(response.discovery_error,!results.length||magnetIncomplete?addonAttemptsNote(response.addon_attempts,response.magnet_coverage?.addons):"");
       magnetCoverageText=magnetCoverageNote(response.magnet_coverage,response.indexer_report);
       staleNote=[coverageNote(response),magnetCoverageText].filter(Boolean).join(" ")+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
-      const shown=out.querySelectorAll(".queue-item").length;
+      const shown=(globalThis.scFindAll?.(".queue-item")??out.querySelectorAll(".queue-item")).length;
       globalThis.scFindSource?.("magnet",!shown&&magnetIncomplete?"failed":"done",shown);
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
@@ -6145,6 +6191,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-find-external",request);
   input.addEventListener("sc-find-resume-magnet",()=>request(true));
+  input.addEventListener("sc-find-shown",()=>syncPicks());  // Show more changes what Select all covers
   button.addEventListener("click",()=>request());
   input.addEventListener("sc-find-source-off",event=>{if(event.detail==="magnet")invalidate()});
 })();
@@ -6333,6 +6380,10 @@ from portal_pane_fingerprint_js import SCRIPT as PANE_FINGERPRINT_JS
 
 JS = JS.replace("@@PANE_FINGERPRINT_JS@@\n", PANE_FINGERPRINT_JS, 1)  # #8237
 
+from portal_page_refresh_carry_js import SCRIPT as REFRESH_CARRY_JS
+
+JS = JS.replace("@@REFRESH_CARRY_JS@@\n", REFRESH_CARRY_JS, 1)  # #8352
+
 from portal_page_build_js import SCRIPT as PAGE_BUILD_JS
 
 JS = JS.replace("@@PAGE_BUILD_JS@@\n", PAGE_BUILD_JS, 1)  # #8237
@@ -6381,6 +6432,10 @@ JS += FIND_SOURCES_JS  # #10133
 from portal_find_online_js import JS as FIND_ONLINE_JS
 
 JS += FIND_ONLINE_JS  # #10772, after the scripts whose searches it starts
+
+from portal_find_sections_js import JS as FIND_SECTIONS_JS
+
+JS += FIND_SECTIONS_JS  # #10772, the order of the results and Show more
 
 from portal_media_servers_js import JS as MEDIA_SERVERS_JS
 
