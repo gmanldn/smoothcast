@@ -24,6 +24,8 @@ def receipt(target):
             "link_check": {mode: setup(engines) for mode, engines in gate.ENGINES.items()},
             "swarm": {"expected_sha256": DIGEST, "actual_sha256": DIGEST,
                       "queue_ready": True, "peer_payload_bytes": 4096},
+            "unattended": {"downloads": [{"expected_sha256": DIGEST, "actual_sha256": DIGEST, "queue_ready": True,
+                                          "peer_payload_bytes": 9}] * 2},
             "swarm_cases": {case: proved(case) for case in gate.CASES}}
 
 
@@ -58,7 +60,7 @@ def test_the_packages_ytdlp_is_required_through_every_launcher(target, mode):
     {"steps": {"peer_worker_refused_by_ubuntu": "pass"}},
     {"commit": "c" * 40}, {"sha256": "c" * 64}, {"target": "debian-13"},
     {"kernel": {gate.LIMIT: "0"}}, {"ok": False}, {"ok": 1},
-    {"link_check": {}}, {"swarm": {}},
+    {"link_check": {}}, {"swarm": {}}, {"unattended": {}}, {"unattended": {"downloads": []}},
 ])
 def test_missing_or_wrong_evidence_refused(target, change):
     with pytest.raises(Refused):

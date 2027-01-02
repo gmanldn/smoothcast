@@ -182,19 +182,19 @@ def test_other_systems_are_told_plainly_and_offered_nothing_that_cannot_work(mon
     assert f"not available in SmoothCast for {name}" in printed and "nstall" not in printed
 
 
-def test_deb_recommends_cover_every_tool_the_worker_looks_for():
-    from scripts.ci.build_debian_deb import DEBIAN_13_DEPENDS, RECOMMENDS
-    names = {part.split("(")[0].strip() for part in RECOMMENDS.split(",")}
+def test_deb_depends_cover_every_tool_the_worker_looks_for():
+    from scripts.ci.build_debian_deb import DEBIAN_13_DEPENDS, WORKER_TOOLS
+    names = {part.split("(")[0].strip() for part in WORKER_TOOLS.split(",")}
     assert names == {"aria2", "bubblewrap", "curl", "python3",
                      *set(link_provision._PEER_PACKAGES.values()) - {"util-linux"}}
     assert not names & {part.split("(")[0].strip() for part in DEBIAN_13_DEPENDS.split(",")}
-    assert f"python3 (>= 3.{link_provision._MIN_PYTHON})" in RECOMMENDS
+    assert f"python3 (>= 3.{link_provision._MIN_PYTHON})" in WORKER_TOOLS
 
 
-def test_quickjs_is_recommended_only_where_it_is_new_enough_for_yt_dlp():
-    from scripts.ci.build_debian_deb import BUILD_TARGETS, QUICKJS, RECOMMENDS, recommends
-    with_quickjs = {target for target in BUILD_TARGETS if recommends(target) == f"{RECOMMENDS}, {QUICKJS}"}
-    assert with_quickjs == {"debian-13", "ubuntu-26.04"} and recommends("ubuntu-24.04") == RECOMMENDS
+def test_quickjs_is_required_only_where_it_is_new_enough_for_yt_dlp():
+    from scripts.ci.build_debian_deb import BUILD_TARGETS, QUICKJS, WORKER_TOOLS, worker_tools
+    with_quickjs = {target for target in BUILD_TARGETS if worker_tools(target) == f"{WORKER_TOOLS}, {QUICKJS}"}
+    assert with_quickjs == {"debian-13", "ubuntu-26.04"} and worker_tools("ubuntu-24.04") == WORKER_TOOLS
 
 
 @linux_only

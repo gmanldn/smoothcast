@@ -1,0 +1,83 @@
+name: Unattended downloads
+# A source install from an older develop, without aria2c, slirp4netns and bubblewrap, updates itself and
+# then downloads a small torrent of our own (#10789). The packages have the same proof in their own lanes.
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - '.github/workflows/unattended-downloads.yml'
+      - 'scripts/ci/unattended_swarm.py'
+      - 'scripts/ci/own_aria2c_certificates.py'
+      - 'scripts/ci/controlled_swarm.py'
+      - 'scripts/link_tools.json'
+      - 'scripts/link_sandbox_bwrap.py'
+      - 'scripts/link_sandbox_peer.py'
+      - 'scripts/link_isolation_test.py'
+      - 'src/link_auto.py'
+      - 'src/link_egress.py'
+      - 'src/link_provision.py'
+      - 'src/link_sandbox_probe.py'
+      - 'src/link_setup.py'
+      - 'src/link_tools.py'
+permissions:
+  contents: read
+concurrency:
+  group: unattended-downloads-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SMOOTHCAST_TEST_CONTEXT: '1'
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+jobs:
+  source:
+    name: Updated source install on Debian 13
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: The older build that the update starts from
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git clone -q . base
+          git -C base checkout -q --detach "$(git merge-base origin/develop HEAD)"
+          git -C base log -1 --oneline
+      # The container borrows this Ubuntu kernel. Debian 13's own kernel has no AppArmor limit on
+      # user namespaces, and a real computer has no container around it, so remove both here.
+      # iproute2 and nftables are part of every normal Debian 13, but not of this small container.
+      - name: Update, download, restart, download
+        run: |
+          set -euo pipefail
+          sudo modprobe tun
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker run --rm --privileged -v "$PWD:/work" -w /work \
+            -e GITHUB_ACTIONS -e RUNNER_ENVIRONMENT -e RUNNER_OS -e SMOOTHCAST_TEST_CONTEXT -e SOURCE_SHA \
+            debian:13 bash -euo pipefail -c '
+              apt-get update
+              apt-get install -y --no-install-recommends python3 python3-venv sudo procps iproute2 nftables git ca-certificates curl ffmpeg aria2
+              python3 -m venv /opt/proof
+              /opt/proof/bin/pip install -q "pychromecast>=13,<15" zeroconf  # for the stand-in TV only
+              useradd --create-home --uid "$(stat -c %u /work)" guest
+              echo "guest ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/guest
+              exec sudo -u guest --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS,SMOOTHCAST_TEST_CONTEXT \
+                /opt/proof/bin/python scripts/ci/unattended_swarm.py --base base --commit "$SOURCE_SHA" --report unattended.json'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: unattended-source-${{ github.event.pull_request.head.sha }}
+          path: unattended.json
+          if-no-files-found: warn
+          retention-days: 30
+  certificates:
+    name: Our aria2c checks server certificates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: python3 scripts/ci/own_aria2c_certificates.py

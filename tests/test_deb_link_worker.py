@@ -20,20 +20,22 @@ GOOD = {"isolation_verified": True, "isolation_checks": {"loopback_denied": "pas
 
 
 def fake(tmp_path, *, qualified=GOOD, repair="install aria2"):
-    calls, state = [], {"recommends": True}
+    calls, state = [], {"tools": True}
 
     def run(args, env=None):
         calls.append(args)
         out, code = "", 0
         if "apt-get" in args and "install" in args:
-            state["recommends"] = "--no-install-recommends" not in args
+            state["tools"] = True
+        elif args[:3] == ["sudo", "dpkg", "--remove"]:
+            state["tools"] = False
         elif args[0] == "dpkg-deb":
-            out = "aria2, python3 (>= 3.10)\n"
+            out = "ffmpeg, aria2, bubblewrap, python3 (>= 3.10), slirp4netns\n"
         elif args[0] == "dpkg-query":
-            out = "install ok installed" if state["recommends"] else "unknown ok not-installed"
+            out = "install ok installed" if state["tools"] else "unknown ok not-installed"
         elif args[0] == worker.APP:
-            out = json.dumps(qualified if state["recommends"] else {"repair": repair})
-            code = 0 if state["recommends"] else 1
+            out = json.dumps(qualified if state["tools"] else {"repair": repair})
+            code = 0 if state["tools"] else 1
         elif args[0] == "sh":
             out = 'tone.wav "audio"'
         return subprocess.CompletedProcess(args, code, out, "")
@@ -49,7 +51,7 @@ def test_a_good_package_passes_every_step(tmp_path):
     assert report["ok"], report["details"]
     assert tuple(report["steps"]) == worker.STEPS
     installs = [call for call in calls if "apt-get" in call and "install" in call]
-    assert ["--no-install-recommends" in call for call in installs] == [False, True]
+    assert ["--no-install-recommends" in call for call in installs] == [True, False]  # the second one repairs what was forced out
 
 
 @pytest.mark.parametrize("change, detail", [
@@ -63,12 +65,21 @@ def test_anything_less_than_a_full_qualification_fails_and_is_recorded(tmp_path,
     report = check.execute()
     assert not report["ok"] and report["steps"]["peer_worker_qualified"] == "fail"
     assert detail in report["details"]["peer_worker_qualified"]
-    assert report["steps"]["recommends_by_default"] == "pass"  # earlier evidence is kept
+    assert report["steps"]["tools_come_with_the_package"] == "pass"  # earlier evidence is kept
+
+
+def test_a_package_that_does_not_name_its_tools_fails(tmp_path):
+    check, _ = fake(tmp_path)
+    run = check.run
+    check.run = lambda args, env=None: (subprocess.CompletedProcess(args, 0, "ffmpeg, libc6\n", "")
+                                        if args[0] == "dpkg-deb" else run(args, env))
+    report = check.execute()
+    assert "slirp4netns" in report["details"]["tools_come_with_the_package"] and not report["ok"]
 
 
 def test_being_told_to_reinstall_fails(tmp_path):
     check, _ = fake(tmp_path, repair="a file is missing; reinstall SmoothCast")
-    assert check.execute()["steps"]["without_recommends"] == "fail"
+    assert check.execute()["steps"]["without_tools"] == "fail"
 
 
 @pytest.mark.parametrize("name", ["debian", "ubuntu"])
@@ -88,18 +99,35 @@ def test_the_fixture_torrent_names_no_tracker_or_seed():
     assert b"announce" not in data and b"url-list" not in data
 
 
-def test_missing_recommends_fail_but_later_steps_still_report(tmp_path):
+def test_missing_tools_fail_but_later_steps_still_report(tmp_path):
     check, calls = fake(tmp_path)
     real = check.installed
     check.installed = lambda name: name != "aria2" and real(name)
     report = check.execute()
-    assert report["steps"]["recommends_by_default"] == "fail" and "aria2" in report["details"]["recommends_by_default"]
+    assert report["steps"]["tools_come_with_the_package"] == "fail" and "aria2" in report["details"]["tools_come_with_the_package"]
     assert any(call[-2:] == ["-y", "aria2"] for call in calls) and "apt" in report["refusals"]
     assert report["steps"]["peer_worker_qualified"] == "pass" and not report["ok"]
 
 
 UBUNTU = ("ubuntu-26.04", "ubuntu-24.04")
 SWARM = {"expected_sha256": "c" * 64, "actual_sha256": "c" * 64, "queue_ready": True, "peer_payload_bytes": 9}
+
+
+@pytest.fixture(autouse=True)
+def unattended(monkeypatch):
+    """Two downloads that nobody set up; a test may change them."""
+    found = {"downloads": [dict(SWARM), dict(SWARM)]}
+    monkeypatch.setattr(worker.unattended_swarm, "installed_package", lambda _app, _work: found)
+    return found
+
+
+@pytest.mark.parametrize("target", UBUNTU)
+@pytest.mark.parametrize("downloads", [[], [SWARM], [SWARM, {**SWARM, "actual_sha256": "d" * 64}],
+                                       [{**SWARM, "peer_payload_bytes": 0}, SWARM], None])
+def test_a_package_that_needs_setup_never_satisfies_the_release_gate(ubuntu, unattended, target, downloads):
+    unattended["downloads"] = downloads
+    with pytest.raises(Refused, match="without setup"):
+        gate.require_target(ubuntu[0](target), target, "a" * 40, "b" * 64)
 
 
 @pytest.fixture
@@ -152,9 +180,11 @@ def ubuntu(tmp_path, monkeypatch):
                 state["helper"] = args[2] == "4755"
                 return done(args, code=state["chmod"])
             if "apt-get" in args and "install" in args:
-                installed["value"] = "--no-install-recommends" not in args
+                installed["value"] = True
+            if args[:3] == ["sudo", "dpkg", "--remove"]:
+                installed["value"] = False
             if args[0] == "dpkg-deb":
-                return done(args, out="aria2, bubblewrap")
+                return done(args, out="aria2, bubblewrap, slirp4netns")
             if args[0] == "dpkg-query":
                 return done(args, out="install ok installed" if installed["value"] else "")
             if args[0] == worker.APP:
@@ -212,7 +242,7 @@ def test_a_missing_wrong_or_refused_swarm_never_satisfies_the_release_gate(ubunt
     report = make(target)
     if isinstance(swarm, Exception):
         assert not report["ok"] and str(swarm) in report["details"]["authorised_swarm_acquisition"]
-        assert report["swarm"] == {} and report["steps"]["without_recommends"] == "pass"  # the rest still ran
+        assert report["swarm"] == {} and report["steps"]["without_tools"] == "pass"  # the rest still ran
     with pytest.raises(Refused):
         gate.require_target(report, target, "a" * 40, "b" * 64)
 
@@ -297,8 +327,8 @@ def test_missing_dependency_checks_do_not_overwrite_positive_receipts(tmp_path):
     for mode in ("--setup-http", "--setup-peer"):
         assert report["link_check"][mode]["exit"] == 0
         assert report["link_check"][mode]["isolation_verified"] is True
-        assert report["without_recommends_link_check"][mode]["exit"] == 1
-        assert report["without_recommends_link_check"][mode]["repair"] == "install aria2"
+        assert report["without_tools_link_check"][mode]["exit"] == 1
+        assert report["without_tools_link_check"][mode]["repair"] == "install aria2"
 
 
 @pytest.mark.parametrize("mode", ["--setup-http", "--setup-peer"])

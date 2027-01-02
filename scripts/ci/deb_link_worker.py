@@ -4,8 +4,8 @@
     deb_link_worker.py --package FILE.deb --target ubuntu-26.04 --commit SHA --report OUT.json
 
 Runs only on a disposable hosted Linux worker, as an ordinary user with passwordless sudo.
-It proves that casting installs without the Recommends and that the app then names what is
-missing; that a plain ``apt install`` brings the Recommends; and that the installed app's own
+It proves that the package brings every tool even where apt leaves out recommended packages; that
+the app still starts, and names what is missing, when the tools are taken away; and that its own
 ``--link-check`` qualifies both launchers with its attack test. Then aria2c and ffprobe read
 small generated files through the qualified launcher. Every step runs and is recorded, so a
 failure shows how far it got.
@@ -33,11 +33,12 @@ import wave
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import controlled_swarm
 import swarm_cases
+import unattended_swarm
 from deb_lifecycle import LifecycleError, Run, require_disposable, run_command
 
 SCHEMA = "smoothcast-deb-link-worker/1"
-STEPS = ("recommends_by_default", "files_are_root_owned", "http_worker_qualified",
-         "peer_worker_qualified", "local_files_through_peer_worker", "without_recommends")
+STEPS = ("tools_come_with_the_package", "files_are_root_owned", "http_worker_qualified",
+         "peer_worker_qualified", "local_files_through_peer_worker", "unattended_downloads", "without_tools")
 # The limit is asked for last, so it was on for everything before it.
 UBUNTU_STEPS = (*STEPS[:-1], "authorised_swarm_acquisition", "swarm_cancel", "swarm_stop", "swarm_kill",
                 "swarm_failure", "casting_still_works", "ubuntu_limit_is_the_known_one",
@@ -120,6 +121,7 @@ class LinkWorker:
         self.refusals: dict[str, str] = {}
         self.swarm: dict[str, object] = {}
         self.swarm_cases: dict[str, dict] = {}
+        self.unattended: dict[str, object] = {}
         self.without_helper_reports: dict[str, object] = {}
 
     def apt(self, *args: str) -> None:
@@ -143,31 +145,38 @@ class LinkWorker:
         receipts[mode] = {**report, "exit": done.returncode}
         return done.returncode, report
 
-    def without_recommends(self) -> None:
-        self.apt("purge", "-y", "smoothcast", *DOWNLOAD_ONLY)
-        self.apt("install", "-y", "--no-install-recommends", str(self.package))
+    def without_tools(self) -> None:
+        """A person can force the tools out; the app must then say what is missing."""
+        present = [name for name in DOWNLOAD_ONLY if self.installed(name)]
+        done = self.run(["sudo", "dpkg", "--remove", "--force-depends", *present])
+        if done.returncode:
+            raise LifecycleError(f"dpkg --remove: {done.stderr[-600:]}")
+        try:
+            self.named_when_missing()
+        finally:
+            self.apt("install", "-y", "--fix-broken")
+
+    def named_when_missing(self) -> None:
         for probe in ("--_smoothcast-package-check", "--_smoothcast-media-probe"):
             if self.run(["/usr/lib/smoothcast/SmoothCastCLI", probe], env=self.env).returncode:
-                raise LifecycleError(f"{probe} failed without the Recommends")
+                raise LifecycleError(f"{probe} failed without the tools")
         for mode in ("--setup-http", "--setup-peer"):
             code, report = self.link_check(mode, missing_dependencies=True)
             repair = str(report.get("repair", ""))
-            if mode == "--setup-http" and self.installed("bubblewrap"):
-                continue  # another package brought it (on Ubuntu 26.04 FFmpeg does); nothing is missing
             if code == 0 or "nstall" not in repair or "reinstall" in repair.lower():
                 raise LifecycleError(f"{mode} did not name the missing packages: {repair!r}")
 
-    def recommends_by_default(self) -> None:
+    def tools_come_with_the_package(self) -> None:
         self.apt("remove", "-y", *DOWNLOAD_ONLY)
-        self.apt("install", "-y", str(self.package))
-        field = self.run(["dpkg-deb", "-f", str(self.package), "Recommends"]).stdout
+        self.apt("install", "-y", "--no-install-recommends", str(self.package))
+        field = self.run(["dpkg-deb", "-f", str(self.package), "Depends"]).stdout
         missing = [name for name in package_names(field) if not self.installed(name)]
         if missing:  # fetch them, so the later steps still say something; this step stays failed
-            self.refusals["apt"] = self.run(["apt-config", "dump", "APT::Install-Recommends"]).stdout + self.run(
-                ["apt-cache", "policy", *missing]).stdout[-1500:]
+            self.refusals["apt"] = self.run(["apt-cache", "policy", *missing]).stdout[-1500:]
             self.apt("install", "-y", *missing)
-        if missing or not field.strip():
-            raise LifecycleError(f"a plain install left out {missing or 'every Recommends'}")
+        unnamed = {"aria2", "bubblewrap", "slirp4netns"} - set(package_names(field))
+        if missing or unnamed:
+            raise LifecycleError(f"the package left out {missing or sorted(unnamed)}")
 
     def files_are_root_owned(self) -> None:
         paths = [SANDBOX, *SANDBOX.rglob("*")]
@@ -269,6 +278,10 @@ class LinkWorker:
     def authorised_swarm_acquisition(self) -> None:
         self.swarm = controlled_swarm.acquire(APP, self.work)
 
+    def unattended_downloads(self) -> None:
+        """A new profile, no setup and no press: one download, a restart, and another."""
+        self.unattended = unattended_swarm.installed_package(APP, self.work)
+
     def interrupted(self, case: str) -> None:
         swarm_cases.run(APP, self.work, case, self.swarm_cases.setdefault(case, {}))
 
@@ -323,9 +336,9 @@ class LinkWorker:
                 steps[name], details[name] = "fail", f"{type(exc).__name__}: {exc}"
         return {"ok": all(value == "pass" for value in steps.values()),
                 "steps": steps, "details": details, "refusals": self.refusals, "link_check": self.reports,
-                "without_recommends_link_check": self.missing_dependency_reports,
+                "without_tools_link_check": self.missing_dependency_reports,
                 "without_helper_link_check": self.without_helper_reports, "swarm": self.swarm,
-                "swarm_cases": self.swarm_cases}
+                "swarm_cases": self.swarm_cases, "unattended": self.unattended}
 
 
 def kernel_facts(root: Path = Path("/proc/sys")) -> dict[str, str]:

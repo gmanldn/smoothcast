@@ -857,7 +857,7 @@ def main(argv: list[str] | None = None) -> int:
         work = Path(name)
         worker, attacks = Qualification(args.package.resolve(), work), Attacks(work)
         kernel = kernel_facts()
-        worker.steps = tuple(step for step in STEPS if step != "without_recommends") + ("authorised_swarm_acquisition",)
+        worker.steps = tuple(step for step in STEPS if step != "without_tools") + ("authorised_swarm_acquisition",)
         result = worker.execute()
         steps, details = result["steps"], result["details"]
         probe = bwrap_probe()
@@ -867,7 +867,7 @@ def main(argv: list[str] | None = None) -> int:
             run_command(["sudo", "rm", "-rf", TEST_ROOT])
         steps.update(more)
         details.update(why)
-        worker.steps = ("without_recommends",)
+        worker.steps = ("without_tools",)
         last = worker.execute()
         steps.update(last["steps"])
         details.update(last["details"])

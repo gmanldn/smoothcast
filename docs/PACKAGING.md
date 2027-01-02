@@ -246,6 +246,6 @@ the owner-approved maintainer. It verifies the SHA256 sidecar, `Source-Sha`,
 and purge, and uploads `smoothcast-debian-13-amd64-test-<sha>` for 30 days.
 In both lanes a second job, `link-worker`, installs that file as an ordinary
 user would and runs the app's own isolation test (`scripts/ci/deb_link_worker.py`).
-The tools for that worker are `Recommends` (`RECOMMENDS` in the same builder file).
+The tools for that worker are added to `Depends` (`WORKER_TOOLS` in the same builder file).
 The artifact is experimental and unsigned: no stable tag, main promotion, signing
 key or feed enrolment. Native evidence from an actual dispatch is still required.
