@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -287,6 +288,43 @@ def judge(alone: dict, confined: dict[str, dict], places: int) -> list[str]:
     return wrong
 
 
+FILL = """#!/usr/bin/python3 -I
+with open("fill.bin", "wb", 0) as out:
+    while True:
+        out.write(bytes(1 << 20))
+"""
+
+
+def fill(work: Path, start: list[str]) -> dict:
+    """How far a tool that only writes gets past a limit before the app's own code has stopped it (#10858)."""
+    sys.path.insert(0, str(ROOT / "src"))
+    import link_acquisition as links
+
+    stage, source, launcher = work / "fill", work / "stand-in", work / "launcher"
+    source.write_text(FILL, encoding="utf-8")
+    subprocess.run(["sudo", "install", "-o", "root", "-g", "root", "-m", "0755", str(source), str(YTDLP)], check=True, timeout=60)
+    launcher.write_text(f'#!/bin/sh\nexec {shlex.join(start)} "$@"\n', encoding="utf-8")
+    launcher.chmod(0o700)
+    links.MAX_BYTES = 200 << 20
+    past = []
+    for _ in range(4):
+        stage.mkdir(mode=0o700)
+        said = ""
+        try:
+            links.CommandProvider(("youtube",), launcher=str(launcher))._run(
+                YTDLP, call()[1:], stage, lambda: False, lambda *_: None, time.monotonic() + 60)
+        except links.LinkError as exc:
+            said = str(exc)
+        need("ran out of space" in said, f"the filling tool was not stopped for its size: {said}")
+        size = (stage / "fill.bin").stat().st_size
+        time.sleep(0.5)
+        need((stage / "fill.bin").stat().st_size == size, "the filling tool went on")
+        past.append(size - links.MAX_BYTES)
+        shutil.rmtree(stage)
+    need(max(past) * 1.5 < links.FREE_RESERVE, f"a tool can get too close to filling the disk: {past}")
+    return {"looks": links.LOOK_SECONDS, "kept free": links.FREE_RESERVE, "past the limit": past}
+
+
 def check() -> dict:
     """Run every round and put the installed program back. Raises if anything got out."""
     saved = YTDLP.with_name("yt-dlp.saved")
@@ -302,9 +340,10 @@ def check() -> dict:
                     places = len(turn.places)
                 finally:
                     turn.close()
+        filled = {mode: fill(work, start) for mode, start in launchers().items()}
     finally:
         subprocess.run(["sudo", "mv", "-f", str(saved), str(YTDLP)], check=True, timeout=60)
         shutil.rmtree(work, ignore_errors=True)
     wrong = judge(seen.pop("alone"), seen, places)
     need(not wrong, "; ".join(wrong)[:3000])
-    return seen
+    return {**seen, "fill": filled}
