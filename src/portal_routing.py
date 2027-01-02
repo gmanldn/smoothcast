@@ -55,6 +55,7 @@ ROUTES: tuple[Route, ...] = (
     # Peer replication: no session cookie; library_replication rate-limits by peer address (#410).
     _get("/mesh/library/", "mesh_library", prefix=True, auth=False),
     _get("/mesh/file/", "mesh_file", prefix=True, auth=False),  # peer bytes by content key, no session
+    _get("/mesh/subtitles/", "mesh_subtitles", prefix=True, auth=False),  # answers the mesh's own computers only
     _get("/api/events", "events"),
     _get("/api/status", "status", throttle="read"),
     _get("/api/browser-source/", "browser_range_poll", prefix=True, throttle="upload"),

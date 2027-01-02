@@ -821,7 +821,9 @@ Pages hold at most 5,000 entries, one snapshot stream is served per client, and 
 
 `GET` or `HEAD /mesh/file/<content_key>` returns ranged bytes. A node serves the file itself when it is in a shared folder; otherwise it proxies to an online peer whose replica lists the key, forwarding the range and resuming at the exact byte offset for up to three retries. `X-SmoothCast-Hop: 1` prevents a second proxy hop. Streams share the eight-stream pool and return 503 beyond it.
 
-Sources: docs/LIBRARY_INDEX.md; docs/MESH_PROTOCOL.md; docs/MESH_SEARCH.md; src/library_replication.py; src/mesh_files.py
+`GET /mesh/subtitles/<content_key>` lists the text subtitle files beside a shared film, and `/mesh/subtitles/<content_key>/<id>` sends one, to computers of the same mesh only. When a film comes from another computer, the picker shows its subtitle files and text tracks at once. They can be chosen when the whole film has been copied to this computer. If the files could not be fetched, the page says so and the film plays without them.
+
+Sources: docs/LIBRARY_INDEX.md; docs/MESH_PROTOCOL.md; docs/MESH_SEARCH.md; src/library_replication.py; src/mesh_files.py; src/mesh_subtitles.py
 
 ### External acquisition and egress
 

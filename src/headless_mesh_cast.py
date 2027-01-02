@@ -23,6 +23,23 @@ class HeadlessMeshCastMixin:
             if callable(cache_bind):
                 cache_bind(self._verified_mesh_cache)
 
+        if hasattr(port, "find_peer_subtitles"):
+            port.find_peer_subtitles = self._peer_subtitles
+
+    def _peer_subtitles(self, media: str):
+        """The subtitle files that lie beside *media* on the computer it comes from, or came from; else None."""
+        mesh = getattr(self, "_mesh_library", None)
+        computers = getattr(mesh, "computers_with", None)
+        if computers is None:
+            return None
+        row, path = self._mesh_cast_sources.get(media), Path(media)
+        key = row[1] if row is not None else f"qh:{path.stem}" if path.parent == Path(mesh.cache_dir) else ""
+        from mesh_file_wire import KEY
+        if not KEY.fullmatch(key):
+            return None
+        import mesh_subtitles
+        return mesh_subtitles.PeerSubtitles(media, key, lambda: computers(key))
+
     def _verified_mesh_cache(self, media: str) -> bool:
         """Worker-only fallback eligibility for the exact admitted queue identity."""
         import house_fetch

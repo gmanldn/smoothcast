@@ -75,4 +75,5 @@ def ensure_mesh(server: object, handles: LibraryHandles, indexer: object, *,
     server.library_search = mesh.search_service.search
     server.library_search_stream = mesh.search_service.stream
     server.mesh_files = mesh.files
+    server.mesh_subtitles = mesh.subtitles
     server.library_browser = mesh

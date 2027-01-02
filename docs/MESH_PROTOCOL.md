@@ -47,6 +47,15 @@ if the peer drops mid-stream. A proxied request carries
 `X-SmoothCast-Hop: 1`; a node receiving it never proxies again. At most eight
 streams per node run at once (**503** beyond).
 
+`GET /mesh/subtitles/<content_key>` lists the text subtitle files (`.srt`, `.vtt`,
+`.ass`, `.ssa`) beside a film in a shared folder of this node: `{"files": [{"id",
+"type", "size", "language", "forced", "impaired"}]}`, at most 16 files of 16 MiB.
+`GET /mesh/subtitles/<content_key>/<id>` sends one unchanged. Only addresses of
+computers now in the mesh get an answer; everything else is the same **404**, and
+**429** asks for a pause. No file name or path is sent, and a request is never
+forwarded. The receiving node checks the text and rewrites it as UTF-8 before use.
+A node without this route answers 404, which means "no extra subtitles".
+
 ## Evolving the protocol
 
 Add fields, never repurpose them; unknown fields must be ignored and preserved

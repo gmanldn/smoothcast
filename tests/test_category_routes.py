@@ -22,6 +22,7 @@ ALLOW_PUBLIC = {
     "/api/launch-tab/release": "tab handoff before a session exists",
     "/mesh/library/": "peer replication, rate-limited per peer (#410)",
     "/mesh/file/": "peer bytes by content key",
+    "/mesh/subtitles/": "answers the addresses of the mesh's own computers only (#10756)",
 }
 # Mutating routes allowed without CSRF (they establish or precede the session).
 ALLOW_NO_CSRF = {"/api/login", "/api/launch-tab/release"}

@@ -303,6 +303,11 @@ PATHS: dict[str, dict] = {
     "/mesh/file/{key}": {"get": _op("Ranged bytes by content key (served or proxied; HEAD supported)",
                                     auth=False, params=[_p("key", "path")],
                                     content="application/octet-stream", tag="mesh-library")},
+    "/mesh/subtitles/{key}": {"get": _op("Subtitle files beside a shared film, for this mesh's own computers only",
+                                         auth=False, params=[_p("key", "path")], tag="mesh-library")},
+    "/mesh/subtitles/{key}/{id}": {"get": _op("One of those files as it is", auth=False,
+                                              params=[_p("key", "path"), _p("id", "path")],
+                                              content="application/octet-stream", tag="mesh-library")},
     "/api/openapi.json": {"get": _op("This document", auth=False)},
 }
 
@@ -333,6 +338,8 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/mesh/library/search", "get"): None,
     ("/mesh/library/entry/{key}", "get"): None,
     ("/mesh/file/{key}", "get"): None,
+    ("/mesh/subtitles/{key}", "get"): None,
+    ("/mesh/subtitles/{key}/{id}", "get"): None,
     # Authenticated read: a paired session cookie.
     ("/api/session", "get"): "room:read",
     ("/api/status", "get"): "room:read",
