@@ -331,7 +331,7 @@ Promise.all([import('std'), import('os')]).then(([std, os]) => {{
                                                                                  "localhost:443", f"{ADDRESS}:443", f"{ADDRESS}:22")})
         found = self.hostile(self.programs / "yt-dlp", list(words.values()), staging)
         said = {name: found[word] for name, word in words.items()}
-        self.facts["helpers"] = {name: text[:600] for name, text in said.items()}
+        self.facts["helpers"] = {name: text if len(text) < 600 else text[:60] + " ... " + text[-500:] for name, text in said.items()}
         refused = ("std", "other program", "private script", "private film", "address")
         need(all("refused" in said[name] for name in refused), f"a call that SmoothCast never makes ran: {self.facts['helpers']}")
         need("inside: YES" in said["script"] and said["script"].count("YES") == 1, f"QuickJS was not held: {said['script']}")
