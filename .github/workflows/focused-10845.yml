@@ -12,13 +12,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: '3.13'}
-      - run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' -e '.[dev]' 'ruff==0.16.9' 'PyYAML>=6,<7'
+      - run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' -e '.[dev]' 'ruff==0.16.9' 'PyYAML>=6,<7' playwright
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg && python -m playwright install --with-deps chromium
       - env:
           SMOOTHCAST_TEST_CONTEXT: '1'
         run: |
           command -v node
           tests="$(grep -v '^[[:space:]]*#' tests/static_ratchets.txt | grep -v '^[[:space:]]*$')"
-          python -m pytest -q -rfs -p no:cacheprovider --tb=short -n 0 $tests $(grep -lE "portal_persistent_update|PersistentStageRunner|auto_update|update_plain_words|portal_page_update_js|portal_update_(status|runner|details)|update_js_slice|updateBtn" tests/test_*.py)
+          python -m pytest -q -rf -p no:cacheprovider --tb=short -n 0 $tests $(grep -lE "portal_persistent_update|PersistentStageRunner|auto_update|update_plain_words|portal_page_update_js|portal_update_(status|runner|details)|update_js_slice|updateBtn" tests/test_*.py)
+      - if: always()
+        env:
+          SMOOTHCAST_TEST_CONTEXT: '1'
+          SMOOTHCAST_BROWSER_SMOKE: '1'
+        run: python -m pytest -q -rf -p no:cacheprovider --tb=short -n 0 tests/test_update_restart_now_9048.py tests/test_web_home_header.py tests/test_major_browser_journeys_update.py tests/test_major_browser_journeys_update_details.py tests/test_portal_update_reserve_9799.py
   without-the-change:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -32,4 +38,4 @@ jobs:
           SMOOTHCAST_TEST_CONTEXT: '1'
         run: |
           git checkout c9cd3a972e17c8b615a337c0a42ab06ec06775b7 -- src setup
-          python -m pytest -q -rfs -p no:cacheprovider --tb=line -n 0 tests/test_update_grouped_installs_10845.py
+          python -m pytest -q -rf -p no:cacheprovider --tb=line -n 0 tests/test_update_grouped_installs_10845.py tests/test_paths_lint.py

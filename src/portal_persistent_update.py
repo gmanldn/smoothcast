@@ -205,7 +205,12 @@ class PersistentStageRunner:
         except Exception as exc:  # noqa: BLE001 - failed proof cannot authorise restart
             self._step_diagnostic_failed = not update_admission.log_failure("update_settle", exc)
             return self._refuse("restart_unproven")
-        self._try_bounce(tip, proof_key, asked or self._armed)
+        asked = asked or self._armed
+        if asked or not self._waits_for_group(tip):
+            self._try_bounce(tip, proof_key, asked)
+        elif self._prepare_ahead(tip):  # ready for a press
+            self._page_holds()  # an open page's hour runs meanwhile
+            self._refuse("grouped")
         return False
 
     def _proven_while_busy(self, tip) -> bool:
@@ -244,9 +249,6 @@ class PersistentStageRunner:
             return
         if not self._preparation_current(tip, proof_key):
             return self._refuse("preparation_stale")
-        if not asked and self._waits_for_group(tip):
-            self._page_holds()  # an open page's hour runs meanwhile
-            return self._refuse("grouped")
         if self._clock() - self._started < self._min_uptime:
             return self._refuse("uptime")
         # A click asks for the restart, so only the automatic one waits for pages to close.
