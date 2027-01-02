@@ -10,7 +10,7 @@ then there are none, and nobody is told or asked again.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 import hashlib
 from http.client import HTTPConnection, HTTPException
@@ -39,6 +39,13 @@ SECONDS = 60.0                      # for everything about one film
 ANSWER_SECONDS, FILE_SECONDS = 5.0, 20.0
 TRIES = 3                           # a busy computer is asked again, this often in all
 _ID = re.compile(r"[0-9a-f]{16}")
+_LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n|\Z)")
+_VTT_HEAD = re.compile(r"WEBVTT(?:[ \t].*)?")
+_SRT_TIME = re.compile(r"[ \t]*-?[0-9]+:[0-9]+:[0-9]+[,.][0-9]+ --> ")
+_ASS_HEAD = re.compile(r"\[[ \t]*script[ \t]+info[ \t]*\]", re.IGNORECASE)
+_ATTACHED = re.compile(r"[ \t]*\[[ \t]*(?:fonts|graphics)[ \t]*\]", re.IGNORECASE)
+_SECTION = re.compile(r"[ \t]*\[([^\]\r\n]{1,60})\]")
+_SECTIONS = frozenset({"SCRIPT INFO", "V4 STYLES", "V4+ STYLES", "V4++ STYLES", "EVENTS"})
 _LANGUAGE = re.compile(r"[a-z]{2,3}")
 
 
@@ -108,13 +115,61 @@ def checked(raw: bytes, suffix: str, language: str) -> bytes:
     """The file as UTF-8, by the same rules as one of this computer. ValueError when it is no subtitle."""
     import subtitle_encoding
     if suffix == ".srt":
-        return subtitle_encoding.decode_srt(raw, language)[0]
-    text = subtitle_encoding.decode_text(raw, language)[0]
-    if ("-->" if suffix == ".vtt" else "Dialogue:") not in text:
-        raise ValueError("no subtitles in it")
+        text = subtitle_encoding.decode_srt(raw, language)[0].decode("utf-8")
+    else:
+        text = subtitle_encoding.decode_text(raw, language)[0]
     if any(ord(ch) < 32 and ch not in "\t\r\n" for ch in text):
         raise ValueError("not text")
-    return text.encode("utf-8")
+    text = _begun(text.lstrip("\ufeff \t\r\n"), suffix)
+    if suffix in (".ass", ".ssa"):
+        text = _without_attachments(text)
+    if ("Dialogue:" if suffix in (".ass", ".ssa") else "-->") not in text:
+        raise ValueError("no subtitles in it")
+    made = text.encode("utf-8")
+    if len(made) > MAX_BYTES:
+        raise ValueError("too large as UTF-8")
+    return made
+
+
+def _lines(text: str) -> Iterator[str]:
+    """One after the other: a large file is mostly lines."""
+    return (found[0].strip(" \t\r\n") for found in _LINE.finditer(text))
+
+
+def _begun(text: str, suffix: str) -> str:
+    """*text* with a beginning by which FFmpeg, which goes by the content, knows this kind of file. ValueError
+    when it begins like something else."""
+    lines = _lines(text)
+    if suffix == ".vtt":
+        if _VTT_HEAD.fullmatch(next(lines)):
+            return text
+    elif suffix == ".srt":
+        first = next(lines)
+        if _SRT_TIME.match(first):
+            return "1\n" + text                 # without numbers: FFmpeg looks for one
+        if first.isascii() and first.isdigit() and _SRT_TIME.match(next(lines)):
+            return text
+    elif text.startswith("[Script Info]"):
+        return text
+    elif _ASS_HEAD.fullmatch(next((line for line in lines if line and not line.startswith((";", "!:"))), "")):
+        return "[Script Info]\n" + text         # written otherwise, or after a comment: the same section, named twice
+    raise ValueError("it begins like something else")
+
+
+def _without_attachments(text: str) -> str:
+    """Styled subtitles without the fonts and pictures packed into them; every other line stays as it is."""
+    kept, start, inside = [], 0, False
+    for line in _LINE.finditer(text):
+        if _ATTACHED.match(line[0]):
+            if not inside:
+                kept.append(text[start:line.start()])
+            inside = True
+        elif inside and (section := _SECTION.match(line[0])):
+            name = " ".join(section[1].split())
+            # A packed font has lines that begin with "[" too, but no small letters.
+            if name.upper() in _SECTIONS or any("a" <= ch <= "z" for ch in name):
+                start, inside = line.start(), False
+    return "".join(kept) + ("" if inside else text[start:])
 
 
 class PeerSubtitles:

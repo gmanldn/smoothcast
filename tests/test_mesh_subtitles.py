@@ -19,6 +19,7 @@ from test_mesh_files import get, origin_index
 from test_room_conformance import RoomHarness
 
 WORDS = "1\n00:00:01,000 --> 00:00:02,000\nOù est la forêt ?\n\n"
+ASS = "[Script Info]\nTitle: x\n\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi\n"
 KEY = "qh:" + "a" * 32
 
 
@@ -179,7 +180,7 @@ def fetch():
 
 
 def test_they_arrive_as_utf8_under_names_of_this_computer(other, fetch):
-    other.has(("srt", "fre", WORDS.encode("cp1252")), ("srt", "fre", WORDS.encode("utf-16")), ("ass", "", b"Dialogue: 0,x"))
+    other.has(("srt", "fre", WORDS.encode("cp1252")), ("srt", "fre", WORDS.encode("utf-16")), ("ass", "", ASS.encode()))
     found = fetch(other.url)
     assert [file.label for file in found.files] == ["File: French", "File: French (2)", "File: no language"]
     assert [file.path.name for file in found.files] == ["0.srt", "1.srt", "2.ass"]
@@ -251,6 +252,61 @@ def test_the_end_of_the_film_stops_it_and_keeps_nothing(other, fetch):
     other.go.set()
     until(lambda: not found.looking, "it went on after the film", 20)
     assert not found.files and not folder.exists() and len(other.asked) <= 2
+
+
+TIME = "00:00:01,000 --> 00:00:02,000"
+
+
+@pytest.mark.parametrize("suffix, text, made", [
+    (".srt", f"1\n{TIME}\nHi\n", None),
+    (".srt", f"\ufeff\n\n17 \n{TIME}\nHi\n", f"17 \n{TIME}\nHi\n"),
+    (".srt", f"{TIME}\nHi\n", f"1\n{TIME}\nHi\n"),
+    (".srt", f"1\r\n{TIME}\r\nHi\r\n", f"1\n{TIME}\nHi\n"),
+    (".vtt", "WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n", None),
+    (".vtt", "WEBVTT - A title\n\n00:01.000 --> 00:02.000\nHi\n", None),
+    (".vtt", "\ufeffWEBVTT\r\n\r\n00:01.000 --> 00:02.000\r\nHi\r\n", "WEBVTT\r\n\r\n00:01.000 --> 00:02.000\r\nHi\r\n"),
+    (".ass", ASS, None),
+    (".ssa", ASS.replace("\n", "\r\n"), None),
+    (".ass", ASS.replace("[Script Info]", "[script info]"), "[Script Info]\n" + ASS.replace("[Script Info]", "[script info]")),
+    (".ass", ASS.replace("[Script Info]", "[ Script Info ] "), "[Script Info]\n" + ASS.replace("[Script Info]", "[ Script Info ] ")),
+    (".ass", "; made by hand\n!: and by me\n\n" + ASS, "[Script Info]\n; made by hand\n!: and by me\n\n" + ASS),
+])
+def test_ordinary_files_pass_and_begin_as_ffmpeg_expects(suffix, text, made):
+    assert mesh_subtitles.checked(text.encode(), suffix, "").decode() == (text if made is None else made)
+
+
+@pytest.mark.parametrize("suffix, text", [
+    (".srt", f"#EXTM3U\n1\n{TIME}\nHi\n"), (".srt", f"1\nsomething else\n{TIME}\nHi\n"), (".srt", f"v=0\n{TIME}\nHi\n"),
+    (".srt", "WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n"), (".srt", f"\u0661\n{TIME}\nHi\n"),
+    (".vtt", f"#EXTM3U\nWEBVTT\n{TIME}\nHi\n"), (".vtt", f"WEBVTTX\n{TIME}\nHi\n"), (".vtt", f"1\n{TIME}\nHi\n"),
+    (".ass", "#EXTM3U\n" + ASS), (".ass", "; a comment\n#EXTM3U\n" + ASS), (".ass", ASS.replace("[Script Info]", "[Events]")),
+    (".ass", "; Dialogue: and nothing else"),
+])
+def test_a_file_that_begins_like_something_else_is_refused(suffix, text):
+    with pytest.raises(ValueError):
+        mesh_subtitles.checked(text.encode(), suffix, "")
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+def test_packed_fonts_and_pictures_are_left_out_and_nothing_else(end):
+    head = "[Script Info]\nTitle: [Fonts] of Paris\n\n[V4+ Styles]\nStyle: Default,Arial\n\n"
+    fonts = "[Fonts]\nfontname: a_0.ttf\n[AB]CDEF\n[!\"#$%&\n\n"
+    pictures = "[ GRAPHICS ]\nfilename: b.png\n!!!!\n"
+    events = "[EVENTS]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,[Fonts] Où\n\n"
+    rest = "[Aegisub Extradata]\nData: 1\n"
+    whole, wanted = (part.replace("\n", end) for part in (head + fonts + pictures + events + fonts + rest, head + events + rest))
+    assert mesh_subtitles.checked(whole.encode(), ".ass", "").decode() == wanted
+    with pytest.raises(ValueError):
+        mesh_subtitles.checked((head + fonts + "Dialogue: 0,x\n").encode(), ".ass", "")
+
+
+@pytest.mark.parametrize("suffix, text", [(".srt", f"1\n{TIME}\n"), (".vtt", f"WEBVTT\n\n{TIME}\n"), (".ass", ASS)])
+def test_a_file_that_grows_too_large_as_utf8_is_missing_at_once(other, fetch, monkeypatch, suffix, text):
+    raw = (text + "é" * 300).encode("cp1252")
+    monkeypatch.setattr(mesh_subtitles, "MAX_BYTES", len(raw) + 100)
+    other.has((suffix[1:], "fre", raw))
+    found = fetch(other.url)
+    assert found.missing and not found.files and len(other.asked) == 2
 
 
 # -- the picker --------------------------------------------------------------------------
