@@ -1,6 +1,7 @@
 """Persisted VAAPI failure so launches skip the startup stall (issue #236)."""
 from __future__ import annotations
 
+import functools
 import json
 import os
 from pathlib import Path
@@ -239,6 +240,25 @@ class StartupBehaviourTests(unittest.TestCase):
             self.assertIn("http://127.0.0.1:1/arriving", popen.call_args_list[0].args[0])
             self.assertFalse(hw.is_known_bad(root / hw.STATE_NAME, KEY))
         self.assertTrue(session.used_software_fallback)
+
+    def test_a_slow_film_from_another_computer_does_not_blame_the_gpu(self):
+        # #10756: its first seconds are read as fast as they come, which on a slow link may be too slow.
+        source = mock.Mock(is_mesh_source=True, total=1024)
+        source.input_url.return_value = "http://127.0.0.1:1/elsewhere"
+        elsewhere = functools.partial(streamer.MediaInfo, browser_source=source)
+        for exit_code in (None, 1):     # it waits for bytes, or it gave up by itself (#10715)
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as work, \
+                 mock.patch.object(streamer, "MediaInfo", elsewhere), \
+                 mock.patch.object(hw, "refuse_film") as refused:
+                root = Path(work)
+                session, popen, wait, error = self.run_start(root, [False, True], exit_code=exit_code)
+                self.assertIsNone(error)
+                self.assertEqual([c.args[0] for c in wait.call_args_list], [15, 30])
+                self.assertIn("-hwaccel", popen.call_args_list[0].args[0])
+                self.assertIn("http://127.0.0.1:1/elsewhere", popen.call_args_list[1].args[0])
+                self.assertFalse((root / hw.STATE_NAME).exists())
+                refused.assert_not_called()
+                self.assertFalse(session._vaapi_stalled)
 
     def test_software_failure_too_does_not_blame_the_gpu(self):
         with tempfile.TemporaryDirectory() as work:
