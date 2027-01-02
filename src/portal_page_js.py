@@ -512,7 +512,7 @@ function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")retur
   const raw=x&&x.rich_metadata&&typeof x.rich_metadata==="object"?x.rich_metadata:{},year=num(raw.year),rich=Object.keys(raw).length?{
     kind:["film","series","episode","music"].includes(raw.kind)?raw.kind:"",year:Number.isInteger(year)&&year>=1920&&year<=2049?year:null,
     artist:str(raw.artist).slice(0,120),album:str(raw.album).slice(0,120),
-    description:str(raw.description).slice(0,500),genres:Array.isArray(raw.genres)?raw.genres.filter(v=>typeof v==="string"&&v.trim()).slice(0,3):[]}:null;
+    description:str(raw.description).slice(0,500),series_score:num(raw.series_score),genres:Array.isArray(raw.genres)?raw.genres.filter(v=>typeof v==="string"&&v.trim()).slice(0,3):[]}:null;
   const links=[];for(const row of (x&&Array.isArray(x.industry_links)?x.industry_links:[]).slice(0,3)){
     if(!row||typeof row.label!=="string"||typeof row.href!=="string")continue;
     const ok=(row.label==="IMDb"&&/^https:\/\/www\.imdb\.com\/title\/tt[0-9]{7,10}\/$/.test(row.href))||
@@ -569,6 +569,9 @@ function renderNowIdentity(s,titleCopy){
         (item.label==="Discogs"&&/^https:\/\/www\.discogs\.com\/(?:release|master)\/[1-9][0-9]{0,15}$/.test(item.href));
       if(ok&&!links.some(row=>row.label===item.label))links.push({label:item.label,href:item.href})
     }
+    // #10765: TVmaze's series average rides on its own verified link, so source and score never part.
+    const scored=s.rich_metadata||{},score=scored.series_score,tvmaze=links.find(row=>row.label==="TVmaze");
+    if(tvmaze&&["series","episode"].includes(scored.kind)&&typeof score==="number"&&score>0&&score<=10)tvmaze.score=score.toFixed(1);
     const rich=s.rich_metadata||{},audio=s.media_kind==="audio"||rich.kind==="music",
       video=s.media_kind==="video"||["film","series","episode"].includes(rich.kind)||!!reportedYear||!!(release&&suffix);
     // A search is a user-clicked lookup, not an asserted identity or background request.
@@ -588,8 +591,8 @@ function renderNowIdentity(s,titleCopy){
     }
   }
   if(linkBox){const signature=JSON.stringify(links);if(linkBox.dataset.signature!==signature){linkBox.dataset.signature=signature;
-    linkBox.replaceChildren(...links.map(item=>{const a=document.createElement("a");a.textContent=item.label+" ↗";a.href=item.href;a.target="_blank";
-      a.rel="noopener noreferrer";a.referrerPolicy="no-referrer";a.title=item.search?"Search the catalogue in a new tab (match not yet verified)":"Open verified "+item.label+" information in a new tab";return a}))}
+    linkBox.replaceChildren(...links.map(item=>{const a=document.createElement("a");a.textContent=item.label+(item.score?" series "+item.score+"/10":"")+" ↗";a.href=item.href;a.target="_blank";
+      a.rel="noopener noreferrer";a.referrerPolicy="no-referrer";a.title=item.search?"Search the catalogue in a new tab (match not yet verified)":(item.score?"Average "+item.label+" score for the whole series. ":"")+"Open verified "+item.label+" information in a new tab";return a}))}
     // The last known picture (v 1) only keeps the row's height: the real links arrive without a jump.
     const waiting=s.v===1&&links.length>0;
     linkBox.hidden=waiting||!links.length;if(waiting)linkBox.dataset.waiting="1";else delete linkBox.dataset.waiting}

@@ -13,6 +13,7 @@ import time
 import cache_privacy
 import external_metadata_merge as merge
 import sqlite_busy
+from catalogue_fields import series_score
 from media_identity import identity_key, programme_key
 from external_identify import MIN_IDENTITY_CONFIDENCE, canonical_identity
 
@@ -135,6 +136,9 @@ def clean_record(value):
               "provider_id": provider_id, "collection_id": collection_id,
               "artist": artist, "album": album, "imdb_id": imdb_id, "artwork": artwork,
               "season": season, "episode": episode, "provenance": clean_provenance}
+    score = series_score(provider, kind, value.get("series_score"))
+    if score is not None:
+        record["series_score"] = score
     try:
         encoded = json.dumps(record, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
     except (TypeError, ValueError):
