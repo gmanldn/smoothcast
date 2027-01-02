@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 import find_film_wikidata
 import find_query
 
-from catalogue_fields import _display, _genres, _imdb, _normal, _summary, canonical_identity
+from catalogue_fields import _display, _genres, _imdb, _normal, _summary, canonical_identity, series_score
 from external_identity import _EPISODE_MARKER
 
 MAX_TEXT = 120
@@ -244,6 +244,10 @@ def _shows(name, year, season, episode, fetch, cancelled, *, find_links=False) -
             "provider": "TVmaze", "provider_id": ident, "imdb_id": _imdb(externals.get("imdb")),
             "description": _summary(show.get("summary")), "genres": _genres(show.get("genres")),
             "query": None, "artwork": art if isinstance(art, str) else None}))
+        rating = show.get("rating")
+        average = series_score("TVmaze", "series", rating.get("average") if isinstance(rating, dict) else None)
+        if average is not None:
+            out[-1][1]["series_score"] = average  # from this same reply: no further request
         if find_links:
             entry = out[-1][1]
             entry["catalogue_url"] = catalogue_page(canonical_identity(entry), show.get("url"))
@@ -273,6 +277,8 @@ def _shows(name, year, season, episode, fetch, cancelled, *, find_links=False) -
             "query": ("episode", series, season, episode),
             "artwork": (episode_image.get("original") or episode_image.get("medium"))
             if episode_image else show.get("artwork")}))
+        if "series_score" in show:  # the series' score, never the single episode's
+            episodes[-1][1]["series_score"] = show["series_score"]
     return episodes
 
 
@@ -492,6 +498,8 @@ def harvest(identity, cancelled=lambda: False) -> dict | None:
     }
     if candidate.get("kind") == "episode":
         record["season"], record["episode"] = candidate.get("season"), candidate.get("episode")
+    if "series_score" in candidate:
+        record["series_score"] = candidate["series_score"]
     return record if not cancelled() else None
 
 
