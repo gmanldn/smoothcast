@@ -234,6 +234,33 @@ def test_a_guests_sound_change_shows_on_the_hosts_open_page_and_spares_the_contr
         room.close()
 
 
+def test_the_host_sees_who_changed_the_sound_once():
+    """#10302: one guest working one control is one line, with the guest's name and the final value."""
+    room = Room(SONGS)
+    lines = "() => [...document.querySelectorAll('#activity .ev span')].map(e => e.textContent).filter(t => t.includes('Bass'))"
+    try:
+        with chromium() as browser:
+            room.server.is_host_client = lambda client: True  # the role is fixed at login
+            host = Guest(browser, room, "Host", (1280, 900))
+            host.open("peoplePanel")
+            room.server.is_host_client = lambda client: False
+            guest = Guest(browser, room, "Sam", (1280, 900))
+            guest.open("audioPanel")
+            page = guest.page
+            page.wait_for_function("() => !document.getElementById('audioShaping').hidden", timeout=10000)
+            for value in (1, 2):
+                page.evaluate("""value => { const n = document.getElementById('hostSetting-strip_bass');
+                  n.value = value; n.dispatchEvent(new Event('change', {bubbles: true})); }""", str(value))
+                wait_until(lambda: room.app.settings["strip_bass"] == value, "Bass reaches the host store", pump=page)
+                page.wait_for_function("() => !document.getElementById('hostSetting-strip_bass').disabled")
+            host.page.wait_for_function(f"() => ({lines})().includes('Sam set Bass to +2 dB')", timeout=5000)
+            assert host.page.evaluate(lines) == ["Sam set Bass to +2 dB"]
+            host.assert_clean()
+            guest.assert_clean()
+    finally:
+        room.close()
+
+
 def test_unreported_receiver_volume_reads_unavailable_not_zero():
     room = Room(SONGS)
     try:

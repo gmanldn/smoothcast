@@ -39,7 +39,9 @@ and an unreported level reads as unavailable. Guests have the full range, with
 no guest ceiling. Any attenuation left on the cast stream is returned to full
 when the volume or mute is changed.
 
-The room also shows live presence and a bounded activity feed. An open room
+The room also shows live presence and a bounded activity feed. The feed says who
+changed the sound, for example "Sam set Bass to +2 dB"; repeated changes to one
+control within ten seconds are one entry with the final value. An open room
 refreshes about every two seconds while visible, backs off if the host stops
 responding, and refreshes again when you return to the tab. Votes are a
 visible signal and are preserved across refreshes; queue order remains under
