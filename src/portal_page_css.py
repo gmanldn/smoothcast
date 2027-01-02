@@ -115,6 +115,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #findChips button{min-height:44px;padding:var(--sc-space-sm) 13px}
 #findPanel #findChips button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
 #findPanel .find-results-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sc-space-sm);margin-top:18px}
+#findPanel #findOnlineStatus{margin:var(--sc-space-md) 0 0;font-weight:600}
 #findPanel .find-results-head h3{margin:0;font-size:1.1rem}
 #findPanel #findStatus{margin:6px 0 var(--sc-space-md);overflow-wrap:anywhere}
 #findPanel .find-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0 18px}
@@ -462,16 +463,24 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #magnetSettingsPanel .source-state{margin:0;font-size:.84rem;font-weight:600;color:var(--muted)}
 #magnetSettingsPanel .source-state[data-tone="good"]{color:var(--ok)}
 #magnetSettingsPanel .source-state[data-tone="bad"]{color:var(--danger)}
+#magnetSettingsPanel .source-state[data-tone="todo"]{color:var(--text)}
 #indexerForm{display:grid;gap:var(--sc-space-md);min-width:0;padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md)}
-#indexerForm[hidden],#indexerMore[hidden],#magnetSettingsPanel .source-second[hidden]{display:none}
+#indexerForm[hidden],#indexerMore[hidden],#prowlarrKeyForm[hidden],#prowlarrActions>[hidden],#magnetSettingsPanel .source-second[hidden]{display:none}
 #indexerForm p,#magnetSettingsPanel .source-second p{margin:0}
 #magnetSettingsPanel .setup-steps{display:grid;gap:var(--sc-space-xs);margin:0;padding-left:1.4em}
 #magnetSettingsPanel .setup-steps[hidden]{display:none}
 #magnetSettingsPanel .setup-steps li{display:list-item;padding-left:var(--sc-space-xs);font-size:.9rem;line-height:1.5}
-#indexerForm .source-field{display:grid;gap:var(--sc-space-xs);min-width:0}
-#indexerForm .source-field label{margin:0;font-weight:600}
-#indexerForm .source-field input{width:100%;min-width:0;min-height:44px;margin:0}
+#magnetSettingsPanel .indexer-elsewhere{display:grid;gap:var(--sc-space-md);min-width:0}
+#prowlarrHere p{margin:0}
+#prowlarrHere #indexerState{font-size:1rem}
+#prowlarrStep:not(:empty){margin-top:var(--sc-space-xs)}
+#prowlarrLink{display:inline-flex;align-items:center;min-height:44px;padding:0 var(--sc-space-md);border:1px solid var(--entry-outline);border-radius:var(--r-md);background:var(--entry-fill);color:var(--entry-text);font-weight:650;text-decoration:none}
+#prowlarrActions:not(:has(>:not([hidden]))){display:none}
+#indexerForm .source-field,#prowlarrKeyForm{display:grid;gap:var(--sc-space-xs);min-width:0}
+#indexerForm .source-field label,#prowlarrKeyForm label{margin:0;font-weight:600}
+#indexerForm .source-field input,#prowlarrKeyForm input{width:100%;min-width:0;min-height:44px;margin:0}
 #indexerForm code{overflow-wrap:anywhere}
+#magnetSettingsPanel .indexer-row>details{flex:1 1 100%;min-width:0}
 #indexerAddressNote:empty,#indexerStatus:empty{display:none}
 #magnetSettingsPanel .setup-result{margin:0;padding:var(--sc-space-md);border-left:3px solid var(--line);background:var(--input);font-weight:600}
 #magnetSettingsPanel .setup-result[data-ok="true"]{border-left-color:var(--ok)}

@@ -1071,7 +1071,7 @@ const fetch=async(url,options)=>{
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_link_job_timeout_reports_ambiguous_outcome_and_keeps_request_identity():
-    start = SCRIPT.index("async function post(path,body,repeat=false){")
+    start = SCRIPT.index("async function post(path,body,repeat=false,")
     end = SCRIPT.index('\nconst keepScreenOn=', start)
     fixture = r"""
 const assert=require("node:assert/strict");
