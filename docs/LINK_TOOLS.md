@@ -37,3 +37,5 @@ file from one exact commit, and refuses it unless its size and SHA-256 match.
 
 **Linux download tools** runs every Monday and fails when a pinned source, or the Alpine image that
 builds them, has a newer stable release. OpenSSL stays on its long-term 3.5 series.
+It also fails when MSYS2 has a newer release than `PINNED_MSYS2` in `setup/bootstrap.py`, which the
+Windows setup uses when GitHub does not name the newest. Update its date and SHA-256 together.
