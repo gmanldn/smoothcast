@@ -105,7 +105,7 @@ def test_a_skip_plays_on_a_tv_that_reads_the_first_segment_before_it_jumps():
 
 @pytest.mark.parametrize(("sound", "skip_to", "until_second", "hears"), [
     pytest.param(("-itsoffset", "5", "-f", "lavfi", "-i", "sine"), None, 12.0, True, id="sound-starts-late"),
-    pytest.param(("-f", "lavfi", "-t", "104", "-i", "sine"), 100.0, 112.0, True, id="sound-ends-early"),
+    pytest.param(("-f", "lavfi", "-t", "126.5", "-i", "sine"), 110.0, 129.0, True, id="sound-ends-early"),
     pytest.param((), 100.0, 106.0, False, id="no-sound"),
 ])
 def test_a_film_with_missing_sound_plays_on_such_a_tv(sound, skip_to, until_second, hears):
