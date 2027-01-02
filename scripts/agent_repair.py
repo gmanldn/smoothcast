@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -76,10 +77,12 @@ _HAND_BACK = re.compile(
     r"on a fix only its author can make:")
 _BRANCH = re.compile(r"sc/issue-([1-9][0-9]*)-[A-Za-z0-9._-]+")
 _MAX_SCAN = 8
+_OLDEST_SCAN = 4
+_ROTATE_SECONDS = 60
 
 
-def held_candidates(rows: object) -> list[tuple[int, int, str, str]]:
-    """Oldest eligible red ready PRs; never take clean, draft or fork work."""
+def held_candidates(rows: object, *, now: float | None = None) -> list[tuple[int, int, str, str]]:
+    """Bounded oldest-first prefix plus rotating tail; never take clean, draft or fork work."""
     if not isinstance(rows, list):
         return []
     candidates = []
@@ -99,7 +102,17 @@ def held_candidates(rows: object) -> list[tuple[int, int, str, str]]:
     counts = {}
     for ticket, *_ in candidates:
         counts[ticket] = counts.get(ticket, 0) + 1
-    return sorted((c for c in candidates if counts[c[0]] == 1), key=lambda c: c[1])[:_MAX_SCAN]
+    ordered = sorted((c for c in candidates if counts[c[0]] == 1), key=lambda c: c[1])
+    if len(ordered) <= _MAX_SCAN:
+        return ordered
+    # Each independent dispatcher sees the same bounded window during a minute.
+    # Keep the oldest four preferred but do not let permanently ineligible PRs
+    # consume every discovery slot. No shared cursor or extra GitHub requests.
+    prefix, tail = ordered[:_OLDEST_SCAN], ordered[_OLDEST_SCAN:]
+    width = _MAX_SCAN - _OLDEST_SCAN
+    window = int((time.time() if now is None else now) // _ROTATE_SECONDS)
+    start = (window * width) % len(tail)
+    return prefix + [tail[(start + offset) % len(tail)] for offset in range(width)]
 
 
 def handed_back(comments: list[dict], pr: int, head: str) -> bool:
