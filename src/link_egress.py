@@ -9,7 +9,9 @@ unspecified, deprecated site-local fec0::/10, IPv4-mapped/compatible IPv6 wrappe
 ``EgressProxy`` enforces it on the wire: an HTTP ``CONNECT``-only proxy that
 resolves the name itself, requires EVERY answer to be public (a mixed answer
 is a rebinding attempt), then connects to the already-checked IP, so a second
-lookup can never swap in a private address. Each new connection, including one
+lookup can never swap in a private address. The connection itself leaves out this
+computer's own addresses and the IPv6 networks it is directly part of, as the
+system knows them at that moment. Each new connection, including one
 following a redirect, is checked again. Ports, concurrency, per-tunnel bytes,
 idle time and total time are bounded. No inbound port is ever opened (the proxy
 listens on a private UNIX socket). GTK-free; stdlib only.
@@ -22,6 +24,7 @@ import os
 from pathlib import Path
 import select
 import socket
+import sys
 import threading
 import time
 
@@ -81,6 +84,82 @@ def resolve_public(host: str, port: int, resolver: Callable = socket.getaddrinfo
     return out
 
 
+def _mac_ipv6() -> list[tuple[bytes, int]]:
+    """``getifaddrs``: a list of {next, name, flags, address, netmask, ...}; byte 0 of an address is its length."""
+    import ctypes
+    lib, first = ctypes.CDLL(None, use_errno=True), ctypes.c_void_p()
+    lib.freeifaddrs.argtypes, lib.freeifaddrs.restype = [ctypes.c_void_p], None
+    if lib.getifaddrs(ctypes.byref(first)):
+        raise OSError(ctypes.get_errno(), "getifaddrs")
+    found = []
+    try:
+        entry = first.value
+        while entry:
+            following, _name, _flags, address, mask = (ctypes.c_void_p * 5).from_address(entry)
+            if address and ctypes.string_at(address, 2)[1] == socket.AF_INET6:
+                bits = ctypes.string_at(mask, ctypes.string_at(mask, 1)[0])[8:24] if mask else b"\xff" * 16
+                found.append((ctypes.string_at(address + 8, 16), int.from_bytes(bits, "big").bit_count()))
+            entry = following
+    finally:
+        lib.freeifaddrs(first)
+    return found
+
+
+def _windows_ipv6() -> list[tuple[bytes, int]]:
+    """``GetUnicastIpAddressTable``: a count, then rows of 80 bytes with the address at 8 and its prefix at 60."""
+    import ctypes
+    api, table = ctypes.WinDLL("iphlpapi"), ctypes.c_void_p()  # type: ignore[attr-defined]
+    api.FreeMibTable.argtypes, api.FreeMibTable.restype = [ctypes.c_void_p], None
+    failed = api.GetUnicastIpAddressTable(23, ctypes.byref(table))
+    if failed == 1168:  # there is none
+        return []
+    if failed or not table.value:
+        raise OSError(failed, "GetUnicastIpAddressTable")
+    try:
+        rows = ctypes.string_at(table.value + 8, 80 * ctypes.c_uint32.from_address(table.value).value)
+    finally:
+        api.FreeMibTable(table)
+    return [(rows[at + 8:at + 24], rows[at + 60]) for at in range(0, len(rows), 80)]
+
+
+def _ipv6_addresses() -> list[tuple[bytes, int]]:
+    """This computer's own IPv6 addresses now, each with the length of its network's prefix."""
+    if sys.platform == "win32":
+        return _windows_ipv6()
+    if not sys.platform.startswith("linux"):
+        return _mac_ipv6()
+    with open("/proc/net/if_inet6", encoding="ascii") as listed:
+        rows = [line.split() for line in listed]
+    return [(bytes.fromhex(row[0]), int(row[2], 16)) for row in rows]
+
+
+def refuse_nearby(family: int, address: str) -> None:
+    """EgressDenied for an address of this computer or of an IPv6 network it is directly part of.
+
+    Asked anew for each connection, so a changed network counts at once. An address given out alone
+    (/128) belongs to the usual /64. Where the addresses cannot be read, no IPv6 address is used.
+    """
+    ip = ipaddress.ip_address(address)
+    if family == socket.AF_INET6:
+        try:
+            near = any(ip in ipaddress.ip_network((own, min(prefix, 64)), strict=False)
+                       for own, prefix in _ipv6_addresses())
+        except (OSError, ValueError, IndexError, AttributeError) as exc:
+            raise EgressDenied("this computer's networks cannot be read") from exc
+        if near:
+            raise EgressDenied("destination is on this computer's own network")
+    with socket.socket(family, socket.SOCK_DGRAM) as route:
+        route.connect((address, 443))  # sends nothing; the system picks the address it would call from
+        if _same(route):
+            raise EgressDenied("destination is this computer")
+
+
+def _same(sock: socket.socket) -> bool:
+    """Whether both ends have one address, which only a connection to this computer has."""
+    near, far = (ipaddress.ip_address(name[0].split("%")[0]) for name in (sock.getsockname(), sock.getpeername()))
+    return near == far
+
+
 class EgressProxy:
     def __init__(self, socket_path: str | Path | None, *, resolver: Callable = socket.getaddrinfo,
                  connector: Callable[[int, str, int], socket.socket] | None = None,
@@ -108,10 +187,13 @@ class EgressProxy:
 
     @staticmethod
     def _connect(family: int, address: str, port: int) -> socket.socket:
+        refuse_nearby(family, address)
         sock = socket.socket(family, socket.SOCK_STREAM)
         sock.settimeout(CONNECT_SECONDS)
         try:
             sock.connect((address, port))
+            if _same(sock):
+                raise EgressDenied("destination is this computer")
         except OSError:
             sock.close()
             raise
@@ -174,13 +256,18 @@ class EgressProxy:
             if not self._slots.acquire(blocking=False):
                 return self._reply(client, "503 Service Unavailable")
             try:
-                upstream = None
+                upstream, refused = None, False
                 for family, address in targets:  # pinned: the IPs we just verified
                     try:
                         upstream = self._connector(family, address, int(port_text))
                         break
+                    except EgressDenied:
+                        refused = True
                     except OSError:
                         continue
+                if upstream is None and refused:
+                    self.denied += 1
+                    return self._reply(client, "403 Forbidden")
                 if upstream is None:
                     return self._reply(client, "502 Bad Gateway")
                 with upstream:

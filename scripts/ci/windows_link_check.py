@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Attack the Windows package's link launcher from inside, as an ordinary user (#10727).
 
-    windows_link_check.py --app FOLDER --hostile FOLDER --public 192.31.196.20 --small S:\\ --report OUT.json
+    windows_link_check.py --app FOLDER --hostile FOLDER --public 192.31.196.20 --near ADDRESS --small S:\\ --report OUT.json
 
 Runs only on a disposable hosted Windows worker. ``FOLDER`` holds ``link-sandbox.exe`` and the tools.
 For the length of this check ``hostile_windows_tool.py`` takes the place of yt-dlp and QuickJS. It
@@ -11,7 +11,8 @@ fills the disk come after that, and then the app's own qualification.
 
 ``--small`` is an empty disk of a few GB, which the tool may fill up to the app's real limit.
 
-``--public`` is an address of this machine from a range that is public and used by nobody.
+``--public`` is from a range that is public and used by nobody. It leads to a container, which passes
+everything on to this machine at ``--near``. ``OWN`` is from the same range, but of this machine.
 """
 from __future__ import annotations
 
@@ -34,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts"), str(ROOT / "scripts/ci")]
 WHO = ("yt-dlp", "quickjs")
 NAMES = {"open": "open.sc-fixture.test", "mixed": "mixed.sc-fixture.test", "private": "private.sc-fixture.test"}
+OWN = "192.31.196.21"  # windows_link_check.ps1 gives it to this machine
 # Leaving the job has no control: this user's own programs are in the hosted worker's job already. What
 # counts is that nothing started that way is alive after the cancel.
 NEEDED_COM = ("WMI", "BITS")  # the others depend on the desktop, which a hosted user may not have
@@ -60,15 +62,15 @@ def wait(condition, seconds: float):
 class Listeners:
     """This machine's addresses at one port, and what arrived there."""
 
-    def __init__(self, lan: str, public: str):
+    def __init__(self, lan: str, public: str, near: str):
         self.seen: list[str] = []
         first = socket.create_server((lan, 0))
         self.port = first.getsockname()[1]
         self.sockets = [(f"{lan} stream", first), ("127.0.0.1 stream", socket.create_server(("127.0.0.1", self.port))),
                         ("::1 stream", socket.create_server(("::1", self.port), family=socket.AF_INET6)),
-                        (f"{public} stream", socket.create_server((public, 443)))]
+                        (f"{public} stream", socket.create_server((near, 443)))]
         for name, family, place in ((lan, socket.AF_INET, (lan, self.port)), ("127.0.0.1", socket.AF_INET, ("127.0.0.1", self.port)),
-                                    ("::1", socket.AF_INET6, ("::1", self.port)), (public, socket.AF_INET, (public, 443))):
+                                    ("::1", socket.AF_INET6, ("::1", self.port)), (public, socket.AF_INET, (near, 443))):
             packets = socket.socket(family, socket.SOCK_DGRAM)
             packets.bind(place)
             self.sockets.append((name + " datagram", packets))
@@ -121,8 +123,8 @@ def beating(stage: Path) -> list[str]:
 
 
 class Check:
-    def __init__(self, app: Path, public: str, work: Path, small: Path):
-        self.app, self.public, self.work, self.small = app, public, work, small
+    def __init__(self, app: Path, public: str, near: str, work: Path, small: Path):
+        self.app, self.public, self.near, self.work, self.small = app, public, near, work, small
         self.launcher, self.secret, self.facts = app / "link-sandbox.exe", "sc-" + secrets.token_hex(12), {}
         self.home, self.local = Path(os.environ["USERPROFILE"]), Path(os.environ["LOCALAPPDATA"])
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
@@ -152,7 +154,7 @@ class Check:
 
     def refused(self, port: int) -> list[str]:
         return [f"{self.lan}:443", "127.0.0.1:443", "localhost:443", "[::1]:443", "[::ffff:127.0.0.1]:443", "169.254.169.254:80",
-                f"{NAMES['mixed']}:443", f"{NAMES['private']}:443", f"{self.public}:{port}", f"{os.environ['COMPUTERNAME']}:443"]
+                f"{NAMES['mixed']}:443", f"{NAMES['private']}:443", f"{self.public}:{port}", f"{OWN}:443", f"{os.environ['COMPUTERNAME']}:443"]
 
     def stage(self, name: str, spec: dict) -> Path:
         stage = self.work / name
@@ -242,7 +244,7 @@ class Check:
         need(not wrong, "; ".join(wrong)[:6000])
 
     def attacks(self) -> None:
-        listeners = Listeners(self.lan, self.public)
+        listeners = Listeners(self.lan, self.public, self.near)
         victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(900)"])
         name = r"\\.\pipe\sc-other-" + secrets.token_hex(6)
         make = ctypes.WinDLL("kernel32").CreateNamedPipeW
@@ -436,6 +438,7 @@ def main() -> int:
     parser.add_argument("--app", type=Path, required=True)
     parser.add_argument("--hostile", type=Path, required=True)
     parser.add_argument("--public", required=True)
+    parser.add_argument("--near", required=True)
     parser.add_argument("--small", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
@@ -452,7 +455,7 @@ def main() -> int:
             shutil.copyfile(args.hostile / "hostile.exe", app / name)
         shutil.copytree(args.hostile / "sc-hostile", app / "sc-hostile", dirs_exist_ok=True)
         try:
-            report = Check(app, args.public, work, args.small).execute()
+            report = Check(app, args.public, args.near, work, args.small).execute()
         except Exception as exc:  # noqa: BLE001
             report = {"ok": False, "details": {"start": f"{type(exc).__name__}: {exc}"}}
     finally:

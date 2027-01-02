@@ -7,6 +7,7 @@ on:
       - .github/workflows/packaged-youtube-windows.yml
       - packaging/SmoothCast.spec
       - packaging/quickjs.lock.json
+      - scripts/ci/address_relay.py
       - scripts/ci/build_quickjs.py
       - scripts/ci/hostile_windows_tool.py
       - scripts/ci/packaged_youtube_windows.py

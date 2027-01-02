@@ -60,6 +60,13 @@ It never enables a provider: the owner still switches YouTube/BitTorrent on in
 Preferences, and nothing needs installing by guests. Without bubblewrap, or on
 another platform, it prints the exact repair step and exits non-zero.
 
+## Where a download may connect
+
+Every system but the BitTorrent worker uses the proxy of `src/link_egress.py`. It connects to public
+addresses only. At the moment it connects it also leaves out this computer's own addresses and the IPv6
+networks the computer is directly part of. It asks the system anew each time, so a changed network
+counts at once. If the system does not name its IPv6 addresses, downloads use IPv4 only.
+
 ## Reference launcher: public-only egress (Linux, YouTube)
 
 `scripts/link_sandbox_bwrap.py` is a ready launcher built on bubblewrap
