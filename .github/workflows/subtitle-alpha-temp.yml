@@ -1,0 +1,38 @@
+name: Subtitle pictures on old and new FFmpeg (temporary)
+on:
+  push:
+    branches: ['sc/issue-10800-subtitle-alpha']
+permissions:
+  contents: read
+concurrency:
+  group: subtitle-alpha
+  cancel-in-progress: true
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: FFmpeg
+        run: |
+          if test "$RUNNER_OS" = Windows; then
+            python scripts/packaging/stage_windows_ffmpeg.py --out build/windows-ffmpeg
+            dirname "$(cygpath -w "$(find "$PWD/build/windows-ffmpeg" -name ffmpeg.exe)")" > /dev/null
+            cygpath -w "$(dirname "$(find "$PWD/build/windows-ffmpeg" -name ffmpeg.exe)")" >> "$GITHUB_PATH"
+          else
+            sudo apt-get update -qq; sudo apt-get install -qq -y ffmpeg fonts-dejavu-core > /dev/null
+          fi
+      - run: |
+          ffmpeg -version | head -1
+          python -m pip install -q -e '.[dev]'
+          SMOOTHCAST_REAL_FFMPEG=1 python -m pytest -q -rs -p no:cacheprovider tests/test_subtitle_pictures.py
