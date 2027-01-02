@@ -194,7 +194,7 @@ assert.equal(stored.has("sc_press_lost"),false);               // an ordinary qu
 def test_the_press_counts_from_when_it_was_sent_and_the_pages_own_requests_never_do():
     """Starting a refresh makes the browser forget the press: then the answer came too late (#8352)."""
     import js_slice
-    _run_checked(js_slice.functions(portal_page_js.JS, "post") + r"""
+    _run_checked(js_slice.functions(portal_page_js.JS, "showUpdateNotice", "retryAfterSeconds", "waitCopy", "post") + r"""
 const csrf="room",clientHeaders={},STALE_PAGE_COPY="stale",REPEAT_STALE_COPY="again",FAILED_REQUEST_COPY="failed";
 const clearTimeout=()=>{};
 const active=on=>Object.defineProperty(globalThis,"navigator",{configurable:true,value:{userActivation:{isActive:on}}});
