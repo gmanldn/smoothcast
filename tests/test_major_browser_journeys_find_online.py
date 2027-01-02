@@ -86,6 +86,21 @@ def _type(page, text: str) -> None:
     page.keyboard.type(text, delay=30)
 
 
+def _hold_the_clock(page) -> None:
+    """From here the test moves the page's timers, and the page counts the searches it starts."""
+    page.clock.install()
+    page.evaluate("""() => {
+      window.searchesStarted = 0;
+      document.getElementById("findInput").addEventListener("sc-find-external", () => { window.searchesStarted++; });
+    }""")
+
+
+def _started(page, milliseconds: int = 0) -> int:
+    """The searches the page started itself, once its timers ran for *milliseconds*."""
+    page.clock.run_for(milliseconds)
+    return page.evaluate("() => window.searchesStarted")
+
+
 @pytest.mark.parametrize("width", [390, 1280])
 def test_typing_a_title_and_waiting_brings_online_results(width):
     with _find(width) as (page, searches):
@@ -100,10 +115,14 @@ def test_typing_a_title_and_waiting_brings_online_results(width):
         page.locator("#youtubeResults .queue-item").first.wait_for(timeout=15000)
         line.filter(has_text="Found 3 magnet results and 1 YouTube result.").wait_for(timeout=10000)
         assert "No shared library matches" not in library.inner_text()
+        _hold_the_clock(page)
         page.keyboard.type(" ")
-        page.wait_for_timeout(2000)  # negative hold: a second search would start after one second
+        assert _started(page, 2000) == 0, "a space at the end changes no words"
         assert sorted(searches.asked) == [("magnet", "Sintel"), ("youtube", "Sintel")]
         assert page.locator("#magnetResults .queue-item").count() == 3
+        page.keyboard.type("x")     # other words do start a search on the same clock
+        assert _started(page, 2000) == 1
+        wait_until(lambda: len(searches.asked) == 4, "the search for the other words", timeout=15, pump=page)
 
 
 def test_smartfind_takes_over_a_search_that_just_started_by_itself():
@@ -111,10 +130,14 @@ def test_smartfind_takes_over_a_search_that_just_started_by_itself():
         searches.held.add("Sintel")
         _type(page, "Sintel")
         wait_until(lambda: len(searches.asked) == 2, "the words to be searched after the pause", timeout=15, pump=page)
+        sent = []
+        page.on("request", lambda request: sent.append(request.url)
+                if request.url.endswith(("/api/search/youtube", "/api/search/magnets", "/api/search/magnets/stream"))
+                else None)
+        _hold_the_clock(page)
         page.locator("#findSubmit").click()
-        page.wait_for_timeout(1500)  # negative hold: a fresh search would have cancelled the first by now
-        assert sorted(searches.asked) == [("magnet", "Sintel"), ("youtube", "Sintel")]
-        assert searches.dropped == []
+        assert _started(page, 2000) == 1, "SmartFind was pressed once"
+        assert sent == [], "it took over the running search instead of asking again"
         searches.held.clear()
         page.locator("#findOnlineStatus").filter(
             has_text="Found 3 magnet results and 1 YouTube result.").wait_for(timeout=20000)
@@ -151,7 +174,10 @@ def test_a_host_who_turned_automatic_search_off_keeps_the_button():
         with _find() as (page, searches):
             _type(page, "Sintel")
             page.locator("#findOnlineStatus").filter(has_text="Press SmartFind to search online").wait_for(timeout=10000)
-            page.wait_for_timeout(2000)  # negative hold: typing alone must not search
+            _hold_the_clock(page)
+            page.keyboard.type("x")
+            page.keyboard.press("Backspace")    # typed again, now on the test's clock
+            assert _started(page, 2000) == 0, "typing alone must not search"
             assert searches.asked == []
             page.locator("#findSubmit").click()
             page.locator("#youtubeResults .queue-item").first.wait_for(timeout=15000)
