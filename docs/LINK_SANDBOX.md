@@ -206,11 +206,15 @@ no setup. Each run gets:
 - a named pipe as its only way out. The launcher answers it with the policy of
   `src/link_egress.py`, and only for processes of this job.
 
-The first setup gives the worker, and the ordinary users of this computer, permission to read the
-app's folder. That permission stays until SmoothCast is removed.
+The setup gives the worker, and the user's present sign-in, permission to read one folder: the one
+SmoothCast is installed in (`%LOCALAPPDATA%\Programs\smoothcast`). It holds only the installed program.
+Settings, keys, logs, downloads and uploads are elsewhere. After a new sign-in the launcher renews the
+permission and removes the earlier one. Other accounts of the computer get no access. When the last
+run in a staging folder ends, the folder is the user's alone again.
 
 It runs only the package's own `yt-dlp.exe` and `ffprobe.exe`. FFmpeg and QuickJS run as children of
-`yt-dlp`, so inside the same container. The app stops a job that fills the disk, as on Linux. Each
+`yt-dlp`, so inside the same container. The app stops a job that fills the disk. On Windows
+it looks at the disk 20 times a second and stops at 1.5 GiB free; elsewhere 4 times, and 512 MiB. Each
 program sees the system's own read-only folders and settings, like any program on Windows.
 
 Hosted proof: `.github/workflows/packaged-youtube-windows.yml` runs `scripts/ci/windows_link_check.py`.

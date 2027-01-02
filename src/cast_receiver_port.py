@@ -510,7 +510,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             else:
                 _log_load_failure(cancel)
                 # Never a second URL once one was offered: the watch binds one per LOAD.
-                retry = (not self._load_offered and recovery_guard is None and captions_suspected(exc)
+                # Nor are captions to blame when the film's own source went away: it clears on_lost to say so.
+                lost = mesh_source is not None and self.on_source_lost is not None and mesh_source.on_lost is None
+                retry = (not self._load_offered and recovery_guard is None and not lost and captions_suspected(exc)
                          and not (cancel is not None and cancel.is_set()))
             # Startup may have created an encoder, HLS server or helper before
             # raising. Retire that candidate while this LOAD still owns cleanup;
@@ -660,8 +662,11 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         metrics = self._metrics
         if active and metrics is not None:
             report, rate = info or {}, (info or {}).get("playback_rate")
-            # The position is only comparable with the clock at normal speed.
-            stamp = report.get("status_stamp") if rate in (None, 0, 1) else None
+            # Do not carry a normal-speed baseline across another playback rate.
+            normal_rate = rate is None or (type(rate) in (int, float) and rate == 1)
+            if not normal_rate:
+                metrics.forget_position()
+            stamp = report.get("status_stamp") if normal_rate else None
             if metrics.observe_state(castctl.player_state(info), now=self._metrics_clock(),
                                      position=report.get("current_time"), stamp=stamp):
                 # The time of each stall, to compare with what people in the room saw.

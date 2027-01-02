@@ -125,7 +125,7 @@ The room is one responsive page served by the host with local interface assets. 
 | --- | --- |
 | **Live** | Now Playing, the selected target, transport, ±10 s, mute, subtitles, picture and volume, plus one place to cast or add media |
 | **Queue** | The shared Up Next: vote, play now, play next, move, remove, and add files or links |
-| **Find** | SmartFind searches shared libraries, YouTube and openly licensed torrent sources together |
+| **Find** | Searches shared libraries, YouTube and the host's torrent sources together, as you type or with SmartFind |
 | **Media** | One pool of everything this room knows about: shared libraries, earlier uploads and unfinished shares |
 | **Mesh** | A live map of this room, nearby SmoothCast computers, receivers, transfers and network health |
 | **Screens** | Turn any browser into a screen or speaker and control it |
@@ -223,7 +223,7 @@ Sources: docs/WEB_TRANSFER_JOURNEY.md; docs/UPLOAD_ARCHITECTURE.md; src/portal_u
 
 ### Find & Play
 
-*Your own shared collection comes first. One explicit search also asks external catalogues.*
+*Your own shared collection comes first. Pause for a second and Find also asks the online catalogues.*
 
 #### The house library
 
@@ -231,7 +231,9 @@ Search the folders the host has chosen to share, by title, artist or type, and a
 
 #### One Find, three discovery routes [unique]
 
-Type a title and press **SmartFind** or Enter. It searches the shared libraries, YouTube and the host's installed addons in parallel; **YouTube** and **Magnet** search one source on their own. External searches send your search terms to those providers. Discovery requires a qualified search worker, and downloading is a separate, explicit action.
+Type a title. The shared libraries are searched as you type. When you stop typing for about a second, and the title has 3 or more characters, Find also searches YouTube and the host's installed addons; **SmartFind** or Enter does that at once. One line under the search box says what is being searched and what was found. **YouTube** and **Magnet** search one source on their own.
+
+Online searches send your words to those providers, including searches that start after a pause. Links, and filters such as `artist:name`, are not sent. To keep a source out, untick it behind the information button. The host can turn off **Automatic search** in Settings, **Torrent sources and trackers**, **Lists and automatic search**; then only SmartFind, Enter and the source buttons search online. Discovery requires a qualified search worker, and downloading is a separate, explicit action.
 
 **More YouTube results** adds further videos, up to 600 ranked entries, though YouTube usually runs out first; deeper pages take longer. Live and upcoming streams are left out.
 
@@ -557,7 +559,7 @@ Compatible files are passed through untouched. An explicit audio track, playback
 
 #### Encoders
 
-Linux uses VAAPI with a bounded software fallback; macOS and Windows use software libx264. Software output is bounded to 1080p and high-frame-rate sources to 30 fps. A VAAPI stall followed by a software success is remembered per FFmpeg binary, render device, driver and kernel: hardware is tried again after 10 minutes, then after an hour, then once a day if it keeps failing; `smoothcast --reprobe-encoder` clears it. FFmpeg runs at below-normal priority (`lower_ffmpeg_priority`).
+Linux uses VAAPI with a bounded software fallback; macOS and Windows use software libx264. Software output is bounded to 1080p and high-frame-rate sources to 30 fps. A VAAPI stall followed by a software success is remembered per FFmpeg binary, render device, driver and kernel: hardware is tried again after 10 minutes, then after an hour, then once a day if it keeps failing; a hardware start that works, or `smoothcast --reprobe-encoder`, clears it. A film the chip cannot read is converted in software until SmoothCast restarts, and does not count against the chip. FFmpeg runs at below-normal priority (`lower_ffmpeg_priority`).
 
 #### Automatic quality
 
@@ -825,7 +827,7 @@ Sources: docs/LIBRARY_INDEX.md; docs/MESH_PROTOCOL.md; docs/MESH_SEARCH.md; src/
 
 #### Job contract
 
-A guest confirms acquisition authority with each request. The room host executes: one active worker and at most four outstanding jobs per room, with the same canonical source coalesced. Stages are pending, resolving, downloading, verifying, queueing and ready, or a failure or cancellation. Free disk space is the only size limit: a download starts when the file fits with 2 GiB to spare and stops if free space falls below 512 MiB. It may take 30 minutes, or longer for files over 2 GiB, up to 12 hours. The feed never publishes a source URL, tracker, infohash, host path or peer address.
+A guest confirms acquisition authority with each request. The room host executes: one active worker and at most four outstanding jobs per room, with the same canonical source coalesced. Stages are pending, resolving, downloading, verifying, queueing and ready, or a failure or cancellation. Free disk space is the only size limit: a download starts when the file fits with 2 GiB to spare and stops if free space falls below 512 MiB (on Windows 3 GiB and 1.5 GiB). It may take 30 minutes, or longer for files over 2 GiB, up to 12 hours. The feed never publishes a source URL, tracker, infohash, host path or peer address.
 
 #### Sources
 

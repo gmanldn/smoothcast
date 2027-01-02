@@ -27,7 +27,7 @@ import packaged_youtube
 from packaged_youtube import need, wait
 
 STEPS = ("plain_install_brings_everything", "ready_without_setup", "search_finds_the_film", "cancel_ends_everything",
-         "pasted_link_reaches_up_next", "magnets_are_not_offered")
+         "pasted_link_reaches_up_next", "magnets_are_not_offered", "another_account_reads_nothing")
 
 
 class Room(packaged_youtube.Room):
@@ -60,7 +60,11 @@ class Check(packaged_youtube.Check):
     def __init__(self, app: Path):
         self.app, self.steps, self.facts = app, STEPS, {}
 
+    def app_files(self) -> set[Path]:
+        return {path for path in self.app.rglob("*") if path.is_file()}
+
     def plain_install_brings_everything(self) -> None:
+        self.installed = self.app_files()
         sizes = {name: (self.app / name).stat().st_size for name in ("link-sandbox.exe", "yt-dlp.exe", "qjs.exe", "ffmpeg/ffprobe.exe")}
         self.facts["bytes"] = sizes
         done = subprocess.run([str(self.app / "yt-dlp.exe"), "--ignore-config", "-v", "--js-runtimes", f"quickjs:{self.app / 'qjs.exe'}"],
@@ -112,6 +116,50 @@ class Check(packaged_youtube.Check):
         self.facts["state"] = found
         need(not found["link_worker_unsupported"] and found["link_magnet_unsupported"] == "Windows"
              and not found["link_capabilities"].get("magnet") and not found["magnet_search_available"], str(found))
+
+    def another_account_reads_nothing(self) -> None:
+        """A second ordinary account asks for everything this one has, while the app runs.
+
+        The app of this check keeps its data in a temporary folder that only this user can open, so a
+        file is placed in each of its usual folders as well, made the way the app makes them.
+        """
+        import paths
+        import link_sandbox_windows as launcher
+        import portal_uploads
+        from windows_other_account import account, reads
+        used = [path for path in self.room.sandbox.root.rglob("*") if path.is_file()]
+        for name in ("config.json", ".mp4", "link-qualification.json"):
+            need(any(path.name.endswith(name) for path in used), f"the app made no {name}, so this proves nothing")
+        film = next(path for path in used if path.suffix == ".mp4")
+        for path in (film, film.parent):
+            rows = launcher.access_list(path)
+            need(launcher.CONTAINER not in rows and launcher.SESSION not in rows, f"{path} is still open to the worker: {rows}")
+        uploads = portal_uploads.default_upload_root()
+        usual = {"settings": paths.config_dir(), "state": paths.state_dir(), "data": paths.data_dir(), "cache": paths.cache_dir(),
+                 "runtime": paths.runtime_dir(), "streams": paths.hls_cache_dir(), "uploads": uploads,
+                 "downloads": uploads / "link-acquisitions"}
+        placed = []
+        for folder in usual.values():
+            placed += [paths.ensure_private(folder) / "sc-private", folder]
+            placed[-2].write_text("private", encoding="ascii")
+        app = self.app_files()
+        need(app == self.installed, f"the app wrote into its own folder: {sorted(map(str, app ^ self.installed))[:10]}")
+        control = Path(r"C:\sc-shared\sc-control")
+        control.write_text("open", encoding="ascii")
+        # What not even this account can open just now would prove nothing.
+        asked = [path for path in (control, *placed, *used, self.room.sandbox.root, *app, self.app) if reads(str(path))]
+        need(set(placed) | {control, self.app} <= set(asked) and len(asked) > len(placed) + len(app), "this account cannot read its own files")
+        question, answer = self.fixture / "look.json", self.fixture / "looked.json"
+        question.with_suffix(".tmp").write_text(json.dumps([str(path) for path in asked]), encoding="ascii")
+        question.with_suffix(".tmp").replace(question)
+        need(wait(answer.exists, 120), "the other account did not answer")
+        seen = json.loads(answer.read_text(encoding="utf-8-sig"))
+        self.facts["other account"] = {"asked": seen["asked"], "read": seen["read"][:20], "app files": len(app), "used": len(used),
+                                       "usual folders": {name: str(folder) for name, folder in usual.items()}, "app folder": str(self.app)}
+        need("" != seen["user"] != account() and not seen["administrator"] and seen["asked"] == len(asked),
+             f"not a second ordinary account: {seen['user']} {seen['administrator']}")
+        need(str(control) in seen["read"], "the other account cannot read anything at all, so this proves nothing")
+        need(seen["read"] == [str(control)], f"the other account can read {len(seen['read']) - 1}: {seen['read'][1:20]}")
 
     def execute(self) -> dict:
         steps, details = dict.fromkeys(self.steps, "not_run"), {}

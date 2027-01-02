@@ -115,6 +115,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #findChips button{min-height:44px;padding:var(--sc-space-sm) 13px}
 #findPanel #findChips button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
 #findPanel .find-results-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sc-space-sm);margin-top:18px}
+#findPanel #findOnlineStatus{margin:var(--sc-space-md) 0 0;font-weight:600}
 #findPanel .find-results-head h3{margin:0;font-size:1.1rem}
 #findPanel #findStatus{margin:6px 0 var(--sc-space-md);overflow-wrap:anywhere}
 #findPanel .find-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0 18px}
@@ -183,7 +184,6 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #queuePanel .queue-add-links :is(a,button):focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 @media(max-width:560px){#queuePanel .queue-add-links{flex-basis:100%}#queuePanel .queue-add-links :is(a,button){flex:1 1 auto}}
 #queuePanel #linkAcquisition{margin-top:var(--sc-space-md);min-width:0;box-shadow:none;border:1px solid var(--line);padding:var(--sc-space-md)}
-#linkAcquisition>summary{font-weight:750;cursor:pointer;min-height:44px;align-content:center}
 #linkForm{display:grid;gap:var(--sc-space-sm)}#linkForm label{margin:0}#linkForm input[type="text"]{min-width:0}#linkForm button{justify-self:start;max-width:100%}
 #linkForm .toggle{border-top:1px solid var(--line);padding-top:10px}#linkAvailability{margin:var(--sc-space-sm) 0;overflow-wrap:anywhere}
 #libraryCopiesPanel,#linkJobPanel{margin:var(--sc-space-md) 0 0;padding:10px;border:1px solid var(--line);border-radius:var(--sc-radius-sm);box-shadow:none}
@@ -756,7 +756,6 @@ input[type="file"]:disabled::file-selector-button{background:var(--button-disabl
 #queuePanel .queue-actions button[data-queue-action="remove"]{margin-left:auto;background:transparent;color:var(--danger)}
 #queuePanel #uploadCard,#queuePanel #linkAcquisition{padding:14px var(--sc-space-lg)}
 #queuePanel #linkAcquisition{padding-block:2px}
-#queuePanel #linkAcquisition[open]{padding-bottom:14px}
 /* Find, Mesh and Settings. */
 #findPanel .find-search{margin:14px 0 18px}
 #findPanel #findInput{background:var(--input)}
