@@ -67,7 +67,7 @@ JS = r"""
   function schedule(){
     cancel();highlight(-1);
     const typed=input.value.trim();
-    if(typed.length<2||!csrf||stalePage){close();return}
+    if(typed.length<2||!csrf||(stalePage&&!globalThis.scKeptPage?.())){close();return}
     timers.push(setTimeout(()=>ask(typed,false),150));
     if(typed.length>=3)timers.push(setTimeout(()=>{if(online)ask(typed,true)},320));
   }

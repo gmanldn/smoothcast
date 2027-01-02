@@ -25,7 +25,7 @@ JS = r"""
   const list=names=>names.join(" and ");
   function overall(){
     const q=words(),use=usable();
-    if(!q||!csrf)return "";
+    if(!q||!csrf)return q&&window.scFindHeld?.()||"";
     if(q.length<3)return "Type 3 or more letters to search online too.";
     if(!online(q)&&!use.some(asked))return "";
     if(!wanted().length)return "Online search is switched off in this browser. The information button turns it on.";
@@ -59,7 +59,7 @@ JS = r"""
     const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
     try{line.textContent=next;line.hidden=!next;if(same)library.textContent=said=home}finally{restore()}
   }
-  const canStart=q=>!!csrf&&!stalePage&&!composing&&online(q)&&linkCapabilities.auto_search===true&&wanted().some(ready);
+  const canStart=q=>!!csrf&&(!stalePage||window.scKeptPage?.())&&!composing&&online(q)&&linkCapabilities.auto_search===true&&wanted().some(ready);
   const wait=()=>{clearTimeout(timer);timer=null};
   function typed(event){
     wait();

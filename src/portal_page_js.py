@@ -141,7 +141,7 @@ $("roomLinkCopy").addEventListener("click",async()=>{
 // "repeat" marks a search the page repeats by itself after a reload: it may never cause another one (#3155).
 // "signal" lets a caller without a deadline here cancel its own request.
 async function post(path,body,repeat=false,signal=null){
-  if(stalePage)throw Error(STALE_PAGE_COPY);
+  if(stalePage&&!globalThis.scKeptPage?.(path))throw Error(STALE_PAGE_COPY);
   // A missing action response must not indefinitely block every room control.
   const joining=path==="/api/login";
   const updating=path==="/api/update";
@@ -186,7 +186,7 @@ async function postWhenAllowed(path,body,stillWanted){
   }
 }
 async function postMagnetStream(body,signal,onSource,repeat=false){
-  if(stalePage)throw Error(STALE_PAGE_COPY);
+  if(stalePage&&!globalThis.scKeptPage?.("/api/search/magnets/stream"))throw Error(STALE_PAGE_COPY);
   const response=await fetch("/api/search/magnets/stream",{
     method:"POST",credentials:"same-origin",signal,
     headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},
@@ -5295,7 +5295,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(await globalThis.scFindTurn?.(err,page,()=>current===generation&&csrf===session)){pending=page;return}
       if(current!==generation||csrf!==session)return;
       if(!offset)globalThis.scFindSource?.("youtube","failed");
-      const held=globalThis.scFindHeld?.();if(held){say(held);return}
+      const held=globalThis.scFindHeld?.();if(held){say(held);void globalThis.scFindThrough?.();return}
       say((err.message||"YouTube search unavailable.")+(offset?" Results already shown are kept.":""));
       if(offset)showMore("Retry more YouTube results");
     }}
@@ -6157,6 +6157,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
       status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error&&!results.length?"No fresh results.":shown?shown+" magnet "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Make sure you may use what you pick.":linkWaitsForWorker("magnet")?"No download worker yet: what you add waits in Up Next. Make sure you may use what you pick.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
+      if(globalThis.scKeptPage?.())status.textContent=lastStatus=status.textContent+" "+globalThis.scFindHeld();
       if(!shown&&magnetSetupNeeded)status.textContent=response.discovery_error+(magnetCoverageText?" "+magnetCoverageText:"");
       applyKind();
       }finally{restore()}
@@ -6164,7 +6165,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(err&&err.status===401&&job.generation===generation&&rejoinedFor!==job.q){
         rejoinedFor=job.q;
         status.textContent="SmoothCast restarted. Rejoining and searching again…";paintMagnetSummary(status.textContent);
-        if(await rejoinForSearch(job.session)&&job.generation===generation&&input.value.trim()===job.q){request(job.repeat);return}
+        if(await rejoinForSearch(job.session)&&job.generation===generation&&input.value.trim()===job.q){if(!stalePage||!await globalThis.scFindThrough?.())request(job.repeat);return}
       }
       if(!current())return;
       if(err?.status===429){searchNote="Waiting for another search to finish…";applyKind()}
@@ -6173,7 +6174,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       globalThis.scFindSource?.("magnet","failed");
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
       try{
-      const held=globalThis.scFindHeld?.();if(held){searchNote=held;status.textContent=held;applyKind();return}
+      const held=globalThis.scFindHeld?.();if(held){searchNote=held;status.textContent=held;applyKind();void globalThis.scFindThrough?.();return}
       searchNote="";magnetIncomplete=true;
       const message=err.message||"Magnet search unavailable.";
       magnetCoverageText=message.includes("open films are switched off")?magnetCoverageNote({webtorrent:"switched_off"}):"";
@@ -6432,8 +6433,10 @@ from portal_find_sources_js import JS as FIND_SOURCES_JS
 
 JS += FIND_SOURCES_JS  # #10133
 
+from portal_find_kept_js import JS as FIND_KEPT_JS
 from portal_find_online_js import JS as FIND_ONLINE_JS
 
+JS += FIND_KEPT_JS  # #10860
 JS += FIND_ONLINE_JS  # #10772, after the scripts whose searches it starts
 
 from portal_find_sections_js import JS as FIND_SECTIONS_JS
