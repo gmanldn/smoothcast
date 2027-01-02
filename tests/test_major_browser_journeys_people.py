@@ -1,7 +1,7 @@
 """People (Room) pane in a real headless browser (#6635).
 
 Ann sits alone, Ben joins and renames himself, then leaves. Ann's roster must show the honest empty
-state, Ben as an online guest, his new name, then his departure, with the Recent list narrating
+state, Ben as an online guest, his new name, then away, then his departure, with the Recent list narrating
 it, and no console error. Production room page; no receiver or real media.
 """
 from __future__ import annotations
@@ -24,7 +24,8 @@ def _cards(page) -> list[dict]:
 
 def test_people_roster_follows_join_rename_and_departure(monkeypatch):
     import portal_room
-    monkeypatch.setattr(portal_room, "ONLINE_SECONDS", 8.0)  # a closed tab leaves the roster in seconds, not 45
+    monkeypatch.setattr(portal_room, "ONLINE_SECONDS", 8.0)  # a closed tab reads as away in seconds, not 45
+    monkeypatch.setattr(portal_room, "LEAVE_SECONDS", 25.0)  # and leaves the roster soon after, not in 5 minutes
     room = Room([])
     try:
         with chromium() as browser:
@@ -61,7 +62,11 @@ def test_people_roster_follows_join_rename_and_departure(monkeypatch):
                                                  if "Benny" not in c["text"]), renamed
 
             ben.context.close()
-            page.wait_for_function("() => document.querySelectorAll('#people > *').length === 1", timeout=30000)
+            page.locator("#people .room-card.offline").filter(has_text="Benny").wait_for(timeout=25000)
+            away = next(c for c in _cards(page) if "Benny" in c["text"])
+            assert "Away" in away["text"] and "Online" not in away["text"], away
+            assert not page.locator("#roomRecent li").filter(has_text="Benny left").count()
+            page.wait_for_function("() => document.querySelectorAll('#people > *').length === 1", timeout=45000)
             left = _cards(page)
             assert "Ann (you)" in left[0]["text"] and "Benny" not in left[0]["text"], left
             page.locator("#peopleEmpty").wait_for(state="visible")

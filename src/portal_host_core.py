@@ -237,7 +237,7 @@ def activity_view(result) -> ActivityView:
     activity, room_state, screen_rows, peer_list, available = result
     participants = room_state.get("participants", [])
     names = [person["name"] for person in participants if isinstance(person, dict)
-             and isinstance(person.get("name"), str)]
+             and isinstance(person.get("name"), str) and person.get("online", True) is True]
     roster = ", ".join(names[:4])
     if len(names) > 4:
         roster += f", +{len(names) - 4} more"

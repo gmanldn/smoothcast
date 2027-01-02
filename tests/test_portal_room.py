@@ -107,6 +107,10 @@ def test_inactive_participant_leaves_roster_and_reconnect_keeps_name(monkeypatch
         token, _csrf, participant = server.create_session("Sam")
         now[0] += portal_room.ONLINE_SECONDS + 1
         server.service_actions()
+        away = server.room.snapshot()["participants"]
+        assert [(p["name"], p["online"]) for p in away] == [("Sam", False)]
+        now[0] += portal_room.LEAVE_SECONDS
+        server.service_actions()
         assert server.room.snapshot()["participants"] == []
         assert server.session_participant(token) == participant.id
         restored = server.room.snapshot(participant.id)["participants"]
@@ -120,6 +124,33 @@ def test_dormant_presence_is_bounded_after_many_churned_clients():
     room = portal_room.PortalRoom(now=100.0)
     for index in range(portal_room.MAX_DORMANT_PARTICIPANTS + 5):
         room.join(f"Guest {index}", now=100.0 + index)
-        room.expire_inactive(now=100.0 + index + portal_room.ONLINE_SECONDS + 1)
+        room.expire_inactive(now=100.0 + index + portal_room.LEAVE_SECONDS + 1)
     assert room.snapshot()["participants"] == []
     assert len(room._dormant) == portal_room.MAX_DORMANT_PARTICIPANTS
+
+
+def test_a_guest_who_comes_back_while_away_never_left():
+    room = portal_room.PortalRoom(now=100.0)
+    sam = room.join("Sam", now=100.0)
+    room.expire_inactive(now=100.0 + portal_room.LEAVE_SECONDS)
+    room.touch(sam.id, now=100.0 + portal_room.LEAVE_SECONDS)
+    room.expire_inactive(now=101.0 + portal_room.LEAVE_SECONDS)
+    state = room.snapshot(now=101.0 + portal_room.LEAVE_SECONDS)
+    assert [p["online"] for p in state["participants"]] == [True]
+    assert [e["type"] for e in state["activity"]] == ["joined"]
+
+
+def test_away_guests_never_keep_a_newcomer_or_a_returning_guest_out():
+    room = portal_room.PortalRoom(now=100.0)
+    gone = room.join("Gone", now=0.0)
+    room.expire_inactive(now=100.0 + portal_room.LEAVE_SECONDS)
+    late = 100.0 + portal_room.LEAVE_SECONDS + portal_room.ONLINE_SECONDS + 1
+    away = [room.join(name, now=late - portal_room.ONLINE_SECONDS - quiet) for name, quiet in (("A", 3), ("B", 2))]
+    for index in range(portal_room.MAX_PARTICIPANTS - 2):
+        room.join(f"Guest {index}", now=late)
+    room.join("New", now=late)
+    assert away[0].id in room._dormant and away[1].id in room.participants  # the longest away goes first
+    room.touch(gone.id, now=late)
+    assert away[1].id in room._dormant and gone.id in room.participants
+    with pytest.raises(portal_room.RoomError):
+        room.join("One too many", now=late)  # everyone listed is here

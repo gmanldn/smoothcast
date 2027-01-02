@@ -29,7 +29,7 @@ def test_wall_clock_jumps_do_not_change_presence_or_session_expiry():
             server.service_actions()
             assert server.session_csrf(token) == csrf
             assert server.room.snapshot()["participants"][0]["online"]
-        monotonic[0] += portal_room.ONLINE_SECONDS + 1
+        monotonic[0] += portal_room.LEAVE_SECONDS + 1
         server.service_actions()
         assert server.room.snapshot()["participants"] == []
         assert server.session_participant(token) == participant.id
