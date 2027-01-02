@@ -1,0 +1,628 @@
+"""People stay signed in, and the House PIN stays, when SmoothCast restarts (#10860).
+
+Two room servers, one after the other, over one saved file stand in for a restart;
+``test_room_sign_ins_restart.py`` restarts the real service. Doubt must always end in
+"sign in again", never in "let in".
+"""
+from __future__ import annotations
+
+import json
+import os
+import stat
+import sys
+
+import pytest
+
+import cache_privacy
+import error_log
+import portal
+import portal_routing
+import portal_sign_ins
+from test_portal import PortalRig
+
+OLD_BUILD = "2.8.0-000000000000"
+SEARCHES = ("/api/search/youtube", "/api/search/magnets", "/api/search/magnets/stream")
+MAY = {"/api/login", "/api/find/suggest", *SEARCHES}
+HOUR = 3600
+
+
+class Wall:
+    def __init__(self) -> None:
+        self.now = 1_800_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class House:
+    """One room that can be stopped and started again over the same saved file."""
+
+    def __init__(self, tmp_path, *, pin_required: bool = True) -> None:
+        self.path = tmp_path / "room-sign-ins" / "sign-ins.json"
+        self.policy = tmp_path / "room_policy.json"
+        self.wall = Wall()
+        self.pin_required = pin_required
+        self.on_host = False
+        self.rig = None
+        self.start()
+
+    def start(self, **how) -> None:
+        rig = PortalRig()
+        kept = portal_sign_ins.SignIns(self.path, pin_required=self.pin_required, new_pin=portal.new_pin,
+                                       wall=self.wall, **how)
+        rig.server.pin, rig.server.pin_required = kept.pin, self.pin_required
+        rig.server.guest_policy_path = self.policy
+        rig.server.is_host_client = lambda _client: self.on_host
+        portal_sign_ins.attach(rig.server, kept)
+        self.rig = rig
+
+    def restart(self, *, away: float = 20, **how) -> None:
+        self.stop()
+        self.wall.now += away
+        self.start(**how)
+
+    def stop(self) -> None:
+        if self.rig is not None:
+            self.rig.close()
+            self.rig = None
+
+    @property
+    def server(self):
+        return self.rig.server
+
+    def saved(self) -> dict:
+        return json.loads(self.path.read_text())
+
+    def ask(self, method, path, body=None, *, cookie=None, csrf=None, build=None, schema=portal.CLIENT_SCHEMA,
+            origin=None):
+        status, raw, headers = self.rig.request(
+            method, path, {} if body is None and method != "GET" else body, cookie=cookie, csrf=csrf,
+            origin=origin or f"http://{self.rig.host}",
+            extra_headers={"Sec-Fetch-Mode": "cors", "X-SmoothCast-Client-Schema": str(schema),
+                           "X-SmoothCast-Client-Build": portal.page_build() if build is None else build})
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = {}
+        return status, data, headers.get("Set-Cookie", "")
+
+    def join(self, name="Ann", *, pin=None, cookie=None):
+        status, data, set_cookie = self.ask("POST", "/api/login", {"pin": self.server.pin if pin is None else pin,
+                                                                 "name": name}, cookie=cookie)
+        return status, data, set_cookie.split(";", 1)[0]
+
+    def session(self, cookie, **how):
+        return self.ask("GET", "/api/session", cookie=cookie, **how)
+
+    def names(self) -> list[str]:
+        return [person.name for person in self.server.room.participants.values()]
+
+    def joined(self) -> list[dict]:
+        return [event["data"] for event in self.server.room.events if event["type"] == "joined"]
+
+    def key(self, cookie: str) -> str:
+        return self.server._session_key(cookie.partition("=")[2])
+
+
+@pytest.fixture(params=[True, False], ids=["with-a-PIN", "without-a-PIN"])
+def house(tmp_path, request):
+    made = House(tmp_path, pin_required=request.param)
+    yield made
+    made.stop()
+
+
+@pytest.fixture()
+def pin_house(tmp_path):
+    made = House(tmp_path)
+    yield made
+    made.stop()
+
+
+def _signed_out(answer) -> bool:
+    return answer[0] == 401 and not answer[1].get("csrf") and answer[2] == ""
+
+
+# --- a restart -----------------------------------------------------------------------------
+
+
+def test_after_a_restart_the_same_browser_is_back_without_the_pin(house):
+    pin = house.server.pin
+    _status, before, old = house.join()
+    house.restart()
+    if house.pin_required:
+        assert house.server.pin == pin
+    status, back, set_cookie = house.session(old)
+    fresh = set_cookie.split(";", 1)[0]
+    assert status == 200 and back["limited"] is False
+    assert back["participant"]["name"] == "Ann" and house.names() == ["Ann"]
+    assert fresh and fresh != old and back["csrf"] != before["csrf"]
+    assert house.joined() == [{"name": "Ann", "reconnected": True}]
+    # The new cookie works in full; the old one ended the moment it was exchanged.
+    assert house.ask("POST", "/api/action", {"action": "play_pause"}, cookie=fresh, csrf=back["csrf"])[0] == 200
+    assert house.ask("POST", "/api/action", {"action": "play_pause"}, cookie=old, csrf=back["csrf"])[0] == 403
+    again = house.session(old)
+    assert _signed_out(again) and again[1]["renewed"] is True and again[1]["revoked"] is False
+    assert house.session(fresh)[1]["csrf"] == back["csrf"]
+
+
+def test_the_old_cookie_stays_dead_after_another_restart(house):
+    _status, _data, old = house.join()
+    house.restart()
+    fresh = house.session(old)[2].split(";", 1)[0]
+    house.restart()
+    assert _signed_out(house.session(old))
+    assert house.session(fresh)[0] == 200
+
+
+def test_the_old_csrf_token_is_refused_after_a_restart(house):
+    _status, before, old = house.join()
+    house.restart()
+    fresh = house.session(old)[2].split(";", 1)[0]
+    assert house.ask("POST", "/api/action", {"action": "play_pause"}, cookie=fresh, csrf=before["csrf"])[0] == 403
+
+
+def test_a_restart_does_not_make_a_sign_in_last_longer(house):
+    _status, _data, cookie = house.join()
+    for _ in range(3):
+        house.restart(away=600)
+        status, _data, set_cookie = house.session(cookie)
+        assert status == 200
+        cookie, _, rest = set_cookie.partition(";")
+    assert f"Max-Age={8 * HOUR - 1800}" in rest or f"Max-Age={8 * HOUR - 1799}" in rest
+    assert house.saved()["sign_ins"][0]["entered"] == house.wall.now - 1800
+
+
+def test_a_new_name_is_kept(house):
+    _status, data, cookie = house.join()
+    assert house.ask("POST", "/api/profile", {"name": "Anna"}, cookie=cookie, csrf=data["csrf"])[0] == 200
+    house.restart()
+    assert house.session(cookie)[1]["participant"]["name"] == "Anna"
+
+
+def test_joining_by_hand_uses_the_saved_sign_in_too(house):
+    _status, _data, old = house.join()
+    house.restart()
+    status, _data, fresh = house.join(cookie=old)
+    assert status == 200 and fresh != old and house.names() == ["Ann"]
+    assert _signed_out(house.session(old))
+
+
+# --- the file ------------------------------------------------------------------------------
+
+
+def test_the_file_is_private_and_holds_no_cookie_and_no_csrf_token(house):
+    _status, data, cookie = house.join()
+    text = house.path.read_text()
+    token = cookie.partition("=")[2]
+    assert token and token not in text and data["csrf"] not in text
+    saved = json.loads(text)
+    assert set(saved) == {"format", "pin", "running", "sign_ins", "removed"}
+    assert saved["pin"] == (house.server.pin if house.pin_required else None)
+    assert saved["sign_ins"] == [{"key": house.key(cookie), "name": "Ann", "host": False, "entered": house.wall.now}]
+    if os.name != "nt":
+        assert stat.S_IMODE(house.path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(house.path.parent.stat().st_mode) == 0o700
+
+
+def test_at_most_128_sign_ins_are_kept(pin_house):
+    server = pin_house.server
+    for number in range(140):
+        server.sign_ins.waiting[f"{number:064x}"] = portal_sign_ins.SignIn(f"G{number}", False, pin_house.wall.now)
+    assert server.sign_ins.save(server)
+    assert len(pin_house.saved()["sign_ins"]) == 128
+    pin_house.restart()
+    assert len(pin_house.server.sign_ins.waiting) == 128
+
+
+def _change(house, **fields) -> None:
+    house.path.write_text(json.dumps({**house.saved(), **fields}))
+
+
+def _row(house, **fields) -> dict:
+    return {**house.saved()["sign_ins"][0], **fields}
+
+
+BROKEN = {
+    "empty": lambda h: h.path.write_bytes(b""),
+    "half a file": lambda h: h.path.write_bytes(h.path.read_bytes()[:-20]),
+    "not text": lambda h: h.path.write_bytes(b"\xff\xfe\x00"),
+    "deeply nested": lambda h: h.path.write_text("[" * 60000),
+    "a list": lambda h: h.path.write_text("[]"),
+    "too large": lambda h: h.path.write_bytes(h.path.read_bytes() + b" " * (200 * 1024)),
+    "another format": lambda h: _change(h, format=2),
+    "an extra field": lambda h: _change(h, more=1),
+    "a short PIN": lambda h: _change(h, pin="1"),
+    "a numeric PIN": lambda h: _change(h, pin=123456),
+    "a broken time": lambda h: _change(h, running="now"),
+    "an endless time": lambda h: _change(h, running=float("inf")),
+    "a broken key": lambda h: _change(h, sign_ins=[_row(h, key="ab")]),
+    "a broken host mark": lambda h: _change(h, sign_ins=[_row(h, host="yes")]),
+    "a broken name": lambda h: _change(h, sign_ins=[_row(h, name="")]),
+    "an extra field for a person": lambda h: _change(h, sign_ins=[_row(h, role="host")]),
+    "the same person twice": lambda h: _change(h, sign_ins=[_row(h), _row(h)]),
+    "too many": lambda h: _change(h, sign_ins=[_row(h, key=f"{n:064x}") for n in range(129)]),
+    "removed and signed in": lambda h: _change(h, removed=[{"key": _row(h)["key"], "until": h.wall.now + 60}]),
+}
+
+
+@pytest.mark.parametrize("broken", BROKEN)
+def test_a_broken_file_signs_everyone_out_and_makes_a_new_pin(pin_house, broken):
+    pin = pin_house.server.pin
+    _status, _data, cookie = pin_house.join()
+    pin_house.stop()
+    BROKEN[broken](pin_house)
+    pin_house.start()
+    assert not pin_house.server.sign_ins.waiting
+    assert _signed_out(pin_house.session(cookie))
+    assert pin_house.server.pin != pin
+    assert pin_house.saved()["pin"] == pin_house.server.pin and pin_house.saved()["sign_ins"] == []
+    assert pin_house.join()[0] == 200
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions and links")
+@pytest.mark.parametrize("how", ["readable by others", "a link", "a folder"])
+def test_a_file_that_is_not_private_is_not_trusted(pin_house, how, tmp_path):
+    _status, _data, cookie = pin_house.join()
+    pin_house.stop()
+    if how == "readable by others":
+        pin_house.path.chmod(0o644)
+    else:
+        elsewhere = tmp_path / "elsewhere.json"
+        pin_house.path.rename(elsewhere)
+        pin_house.path.mkdir() if how == "a folder" else pin_house.path.symlink_to(elsewhere)
+    pin_house.start()
+    assert _signed_out(pin_house.session(cookie))
+    if how == "a folder":
+        pin_house.path.rmdir()
+
+
+def test_a_missing_file_means_sign_in_again(house):
+    _status, _data, cookie = house.join()
+    house.stop()
+    house.path.unlink()
+    house.start()
+    assert _signed_out(house.session(cookie))
+
+
+@pytest.mark.parametrize("away, back", [(15 * 60, True), (15 * 60 + 1, False), (-61, False)])
+def test_a_long_pause_or_a_clock_set_back_signs_everyone_out_and_keeps_the_pin(pin_house, away, back):
+    pin = pin_house.server.pin
+    _status, _data, cookie = pin_house.join()
+    pin_house.server.sign_ins.save(pin_house.server)
+    pin_house.restart(away=away)
+    assert (pin_house.session(cookie)[0] == 200) is back
+    assert pin_house.server.pin == pin
+
+
+def test_a_sign_in_ends_eight_hours_after_joining(house):
+    _status, _data, cookie = house.join()
+    house.wall.now += 8 * HOUR - 30
+    house.server.sign_ins.save(house.server)
+    house.restart(away=40)
+    assert _signed_out(house.session(cookie))
+
+
+def test_a_sign_in_dated_in_the_future_is_dropped(house):
+    _status, _data, cookie = house.join()
+    house.stop()
+    _change(house, sign_ins=[_row(house, entered=house.wall.now + 30)])
+    house.start()
+    assert _signed_out(house.session(cookie))
+
+
+def test_the_room_says_every_five_minutes_that_it_is_running(pin_house):
+    kept = pin_house.server.sign_ins
+    clock = [kept._beat_at + 299]
+    kept._monotonic = lambda: clock[0]
+    started = pin_house.saved()["running"]
+    pin_house.wall.now += 300
+    kept.save_soon(pin_house.server)
+    assert pin_house.saved()["running"] == started
+    clock[0] += 2
+    from browser_journeys import wait_until
+    wait_until(lambda: pin_house.saved()["running"] == started + 300, "the next sign of life", timeout=10)
+
+
+# --- what ends a sign-in -------------------------------------------------------------------
+
+
+def test_a_removed_guest_stays_out_after_a_restart(house):
+    _status, ann, cookie = house.join()
+    _status, _bob, other = house.join("Bob")
+    assert house.server.revoke_participant(ann["participant"]["id"]) == 1
+    assert house.key(cookie) not in [row["key"] for row in house.saved()["sign_ins"]]
+    house.restart()
+    answer = house.session(cookie)
+    assert _signed_out(answer) and answer[1]["revoked"] is True
+    assert house.session(other)[0] == 200
+
+
+def test_a_guest_removed_while_still_limited_stays_out(house):
+    _status, _data, cookie = house.join()
+    house.restart()
+    limited = house.session(cookie, build=OLD_BUILD)[1]
+    assert house.server.revoke_participant(limited["participant"]["id"]) == 1
+    assert _signed_out(house.session(cookie))
+    house.restart()
+    assert _signed_out(house.session(cookie))
+
+
+def test_signing_everyone_out_also_ends_those_who_have_not_come_back_yet(house):
+    _status, _data, here = house.join()
+    _status, _data, away = house.join("Bob")
+    house.restart()
+    house.session(here)
+    old = house.server.pin
+    new = house.server.revoke_all()
+    assert new != old
+    assert house.saved()["sign_ins"] == [] and house.saved()["pin"] == (new if house.pin_required else None)
+    assert _signed_out(house.session(away)) and _signed_out(house.session(here))
+    house.restart()
+    assert _signed_out(house.session(away)) and _signed_out(house.session(here))
+    if house.pin_required:
+        assert house.server.pin == new and house.join(pin=old)[0] == 401
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_switching_the_pin_on_or_off_signs_everyone_out(tmp_path, first):
+    house = House(tmp_path, pin_required=first)
+    try:
+        _status, _data, cookie = house.join()
+        house.stop()
+        house.pin_required = not first
+        house.start()
+        assert _signed_out(house.session(cookie))
+        assert (house.saved()["pin"] is None) is first
+    finally:
+        house.stop()
+
+
+def test_a_pin_chosen_at_the_start_is_a_change_of_pin(pin_house):
+    _status, _data, cookie = pin_house.join()
+    pin_house.restart(chosen_pin=pin_house.server.pin)
+    status, _data, set_cookie = pin_house.session(cookie)
+    assert status == 200
+    other = "111111" if pin_house.server.pin != "111111" else "222222"
+    pin_house.restart(chosen_pin=other)
+    assert pin_house.server.pin == other
+    assert _signed_out(pin_house.session(set_cookie.split(";", 1)[0]))
+
+
+# --- a disk that fails ---------------------------------------------------------------------
+
+
+def _no_writing(monkeypatch):
+    def refuse(_path, _data):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(cache_privacy, "write_private_json_atomic", refuse)
+
+
+def _host(house):
+    house.on_host = True
+    _status, data, cookie = house.join("Host")
+    house.on_host = False
+    return lambda body: house.ask("POST", "/api/room/access", body, cookie=cookie, csrf=data["csrf"])
+
+
+@pytest.mark.parametrize("ending", ["remove", "sign_out_all"])
+def test_when_an_ending_cannot_be_written_the_whole_file_goes(house, monkeypatch, ending):
+    access = _host(house)
+    _status, ann, cookie = house.join()
+    _no_writing(monkeypatch)
+    body = {"op": ending, "participant_id": ann["participant"]["id"], "confirmed": True}
+    status, answer, _cookie = access(body)
+    assert status == 200 and "unsaved" not in answer
+    assert not house.path.exists()
+    monkeypatch.undo()
+    house.restart()
+    assert _signed_out(house.session(cookie))
+
+
+@pytest.mark.parametrize("ending", ["remove", "sign_out_all"])
+def test_the_host_is_told_when_the_file_cannot_even_be_deleted(house, monkeypatch, ending):
+    access = _host(house)
+    _status, ann, cookie = house.join()
+    with monkeypatch.context() as broken:
+        _no_writing(broken)
+        broken.setattr(portal_sign_ins.SignIns, "_delete", lambda _self: False)
+        status, answer, _cookie = access({"op": ending, "participant_id": ann["participant"]["id"], "confirmed": True})
+        assert status == 200 and "after a restart" in answer["unsaved"]
+        assert _signed_out(house.session(cookie))
+    # It is tried again by itself, and then the ending holds over a restart too.
+    kept = house.server.sign_ins
+    beat = kept._beat_at
+    kept._monotonic = lambda: beat + portal_sign_ins.RETRY_SECONDS + 1
+    from browser_journeys import wait_until
+    kept.save_soon(house.server)
+    wait_until(lambda: not kept.unsaved, "the second try", timeout=10)
+    house.restart()
+    assert _signed_out(house.session(cookie))
+
+
+def test_joining_works_when_nothing_can_be_saved(house, monkeypatch):
+    _no_writing(monkeypatch)
+    status, _data, cookie = house.join()
+    assert status == 200 and house.session(cookie)[0] == 200
+
+
+# --- what a limited session may do ---------------------------------------------------------
+
+
+def _writes() -> list[portal_routing.Route]:
+    return [route for route in portal_routing.ROUTES if route.method != "GET"]
+
+
+def _path(route) -> str:
+    return route.path + ("0123456789abcdef" if route.prefix else "")
+
+
+def _older_page(house):
+    """The sign-in of a page that an update left open."""
+    _status, _data, cookie = house.join()
+    house.restart()
+    status, data, set_cookie = house.session(cookie, build=OLD_BUILD)
+    assert status == 200 and data["limited"] is True and set_cookie == ""
+    return cookie, data["csrf"]
+
+
+def _refused(answer) -> bool:
+    return answer[0] == 409 and answer[1].get("code") == "client_reload_required"
+
+
+def test_a_saved_cookie_opens_nothing_before_the_session_is_read(house):
+    _status, _data, cookie = house.join()
+    house.restart()
+    for route in portal_routing.ROUTES:
+        if route.auth and route.path != "/api/session":
+            status, data, _cookie = house.ask(route.method, _path(route), cookie=cookie, csrf="x")
+            assert status in (400, 401, 403, 404), (route.method, route.path, status, data)
+    assert house.names() == [] and house.rig.calls == []
+
+
+@pytest.mark.parametrize("build", ["older", "current"])
+def test_a_limited_session_can_change_nothing(house, build):
+    """Every changing route in the table, so that a route added later is refused unless it is listed."""
+    cookie, csrf = _older_page(house)
+    named = OLD_BUILD if build == "older" else portal.page_build()
+    accepted = {route.path for route in _writes() if route.path != "/api/login"
+                and not _refused(house.ask(route.method, _path(route), cookie=cookie, csrf=csrf, build=named))}
+    assert accepted == MAY - {"/api/login"}
+    assert len(_writes()) > 40 and house.rig.calls == []
+
+
+def test_the_short_list_names_only_routes_that_exist():
+    assert portal_sign_ins.LIMITED_ROUTES == MAY
+    assert MAY <= {route.path for route in _writes()}
+
+
+def test_an_ordinary_session_is_not_limited(house):
+    """The one new check, asked directly for every changing route."""
+    limited, _csrf = _older_page(house)
+    _status, _data, ordinary = house.join("Bob")
+
+    def stopped(cookie: str | None) -> set[str]:
+        out = set()
+        for route in _writes():
+            handler = portal._Handler.__new__(portal._Handler)
+            handler.server, handler.headers, handler.path = house.server, {"Cookie": cookie or ""}, route.path
+            handler._reload_required = handler._discard_denied_body = lambda: False
+            handler._secure = lambda: False
+            if handler._limited_refused():
+                out.add(route.path)
+        return out
+
+    assert stopped(ordinary) == set() and stopped(None) == set()
+    assert stopped(limited) == {route.path for route in _writes()} - MAY
+
+
+@pytest.mark.parametrize("path", SEARCHES)
+def test_an_older_page_may_search_and_the_ordinary_checks_still_apply(house, path):
+    cookie, csrf = _older_page(house)
+    body = {"q": "Sintel"}
+    assert not _refused(house.ask("POST", path, body, cookie=cookie, csrf=csrf, build=OLD_BUILD))
+    assert _refused(house.ask("POST", path, body, cookie=cookie, csrf=csrf, build=OLD_BUILD, schema=99))
+    assert _refused(house.ask("POST", path, body, cookie=cookie, csrf=csrf, build=""))
+    assert house.ask("POST", path, body, cookie=cookie, csrf="wrong", build=OLD_BUILD)[0] == 403
+    assert house.ask("POST", path, body, cookie=cookie, csrf=csrf, build=OLD_BUILD,
+                     origin="http://elsewhere.example")[0] == 403
+    _status, bob, ordinary = house.join("Bob")
+    assert _refused(house.ask("POST", path, body, cookie=ordinary, csrf=bob["csrf"], build=OLD_BUILD))
+
+
+@pytest.mark.parametrize("how", [{"build": OLD_BUILD}, {"build": ""}, {"schema": 99}, {"schema": ""}])
+def test_only_a_page_of_this_build_gets_a_full_session(house, how):
+    _status, _data, cookie = house.join()
+    house.restart()
+    status, data, set_cookie = house.session(cookie, **how)
+    assert status == 200 and data["limited"] is True and set_cookie == ""
+    status, data, set_cookie = house.session(cookie)
+    assert status == 200 and data["limited"] is False and set_cookie
+    assert house.names() == ["Ann"] and len(house.joined()) == 1
+
+
+def test_an_older_page_cannot_join_its_way_to_a_full_session(house):
+    cookie, _csrf = _older_page(house)
+    answer = house.ask("POST", "/api/login", {"pin": house.server.pin, "name": "Ann"}, cookie=cookie, build=OLD_BUILD)
+    assert _refused(answer) and answer[2] == ""
+    assert house.server.session_is_limited(cookie.partition("=")[2])
+
+
+# --- who someone is ------------------------------------------------------------------------
+
+
+def test_the_host_comes_back_as_host_only_on_the_host_computer(house):
+    house.on_host = True
+    _status, _data, cookie = house.join("Host")
+    house.restart()
+    older = house.session(cookie, build=OLD_BUILD)[1]
+    assert older["limited"] is True and older["room"]["can_rename"] is False, "no host rights while limited"
+    status, data, set_cookie = house.session(cookie)
+    fresh = set_cookie.split(";", 1)[0]
+    assert status == 200 and data["room"]["can_rename"] is True
+    house.restart()
+    house.on_host = False
+    assert _signed_out(house.session(fresh))
+    assert house.saved()["sign_ins"] == [] and house.names() == []
+    house.on_host = True
+    assert _signed_out(house.session(fresh)), "the first try from elsewhere ended it"
+
+
+def test_a_limited_host_session_ends_when_another_computer_asks_for_it_in_full(house):
+    house.on_host = True
+    _status, _data, cookie = house.join("Host")
+    house.restart()
+    house.session(cookie, build=OLD_BUILD)
+    house.on_host = False
+    assert _signed_out(house.session(cookie))
+    assert house.saved()["sign_ins"] == [] and house.names() == []
+
+
+def test_a_guest_never_comes_back_as_host(house):
+    _status, _data, cookie = house.join()
+    house.restart()
+    house.on_host = True
+    status, data, _cookie = house.session(cookie)
+    assert status == 200 and data["room"]["can_rename"] is False
+
+
+def test_a_wrong_pin_on_the_host_computer_does_not_cost_a_guest_the_sign_in(pin_house):
+    _status, _data, cookie = pin_house.join()
+    pin_house.restart()
+    pin_house.on_host = True
+    wrong = "111111" if pin_house.server.pin != "111111" else "222222"
+    assert pin_house.join(pin=wrong, cookie=cookie)[0] == 401
+    assert pin_house.session(cookie)[0] == 200
+
+
+def test_a_locked_room_stays_closed_and_opens_again(house):
+    _status, _data, cookie = house.join()
+    house.policy.write_text(json.dumps({"default_role": "viewer", "locked": True}))
+    house.restart()
+    assert _signed_out(house.session(cookie))
+    house.policy.write_text(json.dumps({"default_role": "viewer", "locked": False}))
+    assert house.session(cookie)[0] == 200
+
+
+# --- nothing leaks -------------------------------------------------------------------------
+
+
+def test_no_cookie_token_or_pin_in_the_log_or_an_answer(pin_house, monkeypatch, tmp_path):
+    written: list[str] = []
+    for name in ("log", "log_throttled"):
+        monkeypatch.setattr(error_log, name, lambda *args, **how: written.append(f"{args} {how} {sys.exc_info()}"))
+    _status, data, cookie = pin_house.join()
+    secrets = [cookie.partition("=")[2], data["csrf"], pin_house.server.pin, pin_house.key(cookie)]
+    with monkeypatch.context() as broken:
+        _no_writing(broken)
+        pin_house.server.sign_ins.save(pin_house.server)
+        pin_house.server.revoke_participant(data["participant"]["id"])
+    _status, data, cookie = pin_house.join()
+    secrets += [cookie.partition("=")[2], data["csrf"], pin_house.key(cookie)]
+    answers = [pin_house.session(cookie, build=OLD_BUILD)[1].get("error", "")]
+    pin_house.stop()
+    pin_house.path.write_bytes(pin_house.path.read_bytes()[:-9])
+    pin_house.start()
+    answers.append(json.dumps(pin_house.session(cookie)[1]))
+    assert any("cannot be used" in line for line in written) and any("could not be saved" in line for line in written)
+    text = "\n".join(written + answers)
+    assert [secret for secret in secrets if secret in text] == []
