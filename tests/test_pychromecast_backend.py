@@ -1754,6 +1754,61 @@ def test_status_updates_within_one_clock_tick_are_both_published():
         backend.close()
 
 
+def _reconnect(cast, controller):
+    """What the library does: the channel drops, its status is blanked, the socket returns."""
+    cast.connection_listener.new_connection_status(SimpleNamespace(status="LOST"))
+    controller.channel_disconnected()
+    cast.connection_listener.new_connection_status(SimpleNamespace(status="CONNECTED"))
+
+
+def test_an_empty_reply_after_a_reconnect_says_there_is_no_media():
+    cast, controller, reply = _real_media_cast()
+    backend, _ = discovered_backend([cast])
+    try:
+        backend.scan(timeout=0)
+        reply(_PAUSED_EPISODE)
+        _reconnect(cast, controller)
+        cast.status_listener.new_cast_status(cast.status)
+        assert backend.info("Living Room")["media_absent"] is False  # nothing answered yet
+        stamps = []
+        for _ in range(3):  # every answer counts on its own, whatever came between
+            reply()
+            sample = backend.info("Living Room")
+            assert (sample["player_state"], sample["media_absent"]) == ("UNKNOWN", True)
+            assert sample["app_id"] == "APP" and "content_id" not in sample
+            stamps.append(sample["status_stamp"])
+            cast.status_listener.new_cast_status(cast.status)
+            assert backend.info("Living Room")["media_absent"] is False
+        assert stamps == sorted(stamps)
+        reply(_PAUSED_EPISODE)
+        assert backend.info("Living Room")["title"] == "Old episode"
+    finally:
+        backend.close()
+
+
+@pytest.mark.parametrize("before", ["nothing", "playback", "an empty answer"])
+def test_the_librarys_own_blank_status_is_not_an_answer(before):
+    # A dropped channel notifies a blank status too, while the socket may still be up.
+    cast, controller, reply = _real_media_cast()
+    backend, _ = discovered_backend([cast])
+    try:
+        backend.scan(timeout=0)
+        if before == "playback":
+            reply(_PAUSED_EPISODE)
+        elif before == "an empty answer":
+            reply()
+        for _ in range(3):
+            controller.channel_disconnected()
+            sample = backend.info("Living Room")
+            assert sample["player_state"] == "UNKNOWN"
+            assert sample.get("media_absent") is not True
+        _reconnect(cast, controller)
+        controller.channel_connected()  # only asks
+        assert (backend.info("Living Room") or {}).get("media_absent") is not True
+    finally:
+        backend.close()
+
+
 def test_empty_media_reply_is_distinct_from_receiver_only_refresh():
     cast, _controller, reply = _real_media_cast()
     backend, _ = discovered_backend([cast])
