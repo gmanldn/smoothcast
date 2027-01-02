@@ -6,7 +6,9 @@ Run through ``scripts/ci/major_browser_smoke.py``; it fails closed on skips.
 """
 from __future__ import annotations
 
+import socket
 import time
+from collections import deque
 from contextlib import contextmanager
 
 import pytest
@@ -26,6 +28,8 @@ class House:
         self.monkeypatch, self.path, self.pin = monkeypatch, tmp_path / "room-sign-ins" / "sign-ins.json", pin
         self.searches, self.loads, self.port, self.room = Searches(), [], 0, None
         self.library: list[str] = []
+        self.sockets: list = []         # of the running host, so that a stop ends them all
+        self.answers: dict = {}         # the last answers of the room to each page
         page_sent = portal._Handler._public_page
 
         def counted(handler) -> None:
@@ -40,20 +44,47 @@ class House:
 
         def on_port(server, _address, *args, **kwargs):
             real(server, ("127.0.0.1", port), *args, **kwargs)
+            serve, accept, sockets = server.serve_forever, server.process_request, []
+
+            def ready_first(**how) -> None:
+                try:
+                    self.prepare(server)
+                finally:
+                    serve(**how)        # a stop waits for this
+
+            def counted(request, address) -> None:
+                sockets.append(request)
+                accept(request, address)
+            server.serve_forever, server.process_request, self.sockets = ready_first, counted, sockets
 
         portal._PortalHTTPServer.__init__ = on_port
         try:
             self.room = Room([])
         finally:
             portal._PortalHTTPServer.__init__ = real
-        server, self.port = self.room.server, self.room.port
+        self.port = self.room.port
+
+    def prepare(self, server) -> None:
+        """Like the real host: the saved sign-ins are there before the first page is answered."""
         kept = portal_sign_ins.SignIns(self.path, pin_required=self.pin, new_pin=portal.new_pin)
         server.pin, server.pin_required = kept.pin, self.pin
         kept.attach(server)
         server.link_readiness_provider = self.searches
         server.library_search_stream = self.library_search
 
-    def library_search(self, text: str, _limit: int):
+    def stop(self) -> None:
+        """A host that ends takes its open connections with it; here they would live on in this process."""
+        self.room.close()
+        for connection in self.sockets:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass                    # already closed
+
+    def library_search(self, text: str, limit: int):
+        if limit < 50:                  # the title suggestions read a few rows too; only searches count here
+            yield "results", {"groups": [], "pending_origins": []}
+            return
         self.library.append(text)
         until = time.monotonic() + 60
         while text in self.searches.held and time.monotonic() < until:
@@ -63,7 +94,7 @@ class House:
 
     def restart(self, *, build: str = "") -> None:
         self.room.server.sign_ins.save(self.room.server)
-        self.room.close()
+        self.stop()
         if build:
             self.monkeypatch.setattr(portal, "page_build", lambda: build)
         self.start()
@@ -71,6 +102,13 @@ class House:
     def page(self, context, errors: list):
         page = context.new_page()
         page.on("pageerror", lambda error: errors.append(str(error)))
+        answers = self.answers[id(page)] = deque(maxlen=12)
+
+        def heard(response) -> None:
+            path = response.url.removeprefix(self.room.origin).partition("?")[0]
+            if path in ("/api/status", "/api/session", "/api/events", "/api/login"):
+                answers.append(f"{response.request.method} {path} {response.status}")
+        page.on("response", heard)
         page.goto(self.room.origin + "/", wait_until="domcontentloaded")
         return page
 
@@ -80,6 +118,25 @@ class House:
         page.locator("#name").fill(name)
         page.locator("#loginForm button").click()
         page.locator("#playbackHeading").wait_for(state="attached")
+
+    def told(self, page, token: str) -> str:
+        """What there was when a wait failed. It says whether there is a token, never which one."""
+        found = page.evaluate("""([token,epoch])=>({token:!csrf?"none":csrf===token?"old":"new",
+          signInForm:!document.getElementById("login").hidden,rejoining,hidden:document.hidden,
+          knowsNewRun:roomSnapshotEpoch===epoch,statusFailures,stream:roomEvents.healthy(),
+          onlineStatus:document.getElementById("findOnlineStatus")?.textContent,
+          activeElement:document.activeElement?.id,autoSearch:linkCapabilities.auto_search})""",
+                              [token, self.room.server.room_events.epoch])
+        return (f"page {found}; last answers {list(self.answers[id(page)])}; searches {self.searches.asked}; "
+                f"library {self.library}; people {self.names()}")
+
+    def wait_signed_in(self, page, token: str) -> None:
+        from playwright.sync_api import TimeoutError as Late
+
+        try:
+            page.wait_for_function("token=>!!csrf&&csrf!==token", arg=token, timeout=40000)
+        except Late:
+            pytest.fail("the page has no new token after the restart: " + self.told(page, token))
 
     def names(self) -> list[str]:
         return [person.name for person in self.room.server.room.participants.values()]
@@ -96,7 +153,7 @@ def _house(monkeypatch, tmp_path, pin):
             yield house, context, page
             assert errors == []
     finally:
-        house.room.close()
+        house.stop()
 
 
 PINS = pytest.mark.parametrize("pin", [True, False], ids=["with-a-PIN", "without-a-PIN"])
@@ -112,7 +169,7 @@ def test_two_tabs_go_on_after_a_restart_without_signing_in(monkeypatch, tmp_path
         before = [tab.evaluate("csrf") for tab in (page, other)]
         house.restart()
         for tab, token in zip((page, other), before, strict=True):
-            tab.wait_for_function("token=>!!csrf&&csrf!==token", arg=token, timeout=40000)
+            house.wait_signed_in(tab, token)
             assert tab.locator("#login").is_hidden()
         assert house.names() == ["Ann"] and errors == []
         for tab, name in ((page, "Anna"), (other, "Annie")):
@@ -128,11 +185,14 @@ def test_a_search_that_a_restart_interrupts_is_made_once_more(monkeypatch, tmp_p
         house.searches.held.add("Sintel")
         page.locator("#findInput").fill("Sintel")
         once = [("magnet", "Sintel"), ("youtube", "Sintel")]
-        wait_until(lambda: sorted(house.searches.asked) == once and house.library == ["Sintel"],
-                   "all three searches to be under way", timeout=20, pump=page)
         before = page.evaluate("csrf")
+        try:    # typing is enough: the page searches by itself after a pause
+            wait_until(lambda: sorted(house.searches.asked) == once and house.library == ["Sintel"],
+                       "all three searches to be under way", timeout=20, pump=page)
+        except AssertionError as exc:
+            pytest.fail(f"{exc}: {house.told(page, before)}")
         house.restart()
-        page.wait_for_function("token=>!!csrf&&csrf!==token", arg=before, timeout=40000)
+        house.wait_signed_in(page, before)
         house.searches.held.clear()     # the old host's searches end now, unheard
         page.locator("#magnetResults .queue-item").nth(2).wait_for(timeout=40000)
         page.locator("#youtubeResults .queue-item").first.wait_for(timeout=40000)
@@ -141,7 +201,8 @@ def test_a_search_that_a_restart_interrupts_is_made_once_more(monkeypatch, tmp_p
         wait_until(lambda: len(house.library) == 2, "the library search", timeout=20, pump=page)
         page.evaluate("() => refresh()")    # one more answer from the room changes nothing
         page.wait_for_function("() => !statusRequest")
-        assert sorted(house.searches.asked) == sorted(once * 2) and house.library == ["Sintel"] * 2
+        assert sorted(house.searches.asked) == sorted(once * 2) and house.library == ["Sintel"] * 2, \
+            house.told(page, before)
         assert page.locator("#login").is_hidden() and house.names() == ["Ann"]
 
 
