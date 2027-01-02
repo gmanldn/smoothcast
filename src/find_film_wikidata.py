@@ -141,6 +141,8 @@ def _rows(pages: dict, wanted: list[str], same=str.__eq__) -> list[dict]:
         links = props.get("wb-sitelinks") if isinstance(props, dict) else None
         if isinstance(links, str) and re.fullmatch(r"\d{1,6}", links):
             row["sitelinks"] = int(links)  # #9016: how widely known the work is
+        if isinstance(page.get("title"), str) and _QID.fullmatch(page["title"]):
+            row["wikidata_id"] = page["title"]  # #10295: asks for the exact release date
         ranked.append((index if type(index) is int else len(pages), row))
     return [row for _, row in sorted(ranked, key=lambda pair: pair[0])]
 

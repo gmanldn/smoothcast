@@ -2838,7 +2838,8 @@ class _Handler(BaseHTTPRequestHandler):
                                 query, once, body.get("kind"), coverage=coverage)[2])
                         lookup, finish = find_lookup.publish_early(
                             lookup, classify, lambda data: send_event("works", data),
-                            partial(portal_find_watch.enrich_works, self.server, owner))
+                            partial(portal_find_watch.enrich_works, self.server, owner,
+                                    fetcher=portal_external_identify._fetcher))
                     try:
                         payload = link_acquisition.magnet_discovery_response(
                             discover, query, body.get("kind"), lookup, cancelled,
@@ -2858,7 +2859,8 @@ class _Handler(BaseHTTPRequestHandler):
                     payload = {"results": results, **({"more": True} if more else {})}
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
-                portal_find_watch.decorate(self.server, owner, handler_name, payload)
+                portal_find_watch.decorate(self.server, owner, handler_name, payload,
+                                           portal_external_identify._fetcher)
                 if handler_name in {"search_magnets", "search_magnets_stream"}:
                     payload["seed_clock"] = time.time()
                 if progressive:
