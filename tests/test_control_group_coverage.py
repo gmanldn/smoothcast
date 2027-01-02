@@ -35,7 +35,7 @@ UNTESTED = {
     "advancedPanel": {"hostPlaylistLoad", "hostPlaylistSave", "hostStorageReset", "hostFolderUp",
                       "hostFolderCancel", "hostUpdateCheck", "hostUpdateApply",
                       "hostFavouriteToggle", "hostFavouriteClear", "hostReportPrepare",
-                      "hostBenchmarkRun", "hostReceiverPin", "hostHistoryClear", "hostPeerSetup",
+                      "hostBenchmarkRun", "hostReceiverPin", "hostHistoryClear",
                       "hostDiagnosticsSave", "hostImportSource", "hostImportPreview"},
     "homePanel": {"takeoverPlayNow", "identifySource", "localPreviewSubFile",
                   "localPreviewSubPosition",

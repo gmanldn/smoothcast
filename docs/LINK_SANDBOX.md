@@ -101,7 +101,7 @@ internet directly, the proxy answers 403 for loopback, metadata, private and
 IPv6 literals and for port 22, and a public site was reachable through it
 (one manual `HEAD https://example.com`). Real YouTube downloads were not run.
 
-## Opt-in peer acquisition (Linux)
+## Peer acquisition (Linux)
 
 The alternative bundled launcher uses a rootless user/network namespace,
 slirp4netns and a deny-by-default nftables policy installed **inside that
@@ -110,24 +110,31 @@ IPv4 TCP/UDP peer traffic is permitted for aria2c; private, loopback,
 link-local, reserved and directly connected host networks are denied. IPv6
 is denied. The virtual DNS resolver is the only private-address exception,
 limited to DNS ports. No host firewall change, inbound port mapping or root
-worker is required. This mode is an explicit owner choice, not a guest action.
+worker is required.
 
-On Debian (on Ubuntu only the `.deb` can do this, see below), install the native prerequisites, then run
-setup as the **unprivileged SmoothCast service owner** (not sudo):
+SmoothCast sets this up by itself (`src/link_auto.py`), on Debian and other systems that allow it; on Ubuntu
+only the `.deb` can, see below. It runs beside the room, so it never delays the start, a cast or an update:
 
-```sh
-sudo apt install aria2 bubblewrap slirp4netns nftables iproute2 ffmpeg curl
-smoothcast --link-check --setup-peer
-```
+- A source install uses the system's `aria2c` and `bwrap`. Where one is missing it fetches SmoothCast's own
+  copy once ([LINK_TOOLS.md](LINK_TOOLS.md)). `nft`, `ip` and `unshare` must come from the system: without
+  one, downloads stay off and Settings names it.
+- SmoothCast's own `slirp4netns` comes first. Where it cannot be fetched the system's is used, and SmoothCast
+  asks again later. A worker that was set up with the system's moves to ours by itself, while nothing downloads.
+- Then it runs the attack test below. Downloads turn on only when the test passes.
+- It looks again every ten minutes and repairs what changed or went missing. After a failure it waits
+  1 minute, 5 minutes, 30 minutes, 2 hours and then 6 hours, unless a program changes first.
+- It does nothing while the host has magnet links switched off, with a launcher of your own in
+  `SMOOTHCAST_LINK_SANDBOX`, or as root.
 
-The host can press **Set up BitTorrent worker (Linux)** in Settings →
-Maintenance instead of running the second command; that also reconnects the
-running room, so a restart is needed only when its message says so. After the
-command, check that the isolation and engine qualification pass, restart the room
-and check its magnet capability. The owner permission remains unchanged.
-Startup preserves the selected mode and invalidates stale dependency
-identities. To restore the HTTP-only launcher, run
-`smoothcast --link-check --setup-http` and restart the room.
+**Check again** in Settings → Maintenance, or `smoothcast --link-check --setup-peer` as the SmoothCast
+owner, repeats the setup at once. `smoothcast --link-check --setup-http` goes back to the web-only
+launcher. SmoothCast remembers that choice until one of the other two.
+
+Our own copies lie in `link-tools` in the SmoothCast data folder, outside the update generations, and only the
+current version and the one before it are kept. The launcher checks each SHA-256 at every start. The
+worker gets `aria2c` as a read-only copy of the bytes that were checked: it sees neither the file nor its
+folder, so it cannot change or replace it. `slirp4netns` and `bwrap` run outside the worker, as the
+system's do.
 
 Peer qualification additionally checks host-observed UDP denial, dropped
 capabilities (including raw socket creation), and a distinct network namespace.

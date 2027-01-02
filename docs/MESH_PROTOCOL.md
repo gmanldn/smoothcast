@@ -117,6 +117,39 @@ job fencing, remote cancellation and verified file delivery remain separate
 work on #589; telemetry alone does not establish that a remote download can be
 assigned or that a file is playable.
 
+## Public catalogue facts (mesh.metadata.public.v1)
+
+Computers fill gaps in each other's public catalogue cache (#10786). A node that
+keeps such a cache advertises the **public-metadata-v1** hint; the protected
+`public_metadata` RPC applies the same membership, boot, source-address and
+negotiated-capability checks as the telemetry above, and the same per-peer kill
+switch. Older peers lack the hint and are never asked. This is the trusted home
+network, **not** cryptographic authentication.
+
+A request is `{v, want: [[identity, [field, ...]], ...]}`: at most eight works the
+asking node has already identified itself, named only by public catalogue identity
+(`apple:movie:…`, `apple:song:…`, `tvmaze:…`, `imdb:title:…`) in identity order.
+The first answer is `{state: "pending"}`, because the database is read off the mesh
+loop; the same request then returns `{state: "ready", offers: [[identity, offer]]}`.
+`busy` and `declined` (the owner switched catalogue look-ups off) carry nothing.
+An offer is the `external_metadata_exchange` document, at most 4,096 bytes, with
+each fact's provider, confidence, original observation time and expiry.
+
+Shared fields are description, genres, artist, album and artwork (Apple and TVmaze
+image hosts only). Catalogue running time is not exchanged, because it also feeds
+local duration estimates. Titles, file names, paths, rooms, guests, receivers,
+addresses and viewing times are neither asked for nor sent. The identities in a
+request do show a paired computer which works this one knows.
+
+* **Gaps only:** a fact is stored only where the receiver has none. Its own look-up
+  replaces a peer's fact at any age, and a peer's fact does not postpone that look-up.
+* **Age:** the original observation time and expiry are kept, across restarts too.
+* **One hop:** a fact that came from a peer is marked and never offered onward.
+* **Bounds:** two exchanges at once, one request per peer every 20 seconds while
+  works remain, then a pause of ten minutes. A peer that fails, stalls or sends an
+  invalid offer is asked again after one minute, doubling to one hour; other peers
+  are not delayed.
+
 ### Assignment and fencing rules (#589, pure core)
 
 `src/mesh_acquisition_assignment.py` holds the transport-free rules; no RPC,
