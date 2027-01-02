@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from importlib.metadata import requires, version
+from runpy import run_path
 
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules, copy_metadata
 
@@ -74,6 +75,16 @@ if sys.platform == "win32":
          ("legal/QuickJS-LICENSE.txt", str(ROOT / "build" / "quickjs" / "LICENSE"), "DATA")],
     ]
 
+# The macOS app's own FFmpeg (#10800), made by scripts/packaging/build_macos_ffmpeg.py. Programs go
+# beside the app's own in Contents/MacOS, where only programs may be; their licences go to Resources.
+FFMPEG, FFMPEG_LEGAL = [], []
+if sys.platform == "darwin":
+    made = ROOT / "build" / "macos-ffmpeg"
+    FFMPEG = [(name, str(made / name), "EXECUTABLE") for name in ("ffmpeg", "ffprobe")]
+    FFMPEG_LEGAL = [(str(made / "licences" / "*"), "legal/ffmpeg")]
+    if not all(Path(path).is_file() for _name, path, _kind in FFMPEG):
+        raise FileNotFoundError(f"FFmpeg missing in {made}; use scripts/packaging/build_macos_ffmpeg.py")
+
 a = Analysis(
     [str(ROOT / "src" / "frozen_entry.py")],
     pathex=[str(ROOT / "src")],
@@ -86,6 +97,7 @@ a = Analysis(
         (str(ROOT / "data" / "cast-control.png"), "data"),
         (str(BUILD_COMMIT), "."),
         *SANDBOX,
+        *FFMPEG_LEGAL,
         *catt_datas,
         *ytdlp_datas,
     ],
@@ -125,7 +137,7 @@ console_exe = EXE(
     strip=False, upx=False,
 )
 bundle = COLLECT(
-    exe, console_exe, a.binaries, a.datas, *YTDLP,
+    exe, console_exe, a.binaries, a.datas, *YTDLP, FFMPEG,
     strip=False, upx=False, name="SmoothCast",
 )
 if sys.platform == "darwin":
@@ -133,5 +145,8 @@ if sys.platform == "darwin":
         bundle, name="SmoothCast.app",
         icon=str(ICON),
         bundle_identifier="local.smoothcast.player",
-        info_plist={"CFBundleName": "SmoothCast", "CFBundleDisplayName": "SmoothCast"},
+        version=run_path(str(ROOT / "src" / "version.py"))["__version__"],
+        info_plist={"CFBundleName": "SmoothCast", "CFBundleDisplayName": "SmoothCast",
+                    # The release is built on macOS 15, and its Python accepts nothing older.
+                    "LSMinimumSystemVersion": "15.0"},
     )

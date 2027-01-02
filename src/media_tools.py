@@ -1,14 +1,16 @@
 """Where SmoothCast finds ffmpeg, ffprobe and ffplay (issue #530).
 
-GTK-free. A source checkout and the Linux/macOS bundles keep the existing
-behaviour: the bare tool name, found through PATH. The frozen **Windows**
-application is stricter: it only ever runs the copies shipped next to it, at
+GTK-free. A source checkout and the Linux bundle keep the existing behaviour:
+the bare tool name, found through PATH. The frozen **Windows** and **macOS**
+applications are stricter: they only ever run the copies shipped with them, at
 
     <folder holding SmoothCast.exe>/ffmpeg/<tool>.exe
+    SmoothCast.app/Contents/MacOS/<tool>          (ffmpeg and ffprobe, #10800)
 
-and never falls back to PATH, the registry, MSYS2 or another install. A missing
+and never fall back to PATH, the registry, MSYS2 or another install. A missing
 or replaced sidecar is a clear, catalogued failure (``ffmpeg.bundled_missing``),
-not a silent switch to whatever ffmpeg happens to be on the machine.
+not a silent switch to whatever ffmpeg happens to be on the machine. ffplay is
+an extra on macOS: the app has none, so one on PATH may be used.
 
 Callers build argv lists with ``resolve_media_tool``; they never use a shell.
 """
@@ -58,8 +60,13 @@ class MediaToolMissing(UserFacingError, FileNotFoundError):
 
 
 def _strict() -> bool:
-    """True only in a frozen Windows build, the one place PATH is never trusted."""
-    return bool(getattr(sys, "frozen", False)) and sys.platform == "win32"
+    """True in the frozen Windows and macOS builds, where PATH is never trusted."""
+    return bool(getattr(sys, "frozen", False)) and sys.platform in ("win32", "darwin")
+
+
+def _shipped() -> tuple[str, ...]:
+    """The tools this system's package brings, or would if it were one."""
+    return TOOLS[:2] if _strict() and sys.platform == "darwin" else TOOLS
 
 
 def _install_root() -> Path:
@@ -76,11 +83,11 @@ def _check_name(name: str) -> str:
 def _bundled(name: str) -> Path:
     """Absolute, verified path of a shipped tool, or raise ``MediaToolMissing``."""
     root = _install_root().resolve()
-    candidate = root / SIDECAR_DIR / f"{name}.exe"
+    candidate = root / name if sys.platform == "darwin" else root / SIDECAR_DIR / f"{name}.exe"
     try:
         resolved = candidate.resolve(strict=True)
     except (OSError, RuntimeError):
-        raise MediaToolMissing(name, f"Expected {candidate.name} in the {SIDECAR_DIR} folder.") from None
+        raise MediaToolMissing(name, f"Expected {candidate.name} in the {candidate.parent.name} folder.") from None
     if resolved != candidate or not resolved.is_file():
         raise MediaToolMissing(name, "The file is not where SmoothCast installed it.")
     return resolved
@@ -89,13 +96,13 @@ def _bundled(name: str) -> Path:
 def resolve_media_tool(name: MediaTool) -> str:
     """Return what to put at argv[0]: the bare name, or the trusted shipped path."""
     _check_name(name)
-    return str(_bundled(name)) if _strict() else name
+    return str(_bundled(name)) if _strict() and name in _shipped() else name
 
 
 def find_media_tool(name: MediaTool) -> str | None:
     """Like ``shutil.which`` for a media tool; never searches PATH when strict."""
     _check_name(name)
-    if not _strict():
+    if not _strict() or name not in _shipped():
         return shutil.which(name)
     try:
         return str(_bundled(name))
@@ -143,7 +150,7 @@ def limit_memory(proc: subprocess.Popen, limit: int) -> bool:
 
 def probe() -> dict:
     """Headless report for support/CI: every tool resolved or missing. Runs nothing."""
-    tools: dict[str, str | None] = {name: find_media_tool(name) for name in TOOLS}  # type: ignore[arg-type]
+    tools: dict[str, str | None] = {name: find_media_tool(name) for name in _shipped()}  # type: ignore[arg-type]
     return {"strict": _strict(), "tools": tools, "ok": all(tools.values())}
 
 
@@ -154,7 +161,7 @@ def report(*, run=subprocess.run) -> dict:
     receiver. Paths are omitted so the output is safe in a support bundle.
     """
     tools: dict[str, dict] = {}
-    for name in TOOLS:
+    for name in _shipped():
         entry: dict = {"found": False, "version": "", "ok": False}
         tools[name] = entry
         try:

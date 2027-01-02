@@ -31,3 +31,6 @@ Charlie Gordon, under the MIT License. Its text is in QuickJS-LICENSE.txt, on Ub
 The Windows packages include FFmpeg under the GNU General Public License,
 version 3 or later. Its licence, notices and source details are in the ffmpeg
 folder.
+The macOS app includes FFmpeg under the GNU General Public License, version 2 or
+later, with x264, dav1d, LAME, Opus, FreeType, FriBidi, HarfBuzz, libass and zimg.
+Every licence and the source details are in Contents/Resources/legal/ffmpeg.

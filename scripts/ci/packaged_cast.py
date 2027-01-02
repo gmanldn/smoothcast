@@ -72,9 +72,9 @@ def executable(target: Path, work: Path) -> Path:
 
 
 def ffmpeg_for(program: Path) -> str:
-    """The FFmpeg shipped beside the program (Windows), else the one on PATH."""
-    bundled = program.parent / "ffmpeg" / "ffmpeg.exe"
-    return str(bundled) if bundled.is_file() else "ffmpeg"
+    """The FFmpeg shipped beside the program (Windows and macOS), else the one on PATH."""
+    shipped = (program.parent / "ffmpeg" / "ffmpeg.exe", program.parent / "ffmpeg")
+    return next((str(path) for path in shipped if path.is_file()), "ffmpeg")
 
 
 def start_env(program: Path, env: dict[str, str]) -> dict[str, str]:

@@ -300,6 +300,7 @@ The expected files for 2.9.0. Each one except the first three also has a `.sha25
 | `smoothcast-linux.tar.gz` | Linux archive |
 | `smoothcast-darwin.tar.gz` | macOS archive |
 | `smoothcast-macos.dmg` | macOS disk image |
+| `smoothcast-macos-ffmpeg-source.tar.gz` | Source code of the FFmpeg inside the macOS app |
 
 If develop moved before step 1 finished, `admit_release.py` refuses the PR for good. Never
 force-push it or move the tag. With the coordinator still stopped, rebuild it on the new develop:

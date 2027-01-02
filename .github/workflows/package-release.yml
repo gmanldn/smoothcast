@@ -82,7 +82,7 @@ jobs:
       - name: Refuse a native artefact whose checksum does not match
         run: |
           cd native
-          for name in smoothcast-linux.tar.gz smoothcast-darwin.tar.gz smoothcast-macos.dmg; do
+          for name in smoothcast-linux.tar.gz smoothcast-darwin.tar.gz smoothcast-macos.dmg smoothcast-macos-ffmpeg-source.tar.gz; do
             test -s "$name"
             sha256sum -c "$name.sha256"
           done
