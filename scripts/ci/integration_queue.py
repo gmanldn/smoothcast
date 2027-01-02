@@ -659,41 +659,50 @@ def hosted_identity_state(candidate):
         return "pending"
 
 
-def terminal_check_failures(rows):
-    """Return failures only for a nonempty, entirely terminal required-check set."""
+def terminal_check_result(rows):
+    """Return terminal failures, [] for confirmed success, None for uncertainty."""
     if not isinstance(rows, list) or not rows:
-        return []
+        return None
     failed = []
     for row in rows:
         if not isinstance(row, dict):
-            return []
+            return None
         name, bucket = row.get("name"), row.get("bucket")
         if (not isinstance(name, str) or not name.strip()
                 or bucket not in ("pass", "skipping", "fail", "cancel")):
-            return []
+            return None
         if bucket in ("fail", "cancel"):
             failed.append(" ".join(name.split())[:120])
     return failed
 
 
-def required_check_failures(number, candidate):
-    """Conservative exact-head observation; never use checks to authorise a merge."""
+def terminal_check_failures(rows):
+    """Compatibility: report only proven terminal failures."""
+    return terminal_check_result(rows) or []
+
+
+def required_check_result(number, candidate):
+    """Exact-head terminal observation, not authority to merge."""
     try:
         if inspect(number)["headRefOid"] != candidate:
-            return []
+            return None
         # gh can return 1 for failed checks (or 0 with JSON output).
         result = subprocess.run(
             ["gh", "pr", "checks", str(number), "--required", "--json",
              "name,bucket", "--repo", REPO], capture_output=True, text=True,
             timeout=45, check=False)
         if result.returncode not in (0, 1) or result.stderr.strip():
-            return []
-        failed = terminal_check_failures(_json(result.stdout))
-        if failed and inspect(number)["headRefOid"] == candidate:
+            return None
+        failed = terminal_check_result(_json(result.stdout))
+        if failed is not None and (failed or result.returncode == 0) and inspect(number)["headRefOid"] == candidate:
             return failed
     except (Refused, ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
         pass
-    return []
+    return None
+
+
+def required_check_failures(number, candidate):
+    return required_check_result(number, candidate) or []
 
 
 _heads = {}  # PR number -> head last inspected this process, so a refusal can be filed under it
@@ -724,14 +733,20 @@ def note_hold(number, reason, *, head=None, hosted=None, retirements=None, at_on
         print(f"PR #{number}: owner notice not posted ({exc})", flush=True)
 
 
-def hold_lifted(held, head):
+def hold_lifted(held, head, *, number=None):
     """True once something other than a push can change a held verdict; retry now."""
     if "approvals" in held:  # the owner reconfigured visual approval and restarted us (#9014)
         return held["approvals"] != os.environ.get(visual_approval.APPROVAL_ENV, "")
     if "retirements" in held:  # likewise an approved test retirement (#8387)
         return held["retirements"] != os.environ.get(RETIREMENT_ENV, "")
-    # A hosted hold lifts at once when someone reruns the red check.
-    return "hosted" in held and hosted_identity_state(head) != "fail"
+    # Missing/pending observations do not establish recovery. Non-identity
+    # required checks must be re-read separately on the exact held head.
+    hosted = held.get("hosted")
+    if not isinstance(hosted, dict):
+        return False
+    if hosted.get("required") is True:
+        return number is not None and required_check_result(number, head) == []
+    return hosted_identity_state(head) == "pass"
 
 
 def remembered_conflict(number, head, memo=None):
@@ -927,7 +942,7 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
     branch, head = row["headRefName"], row["headRefOid"]
     _heads[number], _branches[number] = head, branch
     held = hold_ledger.suppressed(_holds_path(), number, head, time.time())
-    if held and not hold_lifted(held, head):
+    if held and not hold_lifted(held, head, number=number):
         raise Unchanged(f"refused {held['count']} times at this head ({held['reason'][:120]}); backing off")
     if remembered_conflict(number, head):
         review_handoff.report_test_impact(number, head, row.get("body"))
@@ -1117,8 +1132,11 @@ def _merge_exact(number, base, candidate):
         if failed:
             # Do not change the failed head or its handoff label. The next
             # ticket must still qualify independently against current develop.
-            raise Refused("terminal required checks failed; repair or rerun: "
-                          + ", ".join(failed[:5])) from exc
+            reason = "terminal required checks failed; repair or rerun: " + ", ".join(failed[:5])
+            if _holds_path():
+                note_hold(number, reason, head=candidate,
+                          hosted={"required": True, "tests": failed, "url": ""})
+            raise Refused(reason) from exc
         return False
     return None
 

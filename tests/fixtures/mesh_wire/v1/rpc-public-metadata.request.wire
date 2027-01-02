@@ -1,0 +1,2 @@
+public_metadata
+{"boot":"dddddddddddddddddddddddddddddddd","hello":{"app_version":"1.2.0","caps":["mesh.metadata.public.v1"],"min_proto":1,"proto":1},"msg":{"v":1,"want":[["apple:movie:123",["artwork","description"]]]},"node":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","target":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","target_boot":"cccccccccccccccccccccccccccccccc"}

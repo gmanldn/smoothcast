@@ -1526,6 +1526,9 @@ class _Handler(BaseHTTPRequestHandler):
                                                 else link_provision.magnets_unsupported())
             # What Ubuntu's AppArmor setting rules out: "", "downloads" or "all".
             state["link_worker_blocked"] = link_ubuntu_limit.namespace_block()
+            # "", "preparing", "ready" or "failed": only the word, the reason is for the host's Settings.
+            import link_auto  # first use: not at daemon import (import budget)
+            state["link_magnet_setup"] = link_auto.status()["state"]
         if host:
             deferred = getattr(self.server, "link_deferred_kinds", ())
             state["link_deferred_kinds"] = [kind for kind in ("youtube", "magnet") if kind in deferred]

@@ -18,11 +18,13 @@ Run ``smoothcast --link-check --tools-only --qualify`` to attack-test it.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import sysconfig
@@ -141,11 +143,14 @@ YTDLP_CALLS = [(*_START, *js, *call) for js in ((), *_QUICKJS) for call in (
     ("--no-cache-dir", *_PRIVATE, "--no-playlist", *_LOOK, _VIDEO),
     *((*limit, "--no-cache-dir", "--no-playlist", *_PRIVATE, "--match-filter", "!is_live",
        "--max-filesize", re.compile("[0-9]{1,15}"), "--socket-timeout", "20", "--retries", "2", "--format",
-       "best[ext=mp4]/best/bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]"
-       "/bestvideo[height<=1080]+bestaudio",
+       format_choice,
        "--restrict-filenames", "--output", "%(title).100B.%(ext)s", "--newline", "--progress", "--progress-template",
        "download:SC_PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s", "--", _VIDEO)
-      for limit in ((), _LIMIT)))]
+      for format_choice in (
+          "bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/"
+          "best[height<=1080][ext=mp4]/best[height<=1080]/bestvideo[height<=1080]+bestaudio",
+          "best[height<=1080][ext=mp4]/best[height<=1080]",
+      ) for limit in ((), _LIMIT)))]
 
 
 def _ytdlp_call(words: list[str]) -> bool:
@@ -180,6 +185,37 @@ def app_call(argv: list[str]) -> bool:
 def foreign_call(argv: list[str]) -> bool:
     """Started by the helper with something the app never asks for. Everyone else may run any tool."""
     return os.geteuid() == 0 and in_one_user_namespace() and not app_call(argv)
+
+
+# A source install may bring its own pinned programs where the system has none (#9905). The start file
+# that setup writes names each one with its SHA-256. Packages never do, and under the helper the word
+# is an unknown call like any other.
+OWN_WORD = re.compile(r"(aria2c|bwrap|slirp4netns)=([0-9a-f]{64})=(/.+)")
+MAX_OWN = 16 * 1024 * 1024
+
+
+def own_programs(argv: list[str]) -> tuple[dict[str, tuple[str, bytes]], list[str]]:
+    """{name: (path, content)} of the named programs, each checked now, and the command without them."""
+    found: dict[str, tuple[str, bytes]] = {}
+    while argv[:1] == ["--own"]:
+        named = OWN_WORD.fullmatch(argv[1]) if len(argv) > 1 else None
+        if named is None or named[1] in found:
+            raise ValueError("unknown program")
+        with os.fdopen(os.open(named[3], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                raise ValueError("unprotected program")
+            content = handle.read(MAX_OWN + 1)
+        if len(content) > MAX_OWN or hashlib.sha256(content).hexdigest() != named[2]:
+            raise ValueError("changed program")
+        found[named[1]], argv = (named[3], content), argv[2:]
+    return found, argv
+
+
+def keep_apart(own: dict[str, tuple[str, bytes]], staging: Path) -> None:
+    """The tool may write to the staging folder, so none of our programs may lie in it."""
+    if any(Path(path).resolve().is_relative_to(staging) for path, _content in own.values()):
+        raise ValueError("the tool could change a program")
 
 
 SHARED_FOLDERS = (Path("/tmp"), Path("/var/tmp"), Path("/dev/shm"))
@@ -341,9 +377,17 @@ def main(argv: list[str]) -> int:
 def launch(argv: list[str]) -> int:
     helped = os.geteuid() == 0 and in_one_user_namespace()  # asked first: nothing may start without an answer
     home = Path.home().resolve()
+    own: dict[str, tuple[str, bytes]] = {}
+    if argv and not helped:
+        try:
+            own, argv = own_programs(argv)
+        except (OSError, ValueError):
+            print("link_sandbox_bwrap: refused: a program of its own is missing or changed", file=sys.stderr)
+            return 2
     if argv:
         try:
             staging, argv = staging_folder(argv, home)
+            keep_apart(own, staging)
         except (OSError, ValueError, RuntimeError):
             print("link_sandbox_bwrap: start it in a private folder of your own", file=sys.stderr)
             return 2
@@ -358,7 +402,7 @@ def launch(argv: list[str]) -> int:
         print("link_sandbox_bwrap: BitTorrent peers cannot be proxied; use a torrent-capable launcher",
               file=sys.stderr)
         return 2
-    bwrap = shutil.which("bwrap")
+    bwrap = own["bwrap"][0] if "bwrap" in own else shutil.which("bwrap")
     if bwrap is None or not exe.is_absolute():
         print("link_sandbox_bwrap: bubblewrap missing or executable path not absolute", file=sys.stderr)
         return 2
