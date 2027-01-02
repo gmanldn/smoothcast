@@ -162,7 +162,7 @@ assert.equal(external(8.1),8.1);assert.equal(external("<b>8</b>"),null);
 @pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
                     reason="browser journey: set SMOOTHCAST_BROWSER_SMOKE=1")
 def test_the_score_fits_a_phone_reaches_the_keyboard_and_never_moves_the_page():
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import Error as PlaywrightError, sync_playwright
     from test_portal_live_external import ExternalRoom
 
     room, state = ExternalRoom(), {"kind": "episode", "score": None}
@@ -185,7 +185,9 @@ def test_the_score_fits_a_phone_reaches_the_keyboard_and_never_moves_the_page():
         with sync_playwright() as pw:
             try:
                 browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
-            except Exception as exc:  # noqa: BLE001
+            except PlaywrightError as exc:
+                if "Executable doesn't exist" not in str(exc):
+                    raise
                 pytest.skip(f"Chromium is not installed: {exc}")
             page = browser.new_context(viewport={"width": 320, "height": 800}, service_workers="block").new_page()
             asked = []
