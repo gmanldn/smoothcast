@@ -138,7 +138,7 @@ From the browser you can choose the soundtrack, pick an embedded subtitle track,
 
 #### On the Live pane
 
-- **Paste a link.** A box under Now Playing takes one YouTube video or magnet link; **Go** or Enter adds it to Up Next. Downloading needs the host's acquisition setting and a qualified worker.
+- **Paste a link.** A box under Now Playing takes one YouTube video or magnet link; it is added at once, or press **Add** if you typed it, and it goes to Up Next. Downloading needs the host's acquisition setting and a qualified worker.
 - **Skips.** **−10 s** and **+10 s** sit under Previous, Play / pause, Stop and Next. Each browser can choose 5, 10, 15, 20, 30 or 60 seconds in Settings.
 - **Looper.** A fold-out holding **−30 s** and **+30 s**, **Picture**, and chapter and soundtrack pickers when the film offers them.
 - **Floating bar.** While something is playing, paused or buffering, **Prev**, **Stop** and **Next** stay in reach on every pane for anyone allowed to change playback. They act exactly like the Live pane buttons.
