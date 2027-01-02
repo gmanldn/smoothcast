@@ -151,3 +151,18 @@ def test_failed_queue_delivery_is_logged_with_a_code(tmp_path, monkeypatch):
     assert row["stage"] == "delivery_uncertain"
     assert logged == [("[site:link_delivery] Link download queue delivery failed", "runtime.background_job_failed")]
     jobs.close()
+
+
+def test_the_torrent_engine_s_own_counts_reach_the_row_beside_its_bytes(tmp_path, monkeypatch):
+    lines = ("[#2089b0 0B/0B CN:3 SD:0 DL:0B]", "[#2089b0 500B/1000B(50%) CN:25 SD:18 DL:100B ETA:5s]",
+             "[#2089b0 600B/1000B(60%) CN:0 SD:0 DL:0B]", "SC_PROGRESS 700 1000")
+    bytes_seen, peers_seen = [], []
+    monkeypatch.setattr(la.shutil, "disk_usage", lambda _path: SimpleNamespace(free=64 * 1024**3))
+    script = tmp_path / "worker.py"
+    script.write_text("".join(f"print({line!r}, flush=True)\n" for line in lines))
+    workdir = tmp_path / "w"
+    workdir.mkdir()
+    _provider()._run(script, [], workdir, lambda: False, lambda *seen: bytes_seen.append(seen),
+                     time.monotonic() + 20, peers=lambda *seen: peers_seen.append(seen))
+    assert peers_seen == [(3, 0), (25, 18), (0, 0)]
+    assert bytes_seen == [(0, 0), (500, 1000), (600, 1000), (700, 1000)]
