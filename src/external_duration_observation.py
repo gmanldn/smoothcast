@@ -10,7 +10,6 @@ import time
 
 from config_defaults import DEFAULTS
 from external_duration import DurationResolver
-import lookup_reason
 from playback_state import (MAX_EXTERNAL_RUNTIME, ExternalDuration, external_display_duration, external_title_identity,
                             external_title_query, external_video_identity)
 
@@ -126,6 +125,7 @@ class Observation:
             return catalogue_title_metadata(title_query, is_cancelled, provider=base)
 
         from external_metadata_cache import resolve_public_catalogue
+        import lookup_reason  # with the first lookup, not at startup
         with lookup_reason.watching() as seen:
             rich = resolve_public_catalogue(query, cache=self.metadata_cache,
                                             lookup=lookup_metadata, cancelled=cancelled, network=network)

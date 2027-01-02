@@ -51,6 +51,10 @@ def _drain(jobs):
         done()
 
 
+SAMPLE = {"player_state": "PLAYING", "current_time": 10.0, "title": TITLE,
+          "display_name": "Example App", "content_id": "opaque-1"}
+
+
 def _external(case, cfg=None, **changes):
     import headless_external
     jobs, published = [], []
@@ -58,18 +62,20 @@ def _external(case, cfg=None, **changes):
         cfg=lambda: cfg or {}, provider=lambda: SimpleNamespace(title_metadata=_lookup(case)),
         on_change=lambda: published.append(1))
     model._submit = lambda work, done: jobs.append((work, done)) or True
-    model.observe("tv", {"player_state": "PLAYING", "current_time": 10.0, "title": TITLE,
-                         "display_name": "Example App", "content_id": "opaque-1", **changes}, ours=False)
+    model.observe("tv", {**SAMPLE, **changes}, ours=False)
     return model, jobs, published
 
 
 @pytest.mark.parametrize("case,reason", [("two", "ambiguous"), ("down", "provider_failed")])
 def test_another_apps_programme_says_why_it_has_no_details(case, reason):
-    model, jobs, published = _external(case)
+    paused = {"player_state": "PAUSED"}
+    model, jobs, published = _external(case, **paused)
     assert "details_reason" not in model.snapshot()  # still looking: nothing to explain yet
     _drain(jobs)
     assert model.snapshot()["details_reason"] == reason
-    assert published  # the page hears about it without waiting for another change
+    # The next regular read carries it to the page, once, even while nothing else changes.
+    assert not published
+    assert [model.observe("tv", {**SAMPLE, **paused}, ours=False) for _ in range(2)] == [True, False]
 
 
 def test_a_match_or_an_honest_miss_gives_no_reason():
@@ -288,7 +294,10 @@ def test_reasons_fit_a_phone_are_spoken_and_never_move_the_page():
              "provider_failed": "Artwork service did not answer", "image_failed": "Artwork could not be loaded"}
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+            try:
+                browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+            except Exception as exc:  # noqa: BLE001
+                pytest.skip(f"Chromium is not installed: {exc}")
             page = browser.new_context(viewport={"width": 320, "height": 800}, service_workers="block").new_page()
             page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
             page.goto(origin + "/", wait_until="domcontentloaded")

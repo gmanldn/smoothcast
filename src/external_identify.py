@@ -18,7 +18,6 @@ from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 import find_film_wikidata
 import find_query
-import lookup_reason
 
 from catalogue_fields import _display, _genres, _imdb, _normal, _summary, canonical_identity
 from external_identity import _EPISODE_MARKER
@@ -157,6 +156,7 @@ def _get(fetch, url):
     except Exception:  # noqa: BLE001 - codeql[py/catch-base-exception] one catalogue failing must not hide the other
         result = None
     if not valid_catalogue(url, result):
+        import lookup_reason  # on first need, not at startup
         lookup_reason.note_failed(url)
     return result
 
@@ -331,6 +331,7 @@ def _music_metadata(title, artist, album, fetch, cancelled):
     ids = {row.get("trackId") for row in exact if type(row.get("trackId")) is int
            and 0 < row["trackId"] <= 2**53 - 1}
     if len(ids) > 1:
+        import lookup_reason
         lookup_reason.note(lookup_reason.AMBIGUOUS)
     if len(ids) != 1:
         return None
@@ -438,6 +439,7 @@ def identify(query, fetch, cancelled=lambda: False, *, film_fallback=None) -> di
         try:
             fallback = film_fallback(name, first if kind == "film" else None, fetch, cancelled)
         except (OSError, ValueError, TimeoutError):
+            import lookup_reason
             lookup_reason.note(lookup_reason.PROVIDER_FAILED)
             fallback = None
         if not isinstance(fallback, dict) or cancelled():
@@ -446,6 +448,7 @@ def identify(query, fetch, cancelled=lambda: False, *, film_fallback=None) -> di
         fallback["identity_id"] = canonical_identity(fallback)
         return fallback
     if len(exact) > 1 or any(row.get("ambiguous") is True for _, row in exact):
+        import lookup_reason
         lookup_reason.note(lookup_reason.AMBIGUOUS)
     if len(exact) != 1 or cancelled():
         return None
