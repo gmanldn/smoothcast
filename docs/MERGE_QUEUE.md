@@ -12,6 +12,11 @@ checks on the combined commit.
 | `portal-security.yml` | `Auth, uploads and room control (headless)` | yes | Unallocated-PATCH precheck stays PR-only. |
 | `verify.yml`, `agent-control-plane.yml` | n/a | no | Not PR gates (manual/reusable and post-merge push); do not require them. |
 
+Until the owner flips it, the serial coordinator holds the merge itself: it waits for both
+workflows above on the exact allocated head, whatever the ruleset requires. Missing or running
+means wait, red means the PR is held with the failing tests named, and a room check that has
+not started ten minutes after the identity check is held too. The pending head stays first.
+
 Identity guard in the queue (`github.event.merge_group.*`):
 
 - The checked-out commit must equal `head_sha`, have exactly two parents, and
