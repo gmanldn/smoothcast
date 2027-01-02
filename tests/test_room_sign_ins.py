@@ -170,6 +170,36 @@ def test_after_a_restart_the_same_browser_is_back_without_the_pin(house):
     assert house.session(fresh)[1]["csrf"] == back["csrf"]
 
 
+def test_the_slower_of_two_tabs_is_told_to_ask_again(house):
+    """Both tabs read the session with the old cookie at once; only one of them gets the new cookie."""
+    _status, _data, old = house.join()
+    house.restart()
+    kept = house.server.sign_ins
+    exchange = kept.exchange
+
+    def after_the_other_tab(server, token, client):
+        assert exchange(server, token, client)
+        return exchange(server, token, client)
+    kept.exchange = after_the_other_tab
+    answer = house.session(old)
+    assert _signed_out(answer) and answer[1]["renewed"] is True and answer[1]["revoked"] is False
+    assert answer[1]["stream_epoch"] == house.server.room_events.epoch
+    assert house.names() == ["Ann"]
+
+
+def test_a_page_that_never_got_the_new_cookie_is_soon_told_to_sign_in(house):
+    _status, _data, old = house.join()
+    house.restart()
+    kept, clock = house.server.sign_ins, [1000.0]
+    kept._monotonic = lambda: clock[0]
+    assert house.session(old)[0] == 200
+    clock[0] += portal_sign_ins.RENEWED_SECONDS - 1
+    assert house.session(old)[1]["renewed"] is True
+    clock[0] += 1
+    answer = house.session(old)
+    assert _signed_out(answer) and answer[1]["renewed"] is False
+
+
 def test_the_old_cookie_stays_dead_after_another_restart(house):
     _status, _data, old = house.join()
     house.restart()

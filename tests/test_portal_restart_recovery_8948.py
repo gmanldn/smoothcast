@@ -107,8 +107,8 @@ function expireSession(){expired++;csrf="";roomEvents.stop()}
 """
 
 
-def _check_room(scenario):
-    _check_node(CLOCK + ROOM
+def _check_room(scenario, page=""):
+    _check_node(CLOCK + ROOM + page
           + _line("let statusRequest=null") + _fn("scheduleRefresh") + _fn("makeRoomEvents")
           + _between("const roomEvents=makeRoomEvents(", "// Raw markup is also executed")
           + _fn("rejoinName") + _fn("rejoinAfterRestart", "async function") + _fn("refresh", "async function")
@@ -150,6 +150,51 @@ restart();await advance(180000);{setup};server.up=true;await advance(60000);
 assert.equal(expired,1,"the join panel is shown");
 assert.deepEqual(logins,[],"never logged in silently");
 assert.equal(rejoined,0);
+""")
+
+
+ANOTHER_TAB = """
+const session={ok:true,csrf:"new",participant:{name:"Gill"},stream_epoch:"bbbb"};
+let asks=0;const taken=data=>{
+  fetchSession=async()=>{
+    await new Promise(r=>setTimeout(r,50));
+    return asks++?{response:{ok:true,status:200},data:session}:{response:{ok:false,status:401},data};
+  };
+};
+enterRoom=d=>{csrf=d.csrf;roomSnapshotEpoch=d.stream_epoch;refresh()};
+server.epoch="bbbb";server.session="new";
+"""
+
+
+def test_a_second_answer_during_the_rejoin_does_not_leave_the_tab_with_its_old_token():
+    """Two tabs come back at once (#10860). This one gets the room's stream and a status answer, and
+    then the other tab takes the sign-in. It must still read the session again and get its new token."""
+    page = ("let roomSnapshotVersion=-1;\n" + _between("globalThis.scHostRestarted=d=>{", "// #8802")
+            + _line("function acceptRoomSnapshot(")
+            + _between("function applyStatus(d){", "    const raw=d.state") + "statusFailures=0;return true}\n")
+    _check_room(ANOTHER_TAB + """
+taken({error:"Session expired"});
+const answer={state:{snapshot_version:1},stream_epoch:"bbbb"};
+global.fetch=async()=>reply(200,answer);
+applyStatus(answer);assert.equal(csrf,"","the rejoin has begun");
+applyStatus(answer);
+for(const es of [...streams])es.onerror();
+await advance(20000);
+assert.equal(csrf,"new","the tab has the token of its new session");
+assert.equal(roomSnapshotEpoch,"bbbb");
+assert.equal(expired,0,"no join panel");assert.deepEqual(logins,[]);
+""", page)
+
+
+@pytest.mark.parametrize("pin", ["true", "false"])
+def test_a_tab_waits_for_the_cookie_another_tab_was_given(pin):
+    """Joining again would take the cookie away from that tab, and a PIN room would ask for the PIN."""
+    _check_room(ANOTHER_TAB + f"""
+PIN_REQUIRED={pin};taken({{stream_epoch:"bbbb",revoked:false,renewed:true}});
+for(const es of [...streams])es.onerror();
+await advance(20000);
+assert.equal(csrf,"new");assert.equal(rejoined,1);
+assert.equal(expired,0,"no join panel");assert.deepEqual(logins,[],"nobody joined a second time");
 """)
 
 
