@@ -275,7 +275,8 @@ def test_an_unreadable_record_check_does_not_block(house, monkeypatch):
     assert house.installs[1:] == [(4, build(3))]
 
 
-def test_a_grouped_update_does_not_ask_the_update_server_every_ten_seconds():
+def test_a_grouped_update_does_not_ask_the_update_server_every_ten_seconds(monkeypatch):
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)  # the interval itself is under test; the runner is a fake
     now = [1000.0]
     jobs = SimpleNamespace(scope=lambda **k: None, submit=lambda *a: SimpleNamespace(done=lambda: True))
     runner = SimpleNamespace(check=lambda: None)
