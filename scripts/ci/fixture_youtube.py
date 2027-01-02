@@ -18,6 +18,7 @@ from pathlib import Path
 import re
 import ssl
 import threading
+import time
 from urllib.parse import urlsplit
 
 VIDEO, TITLE, CHANNEL = "scFixture01", "SmoothCast fixture film", "SmoothCast fixtures"
@@ -63,6 +64,8 @@ def handler(folder: Path) -> type[BaseHTTPRequestHandler]:
             self.rfile.read(int(self.headers.get("Content-Length") or 0))
             with lock, (folder / "requests.jsonl").open("a", encoding="utf-8") as log:
                 log.write(json.dumps([self.command, self.headers.get("Host", ""), path]) + "\n")
+            while (folder / "hold").exists():  # a check wants to cancel a download that is under way
+                time.sleep(0.2)
             if path in FILES:
                 return self.media(folder / FILES[path][0], FILES[path][1])
             if path == "/youtubei/v1/search":

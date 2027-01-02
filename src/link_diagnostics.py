@@ -111,7 +111,7 @@ def download_tools_notice() -> str:
     """
     import link_provision
     import link_ubuntu_limit
-    if link_provision.unsupported_platform() or link_ubuntu_limit.namespace_block():
+    if link_provision.magnets_unsupported() or link_ubuntu_limit.namespace_block():
         return ""  # no package can help
     packages = {"aria2c": "aria2"}
     if not os.environ.get("SMOOTHCAST_LINK_SANDBOX"):  # an owner's own launcher has its own needs

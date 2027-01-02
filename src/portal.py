@@ -1521,6 +1521,9 @@ class _Handler(BaseHTTPRequestHandler):
             }
             # Only an owner's own launcher can work where none is bundled.
             state["link_worker_unsupported"] = "" if provider.launcher else link_provision.unsupported_platform()
+            # The Windows package's launcher is for YouTube only.
+            state["link_magnet_unsupported"] = ("" if provider.launcher and provider.launcher != link_provision.packaged_launcher()
+                                                else link_provision.magnets_unsupported())
             # What Ubuntu's AppArmor setting rules out: "", "downloads" or "all".
             state["link_worker_blocked"] = link_ubuntu_limit.namespace_block()
         if host:

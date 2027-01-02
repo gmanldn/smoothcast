@@ -27,6 +27,9 @@ def _qualify_builtin(provider, launcher: str, *, require_peer=False) -> tuple[bo
             ("curl", provider.search_curl, "--version"),
         ) if path
     }
+    packaged = launcher == link_provision.packaged_launcher()
+    if packaged:
+        candidates.pop("curl", None)  # only for magnet search, and not part of the package
     peer = link_provision.is_peer_launcher(launcher)
     if peer and provider.tools.get("magnet"):
         candidates["aria2c"] = (provider.tools["magnet"], "--version")
@@ -40,7 +43,7 @@ def _qualify_builtin(provider, launcher: str, *, require_peer=False) -> tuple[bo
         return True, ("BitTorrent worker already qualified; restart the room if downloads remain unavailable."
                       if require_peer else "Search isolation already qualified.")
     identity = probe._identity(launcher)
-    result = probe.qualify(launcher, python=str(Path(link_provision.interpreter()).resolve()))
+    result = probe.qualify(launcher, python="" if packaged else str(Path(link_provision.interpreter()).resolve()))
     if not result.verified:
         return False, "Search isolation failed: " + result.detail
     engines, observed = {}, {}
@@ -54,7 +57,7 @@ def _qualify_builtin(provider, launcher: str, *, require_peer=False) -> tuple[bo
             try:
                 done = subprocess.run([launcher, path, flag], cwd=staging,
                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.DEVNULL, timeout=10, check=False)
+                                      stderr=subprocess.DEVNULL, timeout=40 if packaged else 10, check=False)
             except (OSError, subprocess.TimeoutExpired):
                 continue
             if done.returncode == 0 and before == probe._identity(path):
