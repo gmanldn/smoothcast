@@ -32,6 +32,23 @@ jobs:
       - run: python3 scripts/packaging/build_link_tools.py outdated
         env:
           GITHUB_TOKEN: ${{ github.token }}
+  # Reads the published files as a source install does, for each machine. It starts none of them.
+  published:
+    name: Published files / ${{ matrix.machine }}
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {machine: x86_64, os: ubuntu-24.04}
+          - {machine: aarch64, os: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/ci/fetch_link_tools.py
   build:
     name: Build / ${{ matrix.machine }}
     if: github.event_name != 'schedule'
