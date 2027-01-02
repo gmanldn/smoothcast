@@ -52,6 +52,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_portal_screens_browser.py",
     "tests/test_portal_guest_upload_smoke.py",
     "tests/test_portal_live_poster.py",
+    "tests/test_lookup_reasons.py",
     "tests/test_live_pane_contract.py",
     "tests/test_resume_timeline_browser.py",
     "tests/test_portal_live_external.py",
