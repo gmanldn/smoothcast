@@ -14,6 +14,8 @@ import stat
 import subprocess
 import sys
 
+import frozen_runtime
+
 _USERNS_LIMIT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
 # Ubuntu's AppArmor setting is on, and these are what it refuses on this computer.
 _UBUNTU_DOWNLOADS = ("Ubuntu's AppArmor setting blocks the isolated space magnet downloads need. "
@@ -92,7 +94,7 @@ def _system_block() -> str:
     launchers is not refused. It decides only what is offered: a launcher still
     has to pass the isolation test.
     """
-    if os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
+    if os.environ.get("SMOOTHCAST_LINK_SANDBOX") or frozen_runtime.in_flatpak():  # Flatpak makes its sandboxes itself
         return ""
     if not namespaces_limited():
         return ""

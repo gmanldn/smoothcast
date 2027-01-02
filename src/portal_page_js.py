@@ -3218,6 +3218,7 @@ function renderRoomRecent(room){
 }
 // Live/stale marker: a failed poll never blanks the roster; it says so honestly.
 function setRoomLive(live,why){
+  if(why!=="busy")window.scFindConnection?.(live);
   const label=$("roomLive"),panel=$("peoplePanel");if(!label||!panel)return;
   panel.classList.toggle("is-stale",!live);
   const text=live?"Live":(why==="busy"?"Updates are busy. Showing the room as it was":"Reconnecting. Showing the room as it was")+(lastRoomStatusAt?" at "+new Date(lastRoomStatusAt).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"");
@@ -4683,7 +4684,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const input=$("findInput"),out=$("findResults"),status=$("findStatus");
   const empty=$("findEmpty"),reset=$("findReset");
   if(!input||!out||!status)return;
-  let timer=null,source=null,controller=null,searchGeneration=0;
+  let timer=null,source=null,controller=null,searchGeneration=0,libraryInterrupted=null;
   const clock=s=>{s=Math.round(Number(s)||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s%60).padStart(2,"0")};
   const LABELS={films:"Films",shows:"Shows",episodes:"Episodes",artists:"Artists",albums:"Albums",songs:"Songs",other:"Other"};
   function where(copies){
@@ -4963,9 +4964,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function say(paint){const restore=globalThis.scCaptureFindViewport?.()||(()=>{});try{paint()}finally{restore()}}
   function stop(){searchGeneration++;if(source){source.close();source=null}if(controller){controller.abort();controller=null}}
   async function run(){
-    clearTimeout(timer);stop();const typed=input.value.trim();
+    clearTimeout(timer);stop();libraryInterrupted=null;const typed=input.value.trim();
     const generation=searchGeneration,session=csrf;
     const current=()=>generation===searchGeneration&&csrf===session;
+    const interrupted=()=>{libraryInterrupted={session,typed,kind,availableOnly};};
     if(!session)return;
     if(reset)reset.hidden=!kind&&!availableOnly;
     if(typeof syncClear==="function")syncClear();
@@ -4992,16 +4994,20 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(!current()||source!==stream)return;
         say(()=>{status.textContent="House search is off on the SmoothCast computer, so shared libraries were not searched."});stop();
       });
-      stream.onerror=()=>{if(current()&&source===stream){say(()=>{status.textContent=globalThis.scFindHeld?.()||"Search connection interrupted. Change the query or filter to retry."});stop()}};
+      stream.onerror=()=>{if(current()&&source===stream){say(()=>{status.textContent=globalThis.scFindHeld?.()||"Search connection interrupted. Retrying when SmoothCast reconnects."});stop();interrupted()}};
       return;
     }
     const request=new AbortController();controller=request;
     try{const r=await fetch(url,{credentials:"same-origin",signal:request.signal});const d=await r.json();if(!current()||request.signal.aborted)return;if(!r.ok)throw Error(d.error||"Search failed");render(d,true)}
-    catch(err){if(current()&&err.name!=="AbortError"){status.textContent=err.message}}
+    catch(err){if(current()&&err.name!=="AbortError"){status.textContent=err.message;if(err instanceof TypeError)interrupted()}}
     finally{if(controller===request)controller=null}
   }
 
   let kind="",availableOnly=false;
+  window.scFindLibraryRecovered=()=>{
+    const old=libraryInterrupted;libraryInterrupted=null;
+    if(old&&csrf&&old.session===csrf&&old.typed===input.value.trim()&&old.kind===kind&&old.availableOnly===availableOnly&&!stalePage&&!document.hidden&&location.hash==="#findPanel")void run();
+  };
   // #2070: the same kind chip filters loaded torrent groups too, without a new external query.
   const announceKind=()=>input.dispatchEvent(new CustomEvent("sc-find-kind",{detail:kind}));
   for(const chip of document.querySelectorAll("#findChips button")){
@@ -5118,7 +5124,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   if(libRefresh)libRefresh.addEventListener("click",showAll);
   window.addEventListener("sc-rejoined",()=>{if(lib.open&&!libLoaded)showAll()});
   lib.addEventListener("toggle",()=>{if(lib.open&&!libLoaded)showAll()});
-  input.addEventListener("input",()=>{clearTimeout(timer);stop();out.replaceChildren();if(empty)empty.hidden=Boolean(input.value.trim()||kind);status.textContent="";syncClear();timer=setTimeout(run,120)});
+  input.addEventListener("input",()=>{clearTimeout(timer);stop();libraryInterrupted=null;out.replaceChildren();if(empty)empty.hidden=Boolean(input.value.trim()||kind);status.textContent="";syncClear();timer=setTimeout(run,120)});
   // Recently added: shown with the empty Find page, loaded the first time that page is on screen.
   const recentBox=$("findRecent"),recentList=$("findRecentList");
   let recentLoaded=false,recentLoading=false,recentGeneration=0;
