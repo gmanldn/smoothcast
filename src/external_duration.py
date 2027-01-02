@@ -140,7 +140,7 @@ class DurationResolver:
                         result = None
                     else:
                         ttl = min(ttl, cap)
-            except (TypeError, ValueError, OverflowError):
+            except Exception:  # noqa: BLE001 - policy failure must release the worker slot
                 result = None
         now = self._clock()
         with self._lock:
