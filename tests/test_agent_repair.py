@@ -78,7 +78,7 @@ def test_held_dispatch_selects_oldest_exact_red_ready_prs():
              held_row(4, "sc/issue-4-a", labels=[]),
              held_row(5, "sc/issue-5-a", autoMergeRequest={}),
              held_row(6, "sc/issue-6-a", headRefOid="bad")]
-    assert [c[1] for c in repair.held_candidates(rows)] == list(range(101, 109))
+    assert [c[1] for c in repair.held_candidates(rows, now=0)] == list(range(101, 109))
     assert repair.held_candidates([held_row(1), held_row(2)]) == []
 
 
@@ -134,3 +134,42 @@ def test_uncertain_adoption_does_not_fall_through_to_another_ticket(monkeypatch)
     monkeypatch.setattr(agent_adopt, "run", uncertain)
     with pytest.raises(OSError, match="claim outcome unknown"):
         repair.start_held_repair(fake)
+
+
+def test_held_discovery_rotates_tail_without_sacrificing_oldest_or_budget():
+    rows = [held_row(n, f"sc/issue-{n}-repair") for n in range(100, 117)]
+    seen = set()
+    for minute in range(13):
+        selected = repair.held_candidates(list(reversed(rows)), now=minute * 60)
+        numbers = [item[1] for item in selected]
+        assert numbers[:4] == [100, 101, 102, 103]
+        assert len(numbers) == len(set(numbers)) == 8
+        seen.update(numbers)
+    assert seen == set(range(100, 117))
+    assert repair.held_candidates(rows[:8], now=600) == repair.held_candidates(rows[:8], now=0)
+
+
+def test_dispatch_reaches_eligible_repair_behind_permanent_prefix(monkeypatch):
+    from types import SimpleNamespace
+    import argparse
+    import agent_adopt
+
+    rows = [held_row(n, f"sc/issue-{n}-repair") for n in range(100, 112)]
+    probes, picked = [], []
+
+    def comments(ticket):
+        probes.append(ticket)
+        return [handback(pr=ticket)] if ticket == 110 else []
+
+    fake = SimpleNamespace(queue_json=lambda *a: rows, argparse=argparse,
+                           td=SimpleNamespace(DigestError=ValueError), issue_comments=comments)
+    monkeypatch.setattr(agent_adopt, "inspect", lambda *_a, expected: expected)
+    monkeypatch.setattr(agent_adopt, "run", lambda a, args: picked.append(args) or 0)
+    monkeypatch.setattr(repair.time, "time", lambda: 0)
+    assert repair.start_held_repair(fake) is None
+    assert len(probes) == 8
+    probes.clear()
+    monkeypatch.setattr(repair.time, "time", lambda: 60)
+    assert repair.start_held_repair(fake) == 0
+    assert len(probes) <= 8
+    assert picked[0].expected_repair == (110, "sc/issue-110-repair", HEAD)
