@@ -6,7 +6,8 @@
 
 Cast: starts the packaged service exactly as the launcher does, in a private profile, and plays
 a short generated film. The film must be checked, converted to HLS, offered to the receiver by
-the packaged cast helper and fetched from the packaged stream server. Everything stays on
+the packaged cast helper and fetched from the packaged stream server. Then the same with a black
+film and a subtitle file: the words must be in the picture that is delivered. Everything stays on
 loopback: no window, no network discovery and no real receiver.
 
 Open: starts the program with no arguments in a new private profile. It must start its service
@@ -82,10 +83,13 @@ def start_env(program: Path, env: dict[str, str]) -> dict[str, str]:
     return {**env, "PATH": FINDER_PATH} if program.parent.parts[-2:] == ("Contents", "MacOS") else env
 
 
-def make_film(path: Path, ffmpeg: str = "ffmpeg") -> Path:
+SUBTITLE = "1\n00:00:00,000 --> 00:00:08,000\nWORDS IN THE PICTURE\n"
+
+
+def make_film(path: Path, ffmpeg: str = "ffmpeg", picture: str = "testsrc2=size=640x360:rate=25:duration=8") -> Path:
     done = subprocess.run(
         [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
-         "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=8",
+         "-f", "lavfi", "-i", picture,
          "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=8",
          "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)],
         capture_output=True, text=True, timeout=120, check=False)
@@ -101,14 +105,31 @@ def wait(condition, seconds: float):
     return value
 
 
-def cast(program: Path) -> str:
+def lit(ffmpeg: str, address: str) -> int:
+    """How many points of the delivered picture, two seconds in, are bright."""
+    done = subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", address, "-ss", "2",
+                           "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                          capture_output=True, timeout=60, check=False)
+    if done.returncode or not done.stdout:
+        raise CastFailed(f"could not look at the delivered picture: {done.stderr[-600:]!r}")
+    return sum(point > 160 for point in done.stdout)
+
+
+def cast(program: Path, *, subtitles: bool = False) -> str:
     """Play one film through the packaged service; return the stream address it was given."""
     sandbox, receiver = e2e.Sandbox(), FakeCastReceiver(port=0)
     receiver.fetch_timeout = 10.0
     process = None
     try:
         receiver.start()
-        film = make_film(sandbox.media / "Packaged film é.mkv", ffmpeg_for(program))
+        name = sandbox.media / "Packaged film é.mkv"
+        if subtitles:
+            film = make_film(name, ffmpeg_for(program), "color=black:size=640x360:rate=25:duration=8")
+            film.with_suffix(".srt").write_text(SUBTITLE, encoding="utf-8")
+            config = next((sandbox.root / "config").glob("*/config.json"))
+            config.write_text(json.dumps({**json.loads(config.read_text(encoding="utf-8")), "burn_subs": True}), encoding="utf-8")
+        else:
+            film = make_film(name, ffmpeg_for(program))
         errors = sandbox.root / "daemon.err"
         with errors.open("wb") as log:
             process = subprocess.Popen([str(program), "--core"], cwd=sandbox.root,
@@ -135,6 +156,8 @@ def cast(program: Path) -> str:
              "the receiver never fetched the film")
         need(not receiver.media_fetch_errors and any(
             item.bytes_received > 0 for item in receiver.media_fetch_results), "the stream was not delivered")
+        if subtitles:
+            need(lit(ffmpeg_for(program), address) > 200, "the subtitles are not in the delivered picture")
         return address
     finally:
         if process is not None:
@@ -268,12 +291,13 @@ def main(argv: list[str] | None = None) -> int:
             if not args.cast_only:
                 require_hosted(dict(os.environ))
             cast(program)
+            cast(program, subtitles=True)
             if not args.cast_only:
                 open_twice_and_quit(program)
     except (CastFailed, OSError, subprocess.SubprocessError, tarfile.TarError) as exc:
         print(f"packaged cast failed: {exc}", file=sys.stderr)
         return 1
-    print(f"packaged cast passed: {target.name} delivered a film to the fake receiver"
+    print(f"packaged cast passed: {target.name} delivered a film, and one with subtitles, to the fake receiver"
           + ("" if args.cast_only else ", opened its page once for two starts and quit cleanly"))
     return 0
 

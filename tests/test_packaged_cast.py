@@ -106,17 +106,17 @@ def test_the_real_service_opens_once_is_reused_and_quits(tmp_path, monkeypatch):
 
 def test_the_app_is_opened_only_on_a_hosted_machine(tmp_path, monkeypatch, capsys):
     done = []
-    monkeypatch.setattr(packaged_cast, "cast", lambda program: done.append("cast"))
+    monkeypatch.setattr(packaged_cast, "cast", lambda program, subtitles=False: done.append("words" if subtitles else "cast"))
     monkeypatch.setattr(packaged_cast, "open_twice_and_quit", lambda program: done.append("open"))
     for name in ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT"):
         monkeypatch.delenv(name, raising=False)
     target = str(program(tmp_path))
     assert packaged_cast.main([target]) == 1 and done == []
     assert "use --cast-only here" in capsys.readouterr().err
-    assert packaged_cast.main([target, "--cast-only"]) == 0 and done == ["cast"]
+    assert packaged_cast.main([target, "--cast-only"]) == 0 and done == ["cast", "words"]
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("RUNNER_ENVIRONMENT", "github-hosted")
-    assert packaged_cast.main([target]) == 0 and done == ["cast", "cast", "open"]
+    assert packaged_cast.main([target]) == 0 and done == ["cast", "words", "cast", "words", "open"]
 
 
 def program(folder: Path, extra: str = "") -> Path:
@@ -129,8 +129,9 @@ def program(folder: Path, extra: str = "") -> Path:
 
 
 @needs_tools
-def test_the_check_plays_a_film_to_the_fake_receiver(tmp_path):
-    assert ".m3u8" in packaged_cast.cast(program(tmp_path))
+@pytest.mark.parametrize("subtitles", [False, True])
+def test_the_check_plays_a_film_to_the_fake_receiver(tmp_path, subtitles):
+    assert ".m3u8" in packaged_cast.cast(program(tmp_path), subtitles=subtitles)
 
 
 @needs_proc
