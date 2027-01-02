@@ -206,6 +206,33 @@ def test_a_finished_download_is_left_to_the_user_alone():
     assert launcher.finished_names(rows(), mine, {mine}) == []
 
 
+def test_the_kept_file_has_only_its_folders_permissions(package, tmp_path, monkeypatch):
+    staging, calls, code = tmp_path / "job", [], [0]
+    staging.mkdir()
+
+    def run(command, **_kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, code[0], b"", b"")
+    monkeypatch.setattr(subprocess, "run", run)
+    provider = links.CommandProvider(("youtube",))
+    provider.capabilities = lambda: {"youtube": True}
+    provider._verify_media = lambda *_a, **_k: None
+    provider._run = lambda tool, args, directory, *_a, **_k: (directory / "film.mp4").write_bytes(b"film")
+    source = links.parse_link("https://www.youtube.com/watch?v=scFixture01")
+
+    def acquire():
+        return provider.acquire(source, staging, lambda *_: None, lambda *_: None, lambda: False)
+    film = acquire()
+    # That one file: nothing below a folder, and no link is followed.
+    assert [command[1:] for command in calls] == [[str(film), "/reset", "/L", "/Q"]] and calls[0][0].endswith("icacls.exe")
+    code[0] = 5
+    with pytest.raises(links.LinkError, match="could not be made private"):
+        acquire()
+    (package / "link-sandbox.exe").unlink()  # elsewhere the worker makes files with the user's own permissions
+    calls.clear()
+    assert frozen_runtime.keep_inherited_access(film) and calls == []
+
+
 def test_the_windows_qualification_uses_the_launchers_own_test(package):
     program = str(package / "link-sandbox.exe")
     assert probe._test_command(program, program, {"test": "isolation"}) == [program, "isolation-test", json.dumps({"test": "isolation"})]

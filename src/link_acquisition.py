@@ -1944,6 +1944,8 @@ class CommandProvider:
             if len(candidates) != 1:
                 raise LinkError(422, "The source did not produce exactly one media file.")
             path = _safe_media(directory, candidates[0])
+            if not frozen_runtime.keep_inherited_access(path):
+                raise LinkError(422, "The downloaded file could not be made private, so it was not kept.")
         else:
             # Do not pass guest-supplied trackers/webseeds to the worker.
             # First download only metadata, authenticate and inspect it.

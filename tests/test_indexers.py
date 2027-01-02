@@ -3,6 +3,7 @@ import http.server
 import json
 import logging
 import os
+import re
 import stat
 import threading
 import time
@@ -70,6 +71,11 @@ def registry(tmp_path, monkeypatch):
     monkeypatch.setattr(ix.paths, "state_dir", lambda: tmp_path)
     monkeypatch.setattr(ix, "HEALTH", ix.Health())
     return ix.Registry()
+
+
+def names_port(text, port):
+    """Whether it gives the port away. Its digits inside a longer number, such as a timestamp, do not count."""
+    return re.search(rf"(?<![0-9a-f.]){port}(?![0-9a-f])", text) is not None
 
 
 def connect(app, name="My Prowlarr", **extra):
@@ -421,7 +427,7 @@ def test_only_the_host_reaches_indexer_settings_and_no_reply_holds_the_key(rig, 
     assert all(KEY not in str(decode(one)) for one in replies)
     for route in ("/api/find/links", "/api/status"):
         shown = json.dumps(decode(rig.request("GET", route, cookie=guest)[1]))
-        assert KEY not in shown and str(app.server_port) not in shown and "Mine" not in shown
+        assert KEY not in shown and not names_port(shown, app.server_port) and "Mine" not in shown
 
 
 def test_a_guest_searches_and_picks_a_torrent_only_result_through_the_real_routes(rig, app, provider, tmp_path):

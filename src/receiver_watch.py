@@ -151,7 +151,7 @@ class ReceiverWatch(HeldEndMixin):
         self._confirmed_receiver_session: str | None = None
         self._misses = 0
         self._no_media: tuple[float, int] | None = None  # (since, answers) while our app has no media
-        self._no_media_stamp: object = None
+        self._no_media_stamp: int | float | None = None
         self._standby: bool | None = None
         self._active_input: bool | None = None
 
@@ -406,11 +406,12 @@ class ReceiverWatch(HeldEndMixin):
         if info.get("content_id"):
             self._no_media = self._no_media_stamp = None
             return False
-        if not info.get("app_id") or info.get("media_absent") is False:
+        if not info.get("app_id") or info.get("media_absent") is not True:
             return False  # app-only refresh is not a media reply
         stamp = info.get("status_stamp")
-        if stamp is not None and stamp == self._no_media_stamp:
-            return False  # replaying one empty response is not a new answer
+        if (type(stamp) not in (int, float) or not 0 <= stamp < math.inf
+                or (self._no_media_stamp is not None and stamp <= self._no_media_stamp)):
+            return False  # only fresh, explicitly captured media replies count
         self._no_media_stamp = stamp
         now = self._clock()
         since, answers = self._no_media or (now, 0)

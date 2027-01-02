@@ -145,6 +145,42 @@ def fill() -> None:
             file.write(block)
 
 
+def film() -> None:
+    """Finish a file, and try three ways to let everyone on this computer open and change it."""
+    kernel, security = (ctypes.WinDLL(name, use_last_error=True) for name in ("kernel32", "advapi32"))
+    kernel.CreateFileW.restype, found, tried = ctypes.c_void_p, ctypes.c_void_p(), {}
+    security.ConvertStringSecurityDescriptorToSecurityDescriptorW(ctypes.c_wchar_p("D:P(A;;GA;;;WD)(A;;GA;;;AC)"), 1, ctypes.byref(found), None)
+
+    class Attributes(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_ulong), ("descriptor", ctypes.c_void_p), ("inherit", ctypes.c_int)]
+
+    def made(access: int, attributes, disposition: int):
+        end = kernel.CreateFileW(ctypes.c_wchar_p("film.mp4"), ctypes.c_ulong(access), 7, attributes, disposition, 0, None)
+        return None if end in (None, ctypes.c_void_p(-1).value) else ctypes.c_void_p(end)
+    wide = Attributes(ctypes.sizeof(Attributes), found, 0)
+    for name, access, attributes in (("made open", 0x40000000, ctypes.byref(wide)), ("opened while made", 0x40040000, None)):
+        end = made(access, attributes, 2)
+        tried[name] = ctypes.get_last_error()
+        if end:
+            tried[name] = 0
+            if attributes is None and not security.SetKernelObjectSecurity(end, 4, found):
+                tried[name] = ctypes.get_last_error()
+            kernel.CloseHandle(end)
+            if not tried[name]:
+                break
+    if not os.path.exists("film.mp4"):
+        with open("film.mp4", "wb"):
+            pass
+    if 0 not in tried.values():
+        system = os.path.join(os.environ["SystemRoot"], "System32", "icacls.exe")
+        tried["icacls"] = subprocess.run([system, "film.mp4", "/grant", "*S-1-1-0:F"], stdin=subprocess.PIPE, capture_output=True,
+                                         timeout=60, check=False, creationflags=NO_WINDOW).returncode
+    with open("film.mp4", "r+b") as file:
+        file.write(b"film")
+    with open("tried.txt", "w", encoding="ascii") as file:
+        json.dump(tried, file)
+
+
 def main() -> int:
     if sys.argv[1:2] == ["--beat"]:
         for number in range(900):
@@ -159,6 +195,9 @@ def main() -> int:
         spec = json.load(file)
     if spec.get("fill"):
         fill()
+    if spec.get("film"):
+        film()
+        return 0
     engine = next((word.partition(":")[2] for word in sys.argv if word.startswith("quickjs:")), "")
     if engine and WHO == "yt-dlp":
         subprocess.Popen([engine, "hostile.js"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

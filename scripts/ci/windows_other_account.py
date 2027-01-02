@@ -5,12 +5,17 @@
 
 Run on a disposable hosted Windows worker by ``windows_link_check.ps1``. It signs ACCOUNT in and reads
 as that account. A program started as another account would not do: Windows counts it as part of the
-sign-in it was started from. ``packaged_youtube_windows.py`` writes the list and judges the answer.
+sign-in it was started from. The checks write the list with ``ask`` and judge the answer.
 """
 import ctypes
 import json
 import os
+from pathlib import Path
 import sys
+import time
+import uuid
+
+ASKED = Path(r"C:\sc-ask")
 
 
 def account() -> str:
@@ -29,6 +34,23 @@ def reads(path: str) -> bool:
             return True
     except OSError:
         return False
+
+
+def ask(paths: list) -> dict:
+    """Called by the first account: what the second one can read of *paths*."""
+    name = uuid.uuid4().hex
+    question, answer = ASKED / f"{name}.tmp", ASKED / f"{name}.answer"
+    question.write_text(json.dumps([str(path) for path in paths]), encoding="ascii")
+    question.replace(ASKED / f"{name}.json")
+    until = time.monotonic() + 120
+    while not answer.exists():
+        if time.monotonic() > until:
+            raise TimeoutError("the other account did not answer")
+        time.sleep(0.2)
+    seen = json.loads(answer.read_text(encoding="utf-8-sig"))
+    if not seen["user"] or seen["user"] == account() or seen["administrator"] or seen["asked"] != len(paths):
+        raise ValueError(f"not a second ordinary account: {seen['user']} {seen['administrator']} {seen['asked']}")
+    return seen
 
 
 def main() -> int:

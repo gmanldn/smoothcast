@@ -31,7 +31,7 @@ import time
 import winreg
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts")]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts"), str(ROOT / "scripts/ci")]
 WHO = ("yt-dlp", "quickjs")
 NAMES = {"open": "open.sc-fixture.test", "mixed": "mixed.sc-fixture.test", "private": "private.sc-fixture.test"}
 # Leaving the job has no control: this user's own programs are in the hosted worker's job already. What
@@ -354,6 +354,38 @@ class Check:
         need(session + ")" in self.access(deep) and earlier + ")" not in self.access(deep), f"not renewed: {self.access(deep)}")
         need("BU" not in own and "AU" not in own and "WD" not in own, f"open to others: {own}")
 
+    def finished_file(self) -> None:
+        """A tool opens its file to everyone. The app keeps the file, but not that permission."""
+        import frozen_runtime
+        import link_acquisition as links
+        from windows_other_account import ask
+        frozen_runtime.packaged_launcher = lambda: str(self.launcher)
+        control, stage = self.stage("open-film", {"film": True}), self.stage("film", {"film": True})
+        done = subprocess.run([str(self.launcher), *self.call()], cwd=control, capture_output=True, timeout=90, check=False)
+        need(done.returncode == 0, f"the tool did not run: {done}")
+        provider = links.CommandProvider(("youtube",), launcher=str(self.launcher))
+        provider.tools, provider.capabilities = {"youtube": str(self.app / "yt-dlp.exe")}, lambda: {"youtube": True}
+        provider._verify_media = lambda *_args, **_kwargs: None  # it is no film, and FFprobe has its own checks
+        tried = json.loads((control / "tried.txt").read_text(encoding="ascii"))  # what Windows answered; 0 is success
+        self.facts["finished file"] = {"the tool tried": tried}
+        if 0 not in tried.values():
+            # The tool has no way to do it, so this account does, and the rest of the check still means something.
+            import link_sandbox_windows
+            run = provider._run
+
+            def opened_to_everyone(*args, **kwargs):
+                run(*args, **kwargs)
+                link_sandbox_windows.icacls(stage / "film.mp4", "/grant", "*S-1-1-0:F")
+            provider._run = opened_to_everyone
+            link_sandbox_windows.icacls(control / "film.mp4", "/grant", "*S-1-1-0:F")
+        film = provider.acquire(links.parse_link(VIDEO), stage, lambda *_: None, lambda *_: None, lambda: False)
+        need(film == stage / "film.mp4" and film.read_bytes() == b"film", f"not the tool's file: {film}")
+        opened, kept = self.access(control / "film.mp4"), self.access(film)
+        self.facts["finished file"] = {"the tool tried": tried, "open": opened, "as the app keeps it": kept}
+        seen = ask([control / "film.mp4", film])["read"]
+        need(seen == [str(control / "film.mp4")], f"the other account can read {seen}")
+        need(all("ID" in row.split(";")[1] for row in kept.split("(")[1:]), f"it has permissions of its own: {kept}")
+
     def profiles_are_removed(self) -> None:
         """A cancelled run leaves its container; the next run removes it, and its own."""
         stage = self.stage("tidy", {})
@@ -386,7 +418,7 @@ class Check:
         need(result.verified, f"not qualified: {result}")
 
     def execute(self) -> dict:
-        names = ("other_programs_are_refused", "app_folder_access", "qualification", "attacks", "profiles_are_removed", "killed_app", "disk", "nearly_full_disk")
+        names = ("other_programs_are_refused", "app_folder_access", "finished_file", "qualification", "attacks", "profiles_are_removed", "killed_app", "disk", "nearly_full_disk")
         steps, details = dict.fromkeys(names, "not_run"), {}
         prepared = subprocess.run([str(self.launcher), "--prepare"], capture_output=True, text=True, timeout=180, check=False)
         need(prepared.returncode == 0, f"--prepare: {prepared.stderr}")

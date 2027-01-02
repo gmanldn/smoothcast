@@ -126,7 +126,7 @@ class Check(packaged_youtube.Check):
         import paths
         import link_sandbox_windows as launcher
         import portal_uploads
-        from windows_other_account import account, reads
+        from windows_other_account import ask, reads
         used = [path for path in self.room.sandbox.root.rglob("*") if path.is_file()]
         for name in ("config.json", ".mp4", "link-qualification.json"):
             need(any(path.name.endswith(name) for path in used), f"the app made no {name}, so this proves nothing")
@@ -149,15 +149,9 @@ class Check(packaged_youtube.Check):
         # What not even this account can open just now would prove nothing.
         asked = [path for path in (control, *placed, *used, self.room.sandbox.root, *app, self.app) if reads(str(path))]
         need(set(placed) | {control, self.app} <= set(asked) and len(asked) > len(placed) + len(app), "this account cannot read its own files")
-        question, answer = self.fixture / "look.json", self.fixture / "looked.json"
-        question.with_suffix(".tmp").write_text(json.dumps([str(path) for path in asked]), encoding="ascii")
-        question.with_suffix(".tmp").replace(question)
-        need(wait(answer.exists, 120), "the other account did not answer")
-        seen = json.loads(answer.read_text(encoding="utf-8-sig"))
+        seen = ask(asked)
         self.facts["other account"] = {"asked": seen["asked"], "read": seen["read"][:20], "app files": len(app), "used": len(used),
                                        "usual folders": {name: str(folder) for name, folder in usual.items()}, "app folder": str(self.app)}
-        need("" != seen["user"] != account() and not seen["administrator"] and seen["asked"] == len(asked),
-             f"not a second ordinary account: {seen['user']} {seen['administrator']}")
         need(str(control) in seen["read"], "the other account cannot read anything at all, so this proves nothing")
         need(seen["read"] == [str(control)], f"the other account can read {len(seen['read']) - 1}: {seen['read'][1:20]}")
 
