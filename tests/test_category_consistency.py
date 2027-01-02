@@ -216,3 +216,52 @@ def test_local_preview_uses_shared_palette_without_hex_fallbacks():
     assert _hard_coded_hex_declarations(portal_local_preview.CSS) == []
     assert "background:var(--media-surface)" in portal_local_preview.CSS
     assert "border:1px solid var(--border)" in portal_local_preview.CSS
+
+
+# --- Live primary entry controls: semantic category, not a screenshot --------
+
+def _live_entry_tags():
+    rail = PAGE.split('id="quickCastCard"', 1)[1].split('id="quickCastStatus"', 1)[0]
+    return re.findall(r"<(?:button|a)\b[^>]*>", rail)
+
+
+def test_live_entry_actions_all_use_the_shared_primary_category():
+    tags = _live_entry_tags()
+    ids = {re.search(r'\bid="([^"]+)"', tag).group(1) for tag in tags if re.search(r'\bid="([^"]+)"', tag)}
+    assert {"liveLinkGo", "uploadCastNow", "openLocalNow", "homeAddToggle",
+            "homeChooseScreen", "identifyExternal"} <= ids
+    assert all('data-entry-action="true"' in tag for tag in tags), tags
+
+
+def _live_layout_rules():
+    from portal_page_live_css import LIVE_CSS
+
+    css = re.sub(r"/\*.*?\*/", "", LIVE_CSS, flags=re.S)
+    return re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+
+
+def test_live_entry_category_does_not_override_shared_primary_colours():
+    # Discover members from markup so new actions cannot evade the contract.
+    ids = [m.group(1) for tag in _live_entry_tags() if (m := re.search(r'\bid="([^"]+)"', tag))]
+    bad = []
+    for selector, declarations in _live_layout_rules():
+        direct = any(re.search(r"#" + re.escape(ident) + r"(?![\w-])", selector) for ident in ids)
+        row = "#quickCastCard" in selector and (
+            "[data-entry-action" in selector or ".primary-action" in selector
+            or re.search(r"\.actions\s*[> ]\s*(?:button|a|:is\()", selector))
+        if direct or row:
+            if re.search(r"(?:^|;)\s*(?:background(?:-[\w-]+)?|color|border(?:-[\w-]*color)?|text-shadow)\s*:", declarations):
+                bad.append(selector.strip())
+    assert not bad, f"Live primary entries must inherit the shared palette, not local paint: {bad}"
+
+
+def test_live_paste_row_keeps_compact_touch_target_geometry():
+    # All applicable local declarations, including media-query overrides, must fit the budget.
+    for ident in ("liveLinkInput", "liveLinkGo"):
+        heights, fonts = [], []
+        for selector, declarations in _live_layout_rules():
+            if re.search(r"#" + ident + r"(?![\w-])", selector):
+                heights.extend(re.findall(r"(?:^|;)\s*(?:min-)?height\s*:\s*([^;}]+)", declarations))
+                fonts.extend(re.findall(r"(?:^|;)\s*font-size\s*:\s*([^;}]+)", declarations))
+        assert heights and all(value.strip() == "44px" for value in heights), (ident, heights)
+        assert all(_px(value) is not None and _px(value) <= 16 for value in fonts), (ident, fonts)
