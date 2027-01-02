@@ -15,6 +15,7 @@ on:
       - 'scripts/link_isolation_test.py'
       - 'scripts/link_sandbox_flatpak.py'
       - 'src/frozen_runtime.py'
+      - 'src/flatpak_scratch.py'
       - 'src/link_egress.py'
 permissions:
   contents: read
