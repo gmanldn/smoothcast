@@ -48,16 +48,29 @@ DAEMON_IMPORT_CHECK = (
 )
 
 
+def _prepared_bytecode() -> str | None:
+    """Where ``auto_update.warm_bytecode`` put this release's bytecode, which the daemon itself runs from."""
+    try:
+        import paths
+        return str(paths.cache_dir() / "bytecode")
+    except Exception:  # noqa: BLE001 - only saves time; without it the check compiles the sources itself
+        return None
+
+
 def daemon_importable(generation: Path, python: Path | str) -> bool:
     """True when the generation's web daemon imports under *python* without loading ``gi``.
 
     Imports only (no portal, socket, receiver or media) and never writes bytecode into
-    the verified generation.
+    the verified generation. It reads what was compiled ahead (#10798): Python compares
+    that with each source's date and size, so changed source is compiled afresh.
     """
     env = {key: value for key, value in os.environ.items()
            if key not in ("PYTHONPATH", "PYTHONHOME")}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONPATH"] = str(Path(generation) / "src")  # not a sys.path edit (#690)
+    prepared = _prepared_bytecode()
+    if prepared:
+        env["PYTHONPYCACHEPREFIX"] = prepared
     try:
         result = subprocess.run(
             [str(python), "-c", DAEMON_IMPORT_CHECK],

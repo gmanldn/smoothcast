@@ -11,6 +11,8 @@ CSS = r"""#karaokeView{--lyric-size:clamp(1.55rem,min(7.4vw,11.5vh),5.6rem);--ly
 #karaokeView p{margin:0;max-width:100%;overflow-wrap:anywhere;color:inherit;background:var(--media-surface);border-radius:var(--sc-radius-sm);padding:.12em .45em;text-wrap:balance}
 #karaokeLine{font-size:var(--lyric-size);font-weight:800;line-height:1.22;letter-spacing:-.01em}
 @media(min-width:700px){#karaokeView[data-long] #karaokeLine{font-size:calc(var(--lyric-size)*.74)}}
+/* A phone on its side: a long line wraps in a wide typeface, and must stay clear of the tools above. */
+@media(max-height:480px){#karaokeView{--lyric-size:clamp(1.3rem,min(7.4vw,9.5vh),5.6rem)}}
 #karaokeNext{font-size:calc(var(--lyric-size)*.6);font-weight:600;line-height:1.25}
 #karaokeBreak{font-size:calc(var(--lyric-size)*.45);font-variant-numeric:tabular-nums}
 #karaokeLine.over{opacity:.45}

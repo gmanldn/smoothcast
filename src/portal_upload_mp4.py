@@ -36,12 +36,14 @@ def _mp4_index_state(path: Path, cursor: _Mp4IndexCursor | None = None) -> bool 
             if cursor.pending_end is not None:
                 if cursor.pending_end > available:
                     return None
-                cursor.offset = cursor.pending_end
-                cursor.pending_end = None
                 if cursor.pending_is_moov:
+                    # Keep the cursor at the moov header so a later admission
+                    # retry sees the front index, not the following mdat.
+                    cursor.pending_end = None
                     cursor.pending_is_moov = False
                     return True
-                cursor.pending_is_moov = False
+                cursor.offset = cursor.pending_end
+                cursor.pending_end = None
             scanned = cursor.offset
             handle.seek(scanned)
             while scanned < _MP4_SCAN_LIMIT:

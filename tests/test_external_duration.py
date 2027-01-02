@@ -237,3 +237,30 @@ def test_live_worker_rejection_recovers_quickly_without_stuck_flight():
     clock.now = 2
     assert resolver.request(VIDEO, 1)
     assert resolver.get(VIDEO, 1).seconds == 120
+
+
+def test_positive_result_policy_caps_lifetime_and_keeps_negative_backoff():
+    clock, calls = FakeClock(), []
+
+    def lookup(identity):
+        calls.append(identity)
+        return ExternalDuration(identity, 1, 120.0)
+
+    caps = iter((10, 0, 1000))
+    resolver = DurationResolver(lookup, sync_start, clock=clock, ttl=100,
+                                negative_ttl=2, result_ttl=lambda result: next(caps))
+    assert resolver.request(VIDEO, 1)
+    clock.now = 9
+    assert not resolver.request(VIDEO, 1)
+    assert resolver.get(VIDEO, 1).seconds == 120
+    clock.now = 10
+    assert resolver.get(VIDEO, 1) is None
+    assert resolver.request(VIDEO, 1)
+    assert resolver.get(VIDEO, 1) is None
+    assert not resolver.request(VIDEO, 1)
+    clock.now = 12
+    assert resolver.request(VIDEO, 1)
+    assert resolver.get(VIDEO, 1).seconds == 120
+    clock.now = 112
+    assert resolver.get(VIDEO, 1) is None
+    assert calls == [VIDEO] * 3

@@ -185,6 +185,81 @@ def test_losing_the_only_holder_stops_with_a_plain_message(film):
         assert loads(cluster) == 1
 
 
+def mesh_reader(cluster) -> tuple[int, str, list[str]] | None:
+    """What of FFmpeg reads the other computer's film now: its pid, the private URL and its arguments."""
+    for line in mesh_cluster.e2e.live_processes(cluster.nodes[0].sandbox.root):
+        pid = int(line.split()[0])
+        try:
+            argv = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+        except OSError:
+            continue
+        url = next((arg for arg in argv if re.fullmatch(r"http://127\.0\.0\.1:\d+/[\w-]{20,}", arg)), None)
+        if url and Path(argv[0]).name.startswith("ff"):
+            return pid, url, argv
+    return None
+
+
+@pytest.mark.parametrize("stage", ["probe", "encoder"])
+def test_stop_while_the_film_is_prepared_starts_nothing(film, stage):
+    """Stop in the room before the TV was given the film (#8005)."""
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        room, receiver = cluster.nodes[0].client, cluster.nodes[0].receiver
+        room.device_target(wait=30)
+        if stage == "probe":                # the first block never arrives: the film cannot even be looked at
+            cluster.proxy.stall((0, 1), 32 * 1024)
+        cast(cluster)
+        tool = "ffprobe" if stage == "probe" else "ffmpeg"
+        reading = mesh_cluster.wait_for(
+            lambda: (now := mesh_reader(cluster)) and Path(now[2][0]).name == tool
+            and (stage == "probe" or "-readrate" in now[2]) and now[:2], f"no {stage} read the film", 30)
+        if stage == "encoder":              # it starves before there is anything to give the TV
+            cluster.proxy.stall((0, 1), 32 * 1024)
+        assert loads(cluster) == 0, "the TV already had the film: this is not the moment under test"
+
+        asked = time.monotonic()
+        room.action("stop")
+        mesh_cluster.wait_for(lambda: state(cluster)["state"] == "IDLE", "Stop left the room busy", 5)
+        released(cluster, reading)
+        print(f"{stage}: everything released {time.monotonic() - asked:.2f} s after Stop")
+
+        # The other computer answers again and the copy made beside playback arrives.
+        cluster.proxy.release((0, 1))
+        mesh_cluster.wait_for(lambda: list(cluster.nodes[0].sandbox.root.glob("cache/*/house/*.mp4")),
+                              "the copy never finished", 60)
+        for _ in range(12):
+            now = state(cluster)
+            assert (now["state"], now["last_error"]) == ("IDLE", "")
+        assert loads(cluster) == 0 and not segments(cluster) and receiver._media_state == "IDLE"
+        assert mesh_reader(cluster) is None
+
+        # Up Next still has the film, and it plays when somebody asks.
+        row, = room.queue_ids()
+        room.play_queue_item(row)
+        playing(cluster, time.monotonic())
+        assert loads(cluster) == 1
+
+
+def test_another_film_plays_at_once_after_a_stop_during_preparation(film):
+    """A computer that stopped answering must not hold up the film of this one (#8005)."""
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        room = cluster.nodes[0].client
+        own = cluster.nodes[0].sandbox.media / "Own Film.mp4"
+        mesh_cluster.shutil.copy(film, own)
+        room.device_target(wait=30)
+        cluster.proxy.stall((0, 1), 32 * 1024)
+        cast(cluster)
+        reading = mesh_cluster.wait_for(lambda: mesh_reader(cluster), f"nothing read the film: {why(cluster)}", 30)
+        room.action("stop")
+        asked = time.monotonic()
+        assert cluster.cast(0, own)["ok"]
+        playing(cluster, asked, 15)         # the stall is never lifted
+        assert loads(cluster) == 1
+        assert relay_status(reading[1]) == 404, "the relay still serves the film"
+        assert mesh_reader(cluster) is None
+
+
 def silence(cluster, holder: int, how: str) -> float:
     """Connections to *holder* still open, but no film byte ever comes back."""
     if how == "frozen":
@@ -266,3 +341,74 @@ def test_another_copy_takes_over_from_a_lost_or_silent_holder(film, how):
         assert served(cluster, spare) > carried + STALL_AT, "the other copy never served the film"
         assert loads(cluster) == 1 and decoder(cluster) == reading, "playback was started again"
         stop(cluster, reading)
+
+
+def test_a_jump_and_another_film_start_at_full_speed_and_leave_nothing_behind(film):
+    """A jump starts the encoder again at the new place; the next film replaces it (#10756)."""
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        room = cluster.nodes[0].client
+        playing(cluster, cast(cluster))
+        first = decoder(cluster)
+
+        jumped = time.monotonic()
+        room.action("seek", value=60)
+        mesh_cluster.wait_for(lambda: loads(cluster) == 2, "the jump never reached the TV", 30)
+        print(f"the TV had the film again {time.monotonic() - jumped:.2f} s after a jump")
+        before = len(segments(cluster))
+        mesh_cluster.wait_for(lambda: len(segments(cluster)) > before + 2, "the jump never played", 30)
+        second = decoder(cluster)
+        argv = Path(f"/proc/{second[0]}/cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+        assert float(argv[argv.index("-ss") + 1]) == pytest.approx(60, abs=1)
+        assert "-readrate_initial_burst" in argv
+        assert second[0] != first[0] and not Path(f"/proc/{first[0]}").exists()
+        mesh_cluster.wait_for(lambda: state(cluster)["state"] == "PLAYING" and state(cluster)["position"] >= 60,
+                              "the place was lost", 20)
+
+        own = cluster.nodes[0].sandbox.media / "Own Film.mp4"
+        mesh_cluster.shutil.copy(film, own)
+        assert cluster.cast(0, own)["ok"]
+        mesh_cluster.wait_for(lambda: loads(cluster) == 3, "the next film never reached the TV", 30)
+        mesh_cluster.wait_for(lambda: not Path(f"/proc/{second[0]}").exists(), "the old encoder stayed", 15)
+        for _pid, url in (first, second):
+            assert relay_status(url) == 404, "the relay still serves the film"
+        cluster.nodes[0].client.action("stop")
+        mesh_cluster.wait_for(lambda: state(cluster)["state"] == "IDLE", "Stop left the room playing", 15)
+
+
+def test_a_link_slower_than_the_film_still_starts_it(film):
+    """The encoder asks for the first seconds at full speed; a slow link must not turn that into a failure (#10756)."""
+    needs = film.stat().st_size / SECONDS                       # bytes a second
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        cluster.proxy.delay(65536 / (0.7 * needs) * 1000, 0, 1)  # the proxy carries at most 64 KiB, then waits
+        before, asked = served(cluster, 1), cast(cluster)
+        playing(cluster, asked)
+        reading = decoder(cluster)
+        count = len(segments(cluster))
+        mesh_cluster.wait_for(lambda: len(segments(cluster)) >= count + 3, "the film stopped", 40)
+        got = (served(cluster, 1) - before) / (time.monotonic() - asked)
+        print(f"the link gave {got / needs:.2f} of the film's own rate")
+        assert got < needs, "the link was not slow"
+        assert state(cluster)["last_error"] == "" and loads(cluster) == 1 and decoder(cluster) == reading
+        cluster.proxy.delay(0, 0, 1)
+        stop(cluster, reading)
+
+
+def test_cast_now_plays_a_film_that_is_being_copied_into_up_next(film):
+    """Pressing it used to answer "Already fetching" and play nothing (#10809)."""
+    with mesh_cluster.Cluster(2, seed=SEED) as cluster:
+        start(cluster, film)
+        room = cluster.nodes[0].client
+        room.device_target(wait=30)
+        key, = {key for _origin, title, key in cluster.shared_items(0) if title == TITLE}
+        assert "Copying" in str(room.queue_edit("queue_add_key", key=key))
+        playing(cluster, cast(cluster))
+        assert loads(cluster) == 1 and len(room.queue_ids()) == 1
+
+        cluster.proxy.release((0, 1))
+        mesh_cluster.wait_for(lambda: list(cluster.nodes[0].sandbox.root.glob("cache/*/house/*.mp4")),
+                              "the copy never finished", 60)
+        for _ in range(8):
+            assert state(cluster)["state"] == "PLAYING"
+        assert loads(cluster) == 1 and len(room.queue_ids()) == 1

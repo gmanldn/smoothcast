@@ -342,6 +342,18 @@ def test_only_modes_and_parameters_the_indexer_lists_are_used():
     assert t.queries(films, "a film") == [{"t": "movie", "q": "a film"}]
 
 
+@pytest.mark.parametrize("typed, asked", [
+    ("Lantern Harbour (2008)", "Lantern Harbour 2008"), ("Lantern Harbour 2008", "Lantern Harbour 2008"),
+    ("Lantern Harbour (Live) (1999)", "Lantern Harbour (Live) 1999"), ("Room (3008)", "Room (3008)")])
+def test_a_year_in_brackets_is_asked_for_as_releases_write_it(typed, asked):
+    """Seen with a real Prowlarr 3.2.1: it passes the brackets on, and release names do not have them."""
+    words, film = {"modes": {"search": ["q"]}}, {"modes": {"movie": ["q"]}}
+    assert t.queries(words, typed) == [{"t": "search", "q": asked}]
+    assert t.queries(film, typed) == [{"t": "movie", "q": asked}]
+    shows = {"modes": {"tvsearch": ["q", "season", "ep"]}}
+    assert t.queries(shows, typed + " S01E02", (typed, 1, 2)) == [{"t": "tvsearch", "q": asked, "season": "1", "ep": "2"}]
+
+
 # ---------------------------------------------------------------- results
 
 def test_usenet_console_pc_and_adult_results_are_left_out():

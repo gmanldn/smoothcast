@@ -312,7 +312,7 @@ def _has_fts(db):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='external_metadata_fts'").fetchone() is not None
 
 
-def _with_times(raw, observed_at, expires_at, metadata_revision=2, *, now):
+def _with_times(raw, observed_at, expires_at, metadata_revision=2, *, now, expected_identity=None):
     """Project only live fields; legacy rows use their original row timestamp."""
     try:
         payload = json.loads(raw)
@@ -320,7 +320,7 @@ def _with_times(raw, observed_at, expires_at, metadata_revision=2, *, now):
     except (ValueError, TypeError, RecursionError):
         # A damaged stored row is a cache miss, not a failure of the caller.
         return None
-    if record is None:
+    if record is None or (expected_identity is not None and record['identity_id'] != expected_identity):
         return None
     stamps = payload.get("field_observed_at")
     ranks = payload.get("field_confidence")
@@ -402,7 +402,7 @@ class MetadataCache:
                 upgraded["refresh_required"] = True
                 return upgraded
             return self.get_identity(upgraded["identity_id"])
-        return _with_times(*row[1:], now=now) if row[1] is not None else None
+        return _with_times(*row[1:], now=now, expected_identity=row[0]) if row[1] is not None else None
 
     @staticmethod
     def _upgrade_legacy(query, raw):
@@ -457,7 +457,7 @@ class MetadataCache:
                          "WHERE identity_id=? AND expires_at>?", (identity_id, now))
         if row is None:
             return None
-        return _with_times(*row, now=now)
+        return _with_times(*row, now=now, expected_identity=identity_id)
 
     def search(self, text, *, limit=20):
         """Search title, people, album, description, genres and public provider IDs."""
@@ -465,6 +465,9 @@ class MetadataCache:
         if not query or not self.path.is_file() or self.path.is_symlink():
             return []
         limit = max(1, min(100, limit if type(limit) is int else 20))
+        # Limit returned records, not unvalidated index candidates. Keep the
+        # extra work bounded even if the index contains many expired facts.
+        candidate_limit = max(64, 4 * limit)
         now = self.clock()
         tokens = query.split()[:8]
         match = " AND ".join(f'"{token}"*' for token in tokens)
@@ -472,20 +475,30 @@ class MetadataCache:
             with closing(sqlite_busy.connect_bounded(
                     self.path.absolute().as_uri() + "?mode=ro", "interactive", uri=True)) as db:
                 rows = []
-                if _has_fts(db):
-                    rows = db.execute("""SELECT m.metadata, m.observed_at, m.expires_at, m.metadata_revision
+                fts = _has_fts(db)
+                if fts:
+                    rows = db.execute("""SELECT m.identity_id, m.metadata, m.observed_at, m.expires_at, m.metadata_revision
                         FROM external_metadata_fts f JOIN external_metadata_v2 m USING(identity_id)
                         WHERE external_metadata_fts MATCH ? AND m.expires_at>?
                         ORDER BY m.confidence DESC, m.observed_at DESC, m.identity_id LIMIT ?""",
-                                      (match, now, limit)).fetchall()
+                                      (match, now, candidate_limit)).fetchall()
                 else:
                     prefix = tokens[0]
-                    rows = db.execute("""SELECT metadata, observed_at, expires_at, metadata_revision
+                    rows = db.execute("""SELECT identity_id, metadata, observed_at, expires_at, metadata_revision
                         FROM external_metadata_v2 WHERE title_key>=? AND title_key<? AND expires_at>?
                         ORDER BY confidence DESC, observed_at DESC, identity_id LIMIT ?""",
-                                      (prefix, prefix + "\uffff", now, limit)).fetchall()
-            return [record for row in rows if (record := _with_times(*row, now=now)) is not None
-                    and (not record.get("expired_fields") or merge.visible_search_match(record, tokens))]
+                                      (prefix, prefix + "\uffff", now, candidate_limit)).fetchall()
+            found = []
+            for row in rows:
+                record = _with_times(*row[1:], now=now, expected_identity=row[0])
+                if record is None:
+                    continue
+                if (not fts or record.get("expired_fields")) and not merge.visible_search_match(record, tokens):
+                    continue
+                found.append(record)
+                if len(found) >= limit:
+                    break
+            return found
         except (sqlite3.Error, OSError, ValueError, TypeError):
             return []
 
@@ -527,7 +540,7 @@ class MetadataCache:
                     "SELECT metadata, observed_at, expires_at, metadata_revision "
                     "FROM external_metadata_v2 WHERE identity_id=?", (identity_id,)).fetchone()
                 if previous_row and previous_row[3] == metadata_revision:
-                    previous = _with_times(*previous_row, now=clock_now)
+                    previous = _with_times(*previous_row, now=clock_now, expected_identity=identity_id)
                     if previous is not None:
                         advance_identity = (now >= previous_row[1]
                                             and record["confidence"] >= previous["confidence"]
@@ -563,7 +576,8 @@ class MetadataCache:
                             record["year"], record["confidence"], metadata_revision, now, expires_at))
                 stored_row = db.execute("SELECT metadata, observed_at, expires_at, metadata_revision "
                                         "FROM external_metadata_v2 WHERE identity_id=?", (identity_id,)).fetchone()
-                stored_record = _with_times(*stored_row, now=clock_now) if stored_row else None
+                stored_record = (_with_times(*stored_row, now=clock_now, expected_identity=identity_id)
+                                 if stored_row else None)
                 if stored_record is None:
                     return False
                 if advance_identity and alias is not None:

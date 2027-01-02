@@ -1376,3 +1376,158 @@ def test_paired_sender_public_catalogue_uses_receiver_durable_cache(tmp_path, mo
     assert MetadataCache(path).get(query)["runtime"] == 5400
     assert calls == ([] if warm else [query])
     assert model._public_metadata_cache() is model._metadata_cache
+
+
+def test_catalogue_length_cannot_freeze_the_running_external_playhead():
+    now = [1000.0]
+    model, pending, _ = _lookup_model({}, Provider(), clock=lambda: now[0])
+    sample = {k: v for k, v in YOUTUBE.items() if k != "duration"}
+    model.observe("tv", sample, ours=False)
+    work, done = pending.pop()
+    work()
+    done()
+    assert model.snapshot()["duration"] == 212.0
+    assert not model.snapshot()["can_seek"]
+    now[0] += 160
+    snap = model.snapshot()
+    assert snap["position"] == pytest.approx(221.0)
+    assert snap["duration"] is None and snap["duration_provenance"] == "unknown"
+    assert snap["duration_label"] == "Length unknown"
+    model.observe("tv", sample, ours=False)
+    assert model.snapshot()["position"] == pytest.approx(221.0)
+    assert model.snapshot()["duration"] is None
+    model.observe("tv", {**sample, "duration": 600.0}, ours=False)
+    assert model.snapshot()["duration"] == 600.0
+    assert model.snapshot()["position"] == pytest.approx(221.0)
+    model.observe("tv", {**sample, "duration": 600.0, "current_time": 0.0}, ours=False)
+    assert model.snapshot()["position"] == pytest.approx(0.0)
+
+
+def test_initial_runtime_hint_never_caps_receiver_clock():
+    now = [1000.0]
+    model = he.ExternalPlayback(cfg=lambda: {"external_duration_lookup": False,
+                                             "external_title_duration_lookup": False},
+                                clock=lambda: now[0])
+    sample = {"player_state": "PLAYING", "current_time": 50.0,
+              "title": "Example Film (runtime: 1 min)", "display_name": "Default Media Receiver"}
+    model.observe("tv", sample, ours=False)
+    assert model.snapshot()["duration"] == 60.0
+    now[0] += 15
+    assert model.snapshot()["position"] == pytest.approx(65.0)
+    assert model.snapshot()["duration"] is None
+    model.observe("tv", {**sample, "player_state": "PAUSED", "current_time": 65.0}, ours=False)
+    now[0] += 20
+    assert model.snapshot()["position"] == pytest.approx(65.0)
+
+
+def test_paired_sender_refreshes_sparse_catalogue_without_hiding_valid_metadata(tmp_path, monkeypatch):
+    import link_acquisition
+    from external_metadata_cache import MetadataCache, _SPARSE_RECHECK
+    from media_knowledge import MediaKnowledge
+
+    clock = Clock()
+    wall = lambda: 1_800_000_000 + clock.now
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "example film", 2020, 0)
+    record = {"kind": "film", "title": "Example Film", "year": 2020,
+              "provider": "Apple", "provider_id": 801, "confidence": 0.99,
+              "match_basis": "exact_title_year_unique", "runtime": 5400,
+              "description": None, "genres": []}
+    cache = MetadataCache(path, clock=wall)
+    assert cache.put(query, record)
+    calls, jobs = [], []
+
+    def lookup(q, cancelled, *, provider=None):
+        calls.append(q)
+        return dict(record, description="Recovered synopsis.", genres=["Drama"])
+
+    def submit(work, *, done):
+        jobs.append((work, done))
+        return True
+
+    monkeypatch.setattr(link_acquisition, "catalogue_title_metadata", lookup)
+    model = he.ExternalPlayback(clock=clock, submit=submit,
+                                cfg=lambda: {"external_duration_lookup": False,
+                                             "external_title_duration_lookup": True})
+    model.duration_cache = MediaKnowledge(path, clock=wall)
+    model._metadata_cache = cache
+    mirror = {"display_name": "Chrome Mirroring", "app_id": "mirror",
+              "receiver_session_id": "session-a", "player_state": "PLAYING",
+              "title": "Chrome tab casting", "current_time": 5, "stream_type": "LIVE"}
+    model.observe("tv", mirror, ours=False)
+    token = model.bind_sender()
+
+    def report(sequence):
+        assert model.report_sender(token, sequence, {"title": "Example Film (2020)", "duration": 5500,
+                                                   "position": 100 + sequence, "paused": False, "rate": 1})
+
+    report(0)
+    while jobs:
+        work, done = jobs.pop(0)
+        work()
+        done()
+    assert model.snapshot()["rich_metadata"]["description"] is None
+    assert not calls
+    for sequence in range(1, int(_SPARSE_RECHECK // 5)):
+        clock.now += 5
+        report(sequence)
+        assert not jobs
+    clock.now += 5
+    sequence = int(_SPARSE_RECHECK // 5)
+    report(sequence)
+    assert len(jobs) == 1
+    pending = model.snapshot()
+    assert pending["rich_metadata"]["description"] is None
+    assert pending["duration"] == 5500 and pending["position"] == 100 + sequence
+    work, done = jobs.pop()
+    work()
+    done()
+    current = model.snapshot()
+    assert current["rich_metadata"]["description"] == "Recovered synopsis."
+    assert current["duration"] == 5500 and current["position"] == pending["position"]
+    assert calls == [query]
+    clock.now += 5
+    report(sequence + 1)
+    assert not jobs
+
+
+def test_paired_sender_expired_catalogue_is_hidden_without_changing_source_clock(tmp_path, monkeypatch):
+    from external_metadata_cache import MetadataCache, TTL
+    from media_knowledge import MediaKnowledge
+
+    clock = Clock()
+    wall = lambda: 1_800_000_000 + clock.now
+    path = tmp_path / "external.sqlite3"
+    cache = MetadataCache(path, clock=wall)
+    query = ("film", "example film", 2020, 0)
+    assert cache.put(query, {"kind": "film", "title": "Example Film", "year": 2020,
+                            "provider": "Apple", "provider_id": 801, "confidence": 0.99,
+                            "match_basis": "exact_title_year_unique", "runtime": 5400,
+                            "description": "Synopsis.", "genres": ["Drama"]},
+                     observed_at=wall() - TTL + 5)
+    jobs = []
+
+    def submit(work, *, done):
+        jobs.append((work, done))
+        return True
+
+    model = he.ExternalPlayback(clock=clock, submit=submit,
+                                cfg=lambda: {"external_duration_lookup": False,
+                                             "external_title_duration_lookup": True})
+    model.duration_cache = MediaKnowledge(path, clock=wall)
+    model._metadata_cache = cache
+    model.observe("tv", {"display_name": "Chrome Mirroring", "app_id": "mirror",
+                        "receiver_session_id": "session-a", "player_state": "PLAYING",
+                        "title": "Chrome tab casting", "stream_type": "LIVE"}, ours=False)
+    token = model.bind_sender()
+    assert model.report_sender(token, 0, {"title": "Example Film (2020)", "duration": 5500,
+                                          "position": 100, "paused": False, "rate": 1})
+    while jobs:
+        work, done = jobs.pop(0)
+        work()
+        done()
+    assert model.snapshot()["rich_metadata"]["description"] == "Synopsis."
+    clock.now += 5
+    current = model.snapshot()
+    assert current["rich_metadata"] is None
+    assert current["duration"] == 5500 and current["position"] == 105

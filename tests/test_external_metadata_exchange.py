@@ -101,3 +101,37 @@ def test_only_canonical_public_values_and_approved_artwork_can_be_offered():
     doc = json.loads(offer())
     doc["fields"]["description"]["value"] = "https://secret.invalid/private?token=123"
     assert parse(json.dumps(doc).encode()) is None
+
+
+def test_multilingual_evidence_is_preserved_in_compact_utf8():
+    value = record()
+    value["description"] = "Un récit à Paris. 日本語の物語。 " * 12
+    value["description"] = value["description"].strip()
+    body = offer(value, frozenset({"description"}))
+    assert value["description"].encode("utf-8") in body
+    assert parse(body)["description"]["value"] == value["description"]
+    assert len(body) <= MAX_WIRE_BYTES
+
+
+def test_budget_selects_complete_fields_without_rewriting_evidence(monkeypatch):
+    import external_metadata_exchange as exchange
+
+    fields = frozenset({"runtime", "description", "genres"})
+    full = offer(fields=fields)
+    runtime = offer(fields=frozenset({"runtime"}))
+    description = offer(fields=frozenset({"description"}))
+    genres = offer(fields=frozenset({"genres"}))
+    budget = max(map(len, (runtime, description, genres)))
+    assert budget < len(full)
+    monkeypatch.setattr(exchange, "MAX_WIRE_BYTES", budget)
+    partial = offer(fields=fields)
+    assert partial == offer(fields=frozenset(reversed(sorted(fields))))
+    assert len(partial) <= budget
+    offered = parse(partial)
+    assert offered == json.loads(runtime)["fields"]
+    missing = fields - offered.keys()
+    for key in missing:
+        remainder = offer(fields=frozenset({key}))
+        assert parse(remainder)[key] == json.loads(full)["fields"][key]
+    monkeypatch.setattr(exchange, "MAX_WIRE_BYTES", 1)
+    assert offer(fields=fields) is None

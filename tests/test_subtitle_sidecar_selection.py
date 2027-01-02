@@ -176,6 +176,8 @@ def test_symlinked_folders_and_files_are_not_followed(tmp_path):
     (tmp_path / "film" / "Subs").mkdir()
     (tmp_path / "film" / "Subs" / "Film.en.srt").symlink_to(tmp_path / "elsewhere" / "Film.en.srt")
     assert _pick(film) is None
+    (film.parent / "Film.en.srt").symlink_to(tmp_path / "elsewhere" / "Film.en.srt")
+    assert _pick(film) is None
 
 
 def test_scan_is_bounded_and_missing_folders_never_raise(tmp_path, monkeypatch):
@@ -186,3 +188,46 @@ def test_scan_is_bounded_and_missing_folders_never_raise(tmp_path, monkeypatch):
     _put(tmp_path / "Subs", *(f"{n}_English.srt" for n in range(10)))
     assert len(sidecar_subtitles.folder_sidecars(tmp_path / "Subs", "film", True)) <= 3
     assert _pick(film) is not None
+
+
+def test_incomplete_parent_scan_never_guesses_loose_sidecar_ownership(tmp_path, monkeypatch):
+    import tv_apps_media
+
+    film = _film(tmp_path)
+    _film(tmp_path, "Other.mkv")
+    _put(tmp_path / "Subs", "2_English.srt")
+    original = os.scandir
+
+    class Ordered:
+        """Like the real os.scandir result: it can be read directly, used in ``with``, and closed."""
+
+        def __init__(self, folder):
+            self._scan = original(folder)
+            self._entries = self._scan
+            if not isinstance(folder, int) and Path(folder) == tmp_path:  # clean-up scans an open folder by number
+                # See the Subs directory and first film, but not the second film.
+                rank = {"Subs": 0, "Film.mkv": 1, "Other.mkv": 2}
+                self._entries = iter(sorted(self._scan, key=lambda e: rank.get(e.name, 3)))
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            return next(self._entries)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            self.close()
+
+        def close(self):
+            self._scan.close()
+
+    monkeypatch.setattr(os, "scandir", Ordered)
+    monkeypatch.setattr(subtitle_search, "MAX_ENTRIES", 2)
+    assert _pick(film, ["en"]) is None
+    assert tv_apps_media.sidecars(film) == []
+    _put(tmp_path / "Subs", "Film.fr.srt")
+    assert _pick(film, ["en"]) == "Subs/Film.fr.srt"
+    assert tv_apps_media.sidecars(film) == [tmp_path / "Subs" / "Film.fr.srt"]

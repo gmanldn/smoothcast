@@ -9,9 +9,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import find_extras
-import indexers
 import owner_trackers
 import paths
+import prowlarr_local
 import stremio_addons
 import tracker_book
 from store import Store
@@ -226,7 +226,7 @@ def tracker_options(policy: dict, extra=()) -> list[str]:
 def settings_snapshot() -> dict:
     """The host's view. It holds addon and indexer addresses, so it is never sent to a guest."""
     policy = Policy().read()
-    return {"policy": policy, "addons": stremio_addons.snapshot(), "indexers": indexers.snapshot(),
+    return {"policy": policy, "addons": stremio_addons.snapshot(), "indexers": prowlarr_local.snapshot(),
             "find_features": find_extras.Features().read(), "find_daily": find_extras.snapshot(),
             "defaults": {**DEFAULT_POLICY, "trackers": list(RECOMMENDED_TRACKERS)},
             "tracker_limit": MAX_TRACKERS,

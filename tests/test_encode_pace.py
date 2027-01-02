@@ -473,3 +473,44 @@ def test_current_encoder_lead_still_distinguishes_starvation(monkeypatch, clock,
     port.observe({"player_state": "PLAYING", "current_time": 5.0}, True)
     port._session.out = encoded
     assert port.starving() is starving
+
+
+@pytest.mark.parametrize("delay,allowed", [(0.0, True), (3.0, True), (3.01, False), (30.0, False)])
+def test_queued_step_down_requires_recent_encoder_evidence(monkeypatch, delay, allowed):
+    port, _log = make_port(monkeypatch)
+    now = [100.0]
+    port.pace._clock = lambda: now[0]
+    port.load(MEDIA)
+    port.pace.on_slow = None
+    run(port, 0.5)
+    assert port.pace_view(MEDIA)["rate"] == pytest.approx(0.5)
+    now[0] += delay
+    view = port.pace_view(MEDIA)
+    if allowed:
+        assert view["rate"] == pytest.approx(0.5)
+    else:
+        assert view["rate"] is None
+    assert port.pace.step_down(MEDIA, require_slow=True) is allowed
+    assert port.pace.quality(MEDIA, "high") == (headless_pace.LIGHTER_QUALITY if allowed else "high")
+
+
+def test_blocked_progress_read_does_not_refresh_old_slow_evidence(monkeypatch):
+    port, _log = make_port(monkeypatch)
+    now = [100.0]
+    port.pace._clock = lambda: now[0]
+    port.load(MEDIA)
+    port.pace.on_slow = None
+    run(port, 0.5)
+    session = port._session
+    asked = []
+    port.pace.on_slow = asked.append
+
+    def slow_read():
+        now[0] += 30.0
+        return SimpleNamespace(out_time=10.5, done=False)
+
+    monkeypatch.setattr(session, "progress", slow_read)
+    assert port.pace.sample(session, 21.0)
+    assert not asked
+    assert port.pace_view(MEDIA)["rate"] is None
+    assert not port.pace.step_down(MEDIA, require_slow=True)

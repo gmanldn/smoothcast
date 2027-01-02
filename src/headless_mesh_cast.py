@@ -104,7 +104,16 @@ class HeadlessMeshCastMixin:
         if not Path(path).is_absolute():
             return None
         pending = getattr(self, "_portal_fetching", set())
-        if key in pending or len(pending) >= 8:
+        if key in pending and path in self._mesh_cast_sources and path in self.queue and self.now_playing != path:
+            # Stopped or replaced while its copy is still on the way: play the row again, keep that one copy (#8005).
+            require_cast_target(self, payload)
+            reason = self._cast_path(Path(path), 0.0, expected_port=port)
+            if reason is not None:
+                raise PortalRequestError(409, reason)
+            return "Mesh playback requested; waiting for the TV. Cache copy is already running."
+        # A copy made for Up Next does not hold up Cast now: that copy is then kept for this row (#10809).
+        copying = key in pending
+        if (copying and self.now_playing == path) or (not copying and len(pending) >= 8):
             return None
         require_cast_target(self, payload)
         if self.owner.bound_port() is not port:

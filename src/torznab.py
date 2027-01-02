@@ -172,6 +172,8 @@ def _addresses(address: Address, resolver) -> list[str]:
     if any(_ip_scope(one) != address.scope for one in found) or address.host == "localhost" and not all(
             getattr(_unwrap(one), "is_loopback", False) for one in found):   # the page says it is this computer
         raise Fault("address")
+    if address.host == "localhost":   # Windows takes two seconds to refuse ::1, and most apps answer on 127.0.0.1
+        found.sort(key=lambda one: ":" in one)
     return found[:4]
 
 
@@ -427,9 +429,16 @@ def parse_caps(root: ElementTree.Element) -> dict:
             "categories": [n for n in CATEGORIES if n in offered], "limit": min(MAX_ROWS, most or MAX_ROWS)}
 
 
+def _bare_year(text: str) -> str:
+    return re.sub(r"\(((?:19|20)\d\d)\)", r"\1", text)
+
+
 def queries(caps: dict, text: str, episode=None, imdb: str | None = None) -> list[dict]:
     """The requests that ask for ``text`` with only what the indexer says it understands; may be none."""
     modes = caps["modes"]
+    # Find writes an identified film as "Title (2008)", but release names have a bare year and many sites
+    # match words as typed. Prowlarr passes the brackets on, so they would hide those releases.
+    text, episode = _bare_year(text), episode and (_bare_year(episode[0]), *episode[1:])
     if imdb:   # an id is not a title: searching for it as words finds nothing and would read as "no torrents"
         found = [{"t": t, "imdbid": imdb[2:]} for t in ("movie", "tvsearch") if "imdbid" in modes.get(t, ())]
     elif episode and {"q", "season", "ep"} <= set(modes.get("tvsearch", ())):

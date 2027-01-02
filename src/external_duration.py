@@ -15,6 +15,7 @@ Wiring (the app supplies both collaborators):
 """
 from __future__ import annotations
 
+import math
 import threading
 import time
 from dataclasses import dataclass
@@ -49,7 +50,8 @@ class DurationResolver:
                  negative_ttl_max: float | None = None,
                  max_entries: int = DEFAULT_MAX_ENTRIES,
                  max_inflight: int = DEFAULT_MAX_INFLIGHT,
-                 generation_aware: bool = False) -> None:
+                 generation_aware: bool = False,
+                 result_ttl: Callable[[ExternalDuration], float | None] | None = None) -> None:
         if not callable(lookup) or not callable(start):
             raise TypeError("lookup and start must be callable")
         self._lookup = lookup
@@ -57,6 +59,7 @@ class DurationResolver:
         self._start = start
         self._clock = clock
         self._ttl = max(0.0, float(ttl))
+        self._result_ttl = result_ttl
         self._negative_ttl = max(0.0, float(negative_ttl))
         self._negative_ttl_max = (self._negative_ttl if negative_ttl_max is None else
                                   max(self._negative_ttl, float(negative_ttl_max)))
@@ -128,6 +131,17 @@ class DurationResolver:
         if result is not None and (getattr(result, "video_id", None) != identity
                                    or getattr(result, "generation", None) != generation):
             result = None  # a provider must never relabel another stream or epoch
+        ttl = self._ttl
+        if result is not None and self._result_ttl is not None:
+            try:
+                cap = self._result_ttl(result)
+                if cap is not None:
+                    if not math.isfinite(cap) or cap <= 0:
+                        result = None
+                    else:
+                        ttl = min(ttl, cap)
+            except Exception:  # noqa: BLE001 - policy failure must release the worker slot
+                result = None
         now = self._clock()
         with self._lock:
             self._running.discard((identity, generation))
@@ -140,7 +154,7 @@ class DurationResolver:
                 entry.result = result
                 entry.inflight = False
                 entry.misses = 0
-                entry.expires = now + self._ttl
+                entry.expires = now + ttl
             self._trim_locked(now)
 
     def _miss(self, entry: _Entry, now: float) -> None:

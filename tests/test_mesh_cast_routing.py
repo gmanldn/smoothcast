@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import cast_portal_queue
 import cast_receiver_port
 import config_defaults
 import growing_http
@@ -393,3 +394,96 @@ def test_a_replaced_streams_loss_never_ends_the_newer_play(rig):
     while rig.loads:
         rig.loads.pop(0)()
     assert rig.owner.last_error == "" and rig.host.now_playing == rig.path
+
+
+def finish_loads(rig):
+    while rig.loads:
+        rig.loads.pop(0)()
+
+
+@pytest.mark.parametrize("copy_first", [False, True])
+def test_stop_while_a_peer_film_is_prepared_starts_nothing_afterwards(rig, copy_first):
+    """Neither the withdrawn LOAD nor the copy that finishes later may start the film (#8005)."""
+    rig.host._portal_queue_action("play_key", rig.payload)
+    assert rig.host._transport("stop", {})
+    work, done, _ = rig.copies.pop()
+    if copy_first:
+        done(work())
+    finish_loads(rig)
+    if not copy_first:
+        done(work())
+    finish_loads(rig)
+    assert not [call for call in rig.calls if call[0] in ("open", "LOAD")]
+    assert rig.host.now_playing is None and not rig.owner.loading()
+    assert rig.host.queue == [rig.path]
+    assert rig.owner.last_error == ""
+
+
+@pytest.mark.parametrize("playing_something_else", [False, True])
+def test_cast_now_again_while_the_copy_still_runs_plays_the_film(rig, monkeypatch, playing_something_else):
+    """The copy outlives a Stop. Asking for the film again must not only say that it is being copied (#8005)."""
+    rig.host._portal_queue_action("play_key", rig.payload)
+    finish_loads(rig)
+    assert rig.host._transport("stop", {})
+    finish_loads(rig)
+    if playing_something_else:
+        rig.state["allow_local"] = True
+        other = str(Path(rig.path).with_name("other.mp4"))
+        rig.port.bind_mesh_source(lambda media: None if media == other else rig.host._resolve_mesh_source(media))
+        monkeypatch.setattr(streamer, "ffprobe", lambda path, **kw: streamer.MediaInfo(path=path, duration=120))
+        assert rig.owner.handle("play", {"media": other})["accepted"]
+        finish_loads(rig)
+    before = len([call for call in rig.calls if call[0] == "LOAD"])
+    rig.host._portal_queue_action("play_key", rig.payload)
+    finish_loads(rig)
+    assert rig.host.now_playing == rig.path
+    assert len([call for call in rig.calls if call[0] == "LOAD"]) == before + 1
+    assert len(rig.copies) == 1 and rig.host.queue == [rig.path]  # one copy, one row
+
+
+@pytest.mark.parametrize("placement", [None, "next"])
+def test_cast_now_plays_a_film_that_is_being_copied_into_up_next(rig, placement):
+    """Cast now always takes over, and keeps the copy that is on its way (#10809)."""
+    add = {"key": KEY, "_portal_auth_key": "guest"}
+    if placement:
+        add |= {"placement": placement, "queue_revision": rig.host._portal_observe_queue()}
+    assert "Copying" in rig.host._portal_queue_action("queue_add_key", add)
+    assert rig.host.queue == []
+    assert "Mesh playback requested" in rig.host._portal_queue_action("play_key", rig.payload)
+    assert rig.host.queue == [rig.path]
+    rig.loads.pop()()
+    assert rig.host.now_playing == rig.path
+    assert len(rig.copies) == 1, "the same film was copied twice"
+
+    work, done, _ = rig.copies.pop()
+    done(work())
+    assert rig.host.queue == [rig.path]
+    assert rig.host.now_playing == rig.path and not rig.loads
+    assert [call[0] for call in rig.calls].count("LOAD") == 1
+    assert [row["stage"] for row in rig.host._portal_copy_status()] == ["ready"]
+
+
+def test_a_cast_film_taken_out_of_up_next_is_not_put_back_by_the_copy_of_an_earlier_add(rig):
+    rig.host._portal_queue_action("queue_add_key", {"key": KEY, "_portal_auth_key": "guest"})
+    rig.host._portal_queue_action("play_key", rig.payload)
+    rig.loads.pop()()
+    row = cast_portal_queue.portal_queue_id(rig.path)
+    rig.host._portal_queue_action("queue_remove", {"id": row, "queue_revision": rig.host._portal_observe_queue()})
+    assert rig.host.queue == []
+    work, done, _ = rig.copies.pop()
+    done(work())
+    assert rig.host.queue == [] and not rig.loads
+
+
+def test_a_film_that_needs_its_whole_copy_first_plays_when_the_copy_under_way_is_ready(rig, monkeypatch):
+    rig.state["suffix"] = ".avi"
+    rig.state["allow_local"] = True
+    rig.host._portal_queue_action("queue_add_key", {"key": KEY, "_portal_auth_key": "guest"})
+    assert "casts first as soon as it is ready" in rig.host._portal_queue_action("play_key", rig.payload)
+    assert len(rig.copies) == 1 and not rig.loads
+    cast = []
+    monkeypatch.setattr(rig.host, "_cast_path", lambda path, start, **kw: cast.append(str(path)))
+    work, done, _ = rig.copies.pop()
+    done(work())
+    path = str(Path(rig.path).with_suffix(".avi"))
+    assert cast == [path] and rig.host.queue == [path]

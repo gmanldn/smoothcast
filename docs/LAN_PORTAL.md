@@ -395,7 +395,10 @@ or a magnet dropped onto the page, is added to Up Next in one step. So is a
 YouTube or magnet link pasted anywhere on the page, including the Live, Queue and
 Find boxes, with the same checks as the add-link box. Other text fields keep what
 is pasted into them, and the clipboard is never read except on a paste. If the
-link cannot be added it stays in the box with the reason. The file is reduced to its
+link cannot be added it stays in the box with the reason. The paste box is always
+open at the top of Queue and of Live's controls. Pasting away from those boxes
+leaves you on the same screen with a short message and an **Open Queue** link; a
+refused link is kept in Queue's box. The file is reduced to its
 bare v1 infohash, so its trackers and webseeds are never used and metadata is
 fetched again exactly as for a pasted magnet.
 
@@ -707,7 +710,7 @@ root containment and durable-write checks remain authoritative.
 
 ## Find: openly licensed torrents (issue #633)
 
-The browser Find pane searches the house immediately. A magnet search asks the Stremio-protocol addons the host installed in Settings; SmoothCast ships no torrent source of its own. The qualified local magnet worker must have curl installed. Each result is identified by its BitTorrent v1 infohash only: when a download is requested, torrent metadata is fetched for that infohash and validated by the existing acquisition inspector, and guest-supplied tracker and webseed parameters are discarded. Searching never starts a payload download. One addon failing does not fail the search; the page says the answer is incomplete. When no addon answers, that is reported as an error rather than an empty result. See [magnet discovery](MAGNET_DISCOVERY.md).
+The browser Find pane searches the house immediately, and the online sources about a second after typing stops (or at once with SmartFind or Enter). The status field `find_auto_search` carries the host's **Automatic search** switch; when it is off, only SmartFind, Enter and the source buttons search online. The host runs one search of each kind at a time: the page waits for its turn, and a search the page has dropped is stopped. A magnet search asks the Stremio-protocol addons the host installed in Settings; SmoothCast ships no torrent source of its own. The qualified local magnet worker must have curl installed. Each result is identified by its BitTorrent v1 infohash only: when a download is requested, torrent metadata is fetched for that infohash and validated by the existing acquisition inspector, and guest-supplied tracker and webseed parameters are discarded. Searching never starts a payload download. One addon failing does not fail the search; the page says the answer is incomplete. When no addon answers, that is reported as an error rather than an empty result. See [magnet discovery](MAGNET_DISCOVERY.md).
 
 API references: https://archive.org/advancedsearch.php and https://archivesupport.zendesk.com/hc/en-us/articles/360004715251-Archive-BitTorrents.
 
