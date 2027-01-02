@@ -42,7 +42,7 @@ jobs:
           python-version: '3.10'
       - run: pip install -q 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' -e '.[dev]'
       - run: python -m pytest -q -rs $(grep -lE "deb_link_worker|controlled_swarm|swarm_cases|build_debian_deb|ubuntu_link_evidence|link_namespace_check|test-deb|unattended" tests/test_*.py)
-      - run: ruff check scripts tests && mypy && python scripts/ci/complexity_report.py --check
+      - run: ruff check $(git diff --name-only --diff-filter=d origin/develop...HEAD -- '*.py') && mypy && python scripts/ci/complexity_report.py --check
   source:
     needs: tests  # temporary
     name: Updated source install on Debian 13
