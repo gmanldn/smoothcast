@@ -1,0 +1,62 @@
+name: Focused TV checks
+on:
+  push:
+    branches: [sc/issue-10658-tv-checks-focused]
+permissions:
+  contents: read
+  actions: read
+env:
+  SMOOTHCAST_TEST_CONTEXT: '1'
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: '3.13'}
+      - run: |
+          python -m pip install -q -e '.[dev]' 'setuptools>=77'
+          git config user.email focused@example.invalid
+          git config user.name focused
+      - name: Workflow rules and the new tests
+        run: >-
+          python -m pytest -q -rfs -p no:cacheprovider --tb=short -n 0
+          tests/test_pr_tv_tests.py tests/test_pr_ratchets.py tests/test_pr_types.py tests/test_hold_ledger.py
+          tests/test_owner_ci_policy.py tests/test_ci_burst_policy.py tests/test_merge_queue_contract.py
+          tests/test_actions_sha_pinning.py tests/test_fast_gate_contract.py tests/test_canonical_test_system_declared.py
+      - name: A harmless change to the TV code passes
+        if: ${{ !cancelled() }}
+        run: |
+          base=$(git rev-parse HEAD)
+          echo "# harmless" >> src/receiver_watch.py
+          git commit -qam harmless
+          test "$(python scripts/ci/pr_tv_tests.py --base "$base" --touched)" = run=true
+          time python scripts/ci/pr_tv_tests.py --base "$base"
+          git reset -q --hard "$base"
+      - name: The real "stuck on playing" fault is held
+        if: ${{ !cancelled() }}
+        run: |
+          base=$(git rev-parse HEAD)
+          git checkout -q 7a7f71829c43c5d5f5ef8ee9fb7fe7682c326781 -- src/pychromecast_backend.py
+          git commit -qm "deliberate fault"
+          test "$(python scripts/ci/pr_tv_tests.py --base "$base" --touched)" = run=true
+          code=0
+          time python scripts/ci/pr_tv_tests.py --base "$base" > out.txt || code=$?
+          tail -40 out.txt
+          git reset -q --hard "$base"
+          test "$code" = 1
+          grep -q "NEW TV-test failure, holding the PR: tests/test_tv_quiet_end.py" out.txt
+      - name: A change elsewhere does not start the tests
+        if: ${{ !cancelled() }}
+        run: |
+          base=$(git rev-parse HEAD)
+          echo >> src/portal.py
+          git commit -qam elsewhere
+          test "$(python scripts/ci/pr_tv_tests.py --base "$base" --touched)" = run=false
+  # Red by design while develop has no full verdict: its tests must run all the same.
+  daily:
+    needs: gate
+    if: ${{ always() }}
+    uses: ./.github/workflows/deferred-health.yml
