@@ -140,7 +140,7 @@ def keep_inherited_access(path: Path) -> bool:
 
     Call it when the worker has ended and the file is known to be an ordinary one with a single name.
     """
-    if not packaged_launcher():
+    if sys.platform != "win32" or not packaged_launcher():
         return True
     import subprocess
     program = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "icacls.exe"

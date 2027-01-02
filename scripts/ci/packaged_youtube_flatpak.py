@@ -83,6 +83,11 @@ class Room(packaged_youtube.Room):
             raise
         return self
 
+    def log(self) -> str:
+        """Its output and its own error log, which alone names an unexpected failure."""
+        logs = [path for path in DATA.rglob("*.log") if "err" in path.name and path.is_file()]
+        return super().log() + "".join(f"\n{path.name}: {path.read_text(encoding='utf-8', errors='replace')[-1500:]}" for path in logs)
+
     def __exit__(self, *_exc) -> None:
         if self.process is not None and self.process.poll() is None:
             subprocess.run(["flatpak", "kill", APP], capture_output=True, timeout=30, check=False)

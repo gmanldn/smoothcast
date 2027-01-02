@@ -57,6 +57,12 @@ def test_the_flatpak_has_its_own_launcher_and_only_youtube(flatpak, monkeypatch,
     assert links._youtube_start(tmp_path / "yt-dlp")[1:4] == ["--no-plugin-dirs", "--no-remote-components", "--no-js-runtimes"]
 
 
+def test_a_finished_download_needs_no_windows_step(flatpak, monkeypatch, tmp_path):
+    """Its folder is the user's alone already, and there is no icacls here."""
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_k: pytest.fail("a program was started"))
+    assert frozen_runtime.keep_inherited_access(tmp_path / "film.mp4") is True
+
+
 def test_ubuntus_own_limit_does_not_concern_the_flatpak(flatpak, monkeypatch):
     monkeypatch.setattr(link_ubuntu_limit, "namespaces_limited", lambda: True)
     monkeypatch.setattr(link_ubuntu_limit, "_namespace_refused", lambda _command: True)
