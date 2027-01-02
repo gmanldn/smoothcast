@@ -41,8 +41,8 @@ mpris = [
 packaging = [
     "pyinstaller>=6.21,<7",
     "pillow>=11,<14",
-    # The Linux packages carry yt-dlp; [default] brings exactly the solver scripts it accepts.
-    "yt-dlp[default]>=2026.11.23; sys_platform == 'linux'",
+    # The Linux and macOS packages carry yt-dlp; [default] brings exactly the solver scripts it accepts.
+    "yt-dlp[default]>=2026.11.23; sys_platform != 'win32'",
 ]
 
 [project.scripts]

@@ -34,10 +34,10 @@ SANDBOX = [
 catt_datas, catt_binaries, catt_modules = collect_all("catt")
 ytdlp_datas, ytdlp_binaries, ytdlp_modules = collect_all("yt_dlp")
 
-# The isolated link worker starts yt-dlp as a program of its own (src/link_acquisition.py). Linux and
-# Windows only: macOS has no worker to run it. It has a small archive of its own, so it starts fast.
+# The isolated link worker starts yt-dlp as a program of its own (src/link_acquisition.py). It has a
+# small archive of its own, so it starts fast.
 YTDLP = []
-if sys.platform.startswith(("linux", "win32")):
+if sys.platform.startswith(("linux", "win32", "darwin")):
     from packaging.requirements import Requirement
 
     solver_pin = next(Requirement(line) for line in requires("yt-dlp") if line.startswith("yt-dlp-ejs"))
@@ -59,10 +59,11 @@ if sys.platform.startswith(("linux", "win32")):
         raise RuntimeError("yt-dlp is too large for the isolation check (src/link_sandbox_probe.py)")
     YTDLP = [ytdlp_exe, ytdlp.binaries, ytdlp.datas]
 
-# Windows has no system Python to run a launcher, nor a JavaScript program for yt-dlp (#10727).
-if sys.platform == "win32":
+# Windows and macOS have no system Python to run a launcher, nor a JavaScript program for yt-dlp (#10727, #10800).
+if sys.platform in {"win32", "darwin"}:
+    qjs, launcher = ("qjs.exe", "windows") if sys.platform == "win32" else ("qjs", "macos")
     sandbox = Analysis(
-        [str(ROOT / "scripts" / "link_sandbox_windows.py")],
+        [str(ROOT / "scripts" / f"link_sandbox_{launcher}.py")],
         pathex=[str(ROOT / "src"), str(ROOT / "scripts")],
         excludes=["gi", "PIL", "psutil", "catt", "pychromecast", "tkinter", "yt_dlp"],
         noarchive=False,
@@ -71,7 +72,7 @@ if sys.platform == "win32":
         EXE(PYZ(sandbox.pure), sandbox.scripts, [], exclude_binaries=True, name="link-sandbox",
             console=True, strip=False, upx=False),
         sandbox.binaries, sandbox.datas,
-        [("qjs.exe", str(ROOT / "build" / "quickjs" / "qjs.exe"), "EXECUTABLE"),
+        [(qjs, str(ROOT / "build" / "quickjs" / qjs), "EXECUTABLE"),
          ("legal/QuickJS-LICENSE.txt", str(ROOT / "build" / "quickjs" / "LICENSE"), "DATA")],
     ]
 

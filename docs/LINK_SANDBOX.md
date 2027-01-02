@@ -190,8 +190,24 @@ also needs a controlled swarm download into Up Next and a working cast, and it t
 rights away for a moment: the app must then give exactly this refusal. A refusal
 alone never passes, here or in the release gate (`scripts/ci/ubuntu_link_evidence.py`).
 
-macOS has no bundled launcher, so magnet search and downloads are not available there
-yet. Windows has one for YouTube only, in the installed package:
+Windows and macOS have a launcher for YouTube only, in the installed package. Magnet
+search and downloads are not available there yet.
+
+### macOS app (#10800)
+
+`link-sandbox` (`scripts/link_sandbox_macos.py`) needs no administrator rights, no Python and no
+setup. It uses macOS's own `sandbox-exec`, with everything refused that is not named:
+- Each program runs alone and can start no other. It reads the system's libraries and this app,
+  and writes only to the staging folder.
+- yt-dlp reaches only a private UNIX socket to the same egress policy as on Linux. The supervisor
+  answers there only to that one process. QuickJS, FFmpeg and FFprobe have no network at all.
+- yt-dlp asks the supervisor for a helper. Only the calls in `HELPER_CALLS` are accepted, and a test
+  runs the pinned yt-dlp's own steps against that list. After an update of yt-dlp, look there first.
+- The supervisor ends everything when the job, the launcher or the app ends, and stops a program
+  that uses more than 2 GB of memory.
+
+If `sandbox-exec` is missing or the attack test fails, YouTube stays off and the app says why.
+`scripts/ci/packaged_youtube_macos.py` uses and attacks the packaged app on hosted Macs.
 
 ### Windows package (#10727)
 

@@ -213,12 +213,12 @@ def test_a_package_uses_only_its_own_yt_dlp(package, monkeypatch, tmp_path):
     assert link_acquisition.CommandProvider().tools["youtube"] == str(own)
 
 
-def test_only_linux_builds_carry_the_yt_dlp_program():
-    """Linux and, since #10727, Windows: macOS has no isolated worker to run it."""
+def test_every_supported_build_carries_the_yt_dlp_program():
+    """Linux, since #10727 Windows and since #10800 macOS: each has an isolated worker to run it."""
     text = SPEC.read_text(encoding="utf-8")
     tree = ast.parse(text)
     linux = next(node for node in tree.body if isinstance(node, ast.If)
-                 and ast.unparse(node.test) == "sys.platform.startswith(('linux', 'win32'))")
+                 and ast.unparse(node.test) == "sys.platform.startswith(('linux', 'win32', 'darwin'))")
 
     def programs(root):
         return [node for node in ast.walk(root) if isinstance(node, ast.keyword)

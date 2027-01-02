@@ -153,6 +153,20 @@ def _tagged(tag: str) -> list[int]:
             except (psutil.Error, OSError):
                 continue
         return found
+    if sys.platform == "darwin":
+        import psutil
+        for process in psutil.process_iter():
+            try:
+                if process.pid != os.getpid() and process.status() != psutil.STATUS_ZOMBIE and tag in " ".join(process.cmdline()):
+                    found.append(process.pid)
+            except (psutil.Error, OSError):
+                # Another user's program, or one that says nothing: ours are this user's own and always readable.
+                try:
+                    if process.name() == "link-sandbox" and process.uids().real == os.getuid():
+                        found.append(process.pid)
+                except (psutil.Error, OSError):
+                    continue
+        return found
     proc = Path("/proc")
     if not proc.is_dir():
         return found
@@ -172,7 +186,7 @@ def _tagged(tag: str) -> list[int]:
 
 def _sees_processes() -> bool:
     """Whether this system lets us look for what a launcher left behind."""
-    if sys.platform != "win32":
+    if sys.platform not in ("win32", "darwin"):
         return Path("/proc").is_dir()
     import psutil
     try:
@@ -257,7 +271,7 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
         return Qualification(False, {name: "not_run" for name in CHECKS}, "launcher missing or not executable")
     if not python:
         import link_provision
-        # A package's own executable is not Python; the Windows launcher brings its own test.
+        # A package's own executable is not Python; the packaged launcher brings its own test.
         python = link_provision.interpreter() or (launcher if launcher == link_provision.packaged_launcher() else "")
     if not python:
         return Qualification(False, {name: "not_run" for name in CHECKS}, "no trusted Python to run the probe")

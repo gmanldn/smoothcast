@@ -91,22 +91,24 @@ def bundled_program(name: str) -> str | None:
 
 
 def packaged_launcher() -> str:
-    """The Windows package's own launcher program, which needs no Python; else empty (#10727)."""
-    if sys.platform != "win32" or not is_frozen():
+    """The Windows or macOS package's own launcher program, which needs no Python; else empty (#10727, #10800)."""
+    if sys.platform not in ("win32", "darwin") or not is_frozen():
         return ""
-    program = install_root() / "link-sandbox.exe"
+    program = install_root() / ("link-sandbox.exe" if sys.platform == "win32" else "link-sandbox")
     return str(program) if program.is_file() else ""
 
 
 def magnets_unsupported() -> str:
     """Name of a system whose bundled launcher, if any, cannot do BitTorrent, or empty on Linux."""
-    return unsupported_platform() or ("Windows" if packaged_launcher() else "")
+    return unsupported_platform() or (_system_name() if packaged_launcher() else "")
 
 
 def unsupported_platform() -> str:
     """Name of a system with no bundled launcher at all, or empty on Linux."""
-    if sys.platform.startswith("linux") or packaged_launcher():
-        return ""
+    return "" if sys.platform.startswith("linux") or packaged_launcher() else _system_name()
+
+
+def _system_name() -> str:
     if sys.platform.startswith(("win", "cygwin")):
         return "Windows"
     return "macOS" if sys.platform == "darwin" else "this system"
@@ -129,7 +131,7 @@ def keep_inherited_access(path: Path) -> bool:
 
     Call it when the worker has ended and the file is known to be an ordinary one with a single name.
     """
-    if not packaged_launcher():
+    if sys.platform != "win32" or not packaged_launcher():
         return True
     import subprocess
     program = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "icacls.exe"

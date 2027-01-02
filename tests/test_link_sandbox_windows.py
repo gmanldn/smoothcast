@@ -178,7 +178,7 @@ def test_windows_keeps_more_free_than_a_fast_tool_wrote_between_two_looks():
     assert stop >= 1.5 * measured and seconds <= 0.05
     assert start - stop == links.SPACE[1] - links.SPACE[0]  # as much room as elsewhere to finish in
     assert links.SPACE == (512 * 1024**2, 2 * 1024**3, 0.25)
-    assert (links.FREE_RESERVE, links.START_RESERVE, links.LOOK_SECONDS) == (links.WINDOWS_SPACE if os.name == "nt" else links.SPACE)
+    assert (links.FREE_RESERVE, links.START_RESERVE, links.LOOK_SECONDS) == (links.WINDOWS_SPACE if sys.platform in ("win32", "darwin") else links.SPACE)
 
 
 def test_only_this_sign_in_may_read_the_apps_folder():

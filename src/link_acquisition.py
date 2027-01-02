@@ -63,9 +63,10 @@ MAX_BYTES = 1 << 40
 # In order: a running download stops when less than this is free; left over on top of the file before
 # a download may start; seconds between two looks at the disk. On hosted Windows a tool wrote up to
 # 1,056,964,608 bytes between two looks 0.25 s apart, so Windows keeps more and looks more often (#10727).
+# macOS does the same (#10800).
 SPACE = (512 * 1024**2, 2 * 1024**3, 0.25)
 WINDOWS_SPACE = (1536 * 1024**2, 3 * 1024**3, 0.05)
-FREE_RESERVE, START_RESERVE, LOOK_SECONDS = WINDOWS_SPACE if os.name == "nt" else SPACE
+FREE_RESERVE, START_RESERVE, LOOK_SECONDS = WINDOWS_SPACE if sys.platform in ("win32", "darwin") else SPACE
 MAX_FILES = 128
 MAX_PENDING = 4
 MAX_RECORDS = 24
@@ -1165,7 +1166,7 @@ class CommandProvider:
                          and Path(raw).is_file() and os.access(raw, os.X_OK) else "")
         # The service starts an installed interpreter directly, not via venv
         # activation. Its PATH need not contain the installed console scripts.
-        if frozen_runtime.is_frozen() and sys.platform.startswith(("linux", "win32")):
+        if frozen_runtime.is_frozen() and sys.platform.startswith(("linux", "win32", "darwin")):
             youtube = frozen_runtime.bundled_program("yt-dlp")  # never another copy from PATH (#10696)
         else:
             youtube = None

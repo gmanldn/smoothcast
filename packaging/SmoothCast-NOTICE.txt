@@ -19,13 +19,13 @@ Third-party components remain subject to their respective licences.
 SmoothCast contains Chinese character tables from OpenCC, by Carbo Kuo and the
 OpenCC contributors, under the Apache License, Version 2.0. Its text is in
 OpenCC-LICENSE.txt.
-The Linux and Windows packages include yt-dlp as a program of its own (The Unlicense), its
+The Linux, Windows and macOS packages include yt-dlp as a program of its own (The Unlicense), its
 solver scripts yt-dlp-ejs (The Unlicense, with meriyah under the ISC License and
 astring under the MIT License) and the libraries yt-dlp uses: Brotli (MIT),
 certifi (MPL-2.0), mutagen (GPL-2.0-or-later), PyCryptodome (BSD-2-Clause and
 public domain), Requests (Apache-2.0), urllib3 (MIT) and websockets
 (BSD-3-Clause). Source: https://github.com/yt-dlp
-The Ubuntu 24.04 and Windows packages include QuickJS, by Fabrice Bellard and
+The Ubuntu 24.04, Windows and macOS packages include QuickJS, by Fabrice Bellard and
 Charlie Gordon, under the MIT License. Its text is in QuickJS-LICENSE.txt, on Ubuntu in
 /usr/share/doc/smoothcast/QuickJS-LICENSE. Source: https://bellard.org/quickjs/
 The Windows packages include FFmpeg under the GNU General Public License,
